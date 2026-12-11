@@ -17,7 +17,7 @@ const (
 // userPolicy is a route for the signed-in app user: both user mechanisms, the deletion
 // gate enforced.
 func userPolicy(domain apix.DataDomain, maxBody int64, headers ...string) apix.Policy {
-	return apix.Policy{
+	return apix.Policy{Effect: apix.EffectMutation,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: domain, Headers: headers,
@@ -31,8 +31,8 @@ func activityPolicy(domain apix.DataDomain, maxBody int64, extra ...string) apix
 }
 
 // adminPolicy is a route for the shared admin key: a service principal with no tenant.
-func adminPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
-	return apix.Policy{
+func adminPolicy(effect apix.Effect, domain apix.DataDomain, maxBody int64) apix.Policy {
+	return apix.Policy{Effect: effect,
 		Auth:     []apix.AuthClass{apix.AuthAdminKey},
 		Deletion: apix.GateNone, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: maxBody, Surface: apix.SurfaceAdmin, DataDomain: domain,
@@ -40,8 +40,8 @@ func adminPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
 }
 
 // publicPolicy is a route with no credentials and no tenant.
-func publicPolicy(surface apix.Surface, domain apix.DataDomain) apix.Policy {
-	return apix.Policy{
+func publicPolicy(effect apix.Effect, surface apix.Surface, domain apix.DataDomain) apix.Policy {
+	return apix.Policy{Effect: effect,
 		Auth:     []apix.AuthClass{apix.AuthNone},
 		Deletion: apix.GateNone, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: apix.BodyNone, Surface: surface, DataDomain: domain,
@@ -78,22 +78,22 @@ func (u *unit) clientRoutes() []apix.Route {
 		},
 		{
 			Method: "GET", Pattern: "/v1/telemetry/client/aggregates",
-			Policy: adminPolicy(apix.DomainMetrics, apix.BodyNone),
+			Policy: adminPolicy(apix.EffectPureRead, apix.DomainMetrics, apix.BodyNone),
 			Handle: apix.Typed(u.decodeAggregates, u.aggregates, encodeAggregates),
 		},
 		{
 			Method: "POST", Pattern: "/v1/telemetry/client/ops/seal-day",
-			Policy: adminPolicy(apix.DomainMetrics, smallBody),
+			Policy: adminPolicy(apix.EffectMutation, apix.DomainMetrics, smallBody),
 			Handle: apix.Typed(u.decodeSeal, u.sealDay, encodeSeal),
 		},
 		{
 			Method: "POST", Pattern: "/v1/telemetry/client/ops/purge-expired",
-			Policy: adminPolicy(apix.DomainMetrics, apix.BodyNone),
+			Policy: adminPolicy(apix.EffectMutation, apix.DomainMetrics, apix.BodyNone),
 			Handle: apix.Typed(decodeNothing, u.purgeExpired, encodeJSON[purgeBody]),
 		},
 		{
 			Method: "POST", Pattern: "/v1/telemetry/client/ops/enroll-channel",
-			Policy: adminPolicy(apix.DomainMetrics, smallBody),
+			Policy: adminPolicy(apix.EffectMutation, apix.DomainMetrics, smallBody),
 			Handle: apix.Typed(u.decodeEnroll, u.enroll, encodeJSON[enrollBody]),
 		},
 		{
@@ -112,7 +112,7 @@ func (u *unit) userRoutes() []apix.Route {
 	// The writer's caller is named by the token, and an owner being deleted still gets the
 	// confirmation page (DESIGN.md, T2), so the shell's gate does not run: the adapter's
 	// fenced write is what refuses.
-	writer := publicPolicy(apix.SurfaceSharedPublic, apix.DomainUserProfile)
+	writer := publicPolicy(apix.EffectMutation, apix.SurfaceSharedPublic, apix.DomainUserProfile)
 	writer.Auth = []apix.AuthClass{apix.AuthSignedToken}
 	return []apix.Route{
 		{
@@ -129,7 +129,7 @@ func (u *unit) userRoutes() []apix.Route {
 		},
 		{
 			Method: "GET", Pattern: "/email/unsubscribe",
-			Policy: publicPolicy(apix.SurfaceSharedPublic, apix.DomainUserProfile),
+			Policy: publicPolicy(apix.EffectPureRead, apix.SurfaceSharedPublic, apix.DomainUserProfile),
 			Handle: apix.Typed(u.decodeUnsubscribe, u.confirmUnsubscribe, confirmPage),
 		},
 		{
@@ -143,7 +143,7 @@ func (u *unit) userRoutes() []apix.Route {
 // where their policy is first stated, from the Python dependencies of each route.
 func (u *unit) announcementRoutes() []apix.Route {
 	const domain = apix.DomainUserProfile
-	public := publicPolicy(apix.SurfaceFirstPartyApp, domain)
+	public := publicPolicy(apix.EffectPureRead, apix.SurfaceFirstPartyApp, domain)
 	const one = "/v1/announcements/{announcement_id}"
 	return []apix.Route{
 		{
@@ -167,23 +167,23 @@ func (u *unit) announcementRoutes() []apix.Route {
 			Handle: u.withActivity(apix.Typed(u.decodeDismiss, u.dismiss, encodeJSON[actionBody]), true),
 		},
 		{
-			Method: "GET", Pattern: "/v1/announcements/all", Policy: adminPolicy(domain, apix.BodyNone),
+			Method: "GET", Pattern: "/v1/announcements/all", Policy: adminPolicy(apix.EffectPureRead, domain, apix.BodyNone),
 			Handle: apix.Typed(decodeAdminList, u.adminList, announcementList),
 		},
 		{
-			Method: "GET", Pattern: one, Policy: adminPolicy(domain, apix.BodyNone),
+			Method: "GET", Pattern: one, Policy: adminPolicy(apix.EffectPureRead, domain, apix.BodyNone),
 			Handle: apix.Typed(decodeID, u.adminGet, announcementOne),
 		},
 		{
-			Method: "POST", Pattern: "/v1/announcements", Policy: adminPolicy(domain, documentBody),
+			Method: "POST", Pattern: "/v1/announcements", Policy: adminPolicy(apix.EffectMutation, domain, documentBody),
 			Handle: apix.Typed(u.decodeCreate, u.adminCreate, announcementOne),
 		},
 		{
-			Method: "PUT", Pattern: one, Policy: adminPolicy(domain, documentBody),
+			Method: "PUT", Pattern: one, Policy: adminPolicy(apix.EffectMutation, domain, documentBody),
 			Handle: apix.Typed(decodeUpdate, u.adminUpdate, announcementOne),
 		},
 		{
-			Method: "DELETE", Pattern: one, Policy: adminPolicy(domain, apix.BodyNone),
+			Method: "DELETE", Pattern: one, Policy: adminPolicy(apix.EffectMutation, domain, apix.BodyNone),
 			Handle: apix.Typed(decodeDelete, u.adminDelete, encodeJSON[actionBody]),
 		},
 	}

@@ -26,7 +26,9 @@ func read[T any](fn func(context.Context, apix.Call) (T, error)) apix.HandlerFun
 // Unit binds notification settings and device registration to apix.
 func Unit(settings SettingsStore, registrationStore RegistrationStore, activity ClientActivityStore) apix.Unit {
 	get := apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
+		// Even settings GETs can record client activity.
+		Effect: apix.EffectMutation,
+		Auth:   []apix.AuthClass{apix.AuthFirebaseUser}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 		Headers: []string{"X-App-Platform", "X-Device-Id-Hash", "X-App-Version"},

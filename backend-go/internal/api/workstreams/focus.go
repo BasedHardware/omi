@@ -89,9 +89,9 @@ type Ports struct {
 // Unit builds the API route declarations.
 func Unit(ports Ports, c clock.Clock) apix.Unit {
 	unit := apix.Unit{Name: "workstreams", Reasons: Reasons(), Routes: []apix.Route{
-		{Method: "POST", Pattern: "/v1/focus-sessions", Policy: focusPolicy(64 << 10), Handle: apix.Typed(decodeFocus, ports.Focus.CreateFocus, jsonResponse[FocusSession])},
-		{Method: "GET", Pattern: "/v1/focus-sessions", Policy: focusPolicy(apix.BodyNone), Handle: apix.Typed(decodeFocusPage, ports.Focus.ListFocus, jsonResponse[[]FocusSession])},
-		{Method: "DELETE", Pattern: "/v1/focus-sessions/{session_id}", Policy: focusPolicy(apix.BodyNone), Handle: apix.Typed(
+		{Method: "POST", Pattern: "/v1/focus-sessions", Policy: focusPolicy(apix.EffectMutation, 64<<10), Handle: apix.Typed(decodeFocus, ports.Focus.CreateFocus, jsonResponse[FocusSession])},
+		{Method: "GET", Pattern: "/v1/focus-sessions", Policy: focusPolicy(apix.EffectPureRead, apix.BodyNone), Handle: apix.Typed(decodeFocusPage, ports.Focus.ListFocus, jsonResponse[[]FocusSession])},
+		{Method: "DELETE", Pattern: "/v1/focus-sessions/{session_id}", Policy: focusPolicy(apix.EffectMutation, apix.BodyNone), Handle: apix.Typed(
 			func(in apix.Input) (string, *apix.Error) { return in.Path("session_id"), nil },
 			func(ctx context.Context, call apix.Call, id string) (map[string]string, error) {
 				err := ports.Focus.DeleteFocus(ctx, call, id)
@@ -100,7 +100,7 @@ func Unit(ports Ports, c clock.Clock) apix.Unit {
 				}
 				return map[string]string{"status": "ok"}, err
 			}, jsonResponse[map[string]string])},
-		{Method: "GET", Pattern: "/v1/focus-stats", Policy: focusPolicy(apix.BodyNone), Handle: apix.Typed(decodeFocusDay,
+		{Method: "GET", Pattern: "/v1/focus-stats", Policy: focusPolicy(apix.EffectPureRead, apix.BodyNone), Handle: apix.Typed(decodeFocusDay,
 			func(ctx context.Context, call apix.Call, day *time.Time) (focusStats, error) {
 				if day == nil {
 					today := c.Now().UTC().Truncate(24 * time.Hour)
@@ -120,8 +120,8 @@ func Unit(ports Ports, c clock.Clock) apix.Unit {
 	return unit
 }
 
-func focusPolicy(bytes int64) apix.Policy {
-	return apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
+func focusPolicy(effect apix.Effect, bytes int64) apix.Policy {
+	return apix.Policy{Effect: effect, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: bytes, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile}
 }
 

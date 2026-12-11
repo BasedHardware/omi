@@ -6,10 +6,10 @@ harness ([docs/port-lane.md](../../../docs/port-lane.md)): a faithful draft scor
 the recorded cases in `parity/corpus/pilot`, and a broken one scores less. The memories port
 owns this package from here on and deletes it when the real unit lands.
 
-Every decision is a pure function. `internal/adapters/pilotstore` does the I/O and
-`cmd/parityd/unit_pilot.go` is the HTTP glue. It was written before the shared shell could
-serve a unit, so it does not mount on `apix`; a real unit does
-([DESIGN](../../../docs/ports/pilot/DESIGN.md)).
+The fixture exposes both routes through `pilot.Unit`. Both are mutations because
+device registration can write before validation, including on the list GET.
+The create fixture validates bodies up to 1 MiB and does not persist memories.
+See the [design](../../../docs/ports/pilot/DESIGN.md).
 
 ## Rules and the test for each
 

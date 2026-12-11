@@ -24,6 +24,8 @@ func Unit(p Ports) apix.Unit {
 // backend/route_policy_manifest.yaml:3657-3679. Python applies no rate limit to any of them.
 func policy(maxBody int64, headers ...string) apix.Policy {
 	return apix.Policy{
+		// Authorization and callback GETs also change session state.
+		Effect:       apix.EffectMutation,
 		Auth:         []apix.AuthClass{apix.AuthNone},
 		Deletion:     apix.GateNone,
 		RateLimit:    apix.NoRateLimit(),

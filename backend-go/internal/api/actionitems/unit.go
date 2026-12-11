@@ -81,8 +81,8 @@ const (
 	bodyBatch = 8 << 20
 )
 
-func user(maxBody int64, headers ...string) apix.Policy {
-	return apix.Policy{
+func user(effect apix.Effect, maxBody int64, headers ...string) apix.Policy {
+	return apix.Policy{Effect: effect,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
@@ -91,14 +91,14 @@ func user(maxBody int64, headers ...string) apix.Policy {
 }
 
 func (u unit) routes() []apix.Route {
-	listPolicy := user(apix.BodyNone, "User-Agent", "If-None-Match")
+	listPolicy := user(apix.EffectReadWithCache, apix.BodyNone, "User-Agent", "If-None-Match")
 	// backend/utils/rate_limit_config.py:196; the limiter fails open as Python's does.
 	listPolicy.RateLimit = apix.RateLimit{
 		Name: "action_items:list", Subject: apix.SubjectUID, Max: 12, Window: time.Minute, Outage: apix.OutageAllow,
 	}
-	countPolicy := user(apix.BodyNone)
+	countPolicy := user(apix.EffectPureRead, apix.BodyNone)
 	countPolicy.DataDomain = apix.DomainConversations // backend/route_policy_manifest.yaml
-	public := apix.Policy{
+	public := apix.Policy{Effect: apix.EffectPureRead,
 		Auth: []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceSharedPublic,
 		DataDomain: apix.DomainActionItems,
@@ -107,41 +107,41 @@ func (u unit) routes() []apix.Route {
 	conversation := pathValue("conversation_id")
 	item := pathValue("action_item_id")
 	return []apix.Route{
-		{Method: "PATCH", Pattern: "/v1/action-items/batch", Policy: user(bodyBatch),
+		{Method: "PATCH", Pattern: "/v1/action-items/batch", Policy: user(apix.EffectMutation, bodyBatch),
 			Handle: apix.Typed(body(rules.ParseReorder), u.reorder, receipt)},
-		{Method: "GET", Pattern: "/v1/action-items/pending-sync", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/pending-sync", Policy: user(apix.EffectPureRead, apix.BodyNone),
 			Handle: apix.Typed(noInput, u.pendingSync, json200)},
-		{Method: "PATCH", Pattern: "/v1/action-items/sync-batch", Policy: user(bodyBatch),
+		{Method: "PATCH", Pattern: "/v1/action-items/sync-batch", Policy: user(apix.EffectMutation, bodyBatch),
 			Handle: apix.Typed(body(rules.ParseSync), u.syncBatch, receipt)},
-		{Method: "POST", Pattern: "/v1/action-items", Policy: user(bodyItem, headerIdempotencyKey),
+		{Method: "POST", Pattern: "/v1/action-items", Policy: user(apix.EffectMutation, bodyItem, headerIdempotencyKey),
 			Handle: apix.Typed(decodeCreate, u.create, json200)},
 		{Method: "GET", Pattern: "/v1/action-items", Policy: listPolicy,
 			Handle: apix.Typed(decodeList, u.list, output)},
-		{Method: "GET", Pattern: "/v1/action-items/search", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/search", Policy: user(apix.EffectPureRead, apix.BodyNone),
 			Handle: apix.Typed(decodeSearch, u.search, json200)},
-		{Method: "GET", Pattern: "/v1/action-items/ids", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/ids", Policy: user(apix.EffectPureRead, apix.BodyNone),
 			Handle: apix.Typed(decodeIDs, u.ids, output)},
-		{Method: "GET", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.EffectPureRead, apix.BodyNone),
 			Handle: apix.Typed(item, u.get, output)},
-		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}", Policy: user(bodyItem),
+		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.EffectMutation, bodyItem),
 			Handle: apix.Typed(decodeUpdate, u.update, json200)},
-		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}/completed", Policy: user(apix.BodyNone),
+		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}/completed", Policy: user(apix.EffectMutation, apix.BodyNone),
 			Handle: apix.Typed(decodeToggle, u.toggle, json200)},
-		{Method: "DELETE", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.BodyNone),
+		{Method: "DELETE", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.EffectMutation, apix.BodyNone),
 			Handle: apix.Typed(item, u.remove, noContent)},
-		{Method: "POST", Pattern: "/v1/action-items/batch-delete", Policy: user(bodyBatch),
+		{Method: "POST", Pattern: "/v1/action-items/batch-delete", Policy: user(apix.EffectMutation, bodyBatch),
 			Handle: apix.Typed(body(rules.ParseDeleteIDs), u.removeMany, json200)},
-		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items", Policy: user(apix.EffectPureRead, apix.BodyNone),
 			Handle: apix.Typed(conversation, u.conversationItems, json200)},
 		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items/count", Policy: countPolicy,
 			Handle: apix.Typed(conversation, u.conversationCount, json200)},
-		{Method: "POST", Pattern: "/v1/action-items/batch", Policy: user(bodyBatch),
+		{Method: "POST", Pattern: "/v1/action-items/batch", Policy: user(apix.EffectMutation, bodyBatch),
 			Handle: apix.Typed(decodeCreateBatch, u.createBatch, json200)},
-		{Method: "POST", Pattern: "/v1/action-items/share", Policy: user(bodyItem),
+		{Method: "POST", Pattern: "/v1/action-items/share", Policy: user(apix.EffectMutation, bodyItem),
 			Handle: apix.Typed(body(rules.ParseShare), u.share, json200)},
 		{Method: "GET", Pattern: "/v1/action-items/shared/{token}", Policy: public,
 			Handle: apix.Typed(pathValue("token"), u.shared, json200)},
-		{Method: "POST", Pattern: "/v1/action-items/accept", Policy: user(bodyItem),
+		{Method: "POST", Pattern: "/v1/action-items/accept", Policy: user(apix.EffectMutation, bodyItem),
 			Handle: apix.Typed(body(rules.ParseAccept), u.accept, json200)},
 	}
 }

@@ -55,13 +55,15 @@ type DeveloperWebhooks interface {
 // SliceBUnit declares the eight staging routes. Mount it independently of the
 // Slice A unit until the Captain registers the new routes and closes the gates.
 func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
-	owner := apix.Policy{
+	owner := apix.Policy{Effect: apix.EffectMutation,
 		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
 	developer := owner
 	developer.Surface = apix.SurfaceDeveloperAPI
+	lookup := developer
+	lookup.Effect = apix.EffectPureRead
 	body := developer
 	body.MaxBodyBytes = 512 << 10
 
@@ -83,7 +85,7 @@ func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
 				func(ctx context.Context, c apix.Call, req webhookSetting) (apix.Output, error) {
 					return sliceBOK(), webhooks.ConfigureWebhook(ctx, c, req.kind, req.url)
 				})},
-			{Method: "GET", Pattern: webhook, Policy: developer, Handle: sliceBRoute(decodeWebhookType, "",
+			{Method: "GET", Pattern: webhook, Policy: lookup, Handle: sliceBRoute(decodeWebhookType, "",
 				func(ctx context.Context, c apix.Call, kind WebhookType) (apix.Output, error) {
 					url, err := webhooks.WebhookURL(ctx, c, kind)
 					return apix.Output{Body: Record{"url": url}}, err

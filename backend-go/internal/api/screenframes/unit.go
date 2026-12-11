@@ -20,25 +20,25 @@ type service struct{ Ports }
 func Unit(ports Ports) apix.Unit {
 	s := service{ports}
 	routes := []apix.Route{
-		route("POST", "/v1/screen-activity/sync", 8<<20, "screen_activity:sync", 600, apix.DomainUserProfile, apix.Typed(decodeSync, s.sync, body)),
-		route("GET", "/v1/screen-activity", apix.BodyNone, "", 0, apix.DomainUserProfile, apix.Typed(decodeActivity, s.activity, body)),
-		route("GET", "/v1/screen-activity/summary", apix.BodyNone, "", 0, apix.DomainUserProfile, apix.Typed(decodeSummary, s.summary, body)),
-		route("POST", "/v1/frame-requests", 4096, "frame_requests:write", 120, apix.DomainUserProfile, apix.Typed(decodeCreate, s.create, body)),
-		route("GET", "/v1/frame-requests/status/{request_id}", apix.BodyNone, "frame_requests:read", 120, apix.DomainUserProfile, apix.Typed(decodeStatus, s.status, body)),
-		route("GET", "/v1/frame-requests/pending", apix.BodyNone, "frame_requests:read", 120, apix.DomainUserProfile, apix.Typed(decodePending, s.pending, body)),
-		route("POST", "/v1/frame-requests/{request_id}/state", 4096, "frame_requests:write", 120, apix.DomainUserProfile, apix.Typed(decodeState, s.transition, body)),
-		route("POST", "/v1/frame-requests/{request_id}/upload", MaxUploadBytes+(64<<10), "frame_requests:upload", 30, apix.DomainUserProfile, apix.Typed(decodeUpload, s.upload, body)),
-		route("POST", "/v1/frame-requests/{request_id}/promote", 4096, "frame_requests:write", 120, apix.DomainUserProfile, apix.Typed(decodePromotion, s.promote, body)),
-		route("GET", "/v1/conversations/{conversation_id}/photos/{photo_id}/image", apix.BodyNone, "frame_requests:read", 120, apix.DomainUserProfile, apix.Typed(decodePhoto, s.photo, raw)),
-		route("GET", "/v1/screen-frame-egress/settings", apix.BodyNone, "", 0, apix.DomainUserProfile, apix.Typed(noInput, s.settings, body)),
-		route("PATCH", "/v1/screen-frame-egress/settings", 1024, "", 0, apix.DomainUserProfile, apix.Typed(decodeSettings, s.setSettings, body)),
-		route("GET", "/v1/conversations/{conversation_id}/screenshots", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(conversationID, s.screenshots, body)),
-		route("DELETE", "/v1/conversations/{conversation_id}/screenshots/{frame_id}", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(decodeDelete, s.deleteFrames, body)),
-		route("DELETE", "/v1/conversations/{conversation_id}/screenshots", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(decodeDelete, s.deleteFrames, body)),
-		route("PATCH", "/v1/conversations/{conversation_id}/screenshot-sharing", 1024, "", 0, apix.DomainConversations, apix.Typed(decodeSharing, s.share, body)),
+		route(apix.EffectMutation, "POST", "/v1/screen-activity/sync", 8<<20, "screen_activity:sync", 600, apix.DomainUserProfile, apix.Typed(decodeSync, s.sync, body)),
+		route(apix.EffectPureRead, "GET", "/v1/screen-activity", apix.BodyNone, "", 0, apix.DomainUserProfile, apix.Typed(decodeActivity, s.activity, body)),
+		route(apix.EffectPureRead, "GET", "/v1/screen-activity/summary", apix.BodyNone, "", 0, apix.DomainUserProfile, apix.Typed(decodeSummary, s.summary, body)),
+		route(apix.EffectMutation, "POST", "/v1/frame-requests", 4096, "frame_requests:write", 120, apix.DomainUserProfile, apix.Typed(decodeCreate, s.create, body)),
+		route(apix.EffectPureRead, "GET", "/v1/frame-requests/status/{request_id}", apix.BodyNone, "frame_requests:read", 120, apix.DomainUserProfile, apix.Typed(decodeStatus, s.status, body)),
+		route(apix.EffectMutation, "GET", "/v1/frame-requests/pending", apix.BodyNone, "frame_requests:read", 120, apix.DomainUserProfile, apix.Typed(decodePending, s.pending, body)),
+		route(apix.EffectMutation, "POST", "/v1/frame-requests/{request_id}/state", 4096, "frame_requests:write", 120, apix.DomainUserProfile, apix.Typed(decodeState, s.transition, body)),
+		route(apix.EffectMutation, "POST", "/v1/frame-requests/{request_id}/upload", MaxUploadBytes+(64<<10), "frame_requests:upload", 30, apix.DomainUserProfile, apix.Typed(decodeUpload, s.upload, body)),
+		route(apix.EffectMutation, "POST", "/v1/frame-requests/{request_id}/promote", 4096, "frame_requests:write", 120, apix.DomainUserProfile, apix.Typed(decodePromotion, s.promote, body)),
+		route(apix.EffectPureRead, "GET", "/v1/conversations/{conversation_id}/photos/{photo_id}/image", apix.BodyNone, "frame_requests:read", 120, apix.DomainUserProfile, apix.Typed(decodePhoto, s.photo, raw)),
+		route(apix.EffectPureRead, "GET", "/v1/screen-frame-egress/settings", apix.BodyNone, "", 0, apix.DomainUserProfile, apix.Typed(noInput, s.settings, body)),
+		route(apix.EffectMutation, "PATCH", "/v1/screen-frame-egress/settings", 1024, "", 0, apix.DomainUserProfile, apix.Typed(decodeSettings, s.setSettings, body)),
+		route(apix.EffectPureRead, "GET", "/v1/conversations/{conversation_id}/screenshots", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(conversationID, s.screenshots, body)),
+		route(apix.EffectMutation, "DELETE", "/v1/conversations/{conversation_id}/screenshots/{frame_id}", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(decodeDelete, s.deleteFrames, body)),
+		route(apix.EffectMutation, "DELETE", "/v1/conversations/{conversation_id}/screenshots", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(decodeDelete, s.deleteFrames, body)),
+		route(apix.EffectMutation, "PATCH", "/v1/conversations/{conversation_id}/screenshot-sharing", 1024, "", 0, apix.DomainConversations, apix.Typed(decodeSharing, s.share, body)),
 	}
 	routes[7].Policy.Headers = []string{"Content-Type"}
-	shared := route("GET", "/v1/conversations/{conversation_id}/shared/screenshots", apix.BodyNone, "", 0, apix.DomainConversations,
+	shared := route(apix.EffectPureRead, "GET", "/v1/conversations/{conversation_id}/shared/screenshots", apix.BodyNone, "", 0, apix.DomainConversations,
 		apix.Typed(conversationID, s.shared, body))
 	shared.Policy.Auth = []apix.AuthClass{apix.AuthNone}
 	shared.Policy.Deletion, shared.Policy.Surface = apix.GateNone, apix.SurfaceSharedPublic
@@ -51,8 +51,8 @@ func Reasons() []apix.Reason {
 	return []apix.Reason{reasonUnavailable, reasonMissing, reasonOwner, reasonConflict, reasonImage}
 }
 
-func route(method, path string, size int64, rate string, maxRequests int, domain apix.DataDomain, handle apix.HandlerFunc) apix.Route {
-	policy := apix.Policy{
+func route(effect apix.Effect, method, path string, size int64, rate string, maxRequests int, domain apix.DataDomain, handle apix.HandlerFunc) apix.Route {
+	policy := apix.Policy{Effect: effect,
 		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: size,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: domain,

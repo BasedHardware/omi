@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -209,4 +210,16 @@ func field[T any](fields map[string]any, name string) T {
 		return value
 	}
 	return zero
+}
+
+var _ pilot.Store = (*Store)(nil)
+
+// RegisterDevice records activity for the authenticated fixture owner.
+func (s *Store) RegisterDevice(ctx context.Context, call apix.Call, device pilot.Device) error {
+	return s.Register(ctx, call, call.Tenant(), device)
+}
+
+// ListMemories reads the authenticated fixture owner's page.
+func (s *Store) ListMemories(ctx context.Context, call apix.Call, req pilot.ListRequest) ([]pilot.Memory, error) {
+	return s.List(ctx, call, call.Tenant(), req)
 }

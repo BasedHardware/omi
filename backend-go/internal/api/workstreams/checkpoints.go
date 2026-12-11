@@ -47,7 +47,7 @@ type CheckpointStore interface {
 
 func checkpointRoutes(store CheckpointStore) []apix.Route {
 	const path = "/v1/workstreams/{workstream_id}/checkpoints"
-	read := focusPolicy(apix.BodyNone)
+	read := focusPolicy(apix.EffectPureRead, apix.BodyNone)
 	read.DataDomain = apix.DomainActionItems
 	write := workflowWritePolicy()
 	return []apix.Route{
@@ -63,7 +63,7 @@ func checkpointRoutes(store CheckpointStore) []apix.Route {
 }
 
 func workflowWritePolicy() apix.Policy {
-	p := focusPolicy(128 << 10)
+	p := focusPolicy(apix.EffectMutation, 128<<10)
 	p.DataDomain = apix.DomainActionItems
 	p.Headers = []string{"Idempotency-Key", "X-Account-Generation"}
 	return p

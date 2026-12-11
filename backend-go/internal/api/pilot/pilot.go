@@ -14,7 +14,7 @@
 // A create that persists commits an eleven-document canonical ledger transaction in Python
 // and belongs to the memories port (unit U-07), which deletes this package when it lands.
 // Every decision here is a pure function; internal/adapters/pilotstore does the I/O and
-// cmd/parityd/unit_pilot.go is the HTTP glue.
+// Unit binds the fixture to the HTTP shell.
 package pilot
 
 import (

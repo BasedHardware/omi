@@ -24,7 +24,7 @@ type AttentionStore interface {
 
 func dismissAttention(store AttentionStore) apix.Route {
 	return apix.Route{
-		Method: "POST", Pattern: "/v1/attention-items/{item_id}/dismiss", Policy: focusPolicy(apix.BodyNone),
+		Method: "POST", Pattern: "/v1/attention-items/{item_id}/dismiss", Policy: focusPolicy(apix.EffectMutation, apix.BodyNone),
 		Handle: apix.Typed(func(in apix.Input) (string, *apix.Error) {
 			return in.Path("item_id"), nil
 		}, func(ctx context.Context, call apix.Call, id string) (struct{}, error) {
@@ -73,7 +73,7 @@ type attentionPage struct {
 func attentionRoutes(store AttentionStore) []apix.Route {
 	return []apix.Route{
 		dismissAttention(store),
-		{Method: "GET", Pattern: "/v1/attention-items", Policy: focusPolicy(apix.BodyNone), Handle: apix.Typed(
+		{Method: "GET", Pattern: "/v1/attention-items", Policy: focusPolicy(apix.EffectMutation, apix.BodyNone), Handle: apix.Typed(
 			func(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil },
 			func(ctx context.Context, call apix.Call, _ struct{}) (attentionPage, error) {
 				items, err := store.ListAttention(ctx, call, true, 0)
@@ -85,7 +85,7 @@ func attentionRoutes(store AttentionStore) []apix.Route {
 				}
 				return attentionPage{Enabled: true, Items: items, Unseen: unseen}, err
 			}, jsonResponse[attentionPage])},
-		{Method: "POST", Pattern: "/v1/attention-items/seen", Policy: focusPolicy(128 << 10), Handle: apix.Typed(decodeSeen,
+		{Method: "POST", Pattern: "/v1/attention-items/seen", Policy: focusPolicy(apix.EffectMutation, 128<<10), Handle: apix.Typed(decodeSeen,
 			func(ctx context.Context, call apix.Call, selection SeenSelection) (struct{}, error) {
 				return struct{}{}, store.MarkAttentionSeen(ctx, call, selection)
 			}, func(struct{}) apix.Output { return apix.Output{Status: 204} })},
