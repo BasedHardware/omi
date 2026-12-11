@@ -441,14 +441,24 @@ def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early
             assert move.get('backend-other') == inverse.get('backend-other')
 
 
-def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch):
+def stage_guard():
+    """A guard holding a production-shaped 30-minute baseline: 0.27% 5xx, 9% past 5s, 0.4% edge 5xx."""
     guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
-    healthy_edge = guard_eval.Population(5000, 20, 0)
-    coverage = {'backend-old', 'backend-new'}
     guard.baseline = (150000, 136500, 400), 20, guard_eval.Population(150000, 600, 0)
+    guard.throttle.extend([(5000, 5)] * 5)
+    return guard
+
+
+def stage_minute(new, old=None, edge=(5000, 20), throttled=5):
+    arms = {'backend-new': new} if old is None else {'backend-new': new, 'backend-old': old}
+    return (arms, 25, set(arms), guard_eval.Population(*edge, 0), throttled)
+
+
+def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch):
+    guard = stage_guard()
     # Production keeps about 9% of requests past 5s (streams); the donor sets the bar.
-    healthy = ({'backend-new': (500, 455, 0), 'backend-old': (4500, 4095, 0)}, 25, coverage, healthy_edge)
-    cold = ({'backend-new': (500, 400, 0), 'backend-old': (4500, 4095, 0)}, 25, coverage, healthy_edge)
+    healthy = stage_minute((500, 455, 0), (4500, 4095, 12))
+    cold = stage_minute((500, 400, 0), (4500, 4095, 12))
     monkeypatch.setattr(guard, 'read', lambda *_: [healthy])
     guard.score({'backend-new': 10, 'backend-old': 90}, NOW, NOW + timedelta(minutes=1))
     monkeypatch.setattr(guard, 'read', lambda *_: [healthy, cold])
@@ -457,38 +467,74 @@ def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch
 
 
 @pytest.mark.parametrize(
-    'arm, edge, passes',
+    'minute, passes',
     [
-        ((5000, 4550, 13), (5000, 20), True),
-        # Production's own swings against the pooled baseline: 0.8% arm 5xx, 1% edge 5xx.
-        ((5000, 4550, 40), (5000, 50), True),
-        ((5000, 4000, 13), (5000, 20), False),  # 20% past 5s against 9%
-        ((5000, 4550, 200), (5000, 20), False),  # 4% arm 5xx against 0.27%
-        ((5000, 4550, 13), (5000, 300), False),  # 6% edge 5xx against 0.4%
+        (stage_minute((10000, 9100, 27)), True),
+        # Production's own worst minutes in the backtest: 0.79% arm 5xx, 10.1% slow, 0.99% edge 5xx.
+        (stage_minute((10000, 8990, 79), edge=(10000, 99)), True),
+        # Review case: all three rise together in the one minute at full traffic.
+        (stage_minute((10000, 8300, 200), edge=(10000, 300)), False),
+        (stage_minute((10000, 9100, 200)), False),  # 2% arm 5xx against 0.27%
+        (stage_minute((10000, 8300, 27)), False),  # 17% past 5s against 9%
+        (stage_minute((10000, 9100, 27), edge=(10000, 300)), False),  # 3% edge 5xx against 0.4%
+        # With the donor still in traffic the same regressions trip at a tenth of the requests.
+        (stage_minute((1000, 910, 3), (9000, 8190, 24)), True),
+        (stage_minute((1000, 910, 20), (9000, 8190, 24)), False),
+        (stage_minute((1000, 830, 3), (9000, 8190, 24)), False),
     ],
 )
-def test_backend_stage_holds_a_minute_to_ten_times_the_pooled_baseline(monkeypatch, arm, edge, passes):
-    guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
-    guard.baseline = (150000, 136500, 400), 20, guard_eval.Population(150000, 600, 0)
-    minute = ({'backend-new': arm}, 25, {'backend-new'}, guard_eval.Population(*edge, 0))
+def test_backend_stage_scores_regressions_and_production_swings(monkeypatch, minute, passes):
+    guard = stage_guard()
     monkeypatch.setattr(guard, 'read', lambda *_: [minute])
+    traffic = {'backend-new': 100} if len(minute[0]) == 1 else {'backend-new': 10, 'backend-old': 90}
     if passes:
-        guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+        guard.score(traffic, NOW, NOW + timedelta(minutes=1))
     else:
+        with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+            guard.score(traffic, NOW, NOW + timedelta(minutes=1))
+
+
+def test_backend_stage_ceilings_hold_when_the_baseline_is_already_degraded(monkeypatch):
+    guard = stage_guard()
+    guard.baseline = (150000, 127500, 1800), 20, guard_eval.Population(150000, 1800, 0)  # 1.2% 5xx, 15% slow
+    monkeypatch.setattr(guard, 'read', lambda *_: [stage_minute((10000, 8500, 120), edge=(10000, 120))])
+    guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+    for regressed in (
+        stage_minute((10000, 8500, 250), edge=(10000, 120)),  # 2.5% is x2 of this baseline, past the 2% ceiling
+        stage_minute((10000, 7900, 120), edge=(10000, 120)),  # 21% slow is x1.4, past the 20% ceiling
+        stage_minute((10000, 8500, 120), edge=(10000, 250)),
+    ):
+        monkeypatch.setattr(guard, 'read', lambda *_, minute=regressed: [minute])
         with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
             guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
 
 
+def test_backend_stage_rejects_sustained_throttling_but_not_one_burst(monkeypatch):
+    guard = stage_guard()
+    burst = stage_minute((10000, 9100, 27), edge=(10000, 20), throttled=490)  # 4.9%: the worst backtest minute
+    calm = stage_minute((10000, 9100, 27), edge=(10000, 20), throttled=10)
+    for minute in (burst, calm, calm, calm, calm, burst):
+        monkeypatch.setattr(guard, 'read', lambda *_, minute=minute: [minute])
+        guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+    throttled = stage_minute((10000, 9100, 27), edge=(10000, 20), throttled=400)  # 4% of every minute
+    monkeypatch.setattr(guard, 'read', lambda *_: [throttled])
+    guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+    guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+    with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+        guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+
+
 def test_backend_stage_baseline_pools_thirty_proved_minutes(monkeypatch):
     guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
-    minute = ({'backend-old': (5000, 4550, 13)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0))
+    minute = ({'backend-old': (5000, 4550, 13)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0), 6)
     window = timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES)
     monkeypatch.setattr(guard, 'read', lambda *_: [minute] * 30)
     guard.capture(NOW - window, NOW)
     assert guard.baseline == ((150000, 136500, 390), 16, guard_eval.Population(150000, 600, 0))
+    assert list(guard.throttle) == [(5000, 6)] * guard_eval.STAGE_THROTTLE_MINUTES
     with pytest.raises(RuntimeError, match='backend_stage_baseline_unproved'):
         guard.capture(NOW - timedelta(minutes=1), NOW)
-    quiet = ({'backend-old': (50, 50, 0)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0))
+    quiet = ({'backend-old': (50, 50, 0)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0), 0)
     monkeypatch.setattr(guard, 'read', lambda *_: [minute] * 29 + [quiet])
     with pytest.raises(RuntimeError, match='backend_stage_baseline_unproved'):
         guard.capture(NOW - window, NOW)
@@ -572,12 +618,12 @@ def backend_stage_series(**overrides):
 
 
 def test_backend_stage_reads_the_monitoring_answer_production_returns():
-    ((arms, active, observed, edge),) = guard_eval.backend_stage_metrics(
+    ((arms, active, observed, edge, throttled),) = guard_eval.backend_stage_metrics(
         MonitoringPages(backend_stage_series()), ('backend-old',), STAGE_MINUTE - 60, STAGE_MINUTE
     )
     assert arms == {'backend-old': (102, 92, 2)}
     assert (active, observed) == (16, {'backend-old'})
-    assert (edge.requests, edge.errors) == (7, 4)  # the 429s are requests, not errors
+    assert (edge.requests, edge.errors, throttled) == (7, 4, 3)
 
 
 def test_backend_stage_reads_again_after_an_incomplete_answer():
