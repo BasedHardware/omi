@@ -22,13 +22,6 @@ final class DesktopAutomationActionEffectTests: XCTestCase {
       descriptor.effects.map(\.description) + ["Custom detail supplements the mandatory descriptions"])
   }
 
-  func testReferralActionDeclaresTheRequestStartedByItsSheet() throws {
-    let registry = DesktopAutomationActionRegistry()
-    registry.registerBuiltins()
-    let descriptor = try XCTUnwrap(registry.descriptors().first { $0.name == "rating_prompt_refer" })
-    XCTAssertTrue(descriptor.effects.contains(.networkOrModel))
-  }
-
   func testTimerLifetimeFlowProbeObservesRealTimerInvalidation() async throws {
     let registry = DesktopAutomationActionRegistry()
     registry.registerBuiltins()

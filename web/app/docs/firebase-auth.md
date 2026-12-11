@@ -29,8 +29,8 @@ Google popup sign-in on desktop Chrome. Use the reported link:
 https://app.omi.me/login?next=%2Fitems%3Ftask%3D6zDh2tLd9O8JDbAVKezY%26task%3D3j79CowojdreNQv5k27J%26task%3D8fMv4K1jvc3eKsW4lVXF
 ```
 
-The destination must retain all three `task` values. Also test a referral signup,
-a cancelled sign-in, and an ordinary signed-out visit. Popup completion alone
+The destination must retain all three `task` values. Also test a cancelled
+sign-in and an ordinary signed-out visit. Popup completion alone
 must not navigate: the auth subscriber publishes the session before LoginClient
 navigates, so ProtectedRoute cannot bounce a transient anonymous render back to
 login. Mobile continues to use redirects, desktop continues to use popups.

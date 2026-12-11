@@ -897,16 +897,6 @@ final class APIClientRoutingTests: XCTestCase {
       label: "getUserSubscription")
   }
 
-  func testGetReferralLinkRoutesToAuthAuthority() async {
-    setenv("OMI_AUTH_API_URL", "http://auth-test:9003", 1)
-    let client = await makeTestClient()
-    _ = try? await client.getReferralLink() as ReferralLinkResponse
-    assertRoutes(
-      URLCapture.capturedRequests, host: "auth-test", port: 9003,
-      pathContains: "v1/users/me/referral", method: "GET",
-      label: "getReferralLink")
-  }
-
   // MARK: - Routing behavior: Rust-routed endpoints (customBaseURL: rustBackendURL)
 
   // -- Config/API keys (GET → Rust) --

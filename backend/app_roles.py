@@ -128,7 +128,6 @@ from routers import (
     desktop_screen_crisp,
     frame_requests,
     retired_app_client_contracts,
-    referrals,
     desktop_tts_updates,
     scores,
     stt,
@@ -227,7 +226,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(integration),
     Mount(users, roles=API_WORKERS),  # Cloud Tasks: account-deletion wipes + conversation batch purges
     Mount(support),
-    Mount(referrals),
     Mount(csat),
     Mount(feedback_admin),
     Mount(email_preferences),

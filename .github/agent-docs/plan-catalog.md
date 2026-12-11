@@ -90,8 +90,7 @@ sold, on every platform including desktop and missing/unknown platform headers:
   interval change within the current plan.
 - Desktop: Omi Pro's catalog row is `desktop_full`, so it is in
   `DESKTOP_ENTITLED_PLAN_TYPES`. Operator/Architect subscribers can move to it.
-- Referrals grant 30 days of Omi Pro; the chat-at-cap upgrade button points to
-  Omi Pro.
+- The chat-at-cap upgrade button points to Omi Pro.
 
 Catalog `storefronts` keep their per-platform values: they also drive the
 released-client wire remap (`MOBILE_PLAN_TYPES`), so emptying them would send

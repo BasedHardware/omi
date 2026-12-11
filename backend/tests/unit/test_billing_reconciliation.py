@@ -2,7 +2,6 @@
 
 import json
 from pathlib import Path
-from datetime import datetime, timezone
 import stripe
 from google.cloud import firestore
 
@@ -12,7 +11,6 @@ from utils.observability import billing_reconciliation as reconciliation_metrics
 import pytest
 
 from utils.billing_reconciliation import reconcile, DRIFT_CATEGORIES
-from utils.referrals import referral_claim_patch
 
 
 def sub(status='active', price='price-plus', sub_id='sub-one', uid='u-one'):
@@ -239,15 +237,23 @@ def test_organization_payment_intent_grant_is_not_false_reverse_drift():
 
 
 def referral_fixture():
-    patch, reason = referral_claim_patch(
-        referred_uid='u-one',
-        referrer_uid='u-referrer',
-        is_new_user=True,
-        user_data={},
-        now=datetime.fromtimestamp(10, timezone.utc),
-    )
-    assert reason == 'granted'
-    return dict(patch, uid='u-one')
+    # The stored shape of a desktop referral trial claimed before the program retired.
+    return {
+        'uid': 'u-one',
+        'subscription': {
+            'plan': 'unlimited_v2',
+            'status': 'active',
+            'current_period_start': 10,
+            'current_period_end': 10 + 30 * 86400,
+            'cancel_at_period_end': True,
+        },
+        'referral': {
+            'program': 'omi_pro_month_v1',
+            'referrer_uid': 'u-referrer',
+            'claimed_at': 10,
+            'trial_ends_at': 10 + 30 * 86400,
+        },
+    }
 
 
 def test_claimed_referral_is_not_reverse_drift():

@@ -49,6 +49,10 @@ DELIBERATELY_REMOVED_ENDPOINTS: frozenset[str] = frozenset(
         '/v2/users/me/referral/campaign',
         '/v2/users/me/referral/campaign/attribution',
         '/v2/users/me/referral/campaign/claim',
+        # Desktop Pro-month referral (omi_pro_month_v1) retired with the macOS
+        # referral page; claimed trials keep their stored subscription.
+        '/v1/users/me/referral',
+        '/v1/users/me/referral/claim',
     }
 )
 
