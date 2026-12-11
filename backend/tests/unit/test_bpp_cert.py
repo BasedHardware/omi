@@ -674,7 +674,6 @@ def test_cloud_run_and_worker_group_scrapes_keep_the_drain_series():
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ):
         (line,) = [line for line in (root / config).read_text().splitlines() if 'privacy_ttl_cache_disabled' in line]
         pattern = line.split('regex:', 1)[1].strip().strip("'")
@@ -999,7 +998,6 @@ def test_transactional_site_is_not_a_precall_site(w):
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
     ],
 )
 def test_cloud_run_scrapes_keep_the_certificate_metrics(config):

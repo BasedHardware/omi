@@ -114,9 +114,7 @@ def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
     assert _kept(name, _relabels(profile))
 
 
-@pytest.mark.parametrize(
-    'profile', [SYNC_PROFILE, TRIAL_PROFILE, BACKEND / 'deploy/cloud_run_gmp_projection_pump.yaml']
-)
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
     relabels = _relabels(profile)
     for suffix in ('bucket', 'count', 'sum'):

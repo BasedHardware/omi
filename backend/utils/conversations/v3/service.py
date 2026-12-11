@@ -54,6 +54,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import batch_pipeline_purge, conversation_batch_purge_jobs as batch_purge_jobs, legal_holds
 from database.firestore_write_probe import suspend_committed_write_count
@@ -1987,6 +1988,14 @@ async def reconcile(
         if reason == 'target_exists':
             # Adoption rounds that adopted a row before the commit refused (adoption.py): a count, never ids.
             error.detail = ' '.join(filter(None, (getattr(error, 'detail', ''), f'adopt_rounds={adopt_rounds}')))
+        if (
+            reason == 'account_deletion'
+            and await run_blocking(db_executor, get_user_deletion_wipe_status, uid, fresh=True) == 'completed'
+        ):
+            # Queued backoff continuations can outlive the wipe. A completed account has no work to resume.
+            report['blocked_reason'] = reason
+            primary_failed = False
+            return 'blocked'
         smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
         if smaller_seeds is not None:
             # The locked-closure batch cap fails before any write, and fewer seeds of either kind may fit (Codex

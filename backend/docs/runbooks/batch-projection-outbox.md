@@ -14,7 +14,7 @@ through the same index that recovers lost serving hints. The `ef42ee8` GPU
 image and earlier backend writers produce unstamped results. All legacy
 assignment, finish and follow-up readers still cover them.
 
-The outbox supervisor starts on a batch-serving or dedicated projection pump
+The outbox supervisor starts on a batch-serving
 process whenever the outbox switch is on. A batch-serving process continues
 outbox discovery with the legacy projection sweep disabled. This keeps the
 projection and first-summary policy stamps on their owning serving roles.
