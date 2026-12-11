@@ -270,6 +270,7 @@ func TestAuthShadowCountsOnlyMarkedHandshakeDenials(t *testing.T) {
 		{name: "token rejected after LEP1 refusal", marked: true, percent: 100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("X-Omi-Edge-Auth-Shadow") != "1" {
 					t.Error("missing upstream shadow opt-in")
@@ -291,7 +292,7 @@ func TestAuthShadowCountsOnlyMarkedHandshakeDenials(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.percent = tc.percent
-			request := httptest.NewRequest(http.MethodGet, listenPath, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, listenPath, nil)
 			request.Header.Set("Connection", "Upgrade")
 			request.Header.Set("Upgrade", "websocket")
 			request.Header.Set("Sec-WebSocket-Version", "13")

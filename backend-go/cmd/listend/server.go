@@ -102,18 +102,7 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		upstream, refusal, err = s.dial(r, false)
 	}
 	if err != nil {
-		if refusal.status != 0 {
-			w.WriteHeader(refusal.status)
-			if refusal.authRejected && observe != nil {
-				verdict = firebaseauth.PythonRejected
-				// Deliver the refusal while the bounded shadow comparison finishes.
-				if flushErr := http.NewResponseController(w).Flush(); flushErr != nil {
-					slog.Debug("listen auth refusal flush failed")
-				}
-			}
-		} else {
-			retryLater(w, r)
-		}
+		verdict = writeDialRefusal(w, r, refusal, observe != nil)
 		return
 	}
 
@@ -131,6 +120,22 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, nil, s.closeErrors.Inc),
 		listenws.New(upstream, s.wall, observe, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
+}
+
+func writeDialRefusal(w http.ResponseWriter, r *http.Request, refusal dialRefusal, shadow bool) firebaseauth.PythonOutcome {
+	if refusal.status == 0 {
+		retryLater(w, r)
+		return 0
+	}
+	w.WriteHeader(refusal.status)
+	if !refusal.authRejected || !shadow {
+		return 0
+	}
+	// Deliver the refusal while the bounded shadow comparison finishes.
+	if err := http.NewResponseController(w).Flush(); err != nil {
+		slog.Debug("listen auth refusal flush failed")
+	}
+	return firebaseauth.PythonRejected
 }
 
 func (s *server) admit(r *http.Request, token string) (rules.Admission, rules.Query) {
