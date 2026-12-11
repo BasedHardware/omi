@@ -239,7 +239,7 @@ func storedInt(value any) (int64, bool) {
 		return n, err == nil
 	}
 	n, ok := number(value)
-	return int64(n), ok && math.Trunc(n) == n && n >= math.MinInt64 && n < float64(math.MaxInt64)
+	return int64(n), ok && math.Trunc(n) == n && n > math.MinInt64 && n < float64(math.MaxInt64)
 }
 
 func storedBool(value any) (bool, bool) {

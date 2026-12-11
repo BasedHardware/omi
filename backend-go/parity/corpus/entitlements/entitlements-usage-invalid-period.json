@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-01T03:00:00Z",
     "faults": [],
@@ -76,13 +77,47 @@
     "providers": [],
     "redis": {}
   },
-  "id": "ent-usage-monthly",
+  "id": "entitlements-usage-invalid-period",
   "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "entitlements.usage"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "expected": "'today', 'monthly', 'yearly' or 'all_time'"
+          },
+          "input": "weekly",
+          "loc": [
+            "query",
+            "period"
+          ],
+          "msg": "Input should be 'today', 'monthly', 'yearly' or 'all_time'",
+          "type": "enum"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
   "unit": "entitlements",
   "when": {
     "headers": [
@@ -96,11 +131,7 @@
     "query": [
       [
         "period",
-        "monthly"
-      ],
-      [
-        "time_zone",
-        "invalid/zone"
+        "weekly"
       ]
     ]
   }
