@@ -112,8 +112,11 @@ identity="$chart/release-identity.sh"
 other="sha256:$(printf '%064d' 2)"
 first="$("$identity" --digest "$digest")"
 [[ "$first" == "$("$identity" --digest "$digest")" ]] || { echo 'release identity is not stable' >&2; exit 1; }
-[[ "$first" == *"\"backend_go_tree\":\"$(git -C "$chart" rev-parse HEAD:backend-go)\""* ]] ||
-  { echo 'release identity does not report the backend-go tree' >&2; exit 1; }
+fingerprint="$chart/../../scripts/workerd-fingerprint.sh"
+head_inputs="$("$fingerprint" HEAD)"
+[[ "$first" == *"\"backend_go_tree\":\"$head_inputs\""* ]] ||
+  { echo 'release identity does not report the scoped fingerprint' >&2; exit 1; }
+
 rendered_of() { sed -E 's/.*"rendered_sha256":"([a-f0-9]{64})".*/\1/' <<<"$1"; }
 default_render="$(render)"
 render_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
@@ -155,8 +158,10 @@ GIT_INDEX_FILE="$index" git -C "$repo_root" update-index --cacheinfo "100644,$ch
 fixture_commit="$(GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@invalid GIT_COMMITTER_NAME=fixture \
   GIT_COMMITTER_EMAIL=fixture@invalid git -C "$repo_root" commit-tree "$(GIT_INDEX_FILE="$index" git -C "$repo_root" write-tree)" -p "$head_commit" -m identity-fixture)"
 fixture="$("$identity" --digest "$digest" --ref "$fixture_commit")"
-[[ "$fixture" == *"\"backend_go_tree\":\"$(git -C "$repo_root" rev-parse "$fixture_commit:backend-go")\""* ]] ||
-  { echo 'release identity does not follow --ref' >&2; exit 1; }
+fixture_inputs="$("$fingerprint" "$fixture_commit")"
+[[ "$fixture_inputs" != "$head_inputs" && "$fixture" == *"\"backend_go_tree\":\"$fixture_inputs\""* ]] ||
+  { echo 'release identity does not bind the changed chart at --ref' >&2; exit 1; }
+
 [[ "$(rendered_of "$fixture")" != "$(rendered_of "$first")" ]] ||
   { echo 'release identity renders the working copy instead of the --ref tree' >&2; exit 1; }
 alt="$("$identity" --digest "$digest" --ref "$fixture_commit" --chart "$alt_chart")"
@@ -174,13 +179,37 @@ if "$identity" --digest "$digest" --ref "$fixture_commit" --check-worktree >/dev
   echo 'release identity accepted a checkout that differs from --ref' >&2; exit 1
 fi
 
-# --verify-image with a stub docker: accept a matching tree label, refuse a mismatch, accept an
-# unlabelled legacy image only when its revision is exactly the --ref commit.
+# Change one tracked input through a temporary index. Test the actual Go file list,
+# including an embedded migration and each binary packaged by the Dockerfile.
+fixture_edit() {
+  local file="$1" blob
+  GIT_INDEX_FILE="$index" git -C "$repo_root" read-tree "$head_commit"
+  blob="$( { git -C "$repo_root" show "$head_commit:$file" 2>/dev/null || true; printf '\n// fingerprint fixture\n'; } |
+    git -C "$repo_root" hash-object -w --stdin)"
+  GIT_INDEX_FILE="$index" git -C "$repo_root" update-index --add --cacheinfo "100644,$blob,$file"
+  GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@invalid GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@invalid \
+    git -C "$repo_root" commit-tree "$(GIT_INDEX_FILE="$index" git -C "$repo_root" write-tree)" -p "$head_commit" -m "fingerprint fixture"
+}
+
+unrelated="$(fixture_edit backend-go/internal/api/fixture/testdata/control.json)"
+[[ "$("$fingerprint" "$unrelated")" == "$head_inputs" ]] ||
+  { echo 'unrelated API fixtures changed the workerd fingerprint' >&2; exit 1; }
+
+migration="$(git -C "$repo_root" ls-tree -r --name-only "$head_commit" -- backend-go/internal/queue/migrations | sed -n '1p')"
+for file in "$migration" backend-go/Dockerfile backend-go/.dockerignore \
+  backend-go/cmd/{workerd,batchshadowd,pushd}/main.go; do
+  changed="$(fixture_edit "$file")"
+  [[ "$("$fingerprint" "$changed")" != "$head_inputs" ]] ||
+    { echo "fingerprint ignored $file" >&2; exit 1; }
+done
+
+# --verify-image accepts a matching scoped label and keeps legacy verification.
 stub="$(mktemp -d)"
 trap 'rm -rf "$release_values" "$index" "$stub"' EXIT
 cat > "$stub/docker" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
+  *omi.workerd.build-inputs*) printf '%s\n' "$STUB_INPUTS" ;;
   *omi.workerd.backend-go-tree*) printf '%s\n' "$STUB_TREE" ;;
   *org.opencontainers.image.revision*) printf '%s\n' "$STUB_REVISION" ;;
   *) exit 1 ;;
@@ -188,11 +217,19 @@ esac
 STUB
 chmod +x "$stub/docker"
 head_tree="$(git -C "$repo_root" rev-parse HEAD:backend-go)"
-verify() { PATH="$stub:$PATH" STUB_TREE="$1" STUB_REVISION="$2" "$identity" --digest "$digest" --verify-image gcr.io/x/workerd >/dev/null 2>&1; }
-verify "$head_tree" '' || { echo 'verify-image refused a matching tree label' >&2; exit 1; }
-if verify "$(printf '%040d' 7)" ''; then echo 'verify-image accepted a mismatching tree' >&2; exit 1; fi
-verify '<no value>' "$head_commit" || { echo 'verify-image refused a legacy image of the exact commit' >&2; exit 1; }
-if verify '<no value>' "$fixture_commit"; then echo 'verify-image accepted a legacy image of another commit' >&2; exit 1; fi
-if verify '' ''; then echo 'verify-image accepted an image with neither label' >&2; exit 1; fi
+verify() {
+  PATH="$stub:$PATH" STUB_TREE="$1" STUB_REVISION="$2" STUB_INPUTS="${3:-<no value>}" \
+    "$identity" --digest "$digest" --verify-image gcr.io/x/workerd
+}
+[[ "$(verify '' '' "$head_inputs")" == "$first" ]] ||
+  { echo 'verify-image refused a matching scoped label' >&2; exit 1; }
+if verify "$head_tree" "$head_commit" "$fixture_inputs" >/dev/null 2>&1; then
+  echo 'verify-image accepted a mismatching scoped label through legacy fallback' >&2; exit 1
+fi
+verify "$head_tree" '' >/dev/null || { echo 'verify-image refused a matching tree label' >&2; exit 1; }
+if verify "$(printf '%040d' 7)" '' >/dev/null 2>&1; then echo 'verify-image accepted a mismatching tree' >&2; exit 1; fi
+verify '<no value>' "$head_commit" >/dev/null || { echo 'verify-image refused a legacy image of the exact commit' >&2; exit 1; }
+if verify '<no value>' "$fixture_commit" >/dev/null 2>&1; then echo 'verify-image accepted a legacy image of another commit' >&2; exit 1; fi
+if verify '' '' >/dev/null 2>&1; then echo 'verify-image accepted an image with neither label' >&2; exit 1; fi
 
 echo 'workerd chart render and release identity checks passed'

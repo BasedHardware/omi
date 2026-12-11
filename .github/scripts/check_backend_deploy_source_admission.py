@@ -874,13 +874,14 @@ def validate_workerd_publish_job(text: str) -> list[str]:
         "environment: prod",
         'repository="gcr.io/based-hardware/workerd"',
         "--file backend-go/Dockerfile backend-go",
-        # SCA-3883: images are keyed by the backend-go tree and carry it as a label.
-        'tree="$(git rev-parse "$ADMITTED_SHA:backend-go")"',
-        '--label "omi.workerd.backend-go-tree=$tree"',
-        "Existing workerd tree tag has a different backend-go tree.",
-        'tree_image="$repository:tree-$recipe-${tree:0:20}"',
+        # SCA-3883: bind the reuse tag and image to the admitted build inputs.
+        'identity_label=omi.workerd.build-inputs',
+        'fingerprint="$(bash backend-go/scripts/workerd-fingerprint.sh "$ADMITTED_SHA")"',
+        '--label "$identity_label=$fingerprint"',
+        "Existing workerd reuse tag has different build inputs.",
+        'reuse_image="$repository:inputs-v2-${fingerprint:0:20}"',
         "outcome=reused",
-        "Existing workerd SHA tag has a different backend-go tree.",
+        "Existing workerd SHA tag has different build inputs.",
     ):
         require_fragment(errors, job, fragment, f"workerd publish must retain {fragment}")
     for fragment in MANUAL_BUILD_ONLY_FORBIDDEN:
