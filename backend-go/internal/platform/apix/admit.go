@@ -3,6 +3,7 @@ package apix
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -38,7 +39,11 @@ func (x *exchange) authenticate(ctx context.Context) *reply {
 			return nil
 		}
 		if first == nil {
-			r := fromError(refused, nil)
+			var declared map[Reason]bool
+			if class == AuthSignedToken {
+				declared = x.m.reasons
+			}
+			r := fromError(refused, declared)
 			first = &r
 		}
 	}
@@ -62,9 +67,10 @@ func (x *exchange) verify(ctx context.Context, class AuthClass, in Input) (Princ
 // must not depend on, or act on, what the request asks for.
 func (x *exchange) authInput() Input {
 	return Input{
-		Path:   x.r.PathValue,
-		Query:  func(name string) []string { return x.r.URL.Query()[name] },
-		Header: x.r.Header.Get,
+		Path:         x.r.PathValue,
+		Query:        func(name string) []string { return x.r.URL.Query()[name] },
+		Header:       x.r.Header.Get,
+		HeaderValues: func(name string) []string { return slices.Clone(x.r.Header.Values(name)) },
 	}
 }
 

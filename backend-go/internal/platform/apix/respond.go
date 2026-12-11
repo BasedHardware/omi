@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -19,6 +20,7 @@ type reply struct {
 	reason Reason
 	// body is marshalled as JSON; nil sends no body.
 	body   any
+	raw    []byte
 	header map[string]string
 	// silent records the outcome without writing: there is nobody to write to.
 	silent bool
@@ -39,7 +41,7 @@ func errorFrom(r rules.Response) *Error {
 // set of reasons the caller may emit besides the shell's; any other reason is served with
 // its status and counted as unknown.
 func fromError(e *Error, declared map[Reason]bool) reply {
-	r := reply{status: e.Status, reason: e.Reason, body: map[string]any{"detail": e.Detail}, header: e.Header}
+	r := reply{status: e.Status, reason: e.Reason, body: map[string]any{"detail": e.Detail}, raw: e.Raw, header: e.Header}
 	if r.status < 400 || r.status > 599 {
 		return fromRules(rules.Internal(string(ReasonUnknown)))
 	}
@@ -70,8 +72,8 @@ func (x *exchange) write(r reply) {
 		x.status, x.reason, x.undeclared = r.status, r.reason, r.undeclared
 		return
 	}
-	var payload []byte
-	if r.body != nil {
+	payload := r.raw
+	if r.raw == nil && r.body != nil {
 		encoded, err := encode(r.body)
 		if err != nil {
 			x.write(fromRules(rules.Internal(string(ReasonUnknown))))
@@ -83,7 +85,9 @@ func (x *exchange) write(r reply) {
 	for name, value := range r.header {
 		header.Set(name, value)
 	}
-	if r.body != nil {
+	if r.raw != nil {
+		header.Set("Content-Length", strconv.Itoa(len(payload)))
+	} else if r.body != nil {
 		header.Set("Content-Type", "application/json")
 	}
 	x.status, x.reason, x.undeclared, x.committed = r.status, r.reason, r.undeclared, true

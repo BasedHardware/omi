@@ -94,3 +94,15 @@ refused-by-gate case, a rate-limited case or an unknown-error case is comparing 
 with Python there. The A-departures above (A6, A8 and A9 change a response body or header)
 must be declared as departures in the first unit corpus that reaches them; the reference unit
 is `edge`.
+
+## Round 8 edge replay
+
+`TestEncodedSlashRoutesBeforeAdmission` reproduced a 403 with one gate read for
+the credentialed request and a 401 for the anonymous request before the fix.
+Both now return the routing 404 with zero gate reads. The normal and
+literal-percent IDs reach the handler and read the gate once.
+
+`./scripts/parity.sh run -unit edge` passed 35 of 36 cases with zero errors and
+zero cost overruns. The encoded-slash fixture passed. Only
+`edge-static-map-pins-non-ascii-digits` (E4) remains, pending the Captain-owned
+expectation described in the integration answer.

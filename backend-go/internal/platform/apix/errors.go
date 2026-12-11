@@ -72,6 +72,8 @@ type Error struct {
 	// Detail is marshalled as {"detail": Detail}: a string, or the structured value Python
 	// sends.
 	Detail any
+	// Raw replaces the JSON detail envelope when non-nil. Set Content-Type in Header.
+	Raw []byte
 	// Header is added to the response (Retry-After and the like).
 	Header map[string]string
 }
