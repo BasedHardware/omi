@@ -9,9 +9,12 @@ vi.mock('@/lib/api', () => ({
   updateActionItemDueDate: vi.fn(),
   updateActionItemDescription: vi.fn(),
   deleteActionItem: vi.fn(),
+  deleteActionItemsBatch: vi.fn(),
 }));
 
-const { getActionItems, deleteActionItem } = await import('@/lib/api');
+const { getActionItems, deleteActionItem, deleteActionItemsBatch } = await import(
+  '@/lib/api'
+);
 const { useActionItems } = await import('@/hooks/useActionItems');
 
 function item(id: string) {
@@ -61,76 +64,53 @@ describe('useActionItems', () => {
     expect(result.current.loading).toBe(false);
   });
 
-  it('coalesces the reloads a bulk delete triggers instead of one per deleted task', async () => {
-    // The backend serves 12 list reads per minute per account
-    // (`action_items:list` in backend/utils/rate_limit_config.py) and 429s the rest.
-    const listReadsPerMinute = 12;
-    const ids = Array.from({ length: 15 }, (_, index) => `task-${index}`);
-    const serverIds = new Set(ids);
-    let listReads = 0;
-    vi.mocked(getActionItems).mockImplementation(async () => {
-      listReads += 1;
-      if (listReads > listReadsPerMinute) {
-        throw new Error('API error: 429 Too Many Requests');
-      }
-      return { items: Array.from(serverIds, item), hasMore: false } as never;
-    });
-    // Like lib/api.ts: a DELETE that succeeds invalidates the action-items cache.
-    vi.mocked(deleteActionItem).mockImplementation(async (id: string) => {
-      await Promise.resolve();
-      serverIds.delete(id);
+  it('batches unlocked tasks and refreshes only once for the selection', async () => {
+    const locked = { ...item('locked'), is_locked: true };
+    vi.mocked(getActionItems)
+      .mockResolvedValueOnce({ items: [item('a'), locked, item('b')], hasMore: false })
+      .mockResolvedValueOnce({ items: [locked], hasMore: false });
+    vi.mocked(deleteActionItemsBatch).mockImplementation(async () => {
       invalidateCache(invalidationPatterns.actionItems);
     });
-
     const { result } = renderHook(() => useActionItems());
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.items).toHaveLength(15);
 
-    await act(async () => {
-      await result.current.bulkDelete(ids);
-    });
+    await act(() => result.current.bulkDelete(['a', 'locked', 'b', 'a']));
 
-    // The initial load, the reload the first delete started, and one reload
-    // queued behind it for the other fourteen deletes.
-    await waitFor(() => expect(getActionItems).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(result.current.items).toEqual([]));
-    expect(result.current.error).toBeNull();
+    expect(deleteActionItemsBatch).toHaveBeenCalledTimes(1);
+    expect(deleteActionItemsBatch).toHaveBeenCalledWith(['a', 'b']);
+    expect(deleteActionItem).not.toHaveBeenCalled();
+    expect(getActionItems).toHaveBeenCalledTimes(2);
+    expect(result.current.items).toEqual([locked]);
+    expect(result.current.error).toMatch(/locked/i);
   });
 
-  it('only restores the tasks whose delete failed in a partly failed bulk delete', async () => {
-    // The initial load resolves; the reload a successful delete's cache
-    // invalidation triggers never resolves, so this isolates what bulkDelete
-    // itself puts back from whatever a subsequent reload would later correct.
-    let initialLoadServed = false;
-    vi.mocked(getActionItems).mockImplementation(() => {
-      if (!initialLoadServed) {
-        initialLoadServed = true;
-        return Promise.resolve({
-          items: [item('a'), item('b'), item('c')],
-          hasMore: false,
-        } as never);
-      }
-      return new Promise(() => undefined);
-    });
-    // Like lib/api.ts: a DELETE that succeeds invalidates the action-items cache.
-    vi.mocked(deleteActionItem).mockImplementation(async (id: string) => {
-      if (id === 'b') {
-        throw new Error('API error: 500 Internal Server Error');
-      }
-      invalidateCache(invalidationPatterns.actionItems);
-    });
-
+  it('leaves an all-locked selection in place without a request', async () => {
+    const locked = { ...item('locked'), is_locked: true };
+    vi.mocked(getActionItems).mockResolvedValue({ items: [locked], hasMore: false });
     const { result } = renderHook(() => useActionItems());
     await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.bulkDelete(['locked']));
+    expect(deleteActionItemsBatch).not.toHaveBeenCalled();
+    expect(result.current.items).toEqual([locked]);
+    expect(result.current.error).toMatch(/locked/i);
+  });
 
-    await act(async () => {
-      await result.current.bulkDelete(['a', 'b', 'c']);
+  it('refreshes after an ambiguous failure without resurrecting committed deletes', async () => {
+    vi.mocked(getActionItems)
+      .mockResolvedValueOnce({ items: [item('a'), item('b'), item('c')], hasMore: false })
+      .mockResolvedValueOnce({ items: [item('b')], hasMore: false });
+    vi.mocked(deleteActionItemsBatch).mockImplementation(async () => {
+      invalidateCache(invalidationPatterns.actionItems);
+      throw new Error('Cleanup failed after commit');
     });
-
-    // 'a' and 'c' were actually deleted server-side and must stay gone;
-    // only 'b' (the failed delete) comes back.
-    expect(result.current.items.map((task) => task.id)).toEqual(['b']);
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.bulkDelete(['a', 'b', 'c']));
+    expect(getActionItems).toHaveBeenCalledTimes(2);
+    expect(result.current.items).toEqual([item('b')]);
     expect(result.current.error).not.toBeNull();
+    expect(deleteActionItem).not.toHaveBeenCalled();
   });
 
   it('does not bring back a task deleted while an earlier reload was in flight', async () => {
