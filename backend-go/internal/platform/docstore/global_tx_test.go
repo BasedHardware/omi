@@ -81,12 +81,12 @@ func TestGlobalUpdatesNamedFieldsOfAnExistingDocumentOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got map[string]any
-	if found, err := b.Store.ReadGlobal(t.Context(), present, &got); err != nil || !found || got["title"] != "first" || got["active"] != false {
-		t.Fatalf("after the update: %+v found=%v err=%v", got, found, err)
+	if found, readErr := b.Store.ReadGlobal(t.Context(), present, &got); readErr != nil || !found || got["title"] != "first" || got["active"] != false {
+		t.Fatalf("after the update: %+v found=%v err=%v", got, found, readErr)
 	}
 	err = b.Store.Global(t.Context(), func(tx *docstore.GlobalTx) error {
-		if err := tx.Update(present, map[string]any{"title": "second"}); err != nil {
-			return err
+		if updateErr := tx.Update(present, map[string]any{"title": "second"}); updateErr != nil {
+			return updateErr
 		}
 		return tx.Update(absent, map[string]any{"active": true})
 	})
@@ -94,11 +94,11 @@ func TestGlobalUpdatesNamedFieldsOfAnExistingDocumentOnly(t *testing.T) {
 		t.Fatalf("an update of an absent document: %v, want ErrMissing", err)
 	}
 	got = nil
-	if found, err := b.Store.ReadGlobal(t.Context(), absent, &got); err != nil || found {
-		t.Fatalf("an update created a document: %+v err=%v", got, err)
+	if found, readErr := b.Store.ReadGlobal(t.Context(), absent, &got); readErr != nil || found {
+		t.Fatalf("an update created a document: %+v err=%v", got, readErr)
 	}
-	if found, err := b.Store.ReadGlobal(t.Context(), present, &got); err != nil || !found || got["title"] != "first" {
-		t.Fatalf("the other update of the failed transaction was kept: %+v err=%v", got, err)
+	if found, readErr := b.Store.ReadGlobal(t.Context(), present, &got); readErr != nil || !found || got["title"] != "first" {
+		t.Fatalf("the other update of the failed transaction was kept: %+v err=%v", got, readErr)
 	}
 }
 
