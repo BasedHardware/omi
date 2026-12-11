@@ -16,17 +16,10 @@ tenant principal (G1, G2). Supersedes nothing in `account-lifecycle/requests/cut
 
 ## Ask
 
-0. **Code, in `cmd/apid` (captain).** Keep `refuseUnfencedCutover` (`cmd/apid/builder.go:142-156`) as the only G1/G2 startup
-   mechanism, and extend it:
-   - Tighten `config.go:76` to fail closed: `cutoverEnforced` is false only for unset or a trimmed, lowercased value in
-     {`""`, `off`, `0`, `false`, `no`}. Today it is true only for {`1`,`true`,`on`,`yes`}, so `enabled` reads as off.
-   - Read `DIRECTORY_ROUTING_MODE` in `readRaw` through the same `env` (`builder.Env`), untrimmed. `directoryRouting` is false only
-     when it is unset or exactly `off`.
-   - Call the refusal when either is on (`main.go:152`), with the key name in the error.
-   - Read `BYOK_FINGERPRINT_PEPPER` untrimmed in `readRaw` into `cfg.byokPepper` (for G3; `fence-port.md`).
-   - Tests: `auth-fences/DESIGN.md` §8 s1–s4.
-
-   All three keys are then listed by `apid -print-env` under `apid`, and print mode still never evaluates them.
+0. **Code.** Round 11 implements the G1/G2 refusal in `cmd/apid`. G1 accepts the exact off values in the design and refuses
+   tenant-capable routes and optional Firebase audiences when enabled. G2 accepts unset or exactly `off` and refuses startup
+   for any route set when enabled. Both keys appear under `apid` in `-print-env`. See [Round 12 wiring](round-12-wiring.md) for
+   the G3 config key, fence construction and remaining print-mode coverage.
 1. **GKE (N5).** Establish whether any GKE Python workload serves tenant HTTP or WebSocket through `get_current_user_uid` or the WS
    auth lanes (candidates by chart: `backend-listen`, `pusher`). For each one that does, read both keys on its ready pods with the same
    tier, and file it with the Cloud Run evidence above as the values-file evidence.

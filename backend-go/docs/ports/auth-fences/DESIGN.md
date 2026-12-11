@@ -16,8 +16,6 @@ Unit `auth-fences`. Lane `gp-33-auth-fences`. Adapter `internal/adapters/authfen
 (`lane/gp-28-account-lifecycle` `ee250520f934`, `account-lifecycle/DESIGN.md` §2 G1, which passed review as DESIGN OK), and `gp-27`
 (`lane/gp-27-entitlements` `bbbec199fe31`, `entitlements/DESIGN.md`).
 
-SECURITY-FINDING: count=4 (redacted — see private tracker SCA-8351)
-
 ## 1. Verdict
 
 | Fence | Python switch | Dynamic per-user or per-request state that can turn it on | Production evidence (`ro-prod`, read 2026-12-11T06:21Z, no user data) | Go answer |
@@ -53,7 +51,7 @@ A fence refusal spends no limiter slot, as in Python.
 Tenant-principal classes are those whose `Kind()` is not `KindService`, as `refuseUnfencedCutover` tests them: every class except
 `AuthNone`, `AuthInternalOIDC` and `AuthAdminKey`. A route with `Policy.OptionalFirebaseAudience` also blocks startup, whatever its classes.
 
-| `apix` class (`policy.go:47-70`) | Kind (`policy.go:85-97`) | Deletion gate | G1/G2 on: `apid` refuses to start if a mounted route lists it | G3 BYOK Admit | Python lane |
+| `apix` class (`policy.go:47-70`) | Kind (`policy.go:85-97`) | Deletion gate | G1 on: `apid` refuses to start if a mounted route lists it | G3 BYOK Admit | Python lane |
 | --- | --- | --- | --- | --- | --- |
 | `AuthFirebaseUser` | tenant | per `Policy.Deletion` | yes | **runs** | `endpoints.py:312-409`, `:412-465` |
 | `AuthAdminKeyUID` | tenant | per policy | yes | **runs** (the middleware's `verify_token` accepts the admin form, `endpoints.py:181-189`) | same dependency |
@@ -89,22 +87,16 @@ WebSocket codes are recorded for the WS lane only (`apix` mounts no WS route): d
 
 ## 3. G1 and G2: startup refusal
 
-There is one mechanism for both fences: Round 10's `refuseUnfencedCutover(units)` (`cmd/apid/builder.go:142-156`, called at
-`cmd/apid/main.go:152-156` after `mountAll` and before `newServer`). When a switch is on and any mounted route lists a class whose
-`Kind()` is not `KindService`, or sets `Policy.OptionalFirebaseAudience`, `serve` returns an error and the process exits before it
-listens. No route mounts, so service routes do not serve either. This is the captain's option (a)
-(`integration/answers/account-lifecycle-cutover-fence-evidence.md`). `authfences` has no G1/G2 code, no `Fence`, no route
-refusal and no metric. The changes to `cmd/apid` are the captain's, as code
-([`requests/startup-fence-evidence.md`](requests/startup-fence-evidence.md) ask 0):
+Round 11's `refuseUnfencedCutover(cfg, units)` runs before `newServer`. With G2 on, it refuses startup for every route set, including
+an empty one. With G1 on, it refuses startup when a mounted route lists a class whose `Kind()` is not `KindService`, or sets
+`Policy.OptionalFirebaseAudience`. The refusal names the triggering flag. Both switches are read through `builder.Env` in `readRaw`.
 
-| Key | Read | Go treats as off | Anything else |
-| --- | --- | --- | --- |
-| `ACCOUNT_CUTOVER_ENFORCEMENT` | already through `builder.Env` (`readRaw`, `config.go:76`; `printOnly` calls `readRaw(b.Env)`, `main.go:78`) | unset, or trimmed and lowercased ∈ {`""`, `off`, `0`, `false`, `no`} | on. **Change:** today `config.go:76` tests Python's on-set {`1`,`true`,`on`,`yes`}, so an ambiguous value such as `enabled` reads as off in Go. The off-set inverts that, so the parse fails closed. It is a strict superset of Python's on-set. |
-| `DIRECTORY_ROUTING_MODE` | **new**, in `readRaw` through the same `env`, untrimmed | unset, or exactly `off` | on. Includes set-but-empty `""`, `OFF` and ` off`. Python raises for every value outside {`off`,`new_owners`} and answers 503 (`config/directory_routing.py:9-22`, `endpoints.py:60-68`), so refusing is the equivalent outcome. |
+| Key | Go treats as off | Anything else |
+| --- | --- | --- |
+| `ACCOUNT_CUTOVER_ENFORCEMENT` | Unset or exactly one of `""`, `off`, `0`, `false`, `no` | On. The value is read without trimming or case conversion. |
+| `DIRECTORY_ROUTING_MODE` | Unset or exactly `off` | On. Includes set-but-empty `""`, `OFF` and ` off`. |
 
-Because both keys are read in `readRaw` under unit `apid`, `apid -print-env` lists them, and `-print-env`/`-print-routes` never
-evaluate them. `main.go:152` becomes `if cfg.cutoverEnforced || cfg.directoryRouting`. The error names the key that is on, so the
-function takes the key name for its message. Nothing else about it changes: the class test, the optional-audience test and the call site stay.
+`-print-env` lists both keys under `apid`. Print mode skips the startup refusal and server construction.
 
 Zero reads ever. Python's exemptions (the always-reachable prefixes `access.py:29-37`, also skipped by G2 at `endpoints.py:58`, and the
 deletion-status dependency `endpoints.py:216-243`) are not served by Go either. That fails closed.
@@ -210,17 +202,17 @@ func (b *BYOK) For(method, pattern string, p apix.Policy) (apix.Admit, error)
 func (b *BYOK) Invalidate(uid string)
 
 // Fences is the whole wiring: today, the BYOK fence alone.
-func Fences(pepper string, docs *docstore.Store, c clock.Clock, reg prometheus.Registerer) ([]apix.Fence, error)
+func Fences(pepper string, root TenantRootReader, c clock.Clock, reg prometheus.Registerer) ([]apix.Fence, error)
 ```
 
-The `Admit` builds the `docstore.Live` from its own arguments: `Err()` is `ctx.Err()`, and `Tenant()` is `Principal.Tenant`. The store
-reads `users/{live.Tenant()}`, so a fence can read only the tenant the shell authenticated.
+The adapter builds the `docstore.Live` from the bounded request context and authenticated principal. `Err()` is the read context
+error, and `Tenant()` is `Principal.Tenant`. The store reads `users/{live.Tenant()}` for the tenant the shell authenticated.
 
 `apix` changes are the captain's ([`requests/fence-port.md`](requests/fence-port.md)): `Fence{Name; For}` with `For` returning
 `(Admit, error)` or `(nil, nil)`, `Admit func(ctx, Principal, Input) (Principal, *Error)`, `Principal.Keys []string`, `Policy.BYOK
 BYOKMode`, and `Config.Fences []Fence`. The shell refuses with 500 `unknown` when an `Admit` changes anything but `Keys`.
 
-**Captain wiring**, in `newServer` before `apix.New` (`cmd/apid/main.go:182`; `builder.go` builds no server):
+**[Captain Round 12 wiring](requests/round-12-wiring.md)**, in `newServer` before `apix.New` (`cmd/apid/main.go:182`; `builder.go` builds no server):
 
 ```go
 fences, err := authfences.Fences(cfg.byokPepper, b.Docs, b.Clock, b.Metrics)
@@ -247,7 +239,10 @@ even though print mode never builds the fence. A `For` error fails `server.Mount
 
 - Process cache: TTL 30 s and 1024 entries, the same as Python (`byok.py:72-74`). It stores `State`, never the decision: activity
   is evaluated against `now` on every request, as Python does with cached state. Errors are not cached. Misses are singleflighted per uid.
-- Bound: reads/day ≤ instances × distinct uids sending BYOK headers × 2880. Each read is counted in `apid_byok_state_reads_total{result=hit|miss|error|malformed}`.
+- With no invalidations, errors or capacity evictions, each instance attempts at most one read per tenant per 30 s. Each request
+  can start at most one read, including when a cache entry is evicted, invalidated or unavailable. The counter
+  `apid_byok_state_reads_total{result=hit|miss|error|malformed}` records cache hits and read outcomes, and
+  `apid_byok_cache_evictions_total` counts capacity evictions.
 - Go does not read Python's Redis `subscription_cache` (`database/users.py:387-397`, `fsr_read_cache.py:271-336`). Reading Firestore
   is fresher. Go's staleness is ≤ 30 s. Python's is ≤ 30 s in process plus ≤ 60 s in Redis (`fsr_read_cache.py:174`), and the Redis part is
   lever-gated (`firestore_read_levers.py:132-143`).
@@ -264,7 +259,7 @@ even though print mode never builds the fence. A `For` error fails `server.Mount
 | --- | --- | --- |
 | Slice 2: R7 `/v1/users/me/usage-quota` | `BYOKValidate` (default) | `call.Principal().Keys` contains `anthropic` → `Free (BYOK)` quota. Python reads `request_has_byok_provider`, which requires *validated* keys (`subscription.py:209-211`), and `Keys` holds only validated providers. |
 | Slice 2: R8/R9 `/v1/users/budget-choice` | `BYOKRecovery` (path in `byok.py:112-120`) | `Keys` contains `deepgram` → allowance `byok`. A mismatch never refuses and yields `Keys=nil`. |
-| Slice 3: R10/R11 `/v1/users/me/byok-active` | `BYOKRecovery`; `Invalidate`; pepper parity; writer fence | The write runs inside `redisx.Writing(ctx,"subscription_cache",uid,fn)` (`entitlements/requests/fsr-writer-fence.md`; Python `fsr_read_cache.py:339-382`, `database/users.py:442-460`), then calls `BYOK.Invalidate(uid)` whether or not the write succeeded. Go peppers with the **same** `BYOK_FINGERPRINT_PEPPER` ref as Python ([`requests/byok-pepper-parity.md`](requests/byok-pepper-parity.md)). The pepper-parity preflight's output, including whether a secret ref is present, stays on the private tracker (SCA-8351) and in operator logs, never in public docs. |
+| Slice 3: R10/R11 `/v1/users/me/byok-active` | `BYOKRecovery`; `Invalidate`; pepper parity; writer fence | The write runs inside `redisx.Writing(ctx,"subscription_cache",uid,fn)` (`entitlements/requests/fsr-writer-fence.md`; Python `fsr_read_cache.py:339-382`, `database/users.py:442-460`), then calls `BYOK.Invalidate(uid)` whether or not the write succeeded. Go peppers with the **same** `BYOK_FINGERPRINT_PEPPER` ref as Python ([`requests/byok-pepper-parity.md`](requests/byok-pepper-parity.md)). |
 
 Cross-instance staleness after an enrolment (≤ 30 s) equals Python's. `gp-27` R12 stays on Python.
 
@@ -318,15 +313,14 @@ e2 50 concurrent misses → 1 read; e3 emulator stopped or 2 s stall → admit n
 e4 `Invalidate` → next request reads; e5 D1 order (deleting account and mismatch → gate 403); e6 a BYOK refusal leaves the Redis
 limiter counter unchanged; e7 a fence that rewrites the Tenant → 500 `unknown`; e8 an `AuthDevAPIKey` route with BYOK headers → 0 reads.
 
-Startup (`cmd/apid`): s1 `readConfig` with `ACCOUNT_CUTOVER_ENFORCEMENT` ∈ {`1`,`true`,` ON `,`yes`,`enabled`,`2`} → enforced; with unset,
-`""`, `off`, ` OFF `, `0`, `false`, `no` → not enforced; s2 `DIRECTORY_ROUTING_MODE` ∈ {`new_owners`,`""`,`OFF`,` off`,`x`} → on, unset or
-`off` → off; s3 with either on, `run` returns an error naming that key and never listens when one route of **each** of the seven
-tenant-principal classes, or one `AuthNone` route with `OptionalFirebaseAudience`, is mounted, while a set of only `AuthNone`/
-`AuthInternalOIDC`/`AuthAdminKey` routes is accepted (the existing `TestCutoverEnforcementRefusesEachTenantCapableAuthClass`,
-extended to G2 and the audience flag); s4 `-print-env` with nil `Docs` exits 0 and lists `ACCOUNT_CUTOVER_ENFORCEMENT`,
+Startup (`cmd/apid`): s1 `readConfig` with `ACCOUNT_CUTOVER_ENFORCEMENT` ∈ {`1`, `true`, ` ON `, `yes`, `enabled`, `2`, ` OFF `}
+enforces G1; unset or the exact values `""`, `off`, `0`, `false`, `no` leave it off. s2 `DIRECTORY_ROUTING_MODE` ∈
+{`new_owners`, `""`, `OFF`, ` off`, `x`} enables G2; unset or `off` leaves it off. s3 G1 on refuses each of the seven
+tenant-capable classes and `AuthNone` with `OptionalFirebaseAudience`, and permits service-only routes without the audience
+flag. G2 on refuses every route set, including service-only and empty sets. s4 `-print-env` with nil `Docs` exits 0 and lists `ACCOUNT_CUTOVER_ENFORCEMENT`,
 `DIRECTORY_ROUTING_MODE` and `BYOK_FINGERPRINT_PEPPER` under `apid`, and `-print-routes` with nil `Docs` exits 0 (N4); s5 `BYOKRecovery` on
-a non-recovery path, or a recovery path without it → `Mount` error; s6 drift test: the Go recovery list equals `byok.py:112-120`, pinned
-in the parity corpus; s7 `NewBYOK` with a nil store or a non-UTF-8 pepper → `newServer` returns the error and `serve` never listens (N4).
+a non-recovery path, or a recovery path without it → `Mount` error; s6 drift test: the Go recovery list equals the five
+paths in `backend/utils/byok.py`; s7 `NewBYOK` with a nil store or a non-UTF-8 pepper → `newServer` returns the error and `serve` never listens (N4).
 
 Parity (`parityd` against Python, same emulator): cases b7–b15 over bearer requests on one mounted `AuthFirebaseUser` route
 (`edge` `GET /v1/flags`) and on `gp-27` R8 for recovery. Status and body must be equal, except D1–D3 rows, which are asserted as declared. Cross-runtime:
@@ -344,3 +338,4 @@ equal to Python's 403 BYOK share on the same routes.
 | [`requests/docstore-user-root-read.md`](requests/docstore-user-root-read.md) | `gp-00-captain` (`docstore` owner) | Slice 1 (the 1-read G3 budget) |
 | [`requests/startup-fence-evidence.md`](requests/startup-fence-evidence.md) | `gp-00-captain`, coordinating thread | every tenant-principal route (`refuseUnfencedCutover` extension and G1 parse, GKE evidence, flip order, preflight, README state) |
 | [`requests/byok-pepper-parity.md`](requests/byok-pepper-parity.md) | `gp-00-captain`, `gp-27-entitlements` | `gp-27` Slice 3 |
+| [`requests/round-12-wiring.md`](requests/round-12-wiring.md) | `gp-00-captain` | Slice 1 wiring and process-level verification |
