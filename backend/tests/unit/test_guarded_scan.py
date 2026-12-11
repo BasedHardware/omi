@@ -252,3 +252,14 @@ def test_reset_all_cursors_starts_every_scan_at_the_head():
     assert scan.cursor is not None
     guarded_scan.reset_all_cursors()
     assert scan.cursor is None
+
+
+def test_a_pass_can_override_the_page_count_and_progress_budget():
+    """A caller that reads its bounds at pass time (the overflow pump's module knobs) gets exactly them."""
+    rows = Rows([(n, f'go-{n}') for n in range(5)])
+    scan = GuardedScan('test_pass_bounds', page_size=100, max_pages=4, progress_budget=400)
+    result = scan.run(rows.fetch, lambda row: True, key, page_size=2, max_pages=1, progress_budget=2)
+    assert (result.pages, result.read, result.progressed, result.complete) == (1, 2, 2, False)
+    assert scan.cursor == (1, 'go-1')
+    second = scan.run(rows.fetch, lambda row: True, key, page_size=2, max_pages=1, progress_budget=2)
+    assert (second.read, rows.fetches[-1]) == (2, (1, 'go-1'))

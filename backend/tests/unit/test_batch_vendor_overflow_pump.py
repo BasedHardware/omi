@@ -377,7 +377,7 @@ def test_rows_held_for_a_full_vendor_do_not_hide_rows_another_vendor_can_take(st
 
 def test_the_stuck_scan_is_bounded_and_the_next_pass_resumes_past_it(store, monkeypatch):
     monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
-    monkeypatch.setattr(pump.PUMP_SCAN, 'max_pages', 2)
+    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)  # Read at pass time, like the page size.
     for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
         gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)

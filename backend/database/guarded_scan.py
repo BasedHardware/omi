@@ -200,6 +200,8 @@ class GuardedScan(Generic[Row]):
         clock: Callable[[], float] = time.monotonic,
         log: bool = True,
         page_size: int | None = None,
+        max_pages: int | None = None,
+        progress_budget: int | None = None,
     ) -> ScanPass:
         """Run one pass. ``fetch(after, limit)`` returns due rows after ``after`` (``None``: the head),
         oldest first; ``key(row)`` is the value the next page starts after. A handler that returns a
@@ -207,9 +209,15 @@ class GuardedScan(Generic[Row]):
         and the scan moves on; ``propagate`` types, anything outside ``catch`` and errors from ``fetch``
         (a failed page read is the caller's existing retry path) end the pass. ``page_size`` overrides the
         configured page for this pass; a caller whose fetch returns fewer rows than the configured page
-        must pass it, or a full short fetch reads as the end of the due rows."""
+        must pass it, or a full short fetch reads as the end of the due rows. ``max_pages`` and
+        ``progress_budget`` override the configured bounds for this pass, for a caller that reads its
+        bounds at pass time."""
         size = self.page_size if page_size is None else max(1, page_size)
-        budget = size if self.progress_budget is None else self.progress_budget
+        pages_cap = self.max_pages if max_pages is None else max(1, max_pages)
+        if progress_budget is not None:
+            budget = max(1, progress_budget)
+        else:
+            budget = size if self.progress_budget is None else self.progress_budget
         result = ScanPass(self.loop, extra=extra if extra is not None else Tally())
         is_legacy = legacy(self.loop)
         started = clock()
@@ -232,7 +240,7 @@ class GuardedScan(Generic[Row]):
         prev = start
         ended_early = False
         try:
-            while result.pages < (1 if is_legacy else self.max_pages):
+            while result.pages < (1 if is_legacy else pages_cap):
                 rows = list(fetch(after, size))
                 result.pages += 1
                 result.read += len(rows)
@@ -256,7 +264,7 @@ class GuardedScan(Generic[Row]):
         finally:
             if not is_legacy:
                 with self._lock:
-                    if held and (hold != start or (result.pages < self.max_pages and not result.complete)):
+                    if held and (hold != start or (result.pages < pages_cap and not result.complete)):
                         # Held rows go first next pass: at a row past this pass's start (the scan still
                         # advances), or at the start when the pass stopped early. When the first held row
                         # is this pass's start and the pass read every page it may, or reached the end,

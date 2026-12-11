@@ -337,6 +337,10 @@ def run_pass(
             pump_one,
             key=lambda job: (job[OVERFLOW_DUE_FIELD], job['segment_id']),
             stop=lambda: result.moved >= MAX_MOVES_PER_PASS or not any(free.values()),
+            # The bounds are read at pass time, as the pump read them before the guarded scan.
+            page_size=AGED_READY_SCAN_LIMIT,
+            max_pages=STUCK_SCAN_PAGES,
+            progress_budget=STUCK_SCAN_PAGES * AGED_READY_SCAN_LIMIT,
         )
         result.scanned = scan.read
         for row_id, wake_token in wakes.items():
