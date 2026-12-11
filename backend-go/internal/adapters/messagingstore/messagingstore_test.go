@@ -1,7 +1,6 @@
 package messagingstore_test
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"slices"
@@ -19,11 +18,6 @@ var (
 	cutoff = now.Add(-30 * 24 * time.Hour)
 	cut    = messagingmaint.Cut{Now: now, Cutoff: cutoff}
 )
-
-func store(b docstoretest.Bench) (messagingstore.Store, emulatorTree) {
-	tree := newEmulatorTree(b)
-	return messagingstore.Store{Docs: b.Store, Unowned: tree}, tree
-}
 
 func guard(t *testing.T) queue.Guarded {
 	t.Helper()
@@ -79,7 +73,7 @@ func paths(rows []messagingmaint.Candidate) []string {
 func TestCandidatesAreOldestFirstAndResumeFromACursor(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	// Two proofs share an expiry, so the path breaks the tie; one has not expired.
 	seedProof(t, b, "proof-test-c", "uid-test-a", now.Add(-time.Minute))
 	seedProof(t, b, "proof-test-a", "uid-test-a", now.Add(-time.Hour))
@@ -103,7 +97,7 @@ func TestCandidatesAreOldestFirstAndResumeFromACursor(t *testing.T) {
 func TestEachPassScansOnlyWhatItsStoredFilterMatches(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seedIdentity(t, b, "identity-test-silent", cutoff, nil)
 	seedIdentity(t, b, "identity-test-recent", cutoff.Add(time.Second), nil)
 	seedIdentity(t, b, "identity-test-active", cutoff.Add(-time.Hour), map[string]any{"active": true, "uid": "uid-test-a"})
@@ -135,7 +129,7 @@ func TestEachPassScansOnlyWhatItsStoredFilterMatches(t *testing.T) {
 func TestProofAndWaitlistOfADeletingOwnerAreKeptAndCounted(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seedProof(t, b, "proof-test-a", "uid-test-a", now)
 	seedProof(t, b, "proof-test-b", "uid-test-b", now)
 	seed(t, b, "users/uid-test-a/channel_waitlist/imessage", map[string]any{"expires_at": now})
@@ -184,7 +178,7 @@ func TestProofAndWaitlistOfADeletingOwnerAreKeptAndCounted(t *testing.T) {
 func TestAProofWithoutAUsableOwnerIsKeptAsMalformed(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seed(t, b, "channel_link_proofs/proof-test-1", map[string]any{"expires_at": now})
 	for _, owner := range []string{"", "a/b", ".."} {
 		c := messagingmaint.Candidate{Pass: messagingmaint.PassProofs, Path: "channel_link_proofs/proof-test-1", At: now, Owner: owner}
@@ -205,7 +199,7 @@ func identityOf(id string) messagingmaint.Candidate {
 func TestPurgeRechecksTheIdentityAndRemovesItsWholeSubtree(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seedIdentity(t, b, "identity-test-silent", cutoff, nil)
 	seedRow(t, b, "identity-test-silent", "row-test-pending", "pending", nil)
 	seedRow(t, b, "identity-test-silent", "row-test-done", "done", map[string]any{"done_at": now})
@@ -246,7 +240,7 @@ func TestPurgeRechecksTheIdentityAndRemovesItsWholeSubtree(t *testing.T) {
 func TestAnInterruptedPurgeIsFinishedByTheNextCall(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	// What a purge leaves when it dies after the mark and part of the subtree.
 	seedIdentity(t, b, "identity-test-1", cutoff.Add(-time.Hour), map[string]any{"cleanup_pending": true})
 	seedRow(t, b, "identity-test-1", "row-test-left", "pending", nil)
@@ -262,24 +256,24 @@ func TestAnInterruptedPurgeIsFinishedByTheNextCall(t *testing.T) {
 func TestPurgeStopsWhenTheIdentityWasRecreated(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, tree := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seedIdentity(t, b, "identity-test-1", cutoff.Add(-time.Hour), nil)
 	seedRow(t, b, "identity-test-1", "row-test-old", "done", map[string]any{"done_at": now})
 	// After this purge sets the mark (call 1), another deleter finishes the purge and the
 	// sender writes again: a fresh identity with a pending message, and no mark.
-	tree.before = func(n int32) {
-		if n != 2 {
-			return
+	calls := 0
+	s.Docs = treeProbe{Store: b.Store, before: func() error {
+		calls++
+		if calls != 2 {
+			return nil
 		}
-		for _, path := range []string{"channel_identities/identity-test-1/inbox/row-test-old", "channel_identities/identity-test-1"} {
-			if _, err := b.Raw.Doc(path).Delete(context.Background()); err != nil {
-				t.Error(err)
-			}
+		if got, err := (messagingstore.Store{Docs: b.Store}).Remove(t.Context(), guard(t), identityOf("identity-test-1"), cut); err != nil || got != messagingmaint.Removed {
+			t.Fatalf("overlapping purge: %s, %v", got, err)
 		}
 		seedIdentity(t, b, "identity-test-1", now, nil)
 		seedRow(t, b, "identity-test-1", "row-test-new", "pending", nil)
-	}
-	s.Unowned = tree
+		return nil
+	}}
 	got, err := s.Remove(t.Context(), guard(t), identityOf("identity-test-1"), cut)
 	if err != nil || got != messagingmaint.Gone {
 		t.Fatalf("purge: %s, %v; want gone and nothing deleted", got, err)
@@ -293,7 +287,7 @@ func TestPurgeStopsWhenTheIdentityWasRecreated(t *testing.T) {
 func TestAnInboxRowIsDeletedAloneAndOnlyUnderAnIdentity(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seedIdentity(t, b, "identity-test-1", now, map[string]any{"active": true, "uid": "uid-test-a"})
 	seedRow(t, b, "identity-test-1", "row-test-done", "done", map[string]any{"done_at": cutoff})
 	seedRow(t, b, "identity-test-1", "row-test-other", "done", map[string]any{"done_at": now})
@@ -315,39 +309,10 @@ func TestAnInboxRowIsDeletedAloneAndOnlyUnderAnIdentity(t *testing.T) {
 	}
 }
 
-func TestWithoutUnownedWritesTheIdentityAndInboxPassesFailClosed(t *testing.T) {
-	t.Parallel()
-	b := docstoretest.Open(t)
-	s := messagingstore.Store{Docs: b.Store, Unowned: messagingstore.NotYet{}}
-	seedIdentity(t, b, "identity-test-1", cutoff, nil)
-	seedRow(t, b, "identity-test-1", "row-test-done", "done", map[string]any{"done_at": cutoff})
-	for _, c := range []messagingmaint.Candidate{
-		identityOf("identity-test-1"),
-		{Pass: messagingmaint.PassInbox, Path: "channel_identities/identity-test-1/inbox/row-test-done", At: cutoff, Status: "done"},
-	} {
-		_, err := s.Remove(t.Context(), guard(t), c, cut)
-		if !errors.Is(err, messagingstore.ErrUnowned) {
-			t.Fatalf("%s: %v, want ErrUnowned", c.Path, err)
-		}
-		if got := outcomeOf(t, err); got != queue.Fail(messagingstore.CauseRejected) {
-			t.Fatalf("%s: outcome %#v, want a failure that will not be retried", c.Path, got)
-		}
-	}
-	if left := documents(t, b); len(left) != 2 {
-		t.Fatalf("documents left = %v: nothing may be deleted without the transaction", left)
-	}
-	// The passes that need no unowned write still work.
-	seedProof(t, b, "proof-test-a", "uid-test-a", now)
-	c := messagingmaint.Candidate{Pass: messagingmaint.PassProofs, Path: "channel_link_proofs/proof-test-a", At: now, Owner: "uid-test-a"}
-	if got, err := s.Remove(t.Context(), guard(t), c, cut); err != nil || got != messagingmaint.Removed {
-		t.Fatalf("proof: %s, %v", got, err)
-	}
-}
-
 func TestAnEndedGuardReadsAndDeletesNothing(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	seedProof(t, b, "proof-test-a", "uid-test-a", now)
 	var ended queue.Guarded
 	if _, err := s.Candidates(t.Context(), ended, messagingmaint.Query{Pass: messagingmaint.PassProofs, Cut: cut, Limit: 10}); !errors.Is(err, queue.ErrLease) {
@@ -365,7 +330,7 @@ func TestAnEndedGuardReadsAndDeletesNothing(t *testing.T) {
 func TestAScanTheStoreRefusesIsClassifiedAsRejected(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
-	s, _ := store(b)
+	s := messagingstore.Store{Docs: b.Store}
 	for name, q := range map[string]messagingmaint.Query{
 		"a page larger than the store allows": {Pass: messagingmaint.PassProofs, Cut: cut, Limit: 501},
 		"a pass the store does not know":      {Pass: "albums", Cut: cut, Limit: 10},
