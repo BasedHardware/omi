@@ -995,6 +995,12 @@ jobs:
           ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
           persist-credentials: false
 
+      - uses: actions/setup-go@v7
+        if: hashFiles('backend-go/scripts/workerd-fingerprint.sh') != ''
+        with:
+          go-version-file: backend-go/go.mod
+          cache: false
+
       - name: Google Auth (WIF)
         uses: google-github-actions/auth@v3
         with:
@@ -1017,16 +1023,20 @@ jobs:
           [[ "$ADMITTED_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$ADMITTED_SHA" ]]
           repository="gcr.io/based-hardware/workerd"
           image="$repository:${ADMITTED_SHA:0:7}"
-          # SCA-3883: the build context is backend-go/ only, so its git tree identifies the
-          # image. A later admitted SHA with the same tree reuses the published digest instead
-          # of rebuilding, and a Release go-ahead bound to {digest, backend_go_tree} survives
-          # main moving. The tree also covers the chart and values-prod.yaml. The build
-          # invocation below is outside the tree: bump recipe when it changes, so old images
-          # are not reused for a new recipe.
-          recipe=v1
-          tree="$(git rev-parse "$ADMITTED_SHA:backend-go")"
-          [[ "$tree" =~ ^[a-f0-9]{40}$ ]]
-          tree_image="$repository:tree-$recipe-${tree:0:20}"
+          # SCA-3883: reuse covers the release charts and all three binaries.
+          # Bump the tag version when the build invocation changes.
+          identity_label=omi.workerd.build-inputs
+          if [[ -f backend-go/scripts/workerd-fingerprint.sh ]]; then
+            fingerprint="$(bash backend-go/scripts/workerd-fingerprint.sh "$ADMITTED_SHA")"
+            reuse_image="$repository:inputs-v2-${fingerprint:0:20}"
+          else
+            # An admitted SHA from before the scoped recipe still uses the original
+            # label and verifier. Keep its existing published image discoverable.
+            identity_label=omi.workerd.backend-go-tree
+            fingerprint="$(git rev-parse "$ADMITTED_SHA:backend-go")"
+            reuse_image="$repository:tree-v1-${fingerprint:0:20}"
+          fi
+          [[ "$fingerprint" =~ ^[a-f0-9]{40}$ ]]
 
           describe() {
             gcloud container images describe "$1" --format='value(image_summary.digest)' 2>"$RUNNER_TEMP/workerd-describe.err"
@@ -1045,20 +1055,25 @@ jobs:
           }
 
           outcome=''
-          if digest="$(describe "$tree_image")"; then
+          if digest="$(describe "$reuse_image")"; then
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-            recorded_tree="$(label "$digest" omi.workerd.backend-go-tree)"
-            if [[ "$recorded_tree" != "$tree" ]]; then
-              echo "::error::Existing workerd tree tag has a different backend-go tree."
+            recorded_inputs="$(label "$digest" "$identity_label")"
+            if [[ "$recorded_inputs" != "$fingerprint" ]]; then
+              echo "::error::Existing workerd reuse tag has different build inputs."
               exit 1
             fi
             # Keep the per-SHA tag reachable for this admitted SHA too.
-            if [[ -z "$(describe "$image")" ]]; then
+            if sha_digest="$(describe "$image")"; then
+              [[ "$sha_digest" == "$digest" ]] || {
+                echo "::error::Existing workerd SHA tag points to a different digest."
+                exit 1
+              }
+            else
               missing "$image" || { cat "$RUNNER_TEMP/workerd-describe.err" >&2; exit 1; }
               gcloud container images add-tag --quiet "$repository@$digest" "$image"
             fi
             outcome=reused
-          elif ! missing "$tree_image"; then
+          elif ! missing "$reuse_image"; then
             cat "$RUNNER_TEMP/workerd-describe.err" >&2
             exit 1
           elif digest="$(describe "$image")"; then
@@ -1068,24 +1083,24 @@ jobs:
               echo "::error::Existing workerd tag has a different source revision."
               exit 1
             fi
-            # An image published before tree labels has none ("<no value>") and stays usable for
-            # its own SHA only. A present label must match, and then the tree tag is added.
-            recorded_tree="$(label "$digest" omi.workerd.backend-go-tree)"
-            if [[ "$recorded_tree" == "$tree" ]]; then
-              gcloud container images add-tag --quiet "$repository@$digest" "$tree_image"
-            elif [[ -n "$recorded_tree" && "$recorded_tree" != '<no value>' ]]; then
-              echo "::error::Existing workerd SHA tag has a different backend-go tree."
+            # A legacy image stays usable for its own SHA. Only a matching scoped label
+            # permits reuse across commits.
+            recorded_inputs="$(label "$digest" "$identity_label")"
+            if [[ "$recorded_inputs" == "$fingerprint" ]]; then
+              gcloud container images add-tag --quiet "$repository@$digest" "$reuse_image"
+            elif [[ -n "$recorded_inputs" && "$recorded_inputs" != '<no value>' ]]; then
+              echo "::error::Existing workerd SHA tag has different build inputs."
               exit 1
             fi
             outcome=existing
           elif missing "$image"; then
             docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA" \
-              --label "omi.workerd.backend-go-tree=$tree" \
+              --label "$identity_label=$fingerprint" \
               --tag "$image" --file backend-go/Dockerfile backend-go
             docker push "$image"
             digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-            gcloud container images add-tag --quiet "$repository@$digest" "$tree_image"
+            gcloud container images add-tag --quiet "$repository@$digest" "$reuse_image"
             outcome=built
           else
             cat "$RUNNER_TEMP/workerd-describe.err" >&2
@@ -1097,7 +1112,7 @@ jobs:
             echo "### Workerd production image published"
             echo "- Admitted SHA: \`$ADMITTED_SHA\`"
             echo "- Image revision: \`$image_revision\` ($outcome)"
-            echo "- backend-go tree: \`$tree\`"
+            echo "- Build inputs: \`$fingerprint\`"
             echo "- Image: \`$repository@$digest\`"
             echo "- Release identity: \`backend-go/deploy/workerd/release-identity.sh --digest $digest --ref $ADMITTED_SHA --verify-image $repository --check-worktree\` plus the same \`-f\` files as the install"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -1182,6 +1197,12 @@ jobs:
             echo "RELEASE_VALUES=" >> "$GITHUB_ENV"
           fi
           echo "### Release \`$RELEASE\` ($ACTION), chart \`$CHART\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-go@v7
+        if: env.ACTION == 'install' && hashFiles('backend-go/scripts/workerd-fingerprint.sh') != ''
+        with:
+          go-version-file: backend-go/go.mod
+          cache: false
 
       - name: Install Helm
         uses: azure/setup-helm@v5

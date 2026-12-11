@@ -9,16 +9,15 @@
 # The defaults are deploy/workerd and prod-omi-workerd.
 #
 # Output: one JSON object with:
-#   backend_go_tree  git tree of backend-go/ at --ref (the image build context, this chart and
-#                    values-prod.yaml)
+#   backend_go_tree  scoped workerd build fingerprint at --ref, or the tree for legacy images
 #   digest           the image digest
 #   helm_version     the helm client that rendered (render output can differ across versions)
 #   rendered_sha256  sha256 of the production manifest rendered from that tree with the digest
 #                    and the same -f files passed to the matching `helm upgrade --install`
 # A go-ahead names the whole object. It stays valid while main moves, as long as rerunning this
-# script at install time prints the same object. --verify-image also checks that the digest's
-# omi.workerd.backend-go-tree label equals backend_go_tree (needs registry read access). An image
-# published before tree labels passes only if its revision label is exactly the --ref commit.
+# script at install time prints the same object. --verify-image checks the digest's
+# omi.workerd.build-inputs label, or validates the original tree label on legacy images.
+# An image without either label requires an exact revision match.
 # --check-worktree refuses unless the checkout's backend-go/ (tracked and untracked files) equals
 # the --ref tree; use it at install time, because helm installs from the working copy.
 # Any failure (unknown ref, unreadable values, render error, label mismatch or unreadable
@@ -66,16 +65,30 @@ fi
 image_label() {
   docker buildx imagetools inspect "$verify_repo@$digest" --format "{{ index .Image.Config.Labels \"$1\" }}"
 }
-if [[ -n "$verify_repo" ]]; then
-  label="$(image_label omi.workerd.backend-go-tree)" || {
-    echo "cannot read the backend-go tree label of $verify_repo@$digest" >&2; exit 1; }
-  if [[ -z "$label" || "$label" == '<no value>' ]]; then
-    revision="$(image_label org.opencontainers.image.revision)" || {
-      echo "cannot read the revision label of $verify_repo@$digest" >&2; exit 1; }
-    [[ "$revision" == "$commit" ]] || {
-      echo "unlabelled digest was built from '$revision', not $commit" >&2; exit 1; }
-  elif [[ "$label" != "$tree" ]]; then
-    echo "digest was built from backend-go tree '$label', not $tree" >&2; exit 1
+fingerprint() {
+  bash "$repo/backend-go/scripts/workerd-fingerprint.sh" "$commit"
+}
+identity="$tree"
+if [[ -z "$verify_repo" ]]; then
+  identity="$(fingerprint)"
+else
+  scoped="$(image_label omi.workerd.build-inputs)" || {
+    echo "cannot read the build input label of $verify_repo@$digest" >&2; exit 1; }
+  if [[ -n "$scoped" && "$scoped" != '<no value>' ]]; then
+    identity="$(fingerprint)"
+    [[ "$scoped" == "$identity" ]] || {
+      echo 'digest has different workerd build inputs' >&2; exit 1; }
+  else
+    label="$(image_label omi.workerd.backend-go-tree)" || {
+      echo "cannot read the backend-go tree label of $verify_repo@$digest" >&2; exit 1; }
+    if [[ -z "$label" || "$label" == '<no value>' ]]; then
+      revision="$(image_label org.opencontainers.image.revision)" || {
+        echo "cannot read the revision label of $verify_repo@$digest" >&2; exit 1; }
+      [[ "$revision" == "$commit" ]] || {
+        echo "unlabelled digest was built from '$revision', not $commit" >&2; exit 1; }
+    elif [[ "$label" != "$tree" ]]; then
+      echo "digest was built from backend-go tree '$label', not $tree" >&2; exit 1
+    fi
   fi
 fi
 
@@ -93,4 +106,4 @@ rendered="$(helm template "$release" "$chart" --namespace prod-omi-backend \
 rendered_sha256="$(printf '%s' "$rendered" | shasum -a 256 | cut -d' ' -f1)"
 
 printf '{"backend_go_tree":"%s","digest":"%s","helm_version":"%s","rendered_sha256":"%s"}\n' \
-  "$tree" "$digest" "$helm_version" "$rendered_sha256"
+  "$identity" "$digest" "$helm_version" "$rendered_sha256"

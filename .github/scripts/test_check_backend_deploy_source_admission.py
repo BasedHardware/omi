@@ -384,27 +384,27 @@ class WorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("workerd publish must not touch a serving surface: kubectl", CHECKER.validate(root))
 
-    def test_workerd_publish_keys_images_by_backend_go_tree(self) -> None:
+    def test_workerd_publish_keys_images_by_build_inputs(self) -> None:
         root = self.fixture_root()
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            '--label "omi.workerd.backend-go-tree=$tree"',
-            '--label "omi.workerd.unused=$tree"',
+            '--label "$identity_label=$fingerprint"',
+            '--label "omi.workerd.unused=$fingerprint"',
         )
         self.assertIn(
-            'workerd publish must retain --label "omi.workerd.backend-go-tree=$tree"',
+            'workerd publish must retain --label "$identity_label=$fingerprint"',
             CHECKER.validate(root),
         )
         root = self.fixture_root()
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            'tree_image="$repository:tree-$recipe-${tree:0:20}"',
-            'tree_image="$image"',
+            'reuse_image="$repository:inputs-v2-${fingerprint:0:20}"',
+            'reuse_image="$image"',
         )
         self.assertIn(
-            'workerd publish must retain tree_image="$repository:tree-$recipe-${tree:0:20}"',
+            'workerd publish must retain reuse_image="$repository:inputs-v2-${fingerprint:0:20}"',
             CHECKER.validate(root),
         )
 

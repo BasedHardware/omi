@@ -118,14 +118,12 @@ backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <
   --verify-image gcr.io/based-hardware/workerd --check-worktree [-f <Release values file> ...]
 ```
 
-The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
-that the matching `helm upgrade --install` passes after `values-prod.yaml`. The baseline install
-uses no additional values. Each install
-then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
-label is not `backend_go_tree`. An image published before tree labels passes only when its revision
-label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
-equals the `--ref` tree, because the install commands below use the working-copy chart. Run the
-install from a clean checkout of the admitted SHA.
+The identity contains `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass the same
+`-f` files as the install, in order. `backend_go_tree` carries the scoped build fingerprint for
+new images. It covers the linux/amd64 inputs of workerd, batchshadowd and pushd, plus the
+Docker recipe, module files and release charts. `--verify-image` checks the matching OCI label.
+Older digests keep their whole-tree identity and require an exact revision when unlabelled.
+`--check-worktree` requires a clean backend-go checkout of the admitted SHA for the install.
 
 The go-ahead stays valid while main moves, as long as rerunning the script at install time
 prints the same object. `--ref` is the SHA being installed, and the run uses the same helm
