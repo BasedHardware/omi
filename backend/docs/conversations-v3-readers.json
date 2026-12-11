@@ -7,6 +7,10 @@
     "policy": "conversations",
     "reason": "After a V3 refinement, repair retirement or undo marker hit, the task transaction checks only deletion and recording fields to allow an active product card with the same ID."
   },
+  "backend/database/action_items.py:get_conversation": {
+    "policy": "conversations",
+    "reason": "Mirrors a task's completion onto its conversation's action item row: reads by id through read_product and skips soft-deleted rows, so a recording or a tombstone is never written."
+  },
   "backend/database/batch_final_pass.py:collection": {
     "policy": "both",
     "reason": "Reads only the fence fields (claims, deleted spans, deleted, locked) of a v3 row's source recordings, by id and owner-scoped, before speaker inference."
