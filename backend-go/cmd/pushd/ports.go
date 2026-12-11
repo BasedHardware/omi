@@ -33,7 +33,7 @@ type finalizer interface {
 	Finalize(ctx context.Context, uid, clientKind string, p pushd.Process, reply func([]byte)) error
 }
 
-// speakerLearner runs one aged opcode-105 request.
+// speakerLearner schedules one opcode-105 request for the age gate.
 type speakerLearner interface {
 	Learn(ctx context.Context, uid string, sampleRate int, item pushd.SpeakerItem) error
 }

@@ -12,7 +12,6 @@ import (
 const (
 	transcriptFlushInterval = time.Second
 	audioWakeInterval       = time.Second
-	speakerProcessInterval  = 15 * time.Second
 )
 
 // transcripts flushes queued transcript items every second, in order. Each item goes to
@@ -72,14 +71,12 @@ func (c *connection) audio(ctx context.Context, stop <-chan struct{}) {
 	}
 }
 
-// speakers runs aged speaker-sample requests every 15 s, and every request on shutdown.
+// speakers hands off tasks as soon as they arrive and drains outstanding creates at shutdown.
 func (c *connection) speakers(ctx context.Context, stop <-chan struct{}) {
-	tick := time.NewTicker(speakerProcessInterval)
-	defer tick.Stop()
 	s := c.srv
 	for {
-		stopped := wait(ctx, stop, tick.C, nil)
-		for _, item := range pushd.TakeReadySpeakers(c.session.Speakers, time.Now(), stopped) {
+		stopped := wait(ctx, stop, nil, c.session.SpeakerReady)
+		for _, item := range c.session.Speakers.Drain() {
 			err := s.sinks.speaker.Learn(ctx, c.params.UID, c.params.SampleRate, item)
 			s.m.dispatched(sinkSpeakerLearning, err)
 			if err != nil {

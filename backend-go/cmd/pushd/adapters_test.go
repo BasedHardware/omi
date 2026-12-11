@@ -40,7 +40,18 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
 		t.Fatalf("serve without live custody: %v", err)
 	}
-	_, err = readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})))
+	base := custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_SPEAKER_LEARNING=live") {
+		t.Fatalf("serve without speaker learning: %v", err)
+	}
+	maps.Copy(base, map[string]string{
+		"PUSHD_SPEAKER_LEARNING":             "live",
+		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
+		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
+		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
+	})
+	_, err = readConfig(liveEnv(base))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}

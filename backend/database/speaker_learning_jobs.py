@@ -574,7 +574,7 @@ def _ledger_transaction(
             or dirty
         )
         events.extend(_reconcile_jobs(jobs, source_status=source_status, now=now, check=check))
-        if ledger_missing and admit_legacy:
+        if ledger_missing and admit_legacy and source_status is None:
             dirty = True
         for doc_ref, update in writes:
             transaction.update(doc_ref, update)
@@ -740,13 +740,30 @@ def claim_next_job(
     firestore_client: Any = None,
 ) -> Optional[dict]:
     """Reconcile the ledger and claim the oldest eligible job under a fresh lease."""
+    job, _ = claim_delivery_job(uid, conversation_id, assignment=assignment, now=now, firestore_client=firestore_client)
+    return job
+
+
+def claim_delivery_job(
+    uid: str,
+    conversation_id: str,
+    *,
+    assignment: Optional[Mapping[str, Any]] = None,
+    skip_job_ids: frozenset[str] = frozenset(),
+    now: Optional[datetime] = None,
+    firestore_client: Any = None,
+) -> tuple[Optional[dict], str]:
+    """Return the claim and its delivery disposition from the same ledger transaction."""
     client = _client(firestore_client)
     now = now or _now()
     claimed: dict = {}
+    disposition = 'no_work'
 
     def body(transaction, jobs, check, source_status, conversation, user_doc, people, user_ref, writes, events) -> bool:
+        nonlocal disposition
         claimed.clear()
-        candidates = list(jobs.items())
+        disposition = source_status or 'no_work'
+        candidates = [(jid, job) for jid, job in jobs.items() if jid not in skip_job_ids]
         if assignment is not None:
             candidates = [
                 (jid, job)
@@ -765,9 +782,13 @@ def claim_next_job(
             if job.get('state') == 'pending':
                 if (_as_utc(job.get('next_attempt_at')) or now) <= now:
                     eligible.append((jid, job))
+                elif assignment is None or job.get('last_outcome') not in RETRYABLE_OUTCOMES - {'timeout'}:
+                    disposition = 'pending'
             elif job.get('state') == 'running':
                 if (_as_utc(job.get('lease_until')) or now) <= now:
                     eligible.append((jid, job))
+                else:
+                    disposition = 'pending'
         if not eligible:
             return False
         jid, job = min(
@@ -788,7 +809,7 @@ def claim_next_job(
         return True
 
     _ledger_transaction(client, uid, conversation_id, now, body, admit_legacy=assignment is None)
-    return dict(claimed) if claimed else None
+    return (dict(claimed), 'claimed') if claimed else (None, disposition)
 
 
 def finish_job(

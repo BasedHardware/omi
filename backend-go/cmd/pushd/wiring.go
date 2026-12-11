@@ -24,6 +24,7 @@ import (
 // pod never writes audio. close releases every connection opened here.
 func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error, error) {
 	s := shadowSinks(cfg.shadowSettings)
+	s.speaker = shadowSpeakerLearning{m: m}
 	var closers []func() error
 	closeAll := func() error {
 		var errs []error
@@ -72,6 +73,13 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		closers = append(closers, release)
 		s.custody = custody
 		s.settings = fencedSettings{owner: owner, inner: s.settings}
+	}
+	if cfg.adapters.speakerLearning == adapterLive {
+		learning, err := openSpeakerLearning(ctx, cfg.adapters.speakerTasks, m)
+		if err != nil {
+			return sinks{}, closeAll, errors.Join(err, closeAll())
+		}
+		s.speaker = learning
 	}
 	return s, closeAll, nil
 }
