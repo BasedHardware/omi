@@ -55,7 +55,6 @@
   },
   "id": "conversations-write-cw-tombstoned-starred",
   "normalize": [
-    "generated-id",
     "server-timestamp-in-window"
   ],
   "python": {
