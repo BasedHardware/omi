@@ -73,9 +73,8 @@ OWNERSHIP_PROBE_SECONDS = 3600
 # Custody deferrals whose cause can outlive the obligation: a merge redirect that
 # never resolves, a missing row, or a live target/bridge that never settles. On
 # 2026-11-01 about 1.7k such rows, most of them days old, were re-polled every
-# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. Each poll of one
-# reason's episode (``deferred_since``) waits a quarter of its age, at most hourly
-# (6 h past a day): ``stuck_defer_wait_seconds``. Custody and sweep repair are unchanged.
+# 30-120s: ~80% of backend-sync's /v2/sync-jobs/run deliveries. A reason's episode (``deferred_since``)
+# polls hourly past the grace, or backs off sooner for live custody: ``stuck_defer_wait_seconds``.
 STUCK_DEFER_REASONS = frozenset(
     {'redirect_unresolved', 'conversation_missing', 'open_live_target', 'pending_live_bridge'}
 )
@@ -119,9 +118,9 @@ def custody_deferred_since(row: Row, reason: str, now: float) -> float:
 
 def custody_defer_until(context: Row, deferred_since: float, now: float) -> float:
     """Next wake for a callback custody deferral; long-stuck causes back off, never before ``defer_until``."""
-    due = context.get('defer_until', now + LIVE_DEFER_SECONDS)
-    stuck = context.get('defer_reason') in STUCK_DEFER_REASONS
-    wait = stuck and stuck_defer_wait_seconds(now - deferred_since, STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS)
+    due, reason = context.get('defer_until', now + LIVE_DEFER_SECONDS), context.get('defer_reason')
+    grace, poll = STUCK_DEFER_GRACE_SECONDS, STUCK_DEFER_POLL_SECONDS
+    wait = reason in STUCK_DEFER_REASONS and stuck_defer_wait_seconds(reason, now - deferred_since, grace, poll)
     return max(due, now + wait) if wait else due
 
 

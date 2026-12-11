@@ -14668,6 +14668,16 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годишно: $monthly/мес. през първата година';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Плаща се годишно: $price за първата година, след това $yearly на година';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Същият план, плащане веднъж годишно';
 
   @override
@@ -14679,10 +14689,23 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Първа година';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес., $price годишно';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Дължимо днес';
 
   @override
   String get yearlySwitchRenews => 'Подновяване';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Включва кредит за остатъка от този месец.';
@@ -15646,6 +15669,12 @@ class AppLocalizationsBg extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Поръчката е направена. Проверете имейла си за потвърждението.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активиране на предплатен код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Тук могат да се активират само изцяло предплатени кодове.';
+
+  @override
   String get prepaidCodeEntry => 'Имате код?';
 
   @override
@@ -16080,7 +16109,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeLockedSubtitle => 'Запазено безопасно · отключете, за да прочетете';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Запазено безопасно, докато лимитът ви се възстанови';
+  String get homeLockedSubtitleNoPlans => 'Съхранени сигурно · надградете за обработка';
 
   @override
   String get homeTakingLonger => 'Отнема повече време от обичайното';
@@ -16311,7 +16340,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Не е в списъка? Включете го, дръжте го близо до телефона си и го сдвоете като ново устройство.';
+      'Устройствата, настроени вече на този телефон, са изброени по-горе и няма да се показват при сдвояване на ново устройство. Не е в списъка? Включете го, задръжте го близо до телефона и след това го сдвоете.';
 
   @override
   String get voiceSetupTitle => 'Научете Omi да разпознава гласове';
@@ -17212,4 +17241,108 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Изтегли всички';
+
+  @override
+  String get captureCheckSttKey => 'Проверка на API ключа';
+
+  @override
+  String get captureSttAudioRefused => 'Част от аудиото не е транскрибирана';
+
+  @override
+  String get capturePhoneWarm => 'Телефонът е топъл, пауза';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Вземете още $days дни безплатно. Пробният ви период вече е до $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Вземете още $days дни безплатно';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Готово. Безплатният ви пробен период вече е до $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/мес. за първата година';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/мес. за следващата година';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Годишно плащане: $amount на $date, след това $renewal на година. Днес не се таксува нищо.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Планът ви преминава на годишно плащане. Годишно плащане: $amount на $date, след това $renewal на година. Днес не се таксува нищо.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Останете за $price/мес.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Готово. Ще бъдете таксувани $amount на $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount се таксуват на $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Това е $price/мес. за годината, след това $renewal на година. Днес не се таксува нищо.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Планът ви преминава на годишно плащане. Това е $price/мес. за годината, след това $renewal на година. Днес не се таксува нищо.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Запази плана ми';
+
+  @override
+  String get deviceCalendarTitle => 'Календар на устройството';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизирайте календарите от това устройство за бележки от срещи и чат.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Достъпът до календара е изключен. Включете го в Настройки.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Няма календари на това устройство.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На това устройство';
+
+  @override
+  String get deviceCalendarSynced => 'Календарът е синхронизиран';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без безплатен пробен период';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, таксува се днес';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Ето какво получавате с Omi Pro.';
 }

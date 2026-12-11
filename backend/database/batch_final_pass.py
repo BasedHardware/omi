@@ -110,6 +110,11 @@ def load_reference(store, uid, unit, conversation_id, *, read_budget=None, sourc
                 unavailable('uri_mismatch')
             key = hashlib.sha256(f"{unit}\0{reference.split('#')[0]}".encode()).hexdigest()
             metadata = tx.get('artifacts', key)
+            if not metadata and result.get('expires_at'):
+                # Completion armed retention (``expires_at`` on the result), and cleanup deletes the
+                # object and then its receipt 24 h later (SCA-8001): the same expiry a cleaned receipt
+                # reported before, not missing coverage.
+                raise ReferenceUnavailable('skipped_expired', 'artifact_cleaned')
             if not metadata:
                 unavailable('artifact_row_missing')
             for matches, reason in (

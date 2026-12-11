@@ -179,6 +179,9 @@ def _prefer_merge_head(
                 (linked['conversation_id'],) if linked.get('conversation_id') else (),
                 linked.get('privacy_generation'),
             )
+            check_journal = getattr(tx, 'check_journal', None)  # PullTransaction; see check_unit_privacy
+            if check_journal is not None:
+                check_journal(linked['owner_id'], linked.get('journal_generation'))
     except BatchPrivacyBlocked:
         return job
     if not stage_in_transaction(tx, head, 'scheduler', observations=observations, candidates=candidates).head_priority:
@@ -777,6 +780,7 @@ class Scheduler:
                             (job['conversation_id'],) if job.get('conversation_id') else (),
                             job.get('privacy_generation'),
                         )
+                        tx.check_journal(job['owner_id'], job.get('journal_generation'))
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -805,6 +809,7 @@ class Scheduler:
                                     (job['conversation_id'],) if job.get('conversation_id') else (),
                                     job.get('privacy_generation'),
                                 )
+                                tx.check_journal(job['owner_id'], job.get('journal_generation'))
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:
@@ -1209,9 +1214,12 @@ class Scheduler:
                     self.store.due(state, now, size), lambda segment_id: recover_one(segment_id, state, protected_ids)
                 ).read
             return scan.run(
-                lambda after, limit: page(state, now, min(limit, size), after),
+                lambda after, limit: page(state, now, limit, after),
                 lambda row: recover_one(row[0], state, protected_ids),
                 key=lambda row: (row[1], row[0]),
+                # The protected retry share fetches fewer ordinary rows (75 of 100): a full short page is
+                # not the end of the due rows.
+                page_size=min(size, scan.page_size),
             ).read
 
         for state in ('leased', 'retry'):

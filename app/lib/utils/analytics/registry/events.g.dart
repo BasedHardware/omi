@@ -4380,6 +4380,72 @@ final class SubscriptionCancelHelpTapped extends RegisteredEvent {
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
 
+enum SubscriptionCancelOfferShownArm {
+  control("control"),
+  offer("offer");
+  const SubscriptionCancelOfferShownArm(this.wireName);
+  final String wireName;
+}
+
+enum SubscriptionCancelOfferShownOffer {
+  none("none"),
+  trialExtension("trial_extension"),
+  firstYear199("first_year_199"),
+  yearlyFirstYear199("yearly_first_year_199");
+  const SubscriptionCancelOfferShownOffer(this.wireName);
+  final String wireName;
+}
+
+enum SubscriptionCancelOfferShownReason {
+  tooExpensive("too_expensive"),
+  notUsingEnough("not_using_enough"),
+  missingFeatures("missing_features"),
+  audioQuality("audio_quality"),
+  batteryDrain("battery_drain"),
+  foundAlternative("found_alternative"),
+  other("other"),
+  none("none"),
+  unknown("unknown");
+  const SubscriptionCancelOfferShownReason(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelOfferShown extends RegisteredEvent {
+  const SubscriptionCancelOfferShown({required this.arm, required this.offer, required this.reason});
+  final SubscriptionCancelOfferShownArm arm;
+  final SubscriptionCancelOfferShownOffer offer;
+  final SubscriptionCancelOfferShownReason reason;
+  @override
+  String get wireName => "Subscription Cancel Offer Shown";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "offer": offer.wireName, "reason": reason.wireName};
+}
+
+enum SubscriptionCancelOfferAcceptedOffer {
+  trialExtension("trial_extension"),
+  firstYear199("first_year_199"),
+  yearlyFirstYear199("yearly_first_year_199");
+  const SubscriptionCancelOfferAcceptedOffer(this.wireName);
+  final String wireName;
+}
+
+enum SubscriptionCancelOfferAcceptedOutcome {
+  applied("applied"),
+  failed("failed");
+  const SubscriptionCancelOfferAcceptedOutcome(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelOfferAccepted extends RegisteredEvent {
+  const SubscriptionCancelOfferAccepted({required this.offer, required this.outcome});
+  final SubscriptionCancelOfferAcceptedOffer offer;
+  final SubscriptionCancelOfferAcceptedOutcome outcome;
+  @override
+  String get wireName => "Subscription Cancel Offer Accepted";
+  @override
+  Map<String, Object> get properties => {"offer": offer.wireName, "outcome": outcome.wireName};
+}
+
 enum ConversationManualEndResult {
   accepted("accepted"),
   notAccepted("not_accepted");
@@ -4885,4 +4951,62 @@ final class PaywallDeclineOfferDismissed extends RegisteredEvent {
   String get wireName => "Paywall Decline Offer Dismissed";
   @override
   Map<String, Object> get properties => {"arm": arm.wireName};
+}
+
+enum PaywallTrialTermsCheckoutArm {
+  control("control"),
+  yearlyOnly("yearly_only");
+  const PaywallTrialTermsCheckoutArm(this.wireName);
+  final String wireName;
+}
+
+enum PaywallTrialTermsCheckoutInterval {
+  month("month"),
+  year("year");
+  const PaywallTrialTermsCheckoutInterval(this.wireName);
+  final String wireName;
+}
+
+enum PaywallTrialTermsCheckoutOutcome {
+  purchased("purchased"),
+  cancelled("cancelled"),
+  failed("failed");
+  const PaywallTrialTermsCheckoutOutcome(this.wireName);
+  final String wireName;
+}
+
+final class PaywallTrialTermsCheckout extends RegisteredEvent {
+  const PaywallTrialTermsCheckout({required this.arm, required this.interval, required this.trial, required this.outcome});
+  final PaywallTrialTermsCheckoutArm arm;
+  final PaywallTrialTermsCheckoutInterval interval;
+  final bool trial;
+  final PaywallTrialTermsCheckoutOutcome outcome;
+  @override
+  String get wireName => "Paywall Trial Terms Checkout";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "interval": interval.wireName, "trial": trial, "outcome": outcome.wireName};
+}
+
+final class OnboardingSecondPaywallShown extends RegisteredEvent {
+  const OnboardingSecondPaywallShown();
+  @override
+  String get wireName => "Onboarding Second Paywall Shown";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum OnboardingSecondPaywallAnsweredOutcome {
+  purchased("purchased"),
+  closed("closed");
+  const OnboardingSecondPaywallAnsweredOutcome(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingSecondPaywallAnswered extends RegisteredEvent {
+  const OnboardingSecondPaywallAnswered({required this.outcome});
+  final OnboardingSecondPaywallAnsweredOutcome outcome;
+  @override
+  String get wireName => "Onboarding Second Paywall Answered";
+  @override
+  Map<String, Object> get properties => {"outcome": outcome.wireName};
 }

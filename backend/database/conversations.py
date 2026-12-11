@@ -2496,7 +2496,7 @@ def get_conversation(
     *,
     firestore_client: Any = None,
     read_site: FirestoreReadSite = FirestoreReadSite.UNATTRIBUTED,
-    include_transcript_decode_status: bool = False,
+    include_transcript_decode_status: bool | Callable[[dict], bool] = False,
     source_snapshot: 'firestore.DocumentSnapshot | None' = None,
     defer_home_title: bool = False,
 ):
@@ -2518,7 +2518,7 @@ def _get_conversation_with_photos(
     *,
     firestore_client: Any,
     read_site: FirestoreReadSite,
-    include_transcript_decode_status: bool,
+    include_transcript_decode_status: bool | Callable[[dict], bool],
     source_snapshot: 'firestore.DocumentSnapshot | None',
 ):
     snapshot = source_snapshot
@@ -2527,8 +2527,14 @@ def _get_conversation_with_photos(
         snapshot = owner.collection(conversations_collection).document(conversation_id).get()
         record_document_read(read_site, FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS)
     conversation_data = document_data_with_revision(snapshot)
-    if conversation_data is not None and include_transcript_decode_status:
-        _mark_transcript_decode_status(uid, conversation_data)
+    if conversation_data is not None:
+        verify_transcript = (
+            include_transcript_decode_status(conversation_data)
+            if callable(include_transcript_decode_status)
+            else include_transcript_decode_status
+        )
+        if verify_transcript:
+            _mark_transcript_decode_status(uid, conversation_data)
     return conversation_data
 
 
@@ -4276,7 +4282,7 @@ def get_in_progress_conversation(uid: str):
 
 @transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
-@with_photos(get_conversation_photos)
+# No @with_photos: the only caller (listen process_pending) uses row ids, so a photos query per row was waste.
 def get_processing_conversations(uid: str):
     user_ref = db.collection('users').document(uid)
     conversations_ref = user_ref.collection(conversations_collection).where(
@@ -4735,6 +4741,51 @@ def update_conversation_action_items(uid: str, conversation_id: str, action_item
         conversation_id,
         {'structured.action_items': action_items, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex},
     )
+
+
+@after_write('conversations')
+def set_task_completion_on_action_items(
+    uid: str, conversation_id: str, task_id: str, description: Any, completed: bool
+) -> bool:
+    """Set ``completed`` on the rows that are one standalone task's copy; True when a row changed.
+
+    The read and the write are one transaction, so two tasks of one conversation completed at
+    the same moment each change their own row of the latest list, never a stale copy of it.
+    Product conversations only: a recording row or a tombstone is never written.
+    """
+    conversation_ref = (
+        db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    )
+
+    @firestore.transactional
+    def _set(transaction) -> bool:
+        raw = conversation_ref.get(transaction=transaction).to_dict() or {}
+        if not raw or raw.get('recording') or is_soft_deleted(raw):
+            return False
+        stored = (raw.get('structured') or {}).get('action_items')
+        rows = copy.deepcopy(stored) if isinstance(stored, list) else []
+        changed = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            # A row linked to one task follows only that task; an unlinked row follows its wording.
+            linked = row.get('target_task_id')
+            same = linked == task_id if linked else row.get('description') == description
+            if same and bool(row.get('completed')) != completed:
+                row['completed'] = completed
+                row['completed_at'] = datetime.now(timezone.utc) if completed else None
+                changed = True
+        if changed:
+            transaction.update(
+                conversation_ref, {'structured.action_items': rows, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
+            )
+        return changed
+
+    changed = run_transactional(db, _set)
+    if changed:
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_id)
+    return changed
 
 
 def _page_eligible_action_item_count(conversation: dict, include_completed: bool) -> int:
@@ -6367,7 +6418,7 @@ def get_closest_conversation_to_timestamps(
 
 @transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
-@with_photos(get_conversation_photos)
+# No @with_photos: the only caller (listen send_last_conversation) sends the id, so a photos query was waste.
 def get_last_completed_conversation(uid: str) -> Optional[dict]:
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
     query = (

@@ -37,9 +37,6 @@ SHIPPED_SERVICES = frozenset(
         "backend-sync",
         "backend-sync-backfill",
         "backend-integration",
-        # SCA-3120/SCA-3318: required before the pump flag turns on, so a silent pump ledger
-        # makes the day incomplete instead of under-counting reads.
-        "backend-projection-pump",
         "desktop-backend",
         "backend-listen",
         "pusher",
@@ -51,23 +48,20 @@ SHIPPED_SERVICES = frozenset(
 # normal promotion is serving pusher on a ledger SHA, a missing pusher
 # snapshot is a known exclusion: it does not make the day incomplete, and
 # pusher is not part of the hot tail.
-# backend-projection-pump is dark (BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=false)
-# and scaled to min-instances=0 (Wave 1 margin / SCA-3318), so Cloud Run keeps
-# zero instances and emits no ledger snapshots while dark.
-# Rollback: remove each service from this set once serving live (pusher on a
-# ledger SHA; backend-projection-pump activated at 4/4) so a missing snapshot
-# exits loud again.
-COMPLETENESS_EXCLUDED = frozenset({"backend-projection-pump", "pusher"})
+# Cloud Run backend-projection-pump was deleted on 2026-12-11 (SCA-8585); the
+# service is out of SHIPPED_SERVICES, so it needs no completeness exclusion.
+# Rollback: remove pusher from this set once serving live on a ledger SHA so a
+# missing snapshot exits loud again.
+COMPLETENESS_EXCLUDED = frozenset({"pusher"})
 REQUIRED_SERVICES = SHIPPED_SERVICES - COMPLETENESS_EXCLUDED
 # Always-on services that receive traffic through the end of a UTC day.
 # Idle or cron processes flush their own final snapshot and are not required
 # to emit again in the last minutes of the day.
-# The projection pump runs at fixed min instances and sweeps every tick, so a stale pump snapshot
-# means unaccounted reads (SCA-3120).
-HOT_SERVICES = frozenset({"backend", "backend-listen", "backend-projection-pump", "pusher"}) - COMPLETENESS_EXCLUDED
+HOT_SERVICES = frozenset({"backend", "backend-listen", "pusher"}) - COMPLETENESS_EXCLUDED
 # A service required only from its first full day of ledger snapshots, so the D-2 cron does not
-# score earlier days red. The pump's first full day is 2026-11-22 (no 11-20 rows; 11-21 from 15:40Z).
-REQUIRED_FROM = {"backend-projection-pump": "2026-11-22"}
+# score earlier days red. Empty since the backend-projection-pump retirement (2026-12-11,
+# SCA-8585); a future service with a mid-window ledger start adds its first full day here.
+REQUIRED_FROM: dict[str, str] = {}
 
 
 def _required_on(day: str, services: frozenset[str]) -> frozenset[str]:
@@ -80,7 +74,7 @@ ERROR_BAR = {
     "sampling": "0 (p=1)",
     "tail": (
         "bounded for backend and backend-listen when a snapshot exists in the last 15 minutes of the UTC day; "
-        "backend-projection-pump (dark, scaled to zero) and pusher (pre-ledger image) are recorded completeness exclusions; otherwise unknown"
+        "pusher (pre-ledger image) is a recorded completeness exclusion; otherwise unknown"
     ),
     "bias": "index-entry and other billing-model bias is not quantified; ±2% is an operational allowance, not proof bias is under 2%",
 }

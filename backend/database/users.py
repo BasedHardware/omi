@@ -39,6 +39,7 @@ from database.batch_account_authority import (
     write_account_authority,
 )
 from database.conversation_effect_fence import (
+    ConversationEffectFenced,
     ConversationEffectSource,
     ProfileConversationInput,
     require_active_account,
@@ -355,6 +356,20 @@ def set_user_pendant_stop_feedback(
             }
         }
     )
+
+
+def get_onboarding_paywall_test_arms(uid: str, *, firestore_client=None) -> dict:
+    """``users/{uid}.paywall_tests`` (the onboarding paywall tests' stored arms); {} when absent."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    snapshot = client.collection('users').document(uid).get(field_paths=['paywall_tests'])
+    value = (snapshot.to_dict() or {}).get('paywall_tests') if snapshot.exists else None
+    return value if isinstance(value, dict) else {}
+
+
+def set_paywall_test_arm(uid: str, test: str, record: dict, *, firestore_client=None) -> None:
+    """Store one test's arm. Update cannot recreate a deleted profile."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client.collection('users').document(uid).update({f'paywall_tests.{test}': record})
 
 
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
@@ -875,6 +890,52 @@ def cancel_user_deletion_wipe(uid: str):
 # The account-deletion reconciler's scan (SCA-7909). ``OMI_GUARDED_SCAN_LEGACY`` naming it restores the
 # previous selection: one ``limit`` filled in status order.
 DELETION_RECONCILE_LOOP = 'account_deletion_reconcile'
+# Marker documents one status reads per pass (SCA-7909, panel F3): one ``order_by(__name__)`` page after
+# the status's cursor. 8 statuses x 200 = at most 1,600 reads a pass at the default ``limit`` of 100.
+RECONCILE_MARKER_READS_PER_STATUS = 200
+# Per status: the id of the last marker the scan is past. The next pass reads the page after it; a short
+# page (the end of the status) sends the next pass back to the head. Process-local and advisory: a
+# restart starts every status at the head, and each pass still moves a page forward.
+_RECONCILE_LANE_CURSORS: dict[str, str] = {}
+guarded_scan.on_reset_all(_RECONCILE_LANE_CURSORS.clear)
+
+
+class _StatusPage:
+    """One bounded page of one status's markers, in document-id order, after the status's cursor."""
+
+    def __init__(self, status: str, reads: int):
+        self.status, self.reads = status, reads
+        self.after = _RECONCILE_LANE_CURSORS.get(status)
+        self.read: list[str] = []  # Marker ids in read order.
+        self.ended = False  # The page reached the end of the status.
+
+    def stream(self) -> Any:
+        collection = account_deletion_collection()
+        query = collection.where('wipe_status', '==', self.status).order_by('__name__')
+        if self.after is not None:
+            query = query.start_after({'__name__': collection.document(self.after)})
+        self.ended = True
+        for doc in query.limit(self.reads).stream():
+            self.read.append(doc.id)
+            yield doc
+        self.ended = len(self.read) < self.reads
+
+    def stop(self) -> None:
+        """The caller stopped reading early: the status has more rows past the last one read."""
+        self.ended = False
+
+    def remember(self, taken: list[dict], selected_uids: set[str]) -> None:
+        """Move past every row read, except the first candidate the fair selection did not hand out."""
+        skipped = next((row['uid'] for row in taken if row['uid'] not in selected_uids), None)
+        if skipped is not None:
+            index = self.read.index(skipped)
+            cursor = self.read[index - 1] if index else self.after
+        else:
+            cursor = None if self.ended else (self.read[-1] if self.read else self.after)
+        if cursor is None:
+            _RECONCILE_LANE_CURSORS.pop(self.status, None)
+        else:
+            _RECONCILE_LANE_CURSORS[self.status] = cursor
 
 
 def get_pending_deletion_wipes(
@@ -913,9 +974,15 @@ def get_pending_deletion_wipes(
 
     All queries are single-field equality filters on ``wipe_status`` to avoid
     requiring Firestore composite indexes. Age filtering is done in Python.
-    Every query over-fetches and stops after ``limit`` eligible records: a tight
-    ``.limit()`` could return a page made entirely of records that are not due
-    yet (fresh, or inside their backoff window) and starve one that is ready.
+    A tight ``.limit()`` from the head could return a page made entirely of
+    records that are not due yet (fresh, or inside their backoff window) and
+    starve one that is ready. Each status therefore reads one page of at most
+    ``max(limit, RECONCILE_MARKER_READS_PER_STATUS)`` markers in document-id
+    order (the equality index serves it) after that status's cursor, and stops
+    early once ``limit`` are eligible. The next pass continues after the last
+    marker it moved past and wraps to the head at the end of the status, so a
+    stale record behind any number of fresh ones is reached within
+    ``ceil(markers / page)`` passes. The legacy path still streams each status.
     """
     stale_cutoff = datetime.now(timezone.utc) - stale_after
     now = datetime.now(timezone.utc)
@@ -987,24 +1054,41 @@ def get_pending_deletion_wipes(
                 result.extend(islice(eligible(status, keep), limit - len(result)))
         return result
 
-    lanes: list[list[dict]] = []
+    cap = max(limit, 0)
+    reads = max(cap, RECONCILE_MARKER_READS_PER_STATUS)
+    pages: list[tuple[_StatusPage, list[list[dict]]]] = []
     for status, keep in statuses:
+        page = _StatusPage(status, reads)
         if keep is not None:
-            lanes.append(list(islice(eligible(status, keep), max(limit, 0))))
+            rows: list[dict] = []
+            for doc in page.stream():
+                data = doc.to_dict()
+                if keep(data):
+                    rows.append(data | {'uid': doc.id})
+                    if len(rows) >= cap:
+                        page.stop()
+                        break
+            pages.append((page, [rows]))
             continue
         # One grace stream feeds two lanes, so admissions whose immediate actions keep failing never
         # crowd out wipes whose grace window has ended.
         grace_lanes: dict[str, list[dict]] = {'due': [], 'actions': []}
-        for doc in account_deletion_collection().where('wipe_status', '==', status).stream():
-            if all(len(rows) >= limit for rows in grace_lanes.values()):
-                break
+        for doc in page.stream():
             data = doc.to_dict() or {}
             lane = grace_lanes.get(account_deletion_grace_db.grace_reconcile_lane(data, now) or '')
-            if lane is not None and len(lane) < limit:
+            if lane is not None and len(lane) < cap:
                 lane.append(data | {'uid': doc.id})
-        lanes.extend(grace_lanes.values())
-    fair = [row for rank in zip_longest(*lanes) for row in rank if row is not None]
-    return fair[: max(limit, 0)]
+            if all(len(rows) >= cap for rows in grace_lanes.values()):
+                page.stop()
+                break
+        pages.append((page, list(grace_lanes.values())))
+    lanes = [rows for _, status_lanes in pages for rows in status_lanes]
+    fair = [row for rank in zip_longest(*lanes) for row in rank if row is not None][:cap]
+    selected = {row['uid'] for row in fair}
+    for page, status_lanes in pages:
+        taken = sorted((row for rows in status_lanes for row in rows), key=lambda row: page.read.index(row['uid']))
+        page.remember(taken, selected)
+    return fair
 
 
 @transactional
@@ -2110,9 +2194,14 @@ def clear_stripe_renewal_state(uid: str, subscription_id: str) -> bool:
         invalidate_subscription(uid)
 
 
+StripeGraceWriteOutcome = Literal['applied', 'obsolete', 'deleting', 'changed']
+
+
 @cache_writer('subscription_cache')
-def update_user_subscription(uid: str, subscription_data: dict):
-    """Updates the user's subscription information, removing dynamic fields before storing."""
+def update_user_subscription(
+    uid: str, subscription_data: dict, *, expected_stripe_grace: Subscription | None = None
+) -> StripeGraceWriteOutcome | None:
+    """Store commercial fields, optionally fencing an invoice-grace downgrade at commit."""
     subscription_data_to_store = subscription_data.copy()
     subscription_data_to_store.pop('features', None)
     subscription_data_to_store.pop('limits', None)
@@ -2128,7 +2217,37 @@ def update_user_subscription(uid: str, subscription_data: dict):
         **({'_first_week_paid_since': paid_since_at} if paid_since_at is not None else {}),
     }
 
-    user_ref = db.collection('users').document(uid)
+    client = db
+    if expected_stripe_grace is not None:
+        authority = get_data_plane_firestore_client()
+        if (client.project, client._database) != (authority.project, authority._database):
+            raise RuntimeError('Stripe grace write requires the account deletion authority in the same database')
+    user_ref = client.collection('users').document(uid)
+
+    def check_stripe_grace(transaction, raw: Any) -> StripeGraceWriteOutcome | None:
+        if expected_stripe_grace is None:
+            return None
+        try:
+            require_active_account(transaction, client, uid)
+        except ConversationEffectFenced:
+            return 'deleting'
+        if raw is None or (isinstance(raw, dict) and raw.get('plan') == 'free'):
+            return 'obsolete'
+        current = parse_payload_strict(Subscription, raw, document_path=f'users/{uid}')
+        if (
+            current.stripe_subscription_id != expected_stripe_grace.stripe_subscription_id
+            or current.provider is not None
+            or current.status != SubscriptionStatus.active
+            or current.plan.value not in PAID_PLAN_IDS
+        ):
+            return 'obsolete'
+        # A new term needs a fresh Stripe decision. Display fields can change without changing entitlement.
+        term_fields = ('plan', 'current_period_start', 'current_period_end', 'prepaid')
+        if any(getattr(current, field) != getattr(expected_stripe_grace, field) for field in term_fields):
+            return 'changed'
+        return None
+
+    guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
         from config.referral_campaign import campaign_enabled
@@ -2136,49 +2255,56 @@ def update_user_subscription(uid: str, subscription_data: dict):
         if campaign_enabled():
             from database.referral_campaign import write_commercial_subscription
 
-            write_commercial_subscription(
+            outcome = write_commercial_subscription(
                 uid,
                 subscription_data_to_store,
-                client=db,
+                client=client,
                 paid_since_context=paid_since_input,
+                guard=guard,
             )
-        else:
+            return outcome if guard is not None else None
+
+        if not feature_enabled and guard is None:
+            user_ref.update({'subscription': subscription_data_to_store})
+            return None
+
+        @transactional
+        def apply_paid_subscription(transaction):
+            fields = ['subscription']
             if feature_enabled:
+                fields.extend(['paid_since', FIRST_WEEK_TRIALING_FIELD, FIRST_WEEK_PENDING_PAID_START_FIELD])
+            data = user_ref.get(field_paths=fields, transaction=transaction).to_dict() or {}
+            stored = data.get('subscription')
+            if guard is not None and (refusal := guard(transaction, stored)) is not None:
+                return refusal
+            paid_patch = {}
+            pending_patch = {}
+            trialing_patch = {}
+            if feature_enabled:
+                stored_paid_since = data.get('paid_since')
+                stored_trialing = data.get(FIRST_WEEK_TRIALING_FIELD)
+                stored_pending = data.get(FIRST_WEEK_PENDING_PAID_START_FIELD)
+                paid_patch = paid_since_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_first_week_trialing=stored_trialing,
+                    stored_user_pending_paid_start=stored_pending,
+                )
+                pending_patch = pending_paid_start_patch(
+                    stored,
+                    paid_since_input,
+                    stored_user_paid_since=stored_paid_since,
+                    stored_user_pending_paid_start=stored_pending,
+                )
+                trialing_patch = first_week_trialing_patch(stored_trialing, payment_status)
+            transaction.update(
+                user_ref,
+                {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
+            )
+            return 'applied' if guard is not None else None
 
-                @transactional
-                def apply_paid_subscription(transaction):
-                    snapshot = user_ref.get(
-                        field_paths=[
-                            'subscription',
-                            'paid_since',
-                            FIRST_WEEK_TRIALING_FIELD,
-                            FIRST_WEEK_PENDING_PAID_START_FIELD,
-                        ],
-                        transaction=transaction,
-                    )
-                    data = snapshot.to_dict() or {}
-                    paid_patch = paid_since_patch(
-                        data.get('subscription'),
-                        paid_since_input,
-                        stored_user_paid_since=data.get('paid_since'),
-                        stored_user_first_week_trialing=data.get(FIRST_WEEK_TRIALING_FIELD),
-                        stored_user_pending_paid_start=data.get(FIRST_WEEK_PENDING_PAID_START_FIELD),
-                    )
-                    pending_patch = pending_paid_start_patch(
-                        data.get('subscription'),
-                        paid_since_input,
-                        stored_user_paid_since=data.get('paid_since'),
-                        stored_user_pending_paid_start=data.get(FIRST_WEEK_PENDING_PAID_START_FIELD),
-                    )
-                    trialing_patch = first_week_trialing_patch(data.get(FIRST_WEEK_TRIALING_FIELD), payment_status)
-                    transaction.update(
-                        user_ref,
-                        {'subscription': subscription_data_to_store, **paid_patch, **trialing_patch, **pending_patch},
-                    )
-
-                run_transactional(db, apply_paid_subscription, transient=True)
-            else:
-                user_ref.update({'subscription': subscription_data_to_store})
+        return run_transactional(client, apply_paid_subscription, transient=True)
     finally:
         invalidate_subscription(uid)
 

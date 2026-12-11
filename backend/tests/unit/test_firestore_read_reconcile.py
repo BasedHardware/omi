@@ -162,17 +162,17 @@ def test_reconcile_outcomes():
     )
     fresh = reconcile_module.reconcile(DAY, 100, fresh_records)
     assert fresh["outcome"] == "healthy"
-    assert fresh["completeness_excluded"] == ["backend-projection-pump", "pusher"]
+    assert fresh["completeness_excluded"] == ["pusher"]
 
 
 def test_missing_pusher_snapshot_stays_quiet_and_present_rows_still_count():
-    assert reconcile_module.COMPLETENESS_EXCLUDED == frozenset({"backend-projection-pump", "pusher"})
+    assert reconcile_module.COMPLETENESS_EXCLUDED == frozenset({"pusher"})
     assert "pusher" in reconcile_module.SHIPPED_SERVICES
     assert "pusher" not in reconcile_module.REQUIRED_SERVICES
     assert "pusher" not in reconcile_module.HOT_SERVICES
     quiet = reconcile_module.reconcile(DAY, 100, _records(instrumented=99))
     assert quiet["outcome"] == "healthy"
-    assert quiet["completeness_excluded"] == ["backend-projection-pump", "pusher"]
+    assert quiet["completeness_excluded"] == ["pusher"]
     counted = _records(instrumented=90)
     counted.append(
         {
@@ -262,50 +262,13 @@ def test_reconcile_reduces_to_tier_shares_for_the_cut_list():
     assert sum(result["reads_by_tier"].values()) == result["instrumented"]
 
 
-def test_dark_projection_pump_is_excluded_from_completeness_and_rows_still_count():
-    """Wave 1 / SCA-3318: dark pump scales to 0, so missing rows stay quiet while present rows count."""
-    assert "backend-projection-pump" in reconcile_module.SHIPPED_SERVICES
-    assert "backend-projection-pump" in reconcile_module.COMPLETENESS_EXCLUDED
+def test_retired_projection_pump_is_out_of_the_ledger_service_sets():
+    """SCA-8585: Cloud Run backend-projection-pump was deleted 2026-12-11; a deliberate return re-adds it here."""
+    assert "backend-projection-pump" not in reconcile_module.SHIPPED_SERVICES
     assert "backend-projection-pump" not in reconcile_module.REQUIRED_SERVICES
     assert "backend-projection-pump" not in reconcile_module.HOT_SERVICES
-    day = "2026-11-23"
-
-    def on_day(rows):
-        for row in rows:
-            row["day"] = day
-            row["emitted_at"] = "2026-11-23T23:58:00+00:00"
-        return rows
-
-    quiet = reconcile_module.reconcile(day, 100, on_day(_records(instrumented=99)))
-    assert quiet["outcome"] == "healthy"
-    assert quiet["completeness_excluded"] == ["backend-projection-pump", "pusher"]
-    counted = on_day(_records(instrumented=90))
-    counted.append(
-        {
-            "event": "firestore_read_ledger",
-            "day": day,
-            "service": "backend-projection-pump",
-            "epoch": "pump-1",
-            "seq": 1,
-            "lookup": 9,
-            "not_found": 0,
-            "query": 0,
-            "unscoped": 0,
-            "emitted_at": "2026-11-23T12:00:00+00:00",
-        }
-    )
-    result = reconcile_module.reconcile(day, 100, counted)
-    assert result["instrumented"] == 99
-    assert result["outcome"] == "healthy"
-
-
-def test_projection_pump_required_from_date_remains_pinned():
-    """Preserve REQUIRED_FROM so restoring the pump to REQUIRED_SERVICES on activation never scores pre-pump days red."""
-    assert reconcile_module.REQUIRED_FROM == {"backend-projection-pump": "2026-11-22"}
-    assert "backend-projection-pump" not in reconcile_module._required_on(
-        "2026-11-20", reconcile_module.SHIPPED_SERVICES
-    )
-    assert "backend-projection-pump" in reconcile_module._required_on("2026-11-22", reconcile_module.SHIPPED_SERVICES)
+    assert "backend-projection-pump" not in reconcile_module.COMPLETENESS_EXCLUDED
+    assert "backend-projection-pump" not in reconcile_module.REQUIRED_FROM
 
 
 def test_billing_table_prefers_env_and_refuses_predecessor(monkeypatch):

@@ -8,6 +8,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/utils/audio_player_utils.dart';
 import 'package:omi/utils/conversation_sync_utils.dart';
 import 'package:omi/utils/logger.dart';
@@ -20,9 +21,11 @@ class LocalRecordingsProvider extends ChangeNotifier {
   LocalRecordingsProvider(
       {LocalWalSyncImpl? ledger,
       bool initialize = true,
-      Future<void> Function(SyncLocalFilesResponse)? surfaceConversations})
+      Future<void> Function(SyncLocalFilesResponse)? surfaceConversations,
+      Future<List<OrphanAudioExportFile>> Function()? ownerUnknownAudio})
       : _ledgerOverride = ledger,
-        _surfaceOverride = surfaceConversations {
+        _surfaceOverride = surfaceConversations,
+        _ownerUnknownOverride = ownerUnknownAudio {
     _audio.addListener(_onAudioChanged);
     if (initialize) {
       _subscribed = true;
@@ -32,6 +35,7 @@ class LocalRecordingsProvider extends ChangeNotifier {
     }
   }
   final LocalWalSyncImpl? _ledgerOverride;
+  final Future<List<OrphanAudioExportFile>> Function()? _ownerUnknownOverride;
   LocalWalSyncImpl get _ledger => _ledgerOverride ?? ServiceManager.instance().wal.getSyncs().phone as LocalWalSyncImpl;
   final AudioPlayerUtils _audio = AudioPlayerUtils.instance;
   bool _subscribed = false;
@@ -41,6 +45,9 @@ class LocalRecordingsProvider extends ChangeNotifier {
   bool get isLoading => _isLoading;
   List<LocalRecording> _recordings = [];
   List<LocalRecording> get recordings => _recordings;
+  bool _hasOwnerUnknownAudio = false;
+  bool get hasOwnerUnknownAudio => _hasOwnerUnknownAudio;
+  int _exportAvailabilityGeneration = 0;
   final Map<String, Wal> _rows = {};
   final Future<void> Function(SyncLocalFilesResponse)? _surfaceOverride;
   SyncLocalFilesResponse? _lastCompletion;
@@ -271,6 +278,47 @@ class LocalRecordingsProvider extends ChangeNotifier {
     return _audio.shareWalsAsAudio(wals);
   }
 
+  Future<List<OrphanAudioExportFile>> _readOwnerUnknownAudio() =>
+      _ownerUnknownOverride?.call() ?? ownerUnknownAudioForExport(_ledger);
+
+  /// Activity checks availability without taking custody or building WAVs. Export reads a fresh
+  /// census when tapped, since the files can change after this check.
+  Future<void> refreshExportAvailability() async {
+    if (_disposed || (!_subscribed && _ledgerOverride == null)) return;
+    final generation = ++_exportAvailabilityGeneration;
+    final session = _ledger.sessionGeneration;
+    final uid = SharedPreferencesUtil().uid;
+    final available = uid.isNotEmpty && (await _readOwnerUnknownAudio()).isNotEmpty;
+    if (_disposed ||
+        generation != _exportAvailabilityGeneration ||
+        session != _ledger.sessionGeneration ||
+        uid != SharedPreferencesUtil().uid) {
+      return;
+    }
+    if (_hasOwnerUnknownAudio == available) return;
+    _hasOwnerUnknownAudio = available;
+    notifyListeners();
+  }
+
+  /// Save All, the phone's one audio export: the audio of [recordings] plus every owner_unknown file
+  /// on this phone (David's 2026-12-08 decision, REQ-004), as WAV files in one share sheet. Reads
+  /// only: nothing is adopted, uploaded or deleted. A file that cannot be decoded is skipped and
+  /// counted, and [onPartial] runs before the share sheet opens when any was; orphan reclaim is held
+  /// off for the whole export. Throws when there is nothing to save.
+  Future<({ShareResultStatus status, int saved, int skipped})> saveAllAudio(List<LocalRecording> recordings,
+      {void Function(int skipped)? onPartial}) async {
+    final wals = [
+      for (final r in recordings)
+        if (_walFor(r) case final wal? when _audio.canPlayOrShare(wal)) wal,
+    ];
+    // Reclaim waits until the WAVs are built: a file listed here is never unlinked mid-export.
+    return _ledger.holdingReclaimForExport(() async {
+      final orphans = await _readOwnerUnknownAudio();
+      if (wals.isEmpty && orphans.isEmpty) throw StateError('No audio on this phone to save');
+      return _audio.shareLocalAudio(wals, orphans, onPartial: onPartial);
+    });
+  }
+
   Future<void> seekTo(Duration position) => _audio.seekToPosition(position);
   Future<void> skipForward() => _audio.skipForward();
   Future<void> skipBackward() => _audio.skipBackward();
@@ -291,6 +339,8 @@ class LocalRecordingsProvider extends ChangeNotifier {
 
   void clearUserData() {
     _generation++;
+    _exportAvailabilityGeneration++;
+    _hasOwnerUnknownAudio = false;
     _refreshInFlight = null;
     _isLoading = false;
     _rows.clear();

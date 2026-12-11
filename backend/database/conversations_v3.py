@@ -468,6 +468,42 @@ SIZE_QUARANTINE_FIELD = 'v3_size_quarantine'
 SIZE_QUARANTINE_AT_FIELD = 'v3_size_quarantine_at'
 SIZE_QUARANTINE_HOLD = timedelta(hours=24)
 SIZE_QUARANTINE_MAX = 64
+# Transient load mark, never stored: a held recording that a closure still loads (the open window's source, a
+# claimed row's co-source). Firestore cannot grow it (#27655: the recording's own transcript fills the 1 MiB
+# document), so the plan sees only the lines its claims already own, and the commit changes nothing on it but those
+# claims: its other speech stays owed (v3_pending) and stays in the recording, untouched, for a later attempt.
+SIZE_HELD = '_v3_size_held'
+
+
+def freeze_size_held(row):
+    """Keep only the lines ``row``'s claims already own for planning; mark it held. Returns the lines left owed.
+
+    A line is kept only when its recorded time lies within a claim span (the outline's own clock: ``started_at``
+    plus the segment offsets), so every row the recording already feeds keeps its lines and never gains an
+    adjacent unclaimed span. A line whose timing cannot be read is kept, as the outline would read it.
+    """
+    origin = row.get('started_at') or row.get('recorded_start')
+    spans = [
+        (c['start'], c['end'])
+        for c in row.get('claims') or ()
+        if isinstance(c, dict) and isinstance(c.get('start'), datetime) and isinstance(c.get('end'), datetime)
+    ]
+    kept, owed = [], 0
+    for segment in row.get('transcript_segments') or ():
+        try:
+            begin = float(segment.get('start') or 0)
+            start = origin + timedelta(seconds=begin)
+            end = origin + timedelta(seconds=max(float(segment.get('end') or 0), begin))
+            claimed = any(a <= start and end <= b for a, b in spans)
+        except (AttributeError, TypeError, ValueError):
+            claimed = True
+        if claimed:
+            kept.append(segment)
+        else:
+            owed += 1
+    row['transcript_segments'] = kept
+    row[SIZE_HELD] = True
+    return owed
 
 
 def record_blocked(uid, token, reason, *, on_open=False, quarantine=(), firestore_client=None):
@@ -1118,11 +1154,10 @@ def load(
         state = lease_state
     else:
         state = leases.lease_ref(client, uid, 'builder').get().to_dict() or {}
-    quarantined = (
-        _held_ids(state, datetime.now(timezone.utc))
-        if unlocked_page is not None and not conversation_id and size_quarantine_filters()
-        else frozenset()
-    )
+    # Held for size: seeding skips these (``quarantined``, bounded passes only); every builder load, on-open
+    # included, plans one that a closure still reaches from its claimed lines only (``freeze_size_held``).
+    size_held = _held_ids(state, datetime.now(timezone.utc)) if size_quarantine_filters() else frozenset()
+    quarantined = size_held if unlocked_page is not None and not conversation_id else frozenset()
     if conversation_id:
         ids = (opened or {}).get('v3_recording_ids') or []
         if allowed != (0, 0):
@@ -1410,6 +1445,13 @@ def load(
         )
         cursor = ordered_unlocked[-1] if ordered_unlocked else state.get('v3_unlocked_cursor')
         unlocked_page.cursor = cursor if unlocked_page.remaining else None
+    # Last, so every read above (time neighbours, successors, sibling holds) is main's.
+    frozen = sorted(recordings.keys() & size_held)
+    if frozen:
+        owed = sum(freeze_size_held(recordings[rid]) for rid in frozen)
+        metrics.safe_metric(
+            lambda: logger.info('event=v3_size_held_frozen recordings=%d owed_lines=%d', len(frozen), owed)
+        )
     return {**recordings, **unreadable}, existing, cache
 
 
@@ -1755,11 +1797,14 @@ def fixed_write_bytes(recordings, rows, encrypted_cache):
     return total
 
 
-def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
+def mark_pending(uid, cid, *, manual_end=False, firestore_client=None, owed=None):
+    """True when the recording owes a wake. ``owed`` (SCA-6050 C1): a dict filled with ``since``, the stored
+    ``v3_pending_since`` if the recording was already pending before this mark (this transaction's read), else None."""
     client = firestore_client or get_firestore_client()
     ref = user_conversations(client, uid).document(cid)
     # Bookkeeping only (conversations_v3_collisions.marked): what this mark changed and whether it met a lock.
     tries, changed, started = [0], ['skipped'], time.monotonic()
+    since_seen: list[datetime | None] = [None]
 
     skip_unchanged = skip_unchanged_writes_enabled()
 
@@ -1771,6 +1816,8 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if not row.get('recording') or row.get('deleted'):
             changed[0] = 'skipped'
             return False, None
+        since = row.get('v3_pending_since')  # the owed epoch (``owed``); each retried try answers from its own read
+        since_seen[0] = since if row.get('v3_pending') is True and isinstance(since, datetime) else None
         # True still owes a wake even when the durable marker is already set.
         # A legacy marker without a timestamp is invisible to the ordered loader and sweeper.
         if (
@@ -1800,6 +1847,8 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
     collisions.marked(changed[0], tries[0], time.monotonic() - started)
     if outcome:
         metrics.projection_writes('mark_pending', int(outcome == 'written'), int(outcome == 'skipped'))
+    if owed is not None:
+        owed['since'] = since_seen[0] if should_enqueue else None
     return should_enqueue
 
 
@@ -2325,6 +2374,9 @@ def commit_projection(
                     or recording.get('v3_pending_since')
                     or datetime.now(timezone.utc),
                 }
+                if recording.get(SIZE_HELD):
+                    # Held for size: its claims only, as below.
+                    update = {'claims': update['claims']}
                 staged['recordings'][rid] = (observed[rid], update)
                 stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
@@ -2372,6 +2424,11 @@ def commit_projection(
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
+                update = {'claims': claims}
+            elif recording.get(SIZE_HELD):
+                # Held for size (freeze_size_held): the plan saw only its claimed lines, so it cannot say the
+                # recording is done. It stays owed with its stored pending and purge fields, and its claims change
+                # only as the rows it already feeds change. Unchanged claims write nothing to the full document.
                 update = {'claims': claims}
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
             stood_aside += guard_patch(observed[rid], update, f'users/{uid}/conversations/{rid}')
