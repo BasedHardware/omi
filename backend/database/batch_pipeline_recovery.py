@@ -35,6 +35,11 @@ def quarantine_fenced(client: Any, namespace: str, segment_id: str, now: float) 
                 conversation_ids=(job['conversation_id'],) if job.get('conversation_id') else (),
                 expected_generation=job.get('privacy_generation'),
             )
+            # A revoked journal generation leaves the account privacy row unchanged.
+            if job.get('journal_generation') is not None:
+                from database.pendant_journal_intake import check_journal_generation
+
+                check_journal_generation(client, transaction, job['owner_id'], job['journal_generation'])
         except BatchPrivacyBlocked:
             # privacy_blocked is terminal (nothing resurrects a fenced unit), so every fenced
             # unit leaves the owner's merge, as provider fences, owner cancel and purge do.

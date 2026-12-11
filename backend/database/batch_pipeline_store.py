@@ -265,6 +265,15 @@ class FirestoreTransaction:
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
+    def _check_journal_generation(self, uid: str, generation: int | None) -> None:
+        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
+        if generation is None:
+            return
+        from database.pendant_journal_intake import check_journal_generation
+
+        self.direct_reads.add('pendant_journal_owner')
+        check_journal_generation(self.client, self.transaction, uid, generation)
+
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
         return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
@@ -525,6 +534,11 @@ class FirestoreStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
+                # A revoked journal generation leaves the account privacy row unchanged.
+                if job.get('journal_generation') is not None:
+                    from database.pendant_journal_intake import check_journal_generation
+
+                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
             except BatchPrivacyBlocked:
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})

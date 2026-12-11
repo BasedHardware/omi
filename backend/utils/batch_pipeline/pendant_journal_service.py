@@ -44,10 +44,14 @@ def authority(client, tx, uid, generation):
     return gen
 
 
-def repository(uid, client=None, *, on_work=None):
+def repository(uid, client=None, *, on_work=None, serving=False):
     client = get_data_plane_firestore_client() if client is None else client
 
     def authorize(tx, key):
+        if serving and session_cohort_contains(uid):
+            # An owner who entered the Go Batch cohort after enrolling: the worker could never admit
+            # a new range, so it is held (409) and the client keeps its copy; no STORED receipt.
+            raise IntakeDenied('go batch owner')
         if (
             privacy_owner_key(uid) != key.owner_key
             or authority(client, tx, uid, key.generation >> 24) != key.generation >> 24
@@ -124,7 +128,7 @@ def dispatch(uid, body, transport, *, on_work=None):
     if session_cohort_contains(uid):
         raise IntakeDenied('go batch owner')
     return handle(
-        repository(uid, on_work=on_work),
+        repository(uid, on_work=on_work, serving=True),
         get_private_cloud_sync_bucket(),
         uid,
         body,

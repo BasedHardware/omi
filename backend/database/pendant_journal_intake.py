@@ -32,19 +32,31 @@ def erasure_queue(client, stage):
     return client.collection('pendant_journal_erasures_' + stage)
 
 
-def artifact_owner(store, transaction, item):
-    """Admitted batch items carry their original generation through worker reads and writes."""
+def check_journal_generation(client, transaction, owner_id, generation):
+    """Refuse a journal-admitted batch item once its owner's journal generation is no longer open.
+
+    Non-journal items (generation None) read nothing. Every fence that settles a refused
+    batch item (artifact reads, recovery quarantine, projection privacy) uses this check, so
+    a journal revocation that leaves the account privacy row unchanged still settles the item.
+    """
     from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
     from config.batch_pipeline_pendant_journal import stage_name
 
-    generation = getattr(item, 'journal_generation', None)
     if generation is None:
         return None
-    root = owners(store.client, stage_name()).document(privacy_owner_key(item.owner_id))
+    root = owners(client, stage_name()).document(privacy_owner_key(owner_id))
     state = root.get(transaction=transaction).to_dict() or {}
     if state.get('generation') != generation or state.get('state') != 'open':
         raise BatchPrivacyBlocked('recording_privacy_changed')
     return root
+
+
+def artifact_owner(store, transaction, item):
+    """Admitted batch items carry their original generation through worker reads and writes."""
+    generation = getattr(item, 'journal_generation', None)
+    if generation is None:
+        return None
+    return check_journal_generation(store.client, transaction, item.owner_id, generation)
 
 
 class Intake:
