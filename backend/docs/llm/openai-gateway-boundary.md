@@ -18,6 +18,7 @@ dynamic endpoint still requires credential and deployment verification.
 | File chat | `utils/other/chat_file.py` directly manages OpenAI file objects for existing chat sessions. Its completions use the gateway when enabled, with a direct fallback for missing gateway lanes and for disabled or invalid feature mode. Any credential move must account for stored OpenAI file IDs and their owning project. |
 | Shared LLM transports | `utils/llm/clients.py`, `providers.py`, and `summary_embeddings.py` retain local/legacy provider constructors, BYOK and OpenAI-compatible providers. Company-paid `get_llm` uses the gateway. Embeddings and direct agentic chat still depend on their production routing settings. |
 | Compatibility and fixtures | `gateway_client.py` SDK clients target the internal gateway. The processing-retry module reads SDK exception classes and shaped notes checks the transport type. Replay harnesses instantiate gateway providers with local fakes. |
+| Synthetic conversation Flex replay | `scripts/replay-conversation-flex.py` instantiates the gateway adapter with an in-memory HTTP transport, a reserved `.invalid` endpoint, and a synthetic key. The replay blocks outbound connections. |
 
 ## Direct operator and evaluation workloads
 
