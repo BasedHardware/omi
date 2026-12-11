@@ -727,6 +727,7 @@ async def _outlines_by_lines(
     on_open,
     unlocked_page,
     retry_failed_outlines,
+    preserve_open_cache,
     flex_owner_deadline,
     clock,
     end_watch,
@@ -811,7 +812,7 @@ async def _outlines_by_lines(
                 preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
             cache.append({'fingerprint': lines_key, 'entries': entries, 'lines_key': lines_key, **preview_fields})
 
-    partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or not derive:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
     return outlines, cache
@@ -857,6 +858,7 @@ async def _reconcile_outlines(
             on_open=on_open,
             unlocked_page=unlocked_page,
             retry_failed_outlines=retry_failed_outlines,
+            preserve_open_cache=preserve_open_cache,
             flex_owner_deadline=flex_owner_deadline,
             clock=clock,
             end_watch=end_watch,
