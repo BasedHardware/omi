@@ -354,14 +354,14 @@ func TestAnUnexpectedFaultIsAnErrorForTheShellNotAnInventedAnswer(t *testing.T) 
 	}
 }
 
-func TestTheLedgerSwitchAndAnUnownedAttemptAreCountedNotWritten(t *testing.T) {
+func TestTheLedgerSwitchAlsoControlsUnownedAttempts(t *testing.T) {
 	t.Parallel()
 	plan := ChatPlan{LaneID: "lane", Model: "lane", Serving: route("m1")}
 	f := build(plan)
 	if _, err := f.post(t, RouteChat, input(map[string]string{headerUserUID: ""}, `{"model":"lane"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.rec.written) != 0 || len(f.rec.delivery) != 1 || f.rec.delivery[0] != DeliveryUnowned {
+	if len(f.rec.written) != 1 || f.rec.written[0].Invocation.Caller.UserUID != "" || len(f.rec.delivery) != 1 || f.rec.delivery[0] != DeliveryWritten {
 		t.Fatalf("an unowned attempt: %+v %v", f.rec.written, f.rec.delivery)
 	}
 	provider, rec := &scripted{}, &recorder{now: testNow}
@@ -375,7 +375,7 @@ func TestTheLedgerSwitchAndAnUnownedAttemptAreCountedNotWritten(t *testing.T) {
 	if len(rec.written) != 0 || len(rec.delivery) != 1 || rec.delivery[0] != DeliveryDisabled {
 		t.Fatalf("accounting switched off: %+v %v", rec.written, rec.delivery)
 	}
-	if !slices.Equal(Deliveries(), []Delivery{DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled, DeliveryUnowned}) {
+	if !slices.Equal(Deliveries(), []Delivery{DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled}) {
 		t.Fatal("the delivery set changed")
 	}
 }

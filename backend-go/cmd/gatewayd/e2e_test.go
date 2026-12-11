@@ -304,15 +304,13 @@ func TestNothingIsRecordedOrClaimedForAnAccountBeingDeleted(t *testing.T) {
 	}
 }
 
-func TestAnUnattributedRequestIsServedAndItsLedgerGapIsCounted(t *testing.T) {
+func TestAnUnattributedRequestWritesOneAttempt(t *testing.T) {
 	t.Parallel()
 	g := start(t, lanes())
 	if got := g.do("POST", "/v1/chat/completions", chatBody("hi"), "X-Omi-User-Uid", ""); got.status != 200 {
 		t.Fatalf("unattributed chat: %+v", got)
 	}
-	// Python writes this attempt with a null uid. The fenced store has no unowned write yet
-	// (docs/ports/gateway/requests/docstore-create-unowned.md), so this draft counts it.
-	if n := g.ledgerSize(); n != 0 {
-		t.Fatalf("an unowned attempt was written: %d", n)
+	if n := g.ledgerSize(); n != 1 {
+		t.Fatalf("want one unowned attempt, got %d", n)
 	}
 }

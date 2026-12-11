@@ -89,10 +89,6 @@ func differences() map[string]difference {
 			why:    "departure G5 (DESIGN.md): refused at the boundary, before any provider call",
 			status: 403, body: `{"detail":"invalid service caller"}`,
 		},
-		"gateway-chat-no-owner": {
-			why:    "not done: the fenced store has no unowned write (requests/docstore-create-unowned.md); Python writes this attempt",
-			status: 200, calls: 1,
-		},
 		"gateway-ready-authenticated": {
 			why:    "readiness is the policy plane's answer; the table resolver reports ready, Python's real configuration reports a provider key missing",
 			status: 200,

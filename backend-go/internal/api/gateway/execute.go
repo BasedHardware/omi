@@ -217,11 +217,7 @@ func (u *unit) record(ctx context.Context, call apix.Call, owner string, entries
 		return
 	}
 	delivery := DeliveryDisabled
-	switch {
-	case !u.cfg.AccountingEnabled:
-	case owner == "":
-		delivery = DeliveryUnowned
-	default:
+	if u.cfg.AccountingEnabled {
 		delivery = u.ports.Ledger.Record(ctx, call, owner, entries)
 	}
 	u.ports.Observer.Ledger(delivery, len(entries))

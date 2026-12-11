@@ -390,6 +390,32 @@ func TestRecordWritesEachAttemptOnceAndAttributesThePlan(t *testing.T) {
 	}
 }
 
+func TestUnownedLedgerOnlyAcceptsUnownedAttempts(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	call := callFor(t, "")
+	owned := entry("inv-owned", 1, 10)
+	unowned := entry("inv-unowned", 1, 10)
+	unowned.Invocation.Caller.UserUID = ""
+	if got := b.store.Record(t.Context(), call, "", []gateway.LedgerEntry{unowned, owned}); got != gateway.DeliveryFailed {
+		t.Fatalf("mixed batch: %s", got)
+	}
+	if got := b.store.Record(t.Context(), callFor(t, testOwner), "", []gateway.LedgerEntry{unowned}); got != gateway.DeliveryFailed {
+		t.Fatalf("owned call: %s", got)
+	}
+	entries := []gateway.LedgerEntry{unowned}
+	if got := b.store.Record(t.Context(), call, "", entries); got != gateway.DeliveryWritten {
+		t.Fatalf("first unowned write: %s", got)
+	}
+	if got := b.store.Record(t.Context(), call, "", entries); got != gateway.DeliveryDuplicate {
+		t.Fatalf("repeated unowned write: %s", got)
+	}
+	fields := b.fields(t, attemptsCollection+"/inv-unowned:1")
+	if uid, present := fields["user_uid"]; !present || uid != nil {
+		t.Fatalf("unowned user_uid: %v, present=%t", uid, present)
+	}
+}
+
 func TestConcurrentRequestsWithOneKeyProduceOneClaim(t *testing.T) {
 	t.Parallel()
 	b := open(t)

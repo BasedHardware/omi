@@ -41,7 +41,7 @@ Pure rules (`rules/`) are checked against vectors recorded from the Python funct
 | Provider text never reaches a response | `TestAProviderRefusalReachesTheCallerAsAClassNeverAsProviderText` |
 | A refused request reaches no provider and writes no ledger record | `TestRequestsTheGatewayRefusesNeverReachAProvider` |
 | An unexpected fault is an error for the shell (500, reason unknown), and the paid attempt behind it is still recorded | `TestAnUnexpectedFaultIsAnErrorForTheShellNotAnInventedAnswer` |
-| The accounting switch and an attempt with no owner are counted, not written | `TestTheLedgerSwitchAndAnUnownedAttemptAreCountedNotWritten`, `TestAnUnattributedRequestIsServedAndItsLedgerGapIsCounted` |
+| The accounting switch also controls unowned attempts | `TestTheLedgerSwitchAlsoControlsUnownedAttempts`, `TestAnUnattributedRequestWritesOneAttempt` |
 | One key is dispatched once; a second request gets the stored bytes; the result has exactly one ledger record | `TestAKeyedRequestIsDispatchedOnceAndReplayedByteForByte`, `TestConcurrentRequestsWithOneKeyDispatchOnce` |
 | A key whose outcome is unknown is held and never dispatched again | `TestAKeyedRequestWhoseOutcomeIsUnknownIsHeldAndNeverDispatchedAgain` |
 | Nothing is claimed or recorded for an account being deleted | `TestNothingIsRecordedOrClaimedForAnAccountBeingDeleted` |

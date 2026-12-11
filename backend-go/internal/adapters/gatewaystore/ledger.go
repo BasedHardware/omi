@@ -13,6 +13,22 @@ import (
 // Record writes one request's attempts and their per-user-day rollup in one transaction,
 // fenced by the owner's deletion marker. Nothing is written for an account being deleted.
 func (s *Store) Record(ctx context.Context, call apix.Call, owner string, entries []gateway.LedgerEntry) gateway.Delivery {
+	if owner == "" {
+		if call.Tenant() != "" || call.Err() != nil {
+			return gateway.DeliveryFailed
+		}
+		return ledgerDelivery(s.db.Global(ctx, func(tx *docstore.GlobalTx) error {
+			for _, entry := range entries {
+				if entry.Invocation.Caller.UserUID != "" {
+					return docstore.ErrPath
+				}
+				if err := s.createAttempt(tx.Create, entry, rules.Subscription{}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+	}
 	err := s.db.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		sub, err := s.subscription(tx, owner)
 		if err != nil {
@@ -20,6 +36,10 @@ func (s *Store) Record(ctx context.Context, call apix.Call, owner string, entrie
 		}
 		return s.writeEntries(tx, entries, sub)
 	})
+	return ledgerDelivery(err)
+}
+
+func ledgerDelivery(err error) gateway.Delivery {
 	switch {
 	case err == nil:
 		return gateway.DeliveryWritten
@@ -54,11 +74,7 @@ func (s *Store) writeEntries(tx *docstore.Tx, entries []gateway.LedgerEntry, sub
 	rollups := map[string]rules.Rollup{}
 	var order []string
 	for _, entry := range entries {
-		ref, err := docstore.Doc(attemptsCollection, rules.AttemptID(entry.Invocation.ID, entry.Attempt.Ordinal))
-		if err != nil {
-			return err
-		}
-		if err := tx.Create(ref, rules.Event(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans)); err != nil {
+		if err := s.createAttempt(tx.Create, entry, sub); err != nil {
 			return err
 		}
 		rollup, ok := rules.RollupFor(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans, uidHash(entry.Invocation.Caller.UserUID))
@@ -86,4 +102,12 @@ func (s *Store) writeEntries(tx *docstore.Tx, entries []gateway.LedgerEntry, sub
 		}
 	}
 	return nil
+}
+
+func (s *Store) createAttempt(create func(docstore.Ref, any) error, entry gateway.LedgerEntry, sub rules.Subscription) error {
+	ref, err := docstore.Doc(attemptsCollection, rules.AttemptID(entry.Invocation.ID, entry.Attempt.Ordinal))
+	if err != nil {
+		return err
+	}
+	return create(ref, rules.Event(entry.Invocation, entry.Attempt, entry.Priced, sub, s.plans))
 }
