@@ -1,0 +1,270 @@
+{
+  "cases": [
+    {
+      "id": "memories-review-canonical-accepted",
+      "sha256": "b2abf72e7626ce6aba4c9ed5b16ef8a27c7ffc17ef4158d138ed4429e9505498"
+    },
+    {
+      "id": "memories-review-canonical-dismissed",
+      "sha256": "deb85ec6c2dbb83fa15415ba4e4be4284bdfd56cca02cf29dce1d6191173fed5"
+    },
+    {
+      "id": "memories-review-canonical-invalid",
+      "sha256": "dc4885d9c311ed6e7b47eb901de6cdd482c2d5a183f2a521bde6679e817665ff"
+    },
+    {
+      "id": "memories-review-canonical-no-identity",
+      "sha256": "3bb2772ac69d0874d880bf54dc10fd902df35e84e9ce0f7f504ebb6fae553d0f"
+    },
+    {
+      "id": "memories-review-canonical-no-source",
+      "sha256": "9657f5da20fc1d2205cc801bce4e6b4e7a0b123ea5a67d6a764183f51b7f9ce0"
+    },
+    {
+      "id": "memories-review-canonical-pending",
+      "sha256": "950789d8b34506d60544bc8ae113f31ec29c50422cc6fe9d464e6be8ac6dd657"
+    },
+    {
+      "id": "memories-review-canonical-rejected",
+      "sha256": "f2e8e0b36a3d404002e118da925482d80e31ac02d80cd680897bb8208866ccdd"
+    },
+    {
+      "id": "memories-review-canonical-resolved",
+      "sha256": "da19772512bc738e06d05abaefc6e5ed857c78fb8c23d73eb3394a496f2613db"
+    },
+    {
+      "id": "memories-review-canonical-stale",
+      "sha256": "f2bf8e5b73b75e42f6d33652c36e19f26f74dad4427e946df1498d6aacafd29f"
+    },
+    {
+      "id": "memories-review-canonical-tombstoned",
+      "sha256": "335edc439bc0354a4b75c15b92aeaf57d5192f298bdbec07f6a0e1dd1d5f3f74"
+    },
+    {
+      "id": "memories-review-canonical",
+      "sha256": "67f20fe3061af925c3ca3b679ad33aa3751423d05d2ee30b17427f3ade8b9318"
+    },
+    {
+      "id": "memories-review-deleting",
+      "sha256": "2d26667e57dac89941639d4429103f55a185baed2423799be36b81a77a24fc54"
+    },
+    {
+      "id": "memories-review-foreign-missing",
+      "sha256": "aa179827741741dbb4c2d234a285ee775012dd5cd5d1c969e4fbf0f7605a1eb0"
+    },
+    {
+      "id": "memories-review-legacy-timestamp",
+      "sha256": "7abb0037dd5733705be5b8d731ceabfafb13107a281dee5e8eaa0ae7b9563d3e"
+    },
+    {
+      "id": "memories-review-legacy",
+      "sha256": "b5521752983bda4495bc6c9ffd03e4200a5f4fbefbe2d31c0e60d1525464896a"
+    },
+    {
+      "id": "memories-review-missing",
+      "sha256": "e10bb62759f1b7c506775a041716374134111dfdec63e55f51c1596fbe406b8c"
+    },
+    {
+      "id": "memories-review-review-value-source-commit-id",
+      "sha256": "9cd636f7be8d68ddf2d577a342c95599561ffa8079b7e8da5be653c32bed04e4"
+    },
+    {
+      "id": "memories-review-review-value-source-content-hash",
+      "sha256": "25860515295e41d86c7c947807d11d55686d0643758db91f871d6178296375ad"
+    },
+    {
+      "id": "memories-review-review-value-source-item-revision",
+      "sha256": "8097c44bfc88caa4192e4561f3c0b28fe1364086ae72769bc8a7bd339d7872f5"
+    },
+    {
+      "id": "memories-review-source-admitted-without-graph-plan",
+      "sha256": "d547b3cfed35d03c2047434cea0677d898a4e8cb6c672aa2cf31efc10d33af20"
+    },
+    {
+      "id": "memories-review-source-evidence-identity-mismatch",
+      "sha256": "69ba594f3857a4bf0807925b3285fa4b8605897e0e5c4068ccbfcd1827145350"
+    },
+    {
+      "id": "memories-review-source-evidence-redaction-state",
+      "sha256": "9a4551c5cc761a1bc6d6264bfdd9982f60c5e8efdd613c9c848c6bb3a665c85a"
+    },
+    {
+      "id": "memories-review-source-evidence-with-loss-reason",
+      "sha256": "d4ac1433c34199d63edcff2d2ae948f0cae73c611401118b1029b62f25d62d4c"
+    },
+    {
+      "id": "memories-review-source-ledger-slot-limit",
+      "sha256": "d73b44763d11f0bf0b98b251439ec47850751fd06bb76cdb6681403da435f90c"
+    },
+    {
+      "id": "memories-review-source-missing-candidate-fallback",
+      "sha256": "817efdee28d3d773a0e672e6dfc9c14af235178bb3ead914618e5d6f9916d503"
+    },
+    {
+      "id": "memories-review-source-naive-corroboration-minute",
+      "sha256": "c612cc319767ffe4ac5aff11c1180ca3e74ddbf5aeaded7e18a86fca985def83"
+    },
+    {
+      "id": "memories-review-source-oldest-aware-date",
+      "sha256": "3b5ce5fc99dc96d174586460bbcabb4a24266afedc5af94f0acfa77b5a44c514"
+    },
+    {
+      "id": "memories-review-source-oldest-corroboration-date",
+      "sha256": "55f43f38504f5ccb6d0d10973a9c2b90b550d94338606c3b7ab6f334c5736ad0"
+    },
+    {
+      "id": "memories-review-source-persisted-decimal-integer",
+      "sha256": "c648a2c11ade2190e6d9676348bf9028fb40bd123f5e3e68e1b0f069f7607de5"
+    },
+    {
+      "id": "memories-review-source-trigger-size-limit",
+      "sha256": "8b82c3d7ce7d8f8fac081450b9c92337ef69ea7cdb7294adef782d927f540ce6"
+    },
+    {
+      "id": "memories-review-source-value-capture-device-ids",
+      "sha256": "cdf5b514370a1c0c124aa04acbdf1a827c358c2d11504d51475d33e9688a9a49"
+    },
+    {
+      "id": "memories-review-source-value-content-hash",
+      "sha256": "6960c9126cad0e92eb2b92e0faa90bc351fe563e356c879a1f624af9ab3d017d"
+    },
+    {
+      "id": "memories-review-source-value-content",
+      "sha256": "235df6000adeb3786b01a7118a69cf46b8d90caf2296c896d33d64c330534dcf"
+    },
+    {
+      "id": "memories-review-source-value-curation-weight",
+      "sha256": "7e957c9e3796e379062250940f857ba0d0a69fc0beb1602cda7de3441f6f2b36"
+    },
+    {
+      "id": "memories-review-source-value-expires-at",
+      "sha256": "84f9edfb2468aef571ddc45468a0ca57e4c61ee0955db6b5248a82978c48deeb"
+    },
+    {
+      "id": "memories-review-source-value-kind",
+      "sha256": "8e1d2e8656b388e9194dc4176356714f552affed69f6e5819dfe5bbeeb62a3a4"
+    },
+    {
+      "id": "memories-review-source-value-ledger-commit-id",
+      "sha256": "5054bbe4cae3328ade9c904732767ac37accec7675022c67acda423d39a6f60a"
+    },
+    {
+      "id": "memories-review-source-value-ledger-schema-version",
+      "sha256": "8c2121d11210a156d551c6e426e5694bfb6cef00540dfb275331991e3f8a04e8"
+    },
+    {
+      "id": "memories-review-source-value-processing-state",
+      "sha256": "c367a879b010b99fdf8a2764d26bb79ae83bc56aaa6d5da4b76d4732195084a6"
+    },
+    {
+      "id": "memories-review-source-value-promotion",
+      "sha256": "a83e444dd454df26c2f2a74db867c28efd155eeab0fa5b159b0e74f34a6bc7da"
+    },
+    {
+      "id": "memories-review-source-value-sensitivity-labels",
+      "sha256": "bf786431ed7346753579c50bf4ba3994e38cd2a2a72612d548d32f28f5b2771f"
+    },
+    {
+      "id": "memories-review-source-value-source-state",
+      "sha256": "499464fafb1a8a7370f33699c06023853559b13b2083219a9c3ed206120d2edd"
+    },
+    {
+      "id": "memories-review-source-value-status",
+      "sha256": "a0597744375618c7bab1247c11b1e8d9bb850f7098aafac2e204513a2a3eda4f"
+    },
+    {
+      "id": "memories-review-source-value-subject-scope",
+      "sha256": "ab34fe98c613324cff1d38c1c1deae1603c2c8115a080f77f8be45a16bb39a6b"
+    },
+    {
+      "id": "memories-review-source-value-tier",
+      "sha256": "51fa7fa18c4ac31cfcd3c70b9770397ac4893c3b8e7da11108adfcd932fc9510"
+    },
+    {
+      "id": "memories-review-source-value-user-asserted",
+      "sha256": "cd023b80afc15d3835489a82509b65610943077a4a6423e10502e8a67f5cd222"
+    },
+    {
+      "id": "memories-review-source-value-version",
+      "sha256": "2ce87af38bca70fa948a062914eadd6c0f8a4b2d2700186f9adb8ef9118dcbef"
+    },
+    {
+      "id": "memories-review-source-without-captured-at",
+      "sha256": "7bc7300d1b41c37662707ff41c6004800ed9a2db351e0cdadaaa7f0a11d12763"
+    },
+    {
+      "id": "memories-review-source-without-content",
+      "sha256": "f103d24796b0a709ab2a4b7ec33e33966d97313ffad819d3f79ac7af5959a54a"
+    },
+    {
+      "id": "memories-review-source-without-expires-at",
+      "sha256": "164e47953b6a2b8c5d691dc00eca2177f8cba9a4b71a7f77eb3dac8029a79426"
+    },
+    {
+      "id": "memories-review-source-without-memory-id",
+      "sha256": "48ac5c65447bdcfeaee5fef4bcec85048e697c510ae297ea1452b5b40023c5fe"
+    },
+    {
+      "id": "memories-review-source-without-processing-state",
+      "sha256": "a598973f3828343dc43a2a185f8100373fc4c6fbfe26c8bf149e96211765ea92"
+    },
+    {
+      "id": "memories-review-source-without-sensitivity-labels",
+      "sha256": "2e47fcec7f1726f606b436333c91cf2aef8936a681bba81f1daf8bfc396c6335"
+    },
+    {
+      "id": "memories-review-source-without-source-state",
+      "sha256": "ae8df44179ad9052a70c2f8ccb91802414fc34087d24a165e3441ec66e8b85b5"
+    },
+    {
+      "id": "memories-review-source-without-status",
+      "sha256": "845ad4e0c0d4eba524977fec7f6d038d66d815eab572b2760d0fae01d0846e73"
+    },
+    {
+      "id": "memories-review-source-without-tier",
+      "sha256": "ebeb9719c408697ec503cc764a02bda7de1def961128dc697a4a34971fe9be34"
+    },
+    {
+      "id": "memories-review-source-without-uid",
+      "sha256": "e04cdc665846f2f8c0d8431d41706bcd3f8aac477ed81c07e7bfdc027aa7912c"
+    },
+    {
+      "id": "memories-review-source-without-updated-at",
+      "sha256": "cfa50c05d16bfc2219cc5d63b105af2cd4c9d561e9028ccddea69c26a19e9e30"
+    },
+    {
+      "id": "memories-review-source-without-user-asserted",
+      "sha256": "b59b86c3e3bef4cbbd7949e26bd69801c713577d200a3ae79652f32e59a4aa45"
+    },
+    {
+      "id": "memories-review-source-without-version",
+      "sha256": "adc8f0987704186c4ae329091575f5e291fa7c2b9f46ad677ec5f5ea15682221"
+    },
+    {
+      "id": "memories-review-source-without-visibility",
+      "sha256": "c4a91a7b2da304e05e0bef5a251a420d25c505f51d969ad180b61a6242522089"
+    },
+    {
+      "id": "memories-review-stored-review-id",
+      "sha256": "fc05668017bd59f8b4dd39aa7fcaf3b42b0ff2630fac9ff98a1d4ed2dc6a91d2"
+    }
+  ],
+  "python": {
+    "commit": "6affc59d5cd0019ec5c34947ab0b95eb36acbb86",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/memories.py": "bf9147cfa09395b966fb5fd2518a4fa1581eb8563dba4efad890abcbaa0697cd",
+    "backend/database/memory_apply_store.py": "4087fcb0d3b958d6429781ed61bc1a7800783abe2f845762fcb547fce4aee6d7",
+    "backend/database/memory_ledger.py": "6aeed4d8b15fd773a5df26575c6f53d6235634216cc977c9280f23b8c18d03e5",
+    "backend/models/memories.py": "ad5b007cbad79aa753d85e981d85de8cec5971b74471badc30f00f77ce1f4b36",
+    "backend/routers/memories.py": "51564f26837f7ac34a29bb7917a201f05a61bb0372112a71c63a1f6733d724b4",
+    "backend/routers/memory_admin.py": "28662cec97090fac4811251b3b42d384797dfc471d41a598cf2506c9444eae25",
+    "backend/routers/memory_product.py": "f62e5eab39ac05e0a8bafc3780a14eb62fa65ce8c6f3f004296f9ed1ecfade8a",
+    "backend/utils/memory/memory_api_contract.py": "d601e0ccffec458db5b7fdabc1035abff67d092812faca2c85903b49d78ecde3",
+    "backend/utils/memory/memory_api_response.py": "a343ff9dea1d3c6959499a1e529c3b6b4d4e3458b240b9e554f21e2fd01852d0",
+    "backend/utils/memory/universal_list_cursor.py": "b2bb42908d10117517c0b367fb925842f46ca5ed3b35084cc212b7fe1bfe10d2"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "memories"
+}

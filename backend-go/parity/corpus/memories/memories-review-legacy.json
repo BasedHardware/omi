@@ -1,0 +1,74 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-memory/memory_review_queue/review": {
+        "fields": {
+          "candidate": {
+            "mapValue": {
+              "fields": {
+                "content": {
+                  "stringValue": "Sample"
+                },
+                "id": {
+                  "stringValue": "legacy"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "memories-review-legacy",
+  "normalize": [],
+  "python": {
+    "commit": "6affc59d5cd0019ec5c34947ab0b95eb36acbb86",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "MEMORIES-REVIEW-DETAIL"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "candidate": {
+        "content": "Sample",
+        "id": "legacy"
+      },
+      "review_id": "review",
+      "status": "pending"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "memories",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-memory"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v3/memories/review-queue/review",
+    "query": []
+  }
+}
