@@ -75,6 +75,12 @@ def plan_digest(value):
     def encode(obj):
         if isinstance(obj, datetime):
             return obj.isoformat()
+        if isinstance(obj, frozenset):
+            # A reader-built producer proof records its own query coverage as a frozenset so the
+            # liveness predicate can tell it apart from a hand-built proof. Plans digest the whole
+            # proof, so keep that authority bound in the approval while hashing it as deterministic
+            # JSON. The in-memory type check in record_producer_proof is unchanged.
+            return sorted(obj)
         raise TypeError('unsupported plan value')
 
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=encode, separators=(',', ':')).encode()).hexdigest()
