@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import os
 import threading
 from datetime import datetime, timezone
@@ -36,24 +37,27 @@ def try_catch_decorator(func):
 # `plugin_user_state/{uid}` now owns them (Redis Phase 2 prerequisite,
 # SCA-8460). PLUGIN_CREDENTIAL_STORE picks the path on every call:
 #   redis     - kill switch: the legacy Redis-only path, unchanged.
-#   dual      - default. Writes go to Firestore (transaction) then Redis, and
-#               either failure fails the write, so Redis stays a complete
-#               rollback copy. Reads come from Firestore; a user whose doc is
-#               below PLUGIN_CREDENTIAL_STORE_EPOCH is first copied from Redis
-#               inside a transaction (lazy backfill). A Firestore error falls
-#               back to the Redis read.
-#   firestore - Firestore only; use after scripts/backfill_plugin_credentials.py.
-# Returning from `redis` to `dual` must bump PLUGIN_CREDENTIAL_STORE_EPOCH so
-# every user re-copies the values written to Redis while Firestore was off.
-
-
-
-def _log(event: str, detail: str = '') -> None:
-    # One stable line per event for log-based READBACK counts; never logs uids or values.
-    print(f'plugin_credential_store event={event}' + (f' detail={detail}' if detail else ''), flush=True)
+#   dual      - default. Firestore is authoritative and Redis is a mirror kept
+#               reconcilable in both directions:
+#               * every Firestore change bumps the doc's `rev`; the Redis mirror
+#                 is written by one Lua script that refuses an older rev
+#                 (reversed mirror completion) and refuses if Redis changed
+#                 since the writer read it (a racing legacy write);
+#               * the mirror stamps `plugin_credential_rev:{uid}` with the rev
+#                 and a digest per field, so a Redis-only write made after it
+#                 (an old revision draining, or a `redis` kill-switch window)
+#                 is detected field by field and adopted into Firestore on the
+#                 next read or write, Zapier revokes included;
+#               * a Firestore error falls back to Redis for reads, except
+#                 Zapier authorization, which fails closed.
+#   firestore - Firestore only, once no Redis-only writer remains and
+#               scripts/backfill_plugin_credentials.py --apply has run.
+# Switching to `redis` needs a clean mirror first:
+#   backfill_plugin_credentials.py --repair-mirror, then --check-mirror == 0 stale.
 
 CREDENTIAL_COLLECTION = 'plugin_user_state'
-EPOCH_FIELD = 'redis_migration_epoch'
+REV_FIELD = 'rev'
+MIRROR_REV_PREFIX = 'plugin_credential_rev'
 _SCALAR_FIELDS = (
     'notion_crm_api_key',
     'notion_database_id',
@@ -63,11 +67,77 @@ _SCALAR_FIELDS = (
 )
 _SET_FIELD = 'zapier_subscribes'
 LEGACY_KEY_PREFIXES = _SCALAR_FIELDS + (_SET_FIELD,)
+_FIELDS = LEGACY_KEY_PREFIXES
 _MODES = ('redis', 'dual', 'firestore')
+_SYNC_ATTEMPTS = 3
+
+# Mirror Firestore state into Redis atomically.
+# KEYS: 5 scalar keys, the hook set key, the rev stamp key.
+# ARGV: rev, stamp, base hook count, 5 base scalars, base hooks..., 5 new scalars, new hooks...
+# Scalars are '+<value>' or '-' (absent). Returns 1 written, 0 already newer, -1 Redis changed since read.
+_MIRROR_LUA = """
+local n = 5
+local rev = tonumber(ARGV[1])
+local cur = redis.call('GET', KEYS[n + 2])
+if cur then
+  local sep = string.find(cur, ':', 1, true)
+  if sep and tonumber(string.sub(cur, 1, sep - 1)) >= rev then
+    return 0
+  end
+end
+local i = 4
+for k = 1, n do
+  local v = redis.call('GET', KEYS[k])
+  local have = '-'
+  if v then
+    have = '+' .. v
+  end
+  if have ~= ARGV[i] then
+    return -1
+  end
+  i = i + 1
+end
+local nbase = tonumber(ARGV[3])
+local members = redis.call('SMEMBERS', KEYS[n + 1])
+if #members ~= nbase then
+  return -1
+end
+local present = {}
+for _, m in ipairs(members) do
+  present[m] = true
+end
+for k = 1, nbase do
+  if not present[ARGV[i]] then
+    return -1
+  end
+  i = i + 1
+end
+for k = 1, n do
+  local v = ARGV[i]
+  if v == '-' then
+    redis.call('DEL', KEYS[k])
+  else
+    redis.call('SET', KEYS[k], string.sub(v, 2))
+  end
+  i = i + 1
+end
+redis.call('DEL', KEYS[n + 1])
+while i <= #ARGV do
+  redis.call('SADD', KEYS[n + 1], ARGV[i])
+  i = i + 1
+end
+redis.call('SET', KEYS[n + 2], ARGV[2])
+return 1
+"""
 
 
 class CredentialStoreUnavailable(redis.exceptions.RedisError):
     """The durable credential store failed; callers already map RedisError to 503."""
+
+
+def _log(event: str, detail: str = '') -> None:
+    # One stable line per event for log-based READBACK counts; never logs uids or values.
+    print(f'plugin_credential_store event={event}' + (f' detail={detail}' if detail else ''), flush=True)
 
 
 # Mirrors backend/utils/staging_fence.py (PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES):
@@ -87,14 +157,6 @@ def _store_mode() -> str:
         return mode
     _log('unknown_mode', 'using redis')
     return 'redis'
-
-
-def _store_epoch() -> int:
-    try:
-        return max(1, int(os.getenv('PLUGIN_CREDENTIAL_STORE_EPOCH') or 1))
-    except ValueError:
-        _log('invalid_epoch', 'using 1')
-        return 1
 
 
 def firestore_database(project: str | None) -> str:
@@ -152,35 +214,156 @@ def _text(value) -> str | None:
     return value.decode('utf-8') if isinstance(value, bytes) else str(value)
 
 
-def _redis_snapshot(uid: str) -> dict:
-    """Every legacy Redis value for this user. Absent keys are left out."""
-    values = r.mget(*[f'{field}:{uid}' for field in _SCALAR_FIELDS])
-    snapshot = {field: _text(value) for field, value in zip(_SCALAR_FIELDS, values) if value is not None}
-    members = r.smembers(f'{_SET_FIELD}:{uid}')
-    # SREM of the last hook deletes the key, so an empty set is indistinguishable
-    # from a flush by itself. While Redis still holds any credential for this user
-    # it is complete (dual writes mirror every change), so its set is taken as-is,
-    # including empty; with no credential at all (a flush) Firestore keeps its list.
-    if members or snapshot:
-        snapshot[_SET_FIELD] = sorted(_text(member) for member in members)
-    return snapshot
+def _bytes(value) -> bytes | None:
+    if value is None:
+        return None
+    return value if isinstance(value, bytes) else str(value).encode('utf-8')
 
 
-def _migrated_state(transaction, ref, uid: str) -> tuple[dict, bool]:
-    """Read the doc in `transaction`; below the epoch, copy present Redis values over it.
+def _field_digest(value) -> str:
+    """Digest of one field's canonical bytes: b'-' absent, b'+'+value scalar, sorted hooks."""
+    if isinstance(value, list):
+        raw = b'\x1f'.join([b'*'] + sorted(_bytes(m) for m in value))
+    else:
+        raw = b'-' if value is None else b'+' + _bytes(value)
+    return hashlib.sha1(raw).hexdigest()[:16]
 
-    A missing Redis key never clears a Firestore field, so a flushed Redis cannot
-    erase Firestore. Writers call this inside their own transaction, so a racing
-    lazy migration retries and sees the stamped epoch instead of overwriting.
+
+class _RedisView:
+    """One user's legacy Redis values plus the stamp the last dual mirror left."""
+
+    def __init__(self, scalars: list, members: list, stamp):
+        self.values = dict(zip(_SCALAR_FIELDS, scalars))
+        self.values[_SET_FIELD] = members
+        self.stamp_rev = 0
+        self.stamp_digests = None
+        stamp = _text(stamp)
+        if stamp:
+            rev, _, digests = stamp.partition(':')
+            self.stamp_rev = int(rev)
+            self.stamp_digests = digests.split(',')
+
+    @property
+    def has_values(self) -> bool:
+        return any(self.values[f] is not None for f in _SCALAR_FIELDS) or bool(self.values[_SET_FIELD])
+
+    def changed_fields(self, firestore_rev: int = 0, since: '_RedisView | None' = None) -> list:
+        """Fields a Redis-only (legacy) writer changed after the last mirror.
+
+        `since` is the view this process read before a mirror conflict: anything
+        that differs from it was written after that read, so it is newer.
+        """
+        if self.stamp_digests is None:
+            if firestore_rev > 0:
+                # Firestore was written but its first mirror never landed: Redis
+                # holds older, pre-migration values (a failed revoke mirror must
+                # not be undone), so Firestore wins and the mirror is repaired,
+                # except for fields changed after our own last read.
+                if since is None:
+                    return []
+                return [f for f in _FIELDS if _field_digest(self.values[f]) != _field_digest(since.values[f])]
+            # Never migrated: copy what is present only, so a flushed Redis can
+            # never erase Firestore.
+            present = [f for f in _SCALAR_FIELDS if self.values[f] is not None]
+            return present + ([_SET_FIELD] if self.values[_SET_FIELD] else [])
+        return [
+            field
+            for field, digest in zip(_FIELDS, self.stamp_digests)
+            if _field_digest(self.values[field]) != digest
+        ]
+
+
+def _redis_view(uid: str) -> _RedisView:
+    keys = [f'{field}:{uid}' for field in _SCALAR_FIELDS] + [f'{MIRROR_REV_PREFIX}:{uid}']
+    values = r.mget(*keys)
+    members = sorted(_bytes(m) for m in (r.smembers(f'{_SET_FIELD}:{uid}') or ()))
+    return _RedisView([_bytes(v) for v in values[:-1]], members, values[-1])
+
+
+def _adopt(state: dict, view: _RedisView, fields: list) -> None:
+    for field in fields:
+        value = view.values[field]
+        if field == _SET_FIELD:
+            state[field] = sorted(_text(m) for m in value)
+        elif value is None:
+            state.pop(field, None)
+        else:
+            state[field] = _text(value)
+
+
+def _state_value(state: dict, field: str):
+    if field == _SET_FIELD:
+        return sorted(_bytes(m) for m in (state.get(field) or []))
+    return _bytes(state.get(field))
+
+
+def _scalar_arg(value) -> bytes:
+    return b'-' if value is None else b'+' + value
+
+
+def _mirror(uid: str, rev: int, view: _RedisView, state: dict) -> int:
+    new = {field: _state_value(state, field) for field in _FIELDS}
+    stamp = f'{rev}:' + ','.join(_field_digest(new[f]) for f in _FIELDS)
+    keys = [f'{field}:{uid}' for field in _SCALAR_FIELDS] + [f'{_SET_FIELD}:{uid}', f'{MIRROR_REV_PREFIX}:{uid}']
+    args = [str(rev), stamp, str(len(view.values[_SET_FIELD]))]
+    args += [_scalar_arg(view.values[f]) for f in _SCALAR_FIELDS] + list(view.values[_SET_FIELD])
+    args += [_scalar_arg(new[f]) for f in _SCALAR_FIELDS] + list(new[_SET_FIELD])
+    return int(r.register_script(_MIRROR_LUA)(keys=keys, args=args))
+
+
+def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
+    """Reconcile one user across Firestore and Redis, optionally applying `mutate(state)` once.
+
+    Order: read Redis, then in one Firestore transaction adopt fields a Redis-only
+    writer changed and apply the mutation, bumping `rev`; then mirror with the
+    Lua compare-and-set. A mirror conflict re-reads both stores; the mutation is
+    never re-applied once committed. Returns (state, mutation result).
     """
-    snapshot = ref.get(transaction=transaction)
-    state = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    epoch = _store_epoch()
-    if int(state.get(EPOCH_FIELD) or 0) >= epoch:
-        return state, False
-    state.update(_redis_snapshot(uid))
-    state[EPOCH_FIELD] = epoch
-    return state, True
+    ref = _credential_doc(client, uid)
+    result = True
+    previous = None
+    for _ in range(_SYNC_ATTEMPTS):
+        view = _redis_view(uid)
+        since = previous
+        changed = []
+        pending = mutate
+
+        def transaction_body(transaction):
+            snapshot = ref.get(transaction=transaction)
+            state = (snapshot.to_dict() or {}) if snapshot.exists else {}
+            changed[:] = view.changed_fields(int(state.get(REV_FIELD) or 0), since)
+            dirty = bool(changed)
+            _adopt(state, view, changed)
+            outcome = True
+            if pending is not None:
+                if pending(state) is False:
+                    outcome = False
+                else:
+                    dirty = True
+            if dirty:
+                state[REV_FIELD] = int(state.get(REV_FIELD) or 0) + 1
+                transaction.set(ref, _stamp(state))
+            return state, outcome
+
+        try:
+            state, outcome = _run_transaction(client, transaction_body)
+        except redis.exceptions.RedisError:
+            raise
+        except Exception as e:
+            _log('write_error', type(e).__name__)
+            raise CredentialStoreUnavailable(f'firestore write failed: {type(e).__name__}') from None
+        if pending is not None:
+            result = outcome
+            mutate = None  # committed (or refused); a retry only reconciles
+        if changed:
+            _log('adopt', str(len(changed)))
+        rev = int(state.get(REV_FIELD) or 0)
+        if rev > view.stamp_rev and _mirror(uid, rev, view, state) < 0:
+            _log('mirror_conflict')
+            previous = view
+            continue
+        return state, result
+    raise CredentialStoreUnavailable('redis mirror kept changing')
 
 
 def _stamp(state: dict) -> dict:
@@ -188,25 +371,24 @@ def _stamp(state: dict) -> dict:
     return state
 
 
-def migrate_user_credentials(uid: str) -> bool:
-    """Copy one user's Redis credentials into Firestore if below the epoch. True when it wrote."""
+def sync_user_credentials(uid: str) -> dict:
+    """Reconcile one user regardless of mode (backfill and mirror repair)."""
     client = _get_firestore()
     if client is None:
         raise CredentialStoreUnavailable('firestore is not configured')
-    ref = _credential_doc(client, uid)
+    state, _ = _sync(client, uid)
+    return state
 
-    def migrate(transaction):
-        state, changed = _migrated_state(transaction, ref, uid)
-        if changed:
-            transaction.set(ref, _stamp(state))
-        return changed
 
-    try:
-        return _run_transaction(client, migrate)
-    except redis.exceptions.RedisError:
-        raise
-    except Exception as e:
-        raise CredentialStoreUnavailable(f'firestore migration failed: {type(e).__name__}') from None
+def mirror_status(uid: str, state: dict) -> str:
+    """'ok', 'stale' (Redis behind Firestore) or 'diverged' (a Redis-only change not adopted yet)."""
+    view = _redis_view(uid)
+    rev = int(state.get(REV_FIELD) or 0)
+    if view.changed_fields(rev):
+        return 'diverged'
+    if rev > view.stamp_rev:
+        return 'stale'
+    return 'ok'
 
 
 def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
@@ -227,17 +409,25 @@ def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
         ref = _credential_doc(client, uid)
         snapshot = ref.get()
         state = (snapshot.to_dict() or {}) if snapshot.exists else {}
-        if mode == 'firestore' or int(state.get(EPOCH_FIELD) or 0) >= _store_epoch():
+        if mode == 'firestore':
             return state
-
-        def migrate(transaction):
-            fresh, changed = _migrated_state(transaction, ref, uid)
-            if changed:
-                transaction.set(ref, _stamp(fresh))
-            return fresh
-
-        state = _run_transaction(client, migrate)
-        _log('migrate')
+        try:
+            view = _redis_view(uid)
+        except redis.exceptions.RedisError:
+            # Firestore stays authoritative while the mirror is unreachable.
+            _log('mirror_unreachable')
+            return state
+        rev = int(state.get(REV_FIELD) or 0)
+        if not view.changed_fields(rev) and rev <= view.stamp_rev:
+            return state  # in sync; also the no-credentials case, which writes nothing
+        try:
+            state, _ = _sync(client, uid)
+        except redis.exceptions.RedisError as e:
+            if fail_closed:
+                raise
+            # Redis holds every change not yet adopted, so it is the safer read here.
+            _log('fallback_read', type(e).__name__)
+            return None
         return state
     except redis.exceptions.RedisError:
         raise
@@ -249,8 +439,8 @@ def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
         return None
 
 
-def _write_state(uid: str, mutate, legacy_write, mirror) -> bool:
-    """Apply `mutate(state)` (False aborts) in a Firestore transaction, then `mirror()` to Redis in dual mode."""
+def _write_state(uid: str, mutate, legacy_write) -> bool:
+    """Apply `mutate(state)` (False aborts) to Firestore and mirror it, or run the legacy write."""
     mode = _store_mode()
     if mode == 'redis':
         return legacy_write()
@@ -263,29 +453,25 @@ def _write_state(uid: str, mutate, legacy_write, mirror) -> bool:
         if mode == 'firestore':
             raise CredentialStoreUnavailable('firestore is not configured')
         return legacy_write()
+    if mode == 'dual':
+        _, result = _sync(client, uid, mutate)
+        return result
     ref = _credential_doc(client, uid)
 
-    def write(transaction):
-        if mode == 'dual':
-            state, _ = _migrated_state(transaction, ref, uid)
-        else:
-            snapshot = ref.get(transaction=transaction)
-            state = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    def transaction_body(transaction):
+        snapshot = ref.get(transaction=transaction)
+        state = (snapshot.to_dict() or {}) if snapshot.exists else {}
         if mutate(state) is False:
             return False
+        state[REV_FIELD] = int(state.get(REV_FIELD) or 0) + 1
         transaction.set(ref, _stamp(state))
         return True
 
     try:
-        written = _run_transaction(client, write)
-    except redis.exceptions.RedisError:
-        raise
+        return _run_transaction(client, transaction_body)
     except Exception as e:
         _log('write_error', type(e).__name__)
         raise CredentialStoreUnavailable(f'firestore write failed: {type(e).__name__}') from None
-    if written and mode == 'dual':
-        mirror()
-    return written
 
 
 def _get_scalar(uid: str, field: str, fail_closed: bool = False) -> str | None:
@@ -303,7 +489,7 @@ def _set_scalar(uid: str, field: str, value: str) -> None:
         r.set(f'{field}:{uid}', value)
         return True
 
-    _write_state(uid, mutate, legacy, legacy)
+    _write_state(uid, mutate, legacy)
 
 
 # **********************************************************
@@ -328,18 +514,12 @@ def get_notion_database_id(uid: str) -> str:
 # **********************************************************
 # ************ ZAPIER UTILS ************
 # **********************************************************
-def _encoded(value) -> bytes | None:
-    if value is None:
-        return None
-    return value if isinstance(value, bytes) else str(value).encode('utf-8')
-
-
 def get_zapier_connection(uid: str) -> tuple[bytes | None, bytes | None]:
     state = _load_state(uid, fail_closed=True)
     if state is None:
         status, slot = r.mget(f'zapier_user_status:{uid}', f'zapier_connection_id:{uid}')
         return status, slot
-    return _encoded(state.get('zapier_user_status')), _encoded(state.get('zapier_connection_id'))
+    return _bytes(state.get('zapier_user_status')), _bytes(state.get('zapier_connection_id'))
 
 
 def _store_zapier_connection_redis(uid: str, status: str, slot: str, expected: tuple) -> bool:
@@ -359,19 +539,16 @@ def _store_zapier_connection_redis(uid: str, status: str, slot: str, expected: t
 
 def store_zapier_connection(uid: str, status: str, slot: str, expected: tuple) -> bool:
     """Replace the status and credential together if the setup exchange is still current."""
-    expected = tuple(_encoded(value) for value in expected)
+    expected = tuple(_bytes(value) for value in expected)
 
     def mutate(state):
-        current = (_encoded(state.get('zapier_user_status')), _encoded(state.get('zapier_connection_id')))
+        current = (_bytes(state.get('zapier_user_status')), _bytes(state.get('zapier_connection_id')))
         if current != expected:
             return False
         state['zapier_user_status'] = status
         state['zapier_connection_id'] = slot
 
-    def mirror():
-        r.mset({f'zapier_user_status:{uid}': status, f'zapier_connection_id:{uid}': slot})
-
-    return _write_state(uid, mutate, lambda: _store_zapier_connection_redis(uid, status, slot, expected), mirror)
+    return _write_state(uid, mutate, lambda: _store_zapier_connection_redis(uid, status, slot, expected))
 
 
 def get_zapier_user_status(uid: str) -> str | None:
@@ -390,13 +567,13 @@ def store_zapier_subscribes(uid: str, target_url: str):
         members = list(state.get(_SET_FIELD) or [])
         if target_url not in members:
             members.append(target_url)
-        state[_SET_FIELD] = members
+        state[_SET_FIELD] = sorted(members)
 
     def legacy():
         r.sadd(f'zapier_subscribes:{uid}', target_url)
         return True
 
-    _write_state(uid, mutate, legacy, legacy)
+    _write_state(uid, mutate, legacy)
 
 
 def remove_zapier_subscribes(uid: str, target_url: str):
@@ -407,7 +584,7 @@ def remove_zapier_subscribes(uid: str, target_url: str):
         r.srem(f'zapier_subscribes:{uid}', target_url)
         return True
 
-    _write_state(uid, mutate, legacy, legacy)
+    _write_state(uid, mutate, legacy)
 
 
 # **********************************************************

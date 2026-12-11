@@ -290,10 +290,10 @@ checks:
     lanes: ["local", "ci"]
     reason: "all eight /tools/* chat-tool routes in omi-github-app read uid from request bodies and act on stored OAuth credentials; the shared-secret guard must fail closed when unconfigured, reject invalid tokens, and guard every tool route"
   - id: plugin-credential-store-tests
-    command: ["python3", "plugins/test_db_credential_store.py"]
-    triggers: ["plugins/db.py", "plugins/test_db_credential_store.py", "plugins/scripts/backfill_plugin_credentials.py", "backend/utils/staging_fence.py", ".github/checks-manifest.yaml"]
+    command: ["bash", "scripts/run-plugin-credential-store-tests.sh"]
+    triggers: ["plugins/db.py", "plugins/test_db_credential_store.py", "plugins/scripts/backfill_plugin_credentials.py", "plugins/requirements.txt", "backend/utils/staging_fence.py", "scripts/run-plugin-credential-store-tests.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-8460: Notion, Zapier and Multion credentials move from Redis-only to Firestore; dual-write order, lazy epoch migration, Redis fallback, the redis kill switch and the Zapier compare-and-swap must hold so a Redis flush disconnects no one"
+    reason: "SCA-8460: Notion, Zapier and Multion credentials move from Redis-only to Firestore; the rev-stamped Lua mirror, adoption of Redis-only writes (old-revision drain, kill switch), failed-revoke and reversed-mirror repair, the Zapier compare-and-swap and the rollback gate must hold so no user is disconnected or re-authorized"
   - id: plugin-db-transcript-segments-tests
     command: ["python3", "plugins/test_db_transcript_segments.py"]
     triggers: ["plugins/db.py", "plugins/test_db_transcript_segments.py"]
