@@ -411,6 +411,25 @@ telemetry:
   - backend/utils/maintenance_notice.py
   - backend/utils/observability/fleet.py
   - backend/utils/product_metrics.py
+authsession:
+  - backend/routers/auth.py
+  - backend/database/redis_db.py
+  - backend/utils/http_client.py
+action-items:
+  - backend/routers/action_items.py
+  - backend/database/action_items.py
+  - backend/database/action_item_codec.py
+  - backend/database/action_item_fence.py
+  - backend/database/action_item_versions.py
+  - backend/database/action_items_cache.py
+  - backend/database/ports/action_items.py
+  - backend/models/action_item.py
+  - backend/utils/action_items_list_guard.py
+  - backend/utils/other/list_budget.py
+  - backend/utils/share_links.py
+  - backend/config/action_item_reminder_triggers.py
+  - backend/utils/task_intelligence/task_source_validation.py
+  - backend/utils/retrieval/tool_services/action_items.py
 apps-catalog:
   - backend/routers/apps.py
   - backend/utils/apps.py
