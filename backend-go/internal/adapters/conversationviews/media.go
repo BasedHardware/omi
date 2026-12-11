@@ -141,7 +141,7 @@ func (s *Store) Shared(ctx context.Context, call apix.Call, id string) (Detail, 
 		if visibility != "public" && visibility != "shared" {
 			return conversations.ErrPrivate
 		}
-		detail, readErr = s.decodeDetail(owner, row, version, true)
+		detail, readErr = s.decodeDetail(owner, row, version, true, false)
 		return readErr
 	})
 	switch {
