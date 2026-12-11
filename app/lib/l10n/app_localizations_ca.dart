@@ -17275,7 +17275,7 @@ class AppLocalizationsCa extends AppLocalizations {
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Descarregar-ho tot';
 
   @override
   String get captureCheckSttKey => 'Comproveu la clau API';

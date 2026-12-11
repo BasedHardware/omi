@@ -17194,7 +17194,7 @@ class AppLocalizationsFi extends AppLocalizations {
       'Selvä. Perjantaina kello 10 on vapaata. Soittakaa keskiviikkoon mennessä, niin pidämme ajan.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Lataa kaikki';
 
   @override
   String get captureCheckSttKey => 'Tarkista API-avain';

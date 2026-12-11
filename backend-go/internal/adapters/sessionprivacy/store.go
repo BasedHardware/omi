@@ -136,9 +136,11 @@ func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) 
 				GREATEST(statement_timestamp(), LEAST(lease_until,statement_timestamp()+interval '15 minutes')) END,
 			reservation=CASE WHEN authorized_at IS NOT NULL THEN reservation END,
 			reserved_at=CASE WHEN authorized_at IS NOT NULL THEN reserved_at END
-		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending')) RETURNING uid,paid
+		WHERE uid=$1 AND (state='reserved' OR ($2 AND state='pending'))
+		RETURNING uid,paid,COALESCE(metadata->>'funding'='byok',false) AS byok
 	)
-	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid GROUP BY uid
+	-- BYOK chunks keep their paid mark but are not metered against the owner.
+	INSERT INTO owner_usage(uid,paid_calls) SELECT uid,count(*) FROM fenced WHERE paid AND NOT byok GROUP BY uid
 	ON CONFLICT(uid) DO UPDATE SET paid_calls=owner_usage.paid_calls+excluded.paid_calls`, uid, purgeStaging)
 	if err == nil && purgeStaging {
 		// An expired reservation may already be failed and accounted for.

@@ -28,6 +28,20 @@ from tests.unit.test_bpp_cert_dispatch import model_handler, openai_client, revo
 from utils import executors
 from utils.other import request_deadline
 
+
+@pytest.fixture(autouse=True)
+def _bpp_shadow_not_expired(monkeypatch):
+    """These tests exercise BPP_CERT_MODE=shadow itself, so they must not depend on the wall clock.
+
+    config/shadow_expiry.py turns an expired shadow into off from its registry date
+    (BPP_CERT_MODE: 2026-12-11), which turned main red at 00:00Z that day. The expiry
+    behaviour keeps its own test (test_bpp_cert.py::test_expired_shadow_is_off).
+    """
+    from config import refactor_modes
+
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
+
+
 WAIT = 120  # seconds; generous for loaded CI hosts, never reached on the happy path
 
 
