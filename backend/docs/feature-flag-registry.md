@@ -698,6 +698,7 @@ and an explicit empty literal renders as `''`.
 | `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` | Default on; reuse verified manifest bodies in private-sync playback inventory | backend | env | open | — | — | — | — | keep | keep | — | audio-storage |
 | `PRIVATE_SYNC_KNOWN_KEY_LIST_REUSE_ENABLED` | Default on. Reuse the verified unique custody-manifest key within a playback operation | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED` | Default on; use generation-pinned listing metadata for gapped custody manifest body reads | backend | env | open | — | — | — | — | keep | keep | — | audio-storage |
+| `PRIVATE_SYNC_LIST_FIELDS_ENABLED` | Default on. Request only the object fields used by private audio discovery | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED` | Default on. Reuse verified manifest and full-pack reads within one authorized operation | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED` | Default on. Reuse generation-pinned private audio chunk metadata in playback | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED` | Default on; expire unresolved class 11 recovery_structure_unavailable attention items seven days after creation | backend | env | open | {value: 'true', category: ops_kill} | true (backend-listen (chart), pusher (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher) | true (backend-listen (chart), pusher (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher) | — | keep | keep | — | refactor-lead |
@@ -1701,6 +1702,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` — Default on; reuse verified manifest bodies in private-sync playback inventory (fail: open)
 - `PRIVATE_SYNC_KNOWN_KEY_LIST_REUSE_ENABLED` — Default on. Reuse the verified unique custody-manifest key within a playback operation (fail: open)
 - `PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED` — Default on; use generation-pinned listing metadata for gapped custody manifest body reads (fail: open)
+- `PRIVATE_SYNC_LIST_FIELDS_ENABLED` — Default on. Request only the object fields used by private audio discovery (fail: open)
 - `PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED` — Default on. Reuse verified manifest and full-pack reads within one authorized operation (fail: open)
 - `PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED` — Default on. Reuse generation-pinned private audio chunk metadata in playback (fail: open)
 - `PROJECTION_DRAIN_CLAIM_AWARE` — Default on; read-only fleet claim admission and jittered backoff for redundant claim-busy owner-drain requests (fail: open)
