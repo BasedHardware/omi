@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import Aborted
 
 from database import review_store as store, review_changes, task_intelligence_control
 from database.legal_holds import DestructiveOperationInProgress
@@ -134,6 +135,28 @@ def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, 
     else:
         assert pending is None
         assert offer_path not in db.rows
+
+
+def test_offer_retries_read_contention_with_a_fresh_transaction(harness, monkeypatch):
+    _, db = harness
+    item = question()
+    document_type = type(store.user(UID))
+    original_get = document_type.get
+    transactions = []
+
+    def get(document, transaction=None, **kwargs):
+        if document.path[-2] == 'review_answers' and transaction is not None:
+            transactions.append(transaction)
+            if len(transactions) == 1:
+                raise Aborted('Synthetic read contention')
+        return original_get(document, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(document_type, 'get', get)
+
+    assert store.offer_item(UID, item, {}, 'v1')
+    assert len(transactions) == 2
+    assert transactions[0] is not transactions[1]
+    assert ('users', UID, 'review_answers', store.safe_id(item.item_id)) in db.rows
 
 
 def test_yes_after_redirects_converge_resolves_without_second_merge(harness):

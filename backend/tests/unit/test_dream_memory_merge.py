@@ -112,6 +112,39 @@ def test_undo_appends_two_tails_and_blocks_reapply(monkeypatch, superseded):
     assert len(captured) == 2
 
 
+def test_completed_edit_retry_keeps_the_committed_journal(monkeypatch):
+    from utils.memory import canonical_memory_adapter, knowledge_ledger
+
+    active = memory('one', 'Synthetic fact')
+    change = ReviewChange(change_id='synthetic-edit', kind='other', title='Edit', created_at=NOW)
+    data = {
+        'change': change.model_dump(mode='python'),
+        'edit_key': 'synthetic-edit',
+        'memory_edit': {'content': 'Edited synthetic fact'},
+        'before': active.model_dump(),
+        'source': active.model_dump(),
+        'active_memory_id': active.memory_id,
+        'phase': 'undo',
+        'revision': 1,
+    }
+    ref_key = ('users', UID, 'review_changes', review_store.safe_id(change.change_id))
+    database = StrictFirestore({ref_key: review_store.encode_doc(UID, data)})
+    monkeypatch.setattr(review_store, 'client', lambda: database)
+    monkeypatch.setattr(review_memory_changes.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(canonical_memory_adapter, 'read_canonical_memory_item', lambda *a, **kw: active)
+
+    def finish_elsewhere(*args, **kwargs):
+        ref = review_store.user(UID).collection('review_changes').document(review_store.safe_id(change.change_id))
+        settled = {'change': dict(data['change'], undone=True), 'phase': 'applied', 'active_memory_id': 'committed'}
+        database.transaction().update(ref, review_store.encode_doc(UID, settled))
+        return 'late'
+
+    monkeypatch.setattr(knowledge_ledger, 'amend_user_fact', finish_elsewhere)
+
+    assert review_memory_changes.set_memory_undone(UID, change.change_id, True, data).undone
+    assert review_store.decode_doc(UID, database.rows[ref_key])['active_memory_id'] == 'committed'
+
+
 def test_review_change_routes_duplicate_fact_edit_to_merge_journal(monkeypatch):
     change = ReviewChange(change_id='synthetic-change', kind='merge_memories', title='Merge duplicates', created_at=NOW)
     edit = review_memory_changes.MemoryEdit(
