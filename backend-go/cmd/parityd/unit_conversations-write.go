@@ -32,8 +32,12 @@ func mountConversationsWrite(k *Kit) (Mount, error) {
 	}
 	fixture := writeFixturePorts{}
 	store := conversationwritestore.Store{Docs: k.Docs, Clock: k.Clock, Dream: fixture, SearchIntents: true}
+	var hints conversationwrites.Hints = fixture
+	if k.Redis != nil {
+		hints = conversationwritestore.Hints{Redis: k.Redis, Log: k.Log}
+	}
 	unit := conversationwrites.Unit(conversationwrites.Ports{
-		Store: store, Heal: fixture, Hints: fixture, IndexedEdits: store.IndexedEditsReady(),
+		Store: store, Heal: fixture, Hints: hints, IndexedEdits: store.IndexedEditsReady(),
 	})
 	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
 }

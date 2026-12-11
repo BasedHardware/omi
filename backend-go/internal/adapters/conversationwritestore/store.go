@@ -167,7 +167,7 @@ func stageIntent(tx *docstore.Tx, uid, id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return tx.Merge(ref, map[string]any{"uid": uid, "conversation_id": id, "requested_revision": revision.String(),
+	return tx.Merge(ref, map[string]any{"uid": uid, "conversation_id": id, "requested_revision": hex.EncodeToString(revision[:]),
 		"requested_at": now, "due_at": now})
 }
 
