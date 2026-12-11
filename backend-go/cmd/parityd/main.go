@@ -93,10 +93,14 @@ func (k *Kit) Serve(unit apix.Unit, deps apitest.Deps) Mount {
 type unitFactory func(k *Kit) (Mount, error)
 
 var registered = map[string]unitFactory{
+	"action-items":        mountActionItems,
+	"apps-catalog":        mountAppsCatalog,
 	"conversations-read":  mountConversationsRead,
 	"conversations-write": mountConversationsWrite,
 	"edge":                mountEdge,
+	"folders":             mountFolders,
 	"memories":            mountMemories,
+	"phone-calls":         mountPhoneCalls,
 	"pilot":               mountPilot,
 	"telemetry":           mountTelemetry,
 	"updates":             mountUpdates,
