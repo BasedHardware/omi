@@ -186,7 +186,7 @@ func MapProviderFailure(class FailureClass, mode CredentialMode) *Rejection {
 	case class == ProviderInvalidRequest:
 		return &Rejection{Code: CodeProviderRequestRejected, FailureClass: class, Param: "provider", Message: message}
 	case mode == BYOK || IsBYOKFailure(class):
-		return &Rejection{Code: CodeCredentialFailure, FailureClass: class, Param: "provider", Message: message}
+		return &Rejection{Code: CodeKeyFailure, FailureClass: class, Param: "provider", Message: message}
 	}
 	return &Rejection{Code: CodeProviderFailure, FailureClass: class, Param: "provider", Message: message}
 }
@@ -196,7 +196,7 @@ func MapProviderFailure(class FailureClass, mode CredentialMode) *Rejection {
 func UnsupportedProvider(provider string, mode CredentialMode) *Rejection {
 	if mode == BYOK {
 		return &Rejection{
-			Code: CodeCredentialFailure, FailureClass: BYOKUnsupportedProvider, Param: "provider",
+			Code: CodeKeyFailure, FailureClass: BYOKUnsupportedProvider, Param: "provider",
 			Message: "BYOK provider is not supported for this route: " + provider,
 		}
 	}
@@ -206,7 +206,7 @@ func UnsupportedProvider(provider string, mode CredentialMode) *Rejection {
 // MissingBYOKKeyRejection is the rejection for a BYOK request with no key for the provider.
 func MissingBYOKKeyRejection(provider string) *Rejection {
 	return &Rejection{
-		Code: CodeCredentialFailure, FailureClass: MissingBYOKKey, Param: "credentials",
+		Code: CodeKeyFailure, FailureClass: MissingBYOKKey, Param: "credentials",
 		Message: "BYOK key is required for provider " + provider,
 	}
 }
