@@ -1,7 +1,11 @@
 part of 'local_wal_sync.dart';
 
 extension _WalIndexPersistence on LocalWalSyncImpl {
-  Future<bool> _saveWalsToFile(int generation) async {
+  Future<bool> _saveWalsToFile(
+    int generation, {
+    bool Function()? prepare,
+    void Function(bool saved)? finish,
+  }) async {
     if (!_isCurrent(generation)) return false;
     if (_initialIndexAdmissionPending) {
       await _initializeWals();
@@ -12,29 +16,43 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
     // retries dirty identities; no caller can claim durable before rename.
     final pending = _indexWriteInFlight;
     if (pending != null) {
-      try {
-        await pending;
-      } catch (_) {/* retry below */}
+      await pending;
       if (!_isCurrent(generation)) return false;
-      return _saveWalsToFile(generation);
+      return _saveWalsToFile(generation, prepare: prepare, finish: finish);
     }
+    // A phone handoff is staged only when it owns the writer. Queue the
+    // entire transaction, including rollback, ahead of the next takeDelta().
+    final barrier = Completer<void>();
+    _indexWriteInFlight = barrier.future;
+    var saved = false;
+    try {
+      if (prepare != null && !prepare()) return false;
+      await _commitIndexDelta();
+      saved = true;
+      return true;
+    } finally {
+      try {
+        finish?.call(saved);
+      } finally {
+        _indexWriteInFlight = null;
+        barrier.complete();
+      }
+    }
+  }
+
+  Future<void> _commitIndexDelta() async {
     final delta = _indexInventory.takeDelta();
-    if (delta.isEmpty && !_forceIndexWrite) return true;
+    if (delta.isEmpty && !_forceIndexWrite) return;
     _forceIndexWrite = false;
     // Capture keys at admission, never from mutable rows after an await.
     final confirmedKeys = delta.disk.map(_durableKey).toList();
-    final write = _writeIndexDelta(delta);
-    _indexWriteInFlight = write;
     try {
-      await write;
+      await _writeIndexDelta(delta);
       _confirmedDurableWalKeys.addAll(confirmedKeys);
-      return true;
     } catch (_) {
       _indexInventory.retry(delta);
       _forceIndexWrite = true;
       rethrow;
-    } finally {
-      if (identical(_indexWriteInFlight, write)) _indexWriteInFlight = null;
     }
   }
 

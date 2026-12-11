@@ -32,28 +32,37 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
 
   /// One transition for all explicit phone-to-cloud actions. Keep the rows
   /// unavailable to both runners until the ledger has acknowledged the write.
-  Future<int> _releasePhoneRows(Iterable<Wal> candidates, int generation) async {
+  Future<int> _releasePhoneRows(Iterable<Wal> candidates, int generation, {bool Function()? validate}) async {
     if (!_isCurrent(generation)) return 0;
-    final rows = {
+    final owner = _currentWalOwnerUid();
+    final selected = {
       for (final w in candidates)
-        if (!_claimedForOnDevice(w))
-          w: (captured: w.capturedOnDeviceOnly, kept: w.keptForAllowance, retries: w.retryCount),
+        if (validate != null || !_claimedForOnDevice(w)) w: w.processing
     };
-    if (rows.isEmpty) return 0;
-    for (final w in rows.keys) {
-      final route = w.processing;
-      w.stageCloudRelease();
-      if (route == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
-      if (route == WalProcessing.phoneAllowance) {
-        w.keptForAllowance = false;
-        w.retryCount = 0;
+    if (selected.isEmpty) return 0;
+    final before = <Wal, ({bool? captured, bool kept, int retries})>{};
+
+    bool prepare() {
+      if (owner != _currentWalOwnerUid() || validate?.call() == false) return false;
+      final active = _wals.toSet();
+      for (final entry in selected.entries) {
+        final w = entry.key;
+        if (!active.contains(w) || w.processing != entry.value || _claimedForOnDevice(w)) return false;
       }
+      for (final w in selected.keys) {
+        before[w] = (captured: w.capturedOnDeviceOnly, kept: w.keptForAllowance, retries: w.retryCount);
+        w.stageCloudRelease();
+        if (selected[w] == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
+        if (selected[w] == WalProcessing.phoneAllowance) {
+          w.keptForAllowance = false;
+          w.retryCount = 0;
+        }
+      }
+      return true;
     }
-    var saved = false;
-    try {
-      saved = await _saveWalsToFile(generation);
-    } finally {
-      for (final entry in rows.entries) {
+
+    void finish(bool saved) {
+      for (final entry in before.entries) {
         final w = entry.key;
         if (!saved) {
           w.capturedOnDeviceOnly = entry.value.captured;
@@ -62,8 +71,13 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
         }
         w.finishCloudRelease(saved: saved);
       }
-      _notifyUpdated(generation);
     }
-    return saved && _isCurrent(generation) ? rows.length : 0;
+
+    try {
+      final saved = await _saveWalsToFile(generation, prepare: prepare, finish: finish);
+      return saved && _isCurrent(generation) ? selected.length : 0;
+    } finally {
+      if (before.isNotEmpty) _notifyUpdated(generation);
+    }
   }
 }

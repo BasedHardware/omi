@@ -195,6 +195,69 @@ void main() {
     expect(isAutoUploadEligible(row), isFalse);
   });
 
+  test('a release waiting for an earlier save cannot stage consent or outrun a new claim', () async {
+    final writing = Completer<void>(), finish = Completer<void>();
+    row.keptForAllowance = true;
+    sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (rows) async {
+          writing.complete();
+          await finish.future;
+          expect(rows.single.toJson()['on_device_only'], isTrue);
+        })
+      ..testWals = [row];
+    final earlier = sync.persistRetryMetadata(row);
+    await writing.future;
+    final release = sync.releaseKeptAudioForUpload();
+    final before = row.toJson()['on_device_only'];
+    sync.claimForOnDevice([row]);
+    finish.complete();
+    await earlier;
+    expect(await release, 0);
+    expect(before, isTrue);
+    expect(row.processing, WalProcessing.phoneAllowance);
+  });
+
+  test('an index save queued behind a failed handoff never persists consent', () async {
+    final writing = Completer<void>(), finish = Completer<void>();
+    final durable = <bool>[];
+    sync = LocalWalSyncImpl(_Listener(),
+        now: () => now,
+        persistWals: (rows) async {
+          if (!writing.isCompleted) {
+            writing.complete();
+            await finish.future;
+            throw const FileSystemException('first write fails');
+          }
+          durable.add(Wal.fromJson(rows.single.toJson()).onDeviceOnly);
+        })
+      ..testWals = [row];
+    final send = sync.confirmPhoneRecordings(sync.reviewPhoneRecordings()!);
+    await writing.future;
+    final queued = sync.persistRetryMetadata(row);
+    finish.complete();
+    expect(await send, isFalse);
+    await queued;
+    expect(durable, [true]);
+    expect(row.onDeviceOnly, isTrue);
+  });
+
+  test('review is offered only while the ledger has an eligible original', () {
+    expect(sync.canReviewPhoneRecordings, isTrue);
+    sync.claimForOnDevice([row]);
+    expect(sync.canReviewPhoneRecordings, isFalse);
+    sync.unclaimForOnDevice([row]);
+    expect(sync.canReviewPhoneRecordings, isTrue);
+    final duplicate = recording(2)..filePath = row.filePath;
+    sync.testWals.add(duplicate);
+    expect(sync.canReviewPhoneRecordings, isFalse);
+    sync.testWals.remove(duplicate);
+    expect(sync.canReviewPhoneRecordings, isTrue);
+    row.timerStart = epoch - 60 * 86400;
+    expect(sync.canReviewPhoneRecordings, isFalse);
+    expect(sync.reviewPhoneRecordings(), isNull);
+  });
+
   test('phone inventory tracks mutations, independently of cloud and kept balances', () {
     final kept = recording(2)..keptForAllowance = true;
     final cloud = recording(3)..onDeviceOnly = false;

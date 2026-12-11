@@ -61,14 +61,14 @@ extension WalProcessingPolicy on Wal {
         if (_releasing || holdForUser || playbackCopy || serverHeld) return WalProcessing.userHeld;
         if (onDevicePreparedUpload != null) return WalProcessing.phonePrepared;
         if (!onDeviceOnly) return WalProcessing.cloud;
+        // Only transcript coverage can settle a linked safety copy. Feeding
+        // it into another recognizer would create a second conversation.
+        if (conversationId != null || keptForTranscriptRecovery || recordWaitCopy) return WalProcessing.phoneBackup;
         if (keptForAllowance) return WalProcessing.phoneAllowance;
         if (capturedOnDeviceOnly == true &&
             (originalStorage == WalStorage.sdcard || originalStorage == WalStorage.flashPage)) {
           return WalProcessing.phoneDrain;
         }
-        // Only transcript coverage can settle a linked safety copy. Feeding
-        // it into another recognizer would create a second conversation.
-        if (conversationId != null || keptForTranscriptRecovery || recordWaitCopy) return WalProcessing.phoneBackup;
         return WalProcessing.phoneCapture;
     }
   }

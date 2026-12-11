@@ -192,12 +192,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   final _indexInventory = WalIndexInventory();
+  _PhoneReviewIndex? _phoneReviewIndex;
   late WalTrackedList _activeWals = _indexInventory.track([]);
   List<Wal> get _wals => _activeWals;
 
   bool hasCommittedIndexedEndPrefix(Wal closing) => hasCommittedEndPrefix(closing, _wals);
   set _wals(List<Wal> value) {
     final previous = _activeWals;
+    _phoneReviewIndex = null;
     _activeWals = _indexInventory.track(value);
     previous.clear();
   }
