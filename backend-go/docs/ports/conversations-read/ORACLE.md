@@ -1,5 +1,24 @@
 # Conversation read oracle
 
+## Round 12
+
+Measured on `1961f51dd5922cf59c8846f17ddfb2c3e11849f0` on 2026-12-11
+UTC with Python `02637f6a4fba` and parity harness `58981b0b233a`. The
+[approved read budgets](../integration/answers/conversations-read-round-11-read-cost.md)
+are six reads for archive count and three for the anonymous private share.
+
+| Check | Result |
+| --- | --- |
+| `make parity UNIT=conversations-read` | 53/53, score 1.00, 0 errors, 0 unexplained differences, 0 cost overruns |
+| `make parity-selftest UNIT=conversations-read` | Comparator 227/227 (100%), token checks 8/8 |
+| `make parity-mutate UNIT=conversations-read SEED=1` | 16/20 killed (80%), 4 survivors, 0 must-kill survivors, 0 unbuilt |
+| `go build ./...`, `go vet ./...`, `make arch`, `make lint` | Passed, 0 lint issues |
+| Firestore and Redis race tests | 5 packages passed across the conversation API, conversation views, `apid`, and `parityd` |
+
+The Round 12 runner used the recorded HTTP cases and adapter or mount
+package tests. Replay accounted for all 16 kills. Seed 1 selected zero
+must-kill mutants for this unit.
+
 ## Round 11
 
 Base `f310f4d4638fcf73928501fa81200e942e4993c4`. The archive
