@@ -50,6 +50,32 @@ type Config struct {
 	Shadow bool
 }
 
+// DefaultBoostExempt returns Python's default RATE_LIMIT_BOOST_EXEMPT policies
+// (backend/utils/rate_limit_config.py). Use it when the environment key is unset.
+func DefaultBoostExempt() []string {
+	return []string{
+		"storefront:plans",
+		"import:upload",
+		"action_items:list",
+		"action_items:list_hot_client",
+		"static_map:get",
+		"dev:memories",
+		"dev:memories_write_burst",
+		"dev:conversations",
+		"dev:conversations_from_segments",
+		"mcp:oauth_url_client",
+		"mcp:oauth_url_client_global",
+		"screen_task:gate",
+		"screen_task:gate_daily",
+		"users:budget_choice",
+		"conversations:task-presence",
+		"google_calendar:selection",
+		"diagnostics:chunk-upload",
+		"conversations:historical_summary_open",
+		"conversations:historical_summary_open_daily",
+	}
+}
+
 // Limiter implements apix.Limiter.
 type Limiter struct {
 	redis *redisx.Client
