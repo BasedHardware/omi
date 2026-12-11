@@ -17185,4 +17185,22 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
+
+  @override
+  String get deviceCalendarTitle => 'تقویم دستگاه';
+
+  @override
+  String get deviceCalendarConnectBody => 'تقویم‌های این دستگاه را برای یادداشت‌های جلسات و گفتگو همگام‌سازی کنید.';
+
+  @override
+  String get deviceCalendarAccessOff => 'دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'هیچ تقویمی در این دستگاه وجود ندارد.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'در این دستگاه';
+
+  @override
+  String get deviceCalendarSynced => 'تقویم همگام‌سازی شد';
 }

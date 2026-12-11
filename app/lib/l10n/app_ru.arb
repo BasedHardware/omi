@@ -5185,5 +5185,11 @@
     "heldAudioWaitingTitle": "Ожидает обработки",
     "heldAudioWaitingStatus": "Ожидает обработки",
     "heldAudioKeptNotice": "Сохранено на вашем телефоне. Наши серверы хранят его 60 дней.",
-    "heldAudioUpgradeToProcess": "Улучшите план, чтобы обработать сейчас"
+    "heldAudioUpgradeToProcess": "Улучшите план, чтобы обработать сейчас",
+    "deviceCalendarTitle": "Календарь устройства",
+    "deviceCalendarConnectBody": "Синхронизируйте календари с этого устройства для заметок о встречах и чата.",
+    "deviceCalendarAccessOff": "Доступ к календарю отключён. Включите его в настройках.",
+    "deviceCalendarNoCalendars": "На этом устройстве нет календарей.",
+    "deviceCalendarOnThisDevice": "На этом устройстве",
+    "deviceCalendarSynced": "Календарь синхронизирован"
 }

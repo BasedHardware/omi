@@ -17285,4 +17285,23 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telèfon calent, en pausa';
+
+  @override
+  String get deviceCalendarTitle => 'Calendari del dispositiu';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronitza els calendaris d\'aquest dispositiu per a notes de reunions i xat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accés al calendari està desactivat. Activeu-lo a Configuració.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hi ha calendaris en aquest dispositiu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En aquest dispositiu';
+
+  @override
+  String get deviceCalendarSynced => 'Calendari sincronitzat';
 }

@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Ootab töötlemist",
     "heldAudioWaitingStatus": "Ootab töötlemist",
     "heldAudioKeptNotice": "Salvestatud teie telefonis. Meie serverid säilitavad seda 60 päeva.",
-    "heldAudioUpgradeToProcess": "Uuendage plaani, et kohe töödelda"
+    "heldAudioUpgradeToProcess": "Uuendage plaani, et kohe töödelda",
+    "deviceCalendarTitle": "Seadme kalender",
+    "deviceCalendarConnectBody": "Sünkroonige selle seadme kalendrid koosolekumärkmete ja vestluste jaoks.",
+    "deviceCalendarAccessOff": "Kalendri juurdepääs on välja lülitatud. Lülitage see seadetes sisse.",
+    "deviceCalendarNoCalendars": "Selles seadmes pole kalendreid.",
+    "deviceCalendarOnThisDevice": "Selles seadmes",
+    "deviceCalendarSynced": "Kalender sünkronitud"
 }

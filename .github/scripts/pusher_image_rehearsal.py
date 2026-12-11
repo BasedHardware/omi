@@ -420,6 +420,7 @@ def validate_proof(proof):
 
 
 QUALIFICATION_MAX_AGE_SECONDS = 24 * 3600
+FRESH_MAIN_ATTEMPTS = 2
 
 
 def qualification_fresh(receipt, now=None):
@@ -440,7 +441,90 @@ def qualification_fresh(receipt, now=None):
     return 0 <= age <= QUALIFICATION_MAX_AGE_SECONDS
 
 
-def check_provenance(proof):
+def utc_timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def fresh_main_read(args, failure_reason, *, expect_sha=True):
+    started_at = utc_timestamp()
+    try:
+        value = run(args, failure_reason).strip()
+    except Refused:
+        return {
+            "started_at": started_at,
+            "finished_at": utc_timestamp(),
+            "status": "unavailable",
+            "error": failure_reason,
+        }, None
+    except (OSError, subprocess.TimeoutExpired):
+        return {
+            "started_at": started_at,
+            "finished_at": utc_timestamp(),
+            "status": "unavailable",
+            "error": failure_reason,
+        }, None
+    record = {"started_at": started_at, "finished_at": utc_timestamp()}
+    if not expect_sha:
+        record["status"] = "ok"
+        return record, None
+    if not SHA.fullmatch(value):
+        record.update(status="invalid", error="fresh_main_invalid")
+        return record, None
+    record.update(status="ok", sha=value)
+    return record, value
+
+
+def check_fresh_main(result=None):
+    """Read fetched and API main tips as a pair, retrying once after a mismatch."""
+    git = ["git", "-C", str(ROOT)]
+    gh = ["gh", "api"]
+    api_ref = [*gh, f"repos/{REPO}/git/ref/heads/main", "--jq", ".object.sha"]
+    check = {"status": "unavailable", "attempts": []}
+    if result is not None:
+        result["fresh_main_check"] = check
+
+    for number in range(1, FRESH_MAIN_ATTEMPTS + 1):
+        attempt = {"attempt": number}
+        check["attempts"].append(attempt)
+
+        fetch, _ = fresh_main_read(
+            [*git, "fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"],
+            "fresh_main_fetch_unavailable",
+            expect_sha=False,
+        )
+        # A successful fetch has no SHA output. Record its bounded status and timing,
+        # then read the exact ref it updated. Never mistake an old ref for a fresh fetch.
+        attempt["fetch"] = fetch
+
+        if fetch["status"] == "ok":
+            origin, origin_sha = fresh_main_read(
+                [*git, "rev-parse", "origin/main"], "fresh_main_ref_unavailable"
+            )
+        else:
+            origin, origin_sha = {"status": "skipped", "error": "fresh_main_fetch_unavailable"}, None
+        attempt["origin_main"] = origin
+
+        api, api_sha = fresh_main_read(api_ref, "fresh_main_api_unavailable")
+        attempt["github_api_main"] = api
+
+        if fetch["status"] == "ok" and origin_sha and api_sha:
+            if origin_sha == api_sha:
+                attempt["comparison"] = "match"
+                check.update(status="matched", matched_sha=api_sha)
+                return api_sha
+            attempt["comparison"] = "mismatch"
+        else:
+            attempt["comparison"] = "unavailable"
+
+    last = check["attempts"][-1]
+    if last["comparison"] == "mismatch":
+        check["status"] = "mismatch"
+        require(False, "fetch_fresh_main")
+    check["status"] = "unavailable"
+    require(False, "fresh_main_unavailable")
+
+
+def check_provenance(proof, result=None):
     source = proof["source_sha"]
     candidate = proof["candidate_image"]
     repository, digest = candidate.split("@")
@@ -448,10 +532,8 @@ def check_provenance(proof):
     run_id = str(proof["qualification_run_id"])
     gh = ["gh", "api"]
     path = f"repos/{REPO}"
-    main = run([*gh, f"{path}/git/ref/heads/main", "--jq", ".object.sha"], "fresh_main_unavailable").strip()
-    require(SHA.fullmatch(main), "fresh_main_invalid")
+    main = check_fresh_main(result)
     git = ["git", "-C", str(ROOT)]
-    require(run([*git, "rev-parse", "origin/main"], "fresh_main_unavailable").strip() == main, "fetch_fresh_main")
     run([*git, "merge-base", "--is-ancestor", source, main], "source_not_merged")
     # David 2026-11-28: the source must be on main and freshly qualified, but main may
     # have moved past it. Requiring an unchanged Pusher closure refused every candidate
@@ -773,7 +855,7 @@ def main():
         result.update(proof_receipt_fields(proof))
         if args.mode == "rehearse":
             result["stage"] = "verify_provenance"
-            check_provenance(proof)
+            check_provenance(proof, result)
             rehearsal.rehearse(result)
         else:
             rehearsal.verify_inverse(read_json(args.rehearsal_receipt), result)

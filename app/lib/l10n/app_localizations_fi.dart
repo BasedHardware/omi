@@ -17204,4 +17204,23 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Puhelin lämpimänä, tauko';
+
+  @override
+  String get deviceCalendarTitle => 'Laitteen kalenteri';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synkronoi tämän laitteen kalenterit kokousmuistiinpanoja ja keskusteluja varten.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalenterin käyttö on poistettu käytöstä. Ota se käyttöön asetuksissa.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tässä laitteessa ei ole kalentereita.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Tässä laitteessa';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenteri synkronoitu';
 }

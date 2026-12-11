@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Đang chờ xử lý",
     "heldAudioWaitingStatus": "Đang chờ xử lý",
     "heldAudioKeptNotice": "Đã lưu trên điện thoại của bạn. Máy chủ của chúng tôi giữ nó trong 60 ngày.",
-    "heldAudioUpgradeToProcess": "Nâng cấp để xử lý ngay"
+    "heldAudioUpgradeToProcess": "Nâng cấp để xử lý ngay",
+    "deviceCalendarTitle": "Lịch trên thiết bị",
+    "deviceCalendarConnectBody": "Đồng bộ lịch từ thiết bị này cho ghi chú cuộc họp và trò chuyện.",
+    "deviceCalendarAccessOff": "Quyền truy cập lịch đang tắt. Bật trong Cài đặt.",
+    "deviceCalendarNoCalendars": "Không có lịch trên thiết bị này.",
+    "deviceCalendarOnThisDevice": "Trên thiết bị này",
+    "deviceCalendarSynced": "Đã đồng bộ lịch"
 }

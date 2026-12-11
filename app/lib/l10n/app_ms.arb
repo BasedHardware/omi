@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Menunggu untuk diproses",
     "heldAudioWaitingStatus": "Menunggu untuk diproses",
     "heldAudioKeptNotice": "Disimpan dalam telefon anda. Pelayan kami menyimpannya selama 60 hari.",
-    "heldAudioUpgradeToProcess": "Naik taraf untuk memproses sekarang"
+    "heldAudioUpgradeToProcess": "Naik taraf untuk memproses sekarang",
+    "deviceCalendarTitle": "Kalendar Peranti",
+    "deviceCalendarConnectBody": "Segerakkan kalendar dari peranti ini untuk nota mesyuarat dan sembang.",
+    "deviceCalendarAccessOff": "Akses kalendar dimatikan. Hidupkannya dalam Tetapan.",
+    "deviceCalendarNoCalendars": "Tiada kalendar pada peranti ini.",
+    "deviceCalendarOnThisDevice": "Pada peranti ini",
+    "deviceCalendarSynced": "Kalendar disegerakkan"
 }

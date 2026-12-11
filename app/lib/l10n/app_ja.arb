@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "処理待ち",
     "heldAudioWaitingStatus": "処理待ち",
     "heldAudioKeptNotice": "お使いの端末に保存されています。サーバーでは60日間保管されます。",
-    "heldAudioUpgradeToProcess": "アップグレードして今すぐ処理"
+    "heldAudioUpgradeToProcess": "アップグレードして今すぐ処理",
+    "deviceCalendarTitle": "デバイスカレンダー",
+    "deviceCalendarConnectBody": "会議メモとチャットのために、このデバイスのカレンダーを同期します。",
+    "deviceCalendarAccessOff": "カレンダーへのアクセスがオフです。設定で有効にしてください。",
+    "deviceCalendarNoCalendars": "このデバイスにカレンダーがありません。",
+    "deviceCalendarOnThisDevice": "このデバイス",
+    "deviceCalendarSynced": "カレンダーを同期しました"
 }

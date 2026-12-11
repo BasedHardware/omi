@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Σε αναμονή επεξεργασίας",
     "heldAudioWaitingStatus": "Σε αναμονή επεξεργασίας",
     "heldAudioKeptNotice": "Αποθηκευμένο στο τηλέφωνό σας. Οι διακομιστές μας το διατηρούν για 60 ημέρες.",
-    "heldAudioUpgradeToProcess": "Αναβαθμίστε για άμεση επεξεργασία"
+    "heldAudioUpgradeToProcess": "Αναβαθμίστε για άμεση επεξεργασία",
+    "deviceCalendarTitle": "Ημερολόγιο συσκευής",
+    "deviceCalendarConnectBody": "Συγχρονίστε ημερολόγια από αυτήν τη συσκευή για σημειώσεις συσκέψεων και συνομιλία.",
+    "deviceCalendarAccessOff": "Η πρόσβαση στο ημερολόγιο είναι απενεργοποιημένη. Ενεργοποιήστε τη στις Ρυθμίσεις.",
+    "deviceCalendarNoCalendars": "Δεν υπάρχουν ημερολόγια σε αυτήν τη συσκευή.",
+    "deviceCalendarOnThisDevice": "Σε αυτήν τη συσκευή",
+    "deviceCalendarSynced": "Το ημερολόγιο συγχρονίστηκε"
 }

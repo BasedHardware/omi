@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "รอการประมวลผล",
     "heldAudioWaitingStatus": "รอการประมวลผล",
     "heldAudioKeptNotice": "เก็บไว้ในโทรศัพท์ของคุณแล้ว เซิร์ฟเวอร์ของเราจะเก็บไว้ 60 วัน",
-    "heldAudioUpgradeToProcess": "อัปเกรดเพื่อประมวลผลทันที"
+    "heldAudioUpgradeToProcess": "อัปเกรดเพื่อประมวลผลทันที",
+    "deviceCalendarTitle": "ปฏิทินอุปกรณ์",
+    "deviceCalendarConnectBody": "ซิงค์ปฏิทินจากอุปกรณ์นี้เพื่อใช้สำหรับโน้ตการประชุมและแชท",
+    "deviceCalendarAccessOff": "การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า",
+    "deviceCalendarNoCalendars": "ไม่มีปฏิทินในอุปกรณ์นี้",
+    "deviceCalendarOnThisDevice": "ในอุปกรณ์นี้",
+    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว"
 }

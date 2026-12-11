@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "În așteptarea procesării",
     "heldAudioWaitingStatus": "În așteptarea procesării",
     "heldAudioKeptNotice": "Salvat pe telefonul tău. Serverele noastre îl păstrează 60 de zile.",
-    "heldAudioUpgradeToProcess": "Fă upgrade pentru a procesa acum"
+    "heldAudioUpgradeToProcess": "Fă upgrade pentru a procesa acum",
+    "deviceCalendarTitle": "Calendarul dispozitivului",
+    "deviceCalendarConnectBody": "Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.",
+    "deviceCalendarAccessOff": "Accesul la calendar este dezactivat. Activează-l în Setări.",
+    "deviceCalendarNoCalendars": "Nu există calendare pe acest dispozitiv.",
+    "deviceCalendarOnThisDevice": "Pe acest dispozitiv",
+    "deviceCalendarSynced": "Calendar sincronizat"
 }
