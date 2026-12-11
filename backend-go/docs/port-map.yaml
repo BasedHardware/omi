@@ -470,6 +470,14 @@ conversations-write:
   - backend/utils/recording_speakers.py
   - backend/utils/conversations/share_email.py
   - backend/utils/conversations/calendar_linking.py
+memories:
+  - backend/routers/memories.py
+  - backend/database/review_queue.py
+  - backend/database/read_boundary.py
+  - backend/models/product_memory.py
+  - backend/models/memory_evidence.py
+  - backend/utils/other/endpoints.py
+  - backend/utils/rate_limit_config.py
 users:
   - backend/routers/users.py
   - backend/database/users.py

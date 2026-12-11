@@ -1,12 +1,12 @@
 # Apps catalog parity inputs
 
 The captain registers `apps-catalog` with case-only mounting. Keep
-`given.redis` as a string map. The harness owner still needs to add separate
-set seeds and a request-scoped Redis outage on both sides. A5 needs a
-multi-request case because both runners reset process state between cases.
+`given.redis` as a string map. The remaining 39 pending cases need the
+shared set seed and outage fields. A5 needs a multi-request case because
+both runners reset process state between cases.
 
-A3 sorts `capabilities` and `proactive_notification.scopes`. Compare those
-arrays as unordered collections via a scoped `set-order` rule. A4 adds
-`X-Omi-Catalog-Age` on snapshot lists. Record the exact Go header as a
-declared departure and continue comparing the other headers. Both checks
-remain open in the harness. The 19/40 replay covers the recorded subset.
+A3 compares `capabilities` and `proactive_notification.scopes` as unordered
+arrays using scoped `set-order` paths. A4 checks the measured
+`X-Omi-Catalog-Age` header on snapshot responses through `go_only_headers`.
+The 40 recorded cases passed with both rules. See the
+[Round 9 rulings](round-9-h6.md).

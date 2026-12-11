@@ -34,9 +34,30 @@ be in. It takes no traffic until the named piece exists.
 | every user route of the phone-calls unit | the subscription rules, which no lane ports ([answer](integration/answers/phone-calls-entitlements-port.md)) | answer `500` with reason `plans_unported` and place no call |
 | `GET /v1/folders/{folder_id}/conversations`, `PATCH /v1/conversations/{conversation_id}/folder` | the conversations unit ([answer](integration/answers/folders-conversation-views.md)) | answer `500` with reason `views_unported` and write nothing |
 
+## Round 9 parity
+
+| Unit | Passed | Score | Replay scope |
+| --- | ---: | ---: | --- |
+| Action items | 70/85 | 0.82 | Full corpus |
+| Apps catalog | 40/40 | 1.00 | Recorded subset. 39 cases await fixture migration and recording. |
+| Conversations read | 49/51 | 0.96 | Full corpus |
+| Conversations write | 19/52 | 0.37 | Full corpus |
+| Edge | 36/36 | 1.00 | Full corpus. Mutation replay killed 3/20, below its 80% threshold. |
+| Folders | 55/65 | 0.85 | Full corpus |
+| Goals | — | — | 25 cases await recording |
+| Memories | 62/62 | 1.00 | Full corpus |
+| Phone calls | 20/33 | 0.61 | Earlier lane replay of the recorded subset. 47 cases remain pending. |
+| Pilot | 25/25 | 1.00 | Full corpus |
+| Telemetry | 88/125 | 0.70 | Full corpus |
+| Updates | 60/76 | 0.79 | Full corpus |
+| User notifications | — | — | 19 cases await recording |
+| Users | 59/59 | 1.00 | Full corpus |
+
+See the [Round 9 record](integration/rounds/2026-12-11-round-9.md) for replay evidence and rulings.
+
 ## Units
 
 "Seen head" is the lane branch's head at the last round. "Merged head" is the newest lane commit
-contained in the integration branch. "Case files" counts `parity/corpus/<unit>/*.json`;
+contained in the integration branch. "Case files" excludes the manifest and OpenAPI metadata;
 "accepted departures" counts those whose `expect_go` the captain has set. "Open requests" lists a
 unit's request files with no answer, or with an answer that says `Status: open`.
