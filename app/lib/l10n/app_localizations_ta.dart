@@ -16407,7 +16407,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் தொலைபேசிக்கு அருகில் வைத்திருந்து, புதிய சாதனமாக இணைக்கவும்.';
+      'இந்த ஃபோனில் ஏற்கனவே அமைக்கப்பட்ட சாதனங்கள் மேலே பட்டியலிடப்பட்டுள்ளன, புதிய சாதனத்தை இணைக்கும்போது அவை தோன்றாது. பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் ஃபோனுக்கு அருகில் பிடித்திருந்து, பின்னர் அதை இணைக்கவும்.';
 
   @override
   String get voiceSetupTitle => 'குரல்களை அடையாளம் காண Omi-க்குப் பயிற்சி அளிக்கவும்';
@@ -17324,7 +17324,7 @@ class AppLocalizationsTa extends AppLocalizations {
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'அனைத்தையும் பதிவிறக்கவும்';
 
   @override
   String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';
@@ -17334,4 +17334,23 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ஃபோன் வெப்பமாகிறது, இடைநிறுத்தம்';
+
+  @override
+  String get deviceCalendarTitle => 'சாதன நாட்காட்டி';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'கூட்டக் குறிப்புகள் மற்றும் அரட்டைக்காக இந்தச் சாதனத்திலிருந்து நாட்காட்டிகளை ஒத்திசைக்கவும்.';
+
+  @override
+  String get deviceCalendarAccessOff => 'நாட்காட்டி அணுகல் முடக்கப்பட்டுள்ளது. அமைப்புகளில் அதை இயக்கவும்.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'இந்தச் சாதனத்தில் நாட்காட்டிகள் இல்லை.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'இந்தச் சாதனத்தில்';
+
+  @override
+  String get deviceCalendarSynced => 'நாட்காட்டி ஒத்திசைக்கப்பட்டுள்ளது';
 }

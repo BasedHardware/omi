@@ -16365,7 +16365,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula\'l com a dispositiu nou.';
+      'Els dispositius que ja estan configurats en aquest telèfon apareixen a la llista de sobre i no es mostraran quan en aparelleu un de nou. No surt a la llista? Enceneu-lo, mantingueu-lo a prop del telèfon i aparelleu-lo.';
 
   @override
   String get voiceSetupTitle => 'Ensenya a Omi a reconèixer les veus';
@@ -17275,7 +17275,7 @@ class AppLocalizationsCa extends AppLocalizations {
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Descarregar-ho tot';
 
   @override
   String get captureCheckSttKey => 'Comproveu la clau API';
@@ -17285,4 +17285,23 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telèfon calent, en pausa';
+
+  @override
+  String get deviceCalendarTitle => 'Calendari del dispositiu';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronitza els calendaris d\'aquest dispositiu per a notes de reunions i xat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accés al calendari està desactivat. Activeu-lo a Configuració.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hi ha calendaris en aquest dispositiu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En aquest dispositiu';
+
+  @override
+  String get deviceCalendarSynced => 'Calendari sincronitzat';
 }

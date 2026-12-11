@@ -16322,7 +16322,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nije na popisu? Uključi uređaj, približi ga telefonu pa ga upari kao novi uređaj.';
+      'Uređaji koji su već postavljeni na ovom telefonu nalaze se na gornjem popisu i neće se prikazati kad upariš novi. Nije na popisu? Uključi ga, drži ga blizu telefona i upari ga.';
 
   @override
   String get voiceSetupTitle => 'Nauči Omi prepoznavati glasove';
@@ -17229,7 +17229,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Preuzmi sve';
 
   @override
   String get captureCheckSttKey => 'Provjeri API ključ';
@@ -17239,4 +17239,22 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon topao, pauza';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendar uređaja';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinkronizirajte kalendare s ovog uređaja za bilješke sa sastanaka i chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Pristup kalendaru je isključen. Uključite ga u Postavkama.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nema kalendara na ovom uređaju.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na ovom uređaju';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendar je sinkroniziran';
 }

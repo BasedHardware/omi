@@ -513,49 +513,6 @@ def get_sync_content_partial_result(
     return cast(Dict[str, Any], partial) if isinstance(partial, dict) else {}
 
 
-@firestore.transactional
-def _checkpoint_partial_result_transaction(
-    transaction: Any,
-    ref: Any,
-    job_id: str,
-    partial_result: Dict[str, Any],
-    now: datetime,
-    run_token: str | None = None,
-    run_epoch: int | None = None,
-) -> bool:
-    """Checkpoint only while the same ledger job still owns the content."""
-    snapshot = ref.get(transaction=transaction)
-    existing = cast(Dict[str, Any], snapshot.to_dict() or {}) if getattr(snapshot, 'exists', False) else {}
-    if not ledger_owner_matches(existing, job_id, run_token, run_epoch):
-        return False
-    transaction.set(ref, {'partial_result': partial_result, 'updated_at': now}, merge=True)
-    return True
-
-
-def checkpoint_sync_content_partial_result(
-    uid: str,
-    content_id: str,
-    job_id: str,
-    partial_result: Dict[str, Any],
-    *,
-    run_token: str | None = None,
-    run_epoch: int | None = None,
-    firestore_client: Any = None,
-) -> bool:
-    """Atomically checkpoint a partial result for its current ledger owner."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    ref = _ledger_ref(client, uid, content_id)
-    return _checkpoint_partial_result_transaction(
-        client.transaction(),
-        ref,
-        job_id,
-        partial_result,
-        datetime.now(timezone.utc),
-        run_token,
-        run_epoch,
-    )
-
-
 SEGMENT_MARKED = 'marked'
 SEGMENT_ALREADY_PROCESSED = 'already_processed'
 SEGMENT_FOREIGN_OWNER = 'foreign_owner'

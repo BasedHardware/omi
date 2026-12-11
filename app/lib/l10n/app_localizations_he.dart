@@ -16162,7 +16162,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.';
+      'מכשירים שכבר הוגדרו בטלפון הזה מופיעים ברשימה למעלה ולא יופיעו בעת צימוד של מכשיר חדש. לא מופיע ברשימה? הפעל אותו, החזק אותו קרוב לטלפון שלך ואז בצע צימוד.';
 
   @override
   String get voiceSetupTitle => 'למדו את Omi לזהות קולות';
@@ -17048,7 +17048,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeSampleConversationLine3 => 'בסדר. שישי ב-10 פנוי. תתקשר עד יום רביעי ונשמור אותו.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'הורד הכול';
 
   @override
   String get captureCheckSttKey => 'בדוק מפתח API';
@@ -17058,4 +17058,22 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'הטלפון חם, מושהה';
+
+  @override
+  String get deviceCalendarTitle => 'יומן המכשיר';
+
+  @override
+  String get deviceCalendarConnectBody => 'סנכרון יומנים מהמכשיר הזה עבור סיכומי פגישות וצ\'אט.';
+
+  @override
+  String get deviceCalendarAccessOff => 'הגישה ליומן כבויה. הפעל אותה בהגדרות.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'אין יומנים במכשיר הזה.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'במכשיר הזה';
+
+  @override
+  String get deviceCalendarSynced => 'היומן סונכרן';
 }

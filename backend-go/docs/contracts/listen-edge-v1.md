@@ -169,6 +169,9 @@ session's settings as they were; the edge counts it and does not forward it. The
 
 The edge never reconnects to Python on the client's behalf: when Python's side ends, the
 client's does too. It dials Python before it accepts the client, so a refusal can be copied.
+When Python explicitly refuses LEP1 with HTTP 403 and `X-Omi-Edge-Refused: lep1`, the
+edge can retry the handshake once in passthrough before it accepts the client. An ordinary
+403 keeps its original meaning.
 
 ## Cohort
 
