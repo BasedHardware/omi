@@ -253,6 +253,15 @@ int transport_off(void)
     printk("SIM: transport_off\n");
     return 0;
 }
+void transport_request_power_off(void)
+{
+    turnoff_all();
+}
+void transport_request_critical_power_off(void)
+{
+    turnoff_critical();
+}
+void transport_flush_storage_pack(void) {}
 bool transport_advertising_started(void)
 {
     return true;

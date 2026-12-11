@@ -47,6 +47,7 @@ bool sd_is_ready(void);
  * the remount completes. Used to cut SD power while the mic is in AAD sleep.
  */
 void sd_request_power(bool on);
+void sd_notify_mic_sleep(bool sleeping);
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
 
