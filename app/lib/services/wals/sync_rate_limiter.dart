@@ -68,6 +68,9 @@ class SyncRateLimiter extends ChangeNotifier {
   // app restart re-probes the backend state instead of trusting a stale
   // local timer.
   int _backendBusyUntilMs = 0;
+  // Display only. A successful upload clears this along with the cooldown.
+  int _serverPauses = 0;
+  bool get repeatedlyPaused => isBackendBusyLimited && _serverPauses >= 2;
   RateLimitReason _inMemoryReason = RateLimitReason.backendBusy;
   int _dispatchHoldBackoffLevel = 0;
   int _dispatchHoldUntilMs = 0;
@@ -126,6 +129,7 @@ class SyncRateLimiter extends ChangeNotifier {
   /// also picks the persistence mode (fairUse persists, backendBusy is
   /// in-memory only).
   void markLimited({int? retryAfterSeconds, RateLimitReason reason = RateLimitReason.fairUse}) {
+    if (reason == RateLimitReason.backendBusy && !isBackendBusyLimited) _serverPauses++;
     final requested =
         (retryAfterSeconds != null && retryAfterSeconds > 0) ? retryAfterSeconds : _defaultCooldownSeconds;
     final maxCooldown = reason == RateLimitReason.fairUse ? _maxFairUseCooldownSeconds : _maxBackendBusyCooldownSeconds;
@@ -186,6 +190,7 @@ class SyncRateLimiter extends ChangeNotifier {
 
   /// Clear the cooldown after any successful upload.
   void clear() {
+    _serverPauses = 0;
     _backendBusyUntilMs = 0;
     _dispatchHoldBackoffLevel = 0;
     _dispatchHoldUntilMs = 0;

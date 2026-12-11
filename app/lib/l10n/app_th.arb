@@ -5172,5 +5172,8 @@
     "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว",
     "paywallTrialMonthlyNoTrial": "ไม่มีช่วงทดลองใช้ฟรี",
     "paywallTrialChargedToday": "{price} เรียกเก็บวันนี้",
-    "paywallPlanHeadline": "นี่คือสิ่งที่คุณได้รับกับ Omi Pro"
+    "paywallPlanHeadline": "นี่คือสิ่งที่คุณได้รับกับ Omi Pro",
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
 }

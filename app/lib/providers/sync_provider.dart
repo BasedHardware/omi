@@ -45,6 +45,8 @@ import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/utils/waveform_utils.dart';
 
+part 'sync_recording_actions.dart';
+
 enum WalStatusFilter { pending, synced, corrupted }
 
 enum WalDisplayFilter { all, pending, synced }
@@ -1027,9 +1029,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     await _refreshWals(generation);
   }
 
-  Future<WalStats> getWalStats() async {
-    return await _walService.getSyncs().getWalStats();
-  }
+  Future<WalStats> getWalStats() async => _walService.getSyncs().getWalStats();
 
   /// Deletes [wal]. For an uploaded recording the result is the server's answer to cancelling its
   /// job; [SyncJobCancelOutcome.alreadyProcessed] means its conversation must be deleted instead.

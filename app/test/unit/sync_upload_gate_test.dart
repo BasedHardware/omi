@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -507,14 +508,35 @@ void main() {
     expect(limiter.reason, RateLimitReason.backendBusy);
   });
 
-  test('only the closed record_capture_pending body code is read from a 5xx', () {
+  test('only exact record_capture_pending scopes a wait, malformed diagnostics are discarded', () {
     expect(
       syncUploadServerWaitReasonCode(http.Response('{"code":"record_capture_pending","detail":"x"}', 503)),
       'record_capture_pending',
     );
-    expect(syncUploadServerWaitReasonCode(http.Response('{"code":"sync_dispatch_unavailable"}', 503)), isNull);
+    for (final code in ['bad text', 'record_capture_pending ', 'UID@example.com', 'x\\ny', 'a' * 65, 123, null]) {
+      expect(syncUploadServerWaitReasonCode(http.Response(jsonEncode({'code': code}), 503)), isNull);
+    }
+    expect(syncUploadServerWaitReasonCode(http.Response('{"detail":{"code":"record_capture_pending"}}', 503)), isNull);
     expect(syncUploadServerWaitReasonCode(http.Response('Service Unavailable', 503)), isNull);
   });
+
+  for (final code in ['sync_batch_unavailable', 'capture_clock_identity_required', 'sync_dispatch_unavailable']) {
+    test('$code survives diagnostics and still pauses the whole account', () async {
+      final response = http.Response('{"code":"$code","retry_after_seconds":90,"detail":"private"}', 503,
+          headers: {'retry-after': '30'});
+      final reason = syncUploadServerWaitReasonCode(response);
+      expect(reason, code);
+      expect(isRecordingScopedSyncWaitReasonCode(reason), isFalse);
+      expect(syncUploadServerWaitSeconds(response), isNull);
+      final error = SyncUploadHttpException.server(response);
+      expect(error.reasonCode, code);
+      expect(error.retryAfterSeconds, 30);
+      expect(error.recordingWaitSeconds, isNull);
+      expect(error.toString(), isNot(contains('private')));
+      await expectLater(failingGate(error).upload([]), throwsA(same(error)));
+      expect(limiter.reason, RateLimitReason.backendBusy);
+    });
+  }
 
   test('one generic 429 closes admission and caps capacity backoff at 24 hours', () async {
     var uploads = 0;

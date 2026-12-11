@@ -5207,5 +5207,8 @@
     "deviceCalendarSynced": "Calendrier synchronisé",
     "paywallTrialMonthlyNoTrial": "Sans essai gratuit",
     "paywallTrialChargedToday": "{price}, débité aujourd'hui",
-    "paywallPlanHeadline": "Voici ce que vous obtenez avec Omi Pro."
+    "paywallPlanHeadline": "Voici ce que vous obtenez avec Omi Pro.",
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
 }

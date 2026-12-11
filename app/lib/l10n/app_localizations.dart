@@ -30224,6 +30224,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Here\'s what you get with Omi Pro.'**
   String get paywallPlanHeadline;
+
+  /// Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Your audio is saved on this phone. Omi will keep trying to upload it automatically.'**
+  String get syncWaitingAutoRetry;
+
+  /// Explains why backup copies of live conversations are still listed on this phone in Offline Sync.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is checking whether the server received all the audio recorded live.'**
+  String get syncBackupChecking;
+
+  /// First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.
+  ///
+  /// In en, this message translates to:
+  /// **'This deletes all {count} audio files in this recording.'**
+  String syncDeleteWholeRecording(int count);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

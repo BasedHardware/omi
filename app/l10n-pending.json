@@ -1,0 +1,20 @@
+{
+  "strings": [
+    {
+      "key": "syncWaitingAutoRetry",
+      "en": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+      "description": "Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled."
+    },
+    {
+      "key": "syncBackupChecking",
+      "en": "Omi is checking whether the server received all the audio recorded live.",
+      "description": "Explains why backup copies of live conversations are still listed on this phone in Offline Sync."
+    },
+    {
+      "key": "syncDeleteWholeRecording",
+      "en": "This deletes all {count} audio files in this recording.",
+      "description": "First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.",
+      "placeholders": {"count": {"type": "int"}}
+    }
+  ]
+}

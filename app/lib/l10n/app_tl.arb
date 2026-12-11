@@ -12678,5 +12678,8 @@
     "deviceCalendarSynced": "Na-sync na ang calendar",
     "paywallTrialMonthlyNoTrial": "Walang libreng trial",
     "paywallTrialChargedToday": "{price}, sisingilin ngayon",
-    "paywallPlanHeadline": "Ito ang makukuha mo sa Omi Pro."
+    "paywallPlanHeadline": "Ito ang makukuha mo sa Omi Pro.",
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
 }

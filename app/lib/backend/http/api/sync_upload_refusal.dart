@@ -73,13 +73,18 @@ const recordCapturePending = 'record_capture_pending';
 
 bool isRecordingScopedSyncWaitReasonCode(String? reasonCode) => reasonCode == recordCapturePending;
 
-/// The closed recording-scoped wait code from a 5xx upload body, else null.
+// Keep a bounded machine token in debug exports, never a message, URL or free text.
+// Do not normalize a near-match into the recording-scoped control token.
+final _serverCode = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
+
+/// The top-level server code. Only [isRecordingScopedSyncWaitReasonCode] grants
+/// a recording-scoped wait. Every other code is diagnostic only.
 String? syncUploadServerWaitReasonCode(http.Response response) {
   try {
     final decoded = jsonDecode(response.body);
     if (decoded is Map<String, dynamic>) {
       final code = decoded['code'];
-      if (code is String && isRecordingScopedSyncWaitReasonCode(code)) return code;
+      if (code is String && _serverCode.hasMatch(code)) return code;
     }
   } catch (_) {}
   return null;
@@ -95,4 +100,12 @@ int? syncUploadServerWaitSeconds(http.Response response) {
     }
   } catch (_) {}
   return null;
+}
+
+/// Parse a Retry-After header expressed in delta-seconds. Returns null for an
+/// absent or non-integer (HTTP-date) value; the caller falls back to a default.
+int? syncRetryAfterSeconds(http.Response response) {
+  final raw = response.headers['retry-after'];
+  if (raw == null) return null;
+  return int.tryParse(raw.trim());
 }

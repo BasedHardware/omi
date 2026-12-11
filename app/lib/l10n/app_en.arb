@@ -21509,5 +21509,22 @@
     "paywallPlanHeadline": "Here's what you get with Omi Pro.",
     "@paywallPlanHeadline": {
         "description": "Paywall headline when the selected plan has no free trial"
+    },
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "@syncWaitingAutoRetry": {
+        "description": "Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled."
+    },
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "@syncBackupChecking": {
+        "description": "Explains why backup copies of live conversations are still listed on this phone in Offline Sync."
+    },
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording.",
+    "@syncDeleteWholeRecording": {
+        "description": "First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
     }
 }
