@@ -53,7 +53,7 @@ def _redis_state(uid: str) -> dict:
         client = redis_db.request_deadline_redis_client()
         values = client.mget([f'{field}:{uid}' for field in SCALAR_FIELDS])
         hooks = client.smembers(f'{SET_FIELD}:{uid}')
-    state = {field: _text(value) for field, value in zip(SCALAR_FIELDS, values) if value is not None}
+    state: dict[str, Any] = {field: _text(value) for field, value in zip(SCALAR_FIELDS, values) if value is not None}
     if hooks:
         state[SET_FIELD] = sorted(_text(hook) for hook in hooks)
     return state
