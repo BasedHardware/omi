@@ -44,9 +44,10 @@ class DuplicateIssuePrTest(unittest.TestCase):
         self.assertEqual(self.run_check(pr(3, "SCA-2: mine"), older).returncode, 0)
         self.assertEqual(self.run_check(pr(4, "no issue key"), older).returncode, 0)
 
-    def test_supersedes_split_and_grandfathered_prs_pass(self):
+    def test_split_and_grandfathered_prs_pass_and_a_replacement_needs_the_old_pr_closed(self):
         older = [pr(5, "SCA-9: old", created="2026-12-12T01:00:00Z")]
-        self.assertEqual(self.run_check(pr(6, "SCA-9: new", body="Supersedes #5"), older).returncode, 0)
+        self.assertEqual(self.run_check(pr(6, "SCA-9: new", body="Supersedes #5"), older).returncode, 1)
+        self.assertEqual(self.run_check(pr(6, "SCA-9: new", body="Supersedes #5"), []).returncode, 0)
         self.assertEqual(self.run_check(pr(7, "SCA-9: new", body="Why\n\nISSUE_PR_SPLIT: D5 workflow half"),
                                         older).returncode, 0)
         self.assertEqual(self.run_check(pr(8, "SCA-9: new", body="ISSUE_PR_SPLIT:"), older).returncode, 1)

@@ -213,7 +213,7 @@ checks:
     command: ["python3", ".github/scripts/test_check_issue_pr_duplicates.py"]
     triggers: [".github/scripts/check_issue_pr_duplicates.py", ".github/scripts/test_check_issue_pr_duplicates.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "SCA-5294 (four open PRs since 2026-11-28) and SCA-8351 (29 PRs on 2026-12-11): a second open PR for one issue splits review and the ship stage refuses to merge; hermetic fixtures cover the key in the title or branch, the oldest PR winning, Supersedes, ISSUE_PR_SPLIT and the cutoff"
+    reason: "SCA-5294 (four open PRs since 2026-11-28) and SCA-8351 (29 PRs on 2026-12-11): a second open PR for one issue splits review and the ship stage refuses to merge; hermetic fixtures cover the key in the title or branch, the oldest PR winning, a replacement passing only once the old PR is closed, ISSUE_PR_SPLIT and the cutoff"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
