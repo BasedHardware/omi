@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Wacht op verwerking",
     "heldAudioWaitingStatus": "Wacht op verwerking",
     "heldAudioKeptNotice": "Opgeslagen op je telefoon. Onze servers bewaren hem 60 dagen.",
-    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken"
+    "heldAudioUpgradeToProcess": "Upgrade om nu te verwerken",
+    "deviceCalendarTitle": "Apparaatagenda",
+    "deviceCalendarConnectBody": "Synchroniseer agenda's van dit apparaat voor vergadernotities en chat.",
+    "deviceCalendarAccessOff": "Agendatoegang staat uit. Zet deze aan in Instellingen.",
+    "deviceCalendarNoCalendars": "Geen agenda's op dit apparaat.",
+    "deviceCalendarOnThisDevice": "Op dit apparaat",
+    "deviceCalendarSynced": "Agenda gesynchroniseerd"
 }

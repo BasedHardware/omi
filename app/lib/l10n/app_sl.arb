@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "Čaka na obdelavo",
     "heldAudioWaitingStatus": "Čaka na obdelavo",
     "heldAudioKeptNotice": "Shranjeno v vašem telefonu. Naši strežniki ga hranijo 60 dni.",
-    "heldAudioUpgradeToProcess": "Nadgradite za takojšnjo obdelavo"
+    "heldAudioUpgradeToProcess": "Nadgradite za takojšnjo obdelavo",
+    "deviceCalendarTitle": "Koledar naprave",
+    "deviceCalendarConnectBody": "Sinhronizirajte koledarje s te naprave za zapiske s sestankov in klepet.",
+    "deviceCalendarAccessOff": "Dostop do koledarja je izklopljen. Vklopite ga v nastavitvah.",
+    "deviceCalendarNoCalendars": "Na tej napravi ni koledarjev.",
+    "deviceCalendarOnThisDevice": "Na tej napravi",
+    "deviceCalendarSynced": "Koledar je sinhroniziran"
 }

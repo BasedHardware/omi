@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Изчаква обработка",
     "heldAudioWaitingStatus": "Изчаква обработка",
     "heldAudioKeptNotice": "Запазено на телефона ви. Сървърите ни го пазят 60 дни.",
-    "heldAudioUpgradeToProcess": "Надградете, за да се обработи сега"
+    "heldAudioUpgradeToProcess": "Надградете, за да се обработи сега",
+    "deviceCalendarTitle": "Календар на устройството",
+    "deviceCalendarConnectBody": "Синхронизирайте календарите от това устройство за бележки от срещи и чат.",
+    "deviceCalendarAccessOff": "Достъпът до календара е изключен. Включете го в Настройки.",
+    "deviceCalendarNoCalendars": "Няма календари на това устройство.",
+    "deviceCalendarOnThisDevice": "На това устройство",
+    "deviceCalendarSynced": "Календарът е синхронизиран"
 }

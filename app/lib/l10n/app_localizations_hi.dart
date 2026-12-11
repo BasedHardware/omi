@@ -17172,4 +17172,22 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'फ़ोन गर्म, रुका हुआ';
+
+  @override
+  String get deviceCalendarTitle => 'डिवाइस कैलेंडर';
+
+  @override
+  String get deviceCalendarConnectBody => 'मीटिंग नोट्स और चैट के लिए इस डिवाइस के कैलेंडर सिंक करें।';
+
+  @override
+  String get deviceCalendarAccessOff => 'कैलेंडर एक्सेस बंद है। इसे सेटिंग्स में चालू करें।';
+
+  @override
+  String get deviceCalendarNoCalendars => 'इस डिवाइस पर कोई कैलेंडर नहीं है।';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'इस डिवाइस पर';
+
+  @override
+  String get deviceCalendarSynced => 'कैलेंडर सिंक हो गया';
 }

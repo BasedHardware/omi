@@ -17199,4 +17199,22 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Телефон се загрејао, пауза';
+
+  @override
+  String get deviceCalendarTitle => 'Календар уређаја';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизуј календаре са овог уређаја за белешке са састанака и ћаскање.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Приступ календару је искључен. Укључи га у подешавањима.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Нема календара на овом уређају.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На овом уређају';
+
+  @override
+  String get deviceCalendarSynced => 'Календар је синхронизован';
 }

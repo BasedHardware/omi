@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Wartet auf Verarbeitung",
     "heldAudioWaitingStatus": "Wartet auf Verarbeitung",
     "heldAudioKeptNotice": "Auf Ihrem Telefon gespeichert. Unsere Server behalten sie 60 Tage.",
-    "heldAudioUpgradeToProcess": "Zum sofortigen Verarbeiten upgraden"
+    "heldAudioUpgradeToProcess": "Zum sofortigen Verarbeiten upgraden",
+    "deviceCalendarTitle": "Gerätekalender",
+    "deviceCalendarConnectBody": "Kalender von diesem Gerät für Meeting-Notizen und Chat synchronisieren.",
+    "deviceCalendarAccessOff": "Der Kalenderzugriff ist deaktiviert. Aktivieren Sie ihn in den Einstellungen.",
+    "deviceCalendarNoCalendars": "Keine Kalender auf diesem Gerät.",
+    "deviceCalendarOnThisDevice": "Auf diesem Gerät",
+    "deviceCalendarSynced": "Kalender synchronisiert"
 }

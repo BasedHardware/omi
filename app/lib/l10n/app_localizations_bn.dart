@@ -17179,4 +17179,22 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ফোন গরম, বিরতি';
+
+  @override
+  String get deviceCalendarTitle => 'ডিভাইস ক্যালেন্ডার';
+
+  @override
+  String get deviceCalendarConnectBody => 'মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।';
+
+  @override
+  String get deviceCalendarAccessOff => 'ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।';
+
+  @override
+  String get deviceCalendarNoCalendars => 'এই ডিভাইসে কোনো ক্যালেন্ডার নেই।';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'এই ডিভাইসে';
+
+  @override
+  String get deviceCalendarSynced => 'ক্যালেন্ডার সিঙ্ক হয়েছে';
 }
