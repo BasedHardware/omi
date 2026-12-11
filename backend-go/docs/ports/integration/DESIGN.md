@@ -254,6 +254,21 @@ nothing and exits 1 when the file on disk differs; `TestMountListIsFresh` runs i
   `Store.ScanGlobal(ctx, scan GroupScan) ([]ScanRow, error)`. Both refuse `users` and
   `account_deletions` (and any path under them) with `ErrPath` before any RPC; `ScanGlobal`
   keeps `ScanCollection`'s bounds (limit 1 to 500, projection required). Emulator tests.
+- `docstore/global_read.go` also has `Store.ScanGlobalChildren(ctx, parent Ref, scan)`: one
+  page of a collection directly under a non-tenant document (`trends/{id}/topics`), with the
+  same refusals, asked for by the edge unit; and `Store.CountGlobalChildren(ctx, parent,
+  collection, filters...)`, one aggregation count over such a collection, asked for by the
+  apps-catalog unit.
+- `docstore/global_tx.go`: `Store.Global(ctx, fn func(*GlobalTx) error)` with `Get`, `Create`,
+  `Set`, `Update`, `Delete`. The contracts name only the two reads; four units need a
+  multi-document commit on documents no account owns (release pointers, announcements,
+  telemetry aggregates, an unattributed gateway attempt), and without it their routes answer
+  `503` or do not exist. It reads no deletion marker, so it is held to a **closed allow-list**
+  of root collections (the switch `globalTransactional`, each entry citing its Python writer)
+  and to documents directly in them; anything else is `ErrPath` before any call. The read
+  side refuses two roots; the write side lists twelve, because a write path that skips the
+  fence must not be able to reach a collection nobody examined. Rollback: revert the commit;
+  the four adapters keep their fail-closed stand-ins.
 - `docstore/tx_count.go`: `Tx.CountChildren`, an aggregation count inside a fenced
   transaction, with `Tx.ScanChildren`'s scope checks. Asked for by the folders unit.
 - `redisx/cmd_keys.go`: `SetEX`, `SetNX`, `GetDel`, `Del`, `Incr`, `Expire`, `TTL` over `Do`,
