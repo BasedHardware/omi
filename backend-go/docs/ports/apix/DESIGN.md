@@ -227,3 +227,18 @@ call using the Firebase authenticator. Missing, invalid, and unverifiable
 credentials select the anonymous audience. The verified UID is available only
 for audience selection. Tenant authorization still requires a tenant-bearing
 policy and the usual deletion fence.
+
+## Round 8 request decisions
+
+| Request | Shell contract and follow-up |
+| --- | --- |
+| Edge encoded slash | The mux treats an encoded slash as a path separator after one decode. An unmatched path returns the shared 404 before authentication, the gate or the limiter. A literal percent escape is still part of the ID. The static-map E4 replay expectation belongs to the Captain. |
+| Edge repeated headers | Use `Input.HeaderValues` and require exactly one value. `Input.Header` keeps first-value semantics for existing callers. |
+| Edge, updates and telemetry served responses | `Output.Raw` writes complete bytes with length. `Output.Reason` records a declared reason. Admin impersonation retains its audit reason. |
+| Telemetry HTML and folders plain-text errors | `Error.Raw` writes the body verbatim, including for signed-link verifier refusals. Unit owners set the content type and opt into the raw field. |
+| Telemetry admin denials (2–3) | Keep the shared key comparison and denial policy. Per-route credential headers and denial bodies are deferred pending the Captain's replay decision. |
+| Telemetry body caps and custom rate limits (4–5) | Keep handler-owned contract caps and 413 bodies under the shell's outer safety bound. `SubjectCustom` leaves enforcement entirely to the unit, including timing and Retry-After. The manifest checker still compares declared subjects literally. Mapping a custom limiter to a manifest subject requires an explicit subject contract. |
+| Telemetry signed links and JSON (6, 9) | `AuthSignedToken` with `GateNone` is supported for a verifier without tenant authority. Its refusal can carry raw bytes and a declared reason. Keep A9 for the Python decoder's message and use the unit's offset. |
+| Telemetry feedback and policy review (7, 10) | The Python manifest correction and review of legacy route policies stay with the owning lanes. |
+| Updates optional audience | Use the existing `OptionalFirebaseAudience` policy with `AuthNone` and `GateNone`. Call `AudienceUID` only when the release candidates need it. The updates owner must migrate the legacy mixed auth declaration. |
+| Action-items callbacks and folders wiring | Callback capability checks, registration and shared storage or view ports belong to their respective owners. |

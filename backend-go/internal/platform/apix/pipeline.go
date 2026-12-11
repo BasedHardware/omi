@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
@@ -52,6 +54,15 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(name, value)
 	}
 	if !cors.Preflight {
+		// Starlette matches the decoded path. ServeMux otherwise treats an escaped
+		// slash as part of one segment. Path is already decoded exactly once.
+		if strings.Contains(r.URL.RawPath, "%2F") || strings.Contains(r.URL.RawPath, "%2f") {
+			req := *r
+			path := *r.URL
+			path.RawPath = ""
+			req.URL = &path
+			r = &req
+		}
 		s.mux.ServeHTTP(w, r)
 		return
 	}
@@ -241,11 +252,19 @@ func (x *exchange) serve(request context.Context, out Output) {
 	if x.principal.Class == AuthAdminKeyUID {
 		reason = ReasonAdminImpersonation
 	}
-	if out.Stream != nil || out.StreamWithCall != nil {
+	undeclared := false
+	if out.Reason != "" && reason != ReasonAdminImpersonation {
+		reason = out.Reason
+		if !x.m.reasons[reason] {
+			reason, undeclared = ReasonUnknown, true
+		}
+	}
+	if out.Raw == nil && (out.Stream != nil || out.StreamWithCall != nil) {
+		x.undeclared = undeclared
 		x.stream(request, out, status, reason)
 		return
 	}
-	x.write(reply{status: status, reason: reason, body: out.Body, header: out.Header})
+	x.write(reply{status: status, reason: reason, body: out.Body, raw: out.Raw, header: out.Header, undeclared: undeclared})
 }
 
 // input is the handler's view: the body, and only the headers its Policy lists.
@@ -264,6 +283,12 @@ func (x *exchange) input(body []byte) Input {
 				return ""
 			}
 			return x.r.Header.Get(name)
+		},
+		HeaderValues: func(name string) []string {
+			if !x.m.headers[http.CanonicalHeaderKey(name)] {
+				return nil
+			}
+			return slices.Clone(x.r.Header.Values(name))
 		},
 		Body: body,
 	}
