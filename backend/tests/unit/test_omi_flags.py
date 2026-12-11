@@ -577,10 +577,38 @@ def test_merge_rule_preserves_platforms_unless_replaced_or_cleared():
     assert current == {'platforms': ['ios']}
 
 
+def test_superwall_paywall_rule_accepts_an_ios_only_limit():
+    entry = cli.registry_entry(cli.load_registry(), omi_flags.SUPERWALL_PAYWALL_FLAG_KEY)
+    rule = cli.merge_rule(None, entry, {'active': True, 'rollout_percentage': 50, 'platforms': ['ios']})
+    assert rule['platforms'] == ['ios'] and rule['surfaces'] == ['mobile']
+
+
 @pytest.mark.parametrize('surfaces', [['macos'], ['backend', 'mobile']])
 def test_merge_rule_refuses_platform_targeting_for_non_mobile_only_keys(surfaces):
     with pytest.raises(cli.FlagCliError, match='requires a mobile-only flag'):
         cli.merge_rule(None, {**ENTRY, 'surfaces': surfaces}, {'platforms': ['ios']})
+
+
+READOUT_ENTRY = {**ENTRY, 'lifecycle': 'experiment', 'posthog': {'row': 'expected', 'role': 'readout'}}
+
+
+def test_readout_experiments_are_written_here_and_never_mirrored(monkeypatch, capsys):
+    assert cli.registry_entry({'k': READOUT_ENTRY}, 'k') is READOUT_ENTRY
+    for role in ('exposure', 'enable'):
+        with pytest.raises(cli.FlagCliError, match='experiments stay on PostHog'):
+            cli.registry_entry({'k': {**READOUT_ENTRY, 'posthog': {'row': 'expected', 'role': role}}}, 'k')
+    monkeypatch.setattr(cli, 'load_registry', lambda: {'k': READOUT_ENTRY})
+    monkeypatch.setattr(cli, '_client', lambda args: object())
+    monkeypatch.setattr(cli.store, 'read_all', lambda client: (1, {}))
+    require, posthog, write = Mock(), Mock(), Mock()
+    monkeypatch.setattr(cli.live_preflight, 'require', require)
+    monkeypatch.setattr(cli, 'posthog_rows', posthog)
+    monkeypatch.setattr(cli.store, 'write_rule', write)
+    assert cli.main(['set', 'k', '--active', '--rollout', '5', '--reason', 'r', '--yes', '--mirror-posthog']) == 2
+    assert 'results view that stays at 0%' in capsys.readouterr().err
+    require.assert_not_called()
+    posthog.assert_not_called()
+    write.assert_not_called()
 
 
 def test_set_refuses_platform_targeted_mirror_before_external_checks(monkeypatch, capsys):

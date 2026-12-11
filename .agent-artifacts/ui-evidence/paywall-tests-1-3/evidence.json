@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "images": [
+    {"file": "001-mobile-ios-trial-paywall-control-monthly-light.png", "platform": "mobile-ios", "description": "Test 1 control, Monthly selected: 7-day trial timeline, Start for $0.00 (unchanged)", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "002-mobile-ios-trial-paywall-yearly-only-monthly-light.png", "platform": "mobile-ios", "description": "Test 1 yearly_only, Monthly selected: plan headline instead of the trial headline, no timeline, $29.99/month charged today, Subscribe", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "003-mobile-ios-trial-paywall-yearly-only-yearly-light.png", "platform": "mobile-ios", "description": "Test 1 yearly_only, Yearly selected: same as control (7-day trial)", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "004-mobile-ios-onboarding-placement-arms-light.png", "platform": "mobile-ios", "description": "Test 3 order of screens per arm (signup, after_connect, both); screens themselves unchanged, composed from Dec 2 simulator frames", "captured_by": "agent", "source": "visual-audit"},
+    {"file": "005-mobile-ios-monthly-checkout-retry.png", "platform": "mobile-ios", "description": "Flutter widget render of monthly Stripe checkout when the pricing terms cannot be loaded, showing Try Again", "captured_by": "agent", "source": "visual-audit"}
+  ]
+}

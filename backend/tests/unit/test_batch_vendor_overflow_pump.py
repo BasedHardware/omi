@@ -2,9 +2,12 @@
 bounded vendor slots; the breaker reads latency against audio length (synthetic only)."""
 
 import asyncio
+from copy import deepcopy
 import json
+from unittest.mock import Mock
 
 import fakeredis
+from google.api_core.exceptions import Aborted, DeadlineExceeded
 import pytest
 
 from config import batch_pipeline_vendor_health as health_config
@@ -16,6 +19,7 @@ from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/backfill imports
 from utils.batch_pipeline import overflow_pump as pump
 from utils.batch_pipeline import vendor_health as vh
+from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt import ProviderSttStage, SLOT_RETRY_SECONDS
@@ -40,8 +44,14 @@ class Clock:
 def _env(monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_ENABLED', 'true')
     monkeypatch.setenv('BATCH_PIPELINE_PERCENT', '100')
-    for name in ('BATCH_VENDOR_OVERFLOW_ENABLED', 'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS', health_config.THRESHOLDS_ENV):
+    for name in (
+        'BATCH_VENDOR_OVERFLOW_ENABLED',
+        'BATCH_VENDOR_OVERFLOW_ENTER_SECONDS',
+        'RECORD_DRAIN_PRIVACY_DEFER_SECONDS',
+        health_config.THRESHOLDS_ENV,
+    ):
         monkeypatch.delenv(name, raising=False)
+    pump.PUMP_SCAN.reset()  # The resume cursor is process-local; each test starts at the head.
 
 
 def health(clock=None, *, shared=None, limits=None, enabled=True):
@@ -307,17 +317,18 @@ def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
     h = health()
     first = run(store, Outbox(), h, in_cohort=in_cohort)
-    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT, AGED_READY_SCAN_LIMIT, 0)
-    second = run(store, Outbox(), h, in_cohort=in_cohort)
-    assert (second.settled, second.moved) == (20, 1)
+    # SCA-7909: rows that left the scan do not end the pass; it reads on within STUCK_SCAN_PAGES.
+    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT + 21, AGED_READY_SCAN_LIMIT + 20, 1)
     assert store.get('jobs', 'included')['state'] == PENDING
     assert run(store, Outbox(), h, in_cohort=in_cohort).scanned == 0  # nothing left to re-read
     assert store.get('jobs', 'excluded-0')['state'] == 'ready'  # still the GPU's
 
 
-def test_rows_whose_move_raises_never_hold_the_scan_prefix(store):
+def test_rows_whose_move_raises_never_hold_the_scan_prefix(store, monkeypatch):
     # 2026-12-09 (#27881): the privacy fence refuses every write to a blocked owner's row, so the
-    # move raises and no settle can take the row out. A page of them must not hide the units behind.
+    # move raises and no settle can take the row out. A page of them must not hide the units behind,
+    # even with the privacy defer switched off (its kill switch).
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')
     for index in range(AGED_READY_SCAN_LIMIT + 20):
         gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
@@ -339,19 +350,73 @@ def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
     monkeypatch.setattr(
         store, 'aged_ready', lambda now, limit, **cursor: pages.append(cursor) or real(now, limit, **cursor)
     )
-    # Slots run out first: the rows left behind wait for a slot, they are not stuck.
-    assert run(store, Outbox(), health(limits={'modulate': 2}), vendors=('modulate',)).moved == 2
+    h = health(limits={'modulate': 2})
+    for service in sorted(contracts.VENDOR_SERVICES - {'modulate'}):
+        for slot in range(1000):
+            if h.reserve_slot(service, f'elsewhere-{slot}') is None:
+                break
+    # Every slot runs out first: the rows left behind wait for a slot, they are not stuck.
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 2
     assert pages == [{}]
 
 
-def test_the_stuck_scan_is_bounded(store, monkeypatch):
-    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)
+def test_rows_held_for_a_full_vendor_do_not_hide_rows_another_vendor_can_take(store):
+    # SCA-7909: a candidate whose vendor is full is held, and the pass reads on for the vendor with a slot.
+    for index in range(AGED_READY_SCAN_LIMIT + 5):
+        gpu_unit(
+            store, f'a-held-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
+        )
+    gpu_unit(store, 'b-english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    vendors = {'es': ('soniox',), 'en': ('modulate',)}
+    h = health(limits={'soniox': 1, 'modulate': 4})
+    assert h.reserve_slot('soniox', 'elsewhere') is not None  # Soniox is full.
+    result = pump.run_pass(store, Outbox(), h, now=NOW, vendors_for=vendors.get, in_cohort=lambda job: True)
+    assert (result.moved, result.scanned) == (1, AGED_READY_SCAN_LIMIT + 6)
+    assert store.get('jobs', 'b-english')['state'] == PENDING
+
+
+def test_the_stuck_scan_is_bounded_and_the_next_pass_resumes_past_it(store, monkeypatch):
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
+    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)  # Read at pass time, like the page size.
     for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
         gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     store.customer.block_privacy(OWNERS[1])
     result = run(store, Outbox(), health())
     assert (result.scanned, result.moved) == (2 * AGED_READY_SCAN_LIMIT, 0)
+    # SCA-7909: #27885 restarted every pass at the head; the cursor now carries past the stuck rows.
+    second = run(store, Outbox(), health())
+    assert (second.scanned, second.moved) == (6, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+
+
+def test_a_page_of_fenced_rows_whose_settle_fails_never_holds_the_scan(store, monkeypatch):
+    """SCA-7909: non-candidates go to settle; a fenced settle raised, was not counted, and the pass stopped."""
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'fenced-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
+    result = run(store, Outbox(), health(), in_cohort=in_cohort)
+    assert (result.scanned, result.settled, result.moved) == (AGED_READY_SCAN_LIMIT + 21, 0, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    assert store.get('jobs', 'fenced-000')['state'] == 'ready'
+
+
+def test_a_unit_waiting_for_its_vendor_is_held_first_in_line(store):
+    for index in range(3):
+        gpu_unit(
+            store, f'spanish-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
+        )
+    gpu_unit(store, 'english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    vendors = {'es': ('soniox',), 'en': ('modulate',)}
+    h = health(limits={'soniox': 1, 'modulate': 4})
+    assert h.reserve_slot('soniox', 'elsewhere') is not None  # Soniox is full.
+    result = pump.run_pass(store, Outbox(), h, now=NOW, vendors_for=vendors.get, in_cohort=lambda job: True)
+    assert result.moved == 1 and store.get('jobs', 'english')['state'] == PENDING
+    assert pump.PUMP_SCAN.cursor is None  # The held Spanish units are first again on the next pass.
+    assert all(store.get('jobs', f'spanish-{index}')['state'] == 'ready' for index in range(3))
 
 
 def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):
@@ -362,6 +427,106 @@ def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):
     second = store.aged_ready(NOW, 2, after=(first[-1]['overflow_due_at'], first[-1]['segment_id']))
     third = store.aged_ready(NOW, 2, after=(second[-1]['overflow_due_at'], second[-1]['segment_id']))
     assert [row['segment_id'] for row in first + second + third] == [f'same-{index}' for index in range(5)]
+
+
+def blocked_head(store, count=AGED_READY_SCAN_LIMIT + 20):
+    """``count`` due stamped units of an owner the privacy fence blocks, older than anything else."""
+    segments = [f'blocked-{index:03d}' for index in range(count)]
+    for index, segment in enumerate(segments):
+        gpu_unit(store, segment, OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    store.customer.block_privacy(OWNERS[1])
+    return segments
+
+
+def spy_moves(store, monkeypatch):
+    attempts = []
+    real = pump.move_in_transaction
+
+    def move(tx, segment_id, *args, **kwargs):
+        attempts.append(segment_id)
+        return real(tx, segment_id, *args, **kwargs)
+
+    monkeypatch.setattr(pump, 'move_in_transaction', move)
+    return attempts
+
+
+def test_privacy_blocked_rows_leave_the_scan_on_the_first_pass(store, monkeypatch):
+    # #27881, the lasting fix: a refused move takes the row out of the scan through the fence-exempt
+    # overflow_due_at-only defer, so the next pass retries none of them.
+    blocked = blocked_head(store)
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    before = {segment: deepcopy(store.get('jobs', segment)) for segment in blocked}
+    first = run(store, Outbox(), health(limits={'modulate': 4}), vendors=('modulate',))
+    assert (first.scanned, first.settled, first.moved, first.deferred) == (len(blocked) + 1, 0, 1, len(blocked))
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    for segment in blocked:
+        # Still ready, unattempted and stamped on the GPU ring: nothing but the due clock changed.
+        assert store.get('jobs', segment) == {**before[segment], 'overflow_due_at': NOW + 900}
+
+    gpu_unit(store, 'next', OWNERS[0], enqueued_at=NOW - ENTER - 5)
+    attempts = spy_moves(store, monkeypatch)
+    second = run(store, Outbox(), health(limits={'modulate': 4}), now=NOW + 5, vendors=('modulate',))
+    assert (second.scanned, second.moved, second.deferred) == (1, 1, 0)
+    assert attempts == ['next']  # zero failing transactions for the blocked rows
+
+    # At the defer's end they are read once more; still blocked, they leave again for another window.
+    attempts.clear()
+    third = run(store, Outbox(), health(), now=NOW + 900, vendors=('modulate',))
+    assert (third.moved, third.deferred) == (0, len(blocked))
+    assert sorted(attempts) == blocked
+    assert {store.get('jobs', segment)['overflow_due_at'] for segment in blocked} == {NOW + 1800}
+
+
+def test_privacy_blocked_rows_that_cannot_move_leave_the_scan_too(store):
+    # The settle is a job write the fence refuses as well (here the owner is outside the cohort now).
+    blocked = blocked_head(store)
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    result = run(store, Outbox(), health(), vendors=('modulate',), in_cohort=lambda job: job['owner_id'] != OWNERS[1])
+    assert (result.scanned, result.settled, result.moved, result.deferred) == (len(blocked) + 1, 0, 1, len(blocked))
+    assert all(store.get('jobs', segment)['overflow_due_at'] == NOW + 900 for segment in blocked)
+    assert all('overflow_language' in store.get('jobs', segment) for segment in blocked)
+
+
+@pytest.mark.parametrize('error', [RuntimeError('transient'), Aborted('contention'), DeadlineExceeded('slow')])
+def test_only_a_privacy_refusal_is_deferred(store, monkeypatch, error):
+    gpu_unit(store, 'mover', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    gpu_unit(store, 'settler', OWNERS[1], enqueued_at=NOW - ENTER - 100)
+
+    def fails(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(pump, 'move_in_transaction', fails)
+    monkeypatch.setattr(pump, 'settle_in_transaction', fails)
+    defer = Mock(return_value=True)
+    monkeypatch.setattr(store, 'defer_privacy_blocked_overflow', defer)
+    before = {segment: deepcopy(store.get('jobs', segment)) for segment in ('mover', 'settler')}
+    result = run(store, Outbox(), health(), in_cohort=lambda job: job['segment_id'] == 'mover')
+    assert (result.moved, result.settled, result.deferred) == (0, 0, 0)
+    defer.assert_not_called()
+    assert {segment: store.get('jobs', segment) for segment in before} == before
+
+
+def test_a_refusal_the_fence_recheck_does_not_confirm_changes_nothing(store, monkeypatch):
+    # The defer rechecks the fence in its own transaction: an owner it does not block is never written.
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    before = deepcopy(store.get('jobs', 'u'))
+
+    def refused(*args, **kwargs):
+        raise BatchPrivacyBlocked(BatchPrivacyReason.RECORDING_PRIVACY_CHANGED.value)
+
+    monkeypatch.setattr(pump, 'move_in_transaction', refused)
+    result = run(store, Outbox(), health())
+    assert (result.moved, result.deferred) == (0, 0)
+    assert store.get('jobs', 'u') == before
+
+
+def test_a_failed_defer_leaves_the_row_and_the_pass_goes_on(store, monkeypatch):
+    blocked = blocked_head(store, 3)
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    monkeypatch.setattr(store, 'defer_privacy_blocked_overflow', Mock(side_effect=Aborted('contention')))
+    result = run(store, Outbox(), health(), vendors=('modulate',))
+    assert (result.moved, result.deferred) == (1, 0)
+    assert all(store.get('jobs', segment)['overflow_due_at'] == NOW - 5000 for segment in blocked)
 
 
 def test_the_move_rechecks_the_cohort_on_its_own_read(store):

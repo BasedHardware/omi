@@ -1815,9 +1815,8 @@ async def test_live_target_hold_keeps_its_wake_without_a_recurring_sweep(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mode', ['serving', 'pump'])
-async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypatch, drain_timers, mode):
-    monkeypatch.setattr(projection_drain, '_recurring_sweep', mode)
+async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypatch, drain_timers):
+    monkeypatch.setattr(projection_drain, '_recurring_sweep', 'serving')
     projector, drains = live_target_drain()
     drains.request([BURST])
     await settle(projector)
@@ -1830,7 +1829,7 @@ async def test_live_target_hold_is_passive_while_a_recurring_sweep_runs(monkeypa
 def test_serving_runtime_marks_its_recurring_sweep_only_while_running():
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()
-    projection_drain.set_recurring_sweep('pump')
+    projection_drain.set_recurring_sweep('serving')
     assert projection_drain.recurring_sweep_active()
     projection_drain.set_recurring_sweep(None)
     assert not projection_drain.recurring_sweep_active()

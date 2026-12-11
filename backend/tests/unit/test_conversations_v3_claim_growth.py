@@ -328,6 +328,47 @@ async def test_blocked_pass_skips_drain_for_deletion_and_open(monkeypatch, reaso
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['completed', 'pending_deletion'])
+async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeypatch, caplog, status):
+    parked, wakes, released = [], [], []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is store.backoff_state:
+            return None, None
+        if fn is leases.acquire:
+            return 'token'
+        if fn is service.get_user_deletion_wipe_status:
+            assert args == (UID,) and kwargs == {'fresh': True}
+            return status
+        if fn is store.record_blocked:
+            parked.append(args[2])
+            return True
+        if fn is service.enqueue:
+            wakes.append(kwargs['source'])
+        if fn is leases.release:
+            released.append(args)
+
+    async def load(*args, **kwargs):
+        raise service.Conflict('account_deletion')
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'bounded_pending_enabled', lambda: True)
+    monkeypatch.setattr(service, '_load_live_batch', load)
+    report = {}
+
+    assert await service.reconcile(UID, background=True, report=report) == 'blocked'
+    assert report['blocked_reason'] == 'account_deletion'
+    assert released == [(UID, 'builder', 'token')]
+    if status == 'completed':
+        assert parked == wakes == []
+        assert 'reconcile blocked reason=account_deletion' not in caplog.text
+    else:
+        assert parked == ['account_deletion']
+        assert wakes == ['self_backoff']
+        assert 'reconcile blocked reason=account_deletion' in caplog.text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('parked,drains', [('document_too_large', True), ('account_deletion', False)])
 async def test_backoff_pass_drains_committed_notes_except_for_deletion(monkeypatch, parked, drains):
     drained = []
@@ -577,3 +618,19 @@ def test_sync_keeps_donor_when_custody_cannot_be_transferred(strict, condition):
     assert strict.rows[path('finished')]['v3_recording_ids'] == ['late']
     assert claim_keys('early', strict) == []
     assert claim_keys('late', strict) == [(card['id'], card['started_at'], card['finished_at'])]
+
+
+def test_park_cause_reads_firestore_byte_counts_with_thousands_separators():
+    """Prod park lines read bytes=630,576 for a 1,049,630-byte document against the 1,048,576 limit."""
+    from google.api_core.exceptions import InvalidArgument
+
+    text = (
+        "400 Document 'projects/p/databases/d/documents/users/secret-owner/conversations/secret-row' cannot be "
+        'written because its size (1,049,630 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
+    )
+    assert service.store.DOCUMENT_TOO_LARGE in text
+    parked = service.Conflict('document_too_large')
+    parked.__cause__ = InvalidArgument(text)
+    logged = service.redacted_cause(parked)
+    assert logged == 'InvalidArgument limit=document bytes=1049630,1048576'
+    assert 'secret' not in logged

@@ -19,6 +19,9 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
+import 'package:omi/app_globals.dart';
+
+import '../helpers/render_shells.dart';
 import '../support/recording_analytics.dart';
 
 final _now = DateTime.utc(2026, 10, 26, 12);
@@ -38,6 +41,9 @@ wire.GeneratedYearlySwitchResponse _offer({
   bool preview = false,
   int amountDueToday = 24492,
   int? prorationDate,
+  int? firstYearAmount,
+  String? experimentArm,
+  int? renewsAt,
 }) =>
     wire.GeneratedYearlySwitchResponse(
       eligible: eligible,
@@ -50,8 +56,10 @@ wire.GeneratedYearlySwitchResponse _offer({
       savingsAmount: eligible ? 8997 : null,
       firstBillingPeriod: eligible ? firstBillingPeriod : null,
       amountDueToday: eligible && preview ? amountDueToday : null,
-      renewsAt: eligible && preview ? _renewsAt : null,
+      renewsAt: eligible && preview ? (renewsAt ?? _renewsAt) : null,
       prorationDate: eligible && preview ? (prorationDate ?? _prorationDate) : null,
+      firstYearAmount: eligible ? firstYearAmount : null,
+      experimentArm: experimentArm,
     );
 
 /// Answers like GET /v1/payments/yearly-switch and the plan-change endpoint.
@@ -62,11 +70,13 @@ class _Backend {
   int previewFailures;
   Map<String, dynamic>? switchResult;
   int amountDueToday = 24492;
+  int? renewsAt;
 
   /// What a plain lookup answers after a switch whose response was lost (null: unreadable).
   wire.GeneratedYearlySwitchResponse? Function()? afterSwitch;
   final loads = <bool>[];
   final switches = <(String, int, int)>[];
+  final firstYearOffers = <bool>[];
   int _previews = 0;
 
   Future<wire.GeneratedYearlySwitchResponse?> load({bool preview = false}) async {
@@ -86,6 +96,9 @@ class _Backend {
       preview: true,
       amountDueToday: amountDueToday,
       prorationDate: _prorationDate + _previews++,
+      firstYearAmount: base.firstYearAmount,
+      experimentArm: base.experimentArm,
+      renewsAt: renewsAt,
     );
   }
 
@@ -93,8 +106,10 @@ class _Backend {
     required String priceId,
     required int prorationDate,
     required int expectedAmountDue,
+    required bool firstYearOffer,
   }) async {
     switches.add((priceId, prorationDate, expectedAmountDue));
+    firstYearOffers.add(firstYearOffer);
     return switchResult;
   }
 }
@@ -227,7 +242,9 @@ String _renewsLabel(WidgetTester tester) => OmiDateFormat.of(tester.element(find
     .date(DateTime.fromMillisecondsSinceEpoch(_renewsAt * 1000));
 
 void main() {
+  setUpAll(loadFonts);
   late RecordingAnalytics analytics;
+  late List<(String, String)> exposures;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -240,6 +257,8 @@ void main() {
     YearlySwitchHomeRow.resetSession();
     YearlySwitchSettingsOffer.resetSession();
     YearlySwitchPromptGate.resetSession();
+    exposures = [];
+    yearlySwitchRecordExposure = (key, arm) => exposures.add((key, arm));
   });
 
   tearDown(AnalyticsManager.resetForTesting);
@@ -775,6 +794,232 @@ void main() {
       await _pump(tester, _SettingsHost(backend: yearly, enabled: true));
       expect(rowKey, findsNothing);
       expect(find.text('Plan & Usage'), findsOneWidget);
+    });
+  });
+
+  group('switch price test', () {
+    const arm = 'yearly-switch-price-test';
+
+    testWidgets('first_year_199: every row and the sheet say US\$199 then US\$269.91, and the switch asks for it',
+        (tester) async {
+      final backend = _Backend(
+        offer: _offer(firstYearAmount: 19900, experimentArm: 'first_year_199', amountDueToday: 24492 - 7091),
+      )..amountDueToday = 24492 - 7091;
+      await _pump(tester, YearlySwitchPlansRow(load: backend.load, apply: backend.apply));
+      final l10n = _l10n(tester);
+
+      expect(find.text(l10n.yearlySwitchFirstYearHeadline('US\$16.58')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchFirstYearBilled('US\$199.00', 'US\$269.91')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchRowSavings('US\$89.97')), findsNothing);
+      expect(exposures, [(arm, 'first_year_199')]);
+
+      await tester.tap(find.byKey(const Key('yearly_switch_plans_row')));
+      await tester.pumpAndSettle();
+      // The plan row keeps the price it renews at; the first year and today's charge are their own rows.
+      expect(find.text(l10n.yearlySwitchPlanValue('Omi Pro', 'US\$269.91')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchFirstYearLabel), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchFirstYearValue('US\$16.58', 'US\$199.00')), findsOneWidget);
+      expect(find.text('US\$174.01'), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchRenewsAt(_renewsLabel(tester), 'US\$269.91')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pumpAndSettle();
+      expect(backend.switches, [('price_unlimited_year', _prorationDate, 17401)]);
+      expect(backend.firstYearOffers, [true]);
+      expect(find.text(l10n.yearlySwitchDoneTitle), findsOneWidget);
+    });
+
+    testWidgets('a retry whose first-year price is gone shows the full price and charges nothing', (tester) async {
+      final backend = _Backend(
+        offer: _offer(firstYearAmount: 19900, experimentArm: 'first_year_199'),
+        switchResult: {'error': true, 'status_code': 409, 'detail': 'This offer has ended.'},
+      )..amountDueToday = 17401;
+      await _pump(tester, YearlySwitchPlansRow(load: backend.load, apply: backend.apply));
+      await tester.tap(find.byKey(const Key('yearly_switch_plans_row')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pumpAndSettle();
+
+      // The rule was switched off: the next preview is today's offer.
+      backend.offer = _offer(experimentArm: null);
+      backend.amountDueToday = 24492;
+      backend.switchResult = {'status': 'success'};
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('US\$244.92'), findsOneWidget);
+      expect(find.byKey(const Key('yearly_switch_first_year')), findsNothing);
+      expect(backend.switches, hasLength(1));
+
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pumpAndSettle();
+      expect(backend.firstYearOffers, [true, false]);
+    });
+
+    testWidgets('control: today\'s rows and sheet, a plain switch and the exposure', (tester) async {
+      final backend = _Backend(offer: _offer(experimentArm: 'control'));
+      await _pump(tester, YearlySwitchPlansRow(load: backend.load, apply: backend.apply));
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.yearlySwitchRowSavings('US\$89.97')), findsOneWidget);
+      expect(exposures, [(arm, 'control')]);
+
+      await tester.tap(find.byKey(const Key('yearly_switch_plans_row')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('yearly_switch_first_year')), findsNothing);
+      expect(find.text(_renewsLabel(tester)), findsOneWidget);
+      await tester.tap(find.byKey(const Key('yearly_switch_confirm')));
+      await tester.pumpAndSettle();
+      expect(backend.firstYearOffers, [false]);
+    });
+
+    testWidgets('holdout: no row in Plans & Billing, Settings or Home, and the exposure is still counted',
+        (tester) async {
+      final backend = _Backend(offer: _offer(eligible: false, reason: 'holdout', experimentArm: 'holdout'));
+      await _pump(tester, YearlySwitchPlansRow(load: backend.load, apply: backend.apply));
+      expect(find.byKey(const Key('yearly_switch_plans_row')), findsNothing);
+
+      await _pump(tester, _SettingsHost(backend: backend, enabled: true));
+      expect(find.byKey(const ValueKey('settings_row_yearlySwitch')), findsNothing);
+
+      await _pump(
+        tester,
+        YearlySwitchHomeRow(
+          fallback: const Text('fallback'),
+          load: backend.load,
+          apply: backend.apply,
+          enabled: () async => true,
+        ),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsNothing);
+      expect(find.text('fallback'), findsOneWidget);
+      expect(exposures.toSet(), {(arm, 'holdout')});
+      expect(analytics.propertiesOf('Subscription Yearly Switch Shown'), isEmpty);
+    });
+
+    testWidgets('first_year_199 on Home and in Settings', (tester) async {
+      final backend = _Backend(offer: _offer(firstYearAmount: 19900, experimentArm: 'first_year_199'));
+      await _pump(tester, _SettingsHost(backend: backend, enabled: true));
+      final l10n = _l10n(tester);
+      expect(find.text(l10n.yearlySwitchFirstYearHeadline('US\$16.58')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchFirstYearBilled('US\$199.00', 'US\$269.91')), findsOneWidget);
+
+      await _pump(
+        tester,
+        YearlySwitchHomeRow(
+          fallback: const Text('fallback'),
+          load: backend.load,
+          apply: backend.apply,
+          enabled: () async => true,
+        ),
+        periodEnd: _renewsIn(3),
+        conversations: _Conversations(const Duration(days: 1)),
+      );
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchFirstYearHeadline('US\$16.58')), findsOneWidget);
+      expect(find.text(l10n.yearlySwitchFirstYearBilled('US\$199.00', 'US\$269.91')), findsOneWidget);
+    });
+
+    testWidgets('a reader the test does not enroll records no exposure', (tester) async {
+      final backend = _Backend(offer: _offer());
+      await _pump(tester, YearlySwitchPlansRow(load: backend.load, apply: backend.apply));
+      expect(find.byKey(const Key('yearly_switch_plans_row')), findsOneWidget);
+      expect(exposures, isEmpty);
+    });
+  });
+
+  // Rendered evidence of arms A and B for Nik (light, English, iPhone 390x844). Run with
+  // --dart-define=OMI_RENDER_OUTPUT=<dir> to write the PNGs; without it only the layout is checked.
+  group('switch price test renders', () {
+    // Stripe sandbox run (test4/final/sandbox_proration_runs.jsonl): a payer 10 days into the month
+    // switching on Dec 9 2026 is charged US\$179.01 with the coupon (US\$249.92 without) and renews
+    // Dec 9 2027.
+    final renewsAt = DateTime(2027, 12, 9, 12).millisecondsSinceEpoch ~/ 1000;
+    Future<void> render(WidgetTester tester, String name, wire.GeneratedYearlySwitchResponse offer, int due) async {
+      final backend = _Backend(offer: offer)
+        ..amountDueToday = due
+        ..renewsAt = renewsAt;
+      final usage = _Usage();
+      addTearDown(usage.dispose);
+      usage.debugSetSubscription(
+        UserSubscriptionResponse(
+          subscription: Subscription(
+            plan: PlanType.unlimitedV2,
+            status: SubscriptionStatus.active,
+            stripeSubscriptionId: 'sub_monthly',
+            currentPriceId: 'price_unlimited_month',
+            currentPeriodEnd: _renewsIn(3),
+          ),
+          transcriptionSecondsUsed: 0,
+          transcriptionSecondsLimit: 0,
+          wordsTranscribedUsed: 0,
+          wordsTranscribedLimit: 0,
+          insightsGainedUsed: 0,
+          insightsGainedLimit: 0,
+        ),
+      );
+      final conversations = _Conversations(const Duration(days: 1));
+      Widget caption(String text) => Padding(
+            padding: const EdgeInsets.fromLTRB(4, OmiSpacing.lg, 4, OmiSpacing.xs),
+            child: Text(text, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),
+          );
+      await pumpRenderApp(
+        tester,
+        Scaffold(
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                caption('Home (last 7 days before renewal)'),
+                YearlySwitchHomeRow(
+                  fallback: const SizedBox.shrink(),
+                  load: backend.load,
+                  apply: backend.apply,
+                  enabled: () async => true,
+                ),
+                caption('Settings'),
+                _SettingsHost(backend: backend, enabled: true),
+                caption('Plans & Billing'),
+                YearlySwitchPlansRow(load: backend.load, apply: backend.apply),
+              ],
+            ),
+          ),
+        ),
+        brightness: Brightness.light,
+        includeDefaultProviders: false,
+        providers: [
+          ChangeNotifierProvider<UsageProvider>.value(value: usage),
+          ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
+        ],
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('yearly_switch_home_row')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings_row_yearlySwitch')), findsOneWidget);
+      expect(find.byKey(const Key('yearly_switch_plans_row')), findsOneWidget);
+      await captureRenderFrame(tester, '$name-entry-points');
+
+      showYearlySwitchSheet(
+        globalNavigatorKey.currentContext!,
+        surface: YearlySwitchSurface.settings,
+        load: backend.load,
+        apply: backend.apply,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('yearly_switch_preview')), findsOneWidget);
+      await captureRenderFrame(tester, '$name-confirm-sheet');
+    }
+
+    testWidgets('A control', (tester) async {
+      await render(tester, 'test4-a-full-price', _offer(experimentArm: 'control'), 24992);
+    });
+
+    testWidgets('B first_year_199', (tester) async {
+      await render(
+        tester,
+        'test4-b-first-year-199',
+        _offer(firstYearAmount: 19900, experimentArm: 'first_year_199'),
+        17901,
+      );
     });
   });
 }

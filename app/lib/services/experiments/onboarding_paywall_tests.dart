@@ -1,0 +1,66 @@
+import 'package:flutter/foundation.dart';
+
+import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+/// The two onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
+/// `product/experiments/paywall-trial-yearly-only.md`, `product/experiments/onboarding-trial-paywall-after-connect.md`).
+/// The server enrolls, splits and stores each arm; the app only shows it and records the exposure. An
+/// empty answer means the shipped terms. A failed read leaves monthly Stripe terms unknown.
+@immutable
+class OnboardingPaywallArms {
+  const OnboardingPaywallArms({this.trialTerms, this.placement});
+
+  /// Test 1: [TrialTerms.control] or [TrialTerms.yearlyOnly]; null outside the test.
+  final String? trialTerms;
+
+  /// Test 3: `signup`, `after_connect` or `both`; null outside the test.
+  final String? placement;
+
+  bool get yearlyOnly => trialTerms == TrialTerms.yearlyOnly;
+
+  static OnboardingPaywallArms fromWire(wire.GeneratedOnboardingPaywallTestsResponse response) {
+    final terms = response.trialTerms;
+    final placement = response.placement;
+    return OnboardingPaywallArms(
+      trialTerms: TrialTerms.arms.contains(terms) ? terms : null,
+      placement: placement != null && placement.isNotEmpty ? placement : null,
+    );
+  }
+}
+
+/// Test 1: the 7-day free trial on both plans (control) or on yearly only.
+abstract final class TrialTerms {
+  /// The Omi flag store rule and the exposure's flag name.
+  static const enabledFlag = 'paywall-trial-yearly-only';
+  static const control = 'control';
+  static const yearlyOnly = 'yearly_only';
+  static const arms = {control, yearlyOnly};
+
+  /// `$feature_flag_called` once per identity and arm, when the trial paywall shows its offer.
+  static bool recordExposure(String arm) =>
+      (debugRecordExposure ?? AnalyticsManager().recordFeatureFlagExposure)(enabledFlag, arm);
+
+  /// Test seam: replaces the analytics exposure.
+  @visibleForTesting
+  static bool Function(String key, String variant)? debugRecordExposure;
+}
+
+abstract final class OnboardingPaywallTests {
+  /// Asks the server. [assign] (onboarding only) lets an active rule enroll an eligible reader; without
+  /// it only a stored arm comes back. Null when it cannot be read.
+  static Future<OnboardingPaywallArms?> read({required bool assign}) async {
+    final override = debugRead;
+    if (override != null) return override(assign: assign);
+    final response = await payment_api.getOnboardingPaywallTests(assign: assign);
+    return response == null ? null : OnboardingPaywallArms.fromWire(response);
+  }
+
+  /// Test seam: replaces the server read.
+  @visibleForTesting
+  static Future<OnboardingPaywallArms?> Function({required bool assign})? debugRead;
+
+  /// A test replaced the server read; pages with a pinned offer read arms only then.
+  static bool get overridden => debugRead != null;
+}

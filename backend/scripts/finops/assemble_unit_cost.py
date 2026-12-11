@@ -6,6 +6,7 @@ Inputs (the run's raw/ dir):
   openai_cost_daily.json, anthropic_cost_daily.json
   ledger_user_daily.csv, ledger_agg_daily.csv
   users_active_30d.csv, stt_usage_daily.csv, posthog_dau_daily.csv, prom_stt_7d.json
+  stripe_trial_windows.json (optional; absent -> `trial` is NULL)
 
 Method: every dollar lands on a (day, uid) row via one of these classes, then rolls up.
   measured          - ledger LLM cost priced per attempt, joined to uid
@@ -17,6 +18,10 @@ Method: every dollar lands on a (day, uid) row via one of these classes, then ro
   one_time          - dated one-off charges (see one_time_events.json). Reported at the day level,
                       NEVER allocated to a user and never part of a run rate.
 No raw uids anywhere: inputs are already sha256[:16] hashes.
+
+System buckets (SYSTEM_UID_HASHES) are ledger rows with no owning user. They keep their measured
+LLM cost and their measured-driver shares, but take no part of the shared GCP pool: they are not
+in the headcount and their attempts are not in the attempts quarter of `shared_activity`.
 
 Usage:
   assemble_unit_cost.py RAW OUT [START [END [COHORT_WINDOW_START]]] [--cohort-lookback-days N]
@@ -53,6 +58,15 @@ SHARED = [
 AUDIO = ["asr_gpu_fleet", "storage_audio", "listen_pipeline_compute"]
 DESKTOP_POOLS = ["embeddings", "cloud_run_desktop_backend"]
 EXCLUDED_FROM_VARIABLE = ["bigquery", "vertex_pt_reservation"]  # overhead / fixed
+
+# Ledger uid_hash values that are not a user. A named list, never a heuristic.
+#   "anonymous": gateway attempts recorded without `user_uid` (pull_ledger.py and
+#   database/llm_gateway_accounting._ANONYMOUS_UID_HASH; the gateway stamps them
+#   subscription_tier='unattributed'). The backend sends X-Omi-User-Uid only inside a
+#   `track_usage(uid, feature)` scope, so these are calls made outside any user's scope.
+SYSTEM_UID_HASHES = frozenset({"anonymous"})
+SYSTEM_SEGMENT = "system"
+TRIAL_WINDOWS_FILE = "stripe_trial_windows.json"
 
 COMPS = [
     "llm_openai_measured",
@@ -145,19 +159,28 @@ def day_pools(
     }
 
 
-def allocate_user_day(f: dict, pools: dict, totals: dict, n_users: int) -> dict:
+def allocate_user_day(f: dict, pools: dict, totals: dict, n_users: int, system: bool = False) -> dict:
     """Split the day's pools onto one user by that user's measured drivers.
 
     `f` carries the user's measured facts (llm_openai, llm_gemini, fc_desktop, tx_sec, attempts);
     `totals` the same quantities summed over the day; `n_users` the day's cost-active headcount.
+    The shared pool is split over users only: `n_users`, `totals["attempts"]` and
+    `totals["shared_tx_sec"]` (default `tx_sec`) exclude system buckets, and a `system` row
+    takes no shared dollars, so the users' shares still sum to the whole pool.
     """
     tot_oai, tot_gem = totals["openai"], totals["gemini"]
     tot_desk, tot_tx, tot_att = totals["desktop"], totals["tx_sec"], totals["attempts"]
+    tot_shared_tx = totals.get("shared_tx_sec", tot_tx)
     oai_share = f["llm_openai"] / tot_oai if tot_oai else 0
     gem_share = f["llm_gemini"] / tot_gem if tot_gem else 0
     desk_share = f["fc_desktop"] / tot_desk if tot_desk else 0
     tx_share = f["tx_sec"] / tot_tx if tot_tx else 0
     att_share = f["attempts"] / tot_att if tot_att else 0
+    shared_tx_share = f["tx_sec"] / tot_shared_tx if tot_shared_tx else 0
+    in_shared = n_users and not system
+    # Renormalize over the drivers that have usage. Headcount always contributes
+    # when there are eligible users, so a missing activity driver leaves no residual.
+    activity_weight = 2 + bool(tot_att) + bool(tot_shared_tx)
     r = {
         "llm_openai_measured": f["llm_openai"],
         "llm_gemini_list_memo": f["llm_gemini"],  # NOT added to totals: served by the PT reservation
@@ -165,9 +188,9 @@ def allocate_user_day(f: dict, pools: dict, totals: dict, n_users: int) -> dict:
         "vertex_paygo": pools["vertex_paygo"] * gem_share,
         "audio_pipeline_gcp": pools["audio_pipeline_gcp"] * tx_share,
         "desktop_pools": pools["desktop_pools"] * desk_share,
-        "shared_headcount": pools["shared_gcp"] / n_users if n_users else 0.0,
+        "shared_headcount": pools["shared_gcp"] / n_users if in_shared else 0.0,
         "shared_activity": (
-            pools["shared_gcp"] * (0.5 / n_users + 0.25 * att_share + 0.25 * tx_share) if n_users else 0.0
+            pools["shared_gcp"] * (2 / n_users + att_share + shared_tx_share) / activity_weight if in_shared else 0.0
         ),
         "vertex_pt_fixed": pools["vertex_pt_fixed"] * gem_share,
         "stt_vendor_low": pools["stt_vendor_low"] * tx_share,
@@ -209,6 +232,13 @@ def reconcile_day(
             allocated.get("shared_headcount", 0.0),
             "gcp_billing_export",
             "headcount split; activity-weighted alternative in shared_activity",
+        ),
+        (
+            "shared_gcp_activity",
+            pools["shared_gcp"],
+            allocated.get("shared_activity", 0.0),
+            "gcp_billing_export",
+            "activity split (headcount:LLM attempts:transcription = 2:1:1 over available drivers); users only",
         ),
         (
             "audio_pipeline_gcp",
@@ -373,6 +403,44 @@ def cohort_window_start_for(date: str, lookback_days: int, fixed: str | None = N
     if fixed:
         return fixed
     return (dt.date.fromisoformat(date) - dt.timedelta(days=lookback_days - 1)).isoformat()
+
+
+def load_trial_windows(raw: pathlib.Path):
+    """uid_hash -> [(trial_start, trial_end, ended_at)] from the Stripe pull, or None when the
+    artifact is absent or not ready (then every row's `trial` is NULL, never a guessed False)."""
+    p = raw / TRIAL_WINDOWS_FILE
+    if not p.exists():
+        return None
+    art = json.loads(p.read_text())
+    if art.get("status") != "ready":
+        return None
+    windows = collections.defaultdict(list)
+    for r in art.get("rows") or []:
+        windows[r["uid_hash"]].append((int(r["trial_start"]), int(r["trial_end"]), r.get("ended_at")))
+    return windows
+
+
+def trial_at_day_start(windows, uid_hash: str, date: str):
+    """Trial status of one user-day: was a Stripe trial running at 00:00:00 UTC of `date`?
+
+    Day-start rule (one status per user-day, never re-read mid-day): trial_start <= t0 <
+    trial_end and the subscription had not ended by t0. A trial that starts during the day is
+    counted from the next day; one that converts or ends during the day still counts that day.
+    `canceled_at` alone does not end a trial: a cancel-at-period-end trial is still trialing.
+    None when no trial artifact was available.
+    """
+    if windows is None:
+        return None
+    t0 = int(dt.datetime.combine(dt.date.fromisoformat(date), dt.time(), dt.timezone.utc).timestamp())
+    return any(ts <= t0 < te and (ended is None or int(ended) > t0) for ts, te, ended in windows.get(uid_hash, ()))
+
+
+def plan_trial_segment(r: dict):
+    """`plan_trial` segment: `<plan>_trial` for a trial user-day, `<plan>` otherwise.
+    None (no row) when trial status is unknown, so the segment type is complete or absent."""
+    if r["trial"] is None:
+        return None
+    return r["plan"] + "_trial" if r["trial"] else r["plan"]
 
 
 def load_facts(raw: pathlib.Path):
@@ -556,6 +624,7 @@ def assemble(
     fact = load_facts(raw)
     ph = load_posthog(raw)
     vad_sent_h = load_vad_hours(raw)
+    trial_windows = load_trial_windows(raw)
 
     days = sorted(d for d in comp if start <= d <= end)
     if not days:
@@ -578,34 +647,43 @@ def assemble(
         coh = cohorts_on(d)
 
         def cohort_of(uid, _c=coh):
+            if uid in SYSTEM_UID_HASHES:
+                return SYSTEM_SEGMENT
             return _c.get(uid, "unknown")
 
         uids = [u for (dd, u) in fact if dd == d]
-        n = len(uids)
+        user_uids = [u for u in uids if u not in SYSTEM_UID_HASHES]
+        n = len(user_uids)  # cost-active users: system buckets are not users
         totals = {
             "openai": sum(fact[(d, u)]["llm_openai"] for u in uids),
             "gemini": sum(fact[(d, u)]["llm_gemini"] for u in uids),
             "desktop": sum(fact[(d, u)]["fc_desktop"] for u in uids),
             "tx_sec": sum(fact[(d, u)]["tx_sec"] for u in uids),
-            "attempts": sum(fact[(d, u)]["attempts"] for u in uids),
+            # The shared split's drivers count users only.
+            "attempts": sum(fact[(d, u)]["attempts"] for u in user_uids),
+            "shared_tx_sec": sum(fact[(d, u)]["tx_sec"] for u in user_uids),
         }
         residual_openai = openai_inv.get(d, 0) - totals["openai"]
         residual_anthropic = anthropic_inv.get(d, 0)  # no ledger rows: all direct-path
         c = dict(comp[d])
         pools = day_pools(c, residual_openai, residual_anthropic, vad_sent_h.get(d, 0))
         alloc_tot = collections.defaultdict(float)
+        trial_days = 0
         for u in uids:
             f_ = fact[(d, u)]
+            system = u in SYSTEM_UID_HASHES
             r = {
                 "date": d,
                 "uid_hash": u,
                 "cohort": cohort_of(u),
-                "plan": plan_of(u, f_["tier"] or "unknown"),
+                "plan": SYSTEM_SEGMENT if system else plan_of(u, f_["tier"] or "unknown"),
+                "trial": trial_at_day_start(trial_windows, u, d),
                 "attempts": f_["attempts"],
                 "unpriced_attempts": f_["unpriced"],
                 "tx_sec": f_["tx_sec"],
             }
-            r.update(allocate_user_day(f_, pools, totals, n))
+            r.update(allocate_user_day(f_, pools, totals, n, system=system))
+            trial_days += bool(r["trial"])
             for c_ in COMPS:
                 alloc_tot[c_] += r[c_]
             rows.append(r)
@@ -624,6 +702,9 @@ def assemble(
         )
         day_summary[d] = {
             "cost_active_users": n,
+            "system_buckets": len(uids) - n,
+            "system_attempts": sum(fact[(d, u)]["attempts"] for u in uids if u in SYSTEM_UID_HASHES),
+            "trial_user_days": None if trial_windows is None else trial_days,
             "gcp_net": sum(c.values()),
             "gcp_net_excl_one_time": sum(v for k, v in c.items() if not is_one_time(k)),
             "gcp_one_time": sum(v for k, v in c.items() if is_one_time(k)),
@@ -691,6 +772,7 @@ def assemble(
             ("cohort", lambda r: r["cohort"]),
             ("plan", lambda r: r["plan"]),
             ("cohort_plan", lambda r: r["cohort"] + " / " + r["plan"]),
+            ("plan_trial", plan_trial_segment),
             ("platform_union", platform_union_key),
             ("total", lambda r: "all"),
         ],

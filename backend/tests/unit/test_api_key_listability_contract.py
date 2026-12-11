@@ -84,18 +84,25 @@ class _DocumentReference:
         self._collection._records[self.id] = {"data": dict(data), "create_time": None}
 
     def update(self, data: dict[str, Any]) -> None:
+        from google.cloud.firestore_v1 import _helpers
+        from google.cloud.firestore_v1.field_path import FieldPath
+
         record = self._collection._records.get(self.id)
         if record is None:
             raise NotFound("update requires an existing document")
+        _helpers.DocumentExtractorForUpdate(data)
         target = record["data"]
         for path, value in data.items():
-            parts = path.split(".")
+            parts = FieldPath.from_api_repr(path).parts
             parent = target
-            for part in parts[:-1]:
-                parent = parent.setdefault(part, {})
             if value is firestore.DELETE_FIELD:
-                parent.pop(parts[-1], None)
+                for part in parts[:-1]:
+                    parent = parent.get(part) if isinstance(parent, dict) else None
+                if isinstance(parent, dict):
+                    parent.pop(parts[-1], None)
             else:
+                for part in parts[:-1]:
+                    parent = parent.setdefault(part, {})
                 parent[parts[-1]] = value
 
     def delete(self) -> None:

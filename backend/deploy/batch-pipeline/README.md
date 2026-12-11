@@ -23,10 +23,16 @@ Readers ignore an expired row, so the policy only reclaims storage.
 
 Encrypted staged audio/result objects are erased 24 hours after successful
 projection. `expire_completed_segment` arms cleanup only once the projection is
-ready; the maintenance pump drains `cleanup_completed_artifacts`. Receipt TTL is
-45 days, matching content-ledger replay retention. Object deletion happens before
-its reference receives a TTL. Unprojected results, queued work and dead letters
-have no expiry: retain accepted audio until successful completion or erasure.
+ready; the maintenance pump drains `cleanup_completed_artifacts`, which deletes
+the object and then its artifact receipt (SCA-8001), at the pace rule
+`batch_cleanup_pace` sets (40 rows a second unless the rule says otherwise; 0
+stops it). A receipt a queued or dead-lettered late privacy sweep may still
+match stays as the 45-day receipt instead, so that sweep can still find it and
+erase the owner's Postgres copy: unless the sweep queue's owner ids, read after
+the receipt's reservation window closed, lack its owner. Jobs, results and intakes keep a 45-day TTL, matching content-ledger
+replay retention. Unprojected results, queued work and dead letters have no
+expiry: retain accepted audio until successful completion or erasure. See
+`backend/docs/listen_pusher_pipeline/changes/2026-12-10-batch-cleanup-deletes-receipts.md`.
 
 Deletion persists intent first and erases all stage namespaces even with admission
 off. A pre-upload artifact reference remains in the erasure outbox until its

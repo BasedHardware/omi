@@ -144,6 +144,15 @@ _BYOK_GEMINI_ROUTES: Dict[str, Tuple[str, str]] = {
 
 # The public Luna model also serves requests with an OpenAI user key.
 BYOK_OPENAI_MODEL = LUNA_MODEL
+
+# OpenRouter removes endpoints the account's data policy excludes, and answers a
+# route with no remaining endpoint as a 404 before any model runs (SCA-5512).
+# The BYOK OpenRouter fallback model is a Google model whose only endpoint is
+# Google AI Studio, so an account that enforces ZDR cannot serve it at all.
+# This retry model keeps a ZDR-eligible endpoint that is never the first-party
+# Google surface, so notes still run on the user's own key.
+# https://openrouter.ai/docs/features/zdr
+BYOK_OPENROUTER_ZDR_NOTES_MODEL = 'openai/gpt-5-mini'
 _BYOK_MODEL_PROFILE = {**_MANAGED_MODEL_PROFILE, **_BYOK_GEMINI_ROUTES}
 MODEL_QOS_PROFILES: Dict[str, Dict[str, Tuple[str, str]]] = {
     'premium': dict(_MANAGED_MODEL_PROFILE),
