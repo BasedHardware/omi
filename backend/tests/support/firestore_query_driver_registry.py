@@ -288,7 +288,7 @@ BODY_DIGEST = {
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
     # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
-    'database.user_data_deletion.purge_user_subtree': '52c4432360d93168f385acfa7000312663eadadc332b4d90d0359192d80b8ac2',
+    'database.user_data_deletion.purge_user_subtree': 'cc25b24e1b76bf5f74315814787c214da35962c5efcb470938acb46316ccd36a',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
