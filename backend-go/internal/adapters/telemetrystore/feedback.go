@@ -234,17 +234,17 @@ func (s *Store) Rate(ctx context.Context, call apix.Call, request rules.CSATRati
 // route never says whether an account exists.
 func (s *Store) OptOut(ctx context.Context, call apix.Call, now time.Time) error {
 	owner := call.Tenant()
-	err := s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-		user, ref, err := get(tx, users, owner)
-		if err != nil || user == nil {
-			return err
-		}
+	ref, err := docstore.Doc(users, owner)
+	if err != nil {
+		return fault(err)
+	}
+	err = s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		return tx.Update(ref, map[string]any{
 			"email_preferences.lifecycle_opted_out":    true,
 			"email_preferences.lifecycle_opted_out_at": now.UTC(),
 		})
 	})
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
+	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrMissing) {
 		return nil
 	}
 	return fault(err)

@@ -366,7 +366,8 @@
   },
   "rules": [
     "announcements-admin",
-    "auth"
+    "auth",
+    "T11"
   ],
   "schema": "parity-case/v1",
   "then": {

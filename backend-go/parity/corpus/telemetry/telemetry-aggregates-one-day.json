@@ -2107,7 +2107,9 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
-    "aggregates"
+    "aggregates",
+    "T3",
+    "T14"
   ],
   "schema": "parity-case/v1",
   "then": {

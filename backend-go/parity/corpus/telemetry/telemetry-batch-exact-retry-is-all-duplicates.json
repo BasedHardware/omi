@@ -3425,7 +3425,8 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
-    "batches"
+    "batches",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {
