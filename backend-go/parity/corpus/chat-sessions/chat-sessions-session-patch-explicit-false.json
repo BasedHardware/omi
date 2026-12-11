@@ -1,0 +1,105 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "app_id": {
+            "stringValue": "a"
+          },
+          "plugin_id": {
+            "stringValue": "legacy"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:03:05Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-session-patch-explicit-false",
+  "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "sessions.patch"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "app_id": "a",
+      "channel": null,
+      "channel_link_id": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "id": "s1",
+      "message_count": 0,
+      "plugin_id": "a",
+      "preview": null,
+      "starred": false,
+      "surface": null,
+      "title": "New Chat",
+      "updated_at": "2026-01-02T03:04:05Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "app_id": {
+            "stringValue": "a"
+          },
+          "plugin_id": {
+            "stringValue": "legacy"
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": ""
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": {
+      "starred": false,
+      "title": ""
+    },
+    "method": "PATCH",
+    "path": "/v2/chat-sessions/s1",
+    "query": []
+  }
+}

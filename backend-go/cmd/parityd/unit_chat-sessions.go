@@ -7,6 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 )
 
 func mountChatSessions(k *Kit) (Mount, error) {
@@ -14,7 +15,8 @@ func mountChatSessions(k *Kit) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
-	store := chatsessionstore.New(k.Docs, k.Clock, k.IDs.UUID, nil)
+	codec := crypt.New("test-encryption-secret-for-e2e-testing-32chars!")
+	store := chatsessionstore.New(k.Docs, k.Clock, k.IDs.UUID, &codec)
 	unit := chatsessions.Unit(store, store)
 	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
 }

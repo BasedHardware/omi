@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "firestore": {
@@ -34,11 +35,61 @@
   },
   "id": "chat-sessions-message-list",
   "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "messages.list"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": [
+      {
+        "app_id": null,
+        "chart_data": null,
+        "chat_session_id": "s1",
+        "client_message_id": null,
+        "content_blocks": [],
+        "created_at": "2026-01-02T03:04:05Z",
+        "data_protection_level": null,
+        "evidence": null,
+        "files": [],
+        "files_id": [],
+        "from_external_integration": false,
+        "id": "m1",
+        "journal_revision": null,
+        "langsmith_run_id": null,
+        "memories": [],
+        "memories_id": [],
+        "message_source": null,
+        "metadata": null,
+        "plugin_id": null,
+        "prompt_commit": null,
+        "prompt_name": null,
+        "rating": null,
+        "report_reason": null,
+        "reported": false,
+        "sender": "human",
+        "session_id": null,
+        "text": "synthetic message",
+        "type": "text"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "chat-sessions",
   "when": {
     "headers": [

@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "firestore": {
@@ -22,11 +23,60 @@
   },
   "id": "chat-sessions-session-patch",
   "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "sessions.patch"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "app_id": null,
+      "channel": null,
+      "channel_link_id": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "id": "s1",
+      "message_count": 1,
+      "plugin_id": null,
+      "preview": null,
+      "starred": true,
+      "surface": null,
+      "title": "New Chat",
+      "updated_at": "2026-01-02T03:04:05Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "message_count": {
+            "integerValue": "1"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "chat-sessions",
   "when": {
     "headers": [
