@@ -2451,17 +2451,35 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "gcp_scheduler_reconcile.yml/reconcile": {
-      "budget_p50_minutes": 6,
-      "display_name": "reconcile",
-      "expected_runs_class": "manual-operator-infrequent",
-      "expected_runs_per_day": 0.14285714285714285,
-      "if": null,
+    "gcp_scheduler_reconcile.yml/drift-check": {
+      "budget_p50_minutes": 3,
+      "display_name": "drift-check",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.event_name == 'schedule'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Budget one manual operator run per week, with one extra minute reserved for source ancestry validation",
+      "rationale": "SCA-7911 once-daily read-only prod drift check: checkout, three pinned pip packages and one Scheduler list plus one GET per declared job (the reconcile job's check step takes under a minute). Not a pull-request job.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_scheduler_reconcile.yml/reconcile": {
+      "budget_p50_minutes": 6,
+      "display_name": "reconcile",
+      "expected_runs_class": "manual-operator-infrequent",
+      "expected_runs_per_day": 0.2,
+      "if": "github.event_name == 'workflow_dispatch'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Budget one manual operator run per week, with one extra minute reserved for source ancestry validation SCA-7911 gates this job to workflow_dispatch so the new daily schedule runs only drift-check; forecast rises from one to about 1.4 dispatches a week for the one-job applies SCA-7911 and later re-declarations need.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6966,8 +6984,13 @@
     "gcp_scheduler_reconcile.yml": {
       "name": "Reconcile Cloud Scheduler",
       "owner": "CI maintainers",
-      "rationale": "Production reconcile requires a full source SHA and one named job; pinned checks use the same job scope",
+      "rationale": "Production reconcile requires a full source SHA and one named job; pinned checks use the same job scope. SCA-7911 adds a daily scheduled read-only prod drift check bound to the no-approval cron environment, like firestore_read_reconcile.yml.",
       "triggers": {
+        "schedule": [
+          {
+            "cron": "47 15 * * *"
+          }
+        ],
         "workflow_dispatch": {
           "inputs": {
             "environment": {

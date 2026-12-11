@@ -173,8 +173,8 @@ def test_hold_kill_switch_and_delete_failure_keep_original_reference(cleanup, mo
     artifact = row(capture_at=None, duration_seconds=None)
     assert run([artifact])[0] == 1
     artifact.reference.reset_mock()
-    with pytest.raises(RuntimeError, match='storage unavailable'):
-        run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))
+    # A failed delete is that row's error (SCA-7909): the pass continues and the receipt is unchanged.
+    assert run([artifact], Mock(side_effect=RuntimeError('storage unavailable')))[0] == 0
     artifact.reference.update.assert_not_called()
 
 
@@ -199,3 +199,39 @@ def test_concurrent_privacy_erasure_cannot_be_postponed_by_a_stale_hold(cleanup)
     artifact.reference.update.side_effect = newer_erasure
     assert run([artifact])[0] == 0
     artifact.reference.delete.assert_not_called()
+
+
+def _paged(rows):
+    """``due_artifacts`` with its cursor: (cleanup_after, id) order, rows after ``after``."""
+    ordered = sorted(rows, key=lambda artifact: (artifact.to_dict()['cleanup_after'], artifact.id))
+
+    def due(_client, _namespace, _now, limit, after=None):
+        return [a for a in ordered if after is None or (a.to_dict()['cleanup_after'], a.id) > tuple(after)][:limit]
+
+    return due
+
+
+def test_a_raising_row_and_a_page_of_staying_rows_never_stop_cleanup(cleanup, monkeypatch):
+    """SCA-7909: the head was a receipt that raised on every pass; rows behind it were never cleaned."""
+    _, store, _, now = cleanup
+    due_at = now - timedelta(days=8)
+    poison = row('000-poison', cleanup_after=due_at)
+    # A lost conditional update leaves a malformed receipt due: 100 of them fill the first page.
+    stayers = [row(f'001-stay-{n:03}', uri=None, cleanup_after=due_at) for n in range(100)]
+    for stayer in stayers:
+        stayer.reference.update.side_effect = FailedPrecondition('changed')
+    behind = row('002-behind', cleanup_after=due_at + timedelta(seconds=1))
+    monkeypatch.setattr(retention.queries, 'due_artifacts', _paged([poison, *stayers, behind]))
+    retention.CLEANUP_SCAN.reset()
+
+    def delete(owner, uri):
+        if delete.calls == 0:
+            delete.calls += 1
+            raise RuntimeError('storage unavailable')
+        delete.calls += 1
+
+    delete.calls = 0
+    assert retention.cleanup_completed_artifacts(store, now, delete_uri=delete) == 1
+    assert behind.reference.update.call_args.args[0]['uri'] is retention.firestore.DELETE_FIELD
+    # The failed delete keeps its obligation unchanged; the receipt row is not written.
+    poison.reference.update.assert_not_called()
