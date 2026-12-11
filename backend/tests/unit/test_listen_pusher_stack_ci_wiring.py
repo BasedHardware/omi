@@ -444,11 +444,11 @@ def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
 
 
 def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
-    """The burst budget must cover the retry chain the scenario deliberately creates.
+    """Runner speed must not fail the burst.
 
-    Four parties race one finalization-intent transaction, so a healthy run costs
-    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
-    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    A 15s budget produced intermittent `httpx.ReadTimeout` flakes on shared
+    runners while four parties raced one finalization-intent transaction. The
+    harness now admits them one at a time (listener_app.py); the budget stays wide.
     """
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner

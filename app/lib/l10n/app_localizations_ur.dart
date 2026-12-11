@@ -17195,7 +17195,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ٹھیک ہے۔ جمعہ 10 بجے خالی ہے۔ بدھ تک کال کریں تو ہم اسے رکھ لیں گے۔';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'تمام ڈاؤن لوڈ کریں';
 
   @override
   String get captureCheckSttKey => 'API کی چیک کریں';
@@ -17205,4 +17205,22 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'فون گرم ہے، عارضی وقفہ';
+
+  @override
+  String get deviceCalendarTitle => 'ڈیوائس کیلنڈر';
+
+  @override
+  String get deviceCalendarConnectBody => 'میٹنگ نوٹس اور چیٹ کے لیے اس ڈیوائس کے کیلنڈرز کی ہم وقت سازی کریں۔';
+
+  @override
+  String get deviceCalendarAccessOff => 'کیلنڈر تک رسائی بند ہے۔ ترتیبات میں اسے آن کریں۔';
+
+  @override
+  String get deviceCalendarNoCalendars => 'اس ڈیوائس پر کوئی کیلنڈر نہیں ہے۔';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'اس ڈیوائس پر';
+
+  @override
+  String get deviceCalendarSynced => 'کیلنڈر کی ہم وقت سازی مکمل ہو گئی';
 }

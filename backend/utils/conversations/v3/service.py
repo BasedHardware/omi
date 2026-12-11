@@ -61,7 +61,7 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils.conversations.v3 import silent_finish
+from utils.conversations.v3 import adoption, silent_finish
 from utils.conversations.v3 import (
     card_trace,
     Conflict,
@@ -1536,6 +1536,7 @@ async def reconcile(
     smaller_seeds = None
     unlocked_page = None
     unlocked_wake = None
+    adopt_rounds = 0
     try:
         finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
@@ -1770,17 +1771,12 @@ async def reconcile(
         )
 
         rows = await plan(ownership=ownership)
-        # A planned id that already exists outside the loaded closure is adopted as the prior once,
-        # never overwritten and never retried in a loop (each replan may cost outline work).
+        # A planned id stored outside the loaded closure is adopted as its prior, never overwritten (adoption.py).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
-        unseen = [] if derive else [row['id'] for row in rows if row['id'] not in existing]
-        batched = {'batched': True} if lean else {}
-        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen, **batched) if unseen else {}
-        if adopted:
-            metrics.ADOPTED.inc(len(adopted))
-            logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
-            existing.update(adopted)
-            rows = await plan()
+        if not derive:
+            batched = {'batched': True} if lean else {}
+            read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
+            rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
         if not (derive or on_open):
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
@@ -1935,6 +1931,9 @@ async def reconcile(
         if reason not in BLOCKED:
             metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
             raise
+        if reason == 'target_exists':
+            # Adoption rounds that adopted a row before the commit refused (adoption.py): a count, never ids.
+            error.detail = ' '.join(filter(None, (getattr(error, 'detail', ''), f'adopt_rounds={adopt_rounds}')))
         smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
         if smaller_seeds is not None:
             # The locked-closure batch cap fails before any write, and fewer seeds of either kind may fit (Codex

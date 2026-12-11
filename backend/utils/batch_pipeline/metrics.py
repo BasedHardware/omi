@@ -275,6 +275,7 @@ class QueueMetrics:
         self._uncapped_observed = None
         self._uncapped_due = 0.0
         self._live_ready_observed = None
+        self._live_ready_attempted = None
         self.held_expired = Counter(
             'omi_batch_held_expired_total',
             'Unique fenced held expirations across jobs and projection receipts; content retained',
@@ -490,13 +491,20 @@ class QueueMetrics:
                 description,
                 ['worker_release', 'namespace'],
                 registry=registry,
-                fresh=self._live_ready_fresh,
+                fresh=self._live_ready_sample_fresh,
             )
             for suffix, description in (
                 ('units', 'Due admissible ready units with audio ending inside the live window'),
                 ('oldest_age_seconds', 'Age since audio end of the oldest live ready unit'),
                 ('unmeasured_units', 'Due admissible ready units without a usable capture clock'),
             )
+        )
+        self.live_ready_stale = _FreshQueueGauge(
+            'omi_batch_pipeline_live_ready_stale',
+            '1 when the latest live-ready sample failed or no successful sample exists; 0 after success',
+            ['worker_release', 'namespace'],
+            registry=registry,
+            fresh=self._live_ready_fresh,
         )
         self.capacity_refreshed_at = _FreshQueueGauge(
             'omi_batch_pipeline_capacity_refreshed_at_seconds',
@@ -685,6 +693,7 @@ class QueueMetrics:
             self.refreshed_at,
             self.capacity_refreshed_at,
             *self.live_ready_gauges,
+            self.live_ready_stale,
         ):
             gauge.clear()
         # The held gauges live in the vendor-route module: a former leader must not keep exporting
@@ -694,6 +703,7 @@ class QueueMetrics:
         self._held_due = 0.0
         self._provider_observed = None
         self._oldest_observed = self._capacity_observed = self._live_ready_observed = None
+        self._live_ready_attempted = None
         self._uncapped_observed, self._uncapped_due = None, 0.0
 
     def _refresh(self, store: Store, now: float) -> None:
@@ -775,30 +785,40 @@ class QueueMetrics:
         self._refresh_vendor_held(store, now)
 
     def _live_ready_fresh(self) -> bool:
-        observed = self._live_ready_observed
+        observed = self._live_ready_attempted
         return observed is not None and time.monotonic() - observed < QUEUE_SAMPLE_FRESH_SECONDS
+
+    def _live_ready_sample_fresh(self) -> bool:
+        return self._live_ready_observed is not None and self._live_ready_fresh()
+
+    def _clear_live_ready_sample(self) -> None:
+        # The gauge collectors hide prior children until this leader succeeds again.
+        self._live_ready_observed = None
+        self._live_ready_attempted = None
 
     def _refresh_live_ready(self, store: Store, now: float) -> None:
         primary = getattr(store, 'primary', store)
         if not self.capacity_sampling or not isinstance(primary, FirestoreStore):
             return
         if self.live_ready_leader is None or not self.live_ready_leader.is_current_holder():
-            self._live_ready_observed = None
+            self._clear_live_ready_sample()
             return
+        self._live_ready_attempted = time.monotonic()
         try:
             sample = sample_live_ready(primary.client, primary.namespace, now)
         except Exception as error:
-            self._live_ready_observed = None
+            self._live_ready_attempted = time.monotonic()
+            self.live_ready_stale.labels(*self.scope).set(1)
             logging.getLogger(__name__).warning(
                 'event=batch_live_ready_sample outcome=unavailable exception_type=%s', type(error).__name__
             )
             return
-        self._live_ready_observed = None
         for gauge, value in zip(
             self.live_ready_gauges, (sample.units, sample.oldest_age_seconds, sample.unmeasured_units)
         ):
             gauge.labels(*self.scope).set(value)
-        self._live_ready_observed = time.monotonic()
+        self._live_ready_observed = self._live_ready_attempted = time.monotonic()
+        self.live_ready_stale.labels(*self.scope).set(0)
 
     def _refresh_vendor_held(self, store: Store, now: float) -> None:
         """Feed ``vendor_route_metrics.held_units``, which had no producer: the gauges read 0 over a real stock.

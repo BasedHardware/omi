@@ -5178,12 +5178,18 @@
     "homeSampleConversationLine1": "Olá, aqui é do consultório dentário. Precisamos remarcar sua limpeza de quinta-feira.",
     "homeSampleConversationLine2": "Sexta pode dar certo. Vou ver e ligo de volta.",
     "homeSampleConversationLine3": "Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Baixar tudo",
     "captureCheckSttKey": "Verificar chave de API",
     "captureSttAudioRefused": "Parte do áudio não transcrita",
     "capturePhoneWarm": "Telefone quente, pausando",
     "heldAudioWaitingTitle": "Aguardando processamento",
     "heldAudioWaitingStatus": "Aguardando processamento",
     "heldAudioKeptNotice": "Salvo no seu celular. Nossos servidores o mantêm por 60 dias.",
-    "heldAudioUpgradeToProcess": "Fazer upgrade para processar agora"
+    "heldAudioUpgradeToProcess": "Fazer upgrade para processar agora",
+    "deviceCalendarTitle": "Calendário do dispositivo",
+    "deviceCalendarConnectBody": "Sincronize os calendários deste dispositivo para notas de reuniões e conversas.",
+    "deviceCalendarAccessOff": "O acesso ao calendário está desativado. Ative-o nas Configurações.",
+    "deviceCalendarNoCalendars": "Nenhum calendário neste dispositivo.",
+    "deviceCalendarOnThisDevice": "Neste dispositivo",
+    "deviceCalendarSynced": "Calendário sincronizado"
 }
