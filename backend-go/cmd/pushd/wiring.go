@@ -65,7 +65,7 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.audio[pushd.AudioWebhook] = timedAudio{name: sinkAudioWebhook, inner: hooks, m: m}
 	}
 	if cfg.adapters.custody == adapterLive {
-		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters)
+		custody, owner, release, custodyErr := openCustody(ctx, cfg.adapters, m)
 		if custodyErr != nil {
 			return sinks{}, closeAll, errors.Join(custodyErr, closeAll())
 		}

@@ -110,33 +110,11 @@ func newMetrics() *metrics {
 		fcmDevices: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_pushd_fcm_device_sends_total", Help: "FCM device sends by final firebase_admin platform code, or OK.",
 		}, []string{"code"}),
-		custodyWindows: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_custody_windows_total",
-			Help: "Private-cloud windows by outcome: committed, deleted, fenced, unresolved, refused.",
-		}, []string{"outcome"}),
-		custodyTokens: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_custody_token_calls_total",
-			Help: "Producer-token calls by operation (begin, renew, clear, seal, mark_failed, abandon, late_append) and result.",
-		}, []string{"op", "result"}),
-		custodySeals: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_custody_seals_total", Help: "seal_record_audio results: sealed or the refusal reason.",
-		}, []string{"outcome"}),
-		custodyDrains: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_custody_drains_total",
-			Help: "Closed private-cloud sockets by drain outcome: retained, completed, cancelled, capacity, held, fenced, unsettled.",
-		}, []string{"outcome"}),
-		custodyAbandons: prometheus.NewCounterVec(prometheus.CounterOpts{
-			Name: "omi_pushd_custody_abandons_total",
-			Help: "Settled sockets' abandon runs by outcome: abandoned, cancelled, overflow, queue_expired.",
-		}, []string{"outcome"}),
-		custodyDrainsRetained: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "omi_pushd_custody_drains_retained", Help: "Closed sockets whose custody drain the process retains (cap 64).",
-		}),
 	}
 	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.finalizationRequests,
 		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
-		m.custodyWindows, m.custodyTokens, m.custodySeals, m.custodyDrains, m.custodyAbandons, m.custodyDrainsRetained,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	m.registerCustody()
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
 		m.drops.WithLabelValues(q)
@@ -148,6 +126,35 @@ func newMetrics() *metrics {
 		}
 	}
 	return m
+}
+
+// registerCustody adds the private-cloud custody metrics (custody_session.go,
+// drain_registry.go). Every label is a closed set.
+func (m *metrics) registerCustody() {
+	m.custodyWindows = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_windows_total",
+		Help: "Private-cloud windows by outcome: committed, deleted, fenced, unresolved, refused.",
+	}, []string{"outcome"})
+	m.custodyTokens = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_token_calls_total",
+		Help: "Producer-token calls by operation (begin, renew, clear, seal, mark_failed, abandon, late_append) and result.",
+	}, []string{"op", "result"})
+	m.custodySeals = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_seals_total", Help: "seal_record_audio results: sealed or the refusal reason.",
+	}, []string{"outcome"})
+	m.custodyDrains = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_drains_total",
+		Help: "Closed private-cloud sockets by drain outcome: retained, completed, cancelled, capacity, held, fenced, unsettled.",
+	}, []string{"outcome"})
+	m.custodyAbandons = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_pushd_custody_abandons_total",
+		Help: "Settled sockets' abandon runs by outcome: abandoned, cancelled, overflow, queue_expired.",
+	}, []string{"outcome"})
+	m.custodyDrainsRetained = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "omi_pushd_custody_drains_retained", Help: "Closed sockets whose custody drain the process retains (cap 64).",
+	})
+	m.registry.MustRegister(m.custodyWindows, m.custodyTokens, m.custodySeals, m.custodyDrains, m.custodyAbandons,
+		m.custodyDrainsRetained)
 }
 
 // Dropped implements pushd.Observer.

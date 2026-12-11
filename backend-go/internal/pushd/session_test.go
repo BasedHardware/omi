@@ -151,7 +151,43 @@ func TestUsersWithoutAudioConsumersBufferNothing(t *testing.T) {
 	}
 	custody := NewSession(Params{SampleRate: 16000}, false, Settings{PrivateCloudSync: true}, newDrops())
 	if a := handle(t, custody, audioFrame(0, []byte{0, 0})); a.Kind != ActCustody {
-		t.Fatal("private cloud sync audio must surface the unported custody capability")
+		t.Fatal("private cloud sync audio must reach the custody session")
+	}
+}
+
+// A private-cloud session hands the custody session each accepted run, after v2
+// continuity, with pusher.py's gap and discontinuity flags, and every 103 as a switch from
+// the conversation being left. Other sessions never see a custody action.
+func TestPrivateCloudRunsCarryContinuityAndConversationSwitches(t *testing.T) {
+	t.Parallel()
+	second := make([]byte, 16000) // 1 s at 8 kHz
+	s := NewSession(Params{SampleRate: 8000}, true, Settings{PrivateCloudSync: true}, newDrops())
+	if a := handle(t, s, frame(OpConversationID, "a")); a.Kind != ActConversation || a.Switch != (ConversationSwitch{To: "a"}) {
+		t.Fatalf("first 103 = %+v", a)
+	}
+	for _, tc := range []struct {
+		start, wantStart float64
+		pcm, wantBytes   int
+		gap, cut         bool
+	}{
+		{0, 0, 16000, 16000, false, false},
+		{1.0015, 1.0015, 16000, 16000, false, true}, // past the 1 ms tolerance, within 2 ms
+		{2.5, 2.5, 16000, 16000, true, true},
+		{3, 3.5, 16000, 8000, false, false}, // overlap: the new tail continues from 3.5
+	} {
+		a := handle(t, s, audioFrame(tc.start, second[:tc.pcm]))
+		r := a.Run
+		if a.Kind != ActCustody || r.ConversationID != "a" || r.Start != tc.wantStart || len(r.PCM) != tc.wantBytes ||
+			r.GapBefore != tc.gap || r.Discontinuity != tc.cut {
+			t.Fatalf("run at %v = %+v (%d bytes)", tc.start, r, len(r.PCM))
+		}
+	}
+	if a := handle(t, s, frame(OpConversationID, "b")); a.Switch != (ConversationSwitch{From: "a", To: "b"}) {
+		t.Fatalf("switch = %+v", a)
+	}
+	plain := NewSession(Params{SampleRate: 8000}, true, Settings{}, newDrops())
+	if a := handle(t, plain, frame(OpConversationID, "a")); a.Kind != ActNone {
+		t.Fatal("a session without private cloud sync gets no custody action")
 	}
 }
 

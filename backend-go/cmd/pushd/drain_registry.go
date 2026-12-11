@@ -39,12 +39,15 @@ type drainRegistry struct {
 	held     map[*custodySession]struct{}
 	queued   int
 
-	drains       context.Context
-	cancelDrains context.CancelFunc
-	abandons     context.Context
-	stopAbandons context.CancelFunc
+	// stopDrains is closed when shutdown cancels retained drains; stopAbandons when the
+	// shutdown deadline ends running abandons.
+	stopDrains   chan struct{}
+	stopAbandons chan struct{}
 	slots        chan struct{}
-	work         sync.WaitGroup
+	// drainWork counts retained drain goroutines; abandonWork counts abandons. abandonWork
+	// is added to only under mu and before final, so shutdown's Wait never races an Add.
+	drainWork   sync.WaitGroup
+	abandonWork sync.WaitGroup
 }
 
 // Python's bounds: PUSHER_MAX_CLOSED_RECORD_DRAINS as set in production (64), the abandon
@@ -58,55 +61,60 @@ const (
 )
 
 func newDrainRegistry(m *metrics, log *slog.Logger) *drainRegistry {
-	r := &drainRegistry{m: m, log: log, retained: map[*custodySession]chan struct{}{}, held: map[*custodySession]struct{}{}, slots: make(chan struct{}, maxAbandoning)}
-	r.drains, r.cancelDrains = context.WithCancel(context.Background())
-	r.abandons, r.stopAbandons = context.WithCancel(context.Background())
-	return r
+	return &drainRegistry{
+		m: m, log: log, retained: map[*custodySession]chan struct{}{}, held: map[*custodySession]struct{}{},
+		slots: make(chan struct{}, maxAbandoning), stopDrains: make(chan struct{}), stopAbandons: make(chan struct{}),
+	}
 }
 
 // handoff takes a closed socket's custody after its tail. Every call the socket made has
 // returned. A fenced socket is left alone: the deletion executor owns its rows.
-func (r *drainRegistry) handoff(c *custodySession) {
+func (r *drainRegistry) handoff(ctx context.Context, c *custodySession) {
 	if c.fenced {
 		r.m.custodyDrains.WithLabelValues("fenced").Inc()
 		return
 	}
 	if len(c.closeRequests) == 0 {
-		r.keepHeld(c)
+		r.keepHeld(ctx, c)
 		return
 	}
 	r.mu.Lock()
 	if r.closed || len(r.retained) >= maxRetainedDrains {
 		r.mu.Unlock()
 		r.m.custodyDrains.WithLabelValues("capacity").Inc()
-		r.abandon(c)
+		r.abandon(ctx, c)
 		return
 	}
 	done := make(chan struct{})
 	r.retained[c] = done
 	r.m.custodyDrainsRetained.Set(float64(len(r.retained)))
-	r.work.Add(1)
+	r.drainWork.Add(1)
 	r.mu.Unlock()
 	r.m.custodyDrains.WithLabelValues("retained").Inc()
 	go func() {
-		defer r.work.Done()
+		defer r.drainWork.Done()
 		defer close(done)
-		c.drain(r.drains)
+		drainCtx, cancel := until(ctx, r.stopDrains)
+		c.drain(drainCtx)
+		cancel()
 		r.mu.Lock()
 		delete(r.retained, c)
 		r.m.custodyDrainsRetained.Set(float64(len(r.retained)))
 		r.mu.Unlock()
 		if len(c.closeRequests) > 0 {
+			// Cancelled at shutdown. The drain's last call has returned: the socket is
+			// settled, so its stop may be attested.
 			r.m.custodyDrains.WithLabelValues("cancelled").Inc()
+			r.abandon(ctx, c)
 			return
 		}
 		r.m.custodyDrains.WithLabelValues("completed").Inc()
-		r.keepHeld(c)
+		r.keepHeld(ctx, c)
 	}()
 }
 
 // keepHeld remembers a settled socket that still holds tokens, for shutdown to abandon.
-func (r *drainRegistry) keepHeld(c *custodySession) {
+func (r *drainRegistry) keepHeld(ctx context.Context, c *custodySession) {
 	if len(c.outstanding()) == 0 {
 		return
 	}
@@ -119,13 +127,13 @@ func (r *drainRegistry) keepHeld(c *custodySession) {
 	r.mu.Unlock()
 	if closed {
 		// Shutdown has taken its snapshot: abandon now, while the socket is settled.
-		r.abandon(c)
+		r.abandon(ctx, c)
 	}
 }
 
-// abandon queues a settled socket's abandon. Overflow and queue expiry leave the tokens
-// held: repair releases them on proof.
-func (r *drainRegistry) abandon(c *custodySession) {
+// abandon queues a settled socket's abandon. Overflow, queue expiry and a hand-off after
+// shutdown's final wait leave the tokens held: repair releases them on proof.
+func (r *drainRegistry) abandon(ctx context.Context, c *custodySession) {
 	if len(c.outstanding()) == 0 {
 		return
 	}
@@ -136,10 +144,10 @@ func (r *drainRegistry) abandon(c *custodySession) {
 		return
 	}
 	r.queued++
-	r.work.Add(1)
+	r.abandonWork.Add(1)
 	r.mu.Unlock()
 	go func() {
-		defer r.work.Done()
+		defer r.abandonWork.Done()
 		defer func() {
 			r.mu.Lock()
 			r.queued--
@@ -152,12 +160,14 @@ func (r *drainRegistry) abandon(c *custodySession) {
 		case <-wait.C:
 			r.m.custodyAbandons.WithLabelValues("queue_expired").Inc()
 			return
-		case <-r.abandons.Done():
+		case <-r.stopAbandons:
 			r.m.custodyAbandons.WithLabelValues("cancelled").Inc()
 			return
 		}
 		defer func() { <-r.slots }()
-		if c.abandon(r.abandons) {
+		abandonCtx, cancel := until(ctx, r.stopAbandons)
+		defer cancel()
+		if c.abandon(abandonCtx) {
 			r.m.custodyAbandons.WithLabelValues("abandoned").Inc()
 			return
 		}
@@ -165,53 +175,35 @@ func (r *drainRegistry) abandon(c *custodySession) {
 	}()
 }
 
-// shutdown gives retained drains grace to finish, cancels the rest, abandons each one whose
-// goroutine has returned, and waits for the abandons until ctx ends. It reports drains still
-// inside a call: their tokens stay held.
+// shutdown abandons every held socket, gives retained drains grace to finish, then cancels
+// them; each cancelled drain abandons its tokens once its last call returns. It waits for
+// drains and abandons until ctx ends, and reports drains still inside a call: their tokens
+// stay held, never abandoned with I/O outstanding.
 func (r *drainRegistry) shutdown(ctx context.Context, grace time.Duration) error {
 	r.mu.Lock()
-	r.closed = true
-	pending := make(map[*custodySession]chan struct{}, len(r.retained))
-	for c, done := range r.retained {
-		pending[c] = done
+	if r.closed {
+		r.mu.Unlock()
+		return errors.New("pushd custody drains already shut down")
 	}
+	r.closed = true
 	held := r.held
 	r.held = map[*custodySession]struct{}{}
 	r.mu.Unlock()
 	for c := range held {
-		r.abandon(c)
+		r.abandon(ctx, c)
 	}
 	graceCtx, cancel := context.WithTimeout(ctx, grace)
-	for _, done := range pending {
-		select {
-		case <-done:
-		case <-graceCtx.Done():
-		}
-	}
+	waitGroup(graceCtx, &r.drainWork)
 	cancel()
-	r.cancelDrains()
-	unsettled := 0
-	for c, done := range pending {
-		select {
-		case <-done:
-			if len(c.closeRequests) > 0 {
-				// Cancelled mid-drain; a completed drain already went to keepHeld.
-				r.abandon(c)
-			}
-		case <-ctx.Done():
-			unsettled++
-		}
-	}
+	close(r.stopDrains)
+	waitGroup(ctx, &r.drainWork)
 	r.mu.Lock()
 	r.final = true
+	unsettled := len(r.retained)
 	r.mu.Unlock()
-	finished := make(chan struct{})
-	go func() { r.work.Wait(); close(finished) }()
 	var errs []error
-	select {
-	case <-finished:
-	case <-ctx.Done():
-		r.stopAbandons()
+	if !waitGroup(ctx, &r.abandonWork) {
+		close(r.stopAbandons)
 		errs = append(errs, errors.New("pushd custody abandons still running at the shutdown deadline"))
 	}
 	if unsettled > 0 {
@@ -219,4 +211,31 @@ func (r *drainRegistry) shutdown(ctx context.Context, grace time.Duration) error
 		errs = append(errs, fmt.Errorf("pushd custody: %d drains still inside a call at the shutdown deadline; their tokens stay held", unsettled))
 	}
 	return errors.Join(errs...)
+}
+
+// until is parent without its cancellation, cancelled instead once stop is closed: drains
+// and abandons outlive the socket or shutdown call that started them, and end only when the
+// registry stops them.
+func until(parent context.Context, stop <-chan struct{}) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
+	go func() {
+		select {
+		case <-stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// waitGroup waits for wg until ctx ends and reports whether wg finished.
+func waitGroup(ctx context.Context, wg *sync.WaitGroup) bool {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }

@@ -55,8 +55,8 @@ type tokenLease struct {
 	Active bool
 	// Serving is token_lease_serving(uid): a failed renewal holds the window only then.
 	Serving bool
-	// Seconds is token_lease_seconds(); renewal is attempted at most every Seconds/2.
-	Seconds time.Duration
+	// Duration is token_lease_seconds(); renewal is attempted at most every Duration/2.
+	Duration time.Duration
 }
 
 // recordTokens is the producer-token port on users/{uid}/conversations/{cid}: Python's
@@ -65,6 +65,13 @@ type tokenLease struct {
 // the same transaction as every record_upload_sessions mutation. Tokens are exact: each
 // call names the one token this socket minted and touches no other.
 type recordTokens interface {
+	tokenTransitions
+	// Lease is the token lease for uid.
+	Lease(uid string) tokenLease
+}
+
+// tokenTransitions are the token transactions of recordTokens.
+type tokenTransitions interface {
 	// Begin is set_record_upload_pending(uid, cid, token, True, producer=...). registered is
 	// false when the row is gone (never recreated) or a legacy lane owns it. late is the
 	// transaction's late-append observation (lease active only). Idempotent per token: a
@@ -82,8 +89,6 @@ type recordTokens interface {
 	// exactly token. The custody session calls it only after every I/O of the socket that
 	// minted token has returned (custody row 9). It reports whether a token was stamped.
 	Abandon(ctx context.Context, uid, cid, token string) (bool, error)
-	// Lease is the token lease for uid.
-	Lease(uid string) tokenLease
 }
 
 // custodyPorts are what live custody needs. A nil windows or tokens means that slice has not

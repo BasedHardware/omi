@@ -96,7 +96,7 @@ func (c *connection) run(ctx context.Context) {
 		// Every call the receive loop made has returned: the tail commits once, then the
 		// process owns the producer release.
 		c.custody.tail(ctx)
-		s.drains.handoff(c.custody)
+		s.drains.handoff(ctx, c.custody)
 	}
 	code, reason := c.terminal()
 	c.drain(&workers, cancelWork)

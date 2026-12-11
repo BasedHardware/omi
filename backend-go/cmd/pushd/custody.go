@@ -29,8 +29,8 @@ type custodian interface {
 // openCustody opens PUSHD_CUSTODY=live: the Firestore owner fence and the GCS custody
 // writer. Opening makes no RPC. It returns the custodian, the owner source the settings read
 // goes through, and a release function.
-func openCustody(ctx context.Context, a adapterConfig) (custodian, ownerSource, func() error, error) {
-	docs, err := docstore.Open(ctx, a.firestore)
+func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodian, ownerSource, func() error, error) {
+	docs, err := docstore.Open(ctx, a.firestore, custodyAccounting(m))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("pushd custody firestore: %w", err)
 	}
@@ -40,6 +40,19 @@ func openCustody(ctx context.Context, a adapterConfig) (custodian, ownerSource, 
 	}
 	owner := pushdowner.Store{Docs: docs, Clock: clock.System{}}
 	return newCustodian(storage.Objects, a, owner), owner, docs.Close, nil
+}
+
+// custodyAccounting counts the owner fence's Firestore reads in
+// omi_pushd_firestore_reads_total{op="custody_<kind>"}: the reads-per-committed-window figure
+// custody rev 2 requires before the canary is sized (expected 10, pass at 10.5 on average).
+func custodyAccounting(m *metrics) docstore.Accounting {
+	return docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read: func(_, kind, _ string, count int) {
+			m.firestoreReads.WithLabelValues("custody_" + kind).Add(float64(count))
+		},
+		Write: func(_, operation, _ string) { m.firestoreWrites.WithLabelValues("custody_" + operation).Inc() },
+	}
 }
 
 // newCustodian is the GCS writer behind the owner fence; tests pass a probe for objects.
