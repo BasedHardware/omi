@@ -47,6 +47,40 @@ def test_manual_download_prefers_explicit_dmg_then_github_zip_derivation():
     assert _manual_download_url(_release()) == "https://example.com/Omi.dmg"
 
 
+@pytest.mark.parametrize('upstream_status', [500, 502, 503, 504, 529, None])
+def test_legacy_tts_attempts_provider_once_on_failure(monkeypatch, upstream_status):
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_current_user_uid] = lambda: 'synthetic-owner'
+    real_client = httpx.AsyncClient
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        if upstream_status is None:
+            raise httpx.ReadTimeout('synthetic timeout', request=request)
+        return httpx.Response(upstream_status)
+
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-key')
+    monkeypatch.setattr(router, 'get_tts_provider', lambda: 'legacy')
+    monkeypatch.setattr(router, 'generated_compute_configured', lambda: False)
+    monkeypatch.setattr(router, 'get_byok_key', lambda _: None)
+    monkeypatch.setattr(router, 'run_blocking', _run_blocking)
+    monkeypatch.setattr(
+        router.httpx, 'AsyncClient', lambda **kwargs: real_client(transport=httpx.MockTransport(transport), **kwargs)
+    )
+
+    with TestClient(app) as client:
+        response = client.post('/v1/tts/synthesize', json={'text': 'hello', 'voice_id': 'cedar'})
+
+    assert response.status_code == (upstream_status or 502)
+    assert len(calls) == 1
+
+
 async def _audio_chunks():
     yield b'mp3'
 
