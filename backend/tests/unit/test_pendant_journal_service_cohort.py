@@ -80,3 +80,20 @@ def test_a_go_cohort_refusal_is_held_over_http_and_websocket(monkeypatch):
     assert both() == ((200, 'stored'), 'stored')
     cohort['in'] = True
     assert both() == ((409, 'held'), 'held')
+
+
+@pytest.mark.parametrize(
+    ('enrolled', 'go_owner', 'reason'),
+    [(False, False, 'enrollment disabled'), (True, True, 'go batch owner')],
+    ids=['enrollment-disabled', 'go-batch-owner'],
+)
+def test_existing_enrollment_is_held_when_its_owner_is_no_longer_served(monkeypatch, enrolled, go_owner, reason):
+    # An epoch registered earlier stays in Firestore; dispatch must still refuse it.
+    from utils.batch_pipeline import pendant_journal_transport
+
+    monkeypatch.setattr(service, 'elected', lambda uid: enrolled)
+    monkeypatch.setattr(service, 'session_cohort_contains', lambda uid: go_owner)
+    monkeypatch.setattr(service, 'repository', lambda *a, **kw: pytest.fail('read Firestore for a refused owner'))
+    monkeypatch.setattr(pendant_journal_transport, 'handle', lambda *a, **kw: pytest.fail('served a refused owner'))
+    with pytest.raises(IntakeDenied, match=reason):
+        service.dispatch('synthetic-owner', b'{}', 'upload')

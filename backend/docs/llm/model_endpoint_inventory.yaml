@@ -151,7 +151,6 @@ surfaces:
   - utils/llm/persona.py::feature:<dynamic>
   - utils/llm/persona.py::feature:persona_clone
   - utils/llm/proactive_notification.py::feature:proactive_notification
-  - utils/llm/trends.py::feature:trends
   - utils/llm/wake_word_adjudication.py::feature:wake_word_adjudication
   - utils/llm/working_observations.py::feature:memory_l1
   - utils/memory/canonical_consolidation.py::feature:memory_l2
@@ -645,7 +644,7 @@ surfaces:
   test_guardrail_coverage: backend/tests/unit/test_free_tier_entrypoint_matrix.py
 - surface: sync_limitless
   funded_budget_gate: utils/llm/clients.py:get_llm
-  code_path: backend/utils/sync/pipeline.py:_reprocess_conversation_after_update
+  code_path: backend/utils/sync/legacy_segment_core.py:_reprocess_conversation_after_update
   entrypoint: sync / Limitless create+reprocess
   feature: conv_structure
   plan_gating: basic_not_entitled

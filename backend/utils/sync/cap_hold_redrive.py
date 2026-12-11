@@ -11,13 +11,17 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking, start_background_task, storage_executor
 from utils import funded_processing, processing_backlog_worker
 from config.stt_cap_dispatch import execution_admission_configured, recovery_cohort_admits
-from utils.observability.held_content import publish_fleet
+from utils.observability.held_content import publish_fleet, publish_paid_oldest, record_owner_result
 from utils.sync import cap_hold_recovery, live_cap_staging
 
 logger = logging.getLogger(__name__)
 
 LEGACY_CHOICES_PAGE = 5
-CHOICES_PAGE_CEILING = 8
+CHOICES_PAGE_CEILING = 16
+# One paid-first probe reads this many choice rows and keeps the first paid ones.
+# The rotation covers every choice well inside an hour at this depth, so a paid
+# owner past the kept prefix waits one page, never a full cycle.
+CHOICES_EXAMINE_CEILING = 64
 OWNER_ITEMS_CEILING = 10
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
 # maximum age, leaving 180 seconds for aggregation completion and scheduler delay.
@@ -61,6 +65,14 @@ def choices_page() -> int:
     return int(_env_number(os.getenv('CAP_HOLD_REDRIVE_CHOICES_PAGE', ''), 8, low=1, high=CHOICES_PAGE_CEILING))
 
 
+def choices_examine() -> int:
+    """Choice rows one paid-first probe reads before it stops keeping work slots.
+
+    A fixed bound, not a new env flag (flag budget): the page size stays the tuning knob.
+    """
+    return max(choices_page(), CHOICES_EXAMINE_CEILING)
+
+
 def owner_items() -> int:
     """Candidates one owner runs per rotation turn. Turns keep owners fair:
     every visited owner advances the same number of items before any peer
@@ -99,27 +111,50 @@ def owner(snap: Any, collection: str) -> str | None:
     return parts[1]
 
 
-async def _paid_only(choices: list[Any]) -> list[Any]:
-    """Keep this bounded page's choices whose owner is on an active paid plan, without writes.
+async def _classify(snap: Any) -> str:
+    """One discovery row as a closed-set result: which owners deserve a work slot.
 
-    The collection-group cursor still advances fairly across pages. Free,
-    missing and unreadable subscriptions are dropped (fail closed); the worker
-    rereads the entitlement before it spends anything.
+    Free, lapsed, unreadable and blocked owners are classified and counted but
+    never take a slot. An unreadable entitlement fails closed.
     """
+    uid = owner(snap, 'processing_backlog')
+    if uid is None:
+        return 'invalid'
+    if (
+        await run_blocking(db_executor, account_deletion_blocks_user_work, uid)
+        or not recovery_cohort_admits(uid)
+        or not funded_processing.enabled(uid)
+    ):
+        return 'out_of_scope'
+    if not await run_blocking(db_executor, funded_processing.paid_owner, uid):
+        return 'not_paid'
+    return 'eligible'
 
-    async def is_paid(snap: Any) -> bool:
-        uid = owner(snap, 'processing_backlog')
-        if (
-            uid is None
-            or await run_blocking(db_executor, account_deletion_blocks_user_work, uid)
-            or not recovery_cohort_admits(uid)
-            or not funded_processing.enabled(uid)
-        ):
-            return False
-        return await run_blocking(db_executor, funded_processing.paid_owner, uid)
 
-    priorities = await asyncio.gather(*(is_paid(snap) for snap in choices))
-    return [snap for snap, paid in zip(choices, priorities) if paid]
+async def _paid_choices(limit: int) -> list[Any]:
+    """Paid-first discovery: read one bounded page and keep the first paid owners.
+
+    The rotation cursor advances past the whole page it read, so free and
+    lapsed owners no longer consume the work slots or pin the probe on a page
+    that holds no paid owner. ``None`` restarts the rotation.
+    """
+    after = await run_blocking(db_executor, store.choices_cursor)
+    size = choices_examine()
+    rows = await run_blocking(db_executor, store.page, 'choices', after=after, limit=size)
+    results: list[str] = []
+    # Classify in the sweep's own page-sized rounds: the same peak concurrency as
+    # the eight-owner visit below, not 3 x examine() blocking reads at once.
+    round_size = max(1, choices_page())
+    for start in range(0, len(rows), round_size):
+        chunk = rows[start : start + round_size]
+        results.extend(await asyncio.gather(*(_classify(snap) for snap in chunk)))
+    for result in results:
+        record_owner_result(result)
+    kept = [snap for snap, result in zip(rows, results) if result == 'eligible'][:limit]
+    # Advance BEFORE awaited work, like every other rotation: a killed sweep may
+    # revisit a paid owner next page, but it cannot pin discovery on this one.
+    await run_blocking(db_executor, store.set_choices_cursor, rows[-1].reference.path if len(rows) == size else None)
+    return kept
 
 
 async def _run_fleet_snapshot() -> None:
@@ -201,6 +236,7 @@ async def sweep() -> dict:
             logger.warning('event=cap_hold_redrive outcome=handoff_deferred exception_type=%s', type(error).__name__)
     if not execution_admission_configured():
         await _settle_fleet_snapshot(snapshot_task)
+        publish_paid_oldest(None)
         logger.info(
             'event=cap_hold_redrive outcome=complete visited=0 sealed=%s duration_seconds=%.3f',
             counts['sealed'],
@@ -211,6 +247,10 @@ async def sweep() -> dict:
     started = time.monotonic()
     visited = set()
     items_per_turn = owner_items()
+    observed_listed_at: list[float] = []
+
+    def observe(at: float) -> None:
+        observed_listed_at.append(at)
 
     async def visit(snap: Any, turn: int):
         uid = owner(snap, 'processing_backlog')
@@ -229,6 +269,7 @@ async def sweep() -> dict:
                 continuation=turn > 0,
                 max_items=items_per_turn,
                 time_budget=max(0, 900 - (time.monotonic() - started)),
+                observe=observe,
             )
             visited.add(uid)
             return snap if more else None
@@ -241,14 +282,18 @@ async def sweep() -> dict:
             )
             return None
 
-    choices = await run_blocking(db_executor, store.discover, 'choices', limit=choices_page())
-    choices = await _paid_only(choices)
+    choices = await _paid_choices(choices_page())
     for turn in range(100):
         if not choices or time.monotonic() - started >= 900:
             break
         results = await asyncio.gather(*(visit(snap, turn) for snap in choices))
         choices = [snap for snap in results if snap is not None]
     counts['visited'] = len(visited)
+    record_owner_result('visited', len(visited))
+    if observed_listed_at:
+        publish_paid_oldest(min(observed_listed_at))
+    else:
+        publish_paid_oldest(None)
     await _settle_fleet_snapshot(snapshot_task)
     logger.info(
         'event=cap_hold_redrive outcome=complete visited=%s sealed=%s duration_seconds=%.3f choices_page=%s owner_items=%s',

@@ -490,6 +490,42 @@ void main() {
     await _removeDetail(tester);
   });
 
+  testWidgets('dragging the waveform moves only the playhead; the seek happens once, when the finger lifts', (
+    tester,
+  ) async {
+    final fake = _FakeAudioDevice();
+    final segments = [for (var i = 0; i < 6; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8, speakerId: i % 2)];
+    final harness = await _pumpDetail(
+      tester,
+      _conversation(segments: segments, lastsSeconds: 120),
+      fake: fake,
+      fetch: (_) async => ApiSuccess(
+        _dense([const ConversationAudioSpan(fileId: 'a', wallOffset: 0, artifactOffset: 0, len: 120)]),
+      ),
+    );
+    var seeks = 0;
+    harness.controller.wallPosition.addListener(() => seeks++);
+    final waveform = find.byKey(const Key('detail_audio_waveform'));
+    double progress() => (tester.widget<CustomPaint>(waveform).painter as dynamic).progress as double;
+    final box = tester.getRect(waveform);
+    Offset at(double wall) => Offset(box.left + box.width * (wall / 120), box.center.dy);
+
+    final finger = await tester.startGesture(at(5));
+    for (final wall in [15.0, 25.0, 35.0]) {
+      await finger.moveTo(at(wall));
+      await tester.pump();
+    }
+    expect(progress(), moreOrLessEquals(35 / 120, epsilon: 0.01), reason: 'the playhead is under the finger');
+    expect(seeks, 0, reason: 'nothing is asked of the player while the finger is down');
+
+    await finger.up();
+    await tester.pumpAndSettle(const Duration(milliseconds: 50));
+    expect(seeks, 1);
+    expect(harness.controller.wallPosition.value, moreOrLessEquals(35, epsilon: 1));
+    expect(progress(), moreOrLessEquals(35 / 120, epsilon: 0.01));
+    await _removeDetail(tester);
+  });
+
   testWidgets('a waveform scrub before Play stores the point without fetching, then maps on Play', (tester) async {
     final fake = _FakeAudioDevice();
     var fetches = 0;

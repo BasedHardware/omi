@@ -20,6 +20,12 @@ def entries():
             neutrals={'after': (None, 'document cursor only; filters unchanged')},
         ),
         DriverEntry(
+            'database.batch_pipeline_privacy_queries.owner_artifacts',
+            base={'key': 'synthetic-owner-key', 'uid': 'synthetic-owner'},
+            domains={'namespace': namespaces},
+            neutrals={'after': (None, 'document cursor only; filters unchanged')},
+        ),
+        DriverEntry(
             'database.batch_pipeline_privacy_queries.predecessor_documents',
             base={'segment_id': 'synthetic-segment'},
             domains={'namespace': namespaces},
@@ -33,7 +39,8 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_privacy_queries.due_artifacts',
-            domains={'namespace': namespaces},
+            # SCA-7909 resume cursor: the implicit (cleanup_after, __name__) order, so no new index.
+            domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 14, tzinfo=timezone.utc), 'cursor')]},
             neutrals={
                 'now': (datetime(2026, 10, 15, tzinfo=timezone.utc), 'timestamp operand only'),
                 'limit': (100, 'bounded page size only'),

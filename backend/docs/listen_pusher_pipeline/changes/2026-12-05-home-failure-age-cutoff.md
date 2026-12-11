@@ -2,7 +2,7 @@
 
 Activity's failure list kept "Processing Failed" rows for conversations captured weeks or months ago.
 Nothing aged them out, and they could not be dismissed. The
-[Home failure age cutoff](../../listen_pusher_pipeline.mdx#home-failure-age-cutoff) stops presenting a
+[Home failure age cutoff](../conversation-lifecycle.md#home-failure-age-cutoff) stops presenting a
 failure as one once its capture ended more than seven days ago. This is a read-time projection only:
 audio, transcripts, conversation rows and attention items are not written, and the storage-facing
 `home_step.classify` (used by the census, health review and the home feed) is unchanged.

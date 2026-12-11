@@ -3,14 +3,17 @@ environment: prod
 compute_project: based-hardware
 data_plane_project: based-hardware
 overlay:
-  # Arm after the protected listener and executor recovery route pass readback.
-  go_queue_erase_required: false
+  # SCA-3883 / SCA-3551: Armed after 5-phase synthetic drill (erase-drill-20261209-a) + 0/0/0 cleanup + WI allow/deny.
+  # Rollback: set false and deploy the four Cloud Run deletion runtimes.
+  go_queue_erase_required: true
   # v3 kill switch on every writer: 'off' stops new v3 admission (marked rows keep draining), 'on' admits
   # by stage. Re-enabled 2026-11-18 after the v3-app admission gate (#25658) and commit hardening (#25661).
   conversations_v3: 'on'
   llm_gateway:
     env:
-      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+      # SCA-6906: ships off. Release turns it on (here and in prod_omi_llm_gateway_values.yaml) only after
+      # Margin GO and the paired replay in docs/runbooks/conversation-flex-replay.md.
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -56,6 +59,9 @@ overlay:
         # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
         FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
         BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
+        # SCA-6348 ramp: late-sweep execution for a stable 10% of owners; 100 also opens the
+        # delayed conversation purge. Stop: set bpp_late_erasure_execute to 0 on every surface.
+        FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}', category: rollout}
         CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
           value: 'off'
           category: rollout
@@ -669,6 +675,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
             version: '1'
@@ -722,6 +733,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
+          GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
+          GO_QUEUE_ERASE_AUDIENCE: &go_queue_erase_audience {value: 'https://workerd-erase.internal.omi.me', category: service_auth}
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: &go_queue_erase_recovery_schema {value: public, category: service_discovery}
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: &go_queue_erase_recovery_queue_id {value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda, category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -761,7 +776,7 @@ overlay:
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -873,7 +888,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -1233,6 +1248,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1251,6 +1271,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1280,7 +1304,7 @@ overlay:
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -1394,7 +1418,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -1714,6 +1738,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1763,6 +1792,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -1803,7 +1836,7 @@ overlay:
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -1899,7 +1932,7 @@ overlay:
           # shadow 10, negative/TTL60 caches 0 (Release 2026-11-17 reconciliation).
           # This does not admit backfill enforcement when the shared kill switch clears.
           # Monthly reader/epoch and every unrelated lever keep their existing values.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -2183,6 +2216,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -2219,6 +2257,10 @@ overlay:
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -2238,7 +2280,7 @@ overlay:
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -2316,6 +2358,16 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
+          # Provider backlog release authority (#27639; David Zhang 2026-12-09):
+          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
+          # affected accounts (private sha256 owner digests carried via live_only.yaml
+          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
@@ -2373,7 +2425,7 @@ overlay:
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
           # or ops_kill_switches/privacy_decision_cache; source revert does not apply it.
           # Reconcile source after an inverse before another train reasserts this map.
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
           # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
           # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
@@ -2607,6 +2659,10 @@ overlay:
         # These logging controls are carried by integration only; strip them from the inherited pump env.
         forbidden_env:
         - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+        - GO_QUEUE_ERASE_URL
+        - GO_QUEUE_ERASE_AUDIENCE
+        - GO_QUEUE_ERASE_RECOVERY_SCHEMA
+        - GO_QUEUE_ERASE_RECOVERY_QUEUE_ID
         - GO_BATCH_SESSION_EDGE_KEY
         - GO_BATCH_SESSION_UID_ALLOWLIST
         - GO_BATCH_WORKERD_URL
@@ -2749,6 +2805,13 @@ overlay:
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           DAY3_REENGAGEMENT_EMAIL_ENABLED:
+            value: 'true'
+          # EXP-001 killed by David 2026-12-10 without a confirmatory readout
+          # (backend/docs/experiments/EXP-001-day3-reengagement.md). The kill
+          # switch closes Day3Authority.may_send, so the job exits before
+          # candidate selection: no enrollment, no assignment, no send.
+          # Rollback: set 'false'.
+          DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
             value: 'true'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware

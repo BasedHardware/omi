@@ -6,7 +6,8 @@ from typing import Any, Callable, Iterable
 from config.conversations_v3 import memory_hygiene_enabled, owner_perspective_guard_enabled
 from database import memories as memories_db
 from database.memory_list_index import memory_passes_list_visibility
-from utils.conversations import quality_text
+from utils.conversations import followups_section, quality_text
+from utils.conversations.v3 import retitle
 from utils.conversations.v3.policy import field, flag
 from utils.summary_quality import valid_title
 
@@ -27,21 +28,28 @@ def notes_inputs(conversation: Any) -> dict[str, str]:
             rule += ' Only these transcript segment IDs carry owner speech: ' + ', '.join(owner_ids) + '.'
         else:
             rule += ' Owner turns have no segment IDs. Use neutral phrasing where attribution is ambiguous.'
-    return {'quality_rules': rule}
+    extra = followups_section.rules(conversation)
+    return {'quality_rules': rule + ' ' + extra if extra else rule}
 
 
 def synthesized_title(conversation: Any, current: str, proposed: Any) -> str:
-    """A specific notes title replaces a placeholder or language-fragment outline title, never a user's title."""
-    if (
-        not owner_perspective_guard_enabled()
-        or not flag(conversation, 'v3_derived')
-        or flag(conversation, 'title_locked')
+    """A specific notes title replaces a placeholder or language-fragment outline title, never a user's title.
+
+    A locked title changes only on the card's first settling notes pass, and only when stale or compound
+    (``retitle.polishes``); a compound title takes only a single-subject notes title.
+    """
+    if not owner_perspective_guard_enabled() or not flag(conversation, 'v3_derived'):
+        return current
+    if str(field(conversation, 'user_title') or '').strip():
+        return current
+    if not (
+        retitle.polishes(conversation, current) if flag(conversation, 'title_locked') else retitle.stale_title(current)
     ):
         return current
-    if str(field(conversation, 'user_title') or '').strip() or not quality_text.placeholder_title(current):
-        return current
     candidate = valid_title(proposed)
-    return candidate if candidate and not quality_text.placeholder_title(candidate) else current
+    if not candidate or retitle.stale_title(candidate):
+        return current
+    return current if retitle.compound_title(candidate) and not retitle.stale_title(current) else candidate
 
 
 OWNER_SOURCE_ATTRIBUTIONS = frozenset(('user_spoken', 'user_written'))

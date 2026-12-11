@@ -69,18 +69,22 @@ abstract final class NewOwnerCloseOffer {
       builder: (_) => NewOwnerOfferSheet(offer: offer),
     );
     if (claimed != true || !context.mounted) return false;
-    final outcome = await (checkout?.call(context, offer) ??
-        PaywallCheckout.start(
-          context,
-          priceId: offer.priceId!,
-          plan: 'unlimited_v2',
-          interval: 'year',
-          source: source,
-          currency: offer.currency,
-          promotionCode: offer.promotionCode,
-        ));
+    final outcome = await (checkout?.call(context, offer) ?? startCheckout(context, offer, source: source));
     return outcome == PaywallCheckoutOutcome.purchased;
   }
+
+  /// The yearly checkout at this offer's price (the server applies the coupon only while the window is open).
+  static Future<PaywallCheckoutOutcome> startCheckout(BuildContext context, NewOwnerOffer offer,
+          {required String source}) =>
+      PaywallCheckout.start(
+        context,
+        priceId: offer.priceId!,
+        plan: 'unlimited_v2',
+        interval: 'year',
+        source: source,
+        currency: offer.currency,
+        promotionCode: offer.promotionCode,
+      );
 }
 
 /// "Before you go": one headline, the price on its own card with the date it ends, one button, and the

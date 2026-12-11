@@ -107,7 +107,9 @@ def enrichment(client, now):
             continue
         # Use durable admission metadata only. Calling the routing helper here
         # could read a rollout flag per legacy row, outside this read budget.
-        policy = row.get('first_summary_policy') or {}
+        policy = row.get('first_summary_policy')
+        if not isinstance(policy, dict):
+            policy = {}
         first_summary = (
             not row.get('effects_only')
             and not row.get('summary_seen')

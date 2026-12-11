@@ -2,6 +2,7 @@
 
 from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
+from google.cloud.firestore_v1.base_query import Or
 
 
 def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
@@ -14,6 +15,20 @@ def owner_documents(client: Any, namespace: str, table: str, key: str, *, after:
 def artifacts_by_owner_id(client: Any, namespace: str, uid: str, *, after: Any = None) -> list:
     """Privacy fallback for receipts whose denormalized owner key is corrupt."""
     query = client.collection(f'{namespace}_artifacts').where(filter=FieldFilter('owner_id', '==', uid))
+    if after is not None:
+        query = query.start_after(after)
+    return list(query.limit(100).stream())
+
+
+def owner_artifacts(client: Any, namespace: str, key: str, uid: str, *, after: Any = None) -> list:
+    """One page of artifacts matching the owner key OR the owner id, each document returned (and billed) once.
+
+    The union of ``owner_documents(..., 'artifacts', key)`` and ``artifacts_by_owner_id``.
+    Each disjunct is a single-field equality served by its automatic index; no composite index.
+    """
+    query = client.collection(f'{namespace}_artifacts').where(
+        filter=Or([FieldFilter('owner_key', '==', key), FieldFilter('owner_id', '==', uid)])
+    )
     if after is not None:
         query = query.start_after(after)
     return list(query.limit(100).stream())
@@ -39,10 +54,14 @@ def segment_artifacts(client: Any, namespace: str, segment_id: str, transaction:
     )
 
 
-def due_artifacts(client: Any, namespace: str, now: Any, limit: int = 100) -> list:
-    return list(
-        client.collection(f'{namespace}_artifacts')
-        .where(filter=FieldFilter('cleanup_after', '<=', now))
-        .limit(max(1, min(100, limit)))
-        .stream()
-    )
+def due_artifacts(client: Any, namespace: str, now: Any, limit: int = 100, after: Any = None) -> list:
+    """Receipts whose cleanup is due, oldest first; ``after`` is the last row's ``(cleanup_after, id)``."""
+    query = client.collection(f'{namespace}_artifacts').where(filter=FieldFilter('cleanup_after', '<=', now))
+    if after is not None:
+        # The implicit order of a single inequality, made explicit for the cursor: no new index.
+        query = (
+            query.order_by('cleanup_after')
+            .order_by('__name__')
+            .start_after({'cleanup_after': after[0], '__name__': after[1]})
+        )
+    return list(query.limit(max(1, min(100, limit))).stream())

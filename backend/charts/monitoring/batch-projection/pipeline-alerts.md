@@ -235,6 +235,8 @@ Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay end
 
 ### `omi-pipeline-projection-drain-stall`
 
+**Paused in source 2026-12-09 (SCA-7910, David Zhang).** The projection pump is off by design, and the rule's progress inputs (`omi_pipeline_owner_drain_advanced`, `omi_pipeline_owner_drain_claim_busy` from `log-metrics.json`) were never created in prod, so it paged daily on 173 unchanged rows. It returns with the pump, after those two log metrics are created; the reason is also its `admission_holds` entry. History:
+
 Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.
 
 ### `omi-pipeline-held-row-age`
