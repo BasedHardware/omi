@@ -217,17 +217,20 @@ func TestHeaderRules(t *testing.T) {
 	if _, ok := rules.CookieValue(cookies, "absent"); ok {
 		t.Error("an absent cookie was found")
 	}
-	accepts := map[string]bool{
-		"text/html":                           true,
-		"application/json, Text/HTML ":        true,
-		"text/html;q=0.9":                     false, // Python compares the whole media range
-		"application/json":                    false,
-		"":                                    false,
-		"application/xhtml+xml,text/html,*/*": true,
+	accepts := []struct {
+		header string
+		want   bool
+	}{
+		{"text/html", true},
+		{"application/json, Text/HTML ", true},
+		{"text/html;q=0.9", false}, // Python compares the whole media range
+		{"application/json", false},
+		{"", false},
+		{"application/xhtml+xml,text/html,*/*", true},
 	}
-	for header, want := range accepts {
-		if got := rules.AcceptsHTML(header); got != want {
-			t.Errorf("AcceptsHTML(%q) = %v", header, got)
+	for _, c := range accepts {
+		if got := rules.AcceptsHTML(c.header); got != c.want {
+			t.Errorf("AcceptsHTML(%q) = %v", c.header, got)
 		}
 	}
 }

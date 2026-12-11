@@ -57,8 +57,7 @@ func TestCustomTokenIsWhatFirebaseAdminSigns(t *testing.T) {
 	if len(parts) != 3 {
 		t.Fatalf("token has %d parts", len(parts))
 	}
-	header, _ := base64.RawURLEncoding.DecodeString(parts[0])
-	claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	header, claims := decodePart(t, parts[0]), decodePart(t, parts[1])
 	// The bytes google.auth.jwt.encode writes for firebase_admin's create_custom_token:
 	// Python's default separators, this key order, non-ASCII escaped.
 	if string(header) != `{"alg": "RS256", "typ": "JWT", "kid": "key-id-test"}` {
@@ -75,7 +74,7 @@ func TestCustomTokenIsWhatFirebaseAdminSigns(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if err := rsa.VerifyPKCS1v15(public, crypto.SHA256, digest[:], signature); err != nil {
+	if err = rsa.VerifyPKCS1v15(public, crypto.SHA256, digest[:], signature); err != nil {
 		t.Fatalf("the token does not verify with the service account's key: %v", err)
 	}
 	again, err := signer.Mint(ctx, call, "uid-test-\u00e9")
@@ -96,7 +95,7 @@ func TestCustomTokenWithoutAKeyIDHasNoKid(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header, _ := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[0])
+	header := decodePart(t, strings.Split(token, ".")[0])
 	if string(header) != `{"alg": "RS256", "typ": "JWT"}` {
 		t.Errorf("header %s", header)
 	}
@@ -221,8 +220,7 @@ func TestEmulatorTokenIsUnsigned(t *testing.T) {
 	if len(parts) != 3 || parts[2] != "" {
 		t.Fatalf("token %q: want header, claims and an empty signature", token)
 	}
-	header, _ := base64.RawURLEncoding.DecodeString(parts[0])
-	claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	header, claims := decodePart(t, parts[0]), decodePart(t, parts[1])
 	if string(header) != `{"alg": "none", "typ": "JWT"}` || !strings.Contains(string(claims), `"iss": "firebase-auth-emulator@example.com"`) ||
 		!strings.Contains(string(claims), `"uid": "uid-test-dev"`) {
 		t.Errorf("header %s claims %s", header, claims)

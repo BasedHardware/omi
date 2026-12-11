@@ -190,20 +190,21 @@ type redirect struct {
 	page     string
 }
 
-// htmlBody sends a page as it is. Output.Body is JSON, so the bytes go out as a stream
+// htmlBody is a page sent as it is. Output.Body is JSON, so the bytes go out as a stream
 // of one write (docs/ports/authsession/requests/apix-raw-body.md asks for a plain field).
-func htmlBody(html string) func(context.Context, apix.StreamWriter) error {
-	return func(_ context.Context, w apix.StreamWriter) error {
-		if _, err := w.Write([]byte(html)); err != nil {
-			return err
-		}
-		return w.Flush()
+type htmlBody string
+
+// write is the Output.Stream of a page.
+func (h htmlBody) write(_ context.Context, w apix.StreamWriter) error {
+	if _, err := w.Write([]byte(h)); err != nil {
+		return err
 	}
+	return w.Flush()
 }
 
 func encodeRedirect(r redirect) apix.Output {
 	if r.page != "" {
-		return apix.Output{Status: 400, Stream: htmlBody(r.page), Header: map[string]string{
+		return apix.Output{Status: 400, Stream: htmlBody(r.page).write, Header: map[string]string{
 			"Content-Type":            "text/html; charset=utf-8",
 			"Cache-Control":           "no-store",
 			"Referrer-Policy":         "no-referrer",
@@ -219,7 +220,7 @@ func encodeRedirect(r redirect) apix.Output {
 type page struct{ html string }
 
 func encodePage(p page) apix.Output {
-	return apix.Output{Status: 200, Stream: htmlBody(p.html), Header: map[string]string{
+	return apix.Output{Status: 200, Stream: htmlBody(p.html).write, Header: map[string]string{
 		"Content-Type":    "text/html; charset=utf-8",
 		"Cache-Control":   "no-store",
 		"Referrer-Policy": "no-referrer",

@@ -157,7 +157,7 @@ func TestVerifierCheckMatchesPython(t *testing.T) {
 func TestReasonsAreAClosedListOfMetricSafeNames(t *testing.T) {
 	t.Parallel()
 	safe := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	seen := map[apix.Reason]bool{}
+	seen := make(map[apix.Reason]bool)
 	for _, r := range Reasons() {
 		if seen[r] || !safe.MatchString(string(r)) {
 			t.Errorf("reason %q is repeated or not a metric-safe token", r)
@@ -181,7 +181,7 @@ func TestReasonsAreAClosedListOfMetricSafeNames(t *testing.T) {
 
 func TestEveryRuleCauseHasItsOwnReason(t *testing.T) {
 	t.Parallel()
-	seen := map[apix.Reason]rules.Cause{}
+	seen := make(map[apix.Reason]rules.Cause)
 	for cause := rules.CauseRedirectMissing; cause <= rules.CauseRedirectMismatch; cause++ {
 		reason := causeReason(cause)
 		if reason == apix.ReasonInvalidRequest {
@@ -258,6 +258,7 @@ func TestUnitMountsFiveRoutesEachWithAFullPolicy(t *testing.T) {
 	if unit.Name != "authsession" || len(unit.Routes) != len(want) || len(unit.Reasons) != len(Reasons()) {
 		t.Fatalf("unit %s: %d routes, %d reasons", unit.Name, len(unit.Routes), len(unit.Reasons))
 	}
+	bodyless := map[string]bool{"GET": true, "POST": false}
 	for i, route := range unit.Routes {
 		p := route.Policy
 		if route.Method+" "+route.Pattern != want[i] || route.Handle == nil {
@@ -267,7 +268,7 @@ func TestUnitMountsFiveRoutesEachWithAFullPolicy(t *testing.T) {
 			p.MaxBodyBytes == 0 || p.Surface == "" || p.DataDomain != apix.DomainAuth || p.Deletion != apix.GateNone {
 			t.Errorf("%s has a partial policy: %+v", want[i], p)
 		}
-		if (route.Method == "GET") != (p.MaxBodyBytes == apix.BodyNone) {
+		if bodyless[route.Method] != (p.MaxBodyBytes == apix.BodyNone) {
 			t.Errorf("%s: body bound %d does not fit its method", want[i], p.MaxBodyBytes)
 		}
 	}

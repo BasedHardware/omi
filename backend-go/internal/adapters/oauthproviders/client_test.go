@@ -37,6 +37,16 @@ func fixedClock() clock.Fixed {
 	return clock.Fixed{T: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
 }
 
+// decodePart decodes one base64url part of a compact JWT.
+func decodePart(t *testing.T, part string) []byte {
+	t.Helper()
+	decoded, err := base64.RawURLEncoding.DecodeString(part)
+	if err != nil {
+		t.Fatalf("a token part is not base64url: %v", err)
+	}
+	return decoded
+}
+
 func live(t *testing.T) (context.Context, apix.Call) {
 	t.Helper()
 	return t.Context(), apitest.CallForTest(t, "")
@@ -278,8 +288,7 @@ func TestAppleExchangeSignsAClientSecretApplesWay(t *testing.T) {
 	if len(parts) != 3 {
 		t.Fatalf("client secret is not a JWT")
 	}
-	header, _ := base64.RawURLEncoding.DecodeString(parts[0])
-	claims, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	header, claims := decodePart(t, parts[0]), decodePart(t, parts[1])
 	if string(header) != `{"alg":"ES256","kid":"KEYTEST001","typ":"JWT"}` {
 		t.Errorf("header %s", header)
 	}

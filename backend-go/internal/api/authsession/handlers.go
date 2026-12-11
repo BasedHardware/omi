@@ -152,12 +152,12 @@ func (u unit) customToken(ctx context.Context, call apix.Call, c Credentials, re
 		return "", refuse(502, ReasonIdentityIncomplete, detailTokenFailed)
 	}
 	if referral != "" && account.NewUser {
-		if err := u.p.Referrals.Claim(ctx, call, account.UID, referral); err != nil && call.Err() != nil {
+		if claimErr := u.p.Referrals.Claim(ctx, call, account.UID, referral); claimErr != nil && call.Err() != nil {
 			return "", call.Err()
 		}
 	}
 	if c.FullName != "" && !account.Named {
-		if err := u.p.Identity.SetDisplayName(ctx, call, account.UID, c.FullName); err != nil && call.Err() != nil {
+		if nameErr := u.p.Identity.SetDisplayName(ctx, call, account.UID, c.FullName); nameErr != nil && call.Err() != nil {
 			return "", call.Err()
 		}
 	}

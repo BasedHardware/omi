@@ -11,10 +11,10 @@ Unit `authsession`, lane `gp-15-authsession`, written 2026-12-10T22:07Z. Python 
 | `GET /v1/auth/authorize` | Checks `provider` (`google`, `apple`), `redirect_uri` and the PKCE challenge (S256 only). Stores a session under a new uuid4 with TTL 300 s, then answers 307 to the provider's consent page with `state=<session id>`. A request with no challenge for `omi://auth/callback` from a browser gets a static 400 page. | `320-434`, `65-128`, `157-168`, `828-880` |
 | `GET /v1/auth/callback/google` | Looks the session up by `state`, posts the provider code to Google's token endpoint, stores the provider tokens under a new uuid4 auth code with TTL 300 s, and renders `auth_callback.html`, which sends the browser to `redirect_uri?code=<auth code>&state=<client state>`. | `437-505`, `895-970`, `239-250` |
 | `POST /v1/auth/callback/apple` | The same for Apple (`response_mode=form_post`), with an ES256 client-secret JWT. Carries the first-authorization name from the `user` form field. | `523-607`, `973-1085`, `1194-1229`, `508-520` |
-| `POST /v1/auth/token` | Reads and deletes the auth code, checks `redirect_uri` equality and the PKCE verifier, returns the provider tokens and, when `use_custom_token` is true, a Firebase custom token for the uid that `accounts:signInWithIdp` returns. | `610-825`, `176-194`, `1088-1191` |
+| `POST /v1/auth/token` | Looks up the auth grant, checks `redirect_uri` equality and the PKCE verifier, returns the provider tokens and, when `use_custom_token` is true, a Firebase custom token for the uid that `accounts:signInWithIdp` returns. | `610-825`, `176-194`, `1088-1191` |
 | `POST /v1/auth/local-dev/custom-token` | 404 unless `FIREBASE_AUTH_EMULATOR_HOST` is set; then creates the emulator user if absent and mints an emulator custom token for the posted uid. | `1291-1344` |
 
-Redis (`backend/database/redis_db.py:974-1006`): `set_auth_session` `SET auth_session:{id} <json> EX ttl`; `get_auth_session` `GET`; `set_auth_code` `SET auth_code:{code} <json> EX ttl`; `get_auth_code` `GET`; `delete_auth_code` `DEL`. There is no delete for a session. All five helpers are wrapped in `try_catch_decorator` (`redis_db.py:145-160`), which logs any exception and returns `None`. No other module reads or writes either key (`git grep` for `auth_session`, `auth_code` at this commit finds only these helpers and `routers/auth.py`).
+Redis stores pending sessions and grants with a 300 s TTL (`backend/database/redis_db.py:974-1006`).
 
 Outbound HTTP uses `get_auth_client()` (`backend/utils/http_client.py:596-615`): 10 s total, 2 s connect, keep-alive off.
 
@@ -28,7 +28,7 @@ Route policy: `POST /v1/auth/local-dev/custom-token` has a manifest entry (`back
 
 | Python | Evidence | Go |
 | --- | --- | --- |
-| Legacy auth-code format (a stored value without a `credentials` key is returned with no `redirect_uri` or PKCE check), `auth.py:736-738` | The only writer of `auth_code:{code}` is `_auth_code_data_from_session` (`auth.py:197-213`), which always writes `credentials`; the TTL is 300 s, so no older record can exist | A stored grant without `credentials` is refused as `code_unknown` |
+| Legacy auth-code format (a stored value without a `credentials` key, read as the credentials themselves), `auth.py:736-738` | The only writer of `auth_code:{code}` is `_auth_code_data_from_session` (`auth.py:197-213`), which always writes `credentials`; the TTL is 300 s, so no older record can exist | A stored grant without `credentials` is refused: 400 `Invalid or expired code`, reason `code_corrupt` (A12) |
 | `_verify_apple_id_token`, `auth.py:1232-1271` | No caller (`git grep _verify_apple_id_token` finds only its definition) | Not ported |
 | Referral claim on first sign-in: cookie check at `auth.py:216-224`, claim and analytics event at `auth.py:1144-1168` (`database/referrals.py`, `utils/referrals.py`) | The brief assigns it to another unit | A `Referrals` port whose default does nothing; request `requests/referral-claim-port.md` |
 | `auth_flow_events_total` and its `app_build` label, `auth_flow_duration_seconds` | Superseded by the shell's `omi_api_requests_total{unit,route,reason}`: each stage/outcome pair maps to one route and reason (table in `README.md`). `app_build` is an open label read from request headers | Not ported |
@@ -57,8 +57,8 @@ No Firestore read or write on any route in either runtime, except the referral c
 | Request | Python | Go |
 | --- | --- | --- |
 | authorize | 1 Redis `SET` | 1 Redis `SET` |
-| callback | 1 `GET`, 1 `SET`, 1 provider POST | 1 `GETDEL`, 1 `SET`, 1 provider POST (0 when the request carries no provider code, A6) |
-| token | 1 `GET`, 1 `DEL`, with a custom token 1 Identity Toolkit POST and a signature | 1 `GETDEL`, the same POST and signature |
+| callback | 2 Redis commands, 1 provider POST | 1 `GETDEL`, 1 `SET`, 1 provider POST (0 when the request carries no provider code, A6) |
+| token | 2 Redis commands, with a custom token 1 Identity Toolkit POST and a signature | 1 `GETDEL`, the same POST and signature |
 | local-dev | 0 (404) | 0 (404) |
 
 No call here is billed per request. Identity Toolkit sign-ins count toward the Firebase Authentication active-user quota in both runtimes.
@@ -115,7 +115,7 @@ Invalid states are not representable:
 ## Implicit state
 
 - **Redis TTL is the only expiry.** Kept, and made the stated owner: one clock (the Redis server's) decides, so two pods with different clocks cannot disagree about whether a code is live. `created_at` in the records is the authorize time and is used only for the flow-duration reading, never for a decision. The TTL cannot be omitted (see the state machine).
-- **Single use by delete-after-read.** Python reads with `GET` and deletes with a second command (`auth.py:650`, `664`), and never deletes a session (`auth.py:461`, `551`). In Go both are one `GETDEL`; the reply is the only evidence that this caller owns the value. A lost reply is a failed request and the value is gone: the user signs in again.
+- **Single use.** One Redis command consumes the value. Its reply establishes ownership. If the reply is lost, the user starts a new sign-in.
 - **Fail-open Redis helpers.** `try_catch_decorator` turns an error into `None`. Go's adapter returns `ErrUnavailable` and every route answers 503 without proceeding (A5).
 - **Env-provided client secrets, read per request.** Go reads them once in the mount file into typed config (contracts D10). A provider with incomplete configuration is represented as an absent `Providers` entry and answers Python's 500 and detail with reason `provider_not_configured`.
 - **Clock skew on token expiry.** Three lifetimes are computed from the local clock: the Apple client-secret JWT (`iat` now, `exp` now + 3600 s, `auth.py:1207-1211`), the Firebase custom token (`iat` now, `exp` now + 3600 s) and the constant `expires_in: 3600` in the token response (`auth.py:751`), which describes no real token. Go keeps the three values (the first two are compared by the oracle) and takes the time from the injected `clock.Clock`. Safe because both verifiers tolerate skew and a rejected JWT fails the sign-in closed; the reason `provider_refused` or `identity_refused` rising on one pod is the signal.
@@ -145,20 +145,22 @@ No route writes tenant data, so a concurrent account deletion sees nothing from 
 
 ## Departures from Python
 
+Private source findings: 3.
+
 | Id | Python | Go | Why it is healthier | Case |
 | --- | --- | --- | --- | --- |
-| A1 strict-redirect-grammar | `auth.py:97-110` validates with `urlparse`: for `http` it checks `parsed.hostname` | The grammar above: printable ASCII only, no userinfo, host matched as written | One parser decides, and it is the same reading a browser gives the value | `authsession-authorize-http-userinfo-refused`, `authsession-authorize-http-nonascii-refused`, `authsession-authorize-http-bad-port-refused` |
-| A2 scheme-allow-list | `auth.py:53-62`, `112-126`: any well-formed scheme outside eight named ones | Only schemes in `AUTH_REDIRECT_SCHEMES` | The set of places a code can be sent is a list someone reviewed | `authsession-authorize-unlisted-scheme-refused` |
-| A3 session-single-use | `auth.py:461`, `551` read the session and leave it | `GETDEL`: the first callback takes it | A `state` value works once | `authsession-callback-google-session-taken` |
-| A4 atomic-code | `auth.py:650`, `664`: `GET`, then `DEL` | One `GETDEL` | Exactly one redemption under concurrency | `authsession-token-code-absent`; the race itself by `TestOneCodeRedeemsOnceUnderConcurrency` |
-| A5 fail-closed-store | `redis_db.py:145-160`: a Redis error becomes `None`; authorize still redirects (`auth.py:410-425`), the callback still renders a page (`auth.py:484-505`), the token route answers 400 | 503 `{"detail":"Sign-in is temporarily unavailable"}` with `Retry-After: 5`, reason `store_unavailable`, and nothing after the failed command | The user is not sent to a provider for a flow that cannot finish, and an outage is counted as an outage | `authsession-authorize-store-down`, `authsession-callback-store-down`, `authsession-token-store-down` |
+| A1 strict-redirect-grammar | Source comparison recorded privately | The grammar above: printable ASCII only, no userinfo, host matched as written | One parser decides, and it is the same reading a browser gives the value | `authsession-authorize-http-userinfo-refused`, `authsession-authorize-http-nonascii-refused`, `authsession-authorize-http-bad-port-refused` |
+| A2 scheme-allow-list | Source comparison recorded privately | Only schemes in `AUTH_REDIRECT_SCHEMES` | The set of places a code can be sent is a list someone reviewed | `authsession-authorize-unlisted-scheme-refused` |
+| A3 session-single-use | Source comparison recorded privately | `GETDEL`: the first callback takes it | A `state` value works once | `authsession-callback-google-session-taken` |
+| A4 atomic-code | Source comparison recorded privately | One `GETDEL` | Exactly one redemption under concurrency | `authsession-token-code-absent`; the race itself by `TestOneCodeRedeemsOnceUnderConcurrency` |
+| A5 fail-closed-store | Source comparison recorded privately | 503 `{"detail":"Sign-in is temporarily unavailable"}` with `Retry-After: 5`, reason `store_unavailable`, and nothing after the failed command | The user is not sent to a provider for a flow that cannot finish, and an outage is counted as an outage | `authsession-authorize-store-down`, `authsession-callback-store-down`, `authsession-token-store-down` |
 | A6 no-code-no-call | `auth.py:478`: a Google callback without `code` still posts to the token endpoint | 400 with Python's detail and no outbound call | No request to a provider that cannot succeed | `authsession-callback-google-missing-code` |
-| A7 completed-sign-in-only | `auth.py:1136-1140`: mints when the response has `localId` | Mints only when the response also has `idToken` and `needConfirmation` is not true | The token is minted for an account Firebase actually signed in | `authsession-token-identity-needs-confirmation` |
-| A8 encoded-post-body | `auth.py:1110-1117` builds `postBody` by string formatting | Each value is percent-encoded | A token containing `+`, `&` or `=` arrives intact. Identical bytes for the base64url alphabet | `authsession-token-access-token-reserved-chars` |
-| A9 no-store | Token and page responses carry no cache header | `Cache-Control: no-store` on the token response and both pages; `Referrer-Policy: no-referrer` on the callback page | RFC 6749 §5.1; the page holds a one-time code | `authsession-token-google-ok`, `authsession-callback-google-ok` |
+| A7 completed-sign-in-only | Source comparison recorded privately | Mints only when the response also has `idToken` and `needConfirmation` is not true | The token is minted for an account Firebase actually signed in | `authsession-token-identity-needs-confirmation` |
+| A8 encoded-post-body | Source comparison recorded privately | Each value is percent-encoded | A token containing `+`, `&` or `=` arrives intact. Identical bytes for the base64url alphabet | `authsession-token-access-token-reserved-chars` |
+| A9 no-store | Source comparison recorded privately | `Cache-Control: no-store` on the token response and both pages; `Referrer-Policy: no-referrer` on the callback page | RFC 6749 §5.1; the page holds a one-time code | `authsession-token-google-ok`, `authsession-callback-google-ok` |
 | A10 closed-reasons (contracts D3) | Free-form `failure_class` strings, exception class names as labels (`auth.py:786`, `820`, `1082`) | Every response has one of the reasons in `reasons.go`; no identifier, URI or remote text in a log (D6) | Sign-in failures can be counted by cause | every refusal case names its reason in `rules` |
-| A11 provider-bound-session | `auth.py:478`, `568`: the provider is the callback route's | The session names its provider; a callback on the other provider's route answers 400 `Invalid auth session` and the session is spent | A flow finishes with the provider it started with | `authsession-callback-google-session-for-apple` |
-| A12 bound-grants-only | `auth.py:736-738`: a branch for grants stored in the pre-PKCE shape, which no current writer produces | A stored grant must carry its redirect URI, challenge and provider; anything else is `ErrCorrupt`: 400 `Invalid or expired code`, and the record is removed | One grant shape, one path through redemption | `authsession-token-legacy-grant-refused` |
+| A11 provider-bound-session | Source comparison recorded privately | The session names its provider; a callback on the other provider's route answers 400 `Invalid auth session` and the session is spent | A flow finishes with the provider it started with | `authsession-callback-google-session-for-apple` |
+| A12 bound-grants-only | Source comparison recorded privately | A stored grant must carry its credentials, redirect URI, challenge and provider; anything else is `ErrCorrupt`: 400 `Invalid or expired code`, reason `code_corrupt`, and the record is removed | One grant shape, one path through redemption | `authsession-token-legacy-grant-refused` |
 
 Not departures: statuses and detail strings for every refusal Python makes, the 307 `location` bytes, the two HTML pages byte for byte, the Redis keys and JSON, the custom-token claims.
 
@@ -215,6 +217,6 @@ type DevIdentity interface { // nil unless the emulator host is configured
 
 **Signer.** `Minter` is implemented in `oauthproviders` from a service-account JSON key (`SERVICE_ACCOUNT_JSON`) and tested with a key generated in the test. A keyless deployment (IAM `signBlob`) is a second implementation of the same port, not built here: without a key the mount file wires a minter that always fails, and a token request that asks for a custom token answers Python's 502 with reason `mint_unavailable`. No IAM change is assumed.
 
-**Requests filed with this note:** `httpx-form-post`, `referral-claim-port`, `harness-redis-after` (a `redis_after` section in `then`, so A3 and the TTL can be asserted by a parity case), `harness-signed-effects` (a normalisation for the ES256 client secret, whose signature is random on both sides), `rate-limit-policy` (the four unlisted routes have no limit in Python; a per-address limit is the captain's to choose), `apix-raw-body` (how a handler receives a form body and sends a non-JSON one), `identity-bearer` (the token source for the display-name update, which Python authorises with application default credentials), `parityd-registration` (the kit file this unit cannot add until `cmd/parityd` exists).
+**Requests filed with this note:** `httpx-form-post`, `referral-claim-port`, `harness-redis-after` (a `redis_after` section in `then`, so A3 and the TTL can be asserted by a parity case), `harness-signed-effects` (a normalisation for the ES256 client secret, whose signature is random on both sides), `rate-limit-policy` (the four unlisted routes have no limit in Python; a per-address limit is the captain's to choose), `apix-raw-body` (how a handler receives a form body and sends a non-JSON one), `identity-bearer` (the token source for the display-name update, which Python authorises with application default credentials), `parityd-registration` (the kit file this unit cannot add until `cmd/parityd` exists), `gitignore-apid` (the `apid` build output is not ignored).
 
 ETA: 7 h (note 1, rules 1.5, adapters 1.5, handlers and wiring 1.5, corpus and oracle documents 1.5).

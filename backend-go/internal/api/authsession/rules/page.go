@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -94,16 +95,17 @@ func writeJSRune(b *strings.Builder, r rune) {
 	case r > 0xffff:
 		// Python escapes a character outside the basic plane as a UTF-16 surrogate pair.
 		v := r - 0x10000
-		writeUnicodeEscape(b, uint16(0xd800+(v>>10)))
-		writeUnicodeEscape(b, uint16(0xdc00+(v&0x3ff)))
+		writeUnicodeEscape(b, 0xd800+(v>>10))
+		writeUnicodeEscape(b, 0xdc00+(v&0x3ff))
 	default:
-		writeUnicodeEscape(b, uint16(r))
+		writeUnicodeEscape(b, r)
 	}
 }
 
-func writeUnicodeEscape(b *strings.Builder, v uint16) {
+// writeUnicodeEscape writes one UTF-16 code unit, 0 to 0xffff, as four hex digits.
+func writeUnicodeEscape(b *strings.Builder, v rune) {
 	b.WriteString(`\u`)
-	b.WriteByte(lowerHex[v>>12])
+	b.WriteByte(lowerHex[(v>>12)&0x0f])
 	b.WriteByte(lowerHex[(v>>8)&0x0f])
 	b.WriteByte(lowerHex[(v>>4)&0x0f])
 	b.WriteByte(lowerHex[v&0x0f])
@@ -129,9 +131,9 @@ func ParseForm(body string) Form {
 // Last returns the last value sent for name, as Starlette's form multidict does. FastAPI
 // treats an empty form value as an absent field, so an empty value reports false.
 func (f Form) Last(name string) (string, bool) {
-	for i := len(f.pairs) - 1; i >= 0; i-- {
-		if f.pairs[i][0] == name {
-			return f.pairs[i][1], f.pairs[i][1] != ""
+	for _, pair := range slices.Backward(f.pairs) {
+		if pair[0] == name {
+			return pair[1], pair[1] != ""
 		}
 	}
 	return "", false

@@ -22,7 +22,7 @@ func TestSessionIsWrittenInPythonsShapeWithItsLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartSession(ctx, call, id, session, ttl(t, rules.SessionSeconds)); err != nil {
+	if err = store.StartSession(ctx, call, id, session, ttl(t, rules.SessionSeconds)); err != nil {
 		t.Fatal(err)
 	}
 	raw, ok, err := client.Get(ctx, "auth_session:"+id)
@@ -30,7 +30,7 @@ func TestSessionIsWrittenInPythonsShapeWithItsLifetime(t *testing.T) {
 		t.Fatalf("no record under Python's key: %v", err)
 	}
 	var fields map[string]any
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+	if err = json.Unmarshal([]byte(raw), &fields); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]any{
@@ -61,7 +61,7 @@ func TestSessionIsTakenExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.StartSession(ctx, call, id, session, ttl(t, 60)); err != nil {
+	if err = store.StartSession(ctx, call, id, session, ttl(t, 60)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.TakeSession(ctx, call, id)
@@ -72,7 +72,7 @@ func TestSessionIsTakenExactlyOnce(t *testing.T) {
 	if got.Binding() != session.Binding() || state != "client-state" || !stated {
 		t.Fatalf("taken session differs: %+v %q %v", got.Binding(), state, stated)
 	}
-	if _, ok, _ := client.Get(ctx, "auth_session:"+id); ok {
+	if present(ctx, t, client, "auth_session:"+id) {
 		t.Fatal("the session is still in Redis after it was taken")
 	}
 	if _, err := store.TakeSession(ctx, call, id); !errors.Is(err, authsession.ErrAbsent) {
@@ -128,7 +128,7 @@ func TestGrantIsWrittenInPythonsShapeAndRedeemedExactlyOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.IssueGrant(ctx, call, code, grant, ttl(t, rules.GrantSeconds)); err != nil {
+	if err = store.IssueGrant(ctx, call, code, grant, ttl(t, rules.GrantSeconds)); err != nil {
 		t.Fatal(err)
 	}
 	raw, _, err := client.Get(ctx, "auth_code:"+code)
@@ -136,7 +136,7 @@ func TestGrantIsWrittenInPythonsShapeAndRedeemedExactlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fields map[string]any
-	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+	if err = json.Unmarshal([]byte(raw), &fields); err != nil {
 		t.Fatal(err)
 	}
 	inner, isString := fields["credentials"].(string)
@@ -188,7 +188,7 @@ func TestCorruptRecordIsRefusedAndStillRemoved(t *testing.T) {
 				t.Errorf("grant: %v, want ErrCorrupt", err)
 			}
 			for _, key := range []string{"auth_session:" + id, "auth_code:" + id} {
-				if _, ok, _ := client.Get(ctx, key); ok {
+				if present(ctx, t, client, key) {
 					t.Errorf("%s survived being taken", key)
 				}
 			}
@@ -224,7 +224,7 @@ func TestRecordCannotBeWrittenWithoutALifetime(t *testing.T) {
 	if err := store.StartSession(ctx, call, id, session, rules.TTL{}); err == nil {
 		t.Fatal("a session was written with the zero lifetime")
 	}
-	if _, ok, _ := client.Get(ctx, "auth_session:"+id); ok {
+	if present(ctx, t, client, "auth_session:"+id) {
 		t.Fatal("a record exists without a lifetime")
 	}
 }
@@ -327,10 +327,10 @@ func TestStoreWithoutRedisIsUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, call := live(t)
-	if _, err := store.TakeSession(ctx, call, "sid"); !errors.Is(err, authsession.ErrUnavailable) {
+	if _, err = store.TakeSession(ctx, call, "sid"); !errors.Is(err, authsession.ErrUnavailable) {
 		t.Errorf("take: %v", err)
 	}
-	if _, err := store.RedeemGrant(ctx, call, "code"); !errors.Is(err, authsession.ErrUnavailable) {
+	if _, err = store.RedeemGrant(ctx, call, "code"); !errors.Is(err, authsession.ErrUnavailable) {
 		t.Errorf("redeem: %v", err)
 	}
 	session, err := authsession.NewSession(binding(t, rules.ProviderGoogle), "", false)

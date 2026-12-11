@@ -3,13 +3,13 @@ package oauthproviders
 import (
 	"context"
 	"errors"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"net/http"
 	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 

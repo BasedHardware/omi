@@ -30,9 +30,9 @@ const (
 	connectTimeout = 2 * time.Second
 	responseLimit  = 64 << 10
 
-	defaultGoogleToken = "https://oauth2.googleapis.com/token"
-	defaultAppleToken  = "https://appleid.apple.com/auth/token"
-	defaultIdentity    = "https://identitytoolkit.googleapis.com"
+	defaultGoogleExchange = "https://oauth2.googleapis.com/token"
+	defaultAppleExchange  = "https://appleid.apple.com/auth/token"
+	defaultIdentity       = "https://identitytoolkit.googleapis.com"
 
 	formType = "application/x-www-form-urlencoded"
 	jsonType = "application/json"
@@ -97,10 +97,10 @@ func New(cfg Config) (*Client, error) {
 		return nil, errors.New("oauthproviders: a clock is required")
 	}
 	if cfg.Endpoints.GoogleToken == "" {
-		cfg.Endpoints.GoogleToken = defaultGoogleToken
+		cfg.Endpoints.GoogleToken = defaultGoogleExchange
 	}
 	if cfg.Endpoints.AppleToken == "" {
-		cfg.Endpoints.AppleToken = defaultAppleToken
+		cfg.Endpoints.AppleToken = defaultAppleExchange
 	}
 	if cfg.Endpoints.Identity == "" {
 		cfg.Endpoints.Identity = defaultIdentity

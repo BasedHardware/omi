@@ -21,8 +21,8 @@ func TestSignInRunsAuthorizeCallbackTokenAndEachValueWorksOnce(t *testing.T) {
 		t.Fatalf("callback refused: %s", refusal.Reason)
 	}
 	html := callback.Raw
-	code := between(t, html, `const code = "`, `";`)
-	if got := between(t, html, `const state = "`, `";`); got != "flow-test|client-state" {
+	code := scriptString(t, html, `const code = "`)
+	if got := scriptString(t, html, `const state = "`); got != "flow-test|client-state" {
 		t.Errorf("the page echoes state %q, want the client's own", got)
 	}
 	wantLink := `href="omi://auth/callback?code=` + code + `&amp;state=flow-test%7Cclient-state"`
@@ -80,10 +80,10 @@ func TestOneCodeRedeemsOnceUnderConcurrency(t *testing.T) {
 		wg.Wait()
 		ok, unknown := 0, 0
 		for _, r := range reasons {
-			switch r {
-			case apix.ReasonOK:
+			if r == apix.ReasonOK {
 				ok++
-			case authsession.ReasonCodeUnknown:
+			}
+			if r == authsession.ReasonCodeUnknown {
 				unknown++
 			}
 		}
@@ -266,48 +266,49 @@ func TestCallbackRefusals(t *testing.T) {
 	cases := []struct {
 		name   string
 		err    error
-		run    func(w *world, t *testing.T) request
+		begin  string // the provider a session is started for first, or none
+		run    func(state string) request
 		status int
 		reason apix.Reason
 		detail string
 		calls  int64
 	}{
-		{"a user who refused consent", nil, func(*world, *testing.T) request {
+		{"a user who refused consent", nil, "", func(string) request {
 			return request{method: "GET", pattern: "/v1/auth/callback/google", query: [][2]string{{"error", "access_denied"}, {"state", "s"}}}
 		}, 400, authsession.ReasonConsentCancelled, "Auth error: access_denied", 0},
-		{"a provider-side error", nil, func(*world, *testing.T) request {
+		{"a provider-side error", nil, "", func(string) request {
 			return request{method: "GET", pattern: "/v1/auth/callback/google", query: [][2]string{{"error", "server_error"}}}
 		}, 400, authsession.ReasonProviderError, "Auth error: server_error", 0},
-		{"an error that is not an RFC code", nil, func(w *world, t *testing.T) request {
-			return apple(w.begin(t, "apple"), "c", [2]string{"error", "user_cancelled_authorize"})
+		{"an error that is not an RFC code", nil, "apple", func(state string) request {
+			return apple(state, "c", [2]string{"error", "user_cancelled_authorize"})
 		}, 400, authsession.ReasonProviderErrorOther, "Auth error: user_cancelled_authorize", 0},
-		{"a state nobody started", nil, func(*world, *testing.T) request { return googleCallback("no-such-session", "c") },
+		{"a state nobody started", nil, "", func(string) request { return googleCallback("no-such-session", "c") },
 			400, authsession.ReasonSessionUnknown, "Invalid auth session", 0},
-		{"no state at all", nil, func(*world, *testing.T) request {
+		{"no state at all", nil, "", func(string) request {
 			return request{method: "GET", pattern: "/v1/auth/callback/google", query: [][2]string{{"code", "c"}}}
 		}, 400, authsession.ReasonSessionUnknown, "Invalid auth session", 0},
-		{"a session started for the other provider", nil, func(w *world, t *testing.T) request { return googleCallback(w.begin(t, "apple"), "c") },
+		{"a session started for the other provider", nil, "apple", func(state string) request { return googleCallback(state, "c") },
 			400, authsession.ReasonSessionProvider, "Invalid auth session", 0},
-		{"a Google callback with no code makes no provider call", nil, func(w *world, t *testing.T) request {
-			return request{method: "GET", pattern: "/v1/auth/callback/google", query: [][2]string{{"state", w.begin(t, "google")}}}
+		{"a Google callback with no code makes no provider call", nil, "google", func(state string) request {
+			return request{method: "GET", pattern: "/v1/auth/callback/google", query: [][2]string{{"state", state}}}
 		}, 400, authsession.ReasonProviderCodeMissing, "Failed to exchange Google code", 0},
-		{"Google refuses the code", authsession.ErrRefused, func(w *world, t *testing.T) request { return googleCallback(w.begin(t, "google"), "c") },
+		{"Google refuses the code", authsession.ErrRefused, "google", func(state string) request { return googleCallback(state, "c") },
 			400, authsession.ReasonProviderRefused, "Failed to exchange Google code", 1},
-		{"Google answers without tokens", authsession.ErrIncomplete, func(w *world, t *testing.T) request { return googleCallback(w.begin(t, "google"), "c") },
+		{"Google answers without tokens", authsession.ErrIncomplete, "google", func(state string) request { return googleCallback(state, "c") },
 			400, authsession.ReasonProviderIncomplete, "Invalid Google token response", 1},
-		{"Google cannot be reached", authsession.ErrUnreachable, func(w *world, t *testing.T) request { return googleCallback(w.begin(t, "google"), "c") },
+		{"Google cannot be reached", authsession.ErrUnreachable, "google", func(state string) request { return googleCallback(state, "c") },
 			500, authsession.ReasonProviderUnreachable, "Internal Server Error", 1},
-		{"Google is not configured", authsession.ErrNotConfigured, func(w *world, t *testing.T) request { return googleCallback(w.begin(t, "google"), "c") },
+		{"Google is not configured", authsession.ErrNotConfigured, "google", func(state string) request { return googleCallback(state, "c") },
 			500, authsession.ReasonProviderNotConfigured, "Google OAuth not properly configured", 1},
-		{"Apple refuses the code", authsession.ErrRefused, func(w *world, t *testing.T) request { return apple(w.begin(t, "apple"), "c") },
+		{"Apple refuses the code", authsession.ErrRefused, "apple", func(state string) request { return apple(state, "c") },
 			400, authsession.ReasonProviderRefused, "Failed to exchange Apple authorization code", 1},
-		{"Apple answers without an ID token", authsession.ErrIncomplete, func(w *world, t *testing.T) request { return apple(w.begin(t, "apple"), "c") },
+		{"Apple answers without an ID token", authsession.ErrIncomplete, "apple", func(state string) request { return apple(state, "c") },
 			400, authsession.ReasonProviderIncomplete, "No ID token received from Apple", 1},
-		{"Apple cannot be reached", authsession.ErrUnreachable, func(w *world, t *testing.T) request { return apple(w.begin(t, "apple"), "c") },
+		{"Apple cannot be reached", authsession.ErrUnreachable, "apple", func(state string) request { return apple(state, "c") },
 			500, authsession.ReasonProviderUnreachable, "Failed to exchange Apple code for tokens", 1},
-		{"Apple is not configured", authsession.ErrNotConfigured, func(w *world, t *testing.T) request { return apple(w.begin(t, "apple"), "c") },
+		{"Apple is not configured", authsession.ErrNotConfigured, "apple", func(state string) request { return apple(state, "c") },
 			500, authsession.ReasonProviderNotConfigured, "Apple authentication not properly configured. Missing environment variables.", 1},
-		{"the Apple client secret cannot be signed", authsession.ErrSecret, func(w *world, t *testing.T) request { return apple(w.begin(t, "apple"), "c") },
+		{"the Apple client secret cannot be signed", authsession.ErrSecret, "apple", func(state string) request { return apple(state, "c") },
 			500, authsession.ReasonProviderNotConfigured, "Failed to generate Apple client secret", 1},
 	}
 	for _, tc := range cases {
@@ -315,7 +316,11 @@ func TestCallbackRefusals(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t, store, nil)
 			w.providers.err = tc.err
-			_, refusal := w.serve(t, tc.run(w, t))
+			state := ""
+			if tc.begin != "" {
+				state = w.begin(t, tc.begin)
+			}
+			_, refusal := w.serve(t, tc.run(state))
 			if refusal == nil || refusal.Status != tc.status || refusal.Reason != tc.reason || refusal.Detail != tc.detail {
 				t.Fatalf("got %+v, want %d %s %q", refusal, tc.status, tc.reason, tc.detail)
 			}
@@ -359,7 +364,7 @@ func TestAppleCallbackCarriesTheFirstAuthorizationName(t *testing.T) {
 	if refusal != nil {
 		t.Fatal(refusal.Reason)
 	}
-	code := between(t, out.Raw, `const code = "`, `";`)
+	code := scriptString(t, out.Raw, `const code = "`)
 	if _, refusal := w.serve(t, token(code, true)); refusal != nil {
 		t.Fatal(refusal.Reason)
 	}

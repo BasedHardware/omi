@@ -51,8 +51,8 @@ func deadStore(t *testing.T) *authsessionstore.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := client.Close(); err != nil {
-			t.Error(err)
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	store, err := authsessionstore.New(client, rules.DefaultSchemes())
@@ -270,9 +270,11 @@ func token(code string, custom bool) request {
 	return r
 }
 
-// between returns the text between two markers, failing the test when either is absent.
-func between(t *testing.T, s, before, after string) string {
+// scriptString returns the script string literal that follows before in a page, up to its
+// closing quote, failing the test when either end is absent.
+func scriptString(t *testing.T, s, before string) string {
 	t.Helper()
+	const after = `";`
 	_, rest, ok := strings.Cut(s, before)
 	if !ok {
 		t.Fatalf("%q not found", before)
@@ -282,6 +284,16 @@ func between(t *testing.T, s, before, after string) string {
 		t.Fatalf("%q not found after %q", after, before)
 	}
 	return value
+}
+
+// present reports whether Redis holds a record under key.
+func present(ctx context.Context, t *testing.T, client *redisx.Client, key string) bool {
+	t.Helper()
+	_, ok, err := client.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
 }
 
 // begin runs authorize and returns the session id the provider would send back as state.
@@ -305,5 +317,5 @@ func (w *world) grantCode(t *testing.T) string {
 	if refusal != nil {
 		t.Fatalf("callback refused: %s", refusal.Reason)
 	}
-	return between(t, out.Raw, `const code = "`, `";`)
+	return scriptString(t, out.Raw, `const code = "`)
 }
