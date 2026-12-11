@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "The closed list of normalization rules. A case's `normalize` may name only these. Each rule checks evidence on the side it excuses before it changes anything, and none treats null and absent as equal. tools/parity implements them (normalize.go); the Python recorder applies the first one to its own side.",
+  "note": "The closed list of normalization rules. A case's `normalize` may name only these. Each rule checks evidence before changing a value, and none treats null and absent as equal. The recorder also applies the server timestamp and access token digest rules on the Python side.",
   "rules": {
     "server-timestamp-in-window": {
       "pointer": "/body/** and /firestore_after/**",
@@ -21,6 +21,11 @@
       "pointer": "/firestore_after/batch_pipeline_privacy~1<owner-hash>/fields/memo_token/stringValue",
       "excuses": "Different opaque privacy memo versions on users write operations for language, onboarding, location context consent, and recording permission.",
       "evidence": "Both versions are lowercase 32-hex strings at the same document path. If a prior version is seeded there, both must differ from it."
+    },
+    "access-token-digest": {
+      "pointer": "/body/access_token",
+      "excuses": "No token differences. Stores a description in place of the JWT.",
+      "evidence": "Python and Go must each return a nonempty compact JWT. Compare SHA-256 of all three original segments, including the signature, and the sorted header and claim key names."
     },
     "validation-message": {
       "pointer": "/body/detail/*/{msg,input,ctx,url}",

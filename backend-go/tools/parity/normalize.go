@@ -19,6 +19,7 @@ const (
 	ruleGeneratedID        = "generated-id"
 	ruleValidationMessage  = "validation-message"
 	rulePrivacyMemoVersion = "privacy-memo-version"
+	ruleAccessTokenDigest  = "access-token-digest"
 )
 
 type ruleFile struct {
@@ -37,7 +38,7 @@ func checkRules(t tree) error {
 	if err = json.Unmarshal(data, &file); err != nil {
 		return fmt.Errorf("parity/normalize.json: %w", err)
 	}
-	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleSetOrder: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true}
+	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleSetOrder: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true, ruleAccessTokenDigest: true}
 	for name := range file.Rules {
 		if !known[name] {
 			return fmt.Errorf("parity/normalize.json names rule %q, which tools/parity does not implement", name)
@@ -91,6 +92,8 @@ func (c *caseFile) normalize(want, got *outcome, goWindow window) (*outcome, *ou
 			if err := c.alignPrivacyMemoVersion(want, got); err != nil {
 				return nil, nil, err
 			}
+		case ruleAccessTokenDigest:
+			// The recorder and compare prepare these values before normalization.
 		default:
 			return nil, nil, fmt.Errorf("normalize names %q, which is not a rule in parity/normalize.json", name)
 		}

@@ -120,6 +120,29 @@ func localInf() int { return Inf(23) }
 	}
 }
 
+func TestOnlyEquivalentParseFloatBitSizesAreSkipped(t *testing.T) {
+	t.Parallel()
+	src := "package sample\n" +
+		"import s \"strconv\"\n" +
+		"func parse(text string) {\n" +
+		"	_, _ = s.ParseFloat(text, (64))\n" +
+		"	_, _ = s.ParseFloat(text, 31)\n" +
+		"	_, _ = s.ParseFloat(text, 32)\n" +
+		"	s := struct{ ParseFloat func(string, int) }{}\n" +
+		"	s.ParseFloat(text, 64)\n" +
+		"}\n"
+	found := findTestSites(t, src)
+	var lines []int
+	for _, s := range found {
+		if s.Operator == opConstant {
+			lines = append(lines, s.Line)
+		}
+	}
+	if len(lines) != 3 || lines[0] != 5 || lines[1] != 6 || lines[2] != 8 {
+		t.Fatalf("constant mutations at lines %v, want [5 6 8]", lines)
+	}
+}
+
 func findTestSites(t *testing.T, src string) []site {
 	t.Helper()
 	found, err := findSites("sample.go", []byte(src))

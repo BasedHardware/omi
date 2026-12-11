@@ -161,6 +161,11 @@ func (r *unitReport) print(out *printer) {
 		out.f("FLOOR %d recorded case(s), the unit's floor is %d\n", r.Total, r.CaseFloor)
 	}
 	if r.Mutants != nil {
+		for _, result := range r.Mutants.Results {
+			if result.Kind == "package_test" {
+				out.f("PACKAGE-TEST-KILL %s %s %s\n", result.label(), result.TestPackage, result.KilledBy)
+			}
+		}
 		for _, survivor := range r.Mutants.Survivors {
 			out.f("SURVIVED %s\n", survivor)
 		}

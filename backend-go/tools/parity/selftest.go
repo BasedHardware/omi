@@ -241,7 +241,9 @@ func selftest(cases []*caseFile, mutations []comparatorMutation) (map[string]*mu
 			baseline.Body = map[string]any{"members": []any{"b", "a"}, "id": strings.Repeat("b", 32)}
 		}
 		goWindow := window{from: time.Time{}, to: time.Time{}}
-		clean, err := one.compare(baseline, goWindow)
+		// Recorded outcomes already contain token digests. The token selftest
+		// below exercises the raw Go response through compare.
+		clean, err := one.compareRecorded(base, baseline, goWindow)
 		if err != nil || len(clean.differences) != 0 {
 			missed = append(missed, one.ID+": the unmutated case did not compare cleanly")
 			continue
@@ -252,7 +254,7 @@ func selftest(cases []*caseFile, mutations []comparatorMutation) (map[string]*mu
 				continue
 			}
 			counts[m.ID].applied++
-			compared, err := one.compare(mutated, goWindow)
+			compared, err := one.compareRecorded(base, mutated, goWindow)
 			if err == nil && reports(compared, m.Expect) {
 				counts[m.ID].detected++
 				continue
@@ -296,6 +298,14 @@ func cmdSelftest(_ context.Context, t tree, args []string, stdout, stderr io.Wri
 	}
 	out := &printer{w: stdout}
 	status := exitOK
+	tokenApplied, tokenMissed := tokenSelftest()
+	out.f("TOKEN-SELFTEST applied=%d detected=%d missed=%d\n", tokenApplied, tokenApplied-len(tokenMissed), len(tokenMissed))
+	for _, miss := range tokenMissed {
+		out.f("MISSED %s\n", miss)
+	}
+	if len(tokenMissed) > 0 {
+		status = exitDiff
+	}
 	for _, id := range ids {
 		corp, err := loadCorpus(t.corpusDir(id))
 		if err != nil {

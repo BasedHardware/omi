@@ -17,7 +17,7 @@ func (f *finder) skipUnobservable(file *ast.File) {
 			return false
 		}
 		switch path {
-		case "log", "log/slog", "math":
+		case "log", "log/slog", "math", "strconv":
 			return true
 		}
 		return false
@@ -57,6 +57,7 @@ func (f *finder) skipUnobservable(file *ast.File) {
 				return false
 			}
 			a.skipEquivalentMath(call, f.skip)
+			a.skipEquivalentParseFloat(call, f.skip)
 		}
 		return true
 	})
@@ -216,6 +217,28 @@ func (a observation) skipEquivalentMath(call *ast.CallExpr, skip map[ast.Node]bo
 				skip[lit] = true
 			}
 		}
+	}
+}
+
+func (a observation) skipEquivalentParseFloat(call *ast.CallExpr, skip map[ast.Node]bool) {
+	fn := a.callee(call)
+	if fn == nil || fn.Pkg() == nil || fn.Pkg().Path() != "strconv" || fn.Name() != "ParseFloat" || len(call.Args) != 2 {
+		return
+	}
+	lit, ok := ast.Unparen(call.Args[1]).(*ast.BasicLit)
+	if !ok || lit.Kind != token.INT {
+		return
+	}
+	replacement, ok := changed(lit)
+	if !ok {
+		return
+	}
+	before, beforeErr := strconv.ParseInt(lit.Value, 0, 64)
+	after, afterErr := strconv.ParseInt(replacement, 0, 64)
+	// ParseFloat selects float32 only for bit size 32. Crossing that boundary
+	// can change rounding or errors. Other bit sizes take the same float64 path.
+	if beforeErr == nil && afterErr == nil && before != 32 && after != 32 {
+		skip[lit] = true
 	}
 }
 

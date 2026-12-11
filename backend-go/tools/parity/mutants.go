@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 )
 
 // mutantKillThreshold is the share of mutants the corpus must notice. parity/mutations.json
@@ -13,14 +17,15 @@ const mutantKillThreshold = 0.8
 
 // plannedMutant is one entry of the plan.json tools/mutate writes.
 type plannedMutant struct {
-	ID       string `json:"id"`
-	Operator string `json:"operator"`
-	File     string `json:"file"`
-	Line     int    `json:"line"`
-	Class    string `json:"class,omitempty"`
-	MustKill bool   `json:"must_kill"`
-	Detail   string `json:"detail"`
-	Overlay  string `json:"overlay"`
+	ID          string `json:"id"`
+	Operator    string `json:"operator"`
+	File        string `json:"file"`
+	Line        int    `json:"line"`
+	Class       string `json:"class,omitempty"`
+	MustKill    bool   `json:"must_kill"`
+	Detail      string `json:"detail"`
+	Overlay     string `json:"overlay"`
+	TestPackage string `json:"test_package,omitempty"`
 }
 
 type mutantPlan struct {
@@ -34,7 +39,7 @@ type mutantResult struct {
 	plannedMutant
 	// Outcome is killed, survived or unbuilt.
 	Outcome string `json:"outcome"`
-	// KilledBy is the first case that failed, and Kind why: a difference kind or "error".
+	// KilledBy names the first failing replay case or the failing Go test.
 	KilledBy string `json:"killed_by,omitempty"`
 	Kind     string `json:"kind,omitempty"`
 }
@@ -65,9 +70,8 @@ func readPlan(path, unit string) (*mutantPlan, error) {
 	return &plan, nil
 }
 
-// runMutants replays the corpus against each planned mutant. A mutant is killed by the first
-// case that fails or cannot run; it survives when every case passes. The unmutated draft
-// must already pass every case, or a failure says nothing about the mutant.
+// runMutants replays every planned mutant. A surviving adapter or mount mutant can
+// also be killed by a package test that passes on the unmutated draft.
 func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cases []*caseFile, opts runOptions, baseline *unitReport) (*mutantTally, error) {
 	if opts.overlay != "" {
 		return nil, fmt.Errorf("-mutants and -overlay cannot be combined: the baseline must be the working tree")
@@ -80,6 +84,7 @@ func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cas
 		return nil, err
 	}
 	tally := &mutantTally{Results: make([]mutantResult, 0, len(plan.Mutants))}
+	testedPackages := map[string]bool{}
 	for _, m := range plan.Mutants {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -90,6 +95,9 @@ func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cas
 			result.Outcome, result.Kind = "unbuilt", firstLine(err.Error())
 			tally.Unbuilt++
 			tally.Results = append(tally.Results, result)
+			if m.MustKill {
+				tally.MustKill = append(tally.MustKill, result.label())
+			}
 			continue
 		}
 		sess.schema = schema
@@ -102,9 +110,75 @@ func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cas
 		if err := stop(); err != nil {
 			return nil, fmt.Errorf("stop mutant %s: %w", m.ID, err)
 		}
+		if result.Outcome == "survived" && !m.MustKill && m.TestPackage != "" {
+			if !testedPackages[m.TestPackage] {
+				failed, err := runPackageTests(ctx, t, m.TestPackage, "")
+				if err != nil {
+					return nil, fmt.Errorf("baseline package %s: %w", m.TestPackage, err)
+				}
+				if failed != "" {
+					return nil, fmt.Errorf("baseline package %s: %s fails without a mutant", m.TestPackage, failed)
+				}
+				testedPackages[m.TestPackage] = true
+			}
+			failed, err := runPackageTests(ctx, t, m.TestPackage, m.Overlay)
+			if err != nil {
+				return nil, fmt.Errorf("mutant %s package %s: %w", m.ID, m.TestPackage, err)
+			}
+			if failed != "" {
+				result.Outcome, result.KilledBy, result.Kind = "killed", failed, "package_test"
+			}
+		}
 		tally.record(result)
 	}
 	return tally, nil
+}
+
+func runPackageTests(ctx context.Context, t tree, pkg, overlay string) (string, error) {
+	args := []string{"test", "-json", "-count=1"}
+	if overlay != "" {
+		args = append(args, "-overlay", overlay)
+	}
+	cmd := exec.CommandContext(ctx, "go", append(args, pkg)...)
+	cmd.Dir = t.goPath("")
+	output, err := cmd.Output()
+	if err == nil {
+		return "", nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		failed, parseErr := failedGoTest(bytes.NewReader(output))
+		if parseErr != nil {
+			return "", parseErr
+		}
+		if failed != "" {
+			return failed, nil
+		}
+	}
+	return "", fmt.Errorf("go test did not report a failed test: %w\n%s", err, output)
+}
+
+func failedGoTest(out io.Reader) (string, error) {
+	events := json.NewDecoder(out)
+	for {
+		var event struct {
+			Action string `json:"Action"`
+			Test   string `json:"Test"`
+		}
+		err := events.Decode(&event)
+		if errors.Is(err, io.EOF) {
+			return "", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("read go test events: %w", err)
+		}
+		if event.Action == "fail" && event.Test != "" {
+			return event.Test, nil
+		}
+	}
 }
 
 func mutationDifference(baseline, mutant caseResult) string {
