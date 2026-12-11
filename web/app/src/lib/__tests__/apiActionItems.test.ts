@@ -32,7 +32,7 @@ describe('batch action-item deletion', () => {
       await deleteActionItemsBatch([]);
       expect(fetch).not.toHaveBeenCalled();
       await deleteActionItemsBatch([...ids, ids[0]]);
-      expect(batches.map((batch) => batch.length)).toEqual([500, 500, 1]);
+      expect(batches.map((batch) => batch.length)).toEqual([499, 499, 3]);
       expect(batches.flat()).toEqual(ids);
       expect(invalidated).toHaveBeenCalledTimes(1);
       expect(invalidated).toHaveBeenCalledWith(invalidationPatterns.actionItems);
@@ -49,7 +49,7 @@ describe('batch action-item deletion', () => {
       const unsubscribe = onCacheInvalidation(invalidated);
       const fetch = vi
         .spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce(success(ids.slice(0, 500)))
+        .mockResolvedValueOnce(success(ids.slice(0, 499)))
         .mockResolvedValueOnce(
           status === 200 ? success(['unrelated']) : new Response('{}', { status }),
         );

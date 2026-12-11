@@ -572,12 +572,13 @@ export async function deleteActionItem(id: string): Promise<void> {
 }
 
 // Each vector mutation updates the same owner partition. Keep only one batch
-// in flight, bounded by the server's locked-item preflight page size.
+// in flight, bounded to 499 IDs so the server commits all deletes in one
+// Firestore write batch before vector and reminder cleanup.
 export async function deleteActionItemsBatch(ids: string[]): Promise<void> {
   const unique = [...new Set(ids)];
   if (!unique.length) return;
 
-  const pageSize = 500;
+  const pageSize = 499;
   try {
     for (let start = 0; start < unique.length; start += pageSize) {
       const batch = unique.slice(start, start + pageSize);
