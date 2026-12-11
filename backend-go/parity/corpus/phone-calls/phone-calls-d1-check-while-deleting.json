@@ -52,7 +52,7 @@
         "match": {
           "method": "GET",
           "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
-          "query": {
+          "query_contains": {
             "PhoneNumber": "+15550100001"
           }
         },

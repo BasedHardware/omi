@@ -1,7 +1,6 @@
 package authsession
 
 import (
-	"context"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
@@ -10,7 +9,6 @@ import (
 
 const (
 	formContentType    = "application/x-www-form-urlencoded"
-	referralCookieName = "omi_desktop_referral"
 	localDevDefaultUID = "local-dev-user"
 )
 
@@ -53,7 +51,6 @@ type authorizeRequest struct {
 	method        string
 	selectAccount bool
 	acceptsHTML   bool
-	cookie        string
 }
 
 func decodeAuthorize(in apix.Input) (authorizeRequest, *apix.Error) {
@@ -78,7 +75,6 @@ func decodeAuthorize(in apix.Input) (authorizeRequest, *apix.Error) {
 	req.challenge, _ = lastQuery(in, "code_challenge")
 	req.method, _ = lastQuery(in, "code_challenge_method")
 	req.acceptsHTML = rules.AcceptsHTML(in.Header("accept"))
-	req.cookie, _ = rules.CookieValue(in.Header("cookie"), referralCookieName)
 	return req, nil
 }
 
@@ -190,21 +186,9 @@ type redirect struct {
 	page     string
 }
 
-// htmlBody is a page sent as it is. Output.Body is JSON, so the bytes go out as a stream
-// of one write (docs/ports/authsession/requests/apix-raw-body.md asks for a plain field).
-type htmlBody string
-
-// write is the Output.Stream of a page.
-func (h htmlBody) write(_ context.Context, w apix.StreamWriter) error {
-	if _, err := w.Write([]byte(h)); err != nil {
-		return err
-	}
-	return w.Flush()
-}
-
 func encodeRedirect(r redirect) apix.Output {
 	if r.page != "" {
-		return apix.Output{Status: 400, Stream: htmlBody(r.page).write, Header: map[string]string{
+		return apix.Output{Status: 400, Raw: []byte(r.page), Reason: ReasonLegacyClientPage, Header: map[string]string{
 			"Content-Type":            "text/html; charset=utf-8",
 			"Cache-Control":           "no-store",
 			"Referrer-Policy":         "no-referrer",
@@ -220,7 +204,7 @@ func encodeRedirect(r redirect) apix.Output {
 type page struct{ html string }
 
 func encodePage(p page) apix.Output {
-	return apix.Output{Status: 200, Stream: htmlBody(p.html).write, Header: map[string]string{
+	return apix.Output{Status: 200, Raw: []byte(p.html), Header: map[string]string{
 		"Content-Type":    "text/html; charset=utf-8",
 		"Cache-Control":   "no-store",
 		"Referrer-Policy": "no-referrer",

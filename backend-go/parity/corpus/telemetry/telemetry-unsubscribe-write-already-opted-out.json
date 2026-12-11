@@ -30,13 +30,16 @@
     "redis": {}
   },
   "id": "telemetry-unsubscribe-write-already-opted-out",
-  "normalize": [],
+  "normalize": [
+    "generated-id"
+  ],
   "python": {
     "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
     "recorder": "port-goldens/1"
   },
   "rules": [
-    "unsubscribe-write"
+    "unsubscribe-write",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

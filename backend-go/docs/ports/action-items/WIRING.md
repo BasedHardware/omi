@@ -1,8 +1,8 @@
 # Wiring: the worker side of `action_item_effects`
 
-The request side is built and tested (`internal/adapters/actionitemstore/effects.go`). This is
-what the worker has to do. Nothing here is built; the request is
-`requests/effects-job-family.md`.
+Admission and vector reconciliation live in `internal/adapters/actionitemstore`.
+The parity mount drains the vector worker against local Postgres, Firestore and a synthetic index.
+The [effects request](requests/effects-job-family.md) tracks production worker and provider wiring.
 
 ## The job
 
@@ -51,7 +51,3 @@ what the worker has to do. Nothing here is built; the request is
 ## Not decided here
 
 - Where the `Task Assignee Corrected` event goes (`requests/product-telemetry.md`).
-- Whether a deleted conversation's items get reminder cancels: Python's
-  `DELETE /v1/conversations/{id}/action-items` sends none (`routers/action_items.py:1004-1025`),
-  and `rules.EffectsOf(MutationDeleteConversation)` reproduces that. Adding `reminder` there is a
-  one-word change in `rules/decide.go` and a behaviour change for the client; it is not made.

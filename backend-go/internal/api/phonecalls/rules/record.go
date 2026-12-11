@@ -39,8 +39,6 @@ type Row struct {
 	Number string
 	// Hash is the phone_number_hash field, empty when absent.
 	Hash string
-	// Primary is true only for a stored boolean true.
-	Primary bool
 }
 
 // Find returns the id of the owner's record of a number: the first whose stored hash is the
@@ -57,20 +55,6 @@ func Find(rows []Row, number, hash string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// PrimaryIndex is the index of the owner's primary number: the first marked primary, else
-// the first of all; -1 when the owner has none.
-func PrimaryIndex(rows []Row) int {
-	for i, row := range rows {
-		if row.Primary {
-			return i
-		}
-	}
-	if len(rows) > 0 {
-		return 0
-	}
-	return -1
 }
 
 // FirstIsPrimary reports whether a new record is the primary: only the owner's first.

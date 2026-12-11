@@ -1,0 +1,138 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-notifications-registration-order-maximum",
+  "normalize": [
+    "server-timestamp-in-window",
+    "generated-id"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-notifications.fcm-token"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 5,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/4fd08e47459cec2338132f87978e85f4a1736c93b6825d1bca6c4ad375197ccb": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          }
+        }
+      },
+      "users/uid-test-user-notifications": {
+        "fields": {
+          "daily_summary_enabled": {
+            "booleanValue": true
+          },
+          "daily_summary_hour_local": {
+            "integerValue": "22"
+          },
+          "last_active_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "last_active_os": {
+            "stringValue": "ios"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "time_zone": {
+            "stringValue": "UTC"
+          }
+        }
+      },
+      "users/uid-test-user-notifications/fcm_tokens/ios_fixture": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "<server-timestamp>"
+          },
+          "registration_order": {
+            "integerValue": "9007199254740991"
+          },
+          "time_zone": {
+            "stringValue": "UTC"
+          },
+          "token": {
+            "stringValue": "fixture-token"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "user-notifications",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-user-notifications"
+      ],
+      [
+        "X-App-Platform",
+        "ios"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "fixture"
+      ]
+    ],
+    "json": {
+      "fcm_token": "fixture-token",
+      "registration_order": 9007199254740991,
+      "time_zone": "UTC"
+    },
+    "method": "POST",
+    "path": "/v1/users/fcm-token",
+    "query": []
+  }
+}

@@ -1,0 +1,706 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-1/candidates/closed": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "closed"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T23:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-closed"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-closed"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "resolved_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "rejected"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Previously decided"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/closed-duplicate": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "closed-duplicate"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T22:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-closed-duplicate"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-closed-duplicate"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Previously decided"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/duplicate": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "duplicate"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-duplicate"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-duplicate"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "  arrange boxes  "
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/eligible": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "eligible"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T19:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-eligible"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-eligible"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Eligible task"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/expired": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "expired"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T21:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-expired"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "idempotency_key": {
+            "stringValue": "key-expired"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Old task"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/low": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "low"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.79
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T20:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-low"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-low"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Low confidence"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/muted": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "muted"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-muted"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-muted"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Muted task"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/newer": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "newer"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-newer"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-newer"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Arrange boxes"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/task_attention_overrides/muted": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "dedupe_key": {
+            "stringValue": "candidate_8fdb32ddbb0c798822b914a583072e97"
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-03T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "workflow_mode": {
+            "stringValue": "write"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-candidate-list-suggested",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "staged-tasks.candidates",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "candidates": [
+        {
+          "account_generation": 3,
+          "candidate_id": "newer",
+          "capture_confidence": 0.9,
+          "compatibility": null,
+          "created_at": "2026-01-02T03:00:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "evidence-newer",
+              "kind": "external",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-newer",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": null,
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "task",
+          "task_change": {
+            "description": "Arrange boxes",
+            "due": null,
+            "due_at": null,
+            "due_confidence": null,
+            "owner": "unknown",
+            "priority": null,
+            "recurrence_parent_id": null,
+            "recurrence_rule": null
+          },
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": null
+        },
+        {
+          "account_generation": 3,
+          "candidate_id": "eligible",
+          "capture_confidence": 0.9,
+          "compatibility": null,
+          "created_at": "2026-01-01T19:00:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "evidence-eligible",
+              "kind": "external",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-eligible",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": null,
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "task",
+          "task_change": {
+            "description": "Eligible task",
+            "due": null,
+            "due_at": null,
+            "due_confidence": null,
+            "owner": "unknown",
+            "priority": null,
+            "recurrence_parent_id": null,
+            "recurrence_rule": null
+          },
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": null
+        }
+      ],
+      "has_more": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 14,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/candidates",
+    "query": [
+      [
+        "surface",
+        "suggested"
+      ],
+      [
+        "limit",
+        "2"
+      ],
+      [
+        "status",
+        "expired"
+      ],
+      [
+        "offset",
+        "5"
+      ]
+    ]
+  }
+}

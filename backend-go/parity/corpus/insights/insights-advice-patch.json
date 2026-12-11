@@ -1,0 +1,86 @@
+{
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/advice/dismissed": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Drink water."
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          },
+          "id": {
+            "stringValue": "dismissed"
+          },
+          "is_dismissed": {
+            "booleanValue": true
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      },
+      "users/uid-test-insights/advice/item": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "content": {
+            "stringValue": "Pause for a stretch."
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          },
+          "id": {
+            "stringValue": "item"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-advice-patch",
+  "normalize": [],
+  "rules": [
+    "insights.advice_patch"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "is_dismissed": true
+    },
+    "method": "PATCH",
+    "path": "/v1/advice/item",
+    "query": []
+  }
+}

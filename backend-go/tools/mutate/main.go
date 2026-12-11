@@ -4,7 +4,8 @@
 // Each mutant is one changed file and a `go build -overlay` file that swaps it in: the
 // working tree never changes. A mutant that does not compile is discarded and the next
 // candidate takes its place. The parity runner (tools/parity run -mutants) builds
-// cmd/parityd with each overlay and replays the corpus; this tool runs nothing itself.
+// cmd/parityd with each overlay, replays the corpus, and can also test adapter or
+// production mount packages when replay does not kill the mutant.
 //
 //	mutate -unit <id> -out <dir> [-seed N] [-max 20]
 //
@@ -42,6 +43,8 @@ type mutant struct {
 	Class    string `json:"class,omitempty"`
 	MustKill bool   `json:"must_kill"`
 	Detail   string `json:"detail"`
+	// TestPackage is the secondary oracle, when one applies.
+	TestPackage string `json:"test_package,omitempty"`
 	// Overlay is the absolute path of the `go build -overlay` file.
 	Overlay string `json:"overlay"`
 }
@@ -169,8 +172,24 @@ func try(ctx context.Context, root, outDir, id string, c candidate) (mutant, boo
 	}
 	return mutant{
 		ID: id, Operator: c.Operator, File: c.file, Line: c.Line, Class: c.Class, MustKill: c.Class != "",
-		Detail: c.Detail, Overlay: overlay,
+		Detail: c.Detail, TestPackage: secondaryOracle(c.file, c.Class), Overlay: overlay,
 	}, true, nil
+}
+
+func secondaryOracle(file, class string) string {
+	if class != "" {
+		return ""
+	}
+	rel := strings.TrimPrefix(file, goDir+"/")
+	if strings.HasPrefix(rel, "internal/adapters/") ||
+		(filepath.Dir(rel) == "cmd/apid" && strings.HasPrefix(filepath.Base(rel), "mount_")) {
+		return packagePath(file)
+	}
+	return ""
+}
+
+func packagePath(file string) string {
+	return "./" + filepath.ToSlash(filepath.Dir(strings.TrimPrefix(file, goDir+"/")))
 }
 
 func orDash(text string) string {
@@ -224,11 +243,9 @@ func writeMutant(root, dir string, c candidate) (string, error) {
 	return overlay, os.WriteFile(overlay, data, 0o600)
 }
 
-// compiles reports whether the mutated file's package still builds and vets clean enough to
-// run: an unused variable or import left by a deleted statement is a compile error.
+// compiles reports whether the mutated file's package still builds.
 func compiles(ctx context.Context, root, file, overlay string) bool {
-	pkg := "./" + filepath.ToSlash(filepath.Dir(strings.TrimPrefix(file, goDir+"/")))
-	cmd := exec.CommandContext(ctx, "go", "build", "-overlay", overlay, "-o", os.DevNull, pkg)
+	cmd := exec.CommandContext(ctx, "go", "build", "-overlay", overlay, "-o", os.DevNull, packagePath(file))
 	cmd.Dir = filepath.Join(root, goDir)
 	return cmd.Run() == nil
 }

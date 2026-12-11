@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -114,6 +115,38 @@ func TestKitMountsWithTestAuthenticatorsAndRefusesWithoutAGateOrLimiter(t *testi
 	call := CallForTest(t, "uid-test-1")
 	if call.Tenant() != "uid-test-1" || call.Err() != nil || len(call.Operation("step")) != 32 {
 		t.Fatalf("CallForTest: tenant %q err %v", call.Tenant(), call.Err())
+	}
+}
+
+type fixtureFence struct{}
+
+func (fixtureFence) Name() string { return "fixture" }
+
+func (fixtureFence) For(string, string, apix.Policy) (apix.Admit, error) {
+	return func(_ context.Context, p apix.Principal, _ apix.Input) (apix.Principal, *apix.Error) {
+		p.Keys = []string{"openai"}
+		return p, nil
+	}, nil
+}
+
+func TestKitValidatedKeys(t *testing.T) {
+	t.Parallel()
+	if got := CallForTest(t, "uid-test-1", "openai", "openrouter").Principal().Keys; !slices.Equal(got, []string{"openai", "openrouter"}) {
+		t.Fatalf("CallForTest keys = %q", got)
+	}
+
+	unit := manifestUnit(func(r *apix.Route) {
+		r.Handle = func(_ context.Context, call apix.Call, _ apix.Input) (apix.Output, error) {
+			return apix.Output{Body: call.Principal().Keys}, nil
+		}
+	})
+	kit := Open(t, unit, Deps{Gate: OpenGate{}, Limiter: Unlimited{}, Fences: []apix.Fence{fixtureFence{}}})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, unit.Routes[0].Pattern, nil)
+	r.Header.Set("Authorization", Bearer("uid-test-1"))
+	w := httptest.NewRecorder()
+	kit.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Body.String() != `["openai"]` {
+		t.Fatalf("mounted handler answered %d %s", w.Code, w.Body)
 	}
 }
 

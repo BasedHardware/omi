@@ -63,7 +63,7 @@ func (p *Pointers) Resolve(ctx context.Context, call apix.Call, channel rules.Ch
 	switch {
 	case err != nil:
 		miss = rules.MissInvalid
-	case found:
+	case found && rules.AcceptCached(release.Pointer.Generation, p.seen(channel)):
 		p.raise(channel, release.Pointer.Generation)
 		// A failed cache write is counted by the cache and changes nothing served here.
 		if rememberErr := p.cache.Remember(ctx, call, release, serving); rememberErr != nil && call.Err() != nil {
@@ -71,7 +71,7 @@ func (p *Pointers) Resolve(ctx context.Context, call apix.Call, channel rules.Ch
 		}
 		return updates.PointerLookup{Found: true, Release: release, Source: rules.SourcePointer}
 	}
-	if lastGood, _, _, ok := p.cache.LastGood(ctx, call, rules.MacOS, channel); ok {
+	if lastGood, _, _, ok := p.cache.LastGood(ctx, call, rules.MacOS, channel); ok && rules.AcceptCached(lastGood.Pointer.Generation, p.seen(channel)) {
 		return updates.PointerLookup{Found: true, Release: lastGood, Source: rules.SourcePointerLKG}
 	}
 	return updates.PointerLookup{Miss: miss}

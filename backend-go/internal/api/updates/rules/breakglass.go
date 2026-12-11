@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -90,6 +91,8 @@ func CheckIncident(i Incident) *RefusalError {
 		}
 	}
 	switch {
+	case i.Operation != Rollback && i.Operation != Rollout:
+		return refuse(RefusalState, "operation")
 	case !incidentURL(i.IncidentURL):
 		return refuse(RefusalState, "incident_url_form")
 	case !requestID(i.RequestID):
@@ -159,6 +162,9 @@ func DecideBreakglass(i Incident, f BreakglassFacts, now time.Time) (BreakglassR
 	pointer, changed, err := BuildPointer(f.Pointer, target, move, now)
 	if err != nil {
 		return BreakglassResult{}, err
+	}
+	if f.Control.ControlGeneration == math.MaxInt64 {
+		return BreakglassResult{}, refuse(RefusalGeneration, "generation_exhausted")
 	}
 	paused := *f.Control
 	paused.PromotionEnabled = false

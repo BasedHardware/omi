@@ -2122,17 +2122,25 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
             )
             stale_guard = late_subscription_event.guard_enabled()
-            if (
-                new_subscription
-                and stale_guard
-                and is_paid_plan(new_subscription.plan)
-                and await run_blocking(stripe_executor, late_subscription_event.paid_snapshot_is_late, subscription_obj)
-            ):
-                logger.info(
-                    f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
-                    "Stripe no longer reports the subscription as active."
+            if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
+                live_subscription = await run_blocking(
+                    stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
                 )
-                return {"status": "success", "message": "Late subscription event ignored."}
+                if live_subscription is not None:
+                    if live_subscription.get('status') not in late_subscription_event.LIVE_PAID_STATUSES:
+                        logger.info(
+                            f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
+                            "Stripe no longer reports the subscription as active."
+                        )
+                        return {"status": "success", "message": "Late subscription event ignored."}
+                    logger.info(
+                        f"Projecting live state for late {event['type']} (sub {subscription_obj.get('id')}) "
+                        f"for user {uid}: a newer paid snapshot already landed."
+                    )
+                    subscription_obj = live_subscription
+                    new_subscription = _build_subscription_from_stripe_object(
+                        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+                    )
             if new_subscription:
                 if (
                     is_paid_plan(new_subscription.plan)

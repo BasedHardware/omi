@@ -20,7 +20,7 @@ eligible readers enrolled. Eligibility is checked before the arm so all arms see
 free plan, no Stripe customer, no Google Play history, still trial-eligible, a build that buys through
 Stripe (Play-billing builds are left out, because a 30-day Play trial needs a Play offer), a USD
 checkout (the coupon is USD only), no new-owner window opened outside this test, and not enrolled by
-another paywall experiment: `onboarding-superwall-paywall` in either of its arms, or any rule named in
+another paywall experiment: `superwall-paywalls` in either of its arms, or any rule named in
 the payload `{"exclusive_with": [...]}`. A Google Play build never asks.
 
 **Arms.** Equal thirds by `sha1("paywall-decline-offer-arm.{uid}")`, independent of the rollout hash,

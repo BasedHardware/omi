@@ -1,0 +1,684 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams-other/processing_attention_items/unseen": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "unseen"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "unseen"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/conversations/aged": {
+        "fields": {
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Aged failure"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-workstreams/conversations/expired": {
+        "fields": {
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Expired failure"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-workstreams/conversations/resolved": {
+        "fields": {
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "overview": {
+                  "stringValue": "Completed summary"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-workstreams/conversations/seen": {
+        "fields": {
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Fallback title"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-workstreams/conversations/seen/processing_retry_claims/f21a6a5ab0c5c1c4b1a5c01e5847172171c3edce85317bc778bb67af4d5d9997": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "lease_expires_at": {
+            "timestampValue": "2030-01-15T19:00:00Z"
+          },
+          "operation_id": {
+            "stringValue": "retry-active"
+          },
+          "state": {
+            "stringValue": "in_progress"
+          }
+        }
+      },
+      "users/uid-test-workstreams/conversations/unseen": {
+        "fields": {
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Fallback title"
+                }
+              }
+            }
+          },
+          "user_title": {
+            "stringValue": "User title"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/aged": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "aged"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-05T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "aged"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/expired": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "expired"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-05T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "recovery_structure_unavailable"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "expired"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": false
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/inactive": {
+        "fields": {
+          "active": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "inactive"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "inactive"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/resolved": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "resolved"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "resolved"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/seen": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "seen"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-05T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "seen"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "stringValue": "retry-active"
+                },
+                "state": {
+                  "stringValue": "in_progress"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": true
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/unseen": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "unseen"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "unseen"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-attention-seen-all",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.attention-seen",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 22,
+      "firestore_writes": 5,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-workstreams/processing_attention_items/aged": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "aged"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-05T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "aged"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": true
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/expired": {
+        "fields": {
+          "active": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "expired"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-05T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "expired_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "expiry_reason": {
+            "stringValue": "non_retryable_ttl"
+          },
+          "failure_code": {
+            "stringValue": "recovery_structure_unavailable"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "expired"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": false
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/resolved": {
+        "fields": {
+          "active": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "resolved"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "resolved"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "resolved_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": false
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-workstreams/processing_attention_items/unseen": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "conversation_id": {
+            "stringValue": "unseen"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "duration_seconds": {
+            "doubleValue": 84.0
+          },
+          "failure_code": {
+            "stringValue": "synthetic_failure"
+          },
+          "generation": {
+            "stringValue": "1:0:"
+          },
+          "id": {
+            "stringValue": "unseen"
+          },
+          "kind": {
+            "stringValue": "conversation_summary_failed"
+          },
+          "retry": {
+            "mapValue": {
+              "fields": {
+                "operation_id": {
+                  "nullValue": null
+                },
+                "state": {
+                  "stringValue": "none"
+                }
+              }
+            }
+          },
+          "retryable": {
+            "booleanValue": true
+          },
+          "seen": {
+            "booleanValue": true
+          },
+          "started_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          }
+        }
+      }
+    },
+    "headers": {},
+    "status": 204
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": {
+      "all": true
+    },
+    "method": "POST",
+    "path": "/v1/attention-items/seen",
+    "query": []
+  }
+}

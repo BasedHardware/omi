@@ -91,7 +91,7 @@ func TestBatchDeleteRefusesALockedItemBeforeDeletingAnything(t *testing.T) {
 	}
 }
 
-func TestConversationRoutesGateOnTheConversationThenReadCountAndDeleteItsItems(t *testing.T) {
+func TestConversationRoutesGateOnTheConversationThenReadAndCountItsItems(t *testing.T) {
 	t.Parallel()
 	a := serve(t, options{})
 	conversation := func(id string, fields map[string]any) request {
@@ -104,7 +104,6 @@ func TestConversationRoutesGateOnTheConversationThenReadCountAndDeleteItsItems(t
 	}
 	routes := []string{
 		"GET /v1/conversations/{conversation_id}/action-items", "GET /v1/conversations/{conversation_id}/action-items/count",
-		"DELETE /v1/conversations/{conversation_id}/action-items",
 	}
 	for _, route := range routes {
 		if missing := a.refused(t, a.call, route, conversation("never", nil)); missing.Status != 404 || missing.Detail != "Conversation not found" {
@@ -126,12 +125,6 @@ func TestConversationRoutesGateOnTheConversationThenReadCountAndDeleteItsItems(t
 	}
 	if counts := a.ok(t, routes[1], c1); counts["total"] != float64(2) || counts["completed"] != float64(1) || counts["incomplete"] != float64(1) {
 		t.Errorf("counts = %v", counts)
-	}
-	if deleted := a.ok(t, routes[2], c1); deleted["status"] != "Ok" || deleted["deleted_count"] != float64(3) {
-		t.Errorf("delete = %v: soft-deleted items of the conversation are removed too", deleted)
-	}
-	if a.stored(t, "open") != nil || a.stored(t, "removed") != nil || a.stored(t, "elsewhere") == nil {
-		t.Error("the conversation delete removed the wrong rows")
 	}
 }
 

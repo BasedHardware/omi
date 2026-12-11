@@ -1,0 +1,158 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/artifact_refs/artifact-1": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "artifact-1"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "brief"
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "uri": {
+            "stringValue": "synthetic:brief"
+          },
+          "version": {
+            "integerValue": "0"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/artifact_refs/older": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "older"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "brief"
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "uri": {
+            "stringValue": "synthetic:brief"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-artifact-list-skips-invalid-version",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.artifacts",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "artifact_id": "older",
+        "content_hash": "0123456789abcdef",
+        "created_at": "2030-01-14T23:00:00Z",
+        "evidence_event_ids": [],
+        "evidence_refs": [],
+        "kind": "document",
+        "logical_key": "brief",
+        "source_run_id": null,
+        "status": "draft",
+        "supersedes_artifact_id": null,
+        "uri": "synthetic:brief",
+        "version": 1,
+        "workstream_id": "thread"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/workstreams/thread/artifacts",
+    "query": [
+      [
+        "limit",
+        "2"
+      ]
+    ]
+  }
+}
