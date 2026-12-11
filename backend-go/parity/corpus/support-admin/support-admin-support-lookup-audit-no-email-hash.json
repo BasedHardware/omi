@@ -1,6 +1,7 @@
 {
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T08:00:00Z",
+    "clock": "2026-12-01T08:00:00Z",
     "faults": [],
     "firestore": {
       "supportData/fixture-supporter": {
@@ -17,11 +18,32 @@
   },
   "id": "support-admin-support-lookup-audit-no-email-hash",
   "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "SA-D15"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "Invalid support authentication"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
   "unit": "support-admin",
   "when": {
     "headers": [

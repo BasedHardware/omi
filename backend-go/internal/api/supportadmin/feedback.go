@@ -75,7 +75,7 @@ func (s service) feedbackContext(ctx context.Context, call apix.Call, req reques
 		EventID: req.attributes.EventID, ReportDate: req.attributes.ReportDate,
 	})
 	if err != nil {
-		return apix.Output{}, readError(err, "No feedback event")
+		return apix.Output{}, readError(err, absentRecordMessage(req.attributes))
 	}
 	if result.Turns == nil {
 		result.Turns = []ContextTurn{}

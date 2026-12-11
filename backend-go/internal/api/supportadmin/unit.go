@@ -191,15 +191,12 @@ func (s service) handle(r route) handler {
 		return r.run
 	}
 	return func(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
-		op, ok := s.ports.Identity.Operator(ctx, call)
+		op, ok := s.ports.Identity.Operator(ctx, call, r.content)
 		if !ok || op.Actor == "" {
 			return apix.Output{}, fault(403, apix.ReasonForbidden, "operator_required")
 		}
 		if r.content && !op.ActorVerified {
 			return apix.Output{}, fault(403, apix.ReasonForbidden, "operator_verification_required")
-		}
-		if r.auth == apix.AuthAdminKey && !r.content {
-			op.ActorVerified = false
 		}
 		op.Ticket, op.Reason = req.ticket, req.reason
 		id, err := s.ports.Audit.Start(ctx, call, AuditStart{Operator: op, Attributes: req.attributes, Target: req.target})

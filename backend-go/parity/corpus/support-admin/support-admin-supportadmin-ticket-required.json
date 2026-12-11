@@ -1,19 +1,56 @@
 {
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T08:00:00Z",
+    "clock": "2026-12-01T08:00:00Z",
     "faults": [],
-    "firestore": {},
+    "firestore": {
+      "adminData/uid-test-operator": {
+        "fields": {
+          "present": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
     "id_seed": 40,
     "providers": [],
     "redis": {}
   },
   "id": "support-admin-supportadmin-ticket-required",
   "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "SA-D5"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "current_speech_ms": {
+        "daily_ms": 0,
+        "three_day_ms": 0,
+        "weekly_ms": 0
+      },
+      "events": [],
+      "state": {},
+      "uid": "fixture-target"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "support-admin",
   "when": {
     "headers": [
@@ -23,7 +60,7 @@
       ],
       [
         "x-admin-user",
-        "fixture-operator"
+        "uid-test-operator"
       ],
       [
         "x-admin-assertion",

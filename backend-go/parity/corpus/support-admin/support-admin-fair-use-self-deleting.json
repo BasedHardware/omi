@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "account_deletions/uid-test-target": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "accepted"
+          }
+        }
+      },
+      "users/uid-test-target": {
+        "fields": {
+          "label": {
+            "stringValue": "Fixture account"
+          }
+        }
+      },
+      "users/uid-test-target/fair_use_state/current": {
+        "fields": {
+          "last_case_ref": {
+            "stringValue": "ABCDEF123456"
+          },
+          "stage": {
+            "stringValue": "warning"
+          }
+        }
+      }
+    },
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "support-admin-fair-use-self-deleting",
+  "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SA-self-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "accepted"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-target"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/fair-use/status",
+    "query": []
+  }
+}

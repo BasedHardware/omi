@@ -79,7 +79,7 @@ func (s service) resolve(ctx context.Context, call apix.Call, req *request) erro
 	}
 	message := recordMissing(req.attributes.TargetSource)
 	if errors.Is(err, ErrNotFound) {
-		return missing(message)
+		return missing(absentRecordMessage(req.attributes))
 	}
 	if err != nil {
 		return unavailable(readFailure(req.attributes.TargetSource))
@@ -90,6 +90,17 @@ func (s service) resolve(ctx context.Context, call apix.Call, req *request) erro
 	}
 	req.target = uid
 	return nil
+}
+
+func absentRecordMessage(attrs Attributes) string {
+	switch attrs.Route {
+	case "/v1/admin/fair-use/case/{case_ref}":
+		return "Case " + attrs.CaseRef + " not found"
+	case "/v1/admin/feedback/events/{event_id}/context":
+		return "No feedback event " + attrs.EventID
+	default:
+		return recordMissing(attrs.TargetSource)
+	}
 }
 
 func recordMissing(source string) string {

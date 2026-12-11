@@ -1,6 +1,7 @@
 {
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T08:00:00Z",
+    "clock": "2026-12-01T08:00:00Z",
     "faults": [],
     "firestore": {
       "account_deletions/fixture-target": {
@@ -10,10 +11,42 @@
           }
         }
       },
+      "adminData/uid-test-operator": {
+        "fields": {
+          "present": {
+            "booleanValue": true
+          }
+        }
+      },
       "feedback_events/fixture-event": {
         "fields": {
+          "created_at": {
+            "timestampValue": "2026-11-30T09:00:00Z"
+          },
+          "id": {
+            "stringValue": "fixture-event"
+          },
+          "surface": {
+            "stringValue": "memory"
+          },
+          "target_id": {
+            "stringValue": "fixture-memory"
+          },
+          "target_kind": {
+            "stringValue": "memory"
+          },
           "uid": {
             "stringValue": "fixture-target"
+          },
+          "value": {
+            "integerValue": "-1"
+          }
+        }
+      },
+      "users/fixture-target": {
+        "fields": {
+          "label": {
+            "stringValue": "Fixture account"
           }
         }
       }
@@ -24,11 +57,36 @@
   },
   "id": "support-admin-feedback-context-target-deleting",
   "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "SA-D7"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "event_id": "fixture-event",
+      "target_id": "fixture-memory",
+      "target_kind": "memory",
+      "turns": [],
+      "unavailable": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "support-admin",
   "when": {
     "headers": [
@@ -38,7 +96,7 @@
       ],
       [
         "x-admin-user",
-        "fixture-operator"
+        "uid-test-operator"
       ],
       [
         "x-admin-assertion",

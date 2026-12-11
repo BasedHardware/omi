@@ -1,0 +1,75 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {},
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "support-admin-flagged-invalid-limit",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SA-flagged-limit"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "le": 200
+          },
+          "input": "201",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be less than or equal to 200",
+          "type": "less_than_equal"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "uid-test-operator"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/admin/fair-use/flagged",
+    "query": [
+      [
+        "limit",
+        "201"
+      ]
+    ]
+  }
+}

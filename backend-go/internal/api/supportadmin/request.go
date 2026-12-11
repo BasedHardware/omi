@@ -22,6 +22,14 @@ func invalid(detail string) *apix.Error     { return fault(422, apix.ReasonInval
 func missing(detail string) *apix.Error     { return fault(404, reasonNotFound, detail) }
 func unavailable(detail string) *apix.Error { return fault(503, reasonUnavailable, detail) }
 
+func validationError(source, field, kind, msg string, input any, bounds map[string]any) *apix.Error {
+	detail := map[string]any{"loc": []string{source, field}, "type": kind, "msg": msg, "input": input}
+	if bounds != nil {
+		detail["ctx"] = bounds
+	}
+	return fault(422, apix.ReasonInvalidRequest, []map[string]any{detail})
+}
+
 func operatorField(raw, name string, limit int, optional bool) (string, *apix.Error) {
 	value := strings.TrimSpace(percentDecode(raw))
 	if value == "" && !optional {
@@ -152,8 +160,13 @@ func queryLimit(in apix.Input, fallback, low, high int, clamp bool) (int, *apix.
 		return fallback, nil
 	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n > high || (n < low && !clamp) {
-		return 0, invalid("Invalid limit")
+	switch {
+	case err != nil:
+		return 0, validationError("query", "limit", "int_parsing", "Input should be a valid integer, unable to parse string as an integer", raw, nil)
+	case n > high:
+		return 0, validationError("query", "limit", "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(high), raw, map[string]any{"le": high})
+	case n < low && !clamp:
+		return 0, validationError("query", "limit", "greater_than_equal", "Input should be greater than or equal to "+strconv.Itoa(low), raw, map[string]any{"ge": low})
 	}
 	return max(low, n), nil
 }
@@ -209,7 +222,7 @@ func allIn(value, alphabet string) bool {
 func decodeChunk(in apix.Input) (request, *apix.Error) {
 	var input struct {
 		UID    string  `json:"uid"`
-		Window *int32  `json:"window"`
+		Window *int64  `json:"window"`
 		After  *string `json:"after"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(in.Body))
@@ -218,13 +231,29 @@ func decodeChunk(in apix.Input) (request, *apix.Error) {
 		return request{}, invalid("Invalid recording diagnostics lookup")
 	}
 	uid, ok := ParseTarget(input.UID)
+	if !ok && input.UID == "" {
+		return request{}, validationError("body", "uid", "string_too_short", "String should have at least 1 character", input.UID, map[string]any{"min_length": 1})
+	}
+	if utf8.RuneCountInString(input.UID) > 128 {
+		return request{}, validationError("body", "uid", "string_too_long", "String should have at most 128 characters", input.UID, map[string]any{"max_length": 128})
+	}
 	if !ok || !allIn(input.UID, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") {
-		return request{}, invalid("Invalid target uid")
+		const pattern = "^[A-Za-z0-9_-]+$"
+		return request{}, validationError("body", "uid", "string_pattern_mismatch", "String should match pattern '"+pattern+"'", input.UID, map[string]any{"pattern": pattern})
 	}
-	if input.Window == nil || *input.Window < 0 || (input.After != nil && !digest(*input.After)) {
-		return request{}, invalid("Invalid recording diagnostics window or cursor")
+	const maxWindow = 2147483647
+	switch {
+	case input.Window == nil:
+		return request{}, validationError("body", "window", "missing", "Field required", nil, nil)
+	case *input.Window < 0:
+		return request{}, validationError("body", "window", "greater_than_equal", "Input should be greater than or equal to 0", *input.Window, map[string]any{"ge": 0})
+	case *input.Window > maxWindow:
+		return request{}, validationError("body", "window", "less_than_equal", "Input should be less than or equal to 2147483647", *input.Window, map[string]any{"le": maxWindow})
+	case input.After != nil && !digest(*input.After):
+		const pattern = "^[0-9a-f]{64}$"
+		return request{}, validationError("body", "after", "string_pattern_mismatch", "String should match pattern '"+pattern+"'", *input.After, map[string]any{"pattern": pattern})
 	}
-	chunk := ChunkQuery{Window: *input.Window}
+	chunk := ChunkQuery{Window: int32(*input.Window)}
 	if input.After != nil {
 		chunk.After = *input.After
 	}

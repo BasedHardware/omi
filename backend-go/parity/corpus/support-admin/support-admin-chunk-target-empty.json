@@ -1,0 +1,86 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "adminData/uid-test-operator": {
+        "fields": {
+          "present": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-target": {
+        "fields": {
+          "label": {
+            "stringValue": "Fixture account"
+          }
+        }
+      }
+    },
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "support-admin-chunk-target-empty",
+  "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SA-chunk-page"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "next": null,
+      "report": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "uid-test-operator"
+      ],
+      [
+        "x-admin-assertion",
+        "fixture-admin-assertion"
+      ],
+      [
+        "x-support-ticket",
+        "fixture-ticket"
+      ],
+      [
+        "x-support-reason",
+        "Review%20record"
+      ]
+    ],
+    "json": {
+      "uid": "uid-test-target",
+      "window": 1
+    },
+    "method": "POST",
+    "path": "/v1/admin/chunk-diagnostics/lookup",
+    "query": []
+  }
+}
