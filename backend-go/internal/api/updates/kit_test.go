@@ -166,11 +166,10 @@ func serveOn(ctx context.Context, t *testing.T, unit apix.Unit, r request) respo
 		if route.Method != r.method || route.Pattern != r.pattern {
 			continue
 		}
-		principal := apix.Principal{Class: apix.AuthNone}
-		if r.uid != "" {
-			principal = apix.Principal{Class: apix.AuthFirebaseUser, Tenant: r.uid}
-		}
-		call := apix.CallForTest(t, apix.TestCall{Principal: principal, Unit: unit.Name, Method: r.method, Pattern: r.pattern})
+		call := apix.CallForTest(t, apix.TestCall{
+			Principal: apix.Principal{Class: apix.AuthNone}, AudienceUID: r.uid,
+			Unit: unit.Name, Method: r.method, Pattern: r.pattern,
+		})
 		allowed := map[string]bool{}
 		for _, name := range route.Policy.Headers {
 			allowed[name] = true

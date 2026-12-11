@@ -1,10 +1,17 @@
 package updates_test
 
 import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -14,7 +21,7 @@ func TestEveryRouteIsDeclaredOnceWithAFullPolicy(t *testing.T) {
 		t.Errorf("unit name %q", unit.Name)
 	}
 	want := map[string]apix.AuthClass{
-		"GET /v2/firmware/latest":                      apix.AuthFirebaseUser,
+		"GET /v2/firmware/latest":                      apix.AuthNone,
 		"GET /v2/firmware/stable":                      apix.AuthNone,
 		"GET /v2/firmware/version":                     apix.AuthNone,
 		"GET /v2/desktop/appcast.xml":                  apix.AuthNone,
@@ -52,18 +59,73 @@ func TestEveryRouteIsDeclaredOnceWithAFullPolicy(t *testing.T) {
 func TestTheNewestFirmwareCheckAcceptsAnAccountOrNoneAndReadsOnlyTheChannelHeader(t *testing.T) {
 	for _, route := range (&world{}).unit(t).Routes {
 		if route.Pattern != "/v2/firmware/latest" {
-			if len(route.Policy.Headers) != 0 {
+			if route.Policy.OptionalFirebaseAudience || len(route.Policy.Headers) != 0 {
 				t.Errorf("%s reads headers %v", route.Pattern, route.Policy.Headers)
 			}
 			continue
 		}
 		auth := route.Policy.Auth
-		if len(auth) != 2 || auth[0] != apix.AuthFirebaseUser || auth[1] != apix.AuthNone {
-			t.Errorf("auth = %v; an unverified caller must stay anonymous, not be refused", auth)
+		if len(auth) != 1 || auth[0] != apix.AuthNone || !route.Policy.OptionalFirebaseAudience {
+			t.Errorf("auth = %v, optional Firebase audience = %t", auth, route.Policy.OptionalFirebaseAudience)
 		}
 		if len(route.Policy.Headers) != 1 || route.Policy.Headers[0] != "X-Omi-App-Channel" {
 			t.Errorf("headers = %v", route.Policy.Headers)
 		}
+	}
+}
+
+type firmwareAudienceVerifier struct {
+	status int
+	calls  int
+}
+
+func (v *firmwareAudienceVerifier) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix.Principal, *apix.Error) {
+	v.calls++
+	if v.status != 0 {
+		return apix.Principal{}, &apix.Error{Status: v.status}
+	}
+	return apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "uid-test-firmware"}, nil
+}
+
+func TestFirmwareLatestMountsAndVerifiesOnlyWhenTheReleaseNeedsAnAudience(t *testing.T) {
+	for _, tc := range []struct {
+		name, credential string
+		restricted       bool
+		verifierStatus   int
+		wantStatus       int
+		wantCalls        int
+	}{
+		{name: "anonymous", restricted: true, wantStatus: http.StatusNotFound},
+		{name: "verified", credential: "Bearer test", restricted: true, wantStatus: http.StatusOK, wantCalls: 1},
+		{name: "invalid", credential: "Bearer test", restricted: true, verifierStatus: http.StatusUnauthorized, wantStatus: http.StatusNotFound, wantCalls: 1},
+		{name: "outage", credential: "Bearer test", restricted: true, verifierStatus: http.StatusServiceUnavailable, wantStatus: http.StatusNotFound, wantCalls: 1},
+		{name: "public release", credential: "Bearer test", wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := "<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.19\nKEY_VALUE_END -->"
+			if tc.restricted {
+				body = fmt.Sprintf("<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.19\nallow_uid_sha256: %x\nrollout_percent: 0\nKEY_VALUE_END -->",
+					sha256.Sum256([]byte("uid-test-firmware")))
+			}
+			w := &world{lists: feedLists(updates.FeedFirmware, []rules.Release{{
+				Tag: "Omi_CV1_v3.0.19", Body: body, PublishedAt: "2026-11-21T00:00:00Z",
+				Assets: []rules.Asset{{Name: "omi-ota.zip", URL: "https://example.invalid/firmware.zip"}},
+			}})}
+			verifier := &firmwareAudienceVerifier{status: tc.verifierStatus}
+			auth := make(apix.Authenticators)
+			auth[apix.AuthFirebaseUser] = verifier
+			kit := apitest.Open(t, w.unit(t), apitest.Deps{
+				Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
+				Auth: auth,
+			})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/firmware/latest?device_model=Omi+CV+1&firmware_revision=3.0.0&hardware_revision=rev&manufacturer_name=Omi", nil)
+			req.Header.Set("Authorization", tc.credential)
+			res := httptest.NewRecorder()
+			kit.Handler().ServeHTTP(res, req)
+			if res.Code != tc.wantStatus || verifier.calls != tc.wantCalls {
+				t.Errorf("status = %d, verifier calls = %d, want %d and %d", res.Code, verifier.calls, tc.wantStatus, tc.wantCalls)
+			}
+		})
 	}
 }
 
