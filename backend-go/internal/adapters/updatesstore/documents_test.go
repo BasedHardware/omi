@@ -70,8 +70,15 @@ func TestBetaCandidateCannotCommitAcrossAPauseAndResume(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const desktopFeed = "github_releases_desktop"
+	cachedList := "[" + string(release("v0.11.299+11299-macos")) + "]"
+	b.seed(desktopFeed, cachedList)
+	b.seed(desktopFeed+":lkg", cachedList)
 	if _, err := registry.Admit(ctx, call, candidate, captured); err == nil {
 		t.Fatal("committed with evidence captured before the fence changed")
+	}
+	if value, ok := b.value(desktopFeed); !ok || value != cachedList {
+		t.Fatal("rejected promotion changed the live GitHub release list")
 	}
 	if _, found, err := registry.Release(ctx, call, tag); found || err != nil {
 		t.Fatalf("stale attempt retained a manifest: found=%t, err=%v", found, err)
@@ -84,9 +91,14 @@ func TestBetaCandidateCannotCommitAcrossAPauseAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, retry := range []bool{false, true} {
+		b.seed(desktopFeed, cachedList)
 		receipt, err := registry.Admit(ctx, call, candidate, current)
 		if err != nil || receipt.Generation != 1 || receipt.Idempotent != retry {
 			t.Fatalf("admit retry=%t: %+v, %v", retry, receipt, err)
+		}
+		b.wantAbsent(desktopFeed)
+		if value, ok := b.value(desktopFeed + ":lkg"); !ok || value != cachedList {
+			t.Fatalf("admit retry=%t changed the last-known-good GitHub release list", retry)
 		}
 	}
 	if result := pointers.Resolve(ctx, call, rules.Beta); !result.Found || result.Release.Pointer.ReleaseID != tag {

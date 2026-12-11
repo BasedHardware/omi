@@ -221,7 +221,8 @@ func TestACachedItemThatIsNotAReleaseIsLeftOutAndCounted(t *testing.T) {
 	}
 }
 
-func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(t *testing.T) {
+func newBenchWithRedisDown(t *testing.T) *bench {
+	t.Helper()
 	// A port nothing listens on: every Redis call fails.
 	down, err := redisx.New(redisx.Config{Addr: "127.0.0.1:1", DialTimeout: 200 * time.Millisecond})
 	if err != nil {
@@ -232,7 +233,11 @@ func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(
 			t.Error(closeErr)
 		}
 	})
-	b := newBenchOn(t, down)
+	return newBenchOn(t, down)
+}
+
+func TestWithRedisDownTheListStillComesFromGitHubAndAFailedRefreshIsUnavailable(t *testing.T) {
+	b := newBenchWithRedisDown(t)
 	b.github.refresh = rules.Refresh{Outcome: rules.FetchComplete, Raw: []json.RawMessage{release("Omi_CV1_v3.0.21")}}
 	loaded, err := b.load(updates.FeedFirmware)
 	if err != nil || loaded.Source != rules.ListFresh || !sameTags(loaded.Releases, "Omi_CV1_v3.0.21") {
