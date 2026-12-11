@@ -38,6 +38,16 @@ from database.batch_pipeline_leader import LeaseGuard, LeaseLost
 from database.batch_pipeline_shadow_hook import mirror_refresh
 from database import guarded_scan
 from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
+from database.batch_pipeline_staging import (
+    RESULT_RESERVATION_OUTCOMES,
+    RESULT_RESERVATION_READS,
+    ResultReservationUnavailable,
+    artifact_id as staging_artifact_id,
+    check_result_generation,
+    check_result_reservation,
+    cleanup_artifact_uri,
+    result_uri_generation,
+)
 
 from utils.batch_pipeline import cleanup_pace
 from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
@@ -131,6 +141,7 @@ def _register_batch_artifact(
     item: Any = None,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    result_reservation_id: str | None = None,
 ) -> str:
     """Register BEFORE object upload; rejected late upload must delete its object.
 
@@ -327,6 +338,7 @@ def _register_batch_artifact(
                     'record_origin': origin,
                     **({'record_lane_owner': lane} if lane is not None else {}),
                     'write_pending_until': datetime.now(timezone.utc) + timedelta(seconds=UPLOAD_PENDING_SECONDS),
+                    **({'result_reservation_id': result_reservation_id} if result_reservation_id else {}),
                     **({'cleanup_after': voice_due} if voice_write else {}),
                     **(
                         {'shadow': True, 'cleanup_after': datetime.now(timezone.utc) + timedelta(hours=1)}
@@ -337,6 +349,10 @@ def _register_batch_artifact(
             )
         else:
             old = existing.to_dict() or {}
+            if result_reservation_id:
+                # Recover a deterministic existing upload under its original reservation.
+                # A new upload must never inherit the old reservation's authority.
+                raise ResultReservationUnavailable('result already reserved')
             provenance = {}
             if origin is not None and old.get('record_origin') is None:
                 provenance['record_origin'] = origin
@@ -350,6 +366,36 @@ def _register_batch_artifact(
     register(client.transaction())
     mirror_refresh(namespace, [('artifacts', artifact_id)])  # A2 shadow: no-op unless shadow mode
     return artifact_id
+
+
+def bind_result_generation(store, item, uri: str, reservation_id: str) -> None:
+    generation = result_uri_generation(uri)
+    client = store.client
+    key = staging_artifact_id(item.segment_id, uri)
+    reference = client.collection(f'{store.namespace}_artifacts').document(key)
+
+    @firestore.transactional
+    def bind(transaction):
+        RESULT_RESERVATION_READS.labels('bind').inc()
+        receipt = reference.get(transaction=transaction, timeout=5, retry=None).to_dict() or {}
+        check_result_reservation(receipt, item.segment_id, uri, item.owner_id, item.privacy_generation)
+        if receipt.get('result_reservation_id') != reservation_id:
+            raise ResultReservationUnavailable('result reservation replaced')
+        if receipt.get('result_object_generation') is not None:
+            check_result_generation(receipt, uri)
+            return 'replay'
+        transaction.update(reference, {'result_object_generation': generation})
+        return 'bound'
+
+    try:
+        outcome = bind(client.transaction(max_attempts=1))
+    except ResultReservationUnavailable:
+        RESULT_RESERVATION_OUTCOMES.labels('bind', 'refused').inc()
+        raise
+    except Exception:
+        RESULT_RESERVATION_OUTCOMES.labels('bind', 'error').inc()
+        raise
+    RESULT_RESERVATION_OUTCOMES.labels('bind', outcome).inc()
 
 
 def _expire_completed_segment(store: Any, uid: str, segment_id: str, now: float) -> bool:
@@ -1045,15 +1091,13 @@ def _prepare_one(
             if needed:
                 return _keep_receipt(artifact, now, None)
             return _Prepared('delete')
-        invalid_reason = 'missing_uri'
-    elif not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
-        invalid_reason = 'owner_mismatch'
-    else:
-        invalid_reason = None
-    if invalid_reason:
         # A malformed receipt is not delete authority. Park and flag it so it cannot starve every
         # subsequent due page.
-        if _flag_invalid_cleanup_receipt(artifact, now, invalid_reason):
+        if _flag_invalid_cleanup_receipt(artifact, now, 'missing_uri'):
+            return _Prepared('parked', touched=True)
+        return _Prepared('stuck')
+    if not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
+        if _flag_invalid_cleanup_receipt(artifact, now, 'owner_mismatch'):
             return _Prepared('parked', touched=True)
         return _Prepared('stuck')
     if not erasure_requested and data.get('kind') != 'voice_evidence':
@@ -1097,7 +1141,7 @@ def _prepare_one(
     if start_by is not None and clock() >= start_by:
         return _Prepared('late')  # Nothing written yet: the next pass reads this row again.
     try:
-        existed = delete_uri(data['owner_id'], data['uri'])
+        existed = delete_uri(uid, uri if erasure_requested else cleanup_artifact_uri(data))
     except Exception as error:
         # Keep the obligation but move it out of the scan for an hour (the hold recheck). A foreign
         # reference (ValueError) is deferred too, not parked: a missing bucket setting raises the same
@@ -1228,6 +1272,7 @@ def batch_artifact_register(
     *,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    result_reservation_id: str | None = None,
 ) -> None:
     """B's register_artifact(item, uri, kind, context) callback (before upload)."""
     register_batch_artifact(
@@ -1240,6 +1285,7 @@ def batch_artifact_register(
         item=item,
         record_origin=record_origin,
         record_lane_owner=record_lane_owner,
+        result_reservation_id=result_reservation_id,
     )
 
 
@@ -1275,6 +1321,7 @@ def register_batch_artifact(
     item: Any = None,
     record_origin: bool | None = None,
     record_lane_owner: str | None = None,
+    result_reservation_id: str | None = None,
 ) -> str:
     """Scoped entry point (lever bpp_attempt_scope, key = uid); see _register_batch_artifact."""
     from database.batch_privacy_attempt import scoped_privacy_attempt
@@ -1290,6 +1337,7 @@ def register_batch_artifact(
             item=item,
             record_origin=record_origin,
             record_lane_owner=record_lane_owner,
+            result_reservation_id=result_reservation_id,
         )
 
 
