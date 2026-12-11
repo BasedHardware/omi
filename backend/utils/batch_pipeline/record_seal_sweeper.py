@@ -15,6 +15,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import record_seal_rules
 from config import record_seal_sweeper as sweeper_config
+from database.record_pushd_inventory import count_receipt, marked_paths, reconcile_stale_marker
 from database.batch_pipeline_store import FirestoreStore
 from database.guarded_scan import GuardedScan, Outcome
 from utils.batch_pipeline.artifact_policy import artifacts_for
@@ -23,6 +24,9 @@ from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
 from utils.batch_pipeline.record_producer_proof import (
     NAMESPACE,
     parse_queried_pod_proof,
+    DUAL_COVERAGE,
+    PRODUCER_PROOF_CONTRACT,
+    proof_coverage,
     pod_selector,
     producer_proof_coverage,
     producer_tokens_dead,
@@ -236,6 +240,7 @@ def sweep(
     budget = budget or SweepBudget(sweeper_config.budget_seconds())
     counts = Counter()
     phase = 'inventory'
+    token_receipt = None
 
     def emit():
         # Construct an allowlisted payload; never forward plans, IDs or errors.
@@ -252,7 +257,7 @@ def sweep(
 
     # Kept inside the deadline context, including inventory and apply retries.
     def _sweep():
-        nonlocal phase, store, storage_client, artifacts
+        nonlocal phase, store, storage_client, artifacts, token_receipt
         if mode not in {'plan', 'apply'}:
             raise ValueError('invalid sweep mode')
         if not 1 <= discovery_limit <= DISCOVERY_LIMIT or not 1 <= seal_limit <= SEAL_LIMIT:
@@ -263,6 +268,8 @@ def sweep(
         emit()
         phase = 'discovery'
         budget.check()
+        if runtime_reads and proof_coverage(proof) == DUAL_COVERAGE:
+            token_receipt = collect_pushd_inventory(store.client, proof, budget, reconcile=mode == 'apply')
         if runtime_reads:
             store = SweepReadStore(store, budget)
             storage_client, artifacts = create_storage_client(), artifacts_for(store)
@@ -448,7 +455,42 @@ def sweep(
     finally:
         report['dispositions'] = dict(sorted(counts.items()))
         report['oldest_unsealed_over_four_hours'] = report['oldest_unsealed_seconds'] > 14400
+    if report['outcome'] == 'ok' and token_receipt is not None:
+        progress(token_receipt)
     return report
+
+
+def collect_pushd_inventory(client, proof, budget, *, reconcile):
+    try:
+        receipt = count_receipt(client, timeout=min(10, budget.timeout()))
+        if receipt['count'] and reconcile:
+            for path in marked_paths(client, timeout=min(10, budget.timeout())):
+                budget.check()
+                reconcile_stale_marker(client, path, timeout=min(3, budget.timeout()))
+        budget.check()
+        return inventory_receipt(receipt, proof)
+    except Exception:
+        # A missed receipt breaks the zero window. The ordinary sweep can continue.
+        return None
+
+
+def inventory_receipt(receipt, proof):
+    require_fresh_proof(proof)
+    if proof_coverage(proof) != DUAL_COVERAGE:
+        raise ValueError('dual producer inventory required')
+    return {
+        **receipt,
+        'captured_at': min(receipt['captured_at'], proof['captured_at']),
+        'event': 'record_pushd_token_inventory',
+        'pushd_pods': proof['pushd_pods'],
+        'resource_version': proof['resource_version'],
+        'contract': PRODUCER_PROOF_CONTRACT,
+    }
+
+
+def parse_operator_inventory(payload, captured_at):
+    # Operator evidence is counted only. The operator script never passes it to repair.
+    return parse_queried_pod_proof(payload, captured_at, DUAL_COVERAGE)
 
 
 def run(*, progress=lambda _: None):

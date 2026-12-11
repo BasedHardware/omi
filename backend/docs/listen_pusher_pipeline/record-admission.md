@@ -738,6 +738,27 @@ Order: C0 `SERVING:` and its 24 h readback, then the permanent floor
 start until the key names pushd. Setting the key back to `pusher` is safe at any time on
 a contract-2 image.
 
+**Pushd rollback inventory (custody C2).** Release first routes capture back to Python,
+confirms that the pushd Deployment has zero desired and observed replicas, and
+waits for repair with dual producer coverage. The hourly seal sweeper logs a
+`record_pushd_token_inventory` receipt only after both its complete dual-label
+Pod LIST and the Firestore count succeed. An apply sweep examines up to 50
+marked paths when the count is positive, and removes a stale marker only after
+re-reading the producer map within the removal transaction. A reconciled marker
+still counts in that run's receipt.
+
+From the `backend` directory with the `ro-prod` tier, run
+`python scripts/record_pushd_token_inventory.py --context <prod-context>`.
+Use the production context explicitly. The script prints the count, observation
+time, pod count, and up to 50 marked document paths. Keep path output private.
+For the rollback readback, use 24 hours of hourly zero-count, zero-pod receipts,
+with gaps no larger than 75 minutes, and a zero final check no more than 10
+minutes old. A missing receipt, failed read, nonzero count or pushd pod resets
+the window. Release applies the source-pinned Firestore index
+`conversations.record_pushd_tokens_held` and verifies READY before enabling the
+dual-label key. The permanent producer-proof floor continues to apply if the
+key is set back to `pusher`.
+
 Required release procedure (lead rulings 34e19f and 5dbd80): deploy the Cloud Run
 CPU reconciliation/admission consumer first with
 `BATCH_PIPELINE_RECORD_PROTOCOL_READY=false` (also the code default), and verify

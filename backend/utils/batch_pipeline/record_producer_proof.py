@@ -98,6 +98,7 @@ def _parse_pod_proof(payload, captured_at, coverage):
     ):
         raise ValueError('authoritative pod list required')
     pods = {}
+    pushd_pods = 0
     for item in raw['items']:
         metadata = item.get('metadata') or {}
         name = metadata.get('name')
@@ -109,6 +110,7 @@ def _parse_pod_proof(payload, captured_at, coverage):
             or name in pods
         ):
             raise ValueError('scoped producer pod list required')
+        pushd_pods += int(metadata['labels'][POD_ENGINE_LABEL] == 'pushd')
         statuses = (item.get('status') or {}).get('containerStatuses') or []
         starts = []
         for status in statuses:
@@ -128,6 +130,7 @@ def _parse_pod_proof(payload, captured_at, coverage):
         'captured_at': captured,
         'resource_version': raw['metadata']['resourceVersion'],
         'pods': pods,
+        'pushd_pods': pushd_pods,
         'file_sha256': hashlib.sha256(payload).hexdigest(),
     }
 
