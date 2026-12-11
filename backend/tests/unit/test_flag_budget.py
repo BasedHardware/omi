@@ -237,7 +237,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
-        'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED',
         'BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED',
         'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED',
         'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED',
@@ -269,14 +268,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     for name in helper_names:
         assert isinstance(flags[name]['owner'], str) and flags[name]['owner'].strip()
         assert flags[name]['owner'].strip().casefold() != 'dazheng'
-    pump_name = 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED'
-    assert names[pump_name]['owner'] == 'omi-pipeline / lead2'
-    assert names[pump_name]['review_by'] == '2026-12-05'
-    assert flags[pump_name]['kind'] == 'env'
-    assert flags[pump_name]['lifecycle'] == 'config_switch'
-    assert flags[pump_name]['decision'] == 'keep'
-    assert 'review_by' not in flags[pump_name]
-    assert flags[pump_name]['fail'] == 'closed'
     sweep_name = 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'
     assert names[sweep_name]['owner'] == 'omi-pipeline / lead2'
     assert names[sweep_name]['review_by'] == '2026-12-05'

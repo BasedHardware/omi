@@ -1,13 +1,13 @@
 # Legacy dark: retiring legacy sync without a deploy
 
-Contract (h) of the legacy-retire swarm. Code: `utils/sync/legacy_dark.py`. Switch: `rollout_cohorts/_ramp.envs.<env>.legacy_sync`, scoped by the same entry's `percents.legacy-sync`, read through `utils.rollout.runtime_percent.legacy_sync_mode(uid)` (30s TTL; a read error keeps the last-known-good mode, and only a process that has never read the document serves `on`).
+Contract (h) of the legacy-retire swarm. Code: `utils/sync/legacy_dark.py`. Switch: `rollout_cohorts/_ramp.envs.<env>.legacy_sync`, scoped by the same entry's `percents.legacy-sync`, read through `utils.rollout.runtime_percent.legacy_sync_mode(uid)` (30s TTL; a read error keeps the last-known-good mode, and a process that has never read the document serves `dark`). Since C11 deleted legacy transcription, a stored `on` is also served as `dark`.
 
 ## Containment-only changes to retiring code
 
 The modules in `RETIRING_MODULES` (`backend/tests/unit/test_sync_legacy_import_ratchet.py`) are
 scheduled for deletion. Change them only to contain a live defect: stop data loss, a privacy or
 security exposure, or an outage, with the smallest diff that does it. Put new behaviour and
-durable fixes in the batch pipeline that replaces them, not in `utils/sync/pipeline.py` and its
+durable fixes in the batch pipeline that replaces them, not in `utils/sync/legacy_segment_core.py` and its
 siblings; every change there widens the gap the deletion PRs must close. A containment change
 says so in its PR body and names the replacement path that carries the real fix.
 
@@ -52,7 +52,7 @@ retirement, language exclusion and legacy fallback still work as before.
 The lead then writes mode and percent in one CAS with `ramp_set.py
 --legacy-sync draining --legacy-percent <percent>` and the existing confirmed
 preconditions. Increasing that percent requires the same preconditions again.
-Rollback is one write, `--legacy-sync on`, without changing percent or env. The write takes effect on the next successful `_ramp` read: during a read outage processes keep their last-known-good mode, so confirm `omi_runtime_percent_source{source="firestore"}` before relying on it; reverting the image is the fallback.
+Since plan C C11 (Wave A2) deleted legacy sync transcription, writing `--legacy-sync on` is **no longer a rollback**: no code path creates or runs a legacy job, so an `on` upload that batch declines gets the same 409 `admission_refused` as `dark` and keeps its audio, and `/v2/sync-jobs/run` answers any legacy job task with 200 `dropped` (`legacy_retired`). Rollback is redeploying the previous image.
 Missing `legacy-sync` now means zero: existing non-`on` configurations need an
 explicit scope before retirement resumes. Do not turn language exclusion back
 on as part of emergency rollback; accepted batch work keeps its durable route.
@@ -72,7 +72,7 @@ Process Now, ladder debit and the full dark soak, are unchanged.
 | `draining` | no new legacy job: `admit_or_legacy` admits batch, recent unbound fresh promotion is disabled, intake never falls back to legacy (BYOK and unsupported languages go to `provider_stt`) | dispatches only already-accepted `sync_backfill_pending` entries; registers no new owner | running legacy tasks finish; `sr-` rows on the old binding drain |
 | `dark` | as `draining` | sweep and wake return 200 `legacy_dark` without claiming or dispatching; the sweep still runs enrichment repair (`reprocess.sweep`) and `summary_debt_repair.tick` until C4 moves them to `enrichment-maintenance` (lead ruling 10-19); the first-week close-out and forced close already moved there in SCA-6268 | none (entry precondition) |
 
-A process that has never read the mode serves `on`; a later read error keeps the last-known-good mode. Writing `on` to `_ramp` is the rollback while the legacy image and queues exist. The sequencer Scheduler job is no longer declared in `jobs.yaml` or reconciled by the deploy (SCA-2965); see "Retiring the sequencer Scheduler job" below.
+A process that has never read the mode serves `dark`, and a stored `on` serves `dark` (`omi_legacy_sync_mode_read_total{source="on_retired"}`); a later read error keeps the last-known-good mode. Writing `on` to `_ramp` no longer restores legacy transcription (C11 deleted it); rollback is an image redeploy. The sequencer Scheduler job is no longer declared in `jobs.yaml` or reconciled by the deploy (SCA-2965); see "Retiring the sequencer Scheduler job" below.
 
 ## Preconditions
 
@@ -130,7 +130,7 @@ Content already claimed in `sync_content_ledger` by legacy is never re-admitted 
 | retryable, stale or untimestamped claim, Redis owner job gone (the `claim_sync_content` check), invalid completion | batch adopts it when the intake supports the ledger takeover; otherwise 409 retry-later, client keeps the audio | `legacy_stranded_adopted` / `legacy_stranded` |
 | repeat-failure pause active | 409 with `Retry-After` = the pause remaining, never adopted | `legacy_capped` |
 
-A conversation whose `record_lane_owner` is `legacy_final_pass_v1` (a durable route owner, not a ledger row) is re-homed in `draining`/`dark` by its next upload, in both the router route and batch intake, once the ramp document is at least 5 minutes old (`FLIP_GRACE_SECONDS`): a request that read `on` just before the flip can still create a legacy job after it, visible to the live-job probe only once created, and the router re-reads a mode older than `ADMISSION_REVALIDATE_SECONDS` (60s) before creating any legacy job, so with the 30s ramp cache no stale `on` creates one later than 90s after the flip. With no live legacy job for the uid (the Redis pending index) its owner moves to `batch_sync_v1` by the same revision-fenced CAS every owner transition uses, and the upload is admitted to batch intake, which keeps its privacy, binding and predecessor fences (`legacy_final_pass_rehomed`). While a legacy job is live for the uid, inside the grace, or when the CAS is lost to a concurrent claim, the upload gets the in-progress 409 (`legacy_active`) and the client retries; `promote_final_pass_if_current` refuses a batch-owned conversation, so a final pass still running cannot promote over batch's work. Outside `on` no new `legacy_final_pass_v1` owner is created: the shadow final pass neither claims nor starts for an unowned conversation, and an ownerless upload for a narrowed uid takes `batch_sync_v1`. The pre-flip stock is cleared by the sweep above, applied in `draining`.
+A conversation whose `record_lane_owner` is `legacy_final_pass_v1` (a durable route owner, not a ledger row) is re-homed in `draining`/`dark` by its next upload, in both the router route and batch intake, once the ramp document is at least 5 minutes old (`FLIP_GRACE_SECONDS`): a request that read `on` just before the flip can still create a legacy job after it, visible to the live-job probe only once created, and since plan C C11 the router never creates a legacy job, whatever mode it read. With no live legacy job for the uid (the Redis pending index) its owner moves to `batch_sync_v1` by the same revision-fenced CAS every owner transition uses, and the upload is admitted to batch intake, which keeps its privacy, binding and predecessor fences (`legacy_final_pass_rehomed`). While a legacy job is live for the uid, inside the grace, or when the CAS is lost to a concurrent claim, the upload gets the in-progress 409 (`legacy_active`) and the client retries; `promote_final_pass_if_current` refuses a batch-owned conversation, so a final pass still running cannot promote over batch's work. Outside `on` no new `legacy_final_pass_v1` owner is created: the shadow final pass neither claims nor starts for an unowned conversation, and an ownerless upload for a narrowed uid takes `batch_sync_v1`. The pre-flip stock is cleared by the sweep above, applied in `draining`.
 
 An epoch-less backfill task in `draining`/`dark` never runs beside a live sequencer owner for the same uid: if the sequencer already holds the job and its sweep still dispatches (`draining`) the task is acked (`sequencer_owns_job`); while another job is the uid's active owner it answers 409 so the queue retries (`sequencer_owner_active`).
 

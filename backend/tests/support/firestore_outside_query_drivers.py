@@ -22,7 +22,7 @@ DRIVERS: dict[str, DriverEntry] = {}
 COVERED_BY: dict[str, CoveredByEntry] = {}
 SKIPS: dict[str, SkipEntry] = {}
 BODY_DIGEST = {
-    'utils.batch_pipeline.pendant_journal_routes.routes': 'd77ccef6e4af2c636f81840368ed0dfbdd96a02d854cd1ff1a011d1569043864',
+    'utils.batch_pipeline.pendant_journal_routes.routes': 'c85d3af266fc406317ebc319d1851c89c7d5a101690b2e9ad257530f6502768c',
     'routers.fleet_telemetry.read_summary': '3152b3a9ec2e644280e6b176d02ed8174772586d713f314944dd5e305d0942d6',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': '37cecadaf2adcc0650d318d4ac7adb316dade33610927e6ac663f9d386c9edd6',
     'utils.llm.desktop_proxy_lifetime.read_body': '2c4a2dc281f1af068e6d0da229683697afbdb29d97fc250628fc03e1955be2b9',

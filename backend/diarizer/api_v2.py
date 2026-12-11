@@ -5,9 +5,27 @@ import asyncio
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from admission import AdmissionQueue, CapacityExceeded
-from metrics import DEPTH, REQUESTS
+from metrics import DEPTH, OFFERED_AUDIO, OFFERED_UNSIZED, REQUESTS
 
 MAX_AUDIO_SECONDS = 7200
+PCM_BYTES_PER_SECOND = 32000
+
+
+def offered_seconds(request: Request) -> float | None:
+    """Audio seconds the caller declared, before any body is read."""
+    try:
+        size = int(request.headers.get('content-length', ''))
+    except ValueError:
+        return None
+    return size / PCM_BYTES_PER_SECOND if size >= 0 else None
+
+
+def record_offer(request: Request, outcome: str) -> None:
+    seconds = offered_seconds(request)
+    if seconds is None:
+        OFFERED_UNSIZED.labels(outcome).inc()
+    else:
+        OFFERED_AUDIO.labels(outcome).inc(seconds)
 
 
 def create_router(worker, queue=None):
@@ -26,6 +44,7 @@ def create_router(worker, queue=None):
         try:
             queue.reserve()
             admitted = True
+            record_offer(request, 'admitted')
             DEPTH.set(queue.depth)
             body = bytearray()
             while True:
@@ -54,6 +73,7 @@ def create_router(worker, queue=None):
             REQUESTS.labels(outcome='ok').inc()
             return result
         except CapacityExceeded:
+            record_offer(request, 'rejected')
             REQUESTS.labels(outcome='rejected').inc()
             raise HTTPException(429, 'diarization queue full', headers={'Retry-After': '30'}) from None
         except Exception:

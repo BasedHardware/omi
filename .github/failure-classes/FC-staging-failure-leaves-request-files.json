@@ -9,7 +9,7 @@
   ],
   "evidence_prs": [],
   "scope_hints": [
-    "backend/utils/sync/pipeline.py"
+    "backend/utils/sync/upload_staging.py"
   ],
   "status": "open"
 }

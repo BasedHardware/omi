@@ -304,3 +304,14 @@ async def sweep() -> dict:
         items_per_turn,
     )
     return counts
+
+
+async def sweep_with_journal():
+    from utils.batch_pipeline import pendant_journal_worker
+
+    result = await sweep()
+    try:
+        await pendant_journal_worker.sweep()
+    except Exception as error:
+        logger.warning('event=pendant_journal_sweep_deferred type=%s', type(error).__name__)
+    return result

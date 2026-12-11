@@ -16348,7 +16348,8 @@ class AppLocalizationsTe extends AppLocalizations {
   String get pairingPairNewDevice => 'కొత్త పరికరాన్ని జత చేయండి';
 
   @override
-  String get pairingNewDeviceHint => 'జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్ దగ్గర ఉంచి, కొత్త పరికరంగా జత చేయండి.';
+  String get pairingNewDeviceHint =>
+      'ఈ ఫోన్‌లో ఇప్పటికే సెటప్ చేసిన పరికరాలు పైన జాబితాలో ఉంటాయి మరియు మీరు కొత్త పరికరాన్ని పెయిర్ చేసినప్పుడు కనిపించవు. జాబితాలో లేదా? దాన్ని ఆన్ చేసి, మీ ఫోన్‌కు దగ్గరగా పట్టుకుని, ఆపై పెయిర్ చేయండి.';
 
   @override
   String get voiceSetupTitle => 'Omiకి స్వరాలను గుర్తించడం నేర్పండి';
@@ -17245,6 +17246,9 @@ class AppLocalizationsTe extends AppLocalizations {
       'సరే. శుక్రవారం 10 గంటలు ఖాళీగా ఉంది. బుధవారం లోపు కాల్ చేయండి, మేము దాన్ని ఉంచుతాం.';
 
   @override
+  String get phoneOnlyDownloadAll => 'అన్నింటినీ డౌన్‌లోడ్ చేయండి';
+
+  @override
   String get captureCheckSttKey => 'API కీని తనిఖీ చేయండి';
 
   @override
@@ -17252,4 +17256,97 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ఫోన్ వేడెక్కింది, పాజ్ అవుతోంది';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'మరో $days రోజులు ఉచితంగా పొందండి. మీ ట్రయల్ ఇప్పుడు $date వరకు ఉంటుంది.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'మరో $days రోజులు ఉచితంగా పొందండి';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'పూర్తయింది. మీ ఉచిత ట్రయల్ ఇప్పుడు $date వరకు ఉంటుంది.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'మొదటి సంవత్సరం $price/నెల';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'తదుపరి సంవత్సరం $price/నెల';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'ఏడాదికి ఒకసారి బిల్లు: $amount ($dateన), తర్వాత ఏడాదికి $renewal. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'మీ ప్లాన్ వార్షికంగా మారుతుంది. ఏడాదికి ఒకసారి బిల్లు: $amount ($dateన), తర్వాత ఏడాదికి $renewal. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/నెలకు కొనసాగండి';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'పూర్తయింది. $amount మొత్తం $dateన ఛార్జ్ చేయబడుతుంది.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($dateన బిల్ చేయబడుతుంది)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'అంటే ఏడాది పాటు $price/నెల, తర్వాత ఏడాదికి $renewal. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'మీ ప్లాన్ వార్షికంగా మారుతుంది. అంటే ఏడాది పాటు $price/నెల, తర్వాత ఏడాదికి $renewal. ఈరోజు ఎలాంటి ఛార్జీ ఉండదు.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'నా ప్లాన్‌ను కొనసాగించు';
+
+  @override
+  String get deviceCalendarTitle => 'డివైస్ క్యాలెండర్';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'సమావేశ గమనికలు మరియు చాట్ కోసం ఈ డివైస్ నుండి క్యాలెండర్‌లను సమకాలీకరించండి.';
+
+  @override
+  String get deviceCalendarAccessOff => 'క్యాలెండర్ యాక్సెస్ ఆఫ్ చేయబడింది. సెట్టింగ్‌లలో దీన్ని ఆన్ చేయండి.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ఈ డివైస్‌లో క్యాలెండర్‌లు లేవు.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ఈ డివైస్‌లో';
+
+  @override
+  String get deviceCalendarSynced => 'క్యాలెండర్ సమకాలీకరించబడింది';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ఉచిత ట్రయల్ లేదు';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, ఈరోజే ఛార్జ్ అవుతుంది';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro తో మీకు లభించేది ఇదే.';
 }

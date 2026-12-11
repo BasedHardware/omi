@@ -28,6 +28,7 @@ struct BatchAudioEnergyTests {
         try testIngressPolicyDecodeEconomy()
         try testRevisionRetiresQueuedBleWrites()
         try testConfigChanges()
+        try testSilentDeviceClosesTheFile()
         try testLocationSnapshot()
         print("PASS: capture policy, revision retirement, single writes, partial failures, config changes, and location lifecycle")
     }
@@ -344,6 +345,44 @@ struct BatchAudioEnergyTests {
             precondition(!writer.writeFramesLocked([Data([1, 2])]))
             precondition(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("test_empty.bin").path))
         }
+    }
+
+    /// A device that stops sending leaves no next packet to close the file on: the file is
+    /// closed by the clock, and stays open for as long as packets keep coming.
+    static func testSilentDeviceClosesTheFile() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = "omi.batch.gap.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = OmiBatchAudioWriter(defaults: defaults, gapMs: 500)
+        defaults.set(true, forKey: "flutter.batchModeEnabled")
+        defaults.set(dir.path, forKey: "flutter.batchAudioDir")
+        defaults.set("{\"version\":1,\"revision\":1,\"muted\":false}", forKey: CaptureAdmissionPolicy.defaultsKey)
+        defaults.set("{\"deviceId\":\"device\",\"serviceUuid\":\"service\",\"characteristicUuid\":\"char\"}", forKey: "flutter.nativeBleStreamConfig")
+        func enqueue(_ byte: UInt8) {
+            precondition(writer.handle(
+                peripheralUuid: "device", serviceUuid: "service", characteristicUuid: "char",
+                value: Data([0, 0, 0, byte])
+            ))
+        }
+        func names(_ suffix: String) -> [String] {
+            writer.queue.sync {}
+            return ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(suffix) }
+        }
+        for _ in 0 ..< 6 {
+            enqueue(0x22)
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        // 600 ms of packets, each within the gap of the last: one file, still open.
+        precondition(names(".part").count == 1 && names(".bin").isEmpty)
+        Thread.sleep(forTimeInterval: 1.0)
+        precondition(names(".part").isEmpty && names(".bin").count == 1)
+        // The next sound opens a new file.
+        enqueue(0x33)
+        precondition(names(".part").count == 1 && names(".bin").count == 1)
+        writer.stop("test")
+        precondition(names(".bin").count == 2)
     }
 
     static func testConfigChanges() throws {

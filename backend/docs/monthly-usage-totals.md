@@ -67,7 +67,7 @@ Declared production Cloud Run settings from the runtime overlay and composed man
 
 | Reader surface | Cache / total enable percent | `FSR_USAGE_MONTH_TOTAL_EPOCH` |
 | --- | --- | --- |
-| backend, backend-sync, backend-integration, backend-projection-pump | 100 / 100 | `c2fs_20261026_r1` |
+| backend, backend-sync, backend-integration | 100 / 100 | `c2fs_20261026_r1` |
 | backend-sync-backfill | 0 / 0 | `c2fs_20261026_r1` (inactive) |
 
 Verify the serving artifacts and settings before using these declarations as

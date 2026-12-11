@@ -133,9 +133,9 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     _pendingWork.addListener(_onAttentionChanged);
     _scheduleDayRollover();
     _refresh();
-    // On this phone reads the recordings ledger: make it current for this visit.
+    // Refresh after the first frame so provider updates can notify listeners.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(context.read<LocalRecordingsProvider?>()?.refresh());
+      if (mounted) unawaited(_refreshPhoneAudio());
     });
   }
 
@@ -144,6 +144,7 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
     if (state == AppLifecycleState.resumed) {
       _scheduleDayRollover();
       _refresh();
+      unawaited(context.read<LocalRecordingsProvider?>()?.refreshExportAvailability());
     }
   }
 
@@ -188,12 +189,18 @@ class _ActivityLogPageState extends State<ActivityLogPage> with WidgetsBindingOb
 
   Future<void> _refreshManually() async {
     final conversations = context.read<ConversationProvider?>();
-    final recordings = context.read<LocalRecordingsProvider?>();
     await Future.wait<void>([
       _refresh(),
       if (conversations != null) conversations.forceRefreshConversations(reconcileHeldRecordings: true),
-      if (recordings != null) recordings.refresh(),
+      _refreshPhoneAudio(),
     ]);
+  }
+
+  Future<void> _refreshPhoneAudio() async {
+    final recordings = context.read<LocalRecordingsProvider?>();
+    if (recordings == null) return;
+    await recordings.refresh();
+    if (mounted) await recordings.refreshExportAvailability();
   }
 
   /// Recent Changes can Undo or Redo in place and returns nothing: reload on return so the rows here

@@ -168,13 +168,20 @@ def _delete_mcp_memory_grant(
         .collection(MCP_MEMORY_CONTROL_COLLECTION)
         .document(MCP_APP_KEY_MEMORY_GRANTS_DOC_ID)
     )
+    # Keep local import so test suites that stub google.cloud.firestore_v1 don't break on import.
+    from google.cloud.firestore_v1.field_path import FieldPath
+
+    # Escape hyphenated segments like default app_id ("mcp-api") and UUID key_ids.
+    field_path = FieldPath("grants", "mcp", "apps", app_id, "keys", key_id).to_api_repr()
     try:
         grant_ref.update(
             {
-                f"grants.mcp.apps.{app_id}.keys.{key_id}": firestore.DELETE_FIELD,
+                field_path: firestore.DELETE_FIELD,
                 "updated_at": datetime.now(timezone.utc),
             }
         )
+    except NotFound:
+        return
     except Exception as e:
         logger.warning("Failed to delete MCP memory grant for uid=%s key_id=%s: %s", user_id, key_id, e)
 

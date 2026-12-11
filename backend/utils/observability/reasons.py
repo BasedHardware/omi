@@ -455,14 +455,6 @@ class StagingRetryOutcome(StrEnum):
     RETAINED = 'retained'
 
 
-class SyncDispatchFailureReason(StrEnum):
-    """Closed reasons for a sync v2 staging/dispatch refusal."""
-
-    UNKNOWN = 'unknown'
-    DISPATCH_HOLD = 'dispatch_hold'
-    STAGING_FAILED = 'staging_failed'
-
-
 class SyncCaptureTimeReason(StrEnum):
     """Disposition of one sync upload capture time against the shared window.
 
@@ -523,17 +515,13 @@ class BatchIntakeOutcome(StrEnum):
     """`omi_batch_intake_outcome_total{outcome}`: where one v2 sync upload's batch routing landed.
 
     Owner: `utils/batch_pipeline/intake_outcome.py`. `batch` is an upload batch
-    intake admitted fresh work; `heavy_excluded`/`language_excluded` are this
-    request's fresh exclusions that landed it on legacy; `not_cohort` is the
-    ramp cohort decision. An upload following a prior durable owner carries no
-    fresh decision and is not counted.
+    intake admitted fresh work. The legacy landing outcomes were deleted with
+    legacy sync transcription (plan C C11). An upload following a prior durable
+    owner carries no fresh decision and is not counted.
     """
 
     UNKNOWN = 'unknown'
     BATCH = 'batch'
-    HEAVY_EXCLUDED = 'heavy_excluded'
-    LANGUAGE_EXCLUDED = 'language_excluded'
-    NOT_COHORT = 'not_cohort'
 
 
 class AdmissionHoldReason(StrEnum):
@@ -1051,6 +1039,30 @@ def reason_values(enum: type[StrEnum]) -> frozenset[str]:
 def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> str:
     """Normalize and count through the single shared reason telemetry core."""
     return _reason_label(family, value, enum)
+
+
+class BatchCleanupRowOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_rows_total{outcome}``: one per due artifact receipt cleanup handled (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    KEPT = 'kept'
+    HELD = 'held'
+    PARKED = 'parked'
+    DEFERRED = 'deferred'
+    RETRY = 'retry'
+    OVERFLOW = 'overflow'
+    LATE = 'late'
+    WAITING = 'waiting'
+
+
+class BatchCleanupObjectOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_objects_total{outcome}``: one per object delete cleanup attempted (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    GONE = 'gone'
+    FAILED = 'failed'
 
 
 class SummaryAutoRetryOutcome(StrEnum):

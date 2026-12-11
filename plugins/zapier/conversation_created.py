@@ -2,6 +2,7 @@ import secrets
 from typing import Annotated, Any, List
 
 from fastapi import HTTPException, Request, APIRouter, Depends, Form
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from redis.exceptions import RedisError
@@ -153,11 +154,11 @@ async def subscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: Annotat
         raise HTTPException(status_code=400, detail='Target url must start with http:// or https://')
 
     # Validate user status
-    status = get_zapier_user_status(uid)
+    status = await run_in_threadpool(get_zapier_user_status, uid)
     if status != "enabled":
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    store_zapier_subscribes(uid, target_url)
+    await run_in_threadpool(store_zapier_subscribes, uid, target_url)
     return {}
 
 
@@ -171,11 +172,11 @@ async def unsubscribe_zapier_trigger(subscriber: ZapierSubcribeModel, uid: Annot
         raise HTTPException(status_code=400, detail='Target url is invalid.')
 
     # Validate user status
-    status = get_zapier_user_status(uid)
+    status = await run_in_threadpool(get_zapier_user_status, uid)
     if status != "enabled":
         raise HTTPException(status_code=401, detail="Unauthorized")
 
-    remove_zapier_subscribes(uid, subscriber.target_url.strip())
+    await run_in_threadpool(remove_zapier_subscribes, uid, subscriber.target_url.strip())
     return {}
 
 
@@ -306,7 +307,7 @@ async def auth_zapier_me(uid: Annotated[str, Depends(zapier_api_uid)]):
     User - Zapier authentication status.
     """
 
-    status = get_zapier_user_status(uid)
+    status = await run_in_threadpool(get_zapier_user_status, uid)
     if status != "enabled":
         raise HTTPException(status_code=401, detail="Unauthorized")
 

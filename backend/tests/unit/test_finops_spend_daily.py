@@ -70,10 +70,9 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
 
 def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
     pull_gcp = load('pull_gcp')
-    assert (
-        "IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', "
-        "'desktop-backend', 'backend-projection-pump')"
-    ) in pull_gcp.MARGIN_CLASS_SQL
+    services = "('backend', 'backend-integration', 'backend-sync', 'desktop-backend')"
+    assert f"IFNULL(resource.name, '') IN {services}" in pull_gcp.MARGIN_CLASS_SQL
+    assert "backend-projection-pump" not in pull_gcp.MARGIN_CLASS_SQL
 
 
 @pytest.mark.parametrize(
@@ -1045,6 +1044,37 @@ def test_settled_plan_allocation_uses_drivers_and_signed_cents():
     revised = allocator.allocate(rows, {**settlement, 'revision': 'second'}, 'run', 'now')
     assert {r['settlement_revision'] for r in revised} == {'second'}
     assert {(r['segment'], r['component']): r['usd'] for r in revised} == amounts
+
+
+def test_settled_plan_allocation_keeps_headcount_lines_off_the_system_segment():
+    allocator = load('settled_plan_costs')
+    components = set(allocator.DRIVERS.values()) - {'revenue'} | {'variable_total'}
+    rows = [
+        dict(segment=plan, component=component, users=users, usd=(5 if component == 'llm_openai_measured' else 0))
+        for plan, users in (('basic', 3), ('plus', 1), (allocator.SYSTEM, 1))
+        for component in components
+    ]
+    pools = [
+        dict(line='llm_openai', usd='0.15', in_margin_basis=True, in_all_in=True),
+        dict(line='gcp:firestore', usd='4.00', in_margin_basis=True, in_all_in=True),
+    ]
+    settlement = dict(
+        day=DAY,
+        basis_version='2026-11-28.1',
+        revision='first',
+        variable_cents=415,
+        all_in_cents=415,
+        pools=pools,
+        book=[dict(plan='basic', mrr_usd='0'), dict(plan='plus', mrr_usd='1000')],
+    )
+    amounts = {
+        r['segment']: r['usd']
+        for r in allocator.allocate(rows, settlement, 'run', 'now')
+        if r['component'] == allocator.VARIABLE_COMPONENT
+    }
+    assert amounts[allocator.SYSTEM] == 0.05  # its measured LLM share only, no headcount line
+    assert amounts['basic'] == 3.05 and amounts['plus'] == 1.05
+    assert sum(amounts.values()) == pytest.approx(4.15)
 
 
 def test_settlement_query_rejects_out_of_bounds_dates():

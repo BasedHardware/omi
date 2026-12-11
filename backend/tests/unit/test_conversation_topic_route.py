@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
-import pytest
-from fastapi import HTTPException
+import logging
+from types import SimpleNamespace
 
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.routing import APIRoute
+
+from database import users as users_db
 from routers import conversations as conversations_router
+from tests.unit.fixtures.gemini_errors import GEMINI_FREE_TIER_UNAVAILABLE, gemini_permission_denied
+from utils.byok import set_byok_uid, set_validated_byok_keys
+from utils.llm import byok_errors
+from utils.llm import conversation_topic as conversation_topic_llm
 from utils.llm.conversation_topic import ConversationTopic
+from utils.llm.gateway_error_contract import BYOK_INVALID_KEY_ERROR_DETAIL
 
 UID = 'uid-conversation-topic'
 
@@ -19,8 +30,6 @@ async def test_generate_topic_returns_without_persisting(monkeypatch):
         calls['transcript'] = transcript
         calls['conversation_language'] = conversation_language
         return ConversationTopic(emoji='🎧', title='Weekly standup')
-
-    import utils.llm.conversation_topic as conversation_topic_llm
 
     monkeypatch.setattr(conversation_topic_llm, 'generate_conversation_topic', fake_generate)
 
@@ -37,8 +46,6 @@ async def test_generate_topic_returns_without_persisting(monkeypatch):
 
 
 async def test_generate_topic_fails_closed_when_generation_returns_none(monkeypatch):
-    import utils.llm.conversation_topic as conversation_topic_llm
-
     monkeypatch.setattr(conversation_topic_llm, 'generate_conversation_topic', lambda *a, **k: None)
 
     with pytest.raises(HTTPException) as exc:
@@ -47,3 +54,64 @@ async def test_generate_topic_fails_closed_when_generation_returns_none(monkeypa
             uid=UID,
         )
     assert exc.value.status_code == 502
+
+
+@pytest.mark.parametrize('byok', [True, False], ids=['gemini-byok', 'server-paid'])
+async def test_topic_gemini_permission_denied(monkeypatch, caplog, byok):
+    path = '/v1/conversations/topic'
+    app = FastAPI()
+    app.include_router(conversations_router.router)
+    route = next(route for route in app.routes if isinstance(route, APIRoute) and route.path == path)
+
+    async def authenticated_user():
+        set_validated_byok_keys({'gemini': 'test-gemini-key'} if byok else {}, UID)
+        try:
+            yield UID
+        finally:
+            set_validated_byok_keys({}, UID)
+            set_byok_uid(None)
+
+    app.dependency_overrides[route.dependant.dependencies[0].call] = authenticated_user
+    monkeypatch.setattr(users_db, 'get_user_language_preference', lambda _: None)
+    notifications = []
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', lambda *args: notifications.append(args))
+
+    def reject(_client, request, **kwargs):
+        assert request.url.host == 'generativelanguage.googleapis.com'
+        assert request.headers['authorization'] == 'Bearer test-gemini-key'
+        return httpx.Response(403, json=gemini_permission_denied().body, request=request)
+
+    if byok:
+        monkeypatch.setattr(httpx.Client, 'send', reject)
+    else:
+
+        def reject_paid(_prompt, *, config):
+            raise gemini_permission_denied()
+
+        monkeypatch.setattr(conversation_topic_llm, 'get_llm', lambda _: SimpleNamespace(invoke=reject_paid))
+
+    with caplog.at_level(logging.WARNING):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            response = await client.post(
+                path,
+                json={
+                    'transcript': 'We discussed the migration plan and confirmed owners, timing, and risks for the Friday launch.'
+                },
+            )
+
+    if byok:
+        assert response.status_code == 429
+        assert response.json() == {'detail': BYOK_INVALID_KEY_ERROR_DETAIL}
+        assert notifications == [(UID, 'gemini', 'permission')]
+        assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+        # Provider selection emits its own telemetry before the provider responds.
+        records = [record for record in caplog.records if not record.getMessage().startswith('omi_fallback_event ')]
+        assert len(records) == 1
+        assert records[0].levelno == logging.WARNING
+        assert records[0].exc_info is None
+        assert 'failure_class=byok_invalid_key provider=gemini route=conversation_topic' in records[0].getMessage()
+        assert GEMINI_FREE_TIER_UNAVAILABLE not in caplog.text
+    else:
+        assert response.status_code == 502
+        assert response.json() == {'detail': 'conversation_topic_failed'}
+        assert any(record.levelno == logging.ERROR for record in caplog.records)
