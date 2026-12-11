@@ -8,7 +8,14 @@ later index repairs cannot certify a legacy lineage. No migration is needed.
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 
-from config.recording_speakers import MAX_SCOPES, MAX_MEMBERS, SCOPE_INDEX_AT_CREATION_FIELD, check_budget, enabled
+from config.recording_speakers import (
+    MAX_MEMBERS,
+    MAX_SCOPES,
+    SCOPE_INDEX_AT_CREATION_FIELD,
+    RecordingLimitExceeded,
+    check_budget,
+    enabled,
+)
 
 from database import conversations as conversations_db
 from database.recording_speakers import scope_conversation_ids, legacy_recording_conversation_ids
@@ -53,6 +60,21 @@ def members(uid, conversation_id, *, extra_scopes=()):
         return [dict(anchor, transcript_segments=assignment_segments(anchor))], 'partial'
     if anchor.get('is_locked'):
         raise PermissionError('Conversation is locked')
+    try:
+        rows, coverage = _lineage(uid, anchor, extra_scopes)
+    except RecordingLimitExceeded:
+        if extra_scopes:
+            raise
+        # A recording over budget must not block naming lines in the open conversation.
+        check_budget(1, len(anchor.get('transcript_segments') or []))
+        rows, coverage = [anchor], 'partial'
+    if coverage == 'partial':
+        record_fallback(component='other', from_mode='other', to_mode='incumbent', reason='other', outcome='degraded')
+    return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
+
+
+def _lineage(uid, anchor, extra_scopes):
+    conversation_id = anchor['id']
     scopes = ({s.get('speaker_id_scope') for s in anchor.get('transcript_segments') or []} | set(extra_scopes)) - {
         None,
         '',
@@ -83,9 +105,7 @@ def members(uid, conversation_id, *, extra_scopes=()):
     ]
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
-    if coverage == 'partial':
-        record_fallback(component='other', from_mode='other', to_mode='incumbent', reason='other', outcome='degraded')
-    return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
+    return rows, coverage
 
 
 def _recorded_start(row):

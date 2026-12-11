@@ -2027,11 +2027,14 @@ def fixed_write_bytes(recordings, rows, encrypted_cache):
     return total
 
 
-def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
+def mark_pending(uid, cid, *, manual_end=False, firestore_client=None, owed=None):
+    """True when the recording owes a wake. ``owed`` (SCA-6050 C1): a dict filled with ``since``, the stored
+    ``v3_pending_since`` if the recording was already pending before this mark (this transaction's read), else None."""
     client = firestore_client or get_firestore_client()
     ref = user_conversations(client, uid).document(cid)
     # Bookkeeping only (conversations_v3_collisions.marked): what this mark changed and whether it met a lock.
     tries, changed, started = [0], ['skipped'], time.monotonic()
+    since_seen: list[datetime | None] = [None]
 
     skip_unchanged = skip_unchanged_writes_enabled()
 
@@ -2043,6 +2046,8 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if not row.get('recording') or row.get('deleted'):
             changed[0] = 'skipped'
             return False, None
+        since = row.get('v3_pending_since')  # the owed epoch (``owed``); each retried try answers from its own read
+        since_seen[0] = since if row.get('v3_pending') is True and isinstance(since, datetime) else None
         # True still owes a wake even when the durable marker is already set.
         # A legacy marker without a timestamp is invisible to the ordered loader and sweeper.
         if (
@@ -2072,6 +2077,8 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
     collisions.marked(changed[0], tries[0], time.monotonic() - started)
     if outcome:
         metrics.projection_writes('mark_pending', int(outcome == 'written'), int(outcome == 'skipped'))
+    if owed is not None:
+        owed['since'] = since_seen[0] if should_enqueue else None
     return should_enqueue
 
 

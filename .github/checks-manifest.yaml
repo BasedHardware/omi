@@ -3,7 +3,22 @@
 # Add new checks here with both local and ci lanes; never hardcode them in workflow YAML.
 # Checks that consume PR metadata declare `requires_pr_body: true`; post-merge
 # push runs exclude only that category because no authoritative PR body is available.
+# `local: fast|ci` (default ci) sets the tier. Fast checks run in the default
+# pre-push and in Stage 1 of the heavy PR workflows (`run_checks.py --tier fast`).
+# Only diff-scoped checks qualify, and each carries `ci_p90_s`: its p90 wall time
+# from Hygiene job logs (97 PR runs up to 2026-12-09). run_checks.py rejects a
+# fast check without that value or over 3 s. Whole-repo scans stay `local: ci`.
 checks:
+  - id: openai-gateway-boundary
+    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
+    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-7488: reject new backend OpenAI SDK access and direct API URLs outside the gateway"
+  - id: openai-gateway-boundary-tests
+    command: ["python3", ".github/scripts/test_check_openai_gateway_boundary.py"]
+    triggers: [".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-7488: direct LangChain client imports from submodules must count against the gateway boundary"
   - id: notifications-job-image-only-tests
     command: ["python3", ".github/scripts/test_notifications_job_image_only.py"]
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
@@ -24,6 +39,11 @@ checks:
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-6559: prove the production env rehearsals and isolated fixture inverses are server-dry-run only and refuse drift"
+  - id: worker-env-primary-tests
+    command: ["python3", ".github/scripts/test_worker_env_primary.py"]
+    triggers: [".github/scripts/worker_env_primary.py", ".github/scripts/test_worker_env_primary.py", ".github/scripts/worker_depth_only.py", ".github/scripts/worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
+    lanes: ["local", "ci"]
+    reason: "SCA-5990: prove the primary-only env CAS writes only the primary, takes its value from the reviewed chart, refuses CAS or T4 drift and runs the rehearsed inverse on a failed roll"
   - id: pusher-image-only-tests
     command: ["python3", ".github/scripts/test_pusher_image_only.py"]
     triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_only.py", ".github/checks-manifest.yaml"]
@@ -426,6 +446,16 @@ checks:
     triggers: ["scripts/backend-python-format", "scripts/test-backend-python-format.sh", "scripts/pre-commit", "scripts/pre-push", ".github/workflows/repo-checks.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "PR #11454 reached CI with two backend Python files that the pinned formatter rejected; local auto-format, pre-push, and CI must converge through one cached formatter primitive"
+  - id: pre-push-fast-default
+    command: ["bash", "scripts/test-pre-push-fast-default.sh"]
+    triggers: ["scripts/pre-push", "scripts/test-pre-push-fast-default.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "The default push runs only the fast tier (<60 s) with changed backend test files capped at 10 files and 30 s; OMI_PREPUSH_FULL=1 must still restore the full legacy gate"
+  - id: ci-preflight-fast-tests
+    command: ["python3", ".github/scripts/test_ci_preflight_fast.py"]
+    triggers: [".github/scripts/ci_preflight_fast.py", ".github/scripts/test_ci_preflight_fast.py", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Stage 1 runs the fast tier in sparse first-job checkouts; widening must materialize the diff and every support path the fast checks read, or a missing allowlist reads as a false finding"
   - id: pre-push-backend-test-cap
     command: ["bash", "scripts/test-pre-push-backend-test-cap.sh"]
     triggers: ["scripts/pre-push", "scripts/test-pre-push-backend-test-cap.sh", ".github/checks-manifest.yaml"]
@@ -556,6 +586,8 @@ checks:
     command: ["python3", ".github/scripts/check_product_file_line_count_ratchet.py", "--changed-files", "{changed_files}", "--base", "{target_base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
     triggers: ["backend/**/*.py", "desktop/macos/**/*.swift", "desktop/macos/**/*.rs", "app/lib/**/*.dart", ".github/scripts/check_product_file_line_count_ratchet.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.35
     requires_pr_body: true
     reason: "#9838 freezes oversized product files against the target branch without a shared metadata ledger; exact PR-body exceptions preserve reviewability without unrelated merge conflicts"
   - id: product-file-line-count-ratchet-tests
@@ -639,6 +671,8 @@ checks:
     command: ["python3", ".github/scripts/check_new_file_headers.py", "--changed-files", "{changed_files}", "--base", "{base}"]
     triggers: ["backend/**/*.py", "app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/macos/agent/src/**/*.ts", ".github/scripts/check_new_file_headers.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.15
     reason: "#14527 merged the 75-line headerless app/lib/backend/http/api_result.dart (the C3 typed-result contract) with no statement of what it owns; a new first-party source file must say what it owns and the constraint it upholds where the next reader looks first"
   - id: new-file-headers-tests
     command: ["python3", ".github/scripts/test_check_new_file_headers.py"]
@@ -655,6 +689,8 @@ checks:
     command: ["python3", ".github/scripts/check_git_author_identity.py", "--base", "{base}", "--head", "{head}"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
     reason: "PR #11525's commits were minted as Ratchet Test because a leftover repo-local user.email overrode the global identity; GitHub then showed a generic avatar"
   - id: git-author-identity-tests
     command: ["python3", ".github/scripts/test_check_git_author_identity.py"]
@@ -670,6 +706,8 @@ checks:
     command: ["python3", ".github/scripts/check_arch_guardrails.py", "--changed-files", "{changed_files}", "--base", "{base}"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
     reason: "advisory size checks plus oversized package-map baseline ratchet"
   - id: product-invariant-checker-tests
     command: ["python3", ".github/scripts/test_check_product_invariants.py"]
@@ -685,18 +723,24 @@ checks:
     command: ["python3", ".github/scripts/check_product_invariants.py", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.15
     requires_pr_body: true
     reason: "changed paths determine required invariant citations"
   - id: failure-class-protocol
     command: ["python3", "scripts/failure-class", "validate", "--base", "{base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.25
     requires_pr_body: true
     reason: "fix commits declare a validated semantic failure class"
   - id: failure-class-guard-artifact-ratchet
     command: ["python3", ".github/scripts/check_failure_class_guard_ratchet.py", "--pr-body-file", "{pr_body_file}"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 1.25
     requires_pr_body: true
     reason: "FC-split-mutation-authority was declared on 30 first-parent integration changes in the 90 days to Jul 24 2026 while its definition still listed evidence_prs [9365, 9597] and named no guard artifact; a recurring class must produce a reusable guard surface, not more paperwork"
   - id: failure-class-guard-artifact-ratchet-tests
@@ -713,6 +757,8 @@ checks:
     command: ["python3", ".github/scripts/desktop-changelog.py", "validate"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
     reason: "repository-wide desktop changelog schema contract"
   - id: desktop-changelog-entry
     command: ["python3", ".github/scripts/check-desktop-changelog.py", "--base", "{base}", "--head", "{head}", "{skip_changelog}"]
@@ -728,6 +774,8 @@ checks:
     command: ["python3", ".github/scripts/mobile-changelog.py", "validate"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.1
     reason: "repository-wide mobile changelog fragment and release schema"
   - id: mobile-changelog-entry
     command: ["python3", ".github/scripts/check-mobile-changelog.py", "--base", "{base}", "--head", "{head}"]
@@ -1091,11 +1139,15 @@ checks:
     command: ["python3", ".github/scripts/deferred-work-marker-count.py", "--changed-files", "{changed_files}", "--base", "{base}", "--check-new"]
     triggers: ["all"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.75
     reason: "new deferred-work markers must cite a tracking issue"
   - id: deployment-secret-boundary
     command: ["python3", ".github/scripts/check_deployment_secret_boundary.py", "--base", "{base}"]
     triggers: [".github/workflows/**/*.yml", ".github/workflows/**/*.yaml", ".github/scripts/check_deployment_secret_boundary.py", ".github/scripts/test_check_deployment_secret_boundary.py", "backend/charts/*/*_values.yaml", "backend/deploy/runtime_env.yaml", "config/deployment-setting-classification.json"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.8
     reason: "new or changed deployment bindings must use a checked-in secret, config, or public-build classification"
   - id: deployment-secret-boundary-fixtures
     command: ["python3", ".github/scripts/test_check_deployment_secret_boundary.py"]
@@ -1322,6 +1374,16 @@ checks:
     triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the change-note retention cap must keep counting only references outside changes/ and pruning oldest first"
+  - id: pipeline-docs
+    command: ["python3", ".github/scripts/check_pipeline_docs.py"]
+    triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
+  - id: pipeline-docs-tests
+    command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
+    triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
@@ -1336,6 +1398,8 @@ checks:
     command: ["python3", "backend/scripts/scan_import_time_side_effects.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
     triggers: ["backend/**/*.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.15
     reason: "backend production Python changes must retain import-time purity"
   - id: backend-runtime-image-source-closure
     command: ["python3", "backend/scripts/runtime_image_contracts.py", "check"]
@@ -1356,6 +1420,8 @@ checks:
     command: ["python3", "backend/scripts/check_module_stub_pollution.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
     triggers: ["backend/tests/**/*.py", "backend/testing/**/*.py", "backend/tests/.module_stub_legacy_allowlist", "backend/scripts/check_module_stub_pollution.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.15
     reason: "backend tests or their isolation allowlist changed"
   - id: backend-runtime-env-compose
     command: ["bash", "backend/scripts/check_runtime_env_compose.sh"]
@@ -1785,6 +1851,11 @@ checks:
     triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verifies batch shadow chart isolation, default disablement, read limits and migration identity"
+  - id: backend-go-fetch-retry-contract
+    command: ["python3", ".github/scripts/test_backend_go_fetch_retry.py"]
+    triggers: ["backend-go/Makefile", "backend-go/scripts/retry-download.sh", ".github/scripts/test_backend_go_fetch_retry.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Backend Go Checks run 48674672607 attempt 1 failed make check on a proxy stream reset while building the pinned golangci-lint and attempt 2 of the same commit passed; the go command downloads each missing module once without retrying, so the check's build inputs must be fetched through a bounded retry before the checks run and the checks themselves must stay un-retried"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]

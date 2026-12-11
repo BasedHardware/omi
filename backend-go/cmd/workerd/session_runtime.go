@@ -35,10 +35,13 @@ type sessionRuntime struct {
 	steps   *prometheus.CounterVec
 	purger  sessionPurger
 	writer  batchconv.SessionWriter
-	outbox  batchfollow.SessionOutbox
-	gpu     sessionGPU
-	vendors map[session.Route]sessionVendor
-	close   func()
+	records *recordPublisher
+	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
+	nativeRecord bool
+	outbox       batchfollow.SessionOutbox
+	gpu          sessionGPU
+	vendors      map[session.Route]sessionVendor
+	close        func()
 }
 
 func migrateSession(ctx context.Context, databaseURL string) error {
@@ -53,14 +56,20 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	return sessionprivacy.New(pool).Migrate(ctx)
 }
 
+// sessionWiringValid is the configuration the session runtime refuses to start without.
+// preflight applies the same predicate, so a deployment it passes does not then fail here.
+func sessionWiringValid(key, bucket, namespace, audience, subject string) bool {
+	return len(key) >= 32 && batchOpaqueID(bucket, 223) && batchOpaqueID(namespace, 64) &&
+		strings.HasPrefix(namespace, "batch_pipeline_") && audience != "" && subject != ""
+}
+
 func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv, key string, logger *slog.Logger) (*sessionRuntime, error) {
 	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
 	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
 	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
 	subject, _ := lookup("GO_BATCH_COMPUTE_SUBJECT")
 	privacySubject, _ := lookup("GO_BATCH_PRIVACY_SUBJECT")
-	if len(key) < 32 || !batchOpaqueID(bucket, 223) || !batchOpaqueID(namespace, 64) ||
-		!strings.HasPrefix(namespace, "batch_pipeline_") || audience == "" || subject == "" {
+	if !sessionWiringValid(key, bucket, namespace, audience, subject) {
 		return nil, errors.New("invalid session log edge, staging or compute configuration")
 	}
 	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, logger)
@@ -84,14 +93,20 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
+	byok, err := sessionBYOK(lookup)
+	if err != nil {
+		closeRuntime()
+		return nil, err
+	}
 	vendors := sessionVendors(lookup, logger)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, admitUpload: privacy.Admit,
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, byok: byok, admitUpload: privacy.Admit,
+		nativeRecord:  cfg.nativeRecord,
 		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
 		observeIntake: func(outcome string) { intakes.WithLabelValues(outcome).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
 		caller: authorizeBatchCompute(validator.Validate, audience, subject)}
 	mux := http.NewServeMux()
-	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
+	mux.Handle("POST "+sessionAdmissionPath, edge.authFunded(edge.admit))
 	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -114,7 +129,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
+	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
+		nativeRecord: cfg.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
@@ -133,11 +150,12 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 	store.ObserveCompleted = func(outcome string, count int) { units.WithLabelValues(outcome).Add(float64(count)) }
 	steps = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_session_steps_total",
 		Help: "Go Batch session publication and summary dispatch attempts by result."}, []string{"phase", "outcome"})
-	for _, phase := range []string{"publish", "summarize"} {
+	for _, phase := range []string{"publish", "summarize", "promote"} {
 		for _, outcome := range []string{"ok", "error"} {
 			steps.WithLabelValues(phase, outcome)
 		}
 	}
+	steps.WithLabelValues("publish", "handoff")
 	registry.MustRegister(operations, intakes, units, steps)
 	return operations, intakes, steps
 }
@@ -178,6 +196,19 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
 	return store, privacy, docs, closeRuntime, nil
+}
+
+// sessionBYOK reads the BYOK admission kill switch. Unset means on: Python
+// decides which owners are BYOK and signs that decision into the owner proof.
+func sessionBYOK(lookup lookupEnv) (bool, error) {
+	switch value, _ := lookup("GO_BATCH_SESSION_BYOK"); value {
+	case "", "on":
+		return true, nil
+	case "off":
+		return false, nil
+	default:
+		return false, errors.New("invalid GO_BATCH_SESSION_BYOK; want on or off")
+	}
 }
 
 func sessionVendors(lookup lookupEnv, logger *slog.Logger) map[session.Route]sessionVendor {
@@ -225,6 +256,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		})
 	}
 	group.Go(func() { s.tick(ctx, logger, "summary", 10*time.Second, s.summarize) })
+	if s.nativeRecord {
+		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
+	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.store.ExpireAuthorized) })
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() {
@@ -261,6 +295,9 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 	}
 	var passErr error
 	for _, target := range targets {
+		if s.records.skip(target, now) {
+			continue
+		}
 		work, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
 			return scope.Subject(work, "session.publish", target.ID, func() error {
@@ -268,10 +305,15 @@ func (s *sessionRuntime) publish(ctx context.Context) error {
 				if err != nil || refused {
 					return err
 				}
-				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.writer)
+				return s.store.Publish(work, scope.Admitting(), target.ID, now, s.records.writer)
 			})
 		})
 		cancel()
+		if errors.Is(err, batchconv.ErrRecordRollover) {
+			s.records.park(target, now)
+			s.observeHandoff()
+			continue
+		}
 		if !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) {
 			s.observeStep("publish", err)
 			passErr = errors.Join(passErr, err)

@@ -636,6 +636,10 @@ make a census complete. More than 640 sources or five directories defers the
 bounded commit.
 Files classified `owner_unknown` are retained, not assigned to the current account or
 surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
+Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08
+decision for REQ-004, SCA-8066). `orphan_audio_export.dart` takes its own read-only census:
+it adopts nothing, spends no recovery budget, writes no dry-run report, reclaim journal or
+frame cache, and the files stay where they are with their custody unchanged.
 
 ## Stranded orphan reclaim
 

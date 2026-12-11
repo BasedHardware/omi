@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import random
 import time
+from collections.abc import Set as AbstractSet
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
@@ -592,17 +593,27 @@ def same_kind_gate_running(uid: str, *, kind: str, firestore_client: Any | None 
     return _blocking_gate_kind(account_deletion_firestore_client(firestore_client=firestore_client), uid) == kind
 
 
-def gate_busy_with_peer(error: BaseException, uid: str, *, kind: str, firestore_client: Any | None = None) -> bool:
+def gate_busy_with_peer(
+    error: BaseException,
+    uid: str,
+    *,
+    kind: str,
+    firestore_client: Any | None = None,
+    peer_kinds: AbstractSet[str] = frozenset(),
+) -> bool:
     """Whether a failed acquisition of ``kind`` only lost to a same-kind peer (or contention on the gate).
 
-    Another kind (account wipe, retention, audio deletion), a legal hold, or an
-    unreadable gate is never "busy with a peer".
+    ``peer_kinds`` names other kinds the caller also treats as transient peers.
+    Any other kind (account wipe by default), a legal hold, or an unreadable
+    gate is never "busy with a peer".
     """
 
     if not isinstance(error, DestructiveOperationInProgress) and not _is_transaction_contention(error):
         return False
+    if peer_kinds & {"account_deletion", ""}:
+        raise ValueError("an account wipe or unreadable gate is never a transient peer")
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    return _blocking_gate_kind(client, uid) in {None, kind}
+    return _blocking_gate_kind(client, uid) in {None, kind, *peer_kinds}
 
 
 def _acquire_with_same_kind_wait(

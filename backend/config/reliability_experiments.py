@@ -54,6 +54,7 @@ OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
+GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -370,6 +371,15 @@ EXPERIMENTS = {
         'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
         'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
         'nothing for that audio until its transcript lands.'
+    ),
+    GPU_PAST_HELD_HEAD_FLAG_KEY: (
+        'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '
+        'held as provider backlog, a ready GPU result behind it that has been ready for the head wait (60 s) '
+        'commits past it. Every earlier pending row is read again in the commit transaction and must be dead or '
+        'held provider backlog, as for the dead-head bypass. Fresh work keeps its first turn, and the catch-up '
+        'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
+        'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
+        'itself is released.'
     ),
 }
 

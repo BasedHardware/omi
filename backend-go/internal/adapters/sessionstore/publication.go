@@ -29,9 +29,10 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
           (conversation_id IS NULL AND (revision>0 OR EXISTS(
             SELECT 1 FROM session_chunks c JOIN queue_tenants q USING(uid)
             WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state IN ('pending','reserved')
-            AND (c.route<>'gpu' OR q.entitlement_check_at IS NULL)))) OR
+            AND (c.route<>'gpu' OR q.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))))) OR
           (dirty_since IS NOT NULL AND
-            (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds')))
+            (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds')) OR
+          (dirty_since IS NOT NULL AND finish IS NOT NULL AND `+noActiveChunks+`))
 		ORDER BY CASE WHEN conversation_id IS NULL THEN last_chunk_at
 		  ELSE LEAST(last_result_at+interval '10 seconds',dirty_since+interval '60 seconds') END,
 		  uid,session_id LIMIT $2`, now, limit)
@@ -47,18 +48,26 @@ type InitRecovery interface {
 }
 
 const sessionColumns = `uid,session_id,COALESCE(conversation_id,''),live,capture_start_s,capture_end_s,last_chunk_at,
-dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks
+dirty_since,last_result_at,revision,flushed,deleted_at,summary_at,initialize_started_at,COALESCE(protection_level,''),first_flush_started_at,conversation_version,empty_at IS NOT NULL,revision=0 AND ` + noActiveChunks + `,
+kind,record_ranges,finish,finished_at,` + noActiveChunks
 
 func readSession(ctx context.Context, db database, uid, id string, lock bool) (session.Session, bool, error) {
 	var row session.Session
-	var dirty, latest, deleted, summary, init, firstFlush, version *time.Time
+	var dirty, latest, deleted, summary, init, firstFlush, version, finished *time.Time
+	var ranges, finish []byte
 	q := "SELECT " + sessionColumns + " FROM sessions s WHERE uid=$1 AND session_id=$2"
 	if lock {
 		q += " FOR NO KEY UPDATE"
 	}
 	err := db.QueryRow(ctx, q, uid, id).Scan(&row.UID, &row.ID, &row.ConversationID, &row.Live,
 		&row.CaptureStart, &row.CaptureEnd, &row.LastChunkAt, &dirty, &latest, &row.Revision, &row.Flushed,
-		&deleted, &summary, &init, &row.Protection, &firstFlush, &version, &row.Empty, &row.DrainedEmpty)
+		&deleted, &summary, &init, &row.Protection, &firstFlush, &version, &row.Empty, &row.DrainedEmpty,
+		&row.Kind, &ranges, &finish, &finished, &row.Drained)
+	if err == nil && (json.Unmarshal(ranges, &row.RecordRanges) != nil ||
+		(finish != nil && json.Unmarshal(finish, &row.Finish) != nil)) {
+		err = session.ErrInvalid
+	}
+	row.FinishedAt = stamp(finished)
 	row.DirtySince, row.LastResultAt, row.DeletedAt, row.SummaryAt = stamp(dirty), stamp(latest), stamp(deleted), stamp(summary)
 	row.ConversationVersion = stamp(version)
 	row.FirstFlush = firstFlush == nil && row.Flushed == 0
@@ -66,6 +75,28 @@ func readSession(ctx context.Context, db database, uid, id string, lock bool) (s
 		err = session.ErrAbsent
 	}
 	return row, init != nil, err
+}
+
+// publishDue applies the debounce, except that a finished recording whose
+// compute drained publishes at once.
+func publishDue(now time.Time, row session.Session) bool {
+	return rules.Publish(now, row.DirtySince, row.LastResultAt, row.Finish != nil, row.Drained).Due
+}
+
+// RecordFinished marks the session's current Finish as published. It is a
+// no-op once marked, or after a later Finish replaced the one given.
+func (s *Store) RecordFinished(ctx context.Context, a queue.Admitting, id string, finish session.Finish) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	raw, err := json.Marshal(finish)
+	if err != nil {
+		return false, err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE sessions SET finished_at=clock_timestamp()
+		WHERE uid=$1 AND session_id=$2 AND finish=$3::jsonb AND finished_at IS NULL AND deleted_at IS NULL`,
+		a.Tenant(), id, string(raw))
+	return tag.RowsAffected() == 1, err
 }
 
 func stamp(value *time.Time) time.Time {
@@ -98,7 +129,7 @@ func (s *Store) Publish(ctx context.Context, a queue.Admitting, id string, now t
 	if row.ConversationID == "" {
 		return s.initialize(ctx, a, row, attempted, writer)
 	}
-	if !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
+	if !publishDue(now, row) {
 		return nil
 	}
 	if row.FirstFlush {
@@ -159,7 +190,7 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, id string, now tim
 	}
 	defer rollbackSession(ctx, tx, &err)
 	row, _, err := readSession(ctx, tx, a.Tenant(), id, true)
-	if err != nil || !row.DeletedAt.IsZero() || !rules.Flush(now, row.DirtySince, row.LastResultAt).Due {
+	if err != nil || !row.DeletedAt.IsZero() || !publishDue(now, row) {
 		return err
 	}
 	results, err := tx.Query(ctx, `SELECT `+chunkColumns+` FROM session_chunks c

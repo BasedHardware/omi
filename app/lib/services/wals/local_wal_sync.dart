@@ -240,6 +240,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<RecordingOrphanCensus?>? _orphanRecoveryInFlight;
   Future<void>? _orphanReclaimInFlight;
 
+  /// Audio exports in progress (Save All, SCA-8066). While any runs, orphan reclaim's fence stops it
+  /// before an unlink, so a file the export listed is still there when its WAV is built.
+  int _audioExportHolds = 0;
+
+  /// Runs [body], an export that reads audio files in place, with orphan reclaim held off.
+  Future<T> holdingReclaimForExport<T>(Future<T> Function() body) async {
+    _audioExportHolds++;
+    try {
+      return await body();
+    } finally {
+      _audioExportHolds--;
+    }
+  }
+
   /// Paced censuses in flight. Leaving the foreground cancels them: the
   /// foreground fence discards a census that finishes in the background anyway.
   final Set<RecordingCensusCancellation> _orphanCensusCancellations = {};

@@ -51,6 +51,13 @@ STAGING_DIFF_ALLOWLIST: tuple[str, ...] = (
     # Prod pins this key explicitly on integration ('true') and on the dark pump; staging has no pump and
     # keeps the default. Both environments run the sweep on integration (SCA-3318, 2026-11-22).
     'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
+    # Provider backlog release authority (#27639; David Zhang 2026-12-09, anx event:ev-aaef4ec48f9f24cb584b):
+    # prod enables the single fenced heartbeat writer on backend-integration; staging keeps the fail-closed defaults.
+    'BATCH_PIPELINE_BACKLOG_RELEASE_WRITER',
+    'BATCH_PIPELINE_BACKLOG_RELEASE_STATE',
+    'BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR',
+    'BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS',
+    'BATCH_PIPELINE_BACKLOG_RELEASE_MODE',
     # Independent staging rollout inputs; prod supplies these at deploy time.
     'RECORD_TOKEN_LEASE_MODE',
     'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT',
@@ -65,6 +72,8 @@ STAGING_DIFF_ALLOWLIST: tuple[str, ...] = (
     'SYNC_DISPATCH_MODE',
     'ACCOUNT_DELETION_DISPATCH_MODE',
     'GO_QUEUE_ERASE_REQUIRED',
+    'GO_QUEUE_ERASE_RECOVERY_SCHEMA',
+    'GO_QUEUE_ERASE_RECOVERY_QUEUE_ID',
     # A2 job-store shadow: staging-only (prod stays on the Firestore store).
     'BATCH_JOBSTORE_MODE',
     'JOBSTORE_*',

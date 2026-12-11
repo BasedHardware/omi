@@ -5,7 +5,8 @@ every gap entry must still occur. Each mutation re-creates one of the Go go-live
 copy of the relevant file and proves the contract turns it red:
 
 - SCA-3883 / #27811: prod workerd serves erase/intake with no Workload Identity service account
-- SCA-4373: workerd vendor keys mounted ``optional: true``, so a vendor route vanishes silently
+- SCA-4373: workerd vendor keys mounted ``optional: true``, so a vendor route vanishes silently (fixed;
+  the mutations below re-create it)
 - SCA-4373: Python reads Go env that the prod Cloud Run manifest or the GPU worker chart never declares
 """
 
@@ -23,6 +24,9 @@ from scripts import select_backend_unit_tests as selector
 TEST_PATH = 'tests/unit/test_go_runtime_contract.py'
 GSA_KEY = 'workerd-gsa|prod|firestoreServiceAccount'
 SONIOX_OPTIONAL = 'workerd-vendor-key-optional|prod|SONIOX_API_KEY'
+MODULATE_OPTIONAL = 'workerd-vendor-key-optional|prod|MODULATE_API_KEY'
+REQUIRED_VENDOR_KEY = '                  key: {{ $key }}\n            {{- end }}'
+OPTIONAL_VENDOR_KEY = '                  key: {{ $key }}\n                  optional: true\n            {{- end }}'
 ERASE_URL = 'go-env-undeclared|cloud_run|GO_QUEUE_ERASE_URL'
 COMPUTE_URL = 'go-env-undeclared|batch-pipeline-worker|BATCH_PIPELINE_GO_COMPUTE_URL'
 
@@ -69,15 +73,14 @@ def _without_gsa_binding(repo: contract.Sources) -> str:
 
 def test_tonights_gaps_are_detected_and_tracked(repo):
     violations = contract.evaluate(repo)
-    for key in (SONIOX_OPTIONAL, 'workerd-vendor-key-optional|prod|MODULATE_API_KEY', ERASE_URL):
-        assert key in violations
+    assert not violations
+    assert SONIOX_OPTIONAL not in violations and MODULATE_OPTIONAL not in violations  # resolved by PR #27925
     assert COMPUTE_URL not in violations  # resolved by PR #27841
     assert GSA_KEY not in violations  # resolved by PR #27811
+    assert ERASE_URL not in violations  # resolved by SCA-3883 Arm overlay
     gaps, errors = contract.load_gaps(_read(repo, contract.KNOWN_GAPS))
     assert not errors
-    issues = {gap.key: gap.issue for gap in gaps}
-    assert GSA_KEY not in issues
-    assert issues[SONIOX_OPTIONAL] == issues[ERASE_URL] == 'SCA-4373'
+    assert not gaps
 
 
 # Invariant 1: workerd Workload Identity.
@@ -131,16 +134,27 @@ def test_dropping_the_ksa_annotation_is_a_violation(repo):
 # Invariant 2: workerd vendor keys.
 
 
-def test_removing_a_vendor_key_gap_fails(repo):
-    report = contract.check(_without_gap(repo, SONIOX_OPTIONAL))
-    assert SONIOX_OPTIONAL in report.unexpected
+def _with_optional_vendor_keys(repo: contract.Sources) -> contract.Sources:
+    return _replace(repo, contract.WORKERD_DEPLOYMENT, REQUIRED_VENDOR_KEY, OPTIONAL_VENDOR_KEY)
+
+
+def _with_gaps(repo: contract.Sources, *keys: str) -> contract.Sources:
+    data = json.loads(_read(repo, contract.KNOWN_GAPS))
+    data['gaps'] += [{'key': key, 'issue': 'SCA-4373', 'why': 'synthetic'} for key in keys]
+    return _with(repo, **{contract.KNOWN_GAPS: json.dumps(data)})
+
+
+def test_optional_vendor_key_is_a_violation(repo):
+    report = contract.check(_with_optional_vendor_keys(repo))
+    assert {SONIOX_OPTIONAL, MODULATE_OPTIONAL} <= set(report.unexpected)
     assert 'optional: true' in report.unexpected[SONIOX_OPTIONAL]
 
 
-def test_required_vendor_keys_make_the_gap_entries_stale(repo):
-    fixed = _replace(repo, contract.WORKERD_DEPLOYMENT, '                  optional: true\n', '')
-    report = contract.check(fixed)
-    assert {SONIOX_OPTIONAL, 'workerd-vendor-key-optional|prod|MODULATE_API_KEY'} <= _stale_keys(report)
+def test_accepted_optional_vendor_keys_pass_until_made_required(repo):
+    accepted = _with_gaps(_with_optional_vendor_keys(repo), SONIOX_OPTIONAL, MODULATE_OPTIONAL)
+    assert contract.check(accepted).ok
+    report = contract.check(_with_gaps(repo, SONIOX_OPTIONAL, MODULATE_OPTIONAL))
+    assert {SONIOX_OPTIONAL, MODULATE_OPTIONAL} <= _stale_keys(report)
     assert not report.unexpected
 
 
@@ -183,8 +197,12 @@ def test_mounted_env_reads_literal_and_range_items():
 
 
 def test_removing_an_env_gap_fails(repo):
-    report = contract.check(_without_gap(repo, ERASE_URL))
-    assert ERASE_URL in report.unexpected
+    new_env = 'GO_QUEUE_ERASE_TEST_UNDECLARED'
+    new_gap_key = f'go-env-undeclared|cloud_run|{new_env}'
+    py_path = 'backend/services/users/go_queue_erase.py'
+    py_with_read = _read(repo, py_path) + f"\n_ = os.getenv('{new_env}')\n"
+    report = contract.check(_with(repo, **{py_path: py_with_read}))
+    assert new_gap_key in report.unexpected
 
 
 def test_new_go_env_read_must_be_declared(repo):
@@ -196,10 +214,9 @@ def test_new_go_env_read_must_be_declared(repo):
 
 
 def test_declaring_cloud_run_env_makes_the_gap_entry_stale(repo):
-    live_only = _read(repo, contract.CLOUD_RUN_LIVE_ONLY).replace(
-        '  manifest:\n', '  manifest:\n    GO_QUEUE_ERASE_URL: [backend-sync]\n', 1
-    )
-    report = contract.check(_with(repo, **{contract.CLOUD_RUN_LIVE_ONLY: live_only}))
+    gaps_data = json.loads(_read(repo, contract.KNOWN_GAPS))
+    gaps_data['gaps'].append({'key': ERASE_URL, 'issue': 'SCA-4373', 'why': 'synthetic stale check'})
+    report = contract.check(_with(repo, **{contract.KNOWN_GAPS: json.dumps(gaps_data)}))
     assert ERASE_URL in _stale_keys(report)
 
 

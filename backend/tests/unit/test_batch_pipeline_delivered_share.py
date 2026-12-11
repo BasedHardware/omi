@@ -141,6 +141,14 @@ def test_cells_bound_route_and_language():
     assert module.share(0, 0) is None
 
 
+def test_cells_tolerate_malformed_nested_route_and_language_metadata():
+    rows = [
+        {'stt_route': 'provider', 'policy': ['provider'], 'projection_binding': 'ja'},
+        {'stt_route': None, 'policy': {'stt_route': 'provider'}, 'projection_binding': {'language': 'ja'}},
+    ]
+    assert module.cells(rows) == {('unknown', 'unknown'): (1, 0), ('provider', 'ja'): (1, 0)}
+
+
 def test_language_vocabulary_is_the_deployed_route_tables():
     from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
 
@@ -241,6 +249,19 @@ def test_failed_page_clears_counts_and_ratio_but_keeps_age(sampler):
     cleared = samples(registry)
     assert ('ratio', (('language', 'ja'), ('route', 'provider'))) not in cleared
     assert cleared[('sample_age_seconds', ())] == 300
+
+
+def test_attribute_failure_logs_stage_and_missing_attribute_without_error_details(sampler, monkeypatch, caplog):
+    sampler, _, _ = sampler
+
+    def fail(*args):
+        raise AttributeError('private-user@example.invalid', name='stream')
+
+    monkeypatch.setattr(module, 'delivered_share_page', fail)
+    sampler.refresh(store(PageClient()))
+    assert 'stage=page' in caplog.text
+    assert 'missing_attribute=stream' in caplog.text
+    assert 'private-user' not in caplog.text
 
 
 def test_counts_expire_when_supervision_stops(sampler):
