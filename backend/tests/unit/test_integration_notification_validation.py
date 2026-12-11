@@ -107,3 +107,22 @@ def test_missing_message_returns_400():
             authorization=None,
         )
     assert e.value.status_code == 400
+
+
+def test_app_notification_requires_current_app(monkeypatch):
+    monkeypatch.setattr(notif_mod, 'verify_api_key', MagicMock(return_value=True))
+    app_lookup = MagicMock(return_value=None)
+    monkeypatch.setattr(notif_mod, 'get_available_app_by_id', app_lookup)
+    get_enabled_apps = MagicMock()
+    monkeypatch.setattr(notif_mod, 'get_enabled_apps', get_enabled_apps)
+
+    with pytest.raises(HTTPException) as exc:
+        notif_mod.send_app_notification_to_user(
+            request=MagicMock(),
+            data={'aid': 'app1', 'message': 'Hello', 'uid': 'uid1'},
+            authorization='Bearer synthetic-key',
+        )
+
+    assert exc.value.status_code == 404
+    app_lookup.assert_called_once_with('app1', 'uid1', fresh=True)
+    get_enabled_apps.assert_not_called()
