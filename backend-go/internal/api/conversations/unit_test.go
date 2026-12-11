@@ -1,0 +1,89 @@
+package conversations
+
+import (
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+)
+
+type unusedReader struct{ Reader }
+
+func TestDetailQuery(t *testing.T) {
+	t.Parallel()
+	kit, err := apitest.Mount(Unit(unusedReader{}, clock.Fixed{}), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/conversations/note?include_discarded=garbage", nil)
+	req.Header.Set("Authorization", apitest.Bearer("fixture-owner"))
+	result := httptest.NewRecorder()
+	kit.Handler().ServeHTTP(result, req)
+	if result.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid filter returned %d: %s", result.Code, result.Body.String())
+	}
+	query, refused := decodeDetail(apix.Input{
+		Path: func(string) string { return "note" }, Query: func(key string) []string { return url.Values{"include_discarded": {"false"}}[key] },
+	})
+	if refused != nil || query.ID != "note" || query.IncludeDiscarded {
+		t.Fatalf("decoded %+v, %v", query, refused)
+	}
+}
+
+func TestSharedProjection(t *testing.T) {
+	t.Parallel()
+	wire := renderShared(Detail{Title: "A note", Visibility: "public", FolderID: new("private-folder")})
+	body, ok := wire.Body.(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected body %T", wire.Body)
+	}
+	expected := map[string]bool{
+		"id": true, "created_at": true, "started_at": true, "finished_at": true, "language": true,
+		"source": true, "status": true, "visibility": true, "structured": true, "apps_results": true,
+		"plugins_results": true, "transcript_segments": true, "people": true,
+	}
+	actual := make(map[string]bool, len(body))
+	for name := range body {
+		actual[name] = true
+	}
+	if !maps.Equal(actual, expected) {
+		t.Errorf("share field set = %v, want %v", actual, expected)
+	}
+}
+
+func TestHomeRevealFilter(t *testing.T) {
+	t.Parallel()
+	for _, q := range []url.Values{{"statuses": {"processing,completed"}}, {"start_date": {"2026-01-01"}}} {
+		f, err := decodeFilter(true)(apix.Input{Query: func(k string) []string { return q[k] }})
+		if err != nil || !f.HideHome {
+			t.Errorf("home %v %+v %v", q, f, err)
+		}
+	}
+}
+
+func TestCountAndNoiseBoundaries(t *testing.T) {
+	t.Parallel()
+	q := url.Values{}
+	in := apix.Input{Query: func(key string) []string { return q[key] }}
+	for _, status := range []string{"", "completed"} {
+		q.Set("statuses", status)
+		f, issue := decodeFilter(false)(in)
+		if issue != nil || f.HideHome != (status == "") {
+			t.Errorf("count status %q: %+v %v", status, f, issue)
+		}
+	}
+	q.Set("start_date", "2026-01-01")
+	q.Set("end_date", "2026-02-01")
+	if _, issue := decodeNoise(in); issue != nil {
+		t.Errorf("31 days rejected: %v", issue)
+	}
+	q.Set("end_date", "2026-02-01T00:00:01Z")
+	if _, issue := decodeNoise(in); issue == nil || issue.Status != 400 {
+		t.Errorf("oversize window: %v", issue)
+	}
+}
