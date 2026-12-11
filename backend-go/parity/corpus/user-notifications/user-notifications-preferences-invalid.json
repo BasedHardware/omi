@@ -1,0 +1,35 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-notifications-preferences-invalid",
+  "normalize": [
+    "validation-message"
+  ],
+  "rules": [
+    "user-notifications.notification-settings"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-notifications",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-user-notifications"
+      ]
+    ],
+    "json": {
+      "frequency": 6
+    },
+    "method": "PATCH",
+    "path": "/v1/users/notification-settings",
+    "query": []
+  }
+}
