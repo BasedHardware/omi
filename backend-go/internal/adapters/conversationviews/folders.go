@@ -40,7 +40,7 @@ func (s *Store) InFolder(ctx context.Context, call apix.Call, folderID string, p
 	if !page.IncludeDiscarded {
 		scan.Filters = append(scan.Filters, docstore.Filter{Field: "discarded", Operator: "==", Value: false})
 	}
-	result, err := s.readPage(ctx, call, scan, page.Limit, page.IncludeDiscarded, false)
+	result, err := s.readPage(ctx, call, scan, page.Limit, page.IncludeDiscarded, false, true)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,8 @@ func conversationScan(limit, offset int) docstore.GroupScan {
 
 func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 	scan.Fields = []string{
-		"created_at", "started_at", "finished_at", "folder_id", "source", "status",
+		"id", "created_at", "updated_at", "arrival_at", "recorded_start", "recorded_end", "clock",
+		"language", "apps_results", "has_photos", "record_lane_owner", "deferred", "started_at", "finished_at", "folder_id", "source", "status",
 		"home_hidden", "sync_merged_into", "deleted", "recording", "starred",
 		"visibility", "is_locked", "discarded", "data_protection_level", "structured",
 		"user_title", "transcript_segments", "transcript_segments_compressed",
@@ -71,7 +72,7 @@ func pageScan(scan docstore.GroupScan) docstore.GroupScan {
 	return scan
 }
 
-func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, limit int, includeDiscarded, hideHome bool) (conversations.Page, error) {
+func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.GroupScan, limit int, includeDiscarded, hideHome, folderList bool) (conversations.Page, error) {
 	owner := call.Tenant()
 	parent, err := docstore.Doc("users", owner)
 	if err != nil {
@@ -92,7 +93,7 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 			return probeErr
 		}
 		for _, candidate := range candidates[:scanned] {
-			detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome, checkTombstones)
+			detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome, checkTombstones, folderList)
 			if errors.Is(rowErr, ErrMissing) || errors.Is(rowErr, ErrUnsupported) || errors.Is(rowErr, crypt.ErrUnreadable) {
 				continue
 			}
@@ -118,7 +119,7 @@ func pageNeedsTombstoneChecks(tx *docstore.Tx, parent docstore.Ref, scanned int)
 	return len(rows) != 0, err
 }
 
-func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.ScanRow, includeDiscarded, hideHome, checkTombstones bool) (Detail, error) {
+func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.ScanRow, includeDiscarded, hideHome, checkTombstones, folderList bool) (Detail, error) {
 	id := path.Base(candidate.Path)
 	if checkTombstones {
 		deleted, err := hasTombstone(tx, owner, id)
@@ -129,7 +130,7 @@ func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.
 			return Detail{}, ErrMissing
 		}
 	}
-	row, err := listProjection(candidate.Fields)
+	row, err := storedProjection(candidate.Fields)
 	if err != nil {
 		return Detail{}, err
 	}
@@ -137,10 +138,29 @@ func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.
 		return Detail{}, ErrMissing
 	}
 	row.ID = id
-	return s.decodeListRow(owner, row, candidate.UpdateTime, includeDiscarded)
+	if !folderList {
+		return s.decodeListRow(owner, row, candidate.UpdateTime, includeDiscarded)
+	}
+	return s.decodeFolderRow(owner, row, includeDiscarded)
 }
 
-func listProjection(fields map[string]any) (storedDetail, error) {
+func (s *Store) decodeFolderRow(owner string, row storedDetail, includeDiscarded bool) (Detail, error) {
+	if row.Compressed && !row.Locked {
+		return Detail{}, crypt.ErrUnreadable
+	}
+	userTitle := row.UserTitle
+	row.UserTitle = ""
+	detail, err := s.decodeListRow(owner, row, row.UpdatedAt, includeDiscarded)
+	if err != nil {
+		return Detail{}, err
+	}
+	row.UserTitle = userTitle
+	applyHoldTitle(&detail, row)
+	detail.StoredTiming = &conversations.Timing{Arrival: row.Arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: row.Clock}
+	return detail, nil
+}
+
+func storedProjection(fields map[string]any) (storedDetail, error) {
 	valid := true
 	str := func(key string) *string { return projectedField[string](fields, key, &valid) }
 	flag := func(key string) bool {
@@ -156,6 +176,9 @@ func listProjection(fields map[string]any) (storedDetail, error) {
 		return *value
 	}
 	row := storedDetail{
+		ID: valueOr(str("id"), ""), Language: str("language"), HasPhotos: flag("has_photos"),
+		Arrival: stamp("arrival_at"), RecordedStart: stamp("recorded_start"), RecordedEnd: stamp("recorded_end"), Clock: str("clock"),
+		Deferred: flag("deferred"), RecordLaneOwner: valueOr(str("record_lane_owner"), ""),
 		StartedAt: stamp("started_at"), FinishedAt: stamp("finished_at"), FolderID: str("folder_id"),
 		Source: str("source"), Status: str("status"), HomeHidden: flag("home_hidden"),
 		MergedInto: valueOr(str("sync_merged_into"), ""), Deleted: flag("deleted"),
@@ -166,19 +189,41 @@ func listProjection(fields map[string]any) (storedDetail, error) {
 		BridgePending: object("sync_bridge_pending"), RelevanceDecision: object("relevance_decision"),
 		TranscriptionDue: stamp("home_transcription_deadline_at"), EpisodeTranscriptDue: stamp("episode_transcription_deadline_at"),
 	}
+	if updated := stamp("updated_at"); updated != nil {
+		row.UpdatedAt = *updated
+	}
 	if created := stamp("created_at"); created != nil {
 		row.CreatedAt = *created
 	}
 	if note := object("structured"); note != nil {
 		row.Structured = &storedNote{
-			Title:    valueOr(projectedField[string](note, "title", &valid), ""),
-			Overview: valueOr(projectedField[string](note, "overview", &valid), ""),
+			Emoji:    projectedField[string](note, "emoji", &valid),
+			Category: projectedField[string](note, "category", &valid),
+			Gist:     valueOr(projectedField[string](note, "gist", &valid), ""),
+			Sections: noteArray(note, "sections", &valid), Events: noteArray(note, "events", &valid),
+			ActionItems: noteArray(note, "action_items", &valid),
+			Title:       valueOr(projectedField[string](note, "title", &valid), ""),
+			Overview:    valueOr(projectedField[string](note, "overview", &valid), ""),
 		}
 	}
 	if !valid {
-		return storedDetail{}, &docstore.CallError{Kind: docstore.KindRejected, Code: "Undecodable"}
+		return storedDetail{}, ErrUnsupported
+	}
+	if !row.Locked {
+		var err error
+		row.AppResults, err = appResults(fields["apps_results"])
+		if err != nil {
+			return storedDetail{}, err
+		}
 	}
 	return row, nil
+}
+
+func noteArray(note map[string]any, key string, valid *bool) []any {
+	if items := projectedField[[]any](note, key, valid); items != nil {
+		return *items
+	}
+	return nil
 }
 
 func projectedField[T any](fields map[string]any, key string, valid *bool) *T {

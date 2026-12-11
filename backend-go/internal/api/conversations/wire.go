@@ -29,21 +29,42 @@ func Render(row Detail) map[string]any {
 		body[key] = false
 	}
 	body["id"] = row.ID
-	body["created_at"], body["updated_at"], body["arrival_at"] = row.CreatedAt, row.UpdatedAt, row.CreatedAt
+	body["created_at"], body["updated_at"], body["arrival_at"] = row.CreatedAt, nil, row.CreatedAt
+	if !row.UpdatedAt.IsZero() {
+		body["updated_at"] = row.UpdatedAt
+	}
 	body["started_at"], body["finished_at"] = row.StartedAt, row.FinishedAt
 	body["recorded_start"], body["recorded_end"] = recordedSpan(row)
 	body["clock"], body["screenshot_sharing_enabled"] = "legacy", true
 	body["folder_id"], body["discarded"], body["starred"], body["is_locked"] = row.FolderID, row.Discarded, row.Starred, row.Locked
+	if row.StoredTiming != nil {
+		body["arrival_at"], body["recorded_start"], body["recorded_end"], body["clock"] =
+			row.StoredTiming.Arrival, row.StoredTiming.Start, row.StoredTiming.End, row.StoredTiming.Clock
+	}
+	body["language"] = row.Language
+	if len(row.Photos) != 0 {
+		body["photos"] = row.Photos
+	}
+	if len(row.AppResults) != 0 {
+		body["apps_results"] = row.AppResults
+	}
 	body["source"], body["status"], body["visibility"] = row.Source, row.Status, row.Visibility
 	if row.Protection == "" {
 		body["data_protection_level"] = nil
 	} else {
 		body["data_protection_level"] = row.Protection
 	}
-	body["structured"] = map[string]any{
+	note := map[string]any{
 		"title": row.Title, "overview": row.Overview, "emoji": "💬", "category": "other",
 		"events": []any{}, "action_items": []any{}, "sections": []any{},
 	}
+	if row.Emoji != nil {
+		note["emoji"] = *row.Emoji
+	}
+	if row.Category != nil {
+		note["category"] = *row.Category
+	}
+	body["structured"] = note
 	body["transcript_segments"], body["transcript_segments_compressed"] = row.Segments, row.Compressed
 	return body
 }
