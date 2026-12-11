@@ -717,6 +717,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
 
   /// Pauses playback for the controller: a speaker clip reached its end.
   Future<void> _pausePlayback() async {
+    // A dismissed clip can still be waiting to start after Offline Sync releases the session.
+    _seekGeneration++;
     final player = _audioPlayer;
     if (player == null || !_effectivePlaying) return;
     await player.pause();

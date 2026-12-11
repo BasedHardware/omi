@@ -329,6 +329,34 @@ void main() {
       }
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+    testWidgets('dismissing a speaker clip during Offline Sync handoff cancels the pending play', (tester) async {
+      final fake = _FakeAudioDevice();
+      final release = Completer<void>();
+      var handoffs = 0;
+      final controller = await _pumpDetail(
+        tester,
+        _conversation('cached', _lines),
+        spans: _oneSpan,
+        fake: fake,
+        stopOfflinePlayback: () => ++handoffs == 1 ? Future<void>.value() : release.future,
+      );
+      await _play(tester, fake);
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await _flush(tester);
+      fake.calls.clear();
+
+      controller.playClip(10, 18);
+      await _flush(tester);
+      expect(controller.activeClip.value, isNotNull);
+      expect(handoffs, 2);
+      controller.stopClip();
+      release.complete();
+      await _flush(tester);
+      expect(controller.activeClip.value, isNull);
+      expect(fake.calls, isNot(contains('play')));
+      await _remove(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
     testWidgets('the two-row player fits a 360 pt phone at every speed without overflowing', (tester) async {
       tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1;
