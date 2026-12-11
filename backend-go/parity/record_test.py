@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from parity.record import TOKEN_RULE, access_token_description, record, redact_recording
-from testing.port_goldens.snapshot import canonical, sha256_hex
+from parity.port_goldens.snapshot import canonical, sha256_hex
 
 
 def fixture_token() -> str:

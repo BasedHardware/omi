@@ -28,7 +28,7 @@ from unittest.mock import patch
 from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api, redirect_twilio_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
-BACKEND_DIR = Path(__file__).resolve().parents[2]
+BACKEND_DIR = Path(__file__).resolve().parents[3] / 'backend'
 E2E_DIR = BACKEND_DIR / 'testing' / 'e2e'
 
 # The synthetic principal: `Authorization: Bearer <TEST_ADMIN_KEY><uid>` is the admin-key

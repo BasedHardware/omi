@@ -1,5 +1,55 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "phone_number": "+15550100001",
+      "status": "pending",
+      "validation_code": "123456",
+      "verification_sid": "CAtest00000000000000000000000001"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "d315fef9b24fc4753a24a4e3e3c9f7e544aa30258ffbc904994835dd1c88f66a",
+        "lane": "twilio.caller-id.validate",
+        "method": "POST",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      }
+    ],
+    "firestore_after": {
+      "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": {
+        "fields": {
+          "claimant": {
+            "stringValue": "uid-test-1"
+          },
+          "created_at": {
+            "stringValue": "2025-12-10T21:38:49+00:00"
+          },
+          "operation": {
+            "stringValue": "1234567890abcdef1234567890abcdef"
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          },
+          "result": {
+            "stringValue": "7ZWmIjqOHgOMhVJWZc9hAwh1nlmUZfGKnCkFmPJ0dSr/RbjMa/fGkkqMHuWpVvGwwwXIkxChdp+iKoXqd/1kaNH7vNClD2tJxPP5PBfKvQ221RRlv0v99QFxsIwdEUGK4RpIBAn3KazW74OIr+A="
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2025-12-10T21:38:49Z",
     "faults": [],
@@ -64,7 +114,10 @@
     "redis": {}
   },
   "id": "phone-calls-verify-other-claim-expired",
-  "normalize": [],
+  "normalize": [
+    "generated-id",
+    "phone-sealed-fields"
+  ],
   "python": {
     "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
     "recorder": "port-goldens/1"

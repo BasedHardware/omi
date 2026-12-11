@@ -38,7 +38,7 @@ func checkRules(t tree) error {
 	if err = json.Unmarshal(data, &file); err != nil {
 		return fmt.Errorf("parity/normalize.json: %w", err)
 	}
-	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleSetOrder: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true, ruleAccessTokenDigest: true}
+	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleSetOrder: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true, ruleAccessTokenDigest: true, rulePhoneSealedFields: true}
 	for name := range file.Rules {
 		if !known[name] {
 			return fmt.Errorf("parity/normalize.json names rule %q, which tools/parity does not implement", name)
@@ -90,6 +90,10 @@ func (c *caseFile) normalize(want, got *outcome, goWindow window) (*outcome, *ou
 			alignGeneratedIDs(want, got)
 		case rulePrivacyMemoVersion:
 			if err := c.alignPrivacyMemoVersion(want, got); err != nil {
+				return nil, nil, err
+			}
+		case rulePhoneSealedFields:
+			if err := describePhoneSealedFields(c, want, got); err != nil {
 				return nil, nil, err
 			}
 		case ruleAccessTokenDigest:

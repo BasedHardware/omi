@@ -9,8 +9,8 @@ refuses to start on any value it does not know.
 
 Hermetic: no network, no credentials. Run from ``backend/``::
 
-    .venv/bin/python testing/go_port_vectors/gateway_policy/export_config.py          # write
-    .venv/bin/python testing/go_port_vectors/gateway_policy/export_config.py --check  # fail if stale
+    .venv/bin/python ../backend-go/parity/go_port_vectors/gateway_policy/export_config.py          # write
+    .venv/bin/python ../backend-go/parity/go_port_vectors/gateway_policy/export_config.py --check  # fail if stale
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-BACKEND = Path(__file__).resolve().parents[3]
+BACKEND = Path(__file__).resolve().parents[4] / 'backend'
 for entry in (str(BACKEND), str(Path(__file__).resolve().parent)):
     if entry not in sys.path:
         sys.path.insert(0, entry)

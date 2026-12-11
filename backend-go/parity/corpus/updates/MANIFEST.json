@@ -314,11 +314,11 @@
     },
     {
       "id": "updates-u4-promote-candidate-no-token-bad-body",
-      "sha256": "ad75d2ca7379590e4c7c6e88cbd823064dd3051090b01bee8f49aee70249b771"
+      "sha256": "faaa18d864712736577c369aceba557569c7af13806d580ec53706112e9e6a57"
     },
     {
       "id": "updates-u4-releases-no-key-bad-body",
-      "sha256": "21730f1df838a49e99078d450982a645f0ed3f3f412463fbbb66b37bd43f63c3"
+      "sha256": "92ad12f71dbcfb8735b161ce0c3f1f88bd3c72a9fa1df8f21dd8aa911d0016c4"
     },
     {
       "id": "updates-u5-promote-rewrites-lkg",

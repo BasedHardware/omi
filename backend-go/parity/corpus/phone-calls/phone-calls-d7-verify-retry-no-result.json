@@ -1,5 +1,22 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": "A verification call is already in progress for this number. Please answer the call and enter the code."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
   "given": {
     "clock": "2025-12-10T21:38:49Z",
     "firestore": {

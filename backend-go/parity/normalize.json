@@ -31,6 +31,11 @@
       "pointer": "/body/detail/*/{msg,input,ctx,url}",
       "excuses": "The framework's wording of a 422 validation error and the input it echoes back.",
       "evidence": "Both sides answered 422 and every detail item on a side has `loc` and `type`. Those two fields are compared exactly; only the wording is dropped."
+    },
+    "phone-sealed-fields": {
+      "pointer": "/firestore_after/users~1{uid}~1phone_numbers~1{id}/fields/phone_number/stringValue and /firestore_after/pending_verifications~1{hash}/fields/result/stringValue",
+      "excuses": "Fresh encryption nonces in the phone-call fixtures.",
+      "evidence": "Authenticate each envelope with the synthetic fixture key and its document owner or the fixture claimant. Compare SHA-256 of the exact plaintext. The rest of each document and the read and write budgets are compared independently."
     }
   }
 }

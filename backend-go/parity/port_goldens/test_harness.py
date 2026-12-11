@@ -8,7 +8,7 @@ import pytest
 from redis.exceptions import ConnectionError
 from twilio.rest import Client
 
-from testing.port_goldens.app import (
+from parity.port_goldens.app import (
     _csat_clock,
     _redis_outage,
     _request_args,
@@ -17,7 +17,7 @@ from testing.port_goldens.app import (
     freeze_clock,
     parse_instant,
 )
-from testing.port_goldens.providers import ProviderStub, redirect_twilio_api
+from parity.port_goldens.providers import ProviderStub, redirect_twilio_api
 
 
 def test_text_body_is_delivered_verbatim():

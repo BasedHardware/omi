@@ -10,9 +10,9 @@ case format are in [`backend-go/docs/port-lane.md`](../../../backend-go/docs/por
 cd backend-go
 make parity-record UNIT=<unit-id> [CASE=<case-id>]   # write `then`, `python` and MANIFEST.json
 make parity-rerecord UNIT=<unit-id>                  # record again, reversed; bytes must match
-cd ../backend && ../backend-go/scripts/with-firestore.sh .venv/bin/python -m testing.port_goldens \
+cd ../backend && ../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens \
     variants --unit <unit-id> --seed 1 --count 20 --out /tmp/held-out   # derived cases, kept outside the repo
-../backend-go/scripts/with-firestore.sh .venv/bin/python -m testing.port_goldens openapi --unit <unit-id>
+../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens openapi --unit <unit-id>
 ```
 
 | File | Holds |

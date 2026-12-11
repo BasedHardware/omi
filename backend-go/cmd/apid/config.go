@@ -42,6 +42,7 @@ type config struct {
 	firebaseProject  string
 	rate             apiratelimit.Config
 	adminKey         string
+	byokPepper       string
 	adminKeyUID      bool
 	cutoverEnforced  bool
 	directoryRouting bool
@@ -61,6 +62,7 @@ type raw struct {
 	rateExempt                          string
 	rateExemptSet                       bool
 	adminKey                            string
+	byokPepper                          string
 	adminKeyUID                         bool
 	cutoverEnforced                     bool
 	directoryRouting                    bool
@@ -72,6 +74,7 @@ func readRaw(env lookupEnv) raw {
 		return strings.TrimSpace(value)
 	}
 	adminKey, _ := env("ADMIN_KEY")
+	byokPepper, _ := env("BYOK_FINGERPRINT_PEPPER")
 	adminKeyAuth, adminKeyAuthSet := env("ADMIN_KEY_AUTH_ENABLED")
 	rateExempt, rateExemptSet := env("RATE_LIMIT_BOOST_EXEMPT")
 	cutover, _ := env("ACCOUNT_CUTOVER_ENFORCEMENT")
@@ -79,6 +82,7 @@ func readRaw(env lookupEnv) raw {
 	return raw{
 		cutoverEnforced:  cutover != "" && cutover != "off" && cutover != "0" && cutover != "false" && cutover != "no",
 		directoryRouting: directorySet && directory != "off",
+		byokPepper:       byokPepper,
 		adminKey:         adminKey, adminKeyUID: !adminKeyAuthSet || strings.EqualFold(adminKeyAuth, "true"),
 		rateBoost: get("RATE_LIMIT_BOOST"), rateShadow: get("RATE_LIMIT_SHADOW_MODE"),
 		rateExempt: rateExempt, rateExemptSet: rateExemptSet,
@@ -136,6 +140,7 @@ func readConfig(env lookupEnv) (config, error) {
 		Addr: net.JoinHostPort(r.redisHost, orDefault(r.redisPort, defaultRedisPort)), Username: "default", Password: r.redisPassword,
 	}
 	cfg.adminKey = r.adminKey
+	cfg.byokPepper = r.byokPepper
 	cfg.adminKeyUID = r.adminKeyUID
 	cfg.cutoverEnforced = r.cutoverEnforced
 	cfg.directoryRouting = r.directoryRouting

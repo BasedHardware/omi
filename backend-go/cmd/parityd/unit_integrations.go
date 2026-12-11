@@ -3,6 +3,8 @@ package main
 import (
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/staging"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -24,4 +26,9 @@ func (k *Kit) MountIntegrations(plans integrationsstore.Plans, channels integrat
 	return k.Serve(integrationsstore.Unit(store, plans, channels, views), apitest.Deps{
 		Gate: gate, Limiter: apitest.Unlimited{}, Auth: auth,
 	}), nil
+}
+
+func mountIntegrations(k *Kit) (Mount, error) {
+	plans, views := staging.IntegrationPorts(k.Docs, k.Redis, k.Clock, "test-encryption-secret-for-e2e-testing-32chars!")
+	return k.MountIntegrations(plans, integrationsstore.ChannelConfig{}, views)
 }

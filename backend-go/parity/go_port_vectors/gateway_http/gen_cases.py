@@ -2,7 +2,7 @@
 
 Run from `backend/`:
 
-    .venv/bin/python -m testing.go_port_vectors.gateway_http.gen_cases
+    PYTHONPATH=../backend-go .venv/bin/python -m parity.go_port_vectors.gateway_http.gen_cases
 
 Every case is written with `"then": null` and `"expect_go": null`. This script never writes
 an expected outcome: only a recorder that drives the Python app may. It is hermetic: it

@@ -2,7 +2,7 @@
 
 Run from `backend/`, inside the Firestore emulator:
 
-    ../backend-go/scripts/with-firestore.sh .venv/bin/python -m testing.go_port_vectors.gateway_http.record_python
+    ../backend-go/scripts/with-firestore.sh env PYTHONPATH=../backend-go .venv/bin/python -m parity.go_port_vectors.gateway_http.record_python
 
 This is the lane's own thin recorder, not the parity harness: it does not write `then` into
 the corpus. It drives the real `llm_gateway.main:app` in process for each case, with the

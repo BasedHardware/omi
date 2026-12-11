@@ -1,6 +1,6 @@
 """Record parity cases from the real Python backend.
 
-    cd backend && .venv/bin/python -m testing.port_goldens record --unit <id> [--case <id>]
+    cd backend && PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit <id> [--case <id>]
     ... record --unit <id> --check          record into a temp dir, require identical bytes
     ... variants --unit <id> --seed N --count K --out DIR
     ... openapi --unit <id>
@@ -34,7 +34,7 @@ from .snapshot import (
 )
 
 CHILD_TIMEOUT_SECONDS = 180
-BACKEND_DIR = Path(__file__).resolve().parents[2]
+BACKEND_DIR = Path(__file__).resolve().parents[3] / 'backend'
 
 
 def _refuse_credentials() -> None:
@@ -49,7 +49,7 @@ def _record_one(case: dict, index: int, emulator_host: str) -> dict:
     with tempfile.TemporaryDirectory(prefix='port-goldens-') as scratch:
         case_path, result_path = Path(scratch) / 'case.json', Path(scratch) / 'result.json'
         case_path.write_text(json.dumps(case), encoding='utf-8')
-        command = [sys.executable, '-m', 'testing.port_goldens', '_case', str(case_path), project, str(result_path)]
+        command = [sys.executable, '-m', 'parity.port_goldens', '_case', str(case_path), project, str(result_path)]
         try:
             done = subprocess.run(
                 command, cwd=BACKEND_DIR, capture_output=True, text=True, timeout=CHILD_TIMEOUT_SECONDS, check=False
@@ -139,7 +139,7 @@ def _child(case_path: str, project: str, result_path: str) -> int:
 def main(argv: list[str]) -> int:
     if argv[:1] == ['_case']:
         return _child(*argv[1:4])
-    parser = argparse.ArgumentParser(prog='python -m testing.port_goldens', description=__doc__.split('\n')[0])
+    parser = argparse.ArgumentParser(prog='python -m parity.port_goldens', description=__doc__.split('\n')[0])
     commands = parser.add_subparsers(dest='command', required=True)
     record = commands.add_parser('record', help='write `then` for a unit from the real Python app')
     record.add_argument('--unit', required=True)

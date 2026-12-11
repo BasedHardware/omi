@@ -7,8 +7,8 @@ network, no credentials, no clock (dates are pinned per vector).
 
 Run from ``backend/``::
 
-    .venv/bin/python testing/go_port_vectors/gateway_policy/generate_vectors.py          # write
-    .venv/bin/python testing/go_port_vectors/gateway_policy/generate_vectors.py --check  # fail if stale
+    .venv/bin/python ../backend-go/parity/go_port_vectors/gateway_policy/generate_vectors.py          # write
+    .venv/bin/python ../backend-go/parity/go_port_vectors/gateway_policy/generate_vectors.py --check  # fail if stale
 """
 
 from __future__ import annotations

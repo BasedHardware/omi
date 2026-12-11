@@ -16,7 +16,7 @@ follows is in [docs/port-lane.md](../docs/port-lane.md); this file is the refere
 
 ## How a case is measured
 
-Python side, once (`backend/testing/port_goldens`): a fresh process per case runs the real
+Python side, once (`backend-go/parity/port_goldens`): a fresh process per case runs the real
 FastAPI app on the Firestore emulator with the clock frozen at `given.clock`, ids drawn from
 `given.id_seed`, and every provider pointed at a stub that answers only `given.providers`
 rows. It records the response, every document that changed, every outbound call in order,

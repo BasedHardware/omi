@@ -12,8 +12,8 @@ import tempfile
 from hashlib import sha256
 from pathlib import Path
 
-from testing.port_goldens.__main__ import _record, _refuse_credentials
-from testing.port_goldens.snapshot import canonical, case_files, corpus_dir, write_manifest
+from parity.port_goldens.__main__ import _record, _refuse_credentials
+from parity.port_goldens.snapshot import canonical, case_files, corpus_dir, write_manifest
 
 TOKEN_RULE = 'access-token-digest'
 TOKEN_ERROR = '/body/access_token: Python response needs a nonempty compact JWT'

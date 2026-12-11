@@ -2,7 +2,7 @@
 
 Run from ``backend/``::
 
-    .venv/bin/python -m testing.go_port_vectors.gateway_http.gen_rule_vectors
+    PYTHONPATH=../backend-go .venv/bin/python -m parity.go_port_vectors.gateway_http.gen_rule_vectors
 
 Hermetic: pure functions only, no network, no Firestore, synthetic values. Every expected
 value is computed by the Python gateway; nothing here is typed by hand. Output is canonical
