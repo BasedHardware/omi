@@ -88,7 +88,12 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 		}
 		seedDetail(t, b, "visible", map[string]any{"user_title": "New title"})
 		for _, row := range rows {
-			detail, listErr := store.listCandidate(tx, ownerID, row, true, false, true, false)
+			var detail Detail
+			opts := pageOptions{archive: true}
+			listErr := visibleCandidate(tx, ownerID, row, opts, true)
+			if listErr == nil {
+				detail, listErr = store.listCandidate(tx, ownerID, row, opts)
+			}
 			switch path.Base(row.Path) {
 			case "visible":
 				if listErr != nil || detail.Title != "Old title" || !detail.UpdatedAt.Equal(old.UpdateTime) {
@@ -109,7 +114,10 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := store.List(t.Context(), call, conversations.Filter{Limit: 10, IncludeDiscarded: true})
+	if page, listErr := store.List(t.Context(), call, conversations.Filter{Limit: 10, IncludeDiscarded: true}); !errors.Is(listErr, ErrUnsupported) || len(page.Rows) != 0 {
+		t.Fatalf("unreadable page %+v %v", page, listErr)
+	}
+	page, err := store.List(t.Context(), call, conversations.Filter{Limit: 1, IncludeDiscarded: true})
 	if err != nil || len(page.Rows) != 1 || page.Rows[0].Title != "New title" || !page.Rows[0].UpdatedAt.After(old.UpdateTime) {
 		t.Fatalf("next list projection = %+v, %v", page, err)
 	}

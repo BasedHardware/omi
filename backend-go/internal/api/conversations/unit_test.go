@@ -55,3 +55,13 @@ func TestSharedProjection(t *testing.T) {
 		t.Errorf("share field set = %v, want %v", actual, expected)
 	}
 }
+
+func TestHomeRevealFilter(t *testing.T) {
+	t.Parallel()
+	for _, q := range []url.Values{{"statuses": {"processing,completed"}}, {"start_date": {"2026-01-01"}}} {
+		f, err := decodeFilter(true)(apix.Input{Query: func(k string) []string { return q[k] }})
+		if err != nil || !f.HideHome {
+			t.Errorf("home %v %+v %v", q, f, err)
+		}
+	}
+}

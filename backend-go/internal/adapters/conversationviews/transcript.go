@@ -4,6 +4,7 @@ package conversationviews
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -58,10 +59,11 @@ func standardTranscript(row storedDetail) ([]byte, error) {
 func decodeSegment(raw []byte) (Segment, error) {
 	var fields struct {
 		Segment
-		Text   *string  `json:"text"`
-		Start  *float64 `json:"start"`
-		End    *float64 `json:"end"`
-		IsUser *bool    `json:"is_user"`
+		Text      *string  `json:"text"`
+		Start     *float64 `json:"start"`
+		End       *float64 `json:"end"`
+		SpeakerID *int     `json:"speaker_id"`
+		IsUser    *bool    `json:"is_user"`
 	}
 	fields.Segment = Segment{Speaker: "SPEAKER_00", Translations: []any{}, SpeechProfileProcessed: true}
 	if err := json.Unmarshal(raw, &fields); err != nil ||
@@ -70,9 +72,18 @@ func decodeSegment(raw []byte) (Segment, error) {
 	}
 	segment := fields.Segment
 	segment.Text, segment.Start, segment.End, segment.IsUser = *fields.Text, *fields.Start, *fields.End, *fields.IsUser
-	segment.IdentityStatus = "unknown"
-	if segment.IsUser {
-		segment.IdentityStatus = "user"
+	if fields.SpeakerID != nil {
+		segment.SpeakerID = *fields.SpeakerID
+	} else if _, suffix, ok := strings.Cut(segment.Speaker, "_"); ok {
+		if id, err := strconv.Atoi(suffix); err == nil {
+			segment.SpeakerID = id
+		}
+	}
+	if segment.IdentityStatus == "" {
+		segment.IdentityStatus = "unknown"
+		if segment.IsUser {
+			segment.IdentityStatus = "user"
+		}
 	}
 	return segment, nil
 }

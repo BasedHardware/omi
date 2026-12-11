@@ -20,7 +20,7 @@ func (s *Store) readMedia(ctx context.Context, call apix.Call, id string, allowR
 		if err != nil {
 			return err
 		}
-		if row.Recording && !allowRecording {
+		if row.Recording != nil && *row.Recording && !allowRecording {
 			return ErrMissing
 		}
 		if row.Locked {

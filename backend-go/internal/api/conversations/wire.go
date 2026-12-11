@@ -42,6 +42,7 @@ func Render(row Detail) map[string]any {
 			row.StoredTiming.Arrival, row.StoredTiming.Start, row.StoredTiming.End, row.StoredTiming.Clock
 	}
 	body["language"] = row.Language
+	body["recording"], body["home_hidden"], body["v3_derived"] = row.Recording, row.HomeHidden, row.Derived
 	if len(row.Photos) != 0 {
 		body["photos"] = row.Photos
 	}

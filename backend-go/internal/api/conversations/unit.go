@@ -24,6 +24,8 @@ var (
 
 // DetailQuery is a request for one owner conversation.
 type DetailQuery struct {
+	Now              time.Time
+	DefaultDiscarded bool
 	ID               string
 	Source           *string
 	IncludeDiscarded bool
@@ -63,6 +65,7 @@ type Timing struct {
 
 // Detail holds the supported view of a conversation.
 type Detail struct {
+	Recording, HomeHidden, Derived         *bool
 	Language, Emoji, Category              *string
 	Photos                                 []Photo
 	AppResults                             []AppResult
@@ -101,6 +104,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: policy,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailQuery) (Detail, error) {
+			query.Now = clk.Now()
 			detail, err := reader.Detail(ctx, call, query)
 			return detail, responseError(err)
 		}, func(detail Detail) apix.Output {
@@ -112,11 +116,12 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 }
 
 func decodeDetail(in apix.Input) (DetailQuery, *apix.Error) {
-	query := DetailQuery{ID: in.Path("conversation_id"), IncludeDiscarded: true}
+	query := DetailQuery{ID: in.Path("conversation_id"), IncludeDiscarded: true, DefaultDiscarded: true}
 	if values := in.Query("source"); len(values) > 0 {
 		query.Source = new(values[len(values)-1])
 	}
 	if values := in.Query("include_discarded"); len(values) > 0 {
+		query.DefaultDiscarded = false
 		value := values[len(values)-1]
 		switch strings.ToLower(value) {
 		case "1", "true", "t", "yes", "y", "on":

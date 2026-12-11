@@ -90,16 +90,17 @@ func (note storedNote) hasNotes() bool {
 	return false
 }
 
-func category(value *string) *string {
-	if value == nil {
+func category(raw any) *string {
+	value, ok := raw.(string)
+	if !ok {
 		return nil
 	}
-	switch *value {
+	switch value {
 	case "personal", "education", "health", "finance", "legal", "philosophy", "spiritual", "science",
 		"entrepreneurship", "parenting", "romantic", "travel", "inspiration", "technology", "business",
 		"social", "work", "sports", "politics", "literature", "history", "architecture", "music", "weather",
 		"news", "entertainment", "psychology", "real", "design", "family", "economics", "environment", "other":
-		return value
+		return &value
 	}
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -83,5 +84,9 @@ func TestMultipartParentAndRetiredPartUseSameSnapshot(t *testing.T) {
 	got, err := New(b.Store, crypt.New("")).ReadDetail(t.Context(), call, id, true)
 	if err != nil || len(got.Segments) != 2 || got.Segments[0].Text != "new part" || got.Segments[1].Text != "new tail" {
 		t.Fatalf("subsequent read = %+v, %v", got.Segments, err)
+	}
+	page, err := New(b.Store, crypt.New("")).List(t.Context(), call, conversations.Filter{IncludeDiscarded: true, Limit: 1})
+	if err != nil || len(page.Rows) != 1 || len(page.Rows[0].Segments) != 2 || page.Rows[0].Segments[0].Text != "new part" || page.Rows[0].Segments[1].Text != "new tail" {
+		t.Errorf("multipart list %+v %v", page, err)
 	}
 }

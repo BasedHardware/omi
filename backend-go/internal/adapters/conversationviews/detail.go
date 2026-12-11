@@ -61,7 +61,7 @@ func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store
 
 // Detail reads one owner view with an optional provenance constraint.
 func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
-	detail, err := s.readDetail(ctx, call, query.ID, query.IncludeDiscarded, query.Source)
+	detail, err := s.readDetail(ctx, call, query)
 	if errors.Is(err, crypt.ErrUnreadable) {
 		return Detail{}, ErrUnsupported
 	}
@@ -72,7 +72,7 @@ type storedDetail struct {
 	Language             *string                   `firestore:"language"`
 	AppResults           []conversations.AppResult `firestore:"apps_results"`
 	HasPhotos            bool                      `firestore:"has_photos"`
-	UpdatedAt            time.Time                 `firestore:"updated_at"`
+	UpdatedAt            time.Time                 `firestore:"-"`
 	Arrival              *time.Time                `firestore:"arrival_at"`
 	RecordedStart        *time.Time                `firestore:"recorded_start"`
 	RecordedEnd          *time.Time                `firestore:"recorded_end"`
@@ -84,12 +84,14 @@ type storedDetail struct {
 	FolderID             *string                   `firestore:"folder_id"`
 	Source               *string                   `firestore:"source"`
 	Status               *string                   `firestore:"status"`
-	HomeHidden           bool                      `firestore:"home_hidden"`
+	HomeHidden           *bool                     `firestore:"home_hidden"`
 	MergedInto           string                    `firestore:"sync_merged_into"`
 	Deleted              bool                      `firestore:"deleted"`
 	RecordLaneOwner      string                    `firestore:"record_lane_owner"`
 	Deferred             bool                      `firestore:"deferred"`
-	Recording            bool                      `firestore:"recording"`
+	Derived              *bool                     `firestore:"v3_derived"`
+	Duplicate            string                    `firestore:"dream_duplicate_of"`
+	Recording            *bool                     `firestore:"recording"`
 	Starred              bool                      `firestore:"starred"`
 	Visibility           *string                   `firestore:"visibility"`
 	Locked               bool                      `firestore:"is_locked"`
@@ -99,6 +101,9 @@ type storedDetail struct {
 	UserTitle            string                    `firestore:"user_title"`
 	Transcript           any                       `firestore:"transcript_segments"`
 	Compressed           bool                      `firestore:"transcript_segments_compressed"`
+	UserKept             bool                      `firestore:"sync_relevance_user_kept"`
+	FolderUserSet        bool                      `firestore:"folder_user_set"`
+	InlinePhotos         []any                     `firestore:"photos"`
 	BridgePending        map[string]any            `firestore:"sync_bridge_pending"`
 	RelevanceDecision    map[string]any            `firestore:"relevance_decision"`
 	TranscriptionDue     *time.Time                `firestore:"home_transcription_deadline_at"`
@@ -111,17 +116,18 @@ type storedNote struct {
 	Events      []any   `firestore:"events"`
 	ActionItems []any   `firestore:"action_items"`
 	Emoji       *string `firestore:"emoji"`
-	Category    *string `firestore:"category"`
+	Category    any     `firestore:"category"`
 	Title       string  `firestore:"title"`
 	Overview    string  `firestore:"overview"`
 }
 
 // ReadDetail reads the deletion marker, tombstone and conversation in one snapshot.
 func (s *Store) ReadDetail(ctx context.Context, call apix.Call, id string, includeDiscarded bool) (Detail, error) {
-	return s.readDetail(ctx, call, id, includeDiscarded, nil)
+	return s.readDetail(ctx, call, conversations.DetailQuery{ID: id, IncludeDiscarded: includeDiscarded})
 }
 
-func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, includeDiscarded bool, source *string) (Detail, error) {
+func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
+	id, includeDiscarded, source := query.ID, query.IncludeDiscarded, query.Source
 	owner := call.Tenant()
 	var detail Detail
 	err := s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
@@ -137,6 +143,9 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 			if row.Source == nil || *row.Source != "omi" {
 				return ErrMissing
 			}
+		}
+		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
+			return err
 		}
 		if hydrateErr := hydrateDetailMultipart(tx, owner, id, &row, includeDiscarded); hydrateErr != nil {
 			return hydrateErr
@@ -216,8 +225,8 @@ func readOwnerRow(tx *docstore.Tx, owner, id string) (storedDetail, time.Time, e
 
 func (row storedDetail) access() rules.Access {
 	return rules.Access{
-		Status: valueOr(row.Status, "completed"), Deleted: row.Deleted, Recording: row.Recording,
-		Locked: row.Locked, Discarded: row.Discarded,
+		Status: valueOr(row.Status, "completed"), Deleted: row.Deleted, Recording: row.Recording != nil && *row.Recording,
+		Locked: row.Locked, Discarded: row.Discarded || row.Duplicate != "",
 	}
 }
 
@@ -243,13 +252,22 @@ func (s *Store) decodeDetail(owner string, row storedDetail, version time.Time, 
 }
 
 func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
-	if row.Deleted || row.Recording || row.Status != nil && *row.Status == "failed" || row.Discarded && !includeDiscarded {
+	if row.Deleted || row.Discarded && !includeDiscarded {
 		return Detail{}, ErrMissing
 	}
 	if row.Locked {
 		row.Transcript = nil
 		row.Compressed = false
 		row.AppResults = nil
+		if row.Protection == "enhanced" {
+			row.Protection = ""
+			detail, err := s.project(owner, row, version)
+			if err != nil {
+				return Detail{}, err
+			}
+			detail.Protection = "enhanced"
+			return detail, nil
+		}
 	}
 	return s.project(owner, row, version)
 }
@@ -267,6 +285,7 @@ func (s *Store) project(owner string, row storedDetail, version time.Time) (Deta
 		return Detail{}, err
 	}
 	detail := Detail{
+		Recording: row.Recording, HomeHidden: row.HomeHidden, Derived: row.Derived,
 		Language: row.Language, Emoji: row.Structured.Emoji, Category: category(row.Structured.Category), AppResults: row.AppResults,
 		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview,
 		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,

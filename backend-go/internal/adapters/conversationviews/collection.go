@@ -52,19 +52,29 @@ func filterScan(f conversations.Filter, limit, offset int) docstore.GroupScan {
 // List returns one bounded archive window.
 func (s *Store) List(ctx context.Context, call apix.Call, f conversations.Filter) (conversations.Page, error) {
 	// The draft has a bounded scan window. The Python route remains the serving path.
-	if f.Limit < 1 || f.Limit > 500 || f.Offset < 0 || f.Offset > 500 {
+	if f.Limit < 1 || f.Limit > 1000 || f.Offset < 0 {
 		return conversations.Page{}, ErrUnsupported
 	}
-	return s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), f.Limit, f.IncludeDiscarded, f.HideHome, false)
+	return s.readPage(ctx, call, filterScan(f, f.Limit, f.Offset), pageOptions{
+		now: f.Now, archive: f.IncludeDiscarded, hideHome: f.HideHome, captures: slices.Equal(f.Statuses, []string{"in_progress"}),
+	})
 }
 
 // Count counts candidates that pass the owner visibility filters.
 func (s *Store) Count(ctx context.Context, call apix.Call, f conversations.Filter) (int, error) {
 	scan := filterScan(f, 500, 0)
-	scan.Fields = append(scan.Fields, "deleted", "sync_merged_into", "status", "recording", "home_hidden")
+	// An order on created_at would exclude undated documents from unbounded counts.
+	if f.Start == nil && f.End == nil {
+		scan.Orders = nil
+		scan.DocumentIDDescending = false
+	}
+	scan.Fields = append(scan.Fields, "deleted", "sync_merged_into", "status", "recording", "home_hidden", "dream_duplicate_of")
+	if !f.IncludeDiscarded {
+		scan.Fields = append(scan.Fields, "sync_bridge_pending", "sync_relevance_user_kept", "folder_user_set", "has_photos", "photos", "user_title", "starred")
+	}
 	count := 0
 	err := s.walk(ctx, call, scan, 2000, func() { count = 0 }, func(fields map[string]any) {
-		if boolField(fields, "recording") && !slices.Equal(f.Statuses, []string{"in_progress"}) ||
+		if !f.IncludeDiscarded && (dreamDuplicate(fields) || visibilityFields(fields).pending(f.Now)) || boolField(fields, "recording") && !slices.Equal(f.Statuses, []string{"in_progress"}) ||
 			f.HideHome && boolField(fields, "home_hidden") {
 			return
 		}
@@ -143,7 +153,9 @@ func walkCandidates(tx *docstore.Tx, owner string, parent docstore.Ref, scan doc
 		}
 		last := rows[len(rows)-1]
 		scan.AfterPath = last.Path
-		scan.After = []any{last.Fields["created_at"]}
+		if len(scan.Orders) > 0 {
+			scan.After = []any{last.Fields["created_at"]}
+		}
 	}
 }
 

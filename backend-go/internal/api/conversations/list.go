@@ -12,6 +12,7 @@ import (
 
 // Filter carries admitted conversation query predicates.
 type Filter struct {
+	Now                        time.Time
 	Limit, Offset              int
 	Folder                     string
 	Sources, Statuses          []string
@@ -163,13 +164,25 @@ func decodeFilter(list bool) func(apix.Input) (Filter, *apix.Error) {
 			return f, issue
 		}
 		f.Folder, _ = queryValue(in, "folder_id")
-		f.HideHome = !f.IncludeDiscarded && len(f.Sources) == 0 && len(f.Statuses) == 0 && f.Starred == nil &&
-			f.Folder == "" && f.Start == nil && f.End == nil
+		f.HideHome = hideHome(in, f, list)
 		if list && len(f.Statuses) == 0 {
 			f.Statuses = []string{"processing", "completed"}
 		}
 		return f, validateFilter(f)
 	}
+}
+
+func hideHome(in apix.Input, f Filter, list bool) bool {
+	if f.IncludeDiscarded || f.Starred != nil || f.Folder != "" {
+		return false
+	}
+	if !list {
+		return len(f.Sources) == 0 && len(f.Statuses) == 0 && f.Start == nil && f.End == nil
+	}
+	// A date range alone is a Home drill-in, as is an explicit default status list.
+	statuses, _ := queryValue(in, "statuses")
+	sources, _ := queryValue(in, "sources")
+	return sources == "" && (statuses == "" || statuses == "processing,completed")
 }
 
 func queryPage(in apix.Input) (int, int, *apix.Error) {
@@ -224,6 +237,7 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v1/conversations", Policy: policy, Handle: apix.Typed(decodeFilter(true),
 			func(ctx context.Context, call apix.Call, f Filter) (Page, error) {
+				f.Now = clk.Now()
 				page, err := reader.List(ctx, call, f)
 				return page, responseError(err)
 			}, func(page Page) apix.Output {
@@ -239,6 +253,7 @@ func collectionRoutes(reader collectionReader, policy apix.Policy, clk clock.Clo
 			})},
 		{Method: "GET", Pattern: "/v1/conversations/count", Policy: policy, Handle: apix.Typed(decodeFilter(false),
 			func(ctx context.Context, call apix.Call, f Filter) (map[string]any, error) {
+				f.Now = clk.Now()
 				count, err := reader.Count(ctx, call, f)
 				return map[string]any{"count": count, "sources": f.Sources}, responseError(err)
 			}, jsonOutput)},
