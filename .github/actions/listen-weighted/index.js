@@ -24,7 +24,7 @@ const rollout = spawnSync("python3", [
   env: {
     ...process.env,
     LISTEN_ARTIFACT_NODE: process.execPath,
-    LISTEN_ARTIFACT_UPLOADER: path.join(workspace, ".github/listen-artifact-uploader/dist/upload/index.js"),
+    LISTEN_ARTIFACT_UPLOADER: path.join(process.env.RUNNER_TEMP, "listen-artifact-uploader.js"),
   },
 });
 

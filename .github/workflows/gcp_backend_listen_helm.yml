@@ -927,12 +927,13 @@ jobs:
 
       - name: Load the pinned artifact action for in-job requests
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
-        with:
-          repository: actions/upload-artifact
-          ref: cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-          path: .github/listen-artifact-uploader
-          persist-credentials: false
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/listen-artifact-uploader.js"
+          curl --fail --silent --show-error --location --proto '=https' --max-time 45 \
+            https://raw.githubusercontent.com/actions/upload-artifact/cf430e030ddbb5b0abf93d22962f4752f3646cd9/dist/upload/index.js \
+            --output "$bundle"
+          echo "7199f63dd3e149ca4b8071705021fb3a680d03dd71cd3a4e8d3049e3f117380b  $bundle" | sha256sum --check --status
 
       - name: Run the protected weighted Listen rollout
         if: ${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}
