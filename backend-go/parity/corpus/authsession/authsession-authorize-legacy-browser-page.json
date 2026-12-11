@@ -2,21 +2,43 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [],
     "redis": {}
   },
   "id": "authsession-authorize-legacy-browser-page",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "2939b9cb09775106d09ccfb3cd8ddb427719789c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "authorize.legacy_page"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "$text": "<!doctype html>\n<html lang=\"en\">\n  <head>\n    <meta charset=\"utf-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n    <title>Start a new Omi sign-in</title>\n    <style>\n      body { font: 1.1rem/1.6 system-ui, sans-serif; margin: 3rem auto; padding: 0 1.5rem; max-width: 32rem; color: #222; }\n      h1 { font-size: 1.8rem; line-height: 1.2; }\n      a { color: #254edb; }\n    </style>\n  </head>\n  <body>\n    <main>\n      <h1>Start a new Omi sign-in</h1>\n      <p>This link is missing a required security check. Open the latest Omi app and start sign-in again.</p>\n      <p>Using an older Mac app? <a href=\"https://macos.omi.me\" rel=\"noreferrer\">Download the current Omi for Mac</a>, then sign in from that app.</p>\n      <p>You don’t need to remove your existing app or recordings.</p>\n    </main>\n  </body>\n</html>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      "content-type": "text/html; charset=utf-8",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff"
+    },
+    "status": 400
+  },
   "unit": "authsession",
   "when": {
     "headers": [

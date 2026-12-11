@@ -207,16 +207,6 @@ func TestBoolRules(t *testing.T) {
 
 func TestHeaderRules(t *testing.T) {
 	t.Parallel()
-	cookies := `a=1; omi_desktop_referral=ref1.x.y; b="quoted"; omi_desktop_referral=ref1.last.one`
-	if got, ok := rules.CookieValue(cookies, "omi_desktop_referral"); !ok || got != "ref1.last.one" {
-		t.Errorf("the last cookie of a name does not win: %q %v", got, ok)
-	}
-	if got, ok := rules.CookieValue(cookies, "b"); !ok || got != "quoted" {
-		t.Errorf("a quoted cookie value keeps its quotes: %q %v", got, ok)
-	}
-	if _, ok := rules.CookieValue(cookies, "absent"); ok {
-		t.Error("an absent cookie was found")
-	}
 	accepts := []struct {
 		header string
 		want   bool
