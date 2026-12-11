@@ -5,16 +5,26 @@ The Captain owns shared daemon registration. See [the registration request](requ
 
 ## Live replay
 
+Verified locally on Round 8 integration base `cb8d679e2d48`.
+
 | Check | Result |
 | --- | --- |
 | `make parity-record UNIT=edge` | 36 public cases recorded from Python `9551c1fd617f` on the Firestore emulator |
-| `make parity UNIT=edge` | Score 0.94. Passed 34 of 36, with zero execution errors and one cost overrun. |
+| `make parity UNIT=edge` | Score 0.94. Passed 34 of 36, with 2 failed cases, 0 execution errors, 8 unexplained differences and 1 cost overrun. |
 | `make parity-selftest UNIT=edge` | Detected all 147 comparator mutations across the 36 recorded and two synthetic cases. |
-| `make parity-mutate UNIT=edge` | Generated 20 mutants. The harness requires a passing baseline before it will run them. |
-| Build, vet, arch, lint, edge race tests | Passed in one `omi-heavy` invocation with temporary daemon registration and local Postgres, Firestore and Redis. Lint reported zero issues. |
+| `make parity-mutate UNIT=edge` | Generated 20 mutants. The baseline failed, so the harness skipped all mutant replays. |
+| Build, vet, arch, lint, edge race tests | Passed in the combined `omi-heavy` invocation with local Postgres, Firestore and Redis. Lint reported zero issues. |
+| `tools/parity lanecheck` | 0 violations against the Round 8 base before this evidence-only update. |
 
-The remaining differences are the shared routing behavior for an encoded slash and the
-documented E4 digit grammar. See [the replay decisions](requests/parity-departures.md).
+The encoded-slash case needs the apix router to return 404 before authentication and the
+deletion gate, with zero Firestore operations and effects. E4 needs the Captain's Go
+expectation for the documented ASCII grammar while retaining the recorded Python 502.
+See [the Captain's replay decisions](../integration/answers/edge-parity-departures.md).
+
+The Round 8 E4 meter reported Go status 400, `content-type: application/json`,
+and body `{"detail":"Invalid static map pin coordinates"}`. The request used
+1 Firestore read, 0 writes and 0 deletes. Replay found no changed documents, Redis
+state changes or outbound effects. The meter reported no port calls.
 Four validation cases use `validation-message` so the comparator still checks exact
 field locations and error types.
 
