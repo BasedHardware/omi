@@ -2,10 +2,10 @@ package speakerstore
 
 import (
 	"context"
-	"math"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakers/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -39,7 +39,7 @@ func (s *Store) Pin(ctx context.Context, call apix.Call, now time.Time, id strin
 		if pinned {
 			row["pinned_at"] = now
 		}
-		update := fields{"pinned": pinned, "pinned_at": row["pinned_at"], "updated_at": now, "revision": nextRevision(row)}
+		update := fields{"pinned": pinned, "pinned_at": row["pinned_at"], "updated_at": now, "revision": rules.NextRevision(row)}
 		if writeErr := tx.Update(person, update); writeErr != nil {
 			return writeErr
 		}
@@ -49,22 +49,4 @@ func (s *Store) Pin(ctx context.Context, call apix.Call, now time.Time, id strin
 		return nil, err
 	}
 	return projectPerson(row, id)
-}
-
-func nextRevision(row fields) any {
-	value, exists := row["revision"]
-	switch revision := value.(type) {
-	case int64:
-		if revision == math.MaxInt64 {
-			return revision
-		}
-		return revision + 1
-	case float64:
-		return revision + 1
-	default:
-		if !exists {
-			return int64(2)
-		}
-		return int64(1)
-	}
 }

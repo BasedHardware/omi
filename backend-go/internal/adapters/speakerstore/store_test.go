@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -214,8 +217,9 @@ func TestIgnoredVoicesVisibilityOrderAndCap(t *testing.T) {
 }
 
 type operationCount struct {
-	reads  atomic.Int64
-	writes atomic.Int64
+	afterRead func(int64)
+	reads     atomic.Int64
+	writes    atomic.Int64
 }
 
 func countedStore(t *testing.T, b docstoretest.Bench, count *operationCount) *Store {
@@ -226,8 +230,13 @@ func countedStore(t *testing.T, b docstoretest.Bench, count *operationCount) *St
 	t.Setenv(docstoretest.HostEnv, "")
 	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },
-		Read:    func(_, _, _ string, n int) { count.reads.Add(int64(n)) },
-		Write:   func(_, _, _ string) { count.writes.Add(1) },
+		Read: func(_, _, _ string, n int) {
+			total := count.reads.Add(int64(n))
+			if count.afterRead != nil {
+				count.afterRead(total)
+			}
+		},
+		Write: func(_, _, _ string) { count.writes.Add(1) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -339,4 +348,52 @@ func openProfileGate(t *testing.T) profileGateBench {
 	return profileGateBench{store: New(b.Store, true), gate: emulatorGate{b.Store}, block: func() {
 		b.Mark(t, owner, fields{"wipe_status": "completed"})
 	}}
+}
+
+func TestShownWithoutIDsReadsRecentConversations(t *testing.T) {
+	b := docstoretest.Open(t)
+	count := &operationCount{}
+	store := countedStore(t, b, count)
+	seed(t, b, ownerPath+"/conversations/recent", fields{"discarded": false, "created_at": frozenTime(), confirmationField: fields{"prompt_id": "p"}})
+	first, err := store.MarkShown(t.Context(), apitest.CallForTest(t, owner), frozenTime(), nil, false)
+	if err != nil || first || count.reads.Load() != 2 || count.writes.Load() != 0 {
+		t.Fatalf("empty acknowledgment: first=%t error=%v reads=%d writes=%d", first, err, count.reads.Load(), count.writes.Load())
+	}
+}
+
+func TestMetadataTransactionLocksDeletionMarker(t *testing.T) {
+	for _, route := range []struct {
+		name, method, path, body string
+		success                  int
+		writes                   int64
+	}{
+		{"shown", "POST", "/v1/speaker-tag-prompts/shown", `{}`, 200, 1},
+		{"dismiss", "POST", "/v1/speaker-tag-prompts/dismiss", "", 204, 1},
+		{"pin", "PATCH", "/v1/users/people/person/pinned?value=true", "", 200, 2},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			b := docstoretest.Open(t)
+			seed(t, b, personPath, fields{"name": "Person", "pinned": false})
+			// Race the marker against the commit after both the fence and the
+			// metadata read. The emulator holds a pessimistic lock on the marker.
+			var markerErr error
+			count := &operationCount{afterRead: func(total int64) {
+				if total == 2 {
+					ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+					defer cancel()
+					_, markerErr = b.Raw.Doc("account_deletions/"+owner).Set(ctx, fields{"wipe_status": "completed"})
+				}
+			}}
+			kit := mount(t, countedStore(t, b, count), NewProfile(nil, nil), emulatorGate{b.Store}, noopEvent)
+			resp := request(t, kit, route.method, route.path, route.body)
+			if status.Code(markerErr) != codes.Aborted || resp.Code != route.success || count.writes.Load() != route.writes {
+				t.Fatalf("marker write=%v response=%d writes=%d", markerErr, resp.Code, count.writes.Load())
+			}
+			b.Mark(t, owner, fields{"wipe_status": "completed"})
+			retry := request(t, kit, route.method, route.path, route.body)
+			if retry.Code != 403 || !strings.Contains(retry.Body.String(), "account_deletion_in_progress") || count.writes.Load() != route.writes {
+				t.Fatalf("retry=%d %s writes=%d", retry.Code, retry.Body, count.writes.Load())
+			}
+		})
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakers/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -23,9 +24,6 @@ func (s *Store) MarkShown(ctx context.Context, call apix.Call, now time.Time, id
 		if err != nil {
 			return false, err
 		}
-	}
-	if len(ids) == 0 {
-		return first, nil
 	}
 	bindings, err := s.recentBindings(ctx, call, now, ids)
 	if err != nil {
@@ -133,38 +131,11 @@ func (s *Store) recordBinding(ctx context.Context, call apix.Call, issued issued
 			return err
 		}
 		stored := field[fields](raw, confirmationField)
-		if len(stored) == 0 || truthy(stored["shown"]) || !sameBinding(stored, issued.card) {
+		if !rules.ShouldStampShown(stored, issued.card, truthy(stored["shown"])) {
 			return nil
 		}
 		return tx.Update(issued.ref, fields{confirmationField + ".shown": true})
 	})
-}
-
-func sameBinding(stored, issued fields) bool {
-	for _, key := range []string{"prompt_id", "evidence_id", "speaker_id"} {
-		if !sameBindingValue(stored[key], issued[key]) {
-			return false
-		}
-	}
-	a, aList := stored["segment_ids"].([]any)
-	b, bList := issued["segment_ids"].([]any)
-	if !aList || !bList {
-		return stored["segment_ids"] == nil && issued["segment_ids"] == nil
-	}
-	return slices.EqualFunc(a, b, sameBindingValue)
-}
-
-func sameBindingValue(a, b any) bool {
-	switch value := a.(type) {
-	case string:
-		return value == b
-	case int64:
-		return value == b
-	case nil:
-		return b == nil
-	default:
-		return false
-	}
 }
 
 func counter(value any) int64 {

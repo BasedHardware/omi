@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -31,6 +32,9 @@ func decodeShown(in apix.Input) (shownRequest, *apix.Error) {
 			offset = syntax.Offset - 1
 		}
 		return shownRequest{}, apix.BadJSON(offset)
+	}
+	if input == nil {
+		return shownRequest{}, apix.Invalid(issue("missing", "Field required", nil, "body"))
 	}
 	body, ok := input.(map[string]any)
 	if !ok {
@@ -106,6 +110,9 @@ func boolInput(input any) (bool, string) {
 		}
 		return false, "bool_parsing"
 	case float64:
+		if math.Trunc(value) != value {
+			return false, "bool_type"
+		}
 		switch value {
 		case 0:
 			return false, ""

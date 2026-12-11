@@ -123,6 +123,8 @@ func TestRequestValidation(t *testing.T) {
 	for _, tc := range []struct{ method, path, body, want string }{
 		{"POST", "/v1/speaker-tag-prompts/shown", "", "missing"},
 		{"POST", "/v1/speaker-tag-prompts/shown", "{", "json_invalid"},
+		{"POST", "/v1/speaker-tag-prompts/shown", "null", "missing"},
+		{"POST", "/v1/speaker-tag-prompts/shown", `{"set_shown":0.5}`, "bool_type"},
 		{"POST", "/v1/speaker-tag-prompts/shown", "[]", "model_attributes_type"},
 		{"POST", "/v1/speaker-tag-prompts/shown", `{"prompt_ids":null}`, "list_type"},
 		{"POST", "/v1/speaker-tag-prompts/shown", `{"prompt_ids":[null]}`, "string_type"},

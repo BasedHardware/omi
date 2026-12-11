@@ -55,11 +55,10 @@ func (p *Profile) Status(ctx context.Context, call apix.Call) (speakers.SpeechSt
 	if hasProfile {
 		result.DurationSeconds = p.duration(ctx, owner)
 	}
-	samples, err := p.signedSamples(ctx, call, owner)
+	result.SampleCount, err = p.signedSampleCount(ctx, call, owner)
 	if err != nil {
 		return result, err
 	}
-	result.SampleCount = len(samples)
 	existsForURL, err := p.objects.Exists(ctx, path)
 	if err != nil || !existsForURL {
 		return result, err
@@ -81,20 +80,19 @@ func (p *Profile) duration(ctx context.Context, owner string) float64 {
 	return seconds
 }
 
-func (p *Profile) signedSamples(ctx context.Context, call apix.Call, owner string) ([]string, error) {
+// Status warms the shared URL cache for every sample, but only returns
+// the count. Avoid retaining a second list of signed URLs for the request.
+func (p *Profile) signedSampleCount(ctx context.Context, call apix.Call, owner string) (int, error) {
 	paths, err := p.objects.List(ctx, owner+"/additional_profile_recordings/")
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	urls := make([]string, 0, len(paths))
 	for _, path := range paths {
-		signed, err := p.signed(ctx, call, path)
-		if err != nil {
-			return nil, err
+		if _, err := p.signed(ctx, call, path); err != nil {
+			return 0, err
 		}
-		urls = append(urls, signed)
 	}
-	return urls, nil
+	return len(paths), nil
 }
 
 func (p *Profile) signed(ctx context.Context, call apix.Call, path string) (string, error) {
