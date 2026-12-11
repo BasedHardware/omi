@@ -3,6 +3,7 @@ package entitlementstore_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -211,4 +212,26 @@ func TestSliceOneRoutesOnFirestore(t *testing.T) {
 	serve("usage?period=week", 422)
 	serve("usage-quota", 404)
 	serve("subscription", 404)
+}
+
+func TestSummaryScansPastFirstPage(t *testing.T) {
+	bench := docstoretest.Open(t)
+	const collection = "users/" + owner + "/llm_usage/"
+	const cutoff = "2026-01-14"
+	fields := map[string]any{"chat": map[string]any{"model": map[string]any{"input_tokens": 1}}}
+	seed(t, bench, collection+"2026-01-13", fields)
+	writer := bench.Raw.BulkWriter(t.Context())
+	for i := range 501 {
+		path := fmt.Sprintf("%s%s-%03d", collection, cutoff, i)
+		if _, err := writer.Set(bench.Raw.Doc(path), fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer.End()
+
+	store := entitlementstore.NewUsage(bench.Store)
+	summary, err := store.Summary(t.Context(), apitest.CallForTest(t, owner), cutoff)
+	if err != nil || summary.Tokens["chat"] != (entitlements.Tokens{Input: 501}) {
+		t.Fatalf("summary = %+v, %v, want 501 in-range input tokens across both pages", summary, err)
+	}
 }
