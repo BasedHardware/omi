@@ -24,13 +24,13 @@ def until(delta):
         ({'rows_per_second': 30}, (30.0, 'rule')),
         ({'rows_per_second': DEFAULT}, (DEFAULT, 'rule')),
         # A drain pace needs an expiry, and ends on it.
-        ({'rows_per_second': 305}, (DEFAULT, 'ignored')),
-        ({'rows_per_second': 305, 'until': until(timedelta(days=3))}, (305.0, 'rule')),
-        ({'rows_per_second': 305, 'until': until(-timedelta(seconds=1))}, (DEFAULT, 'expired')),
+        ({'rows_per_second': 295}, (DEFAULT, 'ignored')),
+        ({'rows_per_second': 295, 'until': until(timedelta(days=3))}, (295.0, 'rule')),
+        ({'rows_per_second': 295, 'until': until(-timedelta(seconds=1))}, (DEFAULT, 'expired')),
         ({'rows_per_second': 0, 'until': until(-timedelta(seconds=1))}, (DEFAULT, 'expired')),
-        ({'rows_per_second': 305, 'until': until(timedelta(days=15))}, (DEFAULT, 'ignored')),
-        ({'rows_per_second': 305, 'until': '2026-12-13T00:00:00'}, (DEFAULT, 'ignored')),  # no zone
-        ({'rows_per_second': 305, 'until': 'soon'}, (DEFAULT, 'ignored')),
+        ({'rows_per_second': 295, 'until': until(timedelta(days=15))}, (DEFAULT, 'ignored')),
+        ({'rows_per_second': 295, 'until': '2026-12-13T00:00:00'}, (DEFAULT, 'ignored')),  # no zone
+        ({'rows_per_second': 295, 'until': 'soon'}, (DEFAULT, 'ignored')),
         (
             {'rows_per_second': cleanup_pace.MAX_ROWS_PER_SECOND + 1, 'until': until(timedelta(days=1))},
             (DEFAULT, 'ignored'),
@@ -39,7 +39,7 @@ def until(delta):
         ({'rows_per_second': True}, (DEFAULT, 'ignored')),
         ({'rows_per_second': '100'}, (DEFAULT, 'ignored')),
         ({'interval_seconds': 30}, (DEFAULT, 'ignored')),
-        ([305], (DEFAULT, 'ignored')),
+        ([295], (DEFAULT, 'ignored')),
     ],
 )
 def test_payload_pace(payload, expected):

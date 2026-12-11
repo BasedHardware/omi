@@ -471,3 +471,117 @@ def test_the_sweep_queue_is_read_at_most_every_ten_minutes(table, monkeypatch):
     ticks[0] += retention.CLEANUP_LATE_OWNERS_SECONDS
     retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=lambda: ticks[0])
     assert len(reads) == 2
+
+
+def _stuck(table, key, due):
+    """A row cleanup leaves due as read: no uri, and the flag write loses its precondition."""
+
+    def changed(*_args, **_kwargs):
+        raise retention.FailedPrecondition('changed')
+
+    row = table.add(key, due, uri=None)
+    row.reference.update = changed
+    return row
+
+
+@pytest.mark.parametrize('uri', ['present', 'missing'])
+def test_an_erasure_requested_receipt_stays_for_a_pending_late_sweep(table, uri):
+    """Panel F1: an owner purge keeps a pending upload's receipt (erasure_requested); a queued late sweep needs it
+    to erase the owner's Postgres copy, so cleanup keeps it as the 45-day receipt the sweep deletes."""
+    other = 'other-owner'
+    table.add('purged', NOW - timedelta(hours=3), erasure_requested=True, **({'uri': None} if uri == 'missing' else {}))
+    table.add(
+        'unswept',
+        NOW - timedelta(hours=2),
+        owner_id=other,
+        owner_key=retention.privacy_owner_key(other),
+        erasure_requested=True,
+    )
+    table.late_owners = [OWNER]
+    erased = []
+
+    def delete(owner, _uri):
+        erased.append(owner)
+        return False  # the purge already erased the objects
+
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=delete) == 1
+    assert set(table.kept) == {'purged'} and not table.live  # the owner without a sweep loses the row
+    assert sorted(erased) == sorted([OWNER, other] if uri == 'present' else [other])
+    assert table.kept['purged']['expires_at'] == NOW + retention.RECEIPT_RETENTION
+
+
+def test_a_full_retry_list_with_a_late_row_loses_no_receipt_across_a_reload(table, monkeypatch):
+    """Panel F2: ids a pass takes from the retry list and does not reach go back, within the list's bound."""
+    monkeypatch.setattr(retention, 'CLEANUP_RETRY_MAX', 3)
+    _stuck(table, 'r0', NOW - timedelta(hours=3))
+    table.add('r1', NOW - timedelta(hours=3) + timedelta(seconds=1))
+    table.add('r2', NOW - timedelta(hours=3) + timedelta(seconds=2))
+    state = retention.CLEANUP
+    state.loaded, state.retry, state.floor = True, ['r0', 'r1', 'r2'], NOW - timedelta(hours=1)
+    ticks = [0.0]
+
+    class Busy:
+        def submit(self, fn, *args):
+            ticks[0] += 15  # r0 reaches a worker at 15 s, r1 at 30 s: after the 20 s start deadline
+            future = Future()
+            future.set_result(fn(*args))
+            return future
+
+    monkeypatch.setattr(retention, 'storage_executor', Busy())
+    overflow = retention.CLEANUP_ROWS.labels(outcome='overflow')._value.get()
+    store = Store(table)
+    assert retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=lambda: ticks[0]) == 0
+    assert len(state.retry) <= 3 and set(state.retry) == {'r0', 'r1', 'r2'}
+    assert retention.CLEANUP_ROWS.labels(outcome='overflow')._value.get() == overflow
+    state.loaded = False  # a new term reloads the checkpoint
+    retention._load_checkpoint(store, state)
+    assert set(state.retry) == {'r0', 'r1', 'r2'}
+
+
+def test_rows_the_retry_list_cannot_take_move_the_bound_back_to_them():
+    state = retention._CleanupState()
+    state.after = (NOW, 'x')
+    behind = SimpleNamespace(to_dict=lambda: {'cleanup_after': NOW - timedelta(hours=1)})
+    retention._rewind_before(state, [behind])
+    assert state.after is None and state.floor == NOW - timedelta(hours=1)
+    head = retention._CleanupState()  # a scan at the head already reads them: no floor that would skip rows
+    retention._rewind_before(head, [behind])
+    assert head.after is None and head.floor is None
+
+
+def test_a_slow_pass_never_enlarges_the_next(table, monkeypatch):
+    """Panel F3: each pass counts at most one tick of pace, however long the previous one took."""
+    budgets = []
+    monkeypatch.setattr(retention.CLEANUP_SCAN, 'export', lambda result, **_: budgets.append(result.extra['budget']))
+    ticks = [0.0]
+    store = Store(table)
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100, clock=lambda: ticks[0])
+    ticks[0] += 50  # a slow pass, or a late tick
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), pace=100, clock=lambda: ticks[0])
+    assert budgets == [int(100 * retention.CLEANUP_TICK_SECONDS)] * 2
+
+
+def test_the_pace_is_charged_for_every_row_started_not_the_resume_prefix(table, monkeypatch):
+    """Panel F4: rows past an overflow row are cleaned too, so they count against the pass's budget."""
+    monkeypatch.setattr(retention, 'CLEANUP_RETRY_MAX', 1)
+    rows = [
+        _stuck(table, 's0', NOW - timedelta(hours=4)),
+        _stuck(table, 's1', NOW - timedelta(hours=3)),
+        table.add('d2', NOW - timedelta(hours=2)),
+        table.add('d3', NOW - timedelta(hours=1)),
+    ]
+    result = retention.ScanPass('artifact_cleanup')
+    resume, started = retention._clean_rows(
+        Store(table),
+        rows,
+        NOW,
+        deleter(table),
+        result,
+        [],
+        retention.CLEANUP,
+        float('inf'),
+        lambda: 0.0,
+        lambda _uid: False,
+    )
+    assert (resume, started) == (1, 4)  # the bound stays before s1; four rows' cleanup started
+    assert set(table.live) == {'s0', 's1'}

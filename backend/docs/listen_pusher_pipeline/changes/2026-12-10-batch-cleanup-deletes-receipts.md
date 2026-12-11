@@ -13,7 +13,8 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
   again by id on the next pass; its object is already gone, the delete finds nothing, and the row goes.
 - **Late privacy sweeps keep their receipts.** A late privacy sweep (`database/batch_privacy_late_sweeps.py`)
   erases an owner's Postgres copy only when it finds a matching receipt. So for an owner with a queued or
-  dead-lettered sweep, cleanup still deletes the object but keeps the row as before: the 45-day receipt without
+  dead-lettered sweep, cleanup still deletes the object but keeps the row as before (also an `erasure_requested`
+  receipt that an owner purge kept for a pending upload; the sweep deletes the receipt when it runs): the 45-day receipt without
   `uri` and `cleanup_after` (`outcome=kept`). Cleanup reads the queue's owner ids (`uid` only) at most every
   10 minutes: 1,081 rows on ro-prod 2026-12-11T14:33Z, 1,042 of them older than 23 hours and 752 dead-lettered,
   so about 156k reads a day. A sweep that matters is about a day older than the row by the time cleanup reaches
@@ -27,7 +28,7 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
   `{"rows_per_second": N}` takes 0 to 40, and 0 stops cleanup within one pass. A higher pace, up to 400, needs
   `"until": "<UTC>"` at most 14 days ahead and ends on that date by itself. Reader:
   `backend/utils/batch_pipeline/cleanup_pace.py`.
-- **Throughput.** A pass may hand pace x seconds since its last pass (at most 60 s) rows, reads pages of up to
+- **Throughput.** A pass may hand pace x seconds since its last pass (at most one 20 s tick, so a slow pass never enlarges the next one and the rest of `Serving._maintain` keeps its cadence) rows, reads pages of up to
   500 rows, runs object deletes 48 at a time on `storage_executor` (one attempt, 10 s bound each, on one shared
   storage client), and deletes rows in batches of up to 500.
 - **Time bound.** A pass starts no object delete after 20 s, nor once its lease has less than 20 s left (a
