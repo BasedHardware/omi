@@ -172,7 +172,7 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   a faint full-height band with a legend entry, so a line never stops
   unexplained.
 - Observability: one `wall_series_leg` log line per leg attempt (leg, outcome
-  `ok|partial:<class>|timeout|http_<status>|error|lease_lost|store_unavailable`, error class, duration_ms,
+  `ok|dark|partial:<class>|timeout|http_<status>|error|lease_lost|store_unavailable`, error class, duration_ms,
   rows, failures, served_stale, instance = revision + process id) and one
   `wall_series_read` line per PostHog read. Aggregates only: no SQL, no ids.
 - The headline payload's `status` (and the first row of the "Data & coverage"

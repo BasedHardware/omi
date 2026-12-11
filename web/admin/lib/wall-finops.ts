@@ -1,5 +1,10 @@
 import { BigQueryDate } from "@google-cloud/bigquery";
 import { getGcpBillingClient } from "@/lib/services/gcp-billing";
+import vendorBalanceQuery from "./vendor-balance-query.json";
+import {
+  readVendorBalanceRows,
+  VendorBalanceIdentityMismatch,
+} from "./vendor-balance-request.cjs";
 import { bigQueryFailure, WallSourceError } from "./wall-source-error";
 import {
   spendDailyQuery,
@@ -498,24 +503,8 @@ export function parseInfra(json: string): InfraHistory {
  * (org key unmounted before the first snapshot) can never fail the
  * plan/STT/SaaS read — it is an unavailable line, like the fee table.
  */
-export const FINOPS_VENDOR_BALANCE_QUERY = `
-WITH spend AS (
-  SELECT FORMAT_DATE('%F', date) AS day, SUM(usd) AS usd, IFNULL(MAX(flag), '') AS flag
-  FROM \`based-hardware.omi_finops.vendor_balance_spend_daily\`
-  WHERE vendor = 'soniox' AND date >= DATE_SUB(@today, INTERVAL @days DAY) AND date <= @today
-  GROUP BY day
-), snaps AS (
-  SELECT COUNT(1) AS n, MAX(FORMAT_TIMESTAMP('%FT%TZ', ts)) AS latest,
-    FORMAT_DATE('%F', MAX(date)) AS last_day
-  FROM \`based-hardware.omi_finops.vendor_balance_snapshot\`
-  WHERE vendor = 'soniox'
-)
-SELECT TO_JSON_STRING(STRUCT(
-  ARRAY(SELECT AS STRUCT day, usd, flag FROM spend ORDER BY day) AS spend,
-  (SELECT n FROM snaps) AS snapshots,
-  (SELECT latest FROM snaps) AS latest_ts,
-  (SELECT last_day FROM snaps) AS as_of
-)) AS history`;
+export const FINOPS_VENDOR_BALANCE_QUERY =
+  vendorBalanceQuery.configuration.query.query.join("\n");
 
 export interface VendorBalanceHistory {
   /** Total snapshots stored (the producer writes one per successful day). */
@@ -554,35 +543,77 @@ export function isVendorBalanceDark(failure: WallSourceError): boolean {
   return /\(table not created yet\)$/.test(failure.message);
 }
 
+const VENDOR_BALANCE_CAP =
+  vendorBalanceQuery.configuration.query.maximumBytesBilled;
+
 export async function fetchVendorBalanceHistory(
   today: string,
-  /** Covers the 60-day margin sparkline plus its 7-day run-rate lookback,
-   * like the fee/infra reads (HEALTH_HISTORY_DAYS). */
-  days = HEALTH_HISTORY_DAYS
+  days?: number
 ): Promise<VendorBalanceHistory> {
   const bq = getGcpBillingClient();
-  if (!bq) throw new WallSourceError("FinOps BigQuery client unavailable");
+  if (!bq) throw vendorBalanceFailure("credential_unavailable");
   let rows: { history: string }[];
   try {
-    [rows] = await bq.query({
-      query: FINOPS_VENDOR_BALANCE_QUERY,
-      params: { today: new BigQueryDate(today), days },
-      maximumBytesBilled: String(20 * 1024 * 1024),
-      jobTimeoutMs: 30_000,
+    // The production reader must use the project and identity in the contract.
+    // Local development can continue using its explicitly configured ADC.
+    const enforceIdentity =
+      process.env.K_SERVICE === "omi-admin-dashboard" &&
+      Boolean(process.env.GCP_BILLING_SA_JSON);
+    rows = await readVendorBalanceRows(bq, vendorBalanceQuery, today, {
+      days,
+      enforceIdentity,
     });
   } catch (error) {
+    if (error instanceof VendorBalanceIdentityMismatch)
+      throw vendorBalanceFailure("identity_mismatch");
+    const input = error as {
+      message?: string;
+      errors?: { message?: string }[];
+    } | null;
+    if (
+      [
+        input?.message,
+        ...(input?.errors ?? []).map((item) => item.message),
+      ].some(
+        (message) =>
+          typeof message === "string" &&
+          /^Query exceeded limit for bytes billed:/i.test(message.trim())
+      )
+    )
+      throw vendorBalanceFailure("billed_bytes_cap");
     const failure = bigQueryFailure(
       error,
       [
         "omi_finops.vendor_balance_snapshot",
         "omi_finops.vendor_balance_spend_daily",
       ],
-      "Soniox measured STT unavailable (balance line dark: org key unmounted or table not created)"
+      "unrelated"
     );
-    if (isVendorBalanceDark(failure)) return darkVendorBalance();
-    throw failure;
+    if (isVendorBalanceDark(failure)) {
+      return {
+        ...darkVendorBalance(),
+        dark: vendorBalanceFailure("missing_table").message,
+      };
+    }
+    throw vendorBalanceFailure(
+      failure.message === "unrelated" ? "query_failed" : "access_denied"
+    );
   }
   return parseVendorBalance(rows[0]?.history || "{}");
+}
+
+function vendorBalanceFailure(
+  category:
+    | "billed_bytes_cap"
+    | "access_denied"
+    | "query_failed"
+    | "identity_mismatch"
+    | "credential_unavailable"
+    | "missing_table"
+): WallSourceError {
+  return new WallSourceError(
+    `Soniox vendorBalance ${category} (maximumBytesBilled=${VENDOR_BALANCE_CAP})`
+  );
 }
 
 /** Settled daily spend (`omi_finops.spend_daily`) over `days` days ending on

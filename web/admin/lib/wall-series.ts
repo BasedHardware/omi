@@ -2222,6 +2222,10 @@ async function startLeg(
         // Not mine any more: drop the local flight and re-read the shared doc.
         local.set(name, { doc: state.doc, readAt: 0 });
       }
+      const dark =
+        name === "vendorBalance"
+          ? (result.value as VendorBalanceHistory | undefined)?.dark
+          : undefined;
       log("wall_series_leg", holder, {
         leg: name,
         outcome:
@@ -2230,11 +2234,13 @@ async function startLeg(
               ? "store_unavailable"
               : "lease_lost"
             : result.complete
-            ? "ok"
+            ? dark
+              ? "dark"
+              : "ok"
             : result.value !== undefined && rowCount(result.value) > 0
             ? `partial:${legOutcome(result.reason, false)}`
             : legOutcome(result.reason, false),
-        error_class: result.reason ?? null,
+        error_class: result.reason ?? dark ?? null,
         duration_ms: Date.now() - started,
         rows: rowCount(result.value),
         served_stale: next.value !== undefined && next.day !== day,
