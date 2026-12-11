@@ -176,9 +176,12 @@ PASS report to fill an unavailable proof.
 
 The single unapplied config change is
 `backend/deploy/runtime_env/pending/usage-month-enable-5.patch`. It changes only
-`usage_month_cache` and `usage_month_total` from 0 to **5** in the three production
-Cloud Run service literals, preserving every other lever and epoch and leaving
-backend-sync at 100/100. It is outside the composer's input files. After lead2's
+`usage_month_cache` and `usage_month_total` from 0 to **5** in the
+`backend-sync-backfill` production Cloud Run service literal, preserving every other
+lever and epoch. The source tree already declares `backend` and `backend-integration`
+at 100/100 (declared after the table above was written) and
+backend-sync at 100/100; the patch leaves all three untouched and must never lower
+a served percent. It is outside the composer's input files. After lead2's
 ruling and qualification, the lead may apply it and regenerate the manifest:
 
 ```sh
@@ -190,7 +193,7 @@ python backend/deploy/compose_runtime_env.py
 Re-review against current main if the patch no longer applies. Activation is a
 separate reviewed config commit and release; neither is performed by this PR.
 The runbook's clean two-hour gate precedes any lead expansion from 5 to 100.
-Rollback changes only these six percentages back to 0 and recomposes, preserving
+Rollback changes only these two percentages back to 0 and recomposes, preserving
 epochs, backend-sync, and all other levers. No savings are claimed by qualification.
 
 ## Attribution and expected economics

@@ -78,6 +78,9 @@ finally:
     ):
         sys.modules.pop(_svc_name, None)
 
+# The reconciler's per-record guard is real logic; the stubbed import above left a MagicMock in its place.
+from database.guarded_scan import GuardedScan as _RealGuardedScan  # noqa: E402
+
 
 def _new_wipe_intent(job_id='job-1'):
     return {'wipe_job_id': job_id, 'dispatch_claimed': True}
@@ -94,6 +97,11 @@ def _default_to_no_legal_hold(monkeypatch):
     """
 
     monkeypatch.setattr(account_deletion, 'assert_account_deletion_permitted', MagicMock())
+    monkeypatch.setattr(
+        account_deletion,
+        'DELETION_RECONCILE_SCAN',
+        _RealGuardedScan('account_deletion_reconcile', page_size=100, max_pages=1),
+    )
     # Existing cases below exercise the immediate kill-switch path. Grace
     # behavior is covered separately with the flag explicitly enabled.
     monkeypatch.setenv('DIRECTORY_ROUTING_MODE', 'off')

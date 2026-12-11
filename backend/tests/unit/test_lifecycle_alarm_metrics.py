@@ -144,6 +144,23 @@ def test_completed_receipts_cannot_fill_enrichment_active_page():
     assert queries.enrichment(client, now)['fresh'] == (4000, 1, False)
 
 
+def test_enrichment_tolerates_malformed_nested_policy_metadata():
+    now = COHORT_START + 10_000
+    client = Client(
+        sync_reprocess_outbox=entries(
+            [
+                {
+                    'summary_lane': 'fresh',
+                    'first_pending_at': now - 4000,
+                    'due_at': now,
+                    'first_summary_policy': 'legacy-policy-shape',
+                }
+            ]
+        )
+    )
+    assert queries.enrichment(client, now)['fresh'] == (4000, 1, False)
+
+
 def test_enrichment_fresh_cohort_excludes_dormant_and_old_rows():
     now = COHORT_START + 20_000
     client = Client(
@@ -210,6 +227,19 @@ def test_sampler_retains_previous_values_and_freshness_on_error(caplog):
     assert 'private' not in generate_latest(registry).decode()
     metrics.refresh(1600, lambda: {'sealed': (0, 0, False)})
     assert registry.get_sample_value('synthetic_phase_observed_at_seconds') == 1600
+
+
+def test_sampler_logs_stage_and_bounded_missing_attribute_without_error_details(caplog):
+    registry = CollectorRegistry()
+    metrics = PhaseMetrics('synthetic_phase', ['state'], registry=registry)
+
+    def fail():
+        raise AttributeError('private-user@example.invalid', name='get')
+
+    metrics.refresh(1000, fail)
+    assert 'stage=synthetic_phase' in caplog.text
+    assert 'missing_attribute=get' in caplog.text
+    assert 'private-user' not in caplog.text
 
 
 def test_first_failed_sample_remains_never_observed_and_calls_are_throttled():

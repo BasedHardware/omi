@@ -9,7 +9,8 @@ import 'package:omi/pages/paywall/web_paywall_page.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
-import 'package:omi/services/experiments/superwall_paywall_experiment.dart';
+import 'package:omi/services/billing/superwall_session.dart';
+import 'package:omi/services/experiments/superwall_gate.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -54,23 +55,47 @@ abstract final class PaywallRouter {
     // right after a false return. Either way they count for their arm.
     PaywallExperiment.recordExposure(resolved, record: record);
     final opensPage = !resolved.isControl && !trialBlocked;
-    // The onboarding placement's Superwall experiment: null (not enrolled) keeps today's page. Only
-    // an account the cached flag enrolls waits, for one bounded read.
-    final superwallArm = opensPage && resolved.variant == PaywallVariant.trial && source == 'onboarding'
-        ? await _superwallArm(context)
-        : null;
+    // An account the `superwall-paywalls` flag enrolls gets Superwall's paywall for this opener,
+    // whatever its arm above. Everyone else, and an enrolled reader Superwall has nothing for,
+    // gets exactly today's paywall below.
+    final superwall = await (superwallForTesting ?? _superwallShows)(context, source);
     if (!context.mounted) return false;
     var counted = true;
-    if (opensPage && firstPresentation != null) {
+    if ((opensPage || superwall) && firstPresentation != null) {
       final first = await firstPresentation();
       if (first == null || !context.mounted) return false;
       counted = first;
     }
-    if (superwallArm != null) SuperwallPaywallExperiment.recordExposure(superwallArm);
-    final superwall = superwallArm == SuperwallPaywallExperiment.superwall;
+    if (superwall) {
+      SuperwallGate.recordExposure(record: record);
+      final result = await routeToPage(
+        context,
+        (superwallPageForTesting ?? SuperwallPaywallPage.new)(
+          source: source,
+          onOfferPresented: onOfferPresented,
+          onPresented: () {
+            if (!counted) return;
+            const TypedEvents()
+                .emit(PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)));
+            if (trackOpen) {
+              final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
+              PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
+            }
+          },
+        ),
+      );
+      if (result != SuperwallPaywallPage.notShown) {
+        onResult?.call(result);
+        // The same close offer today's trial page is followed by.
+        if (resolved.variant == PaywallVariant.trial && result != true && source != 'onboarding' && context.mounted) {
+          await NewOwnerCloseOffer.showAfterClose(context, source: source);
+        }
+        return true;
+      }
+      if (!context.mounted) return false;
+    }
     if (counted) {
-      final variant = superwall ? PaywallVariantShownVariant.superwall : variantWire(resolved.variant);
-      const TypedEvents().emit(PaywallVariantShown(variant: variant, source: sourceWire(source)));
+      const TypedEvents().emit(PaywallVariantShown(variant: variantWire(resolved.variant), source: sourceWire(source)));
     }
     if (!opensPage) return false;
 
@@ -84,11 +109,7 @@ abstract final class PaywallRouter {
       PaywallVariant.web when usage.playBilledPurchaser || usage.billingProviderUnknown =>
         OutlinePaywallPage(source: source),
       PaywallVariant.web => WebPaywallPage(source: source, url: resolved.webUrl!),
-      // The Superwall page loads the catalog and the SDK behind its own spinner, and hands the slot
-      // to today's trial page when they are not ready.
-      PaywallVariant.trial => superwall
-          ? SuperwallPaywallPage(source: source, onOfferPresented: onOfferPresented)
-          : TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
+      PaywallVariant.trial => TrialPaywallPage(source: source, onOfferPresented: onOfferPresented),
       PaywallVariant.control => null,
     };
     if (page == null) return false;
@@ -102,11 +123,52 @@ abstract final class PaywallRouter {
     return true;
   }
 
-  /// The Superwall experiment arm of the signed-in reader, or null when they are not eligible or
-  /// not enrolled. Eligibility is checked before any flag read.
-  static Future<String?> _superwallArm(BuildContext context) async {
+  /// For openers that go straight to the trial page (the Settings upgrade row, the home
+  /// next-launch sheet): an account the `superwall-paywalls` flag enrolls gets Superwall's paywall
+  /// there too, followed by the same close offer. True when it was shown; the opener then does
+  /// nothing else. Otherwise the opener shows its trial page as before.
+  /// [record] replaces the exposure sink for tests.
+  static Future<bool> openSuperwallInstead(
+    BuildContext context, {
+    required String source,
+    bool Function(String key, String variant)? record,
+  }) async {
     final usage = context.read<UsageProvider>();
-    final eligible = SuperwallPaywallExperiment.eligible(
+    if (!await (superwallForTesting ?? _superwallShows)(context, source)) return false;
+    if (!context.mounted) return false;
+    SuperwallGate.recordExposure(record: record);
+    final result = await routeToPage(
+      context,
+      (superwallPageForTesting ?? SuperwallPaywallPage.new)(
+        source: source,
+        onPresented: () {
+          const TypedEvents()
+              .emit(PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)));
+          final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
+          PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
+        },
+      ),
+    );
+    if (result == SuperwallPaywallPage.notShown) return false;
+    if (result != true && context.mounted) await NewOwnerCloseOffer.showAfterClose(context, source: source);
+    return true;
+  }
+
+  /// Test seams: replace the Superwall decision and the Superwall page.
+  @visibleForTesting
+  static Future<bool> Function(BuildContext context, String source)? superwallForTesting;
+  @visibleForTesting
+  static Widget Function({required String source, VoidCallback? onPresented, VoidCallback? onOfferPresented})?
+      superwallPageForTesting;
+
+  /// Whether this opener's paywall comes from Superwall. Eligibility is checked before any flag
+  /// read, and an account the cached flag leaves out is answered at once. An enrolled reader whose
+  /// SDK is ready is asked whether the placement has a paywall for them (answered on the phone), so
+  /// a holdout or an audience that leaves them out opens today's paywall with no page in between.
+  /// When the SDK is still starting, the Superwall page waits for it behind its spinner.
+  static Future<bool> _superwallShows(BuildContext context, String source) async {
+    final usage = context.read<UsageProvider>();
+    final eligible = SuperwallGate.eligible(
       showSubscriptionUI: usage.showSubscriptionUI,
       paid: usage.subscription?.subscription.plan.isPaid == true,
       trialEligible: usage.subscription?.trialEligible == true,
@@ -115,8 +177,17 @@ abstract final class PaywallRouter {
       billingProviderUnknown: usage.billingProviderUnknown,
       platformSupported: SuperwallService.platformSupported,
     );
-    if (!eligible) return null;
-    return SuperwallPaywallExperiment.arm(SharedPreferencesUtil().uid);
+    if (!eligible) return false;
+    if (!await SuperwallGate.enrolled(SharedPreferencesUtil().uid)) return false;
+    if (!context.mounted) return false;
+    if (!SuperwallService.ready) return true;
+    var reason = SuperwallPaywallFallbackReason.notReady;
+    if (await SuperwallSession.readyForPaywall(context)) {
+      if (await SuperwallService.wouldPresent(SuperwallService.placementFor(source), {'source': source})) return true;
+      reason = SuperwallPaywallFallbackReason.skipped;
+    }
+    const TypedEvents().emit(SuperwallPaywallFallback(reason: reason));
+    return false;
   }
 
   static PaywallVariantShownVariant variantWire(PaywallVariant variant) => switch (variant) {

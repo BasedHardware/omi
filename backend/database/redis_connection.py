@@ -59,6 +59,15 @@ class _AsyncConnection(redis.asyncio.Connection):
         await super().connect()
 
 
+def redis_username_kwargs(env_prefix: str = 'REDIS_DB_') -> dict[str, str]:
+    """Name the store's ACL user only when its deployment sets one.
+
+    Unset or blank returns nothing, so each caller keeps the login it sends today.
+    """
+    username = os.getenv(f'{env_prefix}USERNAME', '').strip()
+    return {'username': username} if username else {}
+
+
 def redis_connection_kwargs(*, health_check_interval: int = 30, env_prefix: str = 'REDIS_DB_') -> dict[str, Any]:
     port_env = os.getenv(f'{env_prefix}PORT')
     kwargs = {
@@ -67,6 +76,7 @@ def redis_connection_kwargs(*, health_check_interval: int = 30, env_prefix: str 
         'username': 'default',
         'password': os.getenv(f'{env_prefix}PASSWORD'),
         'health_check_interval': health_check_interval,
+        **redis_username_kwargs(env_prefix),
     }
     return kwargs
 

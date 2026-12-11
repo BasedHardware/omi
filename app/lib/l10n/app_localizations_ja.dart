@@ -14411,6 +14411,16 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '年払い: 初年度は月あたり$monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '年払い: 初年度$price、以降は年額$yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同じプランを年1回のお支払いで';
 
   @override
@@ -14422,10 +14432,23 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '初年度';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '月あたり$monthly、年額$price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '本日のお支払い';
 
   @override
   String get yearlySwitchRenews => '次回更新';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$dateに$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '今月の残り期間分のクレジットを含みます。';
@@ -15370,6 +15393,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'ご注文を受け付けました。確認メールをご確認ください。';
 
   @override
+  String get prepaidCodeOnlyEntry => 'プリペイドコードを利用する';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'ここでは全額支払い済みのプリペイドコードのみ利用できます。';
+
+  @override
   String get prepaidCodeEntry => 'コードをお持ちですか？';
 
   @override
@@ -16010,7 +16039,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingPairNewDevice => '新しいデバイスをペアリング';
 
   @override
-  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+  String get pairingNewDeviceHint =>
+      'この電話で設定済みのデバイスは上の一覧に表示されますが、新しいデバイスをペアリングする際には表示されません。一覧にない場合は、デバイスの電源を入れて電話に近づけ、ペアリングしてください。';
 
   @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
@@ -16891,4 +16921,108 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
+
+  @override
+  String get phoneOnlyDownloadAll => 'すべてダウンロード';
+
+  @override
+  String get captureCheckSttKey => 'APIキーを確認してください';
+
+  @override
+  String get captureSttAudioRefused => '一部の音声が文字起こしされていません';
+
+  @override
+  String get capturePhoneWarm => '端末が高温のため一時停止中';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'あと$days日間、無料で使えます。トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'あと$days日間無料にする';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完了しました。無料トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '最初の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '次の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'プランが年払いに切り替わります。年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/月で続ける';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完了しました。$amountが$dateに請求されます。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（$dateに請求）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'プランが年払いに切り替わります。1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'プランを継続する';
+
+  @override
+  String get deviceCalendarTitle => 'デバイスカレンダー';
+
+  @override
+  String get deviceCalendarConnectBody => '会議メモとチャットのために、このデバイスのカレンダーを同期します。';
+
+  @override
+  String get deviceCalendarAccessOff => 'カレンダーへのアクセスがオフです。設定で有効にしてください。';
+
+  @override
+  String get deviceCalendarNoCalendars => 'このデバイスにカレンダーがありません。';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'このデバイス';
+
+  @override
+  String get deviceCalendarSynced => 'カレンダーを同期しました';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '無料トライアルなし';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price、本日請求';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Proでできること。';
 }

@@ -2,7 +2,7 @@
 
 Sync intake keeps an already-processed conversation as the parent when late audio connects several of
 them, and excludes every other processed row before it replans (see
-[Occasion step 2 merge-path audit](../../listen_pusher_pipeline.mdx#occasion-step-2-merge-path-audit)).
+[Occasion step 2 merge-path audit](../conversation-lifecycle.md#occasion-step-2-merge-path-audit)).
 The parent was the earliest processed row in the connected set. Audio that touched only a later one was
 then more than the recorded-time continue gap away from the parent, every row it did touch was excluded,
 and it became a conversation of its own. Pendants that store audio in short files, delivered out of

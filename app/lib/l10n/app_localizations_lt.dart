@@ -14640,6 +14640,16 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Kasmet: $monthly/mėn. pirmaisiais metais';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Mokama kasmet: pirmieji metai $price, vėliau $yearly per metus';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Tas pats planas, mokama kartą per metus';
 
   @override
@@ -14651,10 +14661,23 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Pirmieji metai';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mėn., $price per metus';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Mokėti šiandien';
 
   @override
   String get yearlySwitchRenews => 'Atnaujinama';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date už $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Įskaičiuotas kreditas už likusią šio mėnesio dalį.';
@@ -15617,6 +15640,12 @@ class AppLocalizationsLt extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Užsakymas pateiktas. Patvirtinimą rasite el. pašte.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Panaudoti iš anksto apmokėtą kodą';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Čia galima panaudoti tik visiškai iš anksto apmokėtus kodus.';
+
+  @override
   String get prepaidCodeEntry => 'Turite kodą?';
 
   @override
@@ -16280,7 +16309,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį.';
+      'Šiame telefone jau nustatyti įrenginiai yra aukščiau pateiktame sąraše ir neatsiras, kai susiesite naują įrenginį. Jo sąraše nėra? Įjunkite jį, laikykite arti savo telefono ir tada susiekite.';
 
   @override
   String get voiceSetupTitle => 'Išmokykite Omi atpažinti balsus';
@@ -17176,4 +17205,109 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Gerai. Penktadienį 10 val. laisva. Paskambinkite iki trečiadienio ir palaikysime.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Atsisiųsti viską';
+
+  @override
+  String get captureCheckSttKey => 'Patikrinkite API raktą';
+
+  @override
+  String get captureSttAudioRefused => 'Dalis įrašo netranskribuota';
+
+  @override
+  String get capturePhoneWarm => 'Telefonas įkaitęs, pristabdoma';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Gaukite dar $days dienų nemokamai. Jūsų bandomasis laikotarpis dabar tęsiasi iki $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Gauti dar $days dienų nemokamai';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Atlikta. Jūsų nemokamas bandomasis laikotarpis dabar tęsiasi iki $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mėn. pirmaisiais metais';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mėn. kitais metais';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Mokama kartą per metus: $amount $date, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Jūsų planas keičiamas į metinį. Mokama kartą per metus: $amount $date, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Likti už $price/mėn.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Atlikta. $amount bus nuskaičiuota $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bus nuskaičiuota $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Tai $price/mėn. metus, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Jūsų planas keičiamas į metinį. Tai $price/mėn. metus, vėliau $renewal per metus. Šiandien nieko nenuskaičiuojama.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Palikti mano planą';
+
+  @override
+  String get deviceCalendarTitle => 'Įrenginio kalendorius';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sinchronizuokite šio įrenginio kalendorius susitikimų užrašams ir pokalbiams.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Prieiga prie kalendoriaus išjungta. Įjunkite ją Nustatymuose.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Šiame įrenginyje nėra kalendorių.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Šiame įrenginyje';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendorius sinchronizuotas';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Be nemokamo bandomojo laikotarpio';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, nuskaitoma šiandien';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Štai ką gaunate su Omi Pro.';
 }

@@ -242,8 +242,7 @@ def test_the_overlay_slot_bounds_parse_and_keep_half_of_each_vendor_cap_free(ser
 
 def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carries_them():
     # Admission (backend-sync, backend-sync-backfill) stamps the due time; the pump and the vendor
-    # calls run on backend-integration; backend-projection-pump inherits integration's env. A split
-    # would stamp with one wait and move with another, or show two slot limits on one gauge.
+    # calls run on backend-integration. A split would stamp with one wait and move with another, or show two slot limits on one gauge.
     envs = [_overlay_env(service) for service in SYNC_SERVICES]
     for name in OVERFLOW_SETTINGS:
         assert len({json.dumps(env[name], sort_keys=True) for env in envs}) == 1, name
@@ -256,4 +255,4 @@ def test_every_reader_serves_the_same_overflow_values_and_no_other_service_carri
         for service, spec in ((prod[platform].get(group) or {}) if platform == 'cloud_run' else prod[platform]).items()
         if isinstance(spec, dict) and set(OVERFLOW_SETTINGS) & set(spec.get('env') or {})
     }
-    assert carriers == {f'cloud_run/{service}' for service in (*SYNC_SERVICES, 'backend-projection-pump')}
+    assert carriers == {f'cloud_run/{service}' for service in SYNC_SERVICES}

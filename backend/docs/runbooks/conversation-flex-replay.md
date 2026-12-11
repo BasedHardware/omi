@@ -114,16 +114,19 @@ includes reported synthetic usage only, and `usage_complete` records gaps.
 Model-quality, live latency, extraction freshness and cost still require
 an authorized provider-backed replay.
 
-The default-off first-open gating configuration is modeled in these
-receipts. A terminal outline timeout publishes a deterministic fallback
-outside the result cache. For the completed fallback row, the recording
-detail route enters the Standard outline builder when first-open gating
-is on. In the route probe, Standard populated the outline cache and
-left the projected title in place while rearming notes processing.
-With first-open gating off, a detail open leaves the fallback in place.
-Verify both settings with
-`test_terminal_flex_timeout_publishes_uncached_outline_and_open_recovery`
+The replay models an explicit recording-detail open after a terminal
+background outline timeout. The builder publishes a deterministic fallback
+outside the result cache. A later explicit open runs Standard in a separate
+request with `OMI_V3_SUMMARY_FIRST_OPEN_GATING=off`. The route probe covers both
+the detail GET and the summary stream. It verifies that Standard fills the
+outline cache, retains the conversation ID and projected title, and rearms
+notes. See `test_detail_open_recovers_terminal_flex_outline_with_summary_gating_off`
 in `tests/unit/test_conversations_v3_review.py`.
+
+The summary timeout cases end the background dispatch after one Flex attempt.
+Those cases model no summary publication, a missed deadline, and pending
+extraction. An explicit outline recovery does not recover the timed-out
+summary in this replay.
 
 ## Gateway readback
 

@@ -60,12 +60,13 @@ on:
         default: false
         type: boolean
       mode:
-        description: 'Production batch worker: publish an image, run a depth CAS, or rehearse the canonical env or fixture inverse'
+        description: 'Production batch worker: publish an image, run a depth or primary env CAS, or rehearse the canonical env or fixture inverse'
         type: choice
         default: standard
         options:
           - standard
           - worker-depth-only
+          - worker-env-primary
           - worker-env-only
           - worker-env-fixture-inverse
           - publish-only
@@ -73,7 +74,7 @@ on:
         description: 'Worker env modes only: production inventory or approved fixture inverse baseline JSON'
         type: string
       depth_operation:
-        description: 'Worker depth mode only: server rehearsal (plan), or rehearse and roll (apply)'
+        description: 'Worker depth or env primary mode only: server rehearsal (plan), or rehearse and roll (apply)'
         type: choice
         default: plan
         options:
@@ -86,13 +87,16 @@ on:
         description: 'Worker depth mode only: live literal depth (3 or 4)'
         type: string
       expected_worker_digest:
-        description: 'Worker depth mode only: exact serving sha256 digest'
+        description: 'Worker depth or env primary mode only: exact serving sha256 digest'
         type: string
       expected_worker_uid:
-        description: 'Worker depth mode only: live primary Deployment UID'
+        description: 'Worker depth or env primary mode only: live primary Deployment UID'
         type: string
       expected_worker_resource_version:
-        description: 'Worker depth mode only: live primary Deployment resourceVersion'
+        description: 'Worker depth or env primary mode only: live primary Deployment resourceVersion'
+        type: string
+      worker_env_change:
+        description: 'Worker env primary mode only: JSON {"key","from","to"} for one allowlisted env; one side is the reviewed chart value, the other "" or null (absent)'
         type: string
 
 # Serialize Helm writers per GPU service and environment.
@@ -134,7 +138,7 @@ jobs:
           SOURCE_REF: ${{ inputs.branch }}
           BASELINE: ${{ inputs.worker_env_baseline }}
           IMAGE_INPUTS: ${{ format('{0}{1}{2}{3}', inputs.image_digest, inputs.worker_live_baseline, inputs.worker_rollback_receipt, inputs.release_version) }}
-          DEPTH_INPUTS: ${{ format('{0}{1}{2}{3}{4}', inputs.target_depth, inputs.expected_current_depth, inputs.expected_worker_digest, inputs.expected_worker_uid, inputs.expected_worker_resource_version) }}
+          DEPTH_INPUTS: ${{ format('{0}{1}{2}{3}{4}{5}', inputs.target_depth, inputs.expected_current_depth, inputs.expected_worker_digest, inputs.expected_worker_uid, inputs.expected_worker_resource_version, inputs.worker_env_change) }}
           DEPTH_OPERATION: ${{ inputs.depth_operation }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
           IMAGE_DRY_RUN: ${{ inputs.worker_dry_run }}
@@ -246,6 +250,7 @@ jobs:
           EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
           EXPECTED_WORKER_UID: ${{ inputs.expected_worker_uid }}
           EXPECTED_WORKER_RESOURCE_VERSION: ${{ inputs.expected_worker_resource_version }}
+          ENV_CHANGE: ${{ inputs.worker_env_change }}
           RELEASE_VERSION: ${{ inputs.release_version }}
         run: |
           [[ -z "$ENV_BASELINE" ]] || { echo "worker_env_baseline requires worker-env-only mode" >&2; exit 1; }
@@ -260,8 +265,8 @@ jobs:
               exit 1
             }
             [[ "$PRESERVE_LIVE" != true && "$DRY_RUN" != true \
-               && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION" ]] || {
-              echo "Worker depth mode cannot be combined with image deploy inputs" >&2
+               && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION$ENV_CHANGE" ]] || {
+              echo "Worker depth mode cannot be combined with image deploy or env inputs" >&2
               exit 1
             }
             [[ "$SOURCE_REF" =~ ^[0-9abcdef]{40}$ && "$DEPTH_OPERATION" =~ ^(plan|apply)$ \
@@ -272,9 +277,27 @@ jobs:
             }
             exit 0
           fi
+          if [[ "${MODE:-standard}" == worker-env-primary ]]; then
+            [[ "${{ inputs.environment }}" == prod && "$SERVICE" == batch-pipeline-worker \
+               && "$GITHUB_REF" == refs/heads/main && "$BREAK_GLASS_LOCK" != true ]] || {
+              echo "Worker env primary mode requires the main workflow, prod batch-pipeline-worker and the shared lock" >&2
+              exit 1
+            }
+            [[ "$PRESERVE_LIVE" != true && "$DRY_RUN" != true \
+               && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH" ]] || {
+              echo "Worker env primary mode cannot be combined with image deploy or depth inputs" >&2
+              exit 1
+            }
+            [[ "$SOURCE_REF" =~ ^[0-9abcdef]{40}$ && "$DEPTH_OPERATION" =~ ^(plan|apply)$ && -n "$ENV_CHANGE" \
+               && -n "$EXPECTED_WORKER_DIGEST" && -n "$EXPECTED_WORKER_UID" && -n "$EXPECTED_WORKER_RESOURCE_VERSION" ]] || {
+              echo "Worker env primary mode requires a full reviewed branch SHA, operation, the change and all three CAS inputs" >&2
+              exit 1
+            }
+            exit 0
+          fi
           [[ "${MODE:-standard}" =~ ^(standard|publish-only)$ && "${DEPTH_OPERATION:-plan}" == plan \
-             && -z "$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH$EXPECTED_WORKER_DIGEST$EXPECTED_WORKER_UID$EXPECTED_WORKER_RESOURCE_VERSION" ]] || {
-            echo "Worker depth inputs require worker-depth-only mode" >&2
+             && -z "$TARGET_DEPTH$EXPECTED_CURRENT_DEPTH$EXPECTED_WORKER_DIGEST$EXPECTED_WORKER_UID$EXPECTED_WORKER_RESOURCE_VERSION$ENV_CHANGE" ]] || {
+            echo "Worker depth or env inputs require worker-depth-only or worker-env-primary mode" >&2
             exit 1
           }
           if [[ "$MODE" == publish-only ]]; then
@@ -483,11 +506,11 @@ jobs:
         uses: google-github-actions/setup-gcloud@v3
 
       - run: gcloud auth configure-docker
-        if: inputs.mode != 'worker-depth-only'
+        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
 
       - name: Build and Push Docker image
         id: build
-        if: inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
+        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
@@ -530,7 +553,7 @@ jobs:
 
       - name: Verify promoted worker digest
         id: promote
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && github.event.inputs.image_digest != ''
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest != ''
         # Reachable in worker_dry_run mode, which holds prod-train: bound the registry read.
         timeout-minutes: 5
         env:
@@ -591,8 +614,39 @@ jobs:
         timeout-minutes: 3
         run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
 
+      # Primary-only env CAS (SCA-5990): patches one allowlisted env literal on prod-omi-batch-pipeline-worker,
+      # never Helm and never the T4 fallback; the value comes from the reviewed chart at REVIEWED_SOURCE.
+      # 115 minutes covers the 90-minute serial roll plus a CAS inverse and its bounded wait on failure.
+      - name: Rehearse or apply the production primary worker env CAS
+        if: inputs.mode == 'worker-env-primary' && inputs.worker_dry_run != true
+        timeout-minutes: 115
+        env:
+          DEPLOY_ENV: ${{ vars.ENV }}
+          REVIEWED_SOURCE: ${{ steps.vars.outputs.source_sha }}
+          ENV_OPERATION: ${{ inputs.depth_operation }}
+          ENV_CHANGE: ${{ inputs.worker_env_change }}
+          EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
+          EXPECTED_WORKER_UID: ${{ inputs.expected_worker_uid }}
+          EXPECTED_WORKER_RESOURCE_VERSION: ${{ inputs.expected_worker_resource_version }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_ENV" == prod ]] || { echo "Worker env primary mode requires the production GKE environment" >&2; exit 1; }
+          # Allow main to advance without changing the reviewed workflow or any control.
+          git diff --exit-code --quiet "$GITHUB_WORKFLOW_SHA" "$REVIEWED_SOURCE" -- \
+            .github/workflows/gcp_diarizer.yml .github/scripts/worker_env_primary.py .github/scripts/worker_depth_only.py \
+            .github/scripts/worker_image_only.py backend/scripts/deploy_status_report.py \
+            || { echo "The reviewed worker env controls differ from the running workflow" >&2; exit 1; }
+          python3 .github/scripts/worker_env_primary.py "$ENV_OPERATION" --source "$REVIEWED_SOURCE" \
+            --change "$ENV_CHANGE" --digest "$EXPECTED_WORKER_DIGEST" --uid "$EXPECTED_WORKER_UID" \
+            --version "$EXPECTED_WORKER_RESOURCE_VERSION"
+
+      - name: Verify worker env apply pod health
+        if: inputs.mode == 'worker-env-primary' && inputs.depth_operation == 'apply' && inputs.worker_dry_run != true
+        timeout-minutes: 3
+        run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
+
       - name: Deploy Diarizer to GKE cluster using Helm
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -697,7 +751,7 @@ jobs:
       # covers a serial roll plus slow drains. A lost runner (run 39456573983,
       # 2026-10-20) still ends with no conclusion: re-run the job.
       - name: Verify rollout
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -766,7 +820,7 @@ jobs:
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
       - name: Generate deployment summary
-        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
         uses: BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
@@ -776,7 +830,7 @@ jobs:
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
         uses: BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}

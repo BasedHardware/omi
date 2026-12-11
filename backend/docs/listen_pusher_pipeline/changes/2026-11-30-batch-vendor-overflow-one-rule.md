@@ -19,7 +19,7 @@ Now:
 `BATCH_VENDOR_OVERFLOW_PRIORITIES` is retired, and the production overlay drops it.
 `BATCH_VENDOR_OVERFLOW_ENABLED=false` stops all overflow.
 
-[Contract](../../listen_pusher_pipeline.mdx#batch-vendor-overflow-priorities),
+[Contract](../batch-pipeline.md#batch-vendor-overflow-priorities),
 [runbook](../../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).
 Coverage:
 - `tests/unit/test_batch_vendor_overflow_pump.py`;

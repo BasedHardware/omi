@@ -50,6 +50,7 @@ def users_service():
         "database.messaging": AutoMockModule("database.messaging"),
         "database.account_deletion_policy": account_deletion_policy_stub(),
         "database.account_deletion_operational_holds": account_deletion_holds_stub(),
+        "database.guarded_scan": AutoMockModule("database.guarded_scan"),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
         "utils": _pkg("utils"),
         "utils.sync": _pkg("utils.sync"),

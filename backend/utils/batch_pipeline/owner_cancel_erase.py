@@ -26,7 +26,7 @@ class FirestoreEraser:
         namespace: str,
         *,
         client: Any = None,
-        delete_uri: Callable[[str, str], None] = delete_batch_object,
+        delete_uri: Callable[[str, str], object] = delete_batch_object,
         delete_archives: Callable[[str, str, tuple[str, ...]], int] = delete_unlinked_upload_archives,
     ):
         self.namespace = namespace

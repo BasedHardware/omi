@@ -332,6 +332,9 @@ async def replay_arm(config, credentials, fixture, *, flex):
     # Model the event order in this runner. The backend's transaction and builder
     # probes independently assert these behaviors against the production code.
     output = await call(background=True)
+    if flex and fixture.scenario == 'timeout':
+        if output is not None or [(a.tier, a.outcome) for a in upstream.attempts] != [('flex', 'timeout')]:
+            raise RuntimeError('scoped timeout did not end the background dispatch')
     published = []
     if fixture.scenario in {'open_race', 'late_append'}:
         upstream.events.append('superseded_revision' if fixture.scenario == 'late_append' else 'superseded_open')
@@ -340,12 +343,13 @@ async def replay_arm(config, credentials, fixture, *, flex):
         output = await call(background=fixture.scenario == 'late_append', foreground=fixture.scenario == 'open_race')
         foreground_ms = upstream.elapsed_ms - lap
     elif is_outline and output is None:
-        # The detail-open route skips failed-outline reconciliation with its
-        # independent first-open gating flag off (the default).
-        fallback = outline.fallback(fixture.group(revision))
+        # The timed-out background dispatch has ended. Model a later explicit
+        # detail open, which recovers the uncached fallback even with summary gating off.
         published.append((revision, 'deterministic_fallback'))
-        upstream.events.extend(('deterministic_fallback', 'detail_open_skips_outline_retry'))
-        output = json.dumps({'conversations': fallback})
+        upstream.events.extend(('deterministic_fallback', 'detail_open_standard_recovery'))
+        output = await call(background=False, foreground=True)
+        if output is not None:
+            published.append((revision, 'model'))
     elif 'foreground' in fixture.tags:
         # Separate foreground read on the eligible outline cohort using Standard.
         lap = upstream.elapsed_ms
@@ -419,8 +423,6 @@ async def run(lane, destination):
             tiers = [attempt['tier'] for attempt in candidate]
             if 'flex' not in tiers or any(a['tier'] != 'standard' for a in records[False]['attempts']):
                 raise RuntimeError('scoped Flex or Standard control did not dispatch')
-            if fixture.scenario == 'timeout' and (tiers != ['flex'] or candidate[0]['outcome'] != 'timeout'):
-                raise RuntimeError('scoped timeout did not end dispatch')
             if fixture.scenario == '429':
                 flex_attempts = 1 if (fixture.number // 6) % 2 else 2
                 if tiers != ['flex'] * flex_attempts + ['standard']:
