@@ -4,16 +4,25 @@ Lane `gp-43-desktop-proxy`, unit `desktop-proxy`. Wave 4. Python read at `origin
 
 Status: **design only.** This lane adds no Go, no cases and no mount. It made no production reads, so every production value below is marked unread.
 
-SECURITY-FINDING: count=7 (redacted — see private tracker SCA-8351)
+Revision 2 (2026-12-11), after the Opus design review:
+
+- Public wording is narrowed to contract statements (status, body, durability); review detail lives in SCA-8351.
+- Metering invariant 1 uses a server-derived metering idempotency key.
+- #14 billing rule: Go applies quota and rate limits whenever Omi pays for the upstream call, including the thinking-escalation lane.
+- Go returns a sanitized generic body for upstream transport errors (D-7).
+- The P-1 custody exception is stated in the custody table.
+- Route #11's input bounds and its gateway lane are listed; the owners of the other routers in `desktop_backend.py` are named.
+
+SECURITY-FINDING: count=9 (redacted — see private tracker SCA-8351)
 
 ## Scope and where Python serves it
 
 There are seven routers. Python mounts each one in two deployables:
 
-- **`desktop-backend` Cloud Run** (`desktop_backend.py:155-170`) is its own release train (`.github/workflows/desktop_backend_auto_dev.yml`). It runs `BYOKMiddleware` and `DesktopProxyDeadlineMiddleware`, which sets a 90 s route-entry budget (`utils/llm/desktop_proxy_lifetime.py:14,315-334`). `desktop_prompts` is **not** mounted there.
+- **`desktop-backend` Cloud Run** (`desktop_backend.py:155-170`) is its own release train (`.github/workflows/desktop_backend_auto_dev.yml`). It runs `BYOKMiddleware` and `DesktopProxyDeadlineMiddleware`, which sets a 90 s route-entry budget (`utils/llm/desktop_proxy_lifetime.py:14,315-334`). `desktop_prompts` is **not** mounted there. `desktop_backend.py` also mounts routers this unit does not port (`:156-169`): `auth` (gp-15 `authsession`); `omi_flags`, `retired_app_client_contracts` and `metrics` (gp-12 `edge`); `desktop_screen_crisp` (gp-42); `desktop_tts_updates` (gp-45); and `desktop_deprecated` and `retired_desktop_proactivity`, which belong to their own units or stay frozen on Python until a unit claims them.
 - **`main:app`** mounts all seven through `app_roles.py`: `desktop_prompts` at `:236`, the other six at `:297-303`. `desktop_realtime` is mounted for the `api` and `realtime` roles. Route order matters in this app because the earlier `other` router (`:242`) also serves health. Which `/health` answers on `main:app` is outside this unit's parity scope (see Open questions).
 
-The manifest entries in `route_policy_manifest.yaml` are `&desktop_migration_policy`, with `review_status: legacy_unreviewed` and every field `unknown` (`:671-692`). The exceptions are `/v2/desktop/prompts` (`:991`), `/v1/screen-task/gate` (`:4150`) and `/v1/screen-task/admission` (`:4166`), which are reviewed. The other 13 routes therefore state their Go `Policy` here for the first time.
+Reviewed route-policy manifest entries in `route_policy_manifest.yaml` must be added for 13 of the routes before Go serves them (their current entries are `:671-692`). The exceptions are `/v2/desktop/prompts` (`:991`), `/v1/screen-task/gate` (`:4150`) and `/v1/screen-task/admission` (`:4166`), which are reviewed. This document states the Go `Policy` of the other 13 routes for the first time.
 
 ## Route inventory (16)
 
@@ -39,7 +48,7 @@ Auth abbreviations:
 | 13 | `POST /v1/proxy/gemini-stream/{path:path}` | `desktop_proxy.py:1465` | uid | the plan gate and the shared `_proxy` path (`:1465-1468`) | SSE | 2 |
 | 14 | `POST /v2/chat/completions` | `routers/desktop_chat.py:1969` | uid. Body at most 16 MiB (`_BoundedChatRoute`, `:213-244`). Contract header `X-Omi-Chat-Contract-Version` must be `1` or absent, otherwise `426` | chat quota (`enforce_desktop_chat_quota`, `:1855`), Redis `desktop_chat` limit of 120/60 s (`:1659-1674`), web-search setting read (`:1677`), quota question writer (`:1552`), usage record (`:1212`). Managed lanes go through the gateway; BYOK and kill-switch traffic goes to direct Anthropic | when `stream` is true | 2 |
 | 15 | `POST /v2/realtime/session` | `routers/desktop_realtime.py:148` | uid | chat quota with `byok_exempt=False` (`:152`), then generated-compute admission `desktop_chat_realtime` with `allow_byok=False` (`:153-154`), then **mints a company provider credential** from OpenAI client secrets or Gemini auth tokens (`:155-199`) | no | 2 |
-| 16 | `POST /v2/realtime/usage` | `desktop_realtime.py:280` | uid | chat quota with `byok_exempt=False` (`:282`), then a **client-reported** token charge priced on the server's rate card (`:263-277`) and written through the quota-question writer (`:206-260`) | no (`204`) | 2 |
+| 16 | `POST /v2/realtime/usage` | `desktop_realtime.py:280` | uid | chat quota with `byok_exempt=False` (`:282`), then a token charge from the usage report, priced on the server's rate card (`:263-277`) and written through the quota-question writer (`:206-260`) | no (`204`) | 2 |
 
 **Slice 1** has ten routes, all pure reads, config or admission checks. None of them spends company money or writes customer data. Of these, #4, #6 and #7 have a tenant principal. They still wait on **G1–G3** (`docs/ports/README.md`) before taking traffic. #1–#3, #5 and #8–#10 have no tenant and can serve once the apix shell serves.
 
@@ -92,17 +101,19 @@ Why this split was chosen:
 | --- | --- | --- | --- |
 | #11 screen-task gate | one LLM decision per frame | never | always `omi` (`desktop_task_gate.py:67`) |
 | #12, #13 Gemini proxy | text and embeddings through gateway lanes | Gemini models with an enrolled and validated Gemini key, except the explicit Luna alias, which is always Omi-paid (`desktop_proxy.py:1140`, `desktop_gemini_gateway.py:790-804`) | the validated request BYOK context |
-| #14 chat | managed gateway lanes, and direct Anthropic when the gateway mode is off | direct Anthropic with an enrolled Anthropic key (`desktop_chat.py:1810-1820`) | the gateway mode switch, the alias and the validated BYOK context |
+| #14 chat | managed gateway lanes, direct Anthropic when the gateway mode is off, and the thinking-escalation lane (`omi-luna-think`, `desktop_chat.py:285,307-312`), which is Omi-paid whether or not the user has an enrolled Anthropic key (`:1815-1818`) | direct Anthropic with an enrolled Anthropic key, only for a call that key pays for (`desktop_chat.py:1810-1820`) | the gateway mode switch, the alias and the validated BYOK context |
 | #15, #16 realtime | always: the minted credential is Omi's | never (`byok_exempt=False`) | fixed |
+
+**Billing rule.** Go applies quota and rate-limit enforcement to every call Omi pays for. The BYOK exemption applies only when the user's own key pays for that upstream call; the presence of an enrolled key does not exempt an Omi-paid call.
 
 ### Metering invariants Go must hold
 
-1. **One quota question per accepted turn, recorded exactly once.** It is recorded only after the upstream accepted the turn: after the first gateway byte, or after the Anthropic stream opened (`desktop_chat.py:1599`, `:1883`). It is never recorded for a refused or failed call. The writer is `database/llm_usage.py:335-388`, an event document plus a usage increment in one transaction. Go ports the writer as one adapter with Python's event-id derivation, so both runtimes dedupe the same turn during a ramp.
+1. **One quota question per accepted turn, recorded exactly once.** It is recorded only after the upstream accepted the turn: after the first gateway byte, or after the Anthropic stream opened (`desktop_chat.py:1599`, `:1883`). No question is recorded for a refused or failed call. The writer is `database/llm_usage.py:335-388`, an event document plus a usage increment in one transaction. Go ports the writer as one adapter keyed by a **server-derived metering idempotency key**. Coordinating that key across both runtimes during a ramp is tracked in SCA-8351.
 2. **The turn's token usage and its quota question commit in one transaction.** Python writes them separately on the chat route (`:1599` then `:1624`). It joins them only on the realtime route (`desktop_realtime.py:221-245`, `usage_update_for`). Go joins them everywhere (D-2).
 3. **Company cost is recorded once, by the side that paid.** For gateway lanes, `gatewayd` writes the priced attempt. The desktop unit writes token counts to `llm_usage` with `cost_status` `missing` or `partial`, plus web-search request cost (`desktop_chat.py:1212-1265`). It never writes a second priced copy. For direct Anthropic, the unit writes token counts and its own web-search cost. For BYOK, the unit writes the `byok_provider_cost` exclusion only (`:1213-1225`).
-4. **Rate limits use Python's Redis key shape** `rl:{policy}:{uid}` so counters are shared during a ramp. The burst and daily proxy limits and the chat limit are `SubjectCustom`, enforced in the unit, because their outage behaviour (`503`) and BYOK exemption are per request. The screen-task budgets are `SubjectCustom` with `OutageRefuse`.
-5. **Realtime client-reported usage** is priced only on the server-issued model (`desktop_realtime.py:263-277`). The client never selects a rate card. Go keeps this rule.
-6. **Output ceilings** are kept: Omi-paid Gemini proxy output `maxOutputTokens ≤ 2048`, BYOK `≤ 8192` (`desktop_proxy.py:97-101,173-176`). The default thinking budget is 1024 when absent, and `candidate_count` must be ≤ 1 (`desktop_gemini_gateway.py:1042-1107`). Chat `max_tokens ≤ 16384` (`desktop_chat.py:289`). The gateway's coarse thinking-to-effort mapping (`llm_gateway/gateway/executor.py:1120-1138`) belongs to gp-10/gp-11, and this unit relies on it.
+4. **Rate limits use Python's Redis key shape** `rl:{policy}:{uid}` so counters are shared during a ramp. The burst and daily proxy limits and the chat limit are `SubjectCustom`, enforced in the unit, because their outage behaviour (`503`) and BYOK exemption are per request. The BYOK exemption follows the billing rule above: on #14 it applies only to a call the user's own key pays for, so the thinking-escalation lane and every other Omi-paid lane are quota-checked and rate-limited. The screen-task budgets are `SubjectCustom` with `OutageRefuse`.
+5. **Realtime usage reports** are priced on the model the server issued for the session (`desktop_realtime.py:263-277`), with the server's rate card. Go keeps this rule.
+6. **Output ceilings** are kept: Omi-paid Gemini proxy output `maxOutputTokens ≤ 2048`, BYOK `≤ 8192` (`desktop_proxy.py:97-101,173-176`). The default thinking budget is 1024 when absent, and `candidate_count` must be ≤ 1 (`desktop_gemini_gateway.py:1042-1107`). Chat `max_tokens ≤ 16384` (`desktop_chat.py:289`). Route #11's body keeps Python's bounds: `ocr_text ≤ 12000`, `user_context ≤ 1024`, `app_name ≤ 128`, `related_tasks` at most 4 items of ≤ 576 each, and unknown fields refused (`extra='forbid'`, `desktop_task_gate.py:24-29`). The gateway's coarse thinking-to-effort mapping (`llm_gateway/gateway/executor.py:1120-1138`) belongs to gp-10/gp-11, and this unit relies on it.
 
 ### Entitlement gates (ports, not reimplementations)
 
@@ -120,10 +131,10 @@ The unit owns none of the plan arithmetic. An unavailable port answers exactly a
 
 | Secret | Python holder | Go holder | Rule |
 | --- | --- | --- | --- |
-| Company LLM keys (Anthropic, OpenAI, Vertex ADC, AI Studio) | the desktop-backend process environment | `gatewayd` only | `internal/api/desktop` has no config field for them, so a start-up check refuses one |
-| Realtime mint keys `OPENAI_API_KEY`, `GEMINI_API_KEY` (`desktop_realtime.py:156,178`) | desktop-backend | **Slice 2a: `gatewayd`** behind a new service route that mints a client secret (proposal P-1 in `requests/gateway-desktop-surfaces.md`). If gp-11 declines, they go to an `apid` config field with no `String()`, read once at start-up | minted tokens are returned once and never logged. Python stores `sha256(token)` as the session document id (`desktop_realtime.py:126-138`); Go stores the same digest and never the token |
+| Company LLM keys (Anthropic, OpenAI, Vertex ADC, AI Studio) | the desktop-backend process environment | `gatewayd` only | `internal/api/desktop` has no config field for them, so a start-up check refuses one. The single, narrow exception is the P-1 fallback in the next row: only if gp-11 declines P-1, the two realtime mint keys (and no other company key) get `apid` config fields, used only by #15, and the start-up check admits exactly those two names |
+| Realtime mint keys `OPENAI_API_KEY`, `GEMINI_API_KEY` (`desktop_realtime.py:156,178`) | desktop-backend | **Slice 2a: `gatewayd`** behind a new service route that mints a client secret (proposal P-1 in `requests/gateway-desktop-surfaces.md`). If gp-11 declines, and only then, they go to two `apid` config fields with no `String()`, read once at start-up (the exception named in the row above) | minted tokens are returned once and never logged. Python stores `sha256(token)` as the session document id (`desktop_realtime.py:126-138`); Go stores the same digest and never the token |
 | BYOK user keys (`x-byok-*` headers, `utils/byok.py:99-105`) | a request contextvar, validated against enrolled fingerprints (`:239-296`) | a typed credential read (apix request #2 in `requests/apix-desktop-shell.md`), passed only to the gateway call | never persisted, logged or echoed. A key that did not validate is absent, never "present but unvalidated" |
-| `FIREBASE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` (`desktop_core.py:95-104`) | the environment, returned to the client | the same: two config fields | these keys exist to be shipped to the client. Their safety rests on provider-side key restrictions, which this lane did not read (Open questions) |
+| `FIREBASE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` (`desktop_core.py:95-104`) | the environment, returned to the client | the same: two config fields | these keys exist to be shipped to the client; Go returns the same two configured values. Their configuration belongs to the key owner (see SCA-8351) |
 | `ADMIN_KEY` (uid-prefix auth) | `verify_token` | apix `AuthAdminKeyUID` (exists) | not this unit's to change |
 | `BYOK_FINGERPRINT_PEPPER` | `utils/byok.py:34` | G3 owner | not this unit's |
 
@@ -132,7 +143,7 @@ The unit owns none of the plan arithmetic. An unavailable port answers exactly a
 - **The path parameter is not a URL.** `{path:path}` is parsed into `(model, action)` against closed sets (`desktop_proxy.py:160-170`): the allowed models, and the actions `generateContent | streamGenerateContent | embedContent | batchEmbedContents`. Anything else is `403`. Go builds the upstream URL from the parsed pair and constants. Request bytes are never concatenated into a host or path.
 - **Query credentials are refused.** `key`, `access_token` and `oauth_token` in any case answer `400` (`desktop_proxy.py:398-402`). Go keeps this rule, and forwards no other client query parameter except the allowlisted `alt=sse`. The allowlist is to be confirmed by a recorded case.
 - **Pinned hosts.** The unit's only egress is `gatewayd` (in-cluster service URL from config) and, in Slice 2a, nothing else. If the realtime mint stays in `apid`, egress also includes `api.openai.com` and `generativelanguage.googleapis.com`. Go uses one `http.Client` per host whose `DialContext` refuses any host not on the list. It follows no redirects (`CheckRedirect` returns `http.ErrUseLastResponse`) and copies no client header upstream except the translated body and the declared attribution headers. `safehttp.PublicDial` is **not** used: these are fixed vendor and service hosts, not user-configured URLs.
-- **Response passthrough.** Provider bodies are re-encoded from the parsed translation, never streamed raw from an arbitrary upstream. Upstream error text reaches the client only as the closed `code` plus a bounded message, which is the gateway's G4 rule applied here.
+- **Response passthrough.** Provider bodies are re-encoded from the parsed translation, never streamed raw from an arbitrary upstream. Upstream error text reaches the client only as the closed `code` plus a bounded message, which is the gateway's G4 rule applied here. For upstream transport errors Go returns a sanitized generic body: the closed `code` with a fixed message (D-7).
 
 ## Implicit state
 
@@ -187,20 +198,20 @@ Paid calls per request are never more than Python's.
 | --- | --- | --- | --- | --- |
 | 1 | **Agent VM provision** called twice, concurrently or after a crash | nothing; the route is a stateless tombstone | the same `410` | `410`; the routes are unauthenticated, so the deletion fence is out of scope by design |
 | 2 | Agent VM status during a deploy | nothing | `200 null` | as row 1 |
-| 3 | #12/#13: the burst `INCR` commits, then the daily `INCR` fails (Redis down) | the burst count is spent | `503 Gemini rate limiter is unavailable`; the burst slot is not refunded (parity, `desktop_proxy.py:568-569`) | the fence ran in A; a marker landing after A does not stop the gateway call, but `gatewayd` refuses the ledger write (gateway crash table row 12) |
+| 3 | #12/#13: the burst `INCR` commits, then the daily `INCR` fails (Redis down) | the burst count is spent | `503 Gemini rate limiter is unavailable`; the burst slot is not refunded (parity, `desktop_proxy.py:568-569`) | the fence ran in A; `gatewayd` refuses ledger writes for a deleted account (gateway crash table row 12) |
 | 4 | #12/#13: both `INCR` commit, then the plan gate denies | — | the gate runs **before** metering in Python (`:1458-1462` then `_proxy`), so nothing is spent; Go keeps the order | — |
 | 5 | #12/#13: the gateway accepted, then the client disconnected before any output | the gateway ledger attempt is `cancelled` with indeterminate usage | the client sees a `499` (non-stream) or a closed stream; a retry is a new paid call (unkeyed contract) | as row 3 |
-| 6 | #13 / #14 stream: the client disconnects **mid-stream** | the gateway writes `cancelled` with usage `indeterminate`. Python's #14 has already recorded the quota question at the first byte, but **not** the token usage when the usage frame never arrived (`desktop_chat.py:1620-1626`) | — | the gateway's fence is as row 3; the quota-question write runs fenced in Go |
+| 6 | #13 / #14 stream: the client disconnects **mid-stream** | the gateway ledger holds the attempt as `cancelled` with usage `indeterminate`. The quota question is recorded at the first byte; in Go the turn's question and usage commit server-side in one tx on the detached settle context (D-1, D-2), independent of the client connection | — | the gateway's fence is as row 3; the quota-question write runs fenced in Go |
 | 7 | #14: the gateway returns ≥400 before any byte | no question and no usage | an SSE error frame, then `[DONE]` | — |
-| 8 | #14 non-stream: the gateway succeeds, then the question write fails | the gateway attempt is recorded; Python records no question and returns `502` (the exception path) | the client retries and pays again with no question charged | the fence refuses the question write and the client gets `403`; the paid attempt is in the gateway ledger |
+| 8 | #14 non-stream: the gateway succeeds, then the question write fails | the gateway attempt is recorded in its ledger | `502 {"detail":"Upstream provider error"}`; a retry is a new turn, metered as one | the fence refuses the question write and the client gets `403`; the paid attempt is in the gateway ledger |
 | 9 | #14: the question tx commits, then the usage write fails (Python, separate writes) | question yes, tokens no | — | Go: impossible, because both are one tx (D-2) |
-| 10 | **Quota double-spend**: two turns of one user race the quota check (`enforce_chat_quota` reads, then the turn records later) | both questions recorded | both turns are served; the cap overshoots by the concurrency width. This is parity: the check is advisory and not a reservation | — |
-| 11 | **Quota double-count**: one turn's question write is retried after an ambiguous commit | the event doc exists | the transaction re-reads the event and records nothing (`llm_usage.py:301-333`); Go ports the transaction and the deterministic event id | — |
-| 12 | #15: the provider minted a credential, then the session-record write fails | none (the failure is swallowed, `desktop_realtime.py:141-145`) | the client holds a working credential with no server record; parity, counted `realtime_session_record_failed` | the fence ran in A; a minted credential outlives deletion for up to its provider TTL (≤ 30 min for Gemini, `:31,183`). Go cannot revoke it either; named here |
+| 10 | **Concurrent turns** of one user pass the quota check together | both questions recorded | both turns are served and both are recorded (parity) | — |
+| 11 | **Retried question write**: one turn's question write is retried after an ambiguous commit | the event doc exists | the transaction re-reads the event and records nothing (`llm_usage.py:301-333`); Go ports the transaction with the server-derived idempotency key (invariant 1) | — |
+| 12 | #15: the provider minted a credential, then the session-record write fails | none (the failure is swallowed, `desktop_realtime.py:141-145`) | the response is `200` with the session; the failure is counted `realtime_session_record_failed` (parity) | the fence ran in A |
 | 13 | #15: the provider mint times out (15 s) or errors | — | `502` `provider_mint_transport_error`, `retryable:true`; a retry is a fresh mint | — |
 | 14 | #16: a usage report is retried after an ambiguous commit | the event doc exists | records nothing the second time (idempotent writer) | the writer is fenced: `403` and nothing written |
-| 15 | **Account deletion mid-session** (realtime): a marker appears while the client holds a minted session | — | later `/v2/realtime/usage` calls fail the fence in A (`403`), so usage for the rest of the session is never recorded. Parity; the reconciliation backstop is the provider invoice | this row |
-| 16 | **Account deletion mid-stream** (#13/#14) | — | the stream continues to the end (the fence ran at admission); the gateway refuses its ledger write; the unit's question/usage tx is refused by `docstore.Fenced`. Go counts `delivery="account_deleted"` | this row |
+| 15 | **Account deletion mid-session** (realtime): a marker appears while the client holds a minted session | — | later `/v2/realtime/usage` calls answer `403` from the fence in A and write nothing (parity) | this row |
+| 16 | **Account deletion mid-stream** (#13/#14) | — | the gateway refuses its ledger write; the unit's question/usage tx is refused by `docstore.Fenced`. Go counts `delivery="account_deleted"` | this row |
 | 17 | #11: the budgets pass, then the LLM call fails | the budget slots are spent | `fail_open` outcome (Python `decide_screen_task` semantics); no refund (parity) | as row 3 |
 | 18 | Shutdown during any Slice-2 call | — | the apix drain lets in-flight calls finish inside the shutdown deadline, including the settle tx; after that, rows 5 and 8 | — |
 | 19 | Ops switch `SCREEN_TASK_STOP` flips during a request | — | the request that already passed admission completes; the next one sees the new value (the `Switches` port is read per request) | — |
@@ -215,9 +226,10 @@ Paid calls per request are never more than Python's.
 | D-4 | Realtime logs the uid in failure lines (`desktop_realtime.py:145,302`) | Logs carry the request id and a pseudonymous owner id only | the logging rule | `desktop-realtime-logs-no-uid` |
 | D-5 | `runtime_implementation:"python"` | `"go"`. Clients do not branch on it; deploy verification reads it to tell the runtimes apart | truthful provenance | `desktop-health-runtime-go` |
 | D-6 | The BYOK Gemini direct call to AI Studio goes from the BFF (`desktop_proxy.py:415-420`) | Through `gatewayd` with forwarded BYOK headers (Slice 2b) | one egress process for every model call; the gateway's BYOK no-fallback rule applies | `desktop-proxy-byok-via-gateway` |
-| R-1 … R-7 | redacted | redacted | see private tracker SCA-8351 | authored privately |
+| D-7 | The message of a proxy transport-error reply (`desktop_proxy.py:607-657`) | A sanitized generic body: the closed `code` with a fixed message | see SCA-8351 | `desktop-proxy-transport-error-generic` |
+| R-1 … R-9 | redacted | redacted | see private tracker SCA-8351 | authored privately |
 
-Not departures (parity is required): every status code, body, header and SSE frame listed under "Wire contracts", the Redis key shapes, the `chat_quota_events` and `llm_usage` document shapes, and the realtime session document shape.
+Not departures (parity is required): every status code, header and SSE frame listed under "Wire contracts", and every body except the transport-error message in D-7, the Redis key shapes, the `chat_quota_events` and `llm_usage` document shapes, and the realtime session document shape.
 
 ## Subtract
 
@@ -270,7 +282,7 @@ ETA: 3 h for Slice 1 with cases; 14 h for Slices 2a–2c with rules, adapters an
 ## Open questions (production state unread)
 
 1. Which handler answers `/health` and `/ready` on `main:app` (`app_roles.py:242` vs `:297`), and whether `apid` must answer both bodies.
-2. The provider-side restrictions on the two client-facing keys returned by #4.
+2. Who owns the configuration of the two client-facing keys returned by #4 (tracked in SCA-8351).
 3. The production values of `SCREEN_TASK_STOP`, `SCREEN_TASK_MIN_MACOS_BUILD`, `CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED`, the gateway-mode switch behind `should_route_chat_agent_through_gateway()`, and the `screen_task:*` limits in `utils/rate_limit_config.py`.
 4. Whether the release owner wants a dedicated `desktop` deployment of `apid`.
 
