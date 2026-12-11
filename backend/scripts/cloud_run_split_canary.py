@@ -513,7 +513,7 @@ def promote(
         current = initial
         if backend_stage is not None:
             end = (clock() - timedelta(seconds=STAGE_SETTLE_SECONDS)).replace(second=0, microsecond=0)
-            backend_stage.capture(end - timedelta(minutes=1), end)
+            backend_stage.capture(end - timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES), end)
             current = assert_guard_traffic(initial)
             *early_shares, holdback_share, final_share = promotion_shares(plan, staged_backend=True)
             for share in early_shares:

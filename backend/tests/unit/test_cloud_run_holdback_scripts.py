@@ -378,7 +378,7 @@ def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early
     class Stage:
         def capture(self, start, end):
             assert transport.moves == []
-            assert end - start == timedelta(minutes=1)
+            assert end - start == timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES)
             if failed_stage == 'baseline':
                 raise RuntimeError('baseline missing')
 
@@ -443,9 +443,9 @@ def test_scored_backend_uses_one_executor_and_restores_exact_inverse(wire, early
 
 def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch):
     guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
-    healthy_edge = guard_eval.Population(5000, 0, 0)
+    healthy_edge = guard_eval.Population(5000, 20, 0)
     coverage = {'backend-old', 'backend-new'}
-    guard.baseline = (5000, 4550, 0), 20, healthy_edge
+    guard.baseline = (150000, 136500, 400), 20, guard_eval.Population(150000, 600, 0)
     # Production keeps about 9% of requests past 5s (streams); the donor sets the bar.
     healthy = ({'backend-new': (500, 455, 0), 'backend-old': (4500, 4095, 0)}, 25, coverage, healthy_edge)
     cold = ({'backend-new': (500, 400, 0), 'backend-old': (4500, 4095, 0)}, 25, coverage, healthy_edge)
@@ -454,16 +454,44 @@ def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch
     monkeypatch.setattr(guard, 'read', lambda *_: [healthy, cold])
     with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
         guard.score({'backend-new': 10, 'backend-old': 90}, NOW, NOW + timedelta(minutes=2))
-    # Without the donor in traffic the saved baseline is the comparator.
-    monkeypatch.setattr(
-        guard, 'read', lambda *_: [({'backend-new': (5000, 4550, 0)}, 25, {'backend-new'}, healthy_edge)]
-    )
-    guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
-    monkeypatch.setattr(
-        guard, 'read', lambda *_: [({'backend-new': (5000, 4000, 0)}, 25, {'backend-new'}, healthy_edge)]
-    )
-    with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+
+
+@pytest.mark.parametrize(
+    'arm, edge, passes',
+    [
+        ((5000, 4550, 13), (5000, 20), True),
+        # Production's own swings against the pooled baseline: 0.8% arm 5xx, 1% edge 5xx.
+        ((5000, 4550, 40), (5000, 50), True),
+        ((5000, 4000, 13), (5000, 20), False),  # 20% past 5s against 9%
+        ((5000, 4550, 200), (5000, 20), False),  # 4% arm 5xx against 0.27%
+        ((5000, 4550, 13), (5000, 300), False),  # 6% edge 5xx against 0.4%
+    ],
+)
+def test_backend_stage_holds_a_minute_to_ten_times_the_pooled_baseline(monkeypatch, arm, edge, passes):
+    guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
+    guard.baseline = (150000, 136500, 400), 20, guard_eval.Population(150000, 600, 0)
+    minute = ({'backend-new': arm}, 25, {'backend-new'}, guard_eval.Population(*edge, 0))
+    monkeypatch.setattr(guard, 'read', lambda *_: [minute])
+    if passes:
         guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+    else:
+        with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+            guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+
+
+def test_backend_stage_baseline_pools_thirty_proved_minutes(monkeypatch):
+    guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
+    minute = ({'backend-old': (5000, 4550, 13)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0))
+    window = timedelta(minutes=guard_eval.STAGE_BASELINE_MINUTES)
+    monkeypatch.setattr(guard, 'read', lambda *_: [minute] * 30)
+    guard.capture(NOW - window, NOW)
+    assert guard.baseline == ((150000, 136500, 390), 16, guard_eval.Population(150000, 600, 0))
+    with pytest.raises(RuntimeError, match='backend_stage_baseline_unproved'):
+        guard.capture(NOW - timedelta(minutes=1), NOW)
+    quiet = ({'backend-old': (50, 50, 0)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0))
+    monkeypatch.setattr(guard, 'read', lambda *_: [minute] * 29 + [quiet])
+    with pytest.raises(RuntimeError, match='backend_stage_baseline_unproved'):
+        guard.capture(NOW - window, NOW)
 
 
 STAGE_MINUTE = int(datetime(2026, 12, 11, 21, 14, tzinfo=timezone.utc).timestamp())
@@ -528,8 +556,8 @@ def backend_stage_series(**overrides):
             'loadbalancing.googleapis.com/https/request_count',
             'https_lb_rule',
             {'backend_target_name': guard_eval.BACKEND_EDGE},
-            {'response_code': '200'},
-            {'int64Value': '101'},
+            {'response_code': '503'},
+            {'int64Value': '4'},
             **overrides,
         ),
         monitoring_series(
@@ -549,7 +577,27 @@ def test_backend_stage_reads_the_monitoring_answer_production_returns():
     )
     assert arms == {'backend-old': (102, 92, 2)}
     assert (active, observed) == (16, {'backend-old'})
-    assert (edge.requests, edge.errors) == (104, 3)
+    assert (edge.requests, edge.errors) == (7, 4)  # the 429s are requests, not errors
+
+
+def test_backend_stage_reads_again_after_an_incomplete_answer():
+    answers = [{'unreachable': ['projects/based-hardware']}] * 2
+    pauses = []
+
+    class Flaky(MonitoringPages):
+        def request(self, url, params):
+            return answers.pop() if answers else super().request(url, params)
+
+    guard = guard_eval.BackendStageGuard(
+        lambda: Flaky(backend_stage_series()), 'backend-new', 'backend-old', {'backend-old': 100}, sleep=pauses.append
+    )
+    minute = datetime.fromtimestamp(STAGE_MINUTE, timezone.utc)
+    ((arms, *_),) = guard.read(('backend-old',), minute - timedelta(minutes=1), minute)
+    assert arms == {'backend-old': (102, 92, 2)}
+    assert pauses == [guard_eval.STAGE_READ_PAUSE_SECONDS] * 2
+    answers.extend([{'unreachable': ['projects/based-hardware']}] * 3)
+    with pytest.raises(ValueError, match='incomplete_backend_stage_metrics'):
+        guard.read(('backend-old',), minute - timedelta(minutes=1), minute)
 
 
 @pytest.mark.parametrize('start', ['2026-12-11T21:12:59.999Z', '2026-12-11T21:13:01Z', '2026-12-11T21:12:00.001Z'])

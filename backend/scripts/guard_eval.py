@@ -4,7 +4,7 @@
 import argparse
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
@@ -607,6 +607,19 @@ ACTIVE_INSTANCES = "run.googleapis.com/container/instance_count"
 # The production backend deploy action registers a 100-instance revision cap.
 BACKEND_INSTANCE_CAP = 100
 BACKEND_ACTIVE_LIMIT = BACKEND_INSTANCE_CAP * 90 // 100
+# Stage bars, backtested on 45h of one production revision against itself
+# (2026-12-10/11, 2,663 minutes, runs of 125 scored minutes):
+# - Arms split in the same minute differ by chance only, so the service policy
+#   (+25%) holds for 5xx. The over-5s share needs a doubling: at +25% a 5% donor
+#   arm fails 56% of runs.
+# - A minute against the saved baseline also carries production's own swings.
+#   Pooled over 30 minutes and held to ten times its share, edge and arm 5xx
+#   failed no run; against one minute at +25% the edge check failed 98%.
+STAGE_BASELINE_MINUTES = 30
+STAGE_READ_ATTEMPTS = 3
+STAGE_READ_PAUSE_SECONDS = 20
+STAGE_SLOW_INCREASE = 1.0
+STAGE_BASELINE_INCREASE = 9.0
 
 
 def backend_points(telemetry, metric, resource, labels, start, end, *, delta=True):
@@ -736,8 +749,8 @@ def backend_stage_metrics(telemetry, revisions, start, end):
         if requests < 0:
             raise ValueError("invalid_backend_edge_count")
         edge_requests[minute] += requests
-        status = int(metric["response_code"])
-        if status == 429 or 500 <= status < 600:
+        # 429 stays out: rate-limit bursts reach 5% of a minute with no release in flight.
+        if 500 <= int(metric["response_code"]) < 600:
             edge_errors[minute] += requests
 
     return [
@@ -757,8 +770,9 @@ def backend_stage_metrics(telemetry, revisions, start, end):
 class BackendStageGuard:
     """Score exact post-convergence minutes using the saved pre-move baseline."""
 
-    def __init__(self, telemetry_factory, candidate, donor, inverse):
+    def __init__(self, telemetry_factory, candidate, donor, inverse, sleep=time.sleep):
         self.telemetry_factory = telemetry_factory
+        self.sleep = sleep
         self.candidate = candidate
         self.donor = donor
         self.inverse = set(inverse)
@@ -766,21 +780,37 @@ class BackendStageGuard:
         self.baseline = None
 
     def read(self, revisions, start, end):
-        return backend_stage_metrics(self.telemetry_factory(), revisions, int(start.timestamp()), int(end.timestamp()))
+        # An incomplete answer says nothing about the candidate. Monitoring gave one
+        # 4.5 minutes after a minute closed and a whole one on the next read.
+        for attempt in range(1, STAGE_READ_ATTEMPTS + 1):
+            try:
+                return backend_stage_metrics(
+                    self.telemetry_factory(), revisions, int(start.timestamp()), int(end.timestamp())
+                )
+            except ValueError as error:
+                if str(error) != "incomplete_backend_stage_metrics" or attempt == STAGE_READ_ATTEMPTS:
+                    raise
+                self.sleep(STAGE_READ_PAUSE_SECONDS)
 
     def capture(self, start, end):
-        ((arms, active, observed, edge),) = self.read((self.donor,), start, end)
-        if (
+        minutes = self.read((self.donor,), start, end)
+        if end - start != timedelta(minutes=STAGE_BASELINE_MINUTES) or any(
             not self.inverse <= observed
             or not 0 < active < BACKEND_ACTIVE_LIMIT
             or min(arms[self.donor][0], edge.requests) < self.policy["minimum_requests"]
+            for arms, active, observed, edge in minutes
         ):
             raise RuntimeError("backend_stage_baseline_unproved")
-        self.baseline = arms[self.donor], active, edge
+        donor = tuple(sum(arms[self.donor][index] for arms, *_ in minutes) for index in range(3))
+        edge = Population(sum(row[3].requests for row in minutes), sum(row[3].errors for row in minutes), 0)
+        self.baseline = donor, minutes[-1][1], edge
 
     def score(self, traffic, start, end):
         revisions = (self.candidate, self.donor) if self.donor in traffic else (self.candidate,)
         baseline, baseline_active, baseline_edge = self.baseline
+        against_baseline = dict(self.policy, relative_increase=STAGE_BASELINE_INCREASE)
+        slow = dict(self.policy, relative_increase=STAGE_SLOW_INCREASE)
+        errors_bar = self.policy if self.donor in traffic else against_baseline
         for offset, (arms, active, observed, edge) in enumerate(self.read(revisions, start, end), 1):
             total, fast, errors = arms[self.candidate]
             other_total, other_fast, other_errors = arms.get(self.donor, baseline)
@@ -808,18 +838,18 @@ class BackendStageGuard:
                 or compare(
                     Population(total, total - fast, 0),
                     Population(other_total, other_total - other_fast, 0),
-                    self.policy,
+                    slow,
                     self.policy["alpha"],
                 )["verdict"]
                 != "PASS"
                 or compare(
                     Population(total, errors, 0),
                     Population(other_total, other_errors, 0),
-                    self.policy,
+                    errors_bar,
                     self.policy["alpha"],
                 )["verdict"]
                 != "PASS"
-                or compare(edge, baseline_edge, self.policy, self.policy["alpha"])["verdict"] != "PASS"
+                or compare(edge, baseline_edge, against_baseline, self.policy["alpha"])["verdict"] != "PASS"
             ):
                 raise RuntimeError("backend_stage_gate_failed")
 
