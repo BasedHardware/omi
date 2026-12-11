@@ -1,0 +1,34 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-profile-missing",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": null,
+  "rules": [
+    "user-content.profile-read"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/ai-profile",
+    "query": []
+  }
+}
