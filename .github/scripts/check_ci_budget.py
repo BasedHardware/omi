@@ -46,6 +46,14 @@ def runner_class(runs_on, uses) -> str:
     return "dynamic"
 
 
+SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
+
+def moved_to_slim(before, after) -> bool:
+    """A standard job routed to the one-CPU ubuntu-slim label keeps its Linux forecast."""
+    return before == "ubuntu-latest" and after == SLIM_RUNNER
+
+
 def matrix_size(strategy) -> int:
     if not isinstance(strategy, dict):
         return 1
@@ -619,7 +627,7 @@ def validate(root: Path, base: dict | None = None) -> list[str]:
                             row["matrix_size"] > previous.get("matrix_size", 1)
                             or row["runner"] != previous.get("runner")
                             or (row["if"] != previous.get("if") and not deferred_draft_check and not merge_group_fail_fast_gate)
-                            or row["runs_on"] != previous.get("runs_on")
+                            or (row["runs_on"] != previous.get("runs_on") and not moved_to_slim(previous.get("runs_on"), row["runs_on"]))
                         )
                         if widening:
                             errors.append(f"{key}: expanded job needs explicit budget or expected-runs change")

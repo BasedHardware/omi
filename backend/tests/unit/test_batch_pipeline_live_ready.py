@@ -3,17 +3,22 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from prometheus_client import CollectorRegistry
 
 from utils.batch_pipeline import live_ready, metrics
 
 
-def test_live_ready_query(monkeypatch):
+@pytest.mark.parametrize(
+    ('due_count', 'measured_count', 'untrusted_count', 'expected_unmeasured'),
+    ((5, 3, 1, 3), (1, 4, 1, 0), (1, 0, 3, 1), (0, 4, 0, 0)),
+)
+def test_live_ready_query(monkeypatch, due_count, measured_count, untrusted_count, expected_unmeasured):
     now = 3_000_000
     monkeypatch.setenv('LIVE_WINDOW_SECONDS', '900')
-    monkeypatch.setattr(live_ready, 'transactional', lambda read: read)
+    clock = iter((0, 1, 2, 3, 4))
+    monkeypatch.setattr(live_ready.time, 'monotonic', lambda: next(clock))
     client = Mock()
-    transaction = client.transaction.return_value
 
     def job(capture, duration=60, **changes):
         return {
@@ -29,13 +34,13 @@ def test_live_ready_query(monkeypatch):
     due = client.collection.return_value
     for _ in range(4):
         due = due.where.return_value
-    due.count.return_value.get.return_value = [[SimpleNamespace(value=5)]]
+    due.count.return_value.get.return_value = [[SimpleNamespace(value=due_count)]]
     measured = due
     for _ in range(3):
         measured = measured.where.return_value
-    measured.count.return_value.get.return_value = [[SimpleNamespace(value=3)]]
+    measured.count.return_value.get.return_value = [[SimpleNamespace(value=measured_count)]]
     untrusted = measured.where.return_value
-    untrusted.count.return_value.get.return_value = [[SimpleNamespace(value=1)]]
+    untrusted.count.return_value.get.return_value = [[SimpleNamespace(value=untrusted_count)]]
     candidates = (
         measured.where.return_value.order_by.return_value.order_by.return_value.order_by.return_value.select.return_value
     )
@@ -56,8 +61,14 @@ def test_live_ready_query(monkeypatch):
         )
     ]
 
-    assert live_ready.sample_live_ready(client, 'batch_pipeline_test_live', now) == live_ready.LiveReady(2, 900, 3)
-    client.transaction.assert_called_once_with(read_only=True, max_attempts=1)
+    assert live_ready.sample_live_ready(client, 'batch_pipeline_test_live', now) == live_ready.LiveReady(
+        2, 900, expected_unmeasured
+    )
+    client.transaction.assert_not_called()
+    timeouts = [query.count.return_value.get.call_args.kwargs['timeout'] for query in (untrusted, due, measured)]
+    timeouts.append(candidates.stream.call_args.kwargs['timeout'])
+    assert timeouts == [10, 10, 10, 10]
+    assert all(0 < timeout <= live_ready.QUERY_TIMEOUT_SECONDS for timeout in timeouts)
     client.collection.assert_called_once_with('batch_pipeline_test_live_jobs')
     bound = measured.where.call_args.kwargs['filter']
     assert (bound.field_path, bound.op_string, bound.value) == ('capture_at', '>=', now - 900 - 7200)
@@ -67,10 +78,19 @@ def test_live_ready_query(monkeypatch):
         '==',
         'untrusted',
     )
-    for query in (due, measured):
-        assert query.count.return_value.get.call_args.kwargs['transaction'] is transaction
-    assert candidates.stream.call_args.kwargs['transaction'] is transaction
+    for query in (untrusted, due, measured):
+        assert 'transaction' not in query.count.return_value.get.call_args.kwargs
+    assert 'transaction' not in candidates.stream.call_args.kwargs
     assert live_ready.summarize([], now, 900, 2) == live_ready.LiveReady(0, 0, 2)
+
+
+def test_live_ready_count_timeout_reserves_the_candidate_read(monkeypatch):
+    monkeypatch.setattr(live_ready.time, 'monotonic', lambda: 29.5)
+    assert live_ready._remaining_timeout(40, reserve_seconds=10) == 0.5
+
+    monkeypatch.setattr(live_ready.time, 'monotonic', lambda: 30)
+    with pytest.raises(TimeoutError, match='live-ready read deadline exceeded'):
+        live_ready._remaining_timeout(40, reserve_seconds=10)
 
 
 def test_live_ready_gauges_disappear_after_failure_expiry_or_queue_lease_loss(monkeypatch):
@@ -101,17 +121,38 @@ def test_live_ready_gauges_disappear_after_failure_expiry_or_queue_lease_loss(mo
         ]
 
     assert values() == [None, None, None]
+
+    def stale():
+        return registry.get_sample_value(
+            'omi_batch_pipeline_live_ready_stale', dict(worker_release='test', namespace='ns')
+        )
+
+    assert stale() is None
+    sample.side_effect = RuntimeError('failed read before first sample')
+    sampler._refresh_live_ready(store, 999)
+    assert values() == [None, None, None]
+    assert stale() == 1
+    sample.side_effect = None
     sampler._refresh_live_ready(store, 1000)
     assert values() == [1, 900, 2]
+    assert stale() == 0
     clock.return_value += metrics.QUEUE_SAMPLE_FRESH_SECONDS
     assert values() == [None, None, None]
     sampler._refresh_live_ready(store, 1060)
     assert values() == [1, 900, 2]
+    assert stale() == 0
     sample.side_effect = RuntimeError('failed read')
     sampler._refresh_live_ready(store, 1061)
-    assert values() == [None, None, None]
-    sample.side_effect = None
+    assert values() == [1, 900, 2]
+    assert stale() == 1
     sampler._refresh_live_ready(store, 1062)
-    leader.is_current_holder.return_value = False
+    assert values() == [1, 900, 2]
+    assert stale() == 1
+    sample.side_effect = None
     sampler._refresh_live_ready(store, 1063)
+    assert values() == [1, 900, 2]
+    assert stale() == 0
+    leader.is_current_holder.return_value = False
+    sampler._refresh_live_ready(store, 1064)
     assert values() == [None, None, None]
+    assert stale() is None

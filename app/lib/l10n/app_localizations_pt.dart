@@ -17222,7 +17222,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Baixar tudo';
 
   @override
   String get captureCheckSttKey => 'Verificar chave de API';
@@ -17232,4 +17232,23 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefone quente, pausando';
+
+  @override
+  String get deviceCalendarTitle => 'Calendário do dispositivo';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronize os calendários deste dispositivo para notas de reuniões e conversas.';
+
+  @override
+  String get deviceCalendarAccessOff => 'O acesso ao calendário está desativado. Ative-o nas Configurações.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nenhum calendário neste dispositivo.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Neste dispositivo';
+
+  @override
+  String get deviceCalendarSynced => 'Calendário sincronizado';
 }
