@@ -1,9 +1,11 @@
 package edgestore
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +72,8 @@ func TestAnUnreachableRedisIsAMissAndAnUnavailableLockNeverAnError(t *testing.T)
 			t.Error(err)
 		}
 	})
-	cache := NewMapCache(down, quiet())
+	var logs bytes.Buffer
+	cache := NewMapCache(down, slog.New(slog.NewTextHandler(&logs, nil)))
 	call := apitest.CallForTest(t, "uid-test-1")
 	if _, found := cache.Get(t.Context(), call, "staticmap:any"); found {
 		t.Fatal("a failed read is a hit")
@@ -79,5 +82,8 @@ func TestAnUnreachableRedisIsAMissAndAnUnavailableLockNeverAnError(t *testing.T)
 		t.Fatalf("Lock on a dead Redis = %v, want unavailable so the caller renders at once", got)
 	}
 	cache.Put(t.Context(), call, "staticmap:any", []byte("png"))
+	if writes := strings.Count(logs.String(), "op=write"); writes != 1 {
+		t.Errorf("failed cache fill logged %d writes, want one", writes)
+	}
 	cache.Unlock(t.Context(), call, "staticmap:any")
 }

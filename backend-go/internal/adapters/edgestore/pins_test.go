@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -130,6 +131,27 @@ func TestDrawPinsRefusesARenderOfAnotherSizeOrFormat(t *testing.T) {
 	}
 	if _, err := drawPins([]byte("<html>quota exceeded</html>"), pinSprites[rules.ThemeDark], points, 128, 128); err == nil {
 		t.Error("a body that is not a PNG was accepted")
+	}
+}
+
+func TestDrawPinsClipsASpriteAtTheBottomOfTheRender(t *testing.T) {
+	t.Parallel()
+	base := testFile(t, "base_one_dark.png")
+	sprite := image.NewNRGBA(image.Rect(0, 0, 3, 3))
+	ink := color.NRGBA{R: 255, A: 255}
+	sprite.SetNRGBA(1, 1, ink)
+	sprite.SetNRGBA(1, 2, ink)
+
+	png, err := drawPins(base, sprite, []rules.Point{{X: 64, Y: 127}}, 128, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodePNG(t, png)
+	if got.Bounds() != image.Rect(0, 0, 128, 128) {
+		t.Fatalf("render bounds = %v, want 128×128", got.Bounds())
+	}
+	if pixel := color.NRGBAModel.Convert(got.At(64, 127)); pixel != ink {
+		t.Errorf("bottom-row pin pixel = %v, want %v", pixel, ink)
 	}
 }
 
