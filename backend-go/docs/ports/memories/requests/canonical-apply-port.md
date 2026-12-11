@@ -49,7 +49,7 @@ The total stays under 500 writes. A larger batch fails with `413` before the tra
 
 ## Post-commit effects become outbox rows
 
-| Python effect (executor or inline) | Outbox kind | Consumer |
+| Source effect | Outbox kind | Consumer |
 | --- | --- | --- |
 | `HistoricalMemoryAdapter.cleanup` after materialization or visibility | `historical_cleanup` | memory outbox worker |
 | `update_personas_async` (visibility, public batch create) | `persona_refresh` | persona worker |
@@ -57,7 +57,7 @@ The total stays under 500 writes. A larger batch fails with `413` before the tra
 | `_invalidate_prompt_cache` | synchronous after commit, plus `prompt_cache_invalidate` as the retry | chat cache owner |
 | Vector and graph projection | existing canonical outbox events | existing consumers |
 
-**Open question for the review.** Which cache does the Go-served chat path read? Python clears a process-local cache. The Go port must clear whatever cache Python's chat path reads in production, or prove that none is shared.
+**Open question for the review.** Which cache does the Go-served chat path read? The port clears the prompt cache the chat path reads (owner to confirm).
 
 ## Destructive operations
 

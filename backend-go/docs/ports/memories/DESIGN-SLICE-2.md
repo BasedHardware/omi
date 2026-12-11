@@ -1,6 +1,6 @@
 DESIGN: Port the remaining 22 Memories routes in three slices. 2a covers the signed-cursor canonical reads, 2b the review reads that write side effects plus the operator report, and 2c the canonical apply and destructive set behind one apply port. Three routes stay on Python.
 
-This dossier is design only: it adds no Go or Python code and no runtime reads or writes. Slice 1 (`GET /v3/memories/review-queue/{review_id}`) is covered by [DESIGN.md](DESIGN.md) and [ORACLE.md](ORACLE.md).
+This dossier is design only: it adds no Go or Python code and no runtime reads or writes. Slice 1 (`GET /v3/memories/review-queue/{review_id}`) is covered by [DESIGN.md](DESIGN.md) and [ORACLE.md](ORACLE.md). `backend/routers/knowledge_graph.py` (5 routes) is outside this unit.
 
 Python source: BasedHardware/omi `origin/main` at `dd00a6c55f0f346bbf5455b04c7219b6acee01a6`. The routers, `backend/utils/memory/`, `backend/database/{review_queue,memory_apply_store,memory_imports,legal_holds}.py`, `backend/utils/other/list_budget.py`, `backend/utils/client_device.py`, `backend/models/` and `backend/utils/rate_limit_config.py` are byte-identical to the Slice 1 pin `27e89f32a434`, so every line reference in DESIGN.md still applies. Production flag values, traffic and data were not read.
 
@@ -27,7 +27,7 @@ Python source: BasedHardware/omi `origin/main` at `dd00a6c55f0f346bbf5455b04c721
 | 2c | DELETE /v3/memories/{id} | `routers/memories.py:1075` → `delete` (`memory_service.py:4315`) | `memories:delete` 60/h | Opus |
 | 2c | DELETE /v3/memories/batch | `routers/memories.py:1034` → `delete_batch` (`memory_service.py:4421`) | `memories:delete_batch` 10/h | Opus |
 | 2c | DELETE /v3/memories | `routers/memories.py:1093` → `delete_all` / `delete_default` (`memory_service.py:4547,4584`) | `memories:delete_all` 2/h | Opus |
-| Python | POST /v1/memories/extract | `routers/memories.py:440` | `memories:extract` 30/h | frozen: LLM and generated compute |
+| Python | POST /v1/memories/extract | `routers/memories.py:441` | `memories:extract` 30/h | frozen: LLM and generated compute |
 | Python | GET /memory/vector/search | `routers/memory_product.py:176` | none | frozen: vector rollout and repair-purge outbox writer |
 | Python | POST /memory/admin/users/{uid}/short-term-lifecycle/run | `routers/memory_admin.py:100` | none | frozen by the brief: lifecycle mutation runner |
 
@@ -50,7 +50,7 @@ All four routes are read-only and run in one `docstore.FencedRead` per Firestore
 
 **Request.**
 
-- `limit`: clamped to 1–500 (`memories.py:765`).
+- `limit`: clamped to 1–500 (`memories.py:752`).
 - `offset`: `max(0, offset)`.
 - `cursor`: trimmed; an empty value means the first page (`:189-195`).
 - `include_archive`: bool.
@@ -74,7 +74,7 @@ All four routes are read-only and run in one `docstore.FencedRead` per Firestore
 - `X-Omi-Memory-Default-Delete-Supported: true`
 - `Cache-Control: no-store`
 
-**Response headers, conditional** (`_finalize`, `memories.py:783-794`).
+**Response headers, conditional** (`_finalize`, `memories.py:768-778`).
 
 - `X-Omi-Memory-Next-Cursor`: only when a cursor exists and the page is not truncated.
 - `X-Omi-List-Truncated: true`: when the request budget or the page reports truncation.
@@ -175,7 +175,7 @@ This slice registers only after the recorder has measured the read count on the 
 
 **Repair, ranked lane** (only when `status` is non-empty). A canonical row that is pending but whose source is missing, invalid or stale is rewritten with the redaction fields at `:443-464`: `status: tombstoned`, `previous_status`, `reason`, a redacted `candidate`, `permitted_uses: []`, `resolved_at` and `updated_at`.
 
-- With an `update_time` precondition (`LastUpdateOption`) when the snapshot has one, else as a plain update.
+- The rewrite carries a compare-and-set precondition on the row's `update_time` from the read (`LastUpdateOption`).
 - `update`, never `set`: it cannot create a missing row.
 
 **Legacy lane** (`:620-668`). This lane exists for rows missing `impact` or `created_at`. It reads up to 100 rows by `__name__` DESC, starting after the durable cursor at `users/{uid}/<review_queue_state>/review_queue_legacy_scan_<sha256(status)[:16]>`.
@@ -266,9 +266,9 @@ Losing a transaction race reruns the whole read set; nothing built from stale re
 
 1. **Fence and gate in the transaction.** Every override, tombstone, purge and cleanup chunk is a `docstore.Fenced` transaction. It reads the deletion marker **and** the destructive-gate token in the transaction and refuses if either has moved.
 2. **Chunking.** Each transaction stays under 500 writes, side records included. Whole-scope deletes (`DELETE /v3/memories`) run as a resumable job with a durable traversal bound and per-chunk receipts. The handler returns only after the completion receipt exists. A partial attempt can be resumed by the same gate holder or reacquired.
-3. **Durable post-commit effects.** Python runs these in executors after commit: historical cleanup, persona update, memory-feedback record and prompt-cache invalidation. In Go each one is an outbox row committed in the apply transaction and consumed by a worker.
-   - The HTTP response never waits on them, except for deletion privacy cleanup, which Python completes inside the request and Go must too.
-   - Prompt-cache invalidation stays synchronous after commit, as in Python; its outbox row is the retry.
+3. **Durable post-commit effects.** Historical cleanup, the persona update, the memory-feedback record and prompt-cache invalidation are each an outbox row committed in the apply transaction and consumed by a worker.
+   - The HTTP response never waits on them, except for deletion privacy cleanup, which completes inside the request.
+   - Prompt-cache invalidation also runs synchronously after commit; its outbox row is the retry.
 4. **Bounded bodies.** `correction` on resolve and `arg_changes` inside it are capped at the request body limit and at `MAX_MEMORY_ARGUMENTS_JSON_BYTES` of canonical JSON before the transaction starts. Oversized input is `422`. Go stores `target_fact_id` only as audit, exactly as `resolve_canonical_memory_review` does (`canonical_memory_adapter.py:3380-3382`).
 5. **Write fence.** Every 2c route except the privacy deletes enforces the deployment `MemoryRolloutMode` both at the handler (`ensure_canonical_mutation_ready`) and in the apply port. Deletes stay available while intake is paused, as in Python.
 
@@ -291,7 +291,7 @@ Reads are Firestore document reads; every Go row adds the owner deletion marker,
 | GET /memory/search | authz (global gate + rollout) + service scan under the shared budget | identical + 1 marker | same, `route="/memory/search"` |
 | GET /memory/archive/search | authz + archive rollout + item read (recorder measures) | list budget, 25,000-doc cap | recorder counts per corpus account |
 | GET /v3/memories/review-queue | ≤ (⌈limit/100⌉+2)·100 rows + 1 `GetAll` per page + ≤ 100 legacy rows + sources + 1 cursor read; writes = stale rows + ≤ 1 cursor | identical reads + marker per transaction; same writes | recorder read and write counts |
-| GET non-active-route-report | rows in `non_active_memory_routes` (optionally by `run_id`) | budgeted; truncation refused | recorder counts |
+| GET non-active-route-report | recorder measures | list budget and document cap over `non_active_memory_routes` (optionally by `run_id`); a scan that would truncate answers `503` | recorder counts |
 | PATCH read / baseline | 1 fetch + apply txn (control, head, item) + optional materialization | 1 apply txn + marker | apply commits per request |
 | 2c creates | 1 apply txn per item batch; batch ≤ 100 | same | `memory_outbox` rows per commit |
 | 2c deletes | gate acquire + overrides + tombstone txn + purges + cleanup | chunked fenced txns ≤ 500 writes | writes per deleted ID |
@@ -302,10 +302,10 @@ Do not move traffic before comparing `omi_api_request_seconds` by route on each 
 
 - **Cursor secret and TTL** are process environment shared by Python and Go (`MEMORY_V3_CURSOR_SECRET`, `MEMORY_V3_CURSOR_TTL_SECONDS`). Rotating the secret invalidates every outstanding `uml`/`umh` cursor on both runtimes at once. Clients fall back to the first page via `400 invalid_or_stale_cursor:invalid_signature`.
 - **Per-uid lever bucket.** `FIRESTORE_READ_LEVERS` decides `memory_list_index_window` per uid. A cursor minted under one lever state and presented under the other is either validated or rejected by `validate_window_cursors`; both runtimes must agree on the bucket.
-- **Legacy review scan cursor.** The durable document `review_queue_legacy_scan_<digest>` advances on every pending-queue GET. Two concurrent GETs race on it. Python's last writer wins; Go's transactional compare-and-set is equivalent for clients because the scan wraps around.
+- **Legacy review scan cursor.** The durable document `review_queue_legacy_scan_<digest>` advances on every pending-queue GET. Two concurrent GETs race on it. Go advances it with a transactional compare-and-set on `last_review_id`: one writer advances it, the other leaves it unchanged, and the scan wraps around.
 - **Historical overrides.** `memory_historical_overrides/{id}` is the suppression authority for historical rows. Reads treat its presence as hidden. Deletes write it first and remove it last.
 - **Destructive gate token** (`legal_holds.destructive_operation_gate`, `:697`). One gate per account, of kind `explicit_memory_deletion`. Long operations prove ownership again before each phase (`assert_destructive_gate_still_ours`, `:455`).
-- **Prompt cache and rejected-feedback cache** (`MemoryService._invalidate_prompt_cache`). Process-local in Python and cleared after every mutation. Go must clear the shared cache the chat path actually reads; this is confirmed in the apply-port request.
+- **Prompt cache and rejected-feedback cache** (`MemoryService._invalidate_prompt_cache`). Cleared after every mutation; the port clears the prompt cache the chat path reads (owner to confirm).
 - **Write fence mode** (`MemoryRolloutMode`). Deployment environment, read on every mutation.
 - **Model defaults.** Old `memory_items` and historical rows rely on Pydantic defaults (`models/product_memory.py:181`, `models/memories.py`). Go decoders must apply the same defaults, field by field, from a golden file.
 
@@ -329,9 +329,16 @@ Do not move traffic before comparing `omi_api_request_seconds` by route on each 
 | The process dies mid delete-all | Per-chunk receipts + override-first ordering | Historical rows stay suppressed by their overrides; the retry resumes from the last receipt |
 | A canonical review resolve races explicit deletion | Destructive gate for reject/drop; review row read in the apply transaction | Deletion wins and resolve answers `404` or `stale_review`. Accepted content is never re-created after the scrub. |
 
-## Departures from Python
+## Recorder-visible behaviour
 
-None are adopted by this design. Each slice lists its recorder-visible differences in its own `requests/` entry before it registers. A difference that touches auth, deletion or the response shape needs a captain decision.
+Go's design has these recorder-visible behaviours:
+
+- (a) The admin non-active-route report refuses a request whose target account is being deleted, through the operator `TargetState` fence.
+- (b) The admin non-active-route report answers `503` when its read budget would truncate the scan.
+- (c) `DELETE /v3/memories` answers `account_gate_busy` on timeout and leaves a resumable job.
+- (d) A protected payload without an implemented codec fails closed with `503`.
+
+Recorder-visible differences: see requests/*, captain decision pending.
 
 ## Decision and estimates
 
