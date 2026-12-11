@@ -93,6 +93,7 @@ func startAt(t *testing.T, clk clock.Clock, table map[string]gatewaytest.Lane, f
 
 // front is the test-only stand-in for apix.Server.
 func front(t *testing.T, unit apix.Unit) http.Handler {
+	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route, path, ok := match(unit, r)
 		if !ok {
@@ -107,13 +108,18 @@ func front(t *testing.T, unit apix.Unit) http.Handler {
 			Header: func(name string) string { return strings.Join(r.Header.Values(name), ", ") },
 		}
 		if route.Policy.MaxBodyBytes != apix.BodyNone {
-			in.Body, _ = io.ReadAll(io.LimitReader(r.Body, route.Policy.MaxBodyBytes))
+			body, readErr := io.ReadAll(io.LimitReader(r.Body, route.Policy.MaxBodyBytes))
+			if readErr != nil {
+				http.Error(w, "request body unavailable", http.StatusBadRequest)
+				return
+			}
+			in.Body = body
 		}
 		principal := apix.Principal{Class: apix.AuthNone}
 		if route.Verify != nil {
 			verified, refused := route.Verify(in, time.Now())
 			if refused != nil {
-				writeError(w, refused)
+				writeError(t, w, refused)
 				return
 			}
 			principal = verified
@@ -126,11 +132,11 @@ func front(t *testing.T, unit apix.Unit) http.Handler {
 		var refused *apix.Error
 		switch {
 		case errors.As(err, &refused):
-			writeError(w, refused)
+			writeError(t, w, refused)
 		case err != nil:
-			writeError(w, &apix.Error{Status: 500, Reason: apix.ReasonUnknown, Detail: "Internal Server Error"})
+			writeError(t, w, &apix.Error{Status: 500, Reason: apix.ReasonUnknown, Detail: "Internal Server Error"})
 		default:
-			write(w, out.Status, out.Header, out.Body)
+			write(t, w, out.Status, out.Header, out.Body)
 		}
 	})
 }
@@ -158,22 +164,31 @@ func match(unit apix.Unit, r *http.Request) (apix.Route, map[string]string, bool
 	return apix.Route{}, nil, false
 }
 
-func writeError(w http.ResponseWriter, e *apix.Error) {
-	write(w, e.Status, e.Header, map[string]any{"detail": e.Detail})
+func writeError(t *testing.T, w http.ResponseWriter, e *apix.Error) {
+	t.Helper()
+	write(t, w, e.Status, e.Header, map[string]any{"detail": e.Detail})
 }
 
-func write(w http.ResponseWriter, status int, header map[string]string, body any) {
+func write(t *testing.T, w http.ResponseWriter, status int, header map[string]string, body any) {
+	t.Helper()
+	raw, rawBody := body.(gateway.Body)
+	if !rawBody {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		raw = encoded
+	}
 	for name, value := range header {
 		w.Header().Set(name, value)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if raw, ok := body.(gateway.Body); ok {
-		_, _ = w.Write(raw)
-		return
+	if _, err := w.Write(raw); err != nil {
+		t.Error(err)
 	}
-	encoded, _ := json.Marshal(body)
-	_, _ = w.Write(encoded)
 }
 
 type reply struct {
@@ -204,7 +219,11 @@ func (g rig) do(method, path, body string, headers ...string) reply {
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	defer func() { _ = response.Body.Close() }()
+	defer func() {
+		if closeErr := response.Body.Close(); closeErr != nil {
+			g.t.Error(closeErr)
+		}
+	}()
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		g.t.Fatal(err)
@@ -240,12 +259,16 @@ func (g rig) ledgerSize() int {
 	return len(docs)
 }
 
-func chatBody(content string) string {
-	raw, _ := rules.Encode(rules.Value{Kind: rules.KindObject, Obj: []rules.Member{
+func chatBody(t *testing.T, content string) string {
+	t.Helper()
+	raw, err := rules.Encode(rules.Value{Kind: rules.KindObject, Obj: []rules.Member{
 		{Key: "model", Val: rules.String(testLane)},
 		{Key: "messages", Val: rules.Value{Kind: rules.KindArray, Arr: []rules.Value{{Kind: rules.KindObject, Obj: []rules.Member{
 			{Key: "role", Val: rules.String("user")}, {Key: "content", Val: rules.String(content)},
 		}}}}},
 	}}, rules.Format{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return string(raw)
 }

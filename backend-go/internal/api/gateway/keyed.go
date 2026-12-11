@@ -125,8 +125,7 @@ func (u *unit) replay(route, key string, stored Stored) (apix.Output, error) {
 // storeCode is the protocol code of a store error: the store's own refusal, or "store
 // unavailable" for anything it could not classify.
 func storeCode(err error) rules.ProtocolCode {
-	var refusal *KeyedError
-	if errors.As(err, &refusal) {
+	if refusal, ok := errors.AsType[*KeyedError](err); ok {
 		return refusal.Code
 	}
 	return rules.KeyedStoreUnavailable
