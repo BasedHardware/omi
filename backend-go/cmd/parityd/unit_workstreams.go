@@ -15,5 +15,5 @@ func mountWorkstreams(k *Kit) (Mount, error) {
 		return Mount{}, err
 	}
 	store := workstreamstore.New(k.Docs, k.Clock, func() (string, error) { return k.IDs.UUID(), nil }).WithAttention(workstreamstore.AttentionConfig{ExpireNonRetryable: true, AgeCutoff: 7 * 24 * time.Hour})
-	return k.Serve(workstreams.Unit(workstreams.Ports{Focus: store, Attention: store, Events: store, Checkpoints: store, Artifacts: store, Workstreams: store}, k.Clock), apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
+	return k.Serve(workstreams.Unit(workstreams.Ports{Focus: store, Attention: store, Events: store, Checkpoints: store, Artifacts: store}, k.Clock), apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
 }

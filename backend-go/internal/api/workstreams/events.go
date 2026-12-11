@@ -1,12 +1,10 @@
 package workstreams
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
+	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -79,9 +77,7 @@ type EventStore interface {
 
 func eventRoutes(store EventStore) []apix.Route {
 	const pattern = "/v1/workstreams/{workstream_id}/events"
-	write := focusPolicy(128 << 10)
-	write.DataDomain = apix.DomainActionItems
-	write.Headers = []string{"Idempotency-Key", "X-Account-Generation"}
+	write := workflowWritePolicy()
 	read := focusPolicy(apix.BodyNone)
 	read.DataDomain = apix.DomainActionItems
 	return []apix.Route{
@@ -114,29 +110,23 @@ func workflowID(in apix.Input, field string) (string, *apix.Error) {
 }
 
 func decodeEvent(in apix.Input) (EventAppend, *apix.Error) {
-	id, refused := workflowID(in, "workstream_id")
+	mutation, refused := decodeMutation(in)
 	if refused != nil {
 		return EventAppend{}, refused
 	}
-	key := in.Header("Idempotency-Key")
-	if key == "" || utf8.RuneCountInString(key) > 256 {
-		return EventAppend{}, workflowIssue("header", "Idempotency-Key", key)
+	d, refused := requestBody(in.Body)
+	if refused != nil {
+		return EventAppend{}, refused
 	}
-	raw := in.Header("X-Account-Generation")
-	generation, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil || generation < 0 {
-		return EventAppend{}, workflowIssue("header", "X-Account-Generation", raw)
+	proposal := EventProposal{
+		Kind: d.enum("kind", eventKinds(), ""), Summary: d.requiredText("summary", 1, 2000),
+		Evidence: d.evidence(), Sensitivity: d.enum("sensitivity", eventSensitivities(), "normal"),
 	}
-	proposal := EventProposal{Evidence: []EvidenceRef{}, Sensitivity: "normal"}
-	decoder := json.NewDecoder(bytes.NewReader(in.Body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&proposal); err != nil || !json.Valid(in.Body) {
-		return EventAppend{}, apix.BadJSON(0)
+	d.extras("kind", "summary", "evidence_refs", "sensitivity")
+	if err := d.finish(); err != nil {
+		return EventAppend{}, err
 	}
-	if field := proposal.invalidField(); field != "" {
-		return EventAppend{}, workflowIssue("body", field, nil)
-	}
-	return EventAppend{WorkstreamID: id, Key: key, Generation: generation, Proposal: proposal}, nil
+	return EventAppend{WorkstreamID: mutation.WorkstreamID, Key: mutation.Key, Generation: mutation.Generation, Proposal: proposal}, nil
 }
 
 func workflowIssue(source, field string, input any) *apix.Error {
@@ -149,32 +139,40 @@ func decodeEventPage(in apix.Input) (EventPage, *apix.Error) {
 		return EventPage{}, refused
 	}
 	page := EventPage{WorkstreamID: id, Limit: 100}
+	var issues []apix.Issue
 	if values := in.Query("after_sequence"); len(values) > 0 {
-		raw := values[len(values)-1]
-		number, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-		if err != nil || number < 0 {
-			return EventPage{}, workflowIssue("query", "after_sequence", raw)
+		number, issue := queryInteger("after_sequence", values[len(values)-1], 0, math.MaxInt64)
+		if issue != nil {
+			issues = append(issues, *issue)
 		}
 		page.After = number
 	}
 	if values := in.Query("limit"); len(values) > 0 {
-		raw := values[len(values)-1]
-		number, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || number < 1 || number > 500 {
-			return EventPage{}, workflowIssue("query", "limit", raw)
+		number, issue := queryInteger("limit", values[len(values)-1], 1, 500)
+		if issue != nil {
+			issues = append(issues, *issue)
 		}
-		page.Limit = number
+		page.Limit = int(number)
+	}
+	if len(issues) > 0 {
+		return EventPage{}, apix.Invalid(issues...)
 	}
 	return page, nil
 }
 
+func eventKinds() []string {
+	return []string{"user_note", "conversation", "message", "screen_observation", "task_change", "decision", "agent_update", "artifact_version", "external_update", "system"}
+}
+
+func eventSensitivities() []string { return []string{"normal", "sensitive", "restricted"} }
+
 func (p EventProposal) invalidField() string {
 	switch {
-	case !slices.Contains([]string{"user_note", "conversation", "message", "screen_observation", "task_change", "decision", "agent_update", "artifact_version", "external_update", "system"}, p.Kind):
+	case !slices.Contains(eventKinds(), p.Kind):
 		return "kind"
 	case p.Summary == "" || utf8.RuneCountInString(p.Summary) > 2000:
 		return "summary"
-	case !slices.Contains([]string{"normal", "sensitive", "restricted"}, p.Sensitivity):
+	case !slices.Contains(eventSensitivities(), p.Sensitivity):
 		return "sensitivity"
 	case p.Evidence == nil || len(p.Evidence) > 50:
 		return "evidence_refs"

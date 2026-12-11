@@ -1,9 +1,7 @@
 package workstreams
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -76,14 +74,28 @@ func decodeMutation(in apix.Input) (Mutation, *apix.Error) {
 	if refused != nil {
 		return Mutation{}, refused
 	}
+	var issues []apix.Issue
 	key := in.Header("Idempotency-Key")
-	if key == "" || utf8.RuneCountInString(key) > 256 {
-		return Mutation{}, workflowIssue("header", "Idempotency-Key", key)
+	switch {
+	case len(in.HeaderValues("Idempotency-Key")) == 0:
+		issues = append(issues, invalidValue("missing", "header", "Idempotency-Key", nil))
+	case key == "":
+		issues = append(issues, invalidValue("string_too_short", "header", "Idempotency-Key", key))
+	case utf8.RuneCountInString(key) > 256:
+		issues = append(issues, invalidValue("string_too_long", "header", "Idempotency-Key", key))
 	}
 	raw := in.Header("X-Account-Generation")
 	generation, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil || generation < 0 {
-		return Mutation{}, workflowIssue("header", "X-Account-Generation", raw)
+	switch {
+	case len(in.HeaderValues("X-Account-Generation")) == 0:
+		issues = append(issues, invalidValue("missing", "header", "X-Account-Generation", nil))
+	case err != nil:
+		issues = append(issues, invalidValue("int_parsing", "header", "X-Account-Generation", raw))
+	case generation < 0:
+		issues = append(issues, invalidValue("greater_than_equal", "header", "X-Account-Generation", raw))
+	}
+	if len(issues) > 0 {
+		return Mutation{}, apix.Invalid(issues...)
 	}
 	return Mutation{WorkstreamID: id, Key: key, Generation: generation}, nil
 }
@@ -97,23 +109,20 @@ func decodeCheckpoint(in apix.Input) (CheckpointWrite, *apix.Error) {
 	if refused != nil {
 		return CheckpointWrite{}, refused
 	}
-	wire := struct {
-		RuntimeID string        `json:"runtime_id"`
-		Context   *string       `json:"context_summary"`
-		Sequence  *int64        `json:"last_event_sequence"`
-		Evidence  []EvidenceRef `json:"evidence_refs"`
-	}{Evidence: []EvidenceRef{}}
-	decoder := json.NewDecoder(bytes.NewReader(in.Body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil || !json.Valid(in.Body) {
-		return CheckpointWrite{}, apix.BadJSON(0)
+	d, refused := requestBody(in.Body)
+	if refused != nil {
+		return CheckpointWrite{}, refused
 	}
-	if wire.Sequence == nil || wire.Context == nil {
-		return CheckpointWrite{}, workflowIssue("body", "checkpoint", nil)
+	proposal := CheckpointProposal{
+		RuntimeID: d.requiredText("runtime_id", 1, 128), Sequence: d.integer("last_event_sequence", 0),
+		Context: d.requiredText("context_summary", 0, 4000), Evidence: d.evidence(),
 	}
-	proposal := CheckpointProposal{RuntimeID: wire.RuntimeID, Sequence: *wire.Sequence, Context: *wire.Context, Evidence: wire.Evidence}
-	if !proposal.valid() {
-		return CheckpointWrite{}, workflowIssue("body", "checkpoint", nil)
+	if proposal.RuntimeID != "" && !stableID(proposal.RuntimeID) {
+		d.add("runtime_id", "string_pattern_mismatch", "Input must be a stable ID")
+	}
+	d.extras("runtime_id", "last_event_sequence", "context_summary", "evidence_refs")
+	if err := d.finish(); err != nil {
+		return CheckpointWrite{}, err
 	}
 	if runtime != proposal.RuntimeID {
 		return CheckpointWrite{}, &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: "runtime_id path and body must match"}

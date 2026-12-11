@@ -1,0 +1,107 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-focus-create-invalid",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.focus-create"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "pattern": "^(focused|distracted)$"
+          },
+          "input": "paused",
+          "loc": [
+            "body",
+            "status"
+          ],
+          "msg": "String should match pattern '^(focused|distracted)$'",
+          "type": "string_pattern_mismatch"
+        },
+        {
+          "ctx": {
+            "min_length": 1
+          },
+          "input": "",
+          "loc": [
+            "body",
+            "app_or_site"
+          ],
+          "msg": "String should have at least 1 character",
+          "type": "string_too_short"
+        },
+        {
+          "input": {
+            "app_or_site": "",
+            "duration_seconds": -1,
+            "status": "paused"
+          },
+          "loc": [
+            "body",
+            "description"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "ctx": {
+            "ge": 0
+          },
+          "input": -1,
+          "loc": [
+            "body",
+            "duration_seconds"
+          ],
+          "msg": "Input should be greater than or equal to 0",
+          "type": "greater_than_equal"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": {
+      "app_or_site": "",
+      "duration_seconds": -1,
+      "status": "paused"
+    },
+    "method": "POST",
+    "path": "/v1/focus-sessions",
+    "query": []
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-event-invalid-evidence",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.events"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": {}
+          },
+          "input": {
+            "end_seconds": 4,
+            "id": "evidence-1",
+            "kind": "conversation",
+            "scope": "canonical",
+            "start_seconds": 5
+          },
+          "loc": [
+            "body",
+            "evidence_refs",
+            0
+          ],
+          "msg": "Value error, end_seconds must be greater than or equal to start_seconds",
+          "type": "value_error"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "append"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "evidence_refs": [
+        {
+          "end_seconds": 4,
+          "id": "evidence-1",
+          "kind": "conversation",
+          "scope": "canonical",
+          "start_seconds": 5
+        }
+      ],
+      "kind": "user_note",
+      "summary": "Synthetic journal entry"
+    },
+    "method": "POST",
+    "path": "/v1/workstreams/thread/events",
+    "query": []
+  }
+}
