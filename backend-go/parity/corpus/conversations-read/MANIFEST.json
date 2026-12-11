@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "id": "conversations-read-detail-standard",
+      "sha256": "2cde474c323b5823f818eb312cf2cc80ed9c7f5ae570614a4d664145ae589a2f"
+    }
+  ],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_scan.py": "64cda8593512fda18c20292eaa620a9b19c39778c7d67c91da36cc0d82fc6333",
+    "backend/database/conversations.py": "432f4f3a80f1c5d7585794786f5877058759fad22aaf44d0b3f99d6318989649",
+    "backend/database/transcript_multipart.py": "7c36058213ca504fa26beb2adaee479c7e7fb597b2f20e679679e638c72843b9",
+    "backend/database/transcript_pointer.py": "a9c625b94539d14474beaf3ef706257df6ecd99247551da41ba44ec480270224",
+    "backend/models/conversation.py": "bb71321480850f18ab59e369d32d84cefdadd89de4b42e03009322cc1663b0d5",
+    "backend/routers/conversations.py": "180c6aa4dd2767ac1cc8105a102840a009c0b7a4a1d0b553f7e90a4e1e9e3ada",
+    "backend/routers/recording_speakers.py": "d819a8e945da4630e6b7b3e1ace644e64b5914ab6a1b041917d4a903405e922c",
+    "backend/utils/conversations/list_filters.py": "de5b45b895c7b18abc855c31f6a6c3f9b678aada869fabdaf2bfc8725461565e",
+    "backend/utils/conversations/projection_payload.py": "89368a01be35b05faa4f44cc3d19bbf8f2f9d19bbe40e0f97ecb43757b94bcdd",
+    "backend/utils/conversations/render.py": "45f444f6e782918582e50dc4f89fb81b9ac740f9e3f12e88c32da2f46f8be713",
+    "backend/utils/conversations/transcribing_hold.py": "f3b328c8b109849fc08229f677e5a73b5444a587f8dc531d84fe7d06c0521c62"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "conversations-read"
+}

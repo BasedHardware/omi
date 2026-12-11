@@ -1,0 +1,29 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "conversations-read",
+  "id": "conversations-read-detail-missing",
+  "rules": [
+    "detail.visibility"
+  ],
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "id_seed": 7,
+    "firestore": {},
+    "redis": {}
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/conversations/note",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversations"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null,
+  "expect_go": null
+}

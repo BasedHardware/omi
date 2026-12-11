@@ -1,0 +1,42 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "conversations-read",
+  "id": "conversations-read-noise-empty",
+  "rules": [
+    "noise.window"
+  ],
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "id_seed": 7,
+    "firestore": {},
+    "redis": {}
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/conversations/hidden-noise-counts",
+    "query": [
+      [
+        "start_date",
+        "2026-12-01T10:00:00Z"
+      ],
+      [
+        "end_date",
+        "2026-12-01T10:00:00Z"
+      ],
+      [
+        "tz",
+        "UTC"
+      ]
+    ],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversations"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null,
+  "expect_go": null
+}

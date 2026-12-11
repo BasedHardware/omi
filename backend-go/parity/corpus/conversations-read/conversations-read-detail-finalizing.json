@@ -1,0 +1,67 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "conversations-read",
+  "id": "conversations-read-detail-finalizing",
+  "rules": [
+    "detail.projection"
+  ],
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-conversations/conversations/note": {
+        "fields": {
+          "id": {
+            "stringValue": "note"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "processing"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          }
+        }
+      }
+    },
+    "redis": {}
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/conversations/note",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversations"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null,
+  "expect_go": null
+}

@@ -1,0 +1,159 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "conversations-read",
+  "id": "conversations-read-list-status",
+  "rules": [
+    "list.query"
+  ],
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-conversations/conversations/note": {
+        "fields": {
+          "id": {
+            "stringValue": "note"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          }
+        }
+      },
+      "users/uid-test-conversations/conversations/second": {
+        "fields": {
+          "id": {
+            "stringValue": "second"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-02T10:00:00Z"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          },
+          "source": {
+            "stringValue": "friend"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "folder_id": {
+            "stringValue": "work"
+          },
+          "starred": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-conversations/conversations/third": {
+        "fields": {
+          "id": {
+            "stringValue": "third"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-03T10:00:00Z"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "processing"
+          },
+          "discarded": {
+            "booleanValue": true
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "starred": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "redis": {}
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/conversations",
+    "query": [
+      [
+        "statuses",
+        "processing"
+      ],
+      [
+        "include_discarded",
+        "true"
+      ]
+    ],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversations"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null,
+  "expect_go": null
+}

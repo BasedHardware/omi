@@ -40,9 +40,9 @@ Python reference `BasedHardware/omi origin/main` at `27e89f32a434a2118b38613f0d9
 | GET | `/v1/conversations/{conversation_id}/shared` | conversations.py:3090 | Public | Read |
 | POST | `/v1/conversations/topic` | conversations.py:3144 | Firebase / admin impersonation | Generation |
 | POST | `/v1/conversations/search` | conversations.py:3258 | Firebase / admin impersonation | Read |
-| GET | `/v1/conversations/{conversation_id}/suggested-apps` | conversations.py:3413 | Firebase / admin impersonation | Generation |
+| GET | `/v1/conversations/{conversation_id}/suggested-apps` | conversations.py:3413 | Firebase / admin impersonation | Read |
 | GET | `/v1/conversations/{conversation_id}/analytics` | conversations.py:3472 | Firebase / admin impersonation | Read |
-| POST | `/v1/conversations/{conversation_id}/test-prompt` | conversations.py:3490 | Firebase / admin impersonation | Write |
+| POST | `/v1/conversations/{conversation_id}/test-prompt` | conversations.py:3490 | Firebase / admin impersonation | Generation |
 | POST | `/v1/conversations/merge` | conversations.py:3532 | Firebase / admin impersonation | Write |
 | POST | `/v1/conversations/{conversation_id}/summary/open` | conversations.py:3573 | Firebase / admin impersonation | Generation |
 | GET | `/v1/conversations/{conversation_id}/summary/stream` | conversations.py:3598 | Firebase / admin impersonation | Stream |
@@ -90,7 +90,7 @@ Deferred fields need their own storage and wire review before projection. Transc
 
 ## Implicit state
 
-Detail can heal a locked record, enrich on open, recover an outline in a background task, translate a page and project current batch admission (`backend/routers/conversations.py:303,1840-1910`). The initial read does no repair, opens no job and maintains no cache. Lists can use persisted bookmarks, visibility counters, and cached projections. Those paths stay with Python until their invalidation and revision contracts are implemented. Media signing and its lifetimes stay with Python until the photo and recording routes are surveyed. Missing optional typed metadata must use wire defaults. Unknown protected shapes fail closed.
+Detail can heal a locked record, enrich on open, recover an outline in a background task, translate a page and project current batch admission (`backend/routers/conversations.py:303,1840-1910`). The initial read does no repair, opens no job and maintains no cache. Lists can use persisted bookmarks, visibility counters, and cached projections. Those paths stay with Python until their invalidation and revision contracts are implemented. The scoped photo route returns stored photo metadata and the recording route returns only a presence boolean (`backend/routers/conversations.py:2136,2519`). Photo image delivery is a separate route. Missing optional typed metadata must use wire defaults. Unknown protected shapes fail closed.
 
 ## Crash and race table
 
@@ -106,9 +106,9 @@ Detail can heal a locked record, enrich on open, recover an outline in a backgro
 
 ## Departures from Python
 
-- `detail-protection-unavailable` (D5). Detail refuses protected forms the staged decoder cannot open. SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
-- `detail-locked`. The draft uses the persisted lock without a GET repair at `backend/routers/conversations.py:320`.
-- `detail-unsupported-shape`. The draft fails closed on shapes needing a projection or side effect from `backend/routers/conversations.py:1852-1910`.
+- `conversations-read-detail-protection-unavailable` (D5). Detail refuses protected forms the staged decoder cannot open. SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
+- `conversations-read-detail-locked`. The draft uses the persisted lock without a GET repair at `backend/routers/conversations.py:320`.
+- `conversations-read-detail-unsupported-shape`. The draft fails closed on shapes needing a projection or side effect from `backend/routers/conversations.py:1852-1910`.
 
 ## Decision
 
