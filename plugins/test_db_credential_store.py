@@ -242,6 +242,8 @@ class FakeFirestore:
         self.fail_commits = False
         self.before_commit = []  # one-shot hooks simulating concurrent writers
         self.commits = 0
+        self.project = 'test-project'
+        self._database = '(default)'
 
     def collection(self, name):
         return FakeCollection(self, name)
@@ -560,7 +562,7 @@ class MirrorFailureTests(StoreTestCase):
         self.redis.fail_scripts = False
         backfill = load_backfill()
         with mock.patch.object(backfill, '_firestore', lambda: self.fs):
-            self.assertEqual(backfill.main(['--repair-mirror']), 0)
+            self.assertEqual(backfill.main(['--repair-mirror', '--project', 'test-project']), 0)
         self.assertEqual(self.redis.store['multion_user_id:u2'], b'new-u2')
         self.assertIn('ok=2 stale=0 diverged=0', self.events()[-1])
 
@@ -773,6 +775,112 @@ class ClientConfigurationTests(unittest.TestCase):
         self.assertIn(db.PROD_DEFAULT_DATABASE, db.PROD_FIRESTORE_DATABASES)
 
 
+class DesignRoundThreeTests(StoreTestCase):
+    """Goal-owner DESIGN changes at 74114ef7 and panel review-20261211t083101-7988."""
+
+    def migrate(self):
+        self.seed_redis()
+        db.get_zapier_user_status(UID)
+        self.assertEqual(self.stamp_rev(), 1)
+
+    def pause_after_first_view(self, hook):
+        real = db._redis_view
+        hooks = [hook]
+
+        def view(uid):
+            result = real(uid)
+            if hooks:
+                hooks.pop()()
+            return result
+
+        patcher = mock.patch.object(db, '_redis_view', view)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_stale_view_cannot_readopt_an_authorization_revoked_meanwhile(self):
+        self.migrate()
+        # A Redis-only (old revision) reconnect lands; it is not stamped.
+        self.redis.store[f'zapier_connection_id:{UID}'] = b'slot-x'
+
+        def writer_b_adopts_and_revokes():
+            self.assertTrue(db.store_zapier_connection(UID, 'disabled', 'revoked', (b'enabled', b'slot-x')))
+            self.assertEqual(self.redis.store[f'zapier_user_status:{UID}'], b'disabled')
+
+        # Writer A pauses right after reading Redis (inside its transaction);
+        # B adopts slot-x, commits and mirrors a revoke; then A resumes.
+        self.pause_after_first_view(writer_b_adopts_and_revokes)
+        db.store_notion_crm_api_key(UID, 'k2')
+        doc = self.fs.data(UID)
+        self.assertEqual((doc['zapier_user_status'], doc['zapier_connection_id']), ('disabled', 'revoked'))
+        self.assertEqual(doc['notion_crm_api_key'], 'k2')
+        self.assertEqual(self.redis.store[f'zapier_user_status:{UID}'], b'disabled')
+        self.assertEqual(self.redis.store[f'zapier_connection_id:{UID}'], b'revoked')
+        self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
+        self.use_mode('redis')
+        self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
+
+    def test_failed_first_mirror_then_legacy_revoke_is_adopted_on_a_fresh_read(self):
+        self.seed_redis()  # pre-migration, unstamped: enabled / slot-1
+        self.redis.fail_scripts = True
+        with self.assertRaises(RedisError):
+            db.store_notion_crm_api_key(UID, 'k2')  # commits rev 1, first mirror fails
+        self.redis.fail_scripts = False
+        self.assertIsNone(self.stamp_rev())
+        # The draining old revision disconnects the user in Redis only.
+        self.redis.store[f'zapier_user_status:{UID}'] = b'disabled'
+        self.redis.store[f'zapier_connection_id:{UID}'] = b'revoked'
+        self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
+        self.assertEqual(self.fs.data(UID)['notion_crm_api_key'], 'k2', 'our committed write survives')
+        self.assertEqual(self.redis.store[f'notion_crm_api_key:{UID}'], b'k2', 'mirror repaired')
+        self.assertEqual(self.redis.store[f'zapier_user_status:{UID}'], b'disabled')
+        self.assertEqual(self.stamp_rev(), self.fs_rev())
+
+    def test_fenced_rollback_sequence_never_serves_a_revoked_authorization(self):
+        self.assertTrue(db.store_zapier_connection(UID, 'enabled', 'slot-1', (None, None)))
+        # A dual revoke whose mirror fails before the fence.
+        self.redis.fail_scripts = True
+        with self.assertRaises(RedisError):
+            db.store_zapier_connection(UID, 'disabled', 'revoked', (b'enabled', b'slot-1'))
+        self.redis.fail_scripts = False
+        # 1. Fence: reads work, credential writes are refused and change nothing.
+        self.use_mode('fence')
+        before = (dict(self.fs.data(UID)), dict(self.redis.store))
+        with self.assertRaises(db.CredentialStoreUnavailable):
+            db.store_zapier_connection(UID, 'enabled', 'slot-9', (b'disabled', b'revoked'))
+        with self.assertRaises(db.CredentialStoreUnavailable):
+            db.store_notion_crm_api_key(UID, 'k')
+        self.assertEqual(self.fs.data(UID), before[0])
+        self.assertTrue(any('event=write_fenced' in e for e in self.events()))
+        # 2. Repair and verify while fenced.
+        backfill = load_backfill()
+        with mock.patch.object(backfill, '_firestore', lambda: self.fs):
+            self.assertEqual(backfill.main(['--repair-mirror', '--project', 'test-project']), 0)
+            self.assertEqual(backfill.main(['--check-mirror']), 0)
+        # 3. Redis-only serving sees the revoke.
+        self.use_mode('redis')
+        self.assertEqual(db.get_zapier_connection(UID), (b'disabled', b'revoked'))
+        self.assertEqual(db.get_zapier_user_status(UID), 'disabled')
+
+    def test_lost_value_key_is_restored_from_firestore_not_erased(self):
+        self.migrate()
+        del self.redis.store[f'notion_crm_api_key:{UID}']  # eviction / incomplete copy; stamp survives
+        backfill = load_backfill()
+        with mock.patch.object(backfill, '_firestore', lambda: self.fs):
+            self.assertEqual(backfill.main(['--check-mirror']), 1)
+        self.assertIn('stale=1', ' '.join(self.events()))
+        self.assertEqual(db.get_notion_crm_api_key(UID), 'notion-key')
+        self.assertEqual(self.fs.data(UID)['notion_crm_api_key'], 'notion-key')
+        self.assertEqual(self.redis.store[f'notion_crm_api_key:{UID}'], b'notion-key')
+        with mock.patch.object(backfill, '_firestore', lambda: self.fs):
+            self.assertEqual(backfill.main(['--check-mirror']), 0)
+
+    def test_empty_value_reads_as_unset(self):
+        db.store_multion_user_id(UID, '')
+        self.assertIsNone(db.get_multion_user_id(UID))
+        self.use_mode('redis')
+        self.assertIsNone(db.get_multion_user_id(UID))
+
+
 def load_backfill():
     scripts = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scripts')
     if scripts not in sys.path:
@@ -799,18 +907,28 @@ class BackfillScriptTests(StoreTestCase):
         self.assertEqual(self.fs.docs, {})
 
     def test_apply_reconciles_each_user_and_is_rerunnable(self):
-        self.assertEqual(self.backfill.main(['--apply']), 0)
+        self.assertEqual(self.backfill.main(['--apply', '--project', 'test-project']), 0)
         self.assertEqual(self.fs.data(UID)['notion_crm_api_key'], 'notion-key')
         self.assertEqual(self.fs.data('user-2')['zapier_user_status'], 'enabled')
         commits = self.fs.commits
-        self.assertEqual(self.backfill.main(['--apply']), 0)
+        self.assertEqual(self.backfill.main(['--apply', '--project', 'test-project']), 0)
         self.assertEqual(self.fs.commits, commits)
         with mock.patch.object(self.backfill, '_firestore', lambda: self.fs):
             self.assertEqual(self.backfill.main(['--check-mirror']), 0)
 
+    def test_writing_modes_require_the_matching_project(self):
+        with self.assertRaises(SystemExit):
+            with mock.patch('sys.stderr'):
+                self.backfill.main(['--apply'])
+        with self.assertRaises(SystemExit) as caught:
+            self.backfill.main(['--apply', '--project', 'based-hardware'])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn('target: firestore project=test-project database=(default)', ' '.join(self.events()))
+        self.assertEqual(self.fs.docs, {}, 'refused before any write')
+
     def test_apply_reports_failures(self):
         self.fs.fail_commits = True
-        self.assertEqual(self.backfill.main(['--apply', '--limit', '1']), 1)
+        self.assertEqual(self.backfill.main(['--apply', '--limit', '1', '--project', 'test-project']), 1)
         self.assertIn('synced=0 failed=1', self.events()[-1])
 
 
@@ -861,10 +979,10 @@ class LuaMirrorTests(unittest.TestCase):
         self.assertEqual(self.client.get(self.keys[2]), b'disabled')
 
         view = db._redis_view(self.uid)
-        self.assertEqual(view.changed_fields(2), ['zapier_user_status'])
+        self.assertEqual(view.changed_fields({db.REV_FIELD: 2}), ['zapier_user_status'])
         self.assertEqual(db._mirror(self.uid, 3, view, self.state(3, 'disabled', [])), 1)
         self.assertEqual(self.client.exists(self.keys[5]), 0)
-        self.assertEqual(db._redis_view(self.uid).changed_fields(3), [])
+        self.assertEqual(db._redis_view(self.uid).changed_fields({db.REV_FIELD: 3}), [])
 
 
 if __name__ == '__main__':

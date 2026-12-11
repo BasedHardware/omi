@@ -10,10 +10,17 @@ Modes (all print counts only, never uids or values; Redis keys are never deleted
                      stale or holds a Redis-only change; exits 1 unless all are ok
     --repair-mirror  reconcile every user --check-mirror flags, then re-check
 
-Rollback gate: set PLUGIN_CREDENTIAL_STORE=redis only after --repair-mirror ends
-with 0 stale and 0 diverged, and run --check-mirror again once the redis-mode
-revision serves (a dual write in the overlap is repaired by --repair-mirror;
-the Lua mirror never overwrites a newer Redis-only change).
+Rollback to Redis-only, in order:
+  1. deploy PLUGIN_CREDENTIAL_STORE=fence (reads as dual, credential writes refused)
+     and wait until no dual revision has traffic or requests in flight;
+  2. --repair-mirror until it ends stale=0 diverged=0, then --check-mirror exits 0;
+  3. only then deploy PLUGIN_CREDENTIAL_STORE=redis.
+The fence keeps every dual write (whose mirror could fail) out of the window
+between the clean check and Redis-only serving.
+
+Writing modes (--apply, --repair-mirror) require --project naming the Firestore
+project the Redis env belongs to; the resolved project, database and Redis host
+are printed first and a mismatch exits 2 before any write.
 
 Run it with the plugins service's Redis env (REDIS_DB_HOST, REDIS_DB_PORT,
 REDIS_DB_USERNAME, REDIS_DB_PASSWORD) and Google credentials for the Firestore
@@ -23,6 +30,7 @@ approval on SCA-8460.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -51,6 +59,22 @@ def _firestore():
     if client is None:
         raise SystemExit('Firestore is not configured (no Google credentials)')
     return client
+
+
+def _describe(client) -> tuple[str, str]:
+    project = getattr(client, 'project', None) or '?'
+    database = getattr(client, '_database', None) or getattr(client, 'database', None) or '?'
+    print(f'target: firestore project={project} database={database} redis_host={os.getenv("REDIS_DB_HOST") or "?"}')
+    return project, database
+
+
+def _require_project(client, expected: str | None) -> None:
+    project, _ = _describe(client)
+    if not expected:
+        raise SystemExit(2)  # argparse already explained; defensive
+    if project != expected:
+        print(f'refusing to write: resolved project {project} != --project {expected}')
+        raise SystemExit(2)
 
 
 def check_mirror(client) -> dict[str, list[str]]:
@@ -90,12 +114,18 @@ def main(argv=None) -> int:
     modes.add_argument('--repair-mirror', action='store_true', help='reconcile flagged users, then re-check')
     parser.add_argument('--limit', type=int, default=0, help='process at most this many users (0 = all)')
     parser.add_argument('--scan-count', type=int, default=1000, help='SCAN COUNT hint')
+    parser.add_argument('--project', help='required for --apply/--repair-mirror: the expected Firestore project')
     args = parser.parse_args(argv)
+    if (args.apply or args.repair_mirror) and not args.project:
+        parser.error('--apply and --repair-mirror require --project')
 
     if args.check_mirror:
-        return 0 if _report_mirror(check_mirror(_firestore())) else 1
+        client = _firestore()
+        _describe(client)
+        return 0 if _report_mirror(check_mirror(client)) else 1
     if args.repair_mirror:
         client = _firestore()
+        _require_project(client, args.project)
         flagged = check_mirror(client)
         _report_mirror(flagged)
         failed = _sync_all(flagged['stale'] + flagged['diverged'], args.limit)
@@ -109,6 +139,7 @@ def main(argv=None) -> int:
     if not args.apply:
         print('dry run: no writes')
         return 0
+    _require_project(_firestore(), args.project)
     return 1 if _sync_all(uids, args.limit) else 0
 
 
