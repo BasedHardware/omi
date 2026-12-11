@@ -34,10 +34,12 @@ growth rule for open stretches, made the same calls as `key` and was dropped.
 Watch after deploy: `omi_conversations_v3_model_calls_total{kind="outline"}` per
 `omi_conversations_v3_summary_writes_total`, the Home media/background leak counters (R-20261026-02) and the
 title-lag guard. Under `key` a pass keeps the outlines it did not visit, so a heavy owner's builder lease
-document grows toward the 128-row / 256 KiB cache bound and is re-encrypted and written on every builder pass;
-watch `omi_firestore_billed_writes_by_origin_total` (lease `outline_cache` bytes) with the counters above, so
-the 2026-12-18 readout measures the saving net of the larger hot-document writes. Roll back with
-`OMI_V3_OUTLINE_POLICY=off`.
+document grows toward the 128-row / 256 KiB cache bound and is re-encrypted and written on every builder pass.
+For the 2026-12-18 readout, compare the outline-call savings with the Firestore write volume. Use
+`omi_conversations_v3_reconcile_billed_writes` for confirmed writes per builder pass chain, including lease
+writes, and `omi_firestore_billed_writes_by_origin_total{origin="http:/v1/conversations-v3/reconcile"}` for
+writes attributed to the reconcile endpoint. Cache payload size requires a separate measurement.
+Roll back with `OMI_V3_OUTLINE_POLICY=off`.
 
 ## `omi_conversations_v3_first_opens_total{age}`
 
