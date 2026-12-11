@@ -717,6 +717,7 @@ async def _reconcile_outlines(
     flex_owner_deadline,
     ownership: planner.Ownership | None = None,
     keep_stored=False,
+    preserve_open_cache=False,
     clock=None,
     end_watch=None,
 ):
@@ -825,7 +826,7 @@ async def _reconcile_outlines(
             keyed = {'lines_key': lines_key} if on_demand else {}
             cache.append({'fingerprint': fingerprint, 'entries': entries, **keyed, **preview_fields})
 
-    partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or keep_stored:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
     return outlines, cache
@@ -1422,6 +1423,22 @@ async def _plan_projection(
     return rows
 
 
+def _groups_for_open(groups, target, *, promote_outline, outline_retry):
+    # An earlier open may have recovered the row before this pass acquired the lease.
+    if target is None or (outline_retry and not policy.outline_recovery_target(target)):
+        return []
+    if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
+        return []
+    ids = set(target.get('v3_recording_ids') or [])
+    return [
+        group
+        for group in groups
+        if any(line['conversation_id'] in ids for line in group['lines'])
+        and group['lines'][0]['start'] <= target['finished_at']
+        and group['end'] >= target['started_at']
+    ]
+
+
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
@@ -1430,6 +1447,7 @@ async def reconcile(
     *,
     on_open=False,
     promote_llm=False,
+    outline_retry=False,
     conversation_id=None,
     derive=False,
     since=None,
@@ -1520,6 +1538,8 @@ async def reconcile(
             return 'backoff'
     first_open_gating = v3_summary_first_open_gating_enabled()
     flex_enabled = background_outline_flex_enabled()
+    if outline_retry and not flex_enabled:
+        return 'stored'
     retry_failed_outlines = first_open_gating or flex_enabled
     flex_owner_deadline = (
         time.monotonic() + OUTLINE_BACKGROUND_BUDGET_SECONDS
@@ -1527,7 +1547,7 @@ async def reconcile(
         else None
     )
     promote_outline = on_open and promote_llm and flex_enabled and not derive
-    promote = {'promote_llm': True} if promote_outline else {}
+    promote = {'promote_llm': True} if promote_outline and not outline_retry else {}
     if not lean:
         token = await end_priority.first_claim(
             uid,
@@ -1680,20 +1700,9 @@ async def reconcile(
                     # The forced boundary settles the prefix independently of that clock.
                     group['locked'] = True
         if on_open and conversation_id:
-            target = existing.get(conversation_id)
-            if target is None:
-                return 'stored'
-            # An earlier open may have recovered the row before this pass acquired the lease.
-            if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
-                return 'stored'
-            ids = set(target.get('v3_recording_ids') or [])
-            groups = [
-                g
-                for g in groups
-                if any(l['conversation_id'] in ids for l in g['lines'])
-                and g['lines'][0]['start'] <= target['finished_at']
-                and g['end'] >= target['started_at']
-            ]
+            groups = _groups_for_open(
+                groups, existing.get(conversation_id), promote_outline=promote_outline, outline_retry=outline_retry
+            )
             if not groups:
                 return 'stored'
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
@@ -1734,6 +1743,7 @@ async def reconcile(
             flex_owner_deadline=flex_owner_deadline,
             ownership=ownership,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
+            preserve_open_cache=promote_outline,
             end_watch=end_watch,
             **({'clock': clock} if lean else {}),
         )
