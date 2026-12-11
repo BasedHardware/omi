@@ -1,0 +1,97 @@
+{
+  "given": {
+    "clock": "2026-12-13T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases"
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/omi_cv1_V2.9.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 2.9\nota_update_steps: a,b\nis_legacy_secure_dfu: false\nchangelog: one|two\nminimum_app_version: 1.0.50\nminimum_app_version_code: 300\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-10-01T00:00:00Z",
+              "tag_name": "omi_cv1_V2.9"
+            }
+          ],
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "updates-firmware-stable-two-part-tag",
+  "normalize": [],
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "firmware-device"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "changelog": [
+        "one",
+        "two"
+      ],
+      "draft": false,
+      "is_legacy_secure_dfu": false,
+      "min_app_version": "1.0.50",
+      "min_app_version_code": "300",
+      "min_version": null,
+      "ota_update_steps": [
+        "a",
+        "b"
+      ],
+      "version": "2.9",
+      "zip_url": "https://example.com/omi_cv1_V2.9.zip"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "github.releases",
+        "method": "GET",
+        "path": "/repos/BasedHardware/omi/releases"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/firmware/stable",
+    "query": [
+      [
+        "device_model",
+        "Omi CV 1"
+      ]
+    ]
+  }
+}

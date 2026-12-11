@@ -1,0 +1,348 @@
+{
+  "given": {
+    "clock": "2026-12-13T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "desktop_release_manifests/v0.11.250+11250-macos": {
+        "fields": {
+          "app_source_sha": {
+            "stringValue": "1111111111111111111111111111111111111111"
+          },
+          "backend_mode": {
+            "stringValue": "app_only"
+          },
+          "build_number": {
+            "integerValue": "11250"
+          },
+          "changelog": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "Fixed a crash"
+                },
+                {
+                  "stringValue": "New & improved <search>"
+                }
+              ]
+            }
+          },
+          "compatibility_contract": {
+            "mapValue": {
+              "fields": {
+                "app_build_number": {
+                  "integerValue": "11250"
+                },
+                "app_release_id": {
+                  "stringValue": "v0.11.250+11250-macos"
+                },
+                "app_version": {
+                  "stringValue": "0.11.250"
+                },
+                "backend_mode": {
+                  "stringValue": "app_only"
+                },
+                "environment_contract_version": {
+                  "stringValue": "desktop-backend-env-v1"
+                },
+                "schema_version": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "stringValue": "2026-12-01T10:00:00Z"
+          },
+          "dmg_sha256": {
+            "stringValue": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "dmg_url": {
+            "stringValue": "https://github.com/BasedHardware/omi/releases/download/v0.11.250+11250-macos/omi.dmg"
+          },
+          "ed_signature": {
+            "stringValue": "sig=="
+          },
+          "environment_contract_version": {
+            "stringValue": "desktop-backend-env-v1"
+          },
+          "mandatory": {
+            "booleanValue": true
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "published_at": {
+            "stringValue": "2026-12-03T00:00:00Z"
+          },
+          "qualification_evidence_asset": {
+            "stringValue": "desktop-smoke-result-beta.json"
+          },
+          "qualification_evidence_sha256": {
+            "stringValue": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "qualification_passed": {
+            "booleanValue": false
+          },
+          "qualification_tier": {
+            "stringValue": "signed-smoke"
+          },
+          "release_id": {
+            "stringValue": "v0.11.250+11250-macos"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "version": {
+            "stringValue": "0.11.250"
+          },
+          "zip_sha256": {
+            "stringValue": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "zip_url": {
+            "stringValue": "https://github.com/BasedHardware/omi/releases/download/v0.11.250+11250-macos/Omi.zip"
+          }
+        }
+      },
+      "desktop_release_manifests/v0.11.300+11300-macos": {
+        "fields": {
+          "app_source_sha": {
+            "stringValue": "1111111111111111111111111111111111111111"
+          },
+          "backend_mode": {
+            "stringValue": "app_only"
+          },
+          "build_number": {
+            "integerValue": "11300"
+          },
+          "changelog": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "Fixed a crash"
+                },
+                {
+                  "stringValue": "New & improved <search>"
+                }
+              ]
+            }
+          },
+          "compatibility_contract": {
+            "mapValue": {
+              "fields": {
+                "app_build_number": {
+                  "integerValue": "11300"
+                },
+                "app_release_id": {
+                  "stringValue": "v0.11.300+11300-macos"
+                },
+                "app_version": {
+                  "stringValue": "0.11.300"
+                },
+                "backend_mode": {
+                  "stringValue": "app_only"
+                },
+                "environment_contract_version": {
+                  "stringValue": "desktop-backend-env-v1"
+                },
+                "schema_version": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "stringValue": "2026-12-01T10:00:00Z"
+          },
+          "dmg_sha256": {
+            "stringValue": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "dmg_url": {
+            "stringValue": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi.dmg"
+          },
+          "ed_signature": {
+            "stringValue": "sig=="
+          },
+          "environment_contract_version": {
+            "stringValue": "desktop-backend-env-v1"
+          },
+          "mandatory": {
+            "booleanValue": false
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "published_at": {
+            "stringValue": "2026-12-05T00:00:00Z"
+          },
+          "qualification_evidence_asset": {
+            "stringValue": "desktop-smoke-result-beta.json"
+          },
+          "qualification_evidence_sha256": {
+            "stringValue": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          "qualification_passed": {
+            "booleanValue": false
+          },
+          "qualification_tier": {
+            "stringValue": "signed-smoke"
+          },
+          "release_id": {
+            "stringValue": "v0.11.300+11300-macos"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "version": {
+            "stringValue": "0.11.300"
+          },
+          "zip_sha256": {
+            "stringValue": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "zip_url": {
+            "stringValue": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.zip"
+          }
+        }
+      },
+      "desktop_update_channels/macos-beta": {
+        "fields": {
+          "build_number": {
+            "integerValue": "11300"
+          },
+          "channel": {
+            "stringValue": "beta"
+          },
+          "generation": {
+            "integerValue": "3"
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "release_id": {
+            "stringValue": "v0.11.300+11300-macos"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-09T18:30:00Z"
+          },
+          "version": {
+            "stringValue": "0.11.300"
+          }
+        }
+      },
+      "desktop_update_channels/macos-stable": {
+        "fields": {
+          "build_number": {
+            "integerValue": "11250"
+          },
+          "channel": {
+            "stringValue": "stable"
+          },
+          "generation": {
+            "integerValue": "3"
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "release_id": {
+            "stringValue": "v0.11.250+11250-macos"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-09T18:30:00Z"
+          },
+          "version": {
+            "stringValue": "0.11.250"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases"
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.zip",
+                  "name": "Omi.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi.dmg",
+                  "name": "omi.dmg"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.Beta.zip",
+                  "name": "Omi.Beta.zip"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/omi-beta.dmg",
+                  "name": "omi-beta.dmg"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nisLive: true\nchannel: beta\nedSignature: betasig==\nbetaEdSignature: betaidsig==\nchangelog: Fixed sync|Improve speed|New \"thing\" <b>&</b>\nmandatory: true\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-12-05T00:00:00Z",
+              "tag_name": "v0.11.300+11300-macos"
+            }
+          ],
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "updates-appcast-beta-pointer-needs-beta-asset",
+  "normalize": [],
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "desktop-pointer",
+    "desktop-live"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 0.11.300</title>\n      <sparkle:version>11300</sparkle:version>\n      <sparkle:shortVersionString>0.11.300</sparkle:shortVersionString>\n      <description><![CDATA[<ul><li>&#128027; Fixed a crash</li><li>&#9889; New &amp; improved &lt;search&gt;</li></ul>]]></description>\n      <pubDate>2026-12-05T00:00:00Z</pubDate>\n      <enclosure url=\"https://github.com/BasedHardware/omi/releases/download/v0.11.300+11300-macos/Omi.Beta.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"betaidsig==\" />\n      <sparkle:channel>beta</sparkle:channel>\n    </item>\n  </channel>\n</rss>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "github.releases",
+        "method": "GET",
+        "path": "/repos/BasedHardware/omi/releases"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "max-age=300",
+      "content-type": "application/xml"
+    },
+    "status": 200
+  },
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/appcast.xml",
+    "query": [
+      [
+        "identity",
+        "beta"
+      ]
+    ]
+  }
+}

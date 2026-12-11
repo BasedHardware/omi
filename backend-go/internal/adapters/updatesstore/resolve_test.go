@@ -145,6 +145,19 @@ func TestACachedPointerOlderThanOneThisProcessReadIsReadAgainNotServed(t *testin
 	}
 }
 
+func TestAFailedCacheRefreshIsReportedOnceAndStillServesTheStoredPointer(t *testing.T) {
+	b := newBenchWithRedisDown(t)
+	current := pointerFor(manifest(t, nil), 8)
+	pointers := resolver(t, b, &store{release: &current})
+	got := pointers.Resolve(t.Context(), apitest.CallForTest(t, ""), rules.Beta)
+	if !got.Found || got.Source != rules.SourcePointer || got.Release.Pointer != current.Pointer {
+		t.Fatalf("stored pointer with Redis unavailable: %+v", got)
+	}
+	if failures := b.events.count(updatesstore.EventCacheWriteFailed); failures != 1 {
+		t.Errorf("reported %d cache write failures for one resolution, want 1", failures)
+	}
+}
+
 func TestLateGoCacheWriterCannotReplaceEitherNewerCopy(t *testing.T) {
 	b := newBench(t)
 	old := pointerFor(manifest(t, nil), 8)

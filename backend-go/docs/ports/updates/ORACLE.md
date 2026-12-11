@@ -1,37 +1,53 @@
 # Updates verification
 
-Round 11 integration base `f310f4d4638fcf73928501fa81200e942e4993c4`. Python
+Round 12 integration base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`. Python
 observations were recorded from `4fa9fbde6652` on a loopback Firestore emulator
 with Redis and provider fixtures. All 21 Go routes mount through `apix` in parityd.
 
-## Parity
+## Round 12 baseline
 
-The unmodified Round 11 draft passed 60/76. With the nine registry routes wired, the
-original corpus passed 74/76. The lane added 15 Python-recorded cases for preview
-writes, Beta reservations and admission, break-glass rollback, and Stable repoint.
-
-Run on 2026-12-11.
+Measured on 2026-12-11 after merging the integration base. The two Captain
+expectations cover U4 authentication refusals before body validation.
 
 ```text
-PARITY unit=updates score=0.98 passed=89 total=91 failed=2 errors=0 unexplained=4 cost_over=0 rules_uncovered=0 stale=0 executed=91 comparisons=1103 python=4fa9fbde6652 harness=150508ba082e
+PARITY unit=updates score=1.00 passed=91 total=91 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=91 comparisons=1103 python=4fa9fbde6652 harness=58981b0b233a mutants_killed=12/20
 SELFTEST unit=updates mutations=11 cases=94 applied=376 detected=376 missed=0
-RERECORD unit=updates files=92 identical=92 differing=0
 ```
 
-The two differences are U4 authentication refusals. The shell refuses before body
-validation, producing 401 for a missing Beta token and 403 for a missing admin key.
-The recorded Python replies are 422. The [Captain request](requests/round11-u4-expectations.md)
-specifies the full Go expectations. The Go mutation gate requires a 1.00 baseline.
+The official Go mutation run used seed 1 and reported zero must-kill survivors.
+
+## Round 12 added coverage
+
+The Python recorder captured a macOS Beta appcast that resolves the Beta Sparkle
+asset from GitHub after both channel pointers resolve, and a stable CV1 firmware
+response from a two-component release tag.
+
+The adapter tests cover Redis behavior during Beta admission and pointer lookup.
+A successful admission or exact retry evicts the live release list and retains
+the last-known-good list. A rejected admission leaves the live list in place.
+When Redis is unavailable, pointer lookup serves the stored release and reports
+one failed cache refresh.
+
+```text
+PARITY unit=updates score=1.00 passed=93 total=93 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=93 comparisons=1130 python=4fa9fbde6652 harness=58981b0b233a mutants_killed=16/20
+SELFTEST unit=updates mutations=11 cases=96 applied=385 detected=385 missed=0
+```
+
+Seed 1 passed the official 80% gate with 11 replay kills, 5 package-test kills,
+and zero must-kill survivors. The four survivors duplicate a committed pointer
+cache refresh or a guarded release-list load, invert the candidate channel check,
+or remove the signature field name from a candidate manifest.
 
 ## Verification layers
 
 | Layer | Command or evidence |
 | --- | --- |
 | Build, vet, architecture, lint | `go build ./...`, `go vet ./...`, `make arch`, and `make lint` passed. Lint reported zero issues. |
-| Race tests with Firestore, Redis and Postgres | `go test -race -count=1 ./internal/api/updates/... ./internal/adapters/updatesstore ./internal/adapters/githubreleases ./cmd/parityd` with local service wrappers passed. |
-| Python replay | `make parity UNIT=updates` plus reverse-order `make parity-rerecord UNIT=updates` |
+| Race tests with Firestore, Redis and Postgres | `go test -race -count=1 ./internal/api/updates/... ./internal/adapters/updatesstore ./internal/adapters/githubreleases ./cmd/parityd ./cmd/apid` with local service wrappers. |
+| Python replay | `make parity UNIT=updates`. Reverse recording matched all 91 existing cases byte for byte. The two added cases matched after omitting the recorder's default null `expect_go` field. The raw reverse check reports those two files and their manifest hashes. |
 | Comparator mutation selftest | `make parity-selftest UNIT=updates` |
-| Lane ownership | `go run ./tools/parity lanecheck -base f310f4d4638f -head HEAD -unit updates` reported zero violations. |
+| Go mutation gate | `make parity-mutate UNIT=updates` |
+| Lane ownership | `go run ./tools/parity lanecheck -base 1961f51dd592 -head HEAD -unit updates` |
 
 ## Coverage beyond wire replay
 

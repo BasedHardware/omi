@@ -1,6 +1,10 @@
 {
   "cases": [
     {
+      "id": "updates-appcast-beta-pointer-needs-beta-asset",
+      "sha256": "f8cc5c4be55460c52d767add855ca76101dd77745d9972ec287f1231ca536585"
+    },
+    {
       "id": "updates-appcast-invalid-platform",
       "sha256": "e54780b72397fe02b60c346a09f5053d817575011470dda336272ec81989bb18"
     },
@@ -167,6 +171,10 @@
     {
       "id": "updates-firmware-stable-newest-eligible",
       "sha256": "2b349c6b36691ab40c3e9c48bc905195c43da2c21c3dc1a1ef47bb7227971943"
+    },
+    {
+      "id": "updates-firmware-stable-two-part-tag",
+      "sha256": "2ac1a5259e8e6d8996d7d58cbae727dec103a295ee9d970a5d3990b6128e7c0b"
     },
     {
       "id": "updates-firmware-version-blocked-build",
