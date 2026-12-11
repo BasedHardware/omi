@@ -1,0 +1,73 @@
+package goals
+
+import (
+	"net/url"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+func input(body string, query url.Values, headers map[string]string) apix.Input {
+	return apix.Input{
+		Body:   []byte(body),
+		Path:   func(string) string { return "g1" },
+		Query:  func(key string) []string { return query[key] },
+		Header: func(key string) string { return headers[key] },
+	}
+}
+
+func TestCreateDecodesReleasedAliases(t *testing.T) {
+	t.Parallel()
+	in := input(`{"title":" Walk ","description":"Outside","goal_type":"numeric","target_value":"4","source":"onboarding_typed","success_criteria":[" daily "," "]}`, nil, nil)
+	w, err := decodeWrite(in, Create, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Fields["title"] != "Walk" || w.Fields["desired_outcome"] != "Outside" || w.Fields["source"] != "user" {
+		t.Fatalf("create = %v", w.Fields)
+	}
+	metric, ok := w.Fields["metric"].(Document)
+	if !ok || metric["target"] != 4.0 || metric["current"] != 0.0 {
+		t.Fatalf("metric = %v", w.Fields["metric"])
+	}
+}
+
+func TestDecodeRefusesInvalidCommands(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		op     Command
+		body   string
+		status int
+	}{
+		{"empty patch", Patch, `{}`, 400},
+		{"null title", Patch, `{"title":null}`, 422},
+		{"blank title", Create, `{"title":"  "}`, 422},
+		{"contradictory metric", Create, `{"title":"x","metric":{"type":"numeric","current":1,"target":2,"min":5,"max":4}}`, 422},
+		{"nonfinite metric", Create, `{"title":"x","target_value":"NaN"}`, 422},
+		{"focus bounds", Focus, `{"focus_rank":5}`, 422},
+		{"lifecycle requires disposition", Lifecycle, `{"status":"paused"}`, 422},
+		{"invalid evidence scope", Append, `{"kind":"evidence","summary":"x","evidence_refs":[{"kind":"local_screen","scope":"canonical","id":"e1"}]}`, 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := decodeWrite(input(tc.body, nil, nil), tc.op, true, false)
+			if err == nil || err.Status != tc.status {
+				t.Fatalf("error = %v, want %d", err, tc.status)
+			}
+		})
+	}
+}
+
+func TestDateAndHeaderValidation(t *testing.T) {
+	t.Parallel()
+	if _, err := decodeRead(input("", url.Values{"date": {"2026-02-29"}}, nil), Scores); err == nil {
+		t.Fatal("accepted a nonexistent date")
+	}
+	if _, err := decodeRead(input("", url.Values{"days": {"366"}}, nil), History); err == nil {
+		t.Fatal("accepted out-of-range history")
+	}
+	if _, err := decodeWrite(input("", nil, map[string]string{"Idempotency-Key": "x", "X-Account-Generation": "-1"}), Unfocus, false, true); err == nil {
+		t.Fatal("accepted a negative generation")
+	}
+}

@@ -1,0 +1,57 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "current_value": {
+            "integerValue": "1"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "target_value": {
+            "integerValue": "10"
+          },
+          "title": {
+            "stringValue": "Read more"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "patch-clear",
+  "normalize": [],
+  "rules": [
+    "goals.patch"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "json": {
+      "clear_metric": true
+    },
+    "method": "PATCH",
+    "path": "/v1/goals/g1",
+    "query": []
+  }
+}
