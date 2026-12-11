@@ -112,7 +112,8 @@ func (s *Store) attentionPage(ctx context.Context, call apix.Call, parent docsto
 	var items []workstreams.AttentionItem
 	var cursor string
 	var scanned int
-	err := s.docs.Fenced(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+	owner := call.Tenant()
+	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		rows, err := tx.ScanChildren(parent, docstore.GroupScan{
 			Collection: attentionCollection, Filters: []docstore.Filter{{Field: "active", Operator: "==", Value: true}},
 			FullDocument: true, Limit: limit, AfterPath: after,
@@ -124,7 +125,7 @@ func (s *Store) attentionPage(ctx context.Context, call apix.Call, parent docsto
 		if scanned > 0 {
 			cursor = rows[scanned-1].Path
 		}
-		items, err = s.projectAttentionRows(tx, call.Tenant(), rows, now, hideAged)
+		items, err = s.projectAttentionRows(tx, owner, rows, now, hideAged)
 		return err
 	})
 	return items, cursor, scanned, err
