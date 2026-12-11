@@ -374,8 +374,8 @@ def enable_app(uid: str, app_id: str) -> bool:
     return bool(r.sadd(f'users:{uid}:enabled_plugins', app_id))
 
 
-def disable_app(uid: str, app_id: str) -> None:
-    r.srem(f'users:{uid}:enabled_plugins', app_id)
+def disable_app(uid: str, app_id: str) -> bool:
+    return bool(r.srem(f'users:{uid}:enabled_plugins', app_id))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:

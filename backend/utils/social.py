@@ -10,9 +10,8 @@ from pydantic import BaseModel
 from ulid import ULID
 
 from database.apps import (
-    update_app_in_db,
     upsert_app_to_db,
-    get_persona_by_id_db,
+    link_twitter_to_owned_persona_db,
     get_persona_by_username_twitter_handle_db,
 )
 from database.redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY, delete_generic_cache, save_username
@@ -257,32 +256,21 @@ def _create_or_update_persona(profile: TwitterProfile, username: str, uid: str, 
     return persona
 
 
-async def add_twitter_to_persona(handle: str, persona_id: str) -> Dict[str, Any]:
-    """Add Twitter account to an existing persona"""
-    persona = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
-    if persona is None:
-        raise ValueError(f"Persona not found: {persona_id}")
+async def add_twitter_to_persona(handle: str, persona_id: str, uid: str) -> bool:
+    """Link a verified handle and import its timeline for the authenticated owner."""
     profile = await get_twitter_profile(handle)
-
-    if 'twitter' not in persona['connected_accounts']:
-        persona['connected_accounts'].append('twitter')
-
-    persona['twitter'] = {
+    twitter = {
         "username": profile.profile,
         "avatar": profile.avatar,
         "connected_at": datetime.now(timezone.utc),
     }
-
-    await run_blocking(db_executor, update_app_in_db, persona)
+    if not await run_blocking(db_executor, link_twitter_to_owned_persona_db, persona_id, uid, twitter):
+        return False
     await run_blocking(db_executor, delete_generic_cache, PUBLIC_APPROVED_APPS_CACHE_KEY)
 
-    # Get tweets from the Twitter timeline
     timeline = await get_twitter_timeline(handle)
-
-    # Create memories from the tweets
     if timeline and timeline.timeline:
         await run_blocking(
-            postprocess_executor, create_memories_from_twitter_tweets, persona['uid'], persona_id, timeline.timeline
+            postprocess_executor, create_memories_from_twitter_tweets, uid, persona_id, timeline.timeline
         )
-
-    return persona
+    return True

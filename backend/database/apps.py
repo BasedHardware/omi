@@ -370,9 +370,19 @@ def update_app_visibility_in_db(app_id: str, private: bool) -> None:
     app_ref.update({'private': private})
 
 
-def change_app_approval_status(app_id: str, approved: bool) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.update({'approved': approved, 'status': 'approved' if approved else 'rejected'})
+def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str, Any]]:
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(app_id)
+
+    @transactional
+    def change(tx):
+        snapshot = ref.get(transaction=tx)
+        if not snapshot.exists:
+            return None
+        tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
+        return _typed_doc(snapshot)
+
+    return change(client.transaction())
 
 
 def get_app_usage_history_db(app_id: str) -> List[Dict[str, Any]]:
@@ -537,6 +547,21 @@ def get_persona_by_id_db(persona_id: str) -> Optional[Dict[str, Any]]:
         raw: object = doc.to_dict()
         return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
     return None
+
+
+def link_twitter_to_owned_persona_db(persona_id: str, uid: str, twitter: dict[str, Any]) -> bool:
+    client = get_firestore_client()
+    ref = client.collection(apps_collection).document(persona_id)
+
+    @transactional
+    def link(tx):
+        persona = _typed_doc(ref.get(transaction=tx))
+        if persona.get('uid') != uid or 'persona' not in (persona.get('capabilities') or []):
+            return False
+        tx.update(ref, {'twitter': twitter, 'connected_accounts': ArrayUnion(['twitter'])})
+        return True
+
+    return link(client.transaction())
 
 
 def get_persona_by_uid_db(uid: str) -> Optional[Dict[str, Any]]:
