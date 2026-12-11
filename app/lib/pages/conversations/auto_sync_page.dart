@@ -13,6 +13,7 @@ import 'package:omi/pages/conversations/sync_pending_work.dart'
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
 import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
@@ -108,6 +109,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     AutoUploadOffLine(
                         wals: syncProvider.derivedWals.pendingWork,
                         off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                    PhoneRecordings(syncProvider),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
                     if (ringFirmware && deviceProvider.ringStatus != null) ...[
@@ -254,9 +256,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       title = l.syncCardNoNewRecordings;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
-      // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
-      // A server-held upload was never transcribed, so no completion claim while one is kept.
-      title = p.uploadedWals.any((w) => w.serverHeld) ? l.syncCardNoNewRecordings : l.syncCardAllBackedUp;
+      title = idleSyncTitle(p, l);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
@@ -852,6 +852,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
+    }
+    if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
+      return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);
     }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);

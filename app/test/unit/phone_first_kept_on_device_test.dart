@@ -201,6 +201,38 @@ void main() {
       await sync.stop();
     });
 
+    test('a failed release leaves allowance custody and retry evidence intact', () async {
+      final sync = LocalWalSyncImpl(_Listener(),
+          now: () => now,
+          persistWals: (rows) async {
+            expect(isAutoUploadEligible(rows.single, nowSeconds: nowSeconds), isFalse);
+            throw const FileSystemException('full');
+          });
+      final kept = uploaded('kept.bin')
+        ..status = WalStatus.miss
+        ..onDeviceOnly = true
+        ..keptForAllowance = true
+        ..retryCount = 3;
+      sync.testWals = [kept];
+      await expectLater(sync.releaseKeptAudioForUpload(), throwsA(isA<FileSystemException>()));
+      expect(kept.processing, WalProcessing.phoneAllowance);
+      expect(kept.retryCount, 3);
+      expect(kept.onDeviceOnly, isTrue);
+    });
+
+    test('a reloaded file is protected until its original runner claim ends', () async {
+      final sync = LocalWalSyncImpl(_Listener(), now: () => now, persistWals: (_) async {});
+      final kept = uploaded('same.bin');
+      sync.testWals = [kept];
+      await sync.keepOnPhoneForAllowance([kept], sync.sessionGeneration);
+      sync.claimForOnDevice([kept]);
+      sync.testWals = [Wal.fromJson(kept.toJson())];
+      expect(await sync.releaseKeptAudioForUpload(), 0);
+      sync.unclaimForOnDevice([kept]);
+      expect(await sync.releaseKeptAudioForUpload(), 1);
+      await sync.stop();
+    });
+
     group('known out of minutes (David 2026-12-01)', () {
       Future<(LocalWalSyncImpl, Wal, List<int>)> drain({required bool outOfMinutes}) async {
         PhoneFirst.update(active: true, capable: true);
@@ -230,6 +262,15 @@ void main() {
         await sync.syncAll();
         return (sync, wal, uploads);
       }
+
+      test('a different account never inherits the previous zero balance', () async {
+        PhoneFirst.update(active: true, capable: true);
+        SharedPreferencesUtil().uid = 'first';
+        await PhoneFirst.recordAllowance(freeOutOfMinutes: true, at: now);
+        expect(PhoneFirst.knownOutOfMinutes(now), isTrue);
+        SharedPreferencesUtil().uid = 'second';
+        expect(PhoneFirst.knownOutOfMinutes(now), isFalse);
+      });
 
       test('a free account known to be out keeps new audio on the phone without uploading it', () async {
         final (sync, wal, uploads) = await drain(outOfMinutes: true);

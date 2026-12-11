@@ -32,21 +32,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
 
   /// The user chose "Use this month's minutes" (or upgraded): phone-kept recordings the runner is
   /// not transcribing now return to the ordinary cloud upload path. Returns how many moved.
-  Future<int> releaseKeptAudioForUpload() async {
-    final generation = _sessionGeneration;
-    var released = 0;
-    for (final wal in keptForAllowanceWals) {
-      if (_onDeviceClaims.contains(wal.id)) continue;
-      wal.onDeviceOnly = false;
-      wal.keptForAllowance = false;
-      wal.retryCount = 0;
-      released++;
-    }
-    if (released == 0 || !_isCurrent(generation)) return 0;
-    await _saveWalsToFile(generation);
-    _notifyUpdated(generation);
-    return released;
-  }
+  Future<int> releaseKeptAudioForUpload() => _releasePhoneRows(keptForAllowanceWals, _sessionGeneration);
 
   /// David 2026-12-01: when a fresh subscription read already says this free account has no cloud
   /// minutes left this month ([PhoneFirst.knownOutOfMinutes]), the server could only answer

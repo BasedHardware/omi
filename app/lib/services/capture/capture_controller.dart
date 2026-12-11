@@ -706,6 +706,13 @@ class CaptureController extends ChangeNotifier
         _preferences = preferences ?? SharedPreferencesUtil(),
         _deviceMuteReader = deviceMuteReader,
         _deviceMuteWriter = deviceMuteWriter {
+    final seal = _sealSttRoute;
+    SharedPreferencesUtil.beforeSttRouteChange = seal;
+    lifetime.own(() {
+      if (identical(SharedPreferencesUtil.beforeSttRouteChange, seal)) {
+        SharedPreferencesUtil.beforeSttRouteChange = null;
+      }
+    });
     var retainedOnPhone = OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
     void onOverflowChanged() {
       final next = OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
@@ -1559,6 +1566,7 @@ class CaptureController extends ChangeNotifier
     _lastPendantPacketAt = null;
     _lastPendantPacketUs = null;
     _liveSocketIdentity = null;
+    _captureSttRevision = null;
     _mobileStandardBatchAllowed = false;
     _mobileStandardBatch?.authorize(false);
     if (activeRecordingId case final id?) onMobileBatchCaptureEnded?.call(id);
@@ -1751,6 +1759,38 @@ class CaptureController extends ChangeNotifier
     } catch (_) {}
   }
 
+  Future<void> _sealSttRoute() async {
+    if (_captureControllerDisposed) return;
+    if (_microphone != null || _bleBytesStream != null || _captureInstance?.state.active != null) {
+      await _mobileStandardBatch?.finishRecording();
+      final phone = _wal.getSyncs().phone;
+      if (phone is LocalWalSyncImpl) await phone.sealForRouteChange();
+      if (_lockedPark.hasRefusedFrames) throw StateError('Audio is still waiting for durable storage');
+    }
+    if (_preferences.getBool('nativeBleStreamingEnabled') &&
+        !await _preferences.saveBool('nativeBleStreamingEnabled', false)) {
+      throw StateError('Could not pause background streaming');
+    }
+  }
+
+  final _socketSttRevision = Expando<int>();
+  int? _captureSttRevision;
+
+  // A tap can deliver frames before socket setup, while offline, or between
+  // a preference write and the queued settings event. Never decode settings
+  // on the packet hot path unless the selected configuration changed.
+  void _syncCaptureRoute() {
+    final revision = _preferences.sttRevision;
+    if (_captureSttRevision == revision) return;
+    _captureSttRevision = revision;
+    LocalSttCustody.selectedLocalRoute = _preferences.onDeviceSttSelected;
+  }
+
+  bool get _socketRouteCurrent =>
+      _socket != null &&
+      _socketSttRevision[_socket!] == _preferences.sttRevision &&
+      _lastPublishedSocketOnDeviceLiveStt == LocalSttCustody.keepsPhoneAudio;
+
   /// Called when transcription settings are changed (e.g., custom STT provider)
   /// This resets the socket connection to use the new configuration
   Future<void> onTranscriptionSettingsChanged() async {
@@ -1760,6 +1800,7 @@ class CaptureController extends ChangeNotifier
 
   Future<void> _transcriptionSettingsChangedBody() async {
     Logger.debug("Transcription settings changed, refreshing socket connection...");
+    _syncCaptureRoute();
     _refreshLimitlessCustomLiveWatch();
     await _reconcileNativeBackgroundStreamingPolicy();
 
@@ -1774,7 +1815,7 @@ class CaptureController extends ChangeNotifier
     if (device != null && pendantStreamPhase && _pendantSuspension == null) {
       if (isPaused) return;
       final deviceRevision = _deviceIdentityRevision;
-      await _socket?.stop(reason: 'transcription settings changed');
+      await _abandonTranscriptionSocket(reason: 'transcription settings changed');
       BleAudioCodec codec = await _getAudioCodec(device.id);
       if (_recordingDevice?.id != device.id ||
           _deviceIdentityStale(deviceRevision) ||
@@ -1812,6 +1853,7 @@ class CaptureController extends ChangeNotifier
     bool? isPcm,
     bool force = false,
     String? source,
+    bool ensureOnly = false,
   }) async {
     if (_lockedPark.holdsUplink()) return; // locked_uplink_park: the uplink stays parked.
     if (_fenceUplinkForSync() || (isPaused && _capture.stagedReadModel.pendantOwns)) return;
@@ -1826,13 +1868,15 @@ class CaptureController extends ChangeNotifier
     if (owner != null) {
       // Configuration is the connect-attempt key within the capture generation.
       // Recording IDs stay correlation and must not split keepalive from connect.
-      final configuration = '$audioCodec|$effectiveSampleRate|$effectiveChannels|$isPcm|$source';
+      final configuration =
+          '$audioCodec|$effectiveSampleRate|$effectiveChannels|$isPcm|$source|${_preferences.sttRevision}';
       final sessionToken = owner.token;
       try {
         final socket = await owner.connect<TranscriptSegmentSocketService>(
           configuration: configuration,
           open: () async {
             final opened = await _openTranscriptionSocket(
+              ensureOnly: ensureOnly,
               audioCodec: audioCodec,
               sampleRate: effectiveSampleRate,
               channels: effectiveChannels,
@@ -1876,7 +1920,7 @@ class CaptureController extends ChangeNotifier
       return;
     }
     final attemptKey =
-        '$audioCodec|$effectiveSampleRate|$effectiveChannels|$isPcm|$source|${_recordingTelemetry.recordingId}';
+        '$audioCodec|$effectiveSampleRate|$effectiveChannels|$isPcm|$source|${_recordingTelemetry.recordingId}|${_preferences.sttRevision}';
 
     if (!force && _websocketInitInFlight.containsKey(attemptKey)) {
       Logger.debug('initiateWebsocket skipped - an identical connection attempt is already in flight');
@@ -1888,6 +1932,7 @@ class CaptureController extends ChangeNotifier
     final generation = ++_websocketInitGeneration;
     try {
       await _connectTranscriptionSocket(
+        ensureOnly: ensureOnly,
         audioCodec: audioCodec,
         sampleRate: effectiveSampleRate,
         channels: effectiveChannels,
@@ -1953,8 +1998,10 @@ class CaptureController extends ChangeNotifier
     String? source,
     required int generation,
     int? deviceRevision,
+    bool ensureOnly = false,
   }) async {
     final socket = await _openTranscriptionSocket(
+      ensureOnly: ensureOnly,
       audioCodec: audioCodec,
       sampleRate: sampleRate,
       channels: channels,
@@ -1987,6 +2034,7 @@ class CaptureController extends ChangeNotifier
     bool force = false,
     String? source,
     int? deviceRevision,
+    bool ensureOnly = false,
   }) async {
     Logger.debug('initiateWebsocket in capture_provider');
 
@@ -2007,19 +2055,36 @@ class CaptureController extends ChangeNotifier
     final customSttConfig = _preferences.customSttConfig;
     final sessionToken = _sessionOwner?.token;
     // Read the kill switch alongside the STT decision, not after it.
-    final previewAllowed = _localPreview.preview?.requestAllowed() ?? Future.value(false);
-    final decision = await SttModeResolver.instance.decide(persistedCustomStt: customSttConfig, codec: codec);
-    if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) return null;
+    final previewAllowed =
+        _localPreview.preview?.requestAllowed().catchError((Object _) => true) ?? Future.value(false);
+    final revision = _preferences.sttRevision;
+    bool current() =>
+        !_captureControllerDisposed &&
+        _captureSessionIsCurrent(sessionToken) &&
+        !_deviceIdentityStale(deviceRevision) &&
+        (deviceRevision == null || !isPaused);
+    final decision = await SttModeResolver.instance.decide(
+      persistedCustomStt: customSttConfig,
+      codec: codec,
+      isCurrent: () => current() && !_preferences.sttWritePending && revision == _preferences.sttRevision,
+    );
+    if (!current()) return null;
+    final resolvedRevision = _preferences.sttRevision;
+    if (revision != resolvedRevision &&
+        (decision.path != SttResolvedPath.onDevice ||
+            decision.socketIdentity != _preferences.customSttConfig.sttConfigId)) {
+      return null;
+    }
 
     Logger.debug(
       'STT mode: path=${decision.path.name} reason=${decision.reason} '
       'custom=${customSttConfig.isEnabled} provider=${customSttConfig.provider}',
     );
 
-    LocalSttCustody.selectedLocalRoute =
-        decision.allowanceOnDevice || decision.customSttConfig?.provider == SttProvider.onDeviceWhisper;
+    _captureSttRevision = resolvedRevision;
+    LocalSttCustody.selectedLocalRoute = decision.keepsPhoneAudio;
     _transcribingOnPhoneAtCap = decision.path == SttResolvedPath.onDevice;
-    _transcribingOnPhone = !decision.blockSocket && decision.customSttConfig?.provider == SttProvider.onDeviceWhisper;
+    _transcribingOnPhone = decision.transcribesOnPhone;
     _localSetupFailure = decision.blockSocket && decision.allowanceOnDevice
         ? LocalSttFailure(
             FreemiumTranscriptionService().appleReadiness?.status ?? 'unavailable',
@@ -2036,31 +2101,20 @@ class CaptureController extends ChangeNotifier
       return null;
     }
 
-    // Check codec compatibility for custom STT - fallback to default if incompatible.
-    // On-device allowance never falls back to a billed Omi socket (S17).
-    CustomSttConfig? effectiveConfig = decision.customSttConfig;
-    if (effectiveConfig != null && !TranscriptSocketServiceFactory.isCodecSupportedForCustomStt(codec)) {
-      if (TranscriptSocketServiceFactory.shouldBlockUnsupportedCodecFallback(
-        codec,
-        effectiveConfig,
-        allowanceOnDevice: decision.allowanceOnDevice,
-      )) {
-        Logger.warning('[CustomSTT] Codec $codec is unsupported; refusing Omi fallback (${decision.reason})');
-        await _abandonTranscriptionSocket(reason: 'unsupported custom STT codec');
-        if (!_captureSessionIsCurrent(sessionToken)) return null;
-        await _reconcileNativeBackgroundStreamingPolicy();
-        notifyListeners();
-        _startKeepAliveServices();
-        return null;
-      }
-      Logger.debug('[CustomSTT] Codec $codec not supported, falling back to Omi');
-      effectiveConfig = null;
+    if (ensureOnly &&
+        _canReuseTranscriptionSocket &&
+        _socketRouteCurrent &&
+        _socket?.language == language &&
+        _socket?.codec == codec &&
+        _socket?.sttConfigId == decision.socketIdentity) {
+      return _socket;
     }
+    final effectiveConfig = decision.customSttConfig;
 
     // Ask for the on-device preview only when this capture's routing can
     // journal pendant audio; the server decides admission (batch lane etc.).
-    final allowed = await previewAllowed.catchError((Object _) => true);
-    if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) return null;
+    final allowed = await previewAllowed;
+    if (!current() || resolvedRevision != _preferences.sttRevision) return null;
     final refusal = allowed
         ? _localPreviewRefusal(codec, customStt: effectiveConfig != null)
         : LocalPreviewClientRefusal.killSwitch;
@@ -2080,10 +2134,11 @@ class CaptureController extends ChangeNotifier
       geolocation: _sessionGeolocation,
       localPreview: localPreview,
     );
-    if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) {
+    if (!current() || resolvedRevision != _preferences.sttRevision) {
       await socket?.stop(reason: 'stale transcription socket attempt');
       return null;
     }
+    if (socket != null) _socketSttRevision[socket] = resolvedRevision;
     return socket;
   }
 
@@ -2104,7 +2159,9 @@ class CaptureController extends ChangeNotifier
     int? deviceRevision,
   }) async {
     final socketWasReconnecting = _socketReconnectPending;
-    if (_deviceIdentityStale(deviceRevision) || _lockedPark.holdsUplink()) {
+    if (_socketSttRevision[socket] != _preferences.sttRevision ||
+        _deviceIdentityStale(deviceRevision) ||
+        _lockedPark.holdsUplink()) {
       await _releaseStaleTranscriptionSocket(socket);
       return;
     }
@@ -2614,6 +2671,7 @@ class CaptureController extends ChangeNotifier
       _socket?.state == SocketServiceState.connected ? _sendPendantToSocket : null;
 
   void _sendPendantToSocket(HeldPendantFrame frame) {
+    if (!_socketRouteCurrent) return;
     final socketPayload = frame.payload;
     final positionedFrame = frame.positioned;
     if (positionedFrame?.captureRoot != null && positionedFrame!.payload.length == socketPayload.length) {
@@ -2831,32 +2889,12 @@ class CaptureController extends ChangeNotifier
         _capture.stagedReadModel.callActive) {
       return;
     }
-    var language = _preferences.hasSetPrimaryLanguage ? _preferences.userPrimaryLanguage : "multi";
-    final customSttConfig = _preferences.customSttConfig;
-    final decision = await SttModeResolver.instance.decide(persistedCustomStt: customSttConfig, codec: codec);
-    if (_deviceIdentityStale(deviceRevision)) return;
-    LocalSttCustody.selectedLocalRoute =
-        decision.allowanceOnDevice || decision.customSttConfig?.provider == SttProvider.onDeviceWhisper;
-    _transcribingOnPhoneAtCap = decision.path == SttResolvedPath.onDevice;
-    _transcribingOnPhone = !decision.blockSocket && decision.customSttConfig?.provider == SttProvider.onDeviceWhisper;
-    _localSetupFailure = decision.blockSocket && decision.allowanceOnDevice
-        ? LocalSttFailure(
-            FreemiumTranscriptionService().appleReadiness?.status ?? 'unavailable',
-            canProbeRecovery: true,
-          )
-        : null;
-    if (decision.blockSocket) {
-      await _abandonTranscriptionSocket(reason: 'stt mode blocked: ${decision.reason}');
-      return;
-    }
-    final sttConfigId = decision.socketIdentity;
-
-    if (language != _socket?.language ||
-        codec != _socket?.codec ||
-        !_canReuseTranscriptionSocket ||
-        _socket?.sttConfigId != sttConfigId) {
-      await _initiateWebsocket(audioCodec: codec, force: true, source: _getConversationSourceFromDevice());
-    }
+    await _initiateWebsocket(
+      audioCodec: codec,
+      force: true,
+      ensureOnly: true,
+      source: _getConversationSourceFromDevice(),
+    );
   }
 
   Future<void> _initiateDeviceAudioStreaming(String? stepsOf) async {
@@ -4958,7 +4996,7 @@ class CaptureController extends ChangeNotifier
             _closeBleStream(disableNativeBackground: disableNativeBackground),
         startBleStream: () => _initiateDeviceAudioStreaming(activeRecordingId),
         openSocket: (spec) async {
-          if (spec.ensureOnly && _canReuseTranscriptionSocket) return;
+          if (spec.ensureOnly && _canReuseTranscriptionSocket && _socketRouteCurrent) return;
           await _initiateWebsocket(
             audioCodec: spec.codec,
             sampleRate: spec.sampleRate,

@@ -67,7 +67,9 @@ abstract final class PhoneFirst {
     _capable = false;
   }
 
-  static const _outOfMinutesAtPref = 'phoneFirstFreeOutOfMinutesAtMs';
+  // A fresh zero balance from the previous account must not capture this
+  // account's next recording. Unscoped snapshots expire on upgrade.
+  static String get _outOfMinutesAtPref => 'phoneFirstFreeOutOfMinutesAtMs.${SharedPreferencesUtil().uid}';
 
   /// How long a subscription read stays trusted for skipping uploads. Past this, or with no read
   /// at all, the app uploads and lets the server decide (it answers `kept_on_device` if needed).
@@ -110,12 +112,7 @@ abstract final class PhoneFirst {
 }
 
 /// A recording the server kept on this phone that still waits for on-device transcription.
-bool isPhoneKeptWaiting(Wal wal) =>
-    wal.keptForAllowance &&
-    wal.onDeviceOnly &&
-    wal.status == WalStatus.miss &&
-    wal.onDeviceConversation == null &&
-    wal.onDevicePreparedUpload == null;
+bool isPhoneKeptWaiting(Wal wal) => wal.processing == WalProcessing.phoneAllowance;
 
 /// Total seconds of [wals] still waiting on this phone.
 int phoneKeptSeconds(Iterable<Wal> wals) =>

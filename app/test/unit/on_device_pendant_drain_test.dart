@@ -193,6 +193,7 @@ void main() {
     expect(wal.status, WalStatus.synced);
     expect(overflow.status, WalStatus.miss);
     expect(overflow.onDeviceConversation, isNull);
+    expect(runner.pendingSeconds, wal.seconds, reason: 'private overflow is not queued work');
     runner.dispose();
     controller.dispose();
   });

@@ -29,6 +29,7 @@ List<LocalRecording> onThisPhoneRecordings(Iterable<LocalRecording> all) => [
 /// ones), or one that failed where sending again can help. Never one 60 days old or older: the
 /// server no longer takes it, so it can only be saved or deleted.
 bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive, required DateTime now}) =>
+    !r.onDeviceOnly &&
     !phoneOnlyTooOld(r, now) &&
     switch (r.state) {
       LocalRecordingState.pending => !onDeviceActive,

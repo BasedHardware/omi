@@ -132,9 +132,6 @@ class OnDeviceRunner with WidgetsBindingObserver {
   final _groupFailures = <String, int>{};
   final _groupRetryAt = <String, DateTime>{};
 
-  static bool _drainedDevice(Wal wal) =>
-      wal.capturedOnDeviceOnly == true &&
-      (wal.originalStorage == WalStorage.sdcard || wal.originalStorage == WalStorage.flashPage);
   DateTime Function() now = DateTime.now;
   static const channel = MethodChannel('com.omi/on_device');
 
@@ -210,16 +207,13 @@ class OnDeviceRunner with WidgetsBindingObserver {
         controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
         if (_published.add(row.id)) publish(row);
       }
-      final pending = all
-          .where((w) =>
-              w.onDeviceOnly &&
-              // A receipt-replayed recording needs per-recording consent.
-              // The scheduled and bulk manual runs share this queue.
-              !(w.holdForUser && w.liveFileWriteId != null) &&
-              w.storage == WalStorage.disk &&
-              w.status == WalStatus.miss &&
-              w.onDeviceConversation == null)
-          .toList();
+      // Count only work this runner may actually take. Offline Sync reports
+      // the remaining phone inventory independently of model readiness.
+      final pending = all.where((w) {
+        final state = w.processing;
+        return state.canRunLocally(overflowEnabled: controller.settings.enabled) ||
+            state == WalProcessing.phonePrepared;
+      }).toList();
       // Newest first: the conversation the user just had appears before an old backlog.
       pending.sort((a, b) => b.timerStart.compareTo(a.timerStart));
       pendingSeconds = pending.fold(0, (sum, w) => sum + w.seconds);
@@ -230,13 +224,12 @@ class OnDeviceRunner with WidgetsBindingObserver {
       // a transcript, so it needs no opt-in.
       final work = <Wal>[];
       for (final wal in pending) {
-        if (!controller.settings.enabled && !_drainedDevice(wal) && !wal.keptForAllowance) continue;
         final path = await Wal.getFilePath(wal.filePath);
         // A missing file is skipped, never a reason to stall its neighbours.
         if (path != null && await File(path).exists()) work.add(wal);
       }
       if (work.isEmpty) return;
-      final drainedWork = work.any(_drainedDevice);
+      final drainedWork = work.any((w) => w.processing == WalProcessing.phoneDrain);
       // A prepared continuation snapshot only came from a build with the retired continuation
       // upload. Its transcript is discarded and the WAL is rejected; the audio stays on the phone.
       if (pending.any((w) => w.onDevicePreparedUpload != null)) {
@@ -270,6 +263,11 @@ class OnDeviceRunner with WidgetsBindingObserver {
         final key = group.first.id;
         final retryAt = _groupRetryAt[key];
         if (retryAt != null && now().isBefore(retryAt)) continue;
+        // File/model/thermal checks yield. A confirmed handoff can win in between.
+        if (generation != sync.sessionGeneration ||
+            group.any((w) => !w.processing.canRunLocally(overflowEnabled: controller.settings.enabled))) {
+          continue;
+        }
         sync.claimForOnDevice(group);
         try {
           await _process(group, generation);

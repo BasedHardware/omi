@@ -7,6 +7,8 @@
 // never upload, poll or delete audio on their own (CUSTODY.md).
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
 import 'package:omi/services/capture/local_stt_custody.dart';
+import 'package:omi/services/capture/transcription_allowance_cache.dart';
+import 'package:omi/services/capture/stt_mode_resolver.dart';
 import 'dart:async';
 import 'receipt_waiter.dart';
 import 'native_custody_diagnostics.dart';
@@ -111,6 +113,7 @@ part 'wal_server_cancel.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
 part 'wal_phone_first_custody.dart';
+part 'phone_recording_review.dart';
 part 'cv1_wal_repair_pass.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
@@ -155,6 +158,26 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     await nativeIntake.scan();
     if (!_isCurrent(generation) || uid != SharedPreferencesUtil().uid) return;
     await _rehydrateForCurrentUser();
+  }
+
+  /// The settings write waits for the old cut to reach both disk and index.
+  /// The microphone keeps admitting frames during fsync. The next route
+  /// boundary in [onFrameCaptured] seals those frames with their original flag.
+  Future<void> sealForRouteChange() {
+    final generation = _sessionGeneration;
+    final owner = _currentWalOwnerUid();
+    bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();
+    return _enqueueBuffer(() async {
+      if (!current()) throw StateError('Recording owner changed');
+      _sealCurrentSession(generation, retainUnconfirmed: true, notifyListeners: false);
+      final cut = _wals.where((w) => w.storage == WalStorage.mem || w.data.isNotEmpty).toList();
+      if (cut.isEmpty) return;
+      await _flush(generation);
+      if (!current() || cut.any((w) => w.storage != WalStorage.disk || w.data.isNotEmpty)) {
+        throw StateError('Audio is still waiting for durable storage');
+      }
+      _notifyUpdated(generation);
+    });
   }
 
   /// A minute recovery receipt can arrive before the normal flush timer. Seal
@@ -362,9 +385,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (sources.length != 1 || sources.single == null) return null;
     final source = sources.single!;
     final reopened = wals.where((wal) => _reopenedWals[wal] == true || wal.recoveredMobileBatchHold).length;
-    if (source == 'device_storage' || reopened == wals.length) return '${source}:recovery';
-    if (reopened == 0) return '${source}:fresh';
-    return '${source}:mixed';
+    if (source == 'device_storage' || reopened == wals.length) return '$source:recovery';
+    if (reopened == 0) return '$source:fresh';
+    return '$source:mixed';
   }
 
   WalJournalRecovery _journalRecoveryForUpload(List<Wal> wals) {
@@ -497,6 +520,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
     stopReceiptWait();
     _sessionGeneration++;
+    _onDeviceClaims.clear();
+    DrainedAudioCustody.clearApproval();
     _cancelStopRetry();
     _drainGroupBatchCounts.clear();
     _drainGroupCountedAt.clear();
@@ -1095,6 +1120,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       'exhausted_retry_count': stale.where((w) => w.retryCount >= walMaxAutoRetries).length,
       'coverage_wait_count': stale.where((w) => syncWalHasUnresolvedCoverage(w.filePath)).length,
       'on_device_only_count': stale.where((w) => w.onDeviceOnly).length,
+      'processing': walProcessingCounts(stale),
     };
     try {
       if (_staleWalTelemetry != null) {
@@ -1496,6 +1522,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         var walIdx = _wals.indexWhere(
           (w) =>
               w.storage == WalStorage.mem &&
+              w.onDeviceOnly == _pendingPhoneOnly &&
               _conversationWalReservations[w] == null &&
               w.timerStart == timerStart &&
               w.device == (_deviceId ?? "omi") &&
@@ -1646,6 +1673,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         walIdx = _wals.indexWhere(
           (w) =>
               w.storage == WalStorage.mem &&
+              w.onDeviceOnly == phoneOnly &&
               _conversationWalReservations[w] == null &&
               w.timerStart == timerStart &&
               w.device == (_deviceId ?? "omi") &&
@@ -3386,38 +3414,62 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   /// WALs the on-device runner is transcribing now. A manual cloud Sync never releases them.
-  final Set<String> _onDeviceClaims = {};
+  final Set<Wal> _onDeviceClaims = Set.identity();
 
-  void claimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.addAll(wals.map((wal) => wal.id));
+  // A ledger reload may replace an object while the runner still owns its
+  // file. Release the original claim by identity, protect aliases by file.
+  bool _claimedForOnDevice(Wal w) =>
+      _onDeviceClaims.contains(w) ||
+      (w.filePath != null &&
+          _onDeviceClaims.any((c) => c.filePath != null && path.basename(c.filePath!) == path.basename(w.filePath!)));
 
-  void unclaimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.removeAll(wals.map((wal) => wal.id));
+  void claimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.addAll(wals);
+
+  void unclaimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.removeAll(wals);
 
   /// The user confirmed a manual cloud Sync: drained device audio still waiting for on-device
   /// transcription returns to the ordinary upload path, whatever mode is selected now (so audio
   /// drained under on-device STT is never stranded after a mode change). Only that explicit
   /// action calls this; a mode switch never rewrites custody. Phone-captured on-device audio
   /// (overflow, live capture) and WALs the runner is transcribing are never released here.
-  Future<int> releaseDrainedDeviceAudioForUpload() async {
-    final generation = _sessionGeneration;
-    var released = 0;
-    for (final wal in _wals) {
-      if (wal.onDeviceOnly &&
-          wal.capturedOnDeviceOnly == true &&
-          (wal.originalStorage == WalStorage.sdcard || wal.originalStorage == WalStorage.flashPage) &&
-          wal.storage == WalStorage.disk &&
-          wal.status == WalStatus.miss &&
-          wal.onDeviceConversation == null &&
-          wal.onDevicePreparedUpload == null &&
-          !_onDeviceClaims.contains(wal.id)) {
-        wal.onDeviceOnly = false;
-        wal.capturedOnDeviceOnly = false;
-        released++;
+  Future<int> releaseDrainedDeviceAudioForUpload() =>
+      _releasePhoneRows(_wals.where((w) => w.processing == WalProcessing.phoneDrain), _sessionGeneration);
+
+  /// One transition for all explicit phone-to-cloud actions. Keep the rows
+  /// unavailable to both runners until the ledger has acknowledged the write.
+  Future<int> _releasePhoneRows(Iterable<Wal> candidates, int generation) async {
+    if (!_isCurrent(generation)) return 0;
+    final rows = {
+      for (final w in candidates)
+        if (!_claimedForOnDevice(w))
+          w: (captured: w.capturedOnDeviceOnly, kept: w.keptForAllowance, retries: w.retryCount),
+    };
+    if (rows.isEmpty) return 0;
+    for (final w in rows.keys) {
+      final route = w.processing;
+      w.stageCloudRelease();
+      if (route == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
+      if (route == WalProcessing.phoneAllowance) {
+        w.keptForAllowance = false;
+        w.retryCount = 0;
       }
     }
-    if (released == 0 || !_isCurrent(generation)) return 0;
-    await _saveWalsToFile(generation);
-    _notifyUpdated(generation);
-    return released;
+    var saved = false;
+    try {
+      saved = await _saveWalsToFile(generation);
+    } finally {
+      for (final entry in rows.entries) {
+        final w = entry.key;
+        if (!saved) {
+          w.capturedOnDeviceOnly = entry.value.captured;
+          w.keptForAllowance = entry.value.kept;
+          w.retryCount = entry.value.retries;
+        }
+        w.finishCloudRelease(saved: saved);
+      }
+      _notifyUpdated(generation);
+    }
+    return saved && _isCurrent(generation) ? rows.length : 0;
   }
 
   List<Wal>? _publishedWals;
@@ -3553,13 +3605,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       _lastFrameAccepted = false;
       return frame;
     }
-    if (LocalSttCustody.keepsPhoneAudio || OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
-      _pendingPhoneOnly = true;
-      for (final wal in _memWals()) {
-        wal.onDeviceOnly = true;
-        wal.capturedOnDeviceOnly = true;
-      }
-    }
     if (captureRoot != _captureEvidenceRoot) {
       _captureEvidenceRoot = captureRoot;
       // A restored WAL for the same root is the durable high-water mark.
@@ -3648,6 +3693,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       liveOrdinal: liveOrdinal,
       liveRingId: liveRingId,
     );
+    // Route belongs to the accepted frames, never to the entire historical
+    // buffer. Split synchronously even on fallback or a rapid second switch.
+    final phoneOnly = LocalSttCustody.keepsPhoneAudio || OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
+    if (_frames.isNotEmpty && _pendingPhoneOnly != phoneOnly) {
+      _sealCurrentSession(_sessionGeneration, retainUnconfirmed: true, notifyListeners: false);
+    }
+    _pendingPhoneOnly = phoneOnly;
     _frames.add(positioned);
     _frameSynced.add(false);
     _lastFrameAccepted = true;

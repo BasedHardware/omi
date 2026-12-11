@@ -584,6 +584,7 @@ class WalSyncs implements IWalSync {
       'flashPage': allMissing.where((w) => w.storage == WalStorage.flashPage).length,
       'phone': allMissing.where((w) => w.storage == WalStorage.disk || w.storage == WalStorage.mem).length,
       'onDeviceOnly': allMissing.where((w) => w.onDeviceOnly).length,
+      'processing': walProcessingCounts(allMissing),
     });
 
     if (_isCancelled) return resp;

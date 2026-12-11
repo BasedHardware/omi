@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/on_device/on_device_settings_page.dart';
+import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -14,6 +15,8 @@ String? cloudUsageLine(BuildContext context, UserSubscriptionResponse? subscript
   if (!showSubscriptionUI || subscription == null || subscription.subscription.plan.hasUnlimitedTranscription) {
     return null;
   }
+  final balance = cloudBalanceOutsidePlan(context, subscription);
+  if (balance != null) return balance;
   final limit = subscription.transcriptionSecondsLimit;
   if (limit <= 0) return null;
   final left = ((limit - subscription.transcriptionSecondsUsed).clamp(0, limit) / 60).floor();

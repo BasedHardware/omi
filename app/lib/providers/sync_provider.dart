@@ -117,6 +117,27 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return _derived!;
   }
 
+  // IWalService.getSyncs is dynamic. Resolve the concrete ledger once at
+  // this boundary so Dart can statically dispatch its custody extensions.
+  LocalWalSyncImpl get _phoneLedger => _walService.getSyncs().phone as LocalWalSyncImpl;
+
+  int get phoneOnlyPendingSeconds => derivedWals.phoneOnlyPendingSeconds;
+  bool get hasPhoneOnlyPending => derivedWals.hasPhoneOnlyPending;
+  bool get canReviewPhoneRecordings => derivedWals.hasReviewCandidates && _phoneLedger.canReviewPhoneRecordings;
+
+  PhoneRecordingReview? reviewPhoneRecordings() =>
+      canReviewPhoneRecordings ? _phoneLedger.reviewPhoneRecordings() : null;
+
+  Future<bool> confirmPhoneRecordings(PhoneRecordingReview review) async {
+    final generation = _sessionGeneration;
+    if (_deviceSyncs?.transfersHeldForClear == true || !await _phoneLedger.confirmPhoneRecordings(review)) return false;
+    if (!_isCurrent(generation)) return false;
+    // A historical upload needs a backlog pass. A live-tail wake only sends
+    // recent recordings. A full manual retry would also start a pendant read.
+    await syncWals(trigger: WakeTrigger.phoneBacklogReady);
+    return true;
+  }
+
   List<Wal> get pendingSyncWals => derivedWals.syncing;
   List<Wal> get attentionWals => derivedWals.attention;
   List<Wal> get refusedWals => derivedWals.refused;
@@ -635,7 +656,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         networkChanges: ConnectivityService().onNetworkChange,
         hasAcceptedJobs: () => _isCurrent(generation) && phone.hasUploadedWals,
         hasPendingWork: () =>
-            pendingWals.any((wal) => !wal.holdForUser) ||
+            pendingWals.any((wal) => !wal.holdForUser && wal.movingToCloud) ||
             uploadedWals.isNotEmpty ||
             refusedWals.any(isAutoUploadEligible),
         onPassTimedOut: _onTransferPassTimedOut,
@@ -795,6 +816,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     ]
         .where((wal) =>
             !wal.holdForUser &&
+            (wal.storage == WalStorage.disk
+                ? isAutoUploadEligible(wal, nowSeconds: nowSeconds)
+                : wal.processing == WalProcessing.deviceDownload) &&
             !(deviceSyncs?.usesIndependentRingDrain == true && wal.storage == WalStorage.sdcard && wal.fileNum == -1) &&
             (!liveCaptureOnly || isLiveCaptureWal(wal, nowSeconds)) &&
             (maxCaptureAge == null || nowSeconds - wal.timerStart <= maxCaptureAge.inSeconds))
@@ -871,19 +895,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   Future<void> refreshWals() => _refreshWals(_sessionGeneration);
 
-  /// Upload-stall attention's slice of the inventory: a phone-local, cloud-
-  /// draining WAL that is still moving toward an upload. Mirrors
-  /// [SyncPendingWork.isPendingWal] (which lives behind a page import and
-  /// cannot be imported here without a cycle): local-only on-device-STT WALs
-  /// never join a drain, and a WAL that already exhausted its retries is
-  /// Offline Sync's terminal attention, not an upload stall — unless it is
-  /// mid-sync right now, which is forward movement by definition.
-  static bool _isUploadStallCandidate(Wal wal) =>
-      wal.storage == WalStorage.disk &&
-      !wal.onDeviceOnly &&
-      !wal.holdForUser &&
-      wal.status == WalStatus.miss &&
-      (wal.isSyncing || wal.retryCount < walMaxAutoRetries);
+  /// A phone recording can stall only when its next step is an upload.
+  static bool _isUploadStallCandidate(Wal wal) => wal.processing == WalProcessing.cloud && wal.movingToCloud;
 
   /// A stable key for an on-device WAL's storage slot: the ring's virtual WAL is rebuilt with a
   /// new timerStart (and so a new id) on every probe.
@@ -1222,7 +1235,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   /// "Use this month's minutes" (phone-first free tier, SCA-6157 C): recordings the server kept on
   /// this phone go back to the ordinary cloud upload path and a sync starts. Returns how many moved.
   Future<int> uploadPhoneKeptAudio() async {
-    final released = await _walService.getSyncs().phone.releaseKeptAudioForUpload();
+    final released = await _phoneLedger.releaseKeptAudioForUpload();
     if (released > 0) await syncWals();
     return released;
   }
