@@ -4,41 +4,60 @@ The Go parity factory mounts all six routes with the real Firestore adapter,
 Redis counter, and Twilio client. Both runtimes use a local Twilio stub with
 synthetic credentials. [Captain registration](requests/parityd-registration.md)
 
-## Round 9 recording and replay
+## Round 11 recording and replay
 
-The manifest contains the 33 admitted outcomes and 45 new recordings at Python source commit
-`e0f8225cff5ab0e60249b5b471bf5064a2af8f61`.
+The 80 recorded outcomes use Python source commit
+`e0f8225cff5ab0e60249b5b471bf5064a2af8f61`. Round 11 integration is
+`f310f4d4638fcf73928501fa81200e942e4993c4`.
 Two successful token cases await [recorder-side token redaction](requests/token-recording.md).
 
-Signed requests use `when.text` and the original content type.
-Twilio rows match method, path, and provided query parameters. Both runtimes use
-`given.clock` for token claims. D1 counts the actual deletion fence reads
-separately from ordinary Firestore reads. The replay has no ordinary read
-overruns. Generated UUIDs on successful verification checks use the existing
-`generated-id` rule.
+Apix passes the bounded form body to the TwiML signature verifier.
+`entitlementstore.Plans` resolves plans from emulator data.
+The signed dial uses a limit-one primary query and falls back to the first
+legacy record. Two seeded D7 cases now exercise accepted and unresolved
+operations on retry. Both were re-recorded with identical Python outcomes.
+The Austria and Belgium cases record successful calls under their respective
+country-only allowlists.
 
-`make parity UNIT=phone-calls` reports 41/78 (0.53) with all 78 cases executed,
-zero run errors, 146 unexplained differences, and 10 cost overruns. The cost
-overruns are intent writes and deletes on verification. The verification check
-now returns Python's plain-text 500 when Twilio's caller ID lookup fails.
+The checked-in replay still requires the
+[Captain's expectations and sealed-field comparison](requests/round-11-go-expectations.md).
+The proposed changes preserve deletion admission, protection of enhanced
+records, verification intent custody, and the ceiling for each observed cost.
 
-| Failing cases | Observed result |
-| ---: | --- |
-| 20 | Valid signed callbacks return 403 with `Invalid Twilio signature`. The apix verifier receives no form body. [Signed form admission request](requests/signed-form-admission.md) |
-| 1 | D5 list returns 500 and omits the unreadable value. The Python recording contains the stored value. |
-| 5 | Successful checks use one provider lookup. Enhanced records store a null friendly name and a newly sealed number. |
-| 10 | Verification writes a durable intent before calling Twilio. Accepted intents carry `uid` and a sealed result. Known refusals withdraw the intent. An unknown provider outcome leaves a row with `claimant` and `operation`. |
-| 1 | P2 refuses to call Twilio while another owner's claim is live. |
+```text
+PARITY unit=phone-calls score=0.59 passed=47 total=80 failed=33 errors=0 unexplained=76 cost_over=21 rules_uncovered=0 stale=0 executed=80 comparisons=760 python=e0f8225cff5a harness=150508ba082e
+SELFTEST unit=phone-calls mutations=11 cases=83 applied=383 detected=383 missed=0
+```
 
-The Captain owns exact Go expectations for approved departures. Stable
-comparison of freshly sealed fields needs a rule that verifies the decrypted
-value. The mutation command requires a passing unmutated baseline.
+Round 11 initially replayed 46/78 with 22 cost overruns. The primary lookup
+reduces ordinary reads in the two-number case from two to one. When the
+caller has no numbers, the marked-primary and legacy queries together
+match Python's two reads. Go's separate admission marker moves that case
+over the Python budget.
+
+## Verification
+
+The checked-in mutation gate stops at the 33 failing baseline cases. A
+scratch copy applied the 33 proposed expectations and compared freshly sealed
+fields by digest after authenticated decryption. The diagnostic kept the Go
+draft, all 80 recorded Python outcomes, and the seed-1 mutation plan.
+
+```text
+PARITY unit=phone-calls score=1.00 passed=80 total=80 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=80 comparisons=739 python=e0f8225cff5a harness=f3e94133adec mutants_killed=16/20
+```
+
+All 20 mutants built and no must-kill mutant survived. The Belgium case killed
+the mutation that made the Austria prefix match all later destinations.
+Module build, vet, architecture and lint passed with zero lint issues. The
+phone-calls API, Firestore and Redis adapter, and Twilio client passed
+`go test -race -count=1` with the emulators required. Lanecheck used the
+Round 11 integration base and reported zero violations.
 
 SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
 
 ## Corpus
 
-The 78 recorded fixtures cover the routes and rules below. The runner requires at least
+The 80 recorded fixtures cover the routes and rules below. The runner requires at least
 25 recorded cases and refuses replay if any checked-in fixture has an empty outcome.
 
 | Rule id | Cases | What it covers |
@@ -50,24 +69,16 @@ The 78 recorded fixtures cover the routes and rules below. The runner requires a
 | `phone-calls.list`, `phone-calls.tenant` | 5, 2 | empty, two records, protected owner; another owner's records are neither listed nor removable |
 | `phone-calls.remove` | 6 | with and without a Twilio id; missing; Twilio already gone; Twilio refuses |
 | `phone-calls.token` | 1 | token request without a verified number |
-| `phone-calls.twiml` | 16 | dial for a paid and a free plan; identity with and without `client:`; no destination; no caller id; destination not E.164 or punctuated; primary among two |
+| `phone-calls.twiml` | 18 | dial for a paid and a free plan; identity with and without `client:`; no destination; no caller id; destination not E.164 or punctuated; primary among two |
 | `phone-calls.signature` | 6 | valid; missing; wrong; valid for other fields; valid under another token; multipart |
-| `phone-calls.access` | 13 | free plan off (catalog default), free plan with quota, quota used up, paid plan past its period end, on every route |
-| `phone-calls.usage`, `phone-calls.destination` | 3, 2 | first call of the month, a counted call, the allowlist |
+| `phone-calls.access` | 12 | free plan off (catalog default), free plan with quota, quota used up, paid plan past its period end |
+| `phone-calls.usage`, `phone-calls.destination` | 3, 4 | first call of the month, a counted call, allowed and refused destinations, Austrian and Belgian dial prefixes |
 | `phone-calls.protected` | 7 | sealed number on list, check, verify and TwiML; friendly name |
 | `phone-calls.number`, `phone-calls.validation`, `phone-calls.auth` | 5, 3, 1 | E.164 and cleaning; 422 location and type; no credentials |
-| `D1` | 4 | verify, check, remove and TwiML for an owner being deleted |
+| `D1` | 4 deletion cases | verify, check, remove and TwiML for an owner being deleted |
 | `D5` | 2 | a sealed number that does not open, on list and on TwiML |
 | `D7`, `P6` | 2 | the same `Idempotency-Key` again after a lost response, and after a crash before the answer was recorded |
 | `P2`..`P5`, `P7` | 1 each | named in `DESIGN.md` "Departures from Python" |
-
-Cases where Go is designed to differ from Python, for the integrator's `expect_go`:
-`phone-calls-d1-twiml-while-deleting`, `phone-calls-d5-list-unreadable`,
-`phone-calls-d5-twiml-unreadable`, `phone-calls-d7-verify-retry-same-key`,
-`phone-calls-d7-verify-retry-no-result`, `phone-calls-p2-verify-other-claim-live`,
-`phone-calls-p3-twiml-repeated-callsid`, `phone-calls-p4-check-enhanced-friendly-name`,
-`phone-calls-check-verified-standard` (one provider call fewer; the response is the same),
-`phone-calls-twiml-multipart-refused`. Verification intent rows and write costs also differ as measured above.
 
 Departures with no corpus case, and the Go test that holds them: P1 (the sixth verify in an
 hour needs the shell's limiter state; `TestRoutesAreThePythonRoutesEachWithAFullPolicy`),

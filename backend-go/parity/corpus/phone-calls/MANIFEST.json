@@ -177,6 +177,10 @@
       "sha256": "ff1c5ec433da9b6aeffb96a337b489f689a19956a2f8c51540e79a8ff67577f8"
     },
     {
+      "id": "phone-calls-twiml-free-belgium-destination",
+      "sha256": "8d9cfd404cb6b9ed28aea9f20bc258eb1976641d7a4e1ea696eb30bd5dc132d5"
+    },
+    {
       "id": "phone-calls-twiml-free-destination-allowed",
       "sha256": "7f4a7e3c4d8492c1e6bb76604c5cc1a0d8732c06c0a4743216e1f09d937995d0"
     },
