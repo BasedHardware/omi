@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -111,25 +113,63 @@ func reviewEntries(raw string) []rules.ReviewEntry {
 	return entries
 }
 
-// Usage reads a public app's cached usage counters. Python recounts from Firestore when a
-// counter is absent or zero; that count is not built here (docs/ports/apps-catalog/requests),
-// so the miss is refused.
+// Usage reads cached counters and refreshes each missing or zero counter independently.
 func (s *Store) Usage(ctx context.Context, call apix.Call, appID string) (appscatalog.Usage, error) {
 	if err := call.Err(); err != nil {
 		return appscatalog.Usage{}, err
 	}
-	money, err := s.cachedNumber(ctx, "apps:"+appID+":money_made")
+	parent, err := docstore.Doc("plugins", appID)
 	if err != nil {
 		return appscatalog.Usage{}, err
 	}
-	count, err := s.cachedNumber(ctx, "apps:"+appID+":usage_count")
+	moneyKey := "apps:" + appID + ":money_made"
+	money, err := s.cachedNumber(ctx, moneyKey)
 	if err != nil {
 		return appscatalog.Usage{}, err
 	}
-	if money == 0 || count == 0 {
-		return appscatalog.Usage{}, appscatalog.ErrUsageUncounted
+	if money == 0 {
+		money, err = s.countMoney(ctx, parent)
+		if err != nil {
+			return appscatalog.Usage{}, err
+		}
+		s.writeCache(ctx, moneyKey, rules.FloatJSON(money), 15*time.Minute)
 	}
-	return appscatalog.Usage{MoneyMade: money, Count: int64(count)}, nil
+	countKey := "apps:" + appID + ":usage_count"
+	cachedCount, err := s.cachedNumber(ctx, countKey)
+	if err != nil {
+		return appscatalog.Usage{}, err
+	}
+	count := int64(cachedCount)
+	if count == 0 {
+		count, err = s.docs.CountGlobalChildren(ctx, parent, "usage_history")
+		if err != nil {
+			return appscatalog.Usage{}, err
+		}
+		s.writeCache(ctx, countKey, strconv.FormatInt(count, 10), 15*time.Minute)
+	}
+	return appscatalog.Usage{MoneyMade: money, Count: count}, nil
+}
+
+func (s *Store) countMoney(ctx context.Context, parent docstore.Ref) (float64, error) {
+	var money float64
+	for _, rate := range [...]struct {
+		kind   string
+		amount float64
+	}{
+		{"memory_created_external_integration", 0.02},
+		{"memory_created_prompt", 0.01},
+		{"chat_message_sent", 0.005},
+	} {
+		n, countErr := s.docs.CountGlobalChildren(ctx, parent, "usage_history", docstore.Filter{
+			Field: "type", Operator: "==", Value: rate.kind,
+		})
+		if countErr != nil {
+			return 0, countErr
+		}
+		money += float64(float64(n) * rate.amount)
+	}
+	// Format the binary value to cents, matching Python's round(value, 2).
+	return strconv.ParseFloat(strconv.FormatFloat(money, 'f', 2, 64), 64)
 }
 
 // cachedNumber reads a JSON number; an absent key or another value is zero.

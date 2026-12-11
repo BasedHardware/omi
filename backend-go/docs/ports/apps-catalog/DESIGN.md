@@ -103,7 +103,7 @@ Fifteen routes are ported. None has an entry in `backend/route_policy_manifest.y
 | Firestore | `testers/{tenant}` | `GET /v1/apps`, tester check, detail (only when the rule needs it) |
 | Firestore | `account_deletions/{creator uid}` | every list and detail, for the creators in the result |
 | Firestore | `account_deletions/{tenant}` | the shell's gate, and the `FencedRead` of `testers/{tenant}` |
-| Firestore | aggregation counts on `plugins/{app_id}/usage_history` | detail on a counter-cache miss (**not built**: request `docstore-count-global-children`) |
+| Firestore | aggregation counts on `plugins/{app_id}/usage_history` | detail on a counter-cache miss |
 | Redis | `cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI=`, `cache:Z2V0X3BvcHVsYXJfYXBwc19kYXRhOnYy` | snapshots |
 | Redis | `plugins:{id}:installs`, `plugins:{id}:reviews` (MGET, 500 keys a call) | with each snapshot load (installs; reviews the first time a request asks for them), and per request for apps outside the snapshot, detail and the reviews route |
 | Redis | `users:{uid}:enabled_plugins` (SMEMBERS) | user routes |
@@ -114,28 +114,28 @@ Fifteen routes are ported. None has an entry in `backend/route_policy_manifest.y
 | Store | Key | When |
 | --- | --- | --- |
 | Redis | the two `cache:` keys above, `SET ... EX 600` / `EX 1800`, value in Python's reduced form | after a Firestore load on a miss |
-| Redis | `apps:{id}:money_made`, `apps:{id}:usage_count`, `EX 900` | after counting (not built, as above) |
+| Redis | `apps:{id}:money_made`, `apps:{id}:usage_count`, `EX 900` | after counting |
 
 No Firestore write, no bucket, no queue, no external HTTP call. A Redis value here is a cache: nothing in this unit records custody, money or deletion.
 
 ## Cost per unit
 
-N is the approved public set, C the distinct creators in a result, U the user's own apps, K the ids in a result.
+N is the approved public set, C the distinct creators in a result, K the ids in a result.
 
 | Route | Python, process cache hit | Python, cold process, Redis hit | Python, Redis miss | Go, snapshot fresh | Go, Redis hit | Go, Redis miss |
 | --- | --- | --- | --- | --- | --- | --- |
 | `GET /v2/apps`, grouped, `GET /v1/approved-apps` | 0 Firestore beyond the creator markers (C reads when their 30 s cache is cold); 0 Redis | 1 GET, 1 MGET (2 with reviews) | plus N Firestore reads, 1 SET | 0 Firestore beyond creator markers (same 30 s rule); 0 Redis (1 MGET the first time reviews are asked for in a snapshot's life) | 1 GET, 1 MGET (2 with reviews) | plus N reads, 1 SET |
 | `GET /v1/apps/popular` | as above | as above | plus (popular set) reads | as above | as above | as above |
-| `GET /v1/apps` | 1 SMEMBERS, 1 or 2 MGET; user slice cached 30 s | plus 1 + max(1, private) + max(1, unapproved) (+ tester query) Firestore reads | plus N | 1 SMEMBERS; 1 marker + 1 tester read (one transaction) + max(1, U) + granted ids; 1 or 2 MGET over the viewer's own and granted apps only | same | plus N |
+| `GET /v1/apps` | 1 SMEMBERS, 1 or 2 MGET; user slice cached 30 s | plus 1 + max(1, private) + max(1, unapproved) (+ tester query) Firestore reads | plus N | 1 SMEMBERS; 1 marker + 1 tester read (one transaction) + max(1, private) + max(1, unapproved) + granted ids; 1 or 2 MGET over the viewer's own and granted apps only | same | plus N |
 | `GET /v2/apps/search` (default) | 1 Redis GET of the whole set **per request** (`database/apps.py:93-104` bypasses the process cache), 2 SMEMBERS, 2 MGET | same | plus N | 1 SMEMBERS | plus 1 GET, 2 MGET | plus N |
-| `GET /v1/apps/{app_id}` | 1 document read, up to 4 counts on a counter miss, 5 Redis reads, C = 1 marker | same | same | 1 document, 1 creator marker (30 s memory), 1 marker + 1 tester read only when the rule needs the tester fact, up to 6 Redis reads; counts not built | same | same |
+| `GET /v1/apps/{app_id}` | 1 document read, up to 4 counts on a counter miss, 5 Redis reads, C = 1 marker | same | same | 1 document, 1 creator marker (30 s memory), 1 marker + 1 tester read only when the rule needs the tester fact, up to 6 Redis reads; up to 4 counts on a counter miss | same | same |
 | reviews, enabled | 1 Redis read | | | 1 Redis read | | |
 | tester check | 1 Firestore read | | | 1 marker + 1 document in one transaction | | |
 | static lists, plans | 0 | | | 0 | | |
 
 Counted on the emulator (`internal/adapters/appsstore`, `TestPublicLoadsTheApprovedPublicSetOnceAndWritesPythonsCache`, `TestPublicReadsACachePythonWroteAndDropsItsCredentials`, `TestAnUnreachableCacheRefusesBeforeFirestoreIsRead`, `TestDeletingRemembersAMarkerForItsLifetimeAndTreatsRestoredAsNotDeleting`): a cold load of a two-app public set is 2 document reads, a fresh snapshot 0, a shared-cache hit 0, an unreachable cache 0, three creators' markers 3 cold and 0 warm.
 
-Go is at or below Python on every miss path and at or below it on hits, with one stated difference. `GET /v1/apps` reads the user's own slice on every request (2 + max(1, U) reads) because Go keeps no per-user process cache; Python pays it at most once per 30 s per user per process. In return, search reads the shared snapshot from the process, not Redis, so a keystroke costs no megabyte-sized Redis GET, and a fresh snapshot serves the catalog with no Redis call at all.
+`GET /v1/apps` reads the user's own slice on every request (2 + max(1, private) + max(1, unapproved) reads) because Go keeps no per-user process cache; Python pays it at most once per 30 s per user per process. Search reads the shared snapshot from the process, not Redis, so a keystroke costs no megabyte-sized Redis GET, and a fresh snapshot serves the catalog with no Redis call at all.
 
 **The production number that would prove it:** Firestore document reads per request for these routes (`firestore.googleapis.com/document/read_count` attributed by service, divided by `omi_api_requests_total{unit="apps-catalog"}`), and the Redis hit ratio of the two `cache:` keys. The size of `plugins_data` (approved, public) fixes N.
 
@@ -163,10 +163,10 @@ A record that reaches a surface from a cache is decided again by the same rule: 
 - **Redis cache shared with Python.** Same keys, TTLs and reduced form, so both runtimes serve one catalog during a ramp. Python deletes the key and publishes on `cache_invalidation` when a write changes the public set (`utils/apps.py:363-377`, `:611-619`; callers `routers/apps.py:1291-1294`, `:1351`, `:1367`, `:1635-1637`, `:2737`, `:2746`, `:2762`). `redisx` has no pub/sub, so Go does not hear the publish. **Decision: a short TTL with an explicit age, not a subscription and not a version key.** Python delivers about 1 s after an invalidating write (its subscriber polls each second, `backend/database/redis_pubsub.py`) and 30 s when the subscription is down; 10 min 30 s after a write that does not invalidate. Go delivers 30 s in the first case and the same 10 min 30 s in the second. A version key would need Python's writers to change; a subscription needs a second connection type in `redisx` (request `redisx-subscribe`, optional).
 - **Staleness bound.** A removed, unapproved or newly private app can be listed for at most 30 s after the Redis key is deleted, and at most 630 s (public) or 1830 s (popular) when the writer did not invalidate. Detail is never cached: it reads the document.
 - **Stampede on expiry.** One loader per process per entry; across processes the first to finish sets the Redis key and the rest overwrite it with equal content (bounded by the replica count, as in Python).
-- **No per-user process cache.** Python caches `is_tester:{uid}` and `user_apps_slice:{uid}:{tester}` for 30 s per process, so a user's own new private app can be missing from `GET /v1/apps` for 30 s and a revoked tester keeps access for 30 s on other instances. Go reads the tester document per request inside the viewer's deletion fence, and the viewer's own apps per request with a global scan filtered on `uid`.
+- **No per-user process cache.** Python caches `is_tester:{uid}` and `user_apps_slice:{uid}:{tester}` for 30 s per process, so a user's own new private app can be missing from `GET /v1/apps` for 30 s and a revoked tester keeps access for 30 s on other instances. Go reads the tester document per request inside the viewer's deletion fence, and the viewer's private and unapproved public apps per request with two global scans filtered on `uid` and visibility flags.
 - **Creator markers.** Remembered per creator uid for 30 s (Python's TTL) in the adapter, by the injected clock. An unreadable marker hides that creator's apps for the request and is not remembered.
 - **Order.** Every sort is stable over a defined base order: document id ascending for a Firestore page (Firestore's default for these queries), the stored order for a Redis value, object order for a reviews map. Ties therefore break as in Python.
-- **Counters.** A snapshot carries the install counters read when it was loaded and, from the first request that asks for them, the review aggregates: both are at most 30 s old, like the list they belong to, and a fresh snapshot costs no Redis call. Python reads them on every build of its own 30 s process entry, so the bound is the same. Apps outside the snapshot (the viewer's own and granted apps, installed search, detail) and the reviews route read their counters per request. Money and usage are read from their 900 s Redis keys only.
+- **Counters.** A snapshot carries the install counters read when it was loaded and, from the first request that asks for them, the review aggregates: both are at most 30 s old, like the list they belong to, and a fresh snapshot costs no Redis call. Python reads them on every build of its own 30 s process entry, so the bound is the same. Apps outside the snapshot (the viewer's own and granted apps, installed search, detail) and the reviews route read their counters per request. Money and usage are served from their 900 s Redis keys when nonzero. Each missing or zero counter is refreshed by Firestore aggregation.
 - **Set-valued fields.** `capabilities` and `proactive_notification.scopes` are Python sets, serialised in hash order that changes per process. Go emits them sorted; the oracle needs a normalisation rule (request `parity-normalize-sets`).
 
 ## Crash and race table
@@ -178,7 +178,7 @@ A record that reaches a surface from a cache is decided again by the same rule: 
 | Process dies between the Firestore load and the Redis set | nothing written | the next request on any replica reloads | a miss and a fresh load | n/a |
 | Redis unreachable on the cache read | nothing | the request is refused (500, reason `catalog_cache_unavailable`) **before** any Firestore read (departure A1) | the same refusal until Redis answers | n/a |
 | Redis unreachable on counters, reviews or enabled ids | nothing | refused (500, reason `counters_unavailable`) | the same | n/a |
-| Usage counters absent from Redis for a public app's detail | nothing | refused (500, reason `usage_uncounted`) until the counting read is built; Python counts and caches for 900 s, so during a shared ramp the keys are usually present | the same until a Python detail request refills the keys | n/a |
+| Usage counters absent from Redis for a public app's detail | nothing | refresh missing counters with up to four aggregation queries and cache for 900 s | use nonzero cached values | four aggregation queries |
 | Creator starts account deletion while listed | marker exists | the 30 s marker memory expires | the creator's apps for at most 30 s, as in Python | the creator's apps disappear from every list and detail within 30 s; nothing is written |
 | Viewer starts account deletion mid-request | marker exists | the shell's gate refuses the next request | the gate response | the in-flight request either read the fence before the marker (and answers) or is refused; it writes nothing |
 | A private app's id guessed by another user | n/a | n/a | `404 App not found` (a tester gets `403` for an approved private app, as in Python) | n/a |
@@ -192,7 +192,6 @@ A record that reaches a surface from a cache is decided again by the same rule: 
 | A2 one-visibility-rule | the popular list is built at `utils/apps.py:380-431` | the popular surface goes through `rules.Decide` like every other surface | one place decides who sees an app | Go test `TestDecidePopularNeverListsAPrivateApp` |
 | A5 stored-score | `score` on the v1 lists is the stored field, or the rank computed by `sort_apps_by_installs` (`utils/apps.py:1276-1286`) when a ranked v2 list was built from the same process entry earlier | always the stored field | the value does not depend on which requests a process served before | `apps-catalog-approved-apps-basic` |
 | A6 fresh-own-slice | the viewer's own slice and tester flag are remembered 30 s per process (`utils/apps.py:445`, `:476`) | read per request | a new private app, or a withdrawn grant, shows at once on every instance | `apps-catalog-user-list-owner-sees-own-private-and-pending` |
-| A7 usage-uncounted | detail counts usage on a cache miss (`utils/apps.py:687-711`) | `500`, reason `usage_uncounted`, until the counting read exists | no aggregation over `plugins/{id}/usage_history` is offered to units yet; a wrong zero would be worse than a refusal | `apps-catalog-detail-usage-not-cached` (expected to differ until built) |
 | A3 sorted-sets | set fields serialise in per-process hash order (`models/app.py:180`, `:129`) | sorted | a stable wire and a cacheable response | every list case, with the normalisation rule |
 | A4 catalog-age-header | none | `X-Omi-Catalog-Age: <seconds>` on snapshot-backed lists | the staleness bound is observable | `apps-catalog-v2-groups-basic` |
 | D3 closed-reasons, D4 policy-or-no-mount, D6, D9, D10 | contracts §11 | as stated there | | shell cases; `TestUnitDeclaresEveryReasonOnce`, `TestEveryRouteHasAFullPolicy` |
@@ -214,12 +213,12 @@ Two shapes were considered.
 1. **One snapshot service in the family** holding the cache policy, with the adapter as thin Redis and Firestore calls. Rejected: a family may hold no lock, clock-driven state or I/O ordering, and the cache policy would be split across the boundary.
 2. **Chosen: the family asks for facts and decides; the adapter owns freshness.** Ports (each method takes `apix.Call`):
    - `Catalog`: `Public(ctx, call, withReviews) (Snapshot, error)`, `Popular(ctx, call) (Snapshot, error)`, `ByID(ctx, call, id) (App, bool, error)`, `ByIDs(ctx, call, ids) ([]App, error)`. A `Snapshot` is the apps, their install counters, their review aggregates when asked for, and its age.
-   - `Viewer`: `Enabled(ctx, call) ([]string, error)`, `OwnApps(ctx, call) ([]App, error)`, `Tester(ctx, call) (TesterGrant, error)`, `Paid(ctx, call, appID) (bool, error)`.
+   - `Viewer`: `Enabled(ctx, call) ([]string, error)`, `OwnApps(ctx, call) ([]App, error)`, `OwnUnlistedApps(ctx, call) ([]App, error)`, `Tester(ctx, call) (TesterGrant, error)`, `Paid(ctx, call, appID) (bool, error)`.
    - `Signals`: `Installs(ctx, call, ids)`, `Reviews(ctx, call, ids)`, `Usage(ctx, call, appID)`.
    - `Creators`: `Deleting(ctx, call, uids) (map[string]bool, error)`.
    - `Config` (a value, not a port), built by `appscatalog.ConfigFrom` from the keys the mount file reads: marketplace reviewer uids, thumbnail bucket, Play billing facts.
    Layout: `internal/api/appscatalog/{unit,routes,ports,types,config,reasons,model,views,lists,search,detail,static,decode,wire,wire_app}.go`, `rules/{visibility,sections,rank,search,page,reviews,pytext,pytime,billing,request}.go`, `internal/adapters/appsstore/{store,snapshot,catalog,viewer,signals,creators}.go`, `cmd/apid/mount_appscatalog.go`.
 
-Not built in this draft, each behind a refusal: usage and money counts on a cache miss (departure A7; request `docstore-count-global-children`), signed setup links for apps in `OMI_PLUGIN_TRANSPORT_JSON` (`ConfigFrom` refuses a non-empty value, so the unit does not mount), and Play cohort membership (`ConfigFrom` refuses a minimum build with an account key unless `ANDROID_BILLING=play`: only then could a cohort decide).
+Not built in this draft, each behind a refusal: signed setup links for apps in `OMI_PLUGIN_TRANSPORT_JSON` (`ConfigFrom` refuses a non-empty value, so the unit does not mount), and Play cohort membership (`ConfigFrom` refuses a minimum build with an account key unless `ANDROID_BILLING=play`: only then could a cohort decide).
 
 ETA: 14 hours for the slice above (rules 3, adapter 4, handlers and wire 4, corpus and documents 3).

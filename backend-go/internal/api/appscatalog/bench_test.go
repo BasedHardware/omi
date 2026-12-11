@@ -103,6 +103,10 @@ func (b bench) OwnApps(context.Context, apix.Call) ([]appscatalog.App, error) {
 	return build(b.t, b.own), b.err
 }
 
+func (b bench) OwnUnlistedApps(ctx context.Context, call apix.Call) ([]appscatalog.App, error) {
+	return b.OwnApps(ctx, call)
+}
+
 func (b bench) Tester(context.Context, apix.Call) (appscatalog.TesterGrant, error) {
 	b.log = append(b.log, "tester")
 	return b.grant, b.err
