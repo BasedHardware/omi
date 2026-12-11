@@ -1,5 +1,61 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "case_ref": "ABCDEF123456",
+      "dg_budget": {
+        "daily_limit_ms": 1800000,
+        "exhausted": false,
+        "remaining_ms": 1800000,
+        "resets_at": null,
+        "used_ms": 0
+      },
+      "limits": {
+        "daily_hours": 2.0,
+        "three_day_hours": 8.0,
+        "weekly_hours": 10.0
+      },
+      "message": "Your usage is higher than typical. Omi is designed for personal conversations. If non-personal content transcription continues, your service may be adjusted. Your case reference is ABCDEF123456.",
+      "speech_hours_3day": 0.0,
+      "speech_hours_today": 0.0,
+      "speech_hours_weekly": 0.0,
+      "stage": "warning",
+      "usage_pct": {
+        "daily": 0.0,
+        "three_day": 0.0,
+        "weekly": 0.0
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 9,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-target/fair_use_state/current": {
+        "fields": {
+          "last_case_ref": {
+            "stringValue": "ABCDEF123456"
+          },
+          "stage": {
+            "stringValue": "warning"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "warning_until": {
+            "timestampValue": "2026-12-08T08:00:00Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2026-12-01T08:00:00Z",
     "firestore": {

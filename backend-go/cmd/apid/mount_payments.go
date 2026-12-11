@@ -20,7 +20,6 @@ var _ func(*builder) (apix.Unit, error) = mountPayments
 // mountPayments assembles the staged read routes for Captain registration.
 func mountPayments(b *builder) (apix.Unit, error) {
 	config := paymentConfig(b.Env)
-	key, _ := b.Env("STRIPE_API_KEY")
 	stage, stageSet := b.Env("OMI_ENV_STAGE")
 	if !stageSet {
 		stage = "local"
@@ -36,7 +35,8 @@ func mountPayments(b *builder) (apix.Unit, error) {
 		flagConfig.Docs = b.FlagDocs
 	}
 	flags := edgestore.NewFlags(flagConfig, b.Clock, b.Log)
-	stripe, err := paymentstore.NewStripe(paymentstore.StripeOrigin, key, b.Redis)
+	// The demo mount uses no live payment provider. parityd supplies the loopback fixture.
+	stripe, err := paymentstore.NewStripe("", "", b.Redis)
 	if err != nil {
 		return apix.Unit{}, err
 	}

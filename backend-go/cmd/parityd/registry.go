@@ -25,6 +25,7 @@ var registered = map[string]unitFactory{
 	"goals":               mountGoals,
 	"memories":            mountMemories,
 	"phone-calls":         mountPhoneCalls,
+	"payments":            mountPayments,
 	"pilot":               mountPilot,
 	"review":              mountReview,
 	"staged-tasks":        mountStagedTasks,

@@ -73,6 +73,7 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
+    "D1",
     "developer-api.profile"
   ],
   "schema": "parity-case/v1",

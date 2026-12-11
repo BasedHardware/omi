@@ -438,7 +438,7 @@ func TestWaveFourMountsAreLocalStagingOnly(t *testing.T) {
 	for _, m := range servingMounts(cfg) {
 		staging = append(staging, m.name)
 	}
-	for _, name := range []string{"developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes"} {
+	for _, name := range []string{"developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes", "payments"} {
 		if slices.Contains(ordinary, name) || !slices.Contains(staging, name) {
 			t.Errorf("%s must mount only for local demo staging", name)
 		}

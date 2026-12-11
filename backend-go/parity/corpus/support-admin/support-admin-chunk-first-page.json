@@ -1,5 +1,123 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "next": "26845aa71ffc124bd8ee9bf9d457f45820cf47fc2ee17dc9bdc0fde469725a15",
+      "report": {
+        "build": 1,
+        "chunks": [],
+        "health": {
+          "reconnects": 1
+        },
+        "observed_ms": 1796108400000,
+        "omitted": 0,
+        "page": 0,
+        "pages": 2,
+        "phone_intervals": [
+          {
+            "app_state": "resumed",
+            "batch_body_attempted_bytes": 84,
+            "ble_bytes": 0,
+            "end_ms": 1796108400000,
+            "interval_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "mode": "phone_batch",
+            "network": "wifi",
+            "rss_end_bytes": 3400,
+            "rss_start_bytes": 3000,
+            "start_ms": 1796108390000,
+            "thermal_elevated": true,
+            "wal_written_bytes": 90,
+            "websocket_bytes": 0
+          }
+        ],
+        "platform": "ios",
+        "report_id": "da9d360d2b261086df5c1d05c074da6b91b37d8e47fcca7463284a07a0036e0d",
+        "since_ms": 1796108390000,
+        "version": 1,
+        "window": 41576
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "support_actions/3821628e-6b4d-4314-bfca-9219911de40e": {
+        "fields": {
+          "actor": {
+            "stringValue": "uid-test-operator"
+          },
+          "actor_verified": {
+            "booleanValue": true
+          },
+          "agent": {
+            "stringValue": "support-admin"
+          },
+          "apply": {
+            "booleanValue": false
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "route": {
+                  "stringValue": "/v1/admin/chunk-diagnostics/lookup"
+                },
+                "window": {
+                  "stringValue": "41576"
+                }
+              }
+            }
+          },
+          "command": {
+            "stringValue": "/v1/admin/chunk-diagnostics/lookup"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "mechanism": {
+            "stringValue": "admin_key"
+          },
+          "outcome": {
+            "stringValue": "succeeded"
+          },
+          "principal": {
+            "stringValue": "admin_key:fixture"
+          },
+          "reason": {
+            "stringValue": "Review record"
+          },
+          "schema_version": {
+            "stringValue": "support_action.v1"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "summary": {
+            "mapValue": {
+              "fields": {
+                "status": {
+                  "integerValue": "200"
+                }
+              }
+            }
+          },
+          "target_uid": {
+            "stringValue": "uid-test-target"
+          },
+          "ticket": {
+            "stringValue": "fixture-ticket"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2026-12-01T08:00:00Z",
     "firestore": {

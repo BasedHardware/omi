@@ -13,6 +13,10 @@
       "sha256": "e0a26df178f673ecc2810f6f2392e4150532a710971e0ac071b99b0bc688a84b"
     },
     {
+      "id": "entitlements-llm-five-same-document-ties",
+      "sha256": "7220a11480372b3c4f161122c3a415c585ee38f7ca55b8632fccbc7b0252d3d7"
+    },
+    {
       "id": "entitlements-llm-five",
       "sha256": "55265c123afba41a37a21f71a0ebb85345c866d5c10821842d0ac35225f2df1f"
     },
@@ -31,6 +35,10 @@
     {
       "id": "entitlements-llm-three-account-deleting",
       "sha256": "dabfda9f4090469d0c8c86e1ac3523f29d94288c660b062f117b77d84645f88a"
+    },
+    {
+      "id": "entitlements-llm-three-same-document-ties",
+      "sha256": "6f4ac105d4dc7d767c6e7005dc50a25603409ff9e645e0bd9c7b63772bdfa2e4"
     },
     {
       "id": "entitlements-llm-three",

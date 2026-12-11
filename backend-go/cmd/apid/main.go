@@ -81,7 +81,7 @@ func servingMounts(cfg config) []mount {
 			return true
 		}
 		switch m.name {
-		case "developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes":
+		case "developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes", "payments":
 			return !localStaging(cfg)
 		default:
 			return false

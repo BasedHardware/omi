@@ -1,5 +1,25 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "conversations": [],
+      "current_page": 1,
+      "per_page": 250,
+      "total_pages": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2026-12-04T12:00:00Z",
     "firestore": {

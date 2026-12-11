@@ -1,5 +1,75 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "adjudicated_at": null,
+      "banner": null,
+      "revision": 1,
+      "selection_fingerprint": null,
+      "strip": [],
+      "trusted_selection_fingerprint": null
+    },
+    "cost": {
+      "firestore_deletes": 2,
+      "firestore_reads": 14,
+      "firestore_writes": 5,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/4187c5bf74d0ce925ac5f843cd2467f02121b2271552f5ddcbafe0f5e18c863c": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "811e5df6972649c997598c4fa412fe6d"
+          }
+        }
+      },
+      "users/uid-test-screen-owner/conversations/test-conversation": {
+        "fields": {
+          "home_source_version": {
+            "stringValue": "764014d9072641e392524293e4c5caad"
+          },
+          "id": {
+            "stringValue": "test-conversation"
+          },
+          "screen_frames_revision": {
+            "integerValue": "1"
+          },
+          "screenshot_sharing_enabled": {
+            "booleanValue": true
+          },
+          "visibility": {
+            "stringValue": "public"
+          }
+        }
+      },
+      "users/uid-test-screen-owner/conversations/test-conversation/screen_frames/test-frame": null,
+      "users/uid-test-screen-owner/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "1723fded61f04503b5c344e26e856726"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-screen-owner/episode_links/test-conversation": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2026-12-10T00:01:00Z",
     "firestore": {

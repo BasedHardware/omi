@@ -1,5 +1,32 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "tasks": [
+        {
+          "completed": false,
+          "conversation_id": "c1",
+          "created_at": "2026-12-01T10:00:00Z",
+          "description": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界...",
+          "due_at": "2026-12-01T11:00:00Z",
+          "id": "task1",
+          "updated_at": "2026-12-01T10:00:00Z"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2026-12-04T12:00:00Z",
     "firestore": {

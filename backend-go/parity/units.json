@@ -343,6 +343,8 @@
     "desktop-proxy": {
       "case_floor": 1,
       "go_paths": [
+        "internal/api/desktop/**",
+        "internal/adapters/desktopstore/**",
         "docs/ports/desktop-proxy/**"
       ],
       "kind": "design",
@@ -935,6 +937,7 @@
         "internal/api/mcprest/**",
         "internal/adapters/mcpkeys/**",
         "cmd/apid/mount_mcprest.go",
+        "cmd/apid/stage_mcprest.go",
         "cmd/apid/auth_mcpkey.go",
         "docs/ports/mcp/**",
         "parity/corpus/mcp/**",
@@ -976,7 +979,7 @@
       "rules": []
     },
     "payments": {
-      "case_floor": 1,
+      "case_floor": 38,
       "go_paths": [
         "internal/api/payments/**",
         "internal/adapters/paymentstore/**",
@@ -985,12 +988,58 @@
         "parity/corpus/payments/**",
         "cmd/parityd/unit_payments.go"
       ],
-      "kind": "design",
+      "kind": "http",
       "lane": "gp-37-payments",
-      "python_sources": [],
+      "python_sources": [
+        "backend/database/users.py",
+        "backend/routers/new_owner_offer.py",
+        "backend/routers/payment.py",
+        "backend/routers/referrals.py",
+        "backend/routers/retention_offer.py",
+        "backend/routers/yearly_switch.py"
+      ],
       "recoverable": false,
-      "routes": [],
-      "rules": []
+      "routes": [
+        {
+          "method": "GET",
+          "path": "/v1/payments/available-plans"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/payments/overage-info"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/payments/yearly-switch"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/payments/new-owner-offer"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/payments/retention-offer"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/users/me/referral"
+        },
+        {
+          "method": "GET",
+          "path": "/r/{code}"
+        }
+      ],
+      "rules": [
+        "payments.auth",
+        "payments.currency",
+        "payments.deletion",
+        "payments.new-owner",
+        "payments.overage",
+        "payments.plans",
+        "payments.referral",
+        "payments.retention",
+        "payments.yearly"
+      ]
     },
     "phone-calls": {
       "case_floor": 25,
@@ -1199,6 +1248,9 @@
     "speech-speakers": {
       "case_floor": 1,
       "go_paths": [
+        "internal/api/speakers/**",
+        "internal/adapters/speakerstore/**",
+        "docs/ports/speakers/**",
         "docs/ports/speech-speakers/**"
       ],
       "kind": "design",
@@ -1269,18 +1321,6 @@
         "staged-tasks.list",
         "staged-tasks.retired"
       ]
-    },
-    "stt-tts-proxy": {
-      "case_floor": 1,
-      "go_paths": [
-        "docs/ports/stt-tts-proxy/**"
-      ],
-      "kind": "design",
-      "lane": "gp-45-stt-tts-proxy",
-      "python_sources": [],
-      "recoverable": false,
-      "routes": [],
-      "rules": []
     },
     "support-admin": {
       "case_floor": 9,
@@ -1365,6 +1405,7 @@
     "sweeps": {
       "case_floor": 1,
       "go_paths": [
+        "internal/errclassmaint/**",
         "docs/ports/sweeps/**"
       ],
       "kind": "design",
@@ -1632,6 +1673,16 @@
       ],
       "kind": "http",
       "lane": "gp-30-user-content",
+      "mutation_paths": [
+        "cmd/apid/mount_usercontent.go",
+        "cmd/parityd/unit_user-content.go",
+        "internal/adapters/usercontentstore/feedback.go",
+        "internal/adapters/usercontentstore/people.go",
+        "internal/adapters/usercontentstore/recaps.go",
+        "internal/adapters/usercontentstore/stats.go",
+        "internal/adapters/usercontentstore/store.go",
+        "internal/api/usercontent/unit.go"
+      ],
       "python_sources": [
         "backend/database/chat.py",
         "backend/database/daily_summaries.py",
@@ -1808,6 +1859,20 @@
         "backend/utils/user_language.py"
       ],
       "recoverable": true,
+      "routes": [],
+      "rules": []
+    },
+    "voice-proxy": {
+      "case_floor": 1,
+      "go_paths": [
+        "internal/api/voiceproxy/**",
+        "internal/adapters/voiceproxystore/**",
+        "docs/ports/voice-proxy/**"
+      ],
+      "kind": "design",
+      "lane": "gp-45-stt-tts-proxy",
+      "python_sources": [],
+      "recoverable": false,
       "routes": [],
       "rules": []
     },

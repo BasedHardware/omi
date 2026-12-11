@@ -1,5 +1,22 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": "Invalid due_end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
   "given": {
     "clock": "2026-12-04T12:00:00Z",
     "firestore": {

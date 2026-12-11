@@ -48,6 +48,7 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
+    "D1",
     "developer-api.conversations"
   ],
   "schema": "parity-case/v1",

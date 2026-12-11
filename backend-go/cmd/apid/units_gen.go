@@ -20,6 +20,7 @@ func mounts() []mount {
 		{name: "insights", build: mountInsights},
 		{name: "integrations", build: mountIntegrations},
 		{name: "memories", build: mountMemories},
+		{name: "payments", build: mountPayments},
 		{name: "phonecalls", build: mountPhonecalls},
 		{name: "review", build: mountReview},
 		{name: "screenframes", build: mountScreenframes},

@@ -1,5 +1,90 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": "Ticket not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "support_actions/3821628e-6b4d-4314-bfca-9219911de40e": {
+        "fields": {
+          "actor": {
+            "stringValue": "uid-test-operator"
+          },
+          "actor_verified": {
+            "booleanValue": true
+          },
+          "agent": {
+            "stringValue": "support-admin"
+          },
+          "apply": {
+            "booleanValue": false
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "route": {
+                  "stringValue": "/v1/admin/device-diagnostics/{ticket}"
+                },
+                "target_source": {
+                  "stringValue": "diagnostics_ticket"
+                },
+                "ticket_id": {
+                  "stringValue": "ABCDEF123456"
+                }
+              }
+            }
+          },
+          "command": {
+            "stringValue": "/v1/admin/device-diagnostics/{ticket}"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "mechanism": {
+            "stringValue": "admin_key"
+          },
+          "outcome": {
+            "stringValue": "failed"
+          },
+          "principal": {
+            "stringValue": "admin_key:fixture"
+          },
+          "reason": {
+            "stringValue": "Review record"
+          },
+          "schema_version": {
+            "stringValue": "support_action.v1"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "summary": {
+            "mapValue": {
+              "fields": {
+                "status": {
+                  "integerValue": "404"
+                }
+              }
+            }
+          },
+          "ticket": {
+            "stringValue": "fixture-ticket"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
   "given": {
     "clock": "2026-12-01T08:00:00Z",
     "firestore": {

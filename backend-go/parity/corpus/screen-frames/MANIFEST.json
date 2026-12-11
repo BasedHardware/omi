@@ -6,7 +6,7 @@
     },
     {
       "id": "screen-frames-delete-all",
-      "sha256": "372cf4e65df3929e376de4d90117822b21e4efb57f31fc89855d2a5052e4e6b6"
+      "sha256": "565cff2d7fdf379d5674373cfeb38b7e1d7f907d52ae0d2bb4a78463e4abf573"
     },
     {
       "id": "screen-frames-delete-one-missing",
@@ -14,7 +14,7 @@
     },
     {
       "id": "screen-frames-delete-one",
-      "sha256": "ab1d846231a1978e6f44d35ad3785c60300a27b46edba6b7df015c20590c5045"
+      "sha256": "0bf19063fb912d4d57387243d48bde001570dff70405551dab2fd5a1545dbe78"
     },
     {
       "id": "screen-frames-deletion-fence",

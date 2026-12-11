@@ -1,5 +1,96 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "counts_by_platform": {},
+      "counts_by_reason": {},
+      "counts_by_surface": {
+        "chat_text": 31
+      },
+      "date": "2026-11-30",
+      "entries": [],
+      "generated_at": "2026-12-01T06:00:00Z",
+      "total_negative": 31,
+      "truncated": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "support_actions/3821628e-6b4d-4314-bfca-9219911de40e": {
+        "fields": {
+          "actor": {
+            "stringValue": "uid-test-operator"
+          },
+          "actor_verified": {
+            "booleanValue": false
+          },
+          "agent": {
+            "stringValue": "support-admin"
+          },
+          "apply": {
+            "booleanValue": false
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "report_date": {
+                  "stringValue": "2026-11-30"
+                },
+                "route": {
+                  "stringValue": "/v1/admin/feedback/reports/{report_date}"
+                }
+              }
+            }
+          },
+          "command": {
+            "stringValue": "/v1/admin/feedback/reports/{report_date}"
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "mechanism": {
+            "stringValue": "admin_key"
+          },
+          "outcome": {
+            "stringValue": "succeeded"
+          },
+          "principal": {
+            "stringValue": "admin_key:fixture"
+          },
+          "reason": {
+            "stringValue": ""
+          },
+          "schema_version": {
+            "stringValue": "support_action.v1"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T08:00:00Z"
+          },
+          "summary": {
+            "mapValue": {
+              "fields": {
+                "status": {
+                  "integerValue": "200"
+                }
+              }
+            }
+          },
+          "ticket": {
+            "stringValue": ""
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2026-12-01T08:00:00Z",
     "firestore": {

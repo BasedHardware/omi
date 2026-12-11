@@ -6,7 +6,7 @@
     },
     {
       "id": "developer-api-action-items",
-      "sha256": "6ce3fef9d77b661abeb3c0dec78e186523af860869c9dd2c361c22d4e29c6293"
+      "sha256": "8910b25670bf034dd59a3e8f4bfcf80d592226edeb8418189e26a2e2884db930"
     },
     {
       "id": "developer-api-aggregate-rate-limit",
@@ -22,7 +22,7 @@
     },
     {
       "id": "developer-api-conversations",
-      "sha256": "7586b0c58cc545be88a56bccf1b9ede787fe62cd30844ea180df3e3b5a4c5687"
+      "sha256": "40e4202fae809033dd4156f14ae1fcf454f9a030441c5deda6a0470870bac434"
     },
     {
       "id": "developer-api-deletion-before-rate-limit",
@@ -46,15 +46,15 @@
     },
     {
       "id": "developer-api-folders",
-      "sha256": "8641bbbb8196e78f05f26413b79f49f73b43949109b785321c5820533924f155"
+      "sha256": "fcfa781ec311f994dd574baf48da0e7c3afce8862e99f41d1bccb3379722d9e3"
     },
     {
       "id": "developer-api-goal-history",
-      "sha256": "f244092136bfad9682aa43584e29587dd695d1919c98aede977637f3dfc7f040"
+      "sha256": "0d095a1100e08e9c16df12416a25a30b5016e052133389203a8c4198ff0bf113"
     },
     {
       "id": "developer-api-goals",
-      "sha256": "4c4210ac01a83c643adf80b6b515c09a7bdb998741fba72f2a5c543050332629"
+      "sha256": "4cab56325a2167523ad303450e78d2b620babff65967c8a807c970e055f30bcb"
     },
     {
       "id": "developer-api-list-rate-limit",
@@ -86,7 +86,7 @@
     },
     {
       "id": "developer-api-memory-grant-missing",
-      "sha256": "2eb9814fa2437c1d1f09e55a55e1c7cf2f9d9aed0b89bf88f0058836bc59a46a"
+      "sha256": "6b915ce658c387b08c2c9365cea9a9fb5c91e6f8fa2d69763fb46b40f449fc78"
     },
     {
       "id": "developer-api-memory-invalid-category",
@@ -98,23 +98,23 @@
     },
     {
       "id": "developer-api-missing-conversation",
-      "sha256": "b0d533164d02811a8a21991bd244a60cf305da295d5d706d3fd6a676bc78f566"
+      "sha256": "16a774828d93d46a2bbd007537b3e9eda82ac40158408d9d8dd15f0d89f04448"
     },
     {
       "id": "developer-api-missing-goal",
-      "sha256": "becbaca73a7d75104f48f367f7c6597aae11ebc4a05a41279cf4d8ad8e944bf4"
+      "sha256": "ee1bb7ca9d734ebdb66ce26d227510295c32335a20d861a3789369eaf38ffeae"
     },
     {
       "id": "developer-api-missing-recap",
-      "sha256": "e0752a946355329aafb37ad88fd7e48f6e4e8ee2208cf6b71a60fd5a860e386c"
+      "sha256": "305ecbecb39a12d2ed643f3a3d3a00c691c0377026155c7215e259802b4f32f3"
     },
     {
       "id": "developer-api-people",
-      "sha256": "9873073476ed7b4389730841f4e43c788729acd058a86eac9731c0197218c171"
+      "sha256": "2a6db4a8fac7c42893b755480a6df0550b7c065cfc2704ca30f52e4f808fbc30"
     },
     {
       "id": "developer-api-profile-populated",
-      "sha256": "de4c7c2de3bee64f75fa76f268fb650222bd97ced639995b3d1b1546f55ff4ee"
+      "sha256": "c81a19b570895088ff286e1ebd993994434778d1346e953ef3ebe8be75e1114b"
     },
     {
       "id": "developer-api-profile-unknown-parameter",
@@ -122,11 +122,11 @@
     },
     {
       "id": "developer-api-profile",
-      "sha256": "557ac34edff4fe6d4abfcadab65f04a732f3cc0e48f2f24fac9aa92e092a7c45"
+      "sha256": "6af31a57abf827e68f482ca4d8432e49b77ffd0c92acefc9dcb9ec47130d846a"
     },
     {
       "id": "developer-api-recaps",
-      "sha256": "021228848406f4c84f817e36d3ab7104e953f029605c5f5c7d1929d7202f52b2"
+      "sha256": "dd564d47820c4321f37e0fe4807ef5b1d4054df2840a966893c8934981da32c1"
     },
     {
       "id": "developer-api-revoked-cache",
@@ -182,7 +182,7 @@
     },
     {
       "id": "developer-api-screen-activity",
-      "sha256": "8dbc8377c088d283f0f4e4fe1fc8cd69dd59604176b6a0b08b11a86087d1e710"
+      "sha256": "6db92ce5de1ac25cb7c811b5c829028c7d5ce9c44307f1ee96082c80ac94ee97"
     },
     {
       "id": "developer-api-screen-invalid-date",
@@ -190,11 +190,11 @@
     },
     {
       "id": "developer-api-screen-page-cursor",
-      "sha256": "aebe0e7a58fb8f9df53a0011f10ffc7172dfd5c082a18fb238ebc0452bad7423"
+      "sha256": "03536a658d14c6dcf4dbc866b115a12fc9ea2ec81fc18977025fa3dd9dd9d77e"
     },
     {
       "id": "developer-api-screen-populated",
-      "sha256": "3490e62a0ff133190476d41ddf120f4993b3451ebca9896c54caaba6cb761540"
+      "sha256": "90a2d260bc62a3f1f169aed680202934f1ff348dcb90be65d544492465556e1e"
     },
     {
       "id": "developer-api-transcript-rate-limit",
