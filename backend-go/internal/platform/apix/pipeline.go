@@ -113,12 +113,15 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, m *mounted) 
 	}
 	x := &exchange{s: s, m: m, w: w, r: r, requestID: newRequestID(), start: s.clock.Now()}
 	s.metrics.inflight.WithLabelValues(m.unit).Inc()
-	defer x.finish(r.Context())
-	defer x.recovered()
-	x.run()
+	// The request's own context is passed down explicitly: the handler's deadline and a
+	// stream's bound are both derived from it, and the log line outlives it.
+	request := r.Context()
+	defer x.finish(request)
+	defer x.recovered(request)
+	x.run(request)
 }
 
-func (x *exchange) run() {
+func (x *exchange) run(request context.Context) {
 	policy := x.m.route.Policy
 	skew, refused := rules.ClockSkew(x.r.Header.Get("X-Request-Start-Time"), unixSeconds(x.start),
 		x.s.cfg.MaximumAge.Seconds(), x.s.cfg.ClockSkewAllowance.Seconds())
@@ -128,7 +131,7 @@ func (x *exchange) run() {
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
 	// authentication, the gate and the limiter as well as the handler.
-	ctx, cancel := context.WithTimeout(x.r.Context(), x.m.timeout)
+	ctx, cancel := context.WithTimeout(request, x.m.timeout)
 	defer cancel()
 	x.connectionDeadline(ctx, writeGrace)
 
@@ -146,7 +149,7 @@ func (x *exchange) run() {
 		x.write(x.classify(ctx, err))
 		return
 	}
-	x.serve(out)
+	x.serve(request, out)
 }
 
 // readBody reads at most limit bytes. A longer body is a 413 before the handler runs.
@@ -229,7 +232,7 @@ func (x *exchange) orInterrupted(ctx context.Context, r reply) reply {
 
 // serve writes a handler's output. A handler that succeeded is answered with its result
 // even when the deadline passed while it ran: the work is done, and saying 504 would hide it.
-func (x *exchange) serve(out Output) {
+func (x *exchange) serve(request context.Context, out Output) {
 	status := out.Status
 	if status == 0 {
 		status = http.StatusOK
@@ -239,7 +242,7 @@ func (x *exchange) serve(out Output) {
 		reason = ReasonAdminImpersonation
 	}
 	if out.Stream != nil {
-		x.stream(out, status, reason)
+		x.stream(request, out, status, reason)
 		return
 	}
 	x.write(reply{status: status, reason: reason, body: out.Body, header: out.Header})
@@ -282,7 +285,7 @@ func (x *exchange) connectionDeadline(ctx context.Context, grace time.Duration) 
 
 // recovered turns a handler panic into a 500. The stack is logged once, in the request
 // line; the panic value is not, because it can quote request data.
-func (x *exchange) recovered() {
+func (x *exchange) recovered(request context.Context) {
 	if recover() == nil {
 		return
 	}
@@ -299,7 +302,7 @@ func (x *exchange) recovered() {
 		return
 	}
 	if err := conn.Close(); err != nil {
-		x.s.log.LogAttrs(x.r.Context(), slog.LevelWarn, "could not close a connection after a panic",
+		x.s.log.LogAttrs(context.WithoutCancel(request), slog.LevelWarn, "could not close a connection after a panic",
 			slog.String("request_id", x.requestID))
 	}
 }

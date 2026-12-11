@@ -134,7 +134,7 @@ func (x *exchange) limitKey(subject RateSubject) string {
 
 // stream writes a streamed response. Its headers go out first; from then on the status
 // cannot change, so a failure is recorded in the reason alone.
-func (x *exchange) stream(out Output, status int, reason Reason) {
+func (x *exchange) stream(request context.Context, out Output, status int, reason Reason) {
 	header := x.w.Header()
 	for name, value := range out.Header {
 		header.Set(name, value)
@@ -142,7 +142,7 @@ func (x *exchange) stream(out Output, status int, reason Reason) {
 	x.status, x.reason, x.committed = status, reason, true
 	x.w.WriteHeader(status)
 
-	ctx, cancel := context.WithTimeout(x.r.Context(), x.s.cfg.StreamMax)
+	ctx, cancel := context.WithTimeout(request, x.s.cfg.StreamMax)
 	defer cancel()
 	x.connectionDeadline(ctx, 0)
 	controller := http.NewResponseController(x.w)
