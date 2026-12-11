@@ -15,7 +15,8 @@ metered deletion-marker read. Every other read stays in the comparison.
 All 12 vector-routing cases pass. Parityd drains the real Postgres effects
 worker before reading Firestore. Vector reconciliation uses each job's stable
 operation identity and the recorder's synthetic index. The emulator records
-route admission and settlement, including the operation journal. The
+route admission and settlement. The fixture verifies the journal before
+accepting a provider mutation. The
 production provider and remaining effect adapters are tracked in
 [the effects request](requests/effects-job-family.md).
 
@@ -24,6 +25,12 @@ missing-body 422 from the description-based route. Round 9 assigns that route
 to Conversations Write, so the action-items mount now returns 405. The Captain
 must transfer the recording and update both manifests when Conversations
 Write mounts the route. The full mutation gate requires that clean baseline.
+
+## Verification
+
+The comparator caught all 382 of 382 applied mutations in `make parity-selftest UNIT=action-items`.
+The full source-mutation command generated 20 mutants and refused to replay them
+because the retained conversation DELETE fixture keeps the baseline below 1.00.
 
 ## Corpus
 

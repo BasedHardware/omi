@@ -306,6 +306,9 @@ func (v *actionItemVectorFixture) mutate(ctx context.Context, guard queue.Guarde
 	}
 	lsn, acknowledged := v.receipts[mutation.operation]
 	if !acknowledged {
+		if err := v.checkAdmission(ctx, guard, mutation, primary); err != nil {
+			return err
+		}
 		lsn = v.apply(primary, guard.Tenant(), changes)
 		if kind == "delete" {
 			v.apply(mutation.partition, guard.Tenant(), changes)
@@ -383,6 +386,25 @@ func (v *actionItemVectorFixture) reserve(ctx context.Context, guard queue.Guard
 		})
 	})
 	return primary, err
+}
+
+// The provider only accepts an operation with a matching durable admission.
+func (v *actionItemVectorFixture) checkAdmission(ctx context.Context, guard queue.Guarded, mutation actionItemVectorMutation, primary string) error {
+	return v.docs.FencedRead(ctx, guard, guard.Tenant(), func(tx *docstore.Tx) error {
+		var journal struct {
+			Namespace string   `firestore:"primary_namespace"`
+			Kind      string   `firestore:"operation_kind"`
+			IDs       []string `firestore:"affected_ids"`
+		}
+		found, err := tx.Get(mutation.journal, &journal)
+		if err != nil {
+			return err
+		}
+		if !found || journal.Namespace != primary || journal.Kind != mutation.kind || !slices.Equal(journal.IDs, mutation.affectedIDs) {
+			return errors.New("action-items parity vector admission is missing or mismatched")
+		}
+		return nil
+	})
 }
 
 func (v *actionItemVectorFixture) settle(ctx context.Context, guard queue.Guarded, mutation actionItemVectorMutation, lsn int64) error {
