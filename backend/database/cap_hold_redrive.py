@@ -61,6 +61,23 @@ def discover(kind: str, *, limit: int | None = None):
     return rows
 
 
+def choices_cursor(firestore_client=None) -> str | None:
+    """Where the paid-first choices probe resumes. Module-level so the read probe
+    attributes the get to this function rather than to a comprehension."""
+    client = firestore_client or get_firestore_client()
+    stored = client.collection('cap_hold_redrive').document('choices').get(timeout=10).to_dict() or {}
+    after = stored.get('after')
+    return after if isinstance(after, str) else None
+
+
+def set_choices_cursor(after: str | None, firestore_client=None) -> None:
+    """Advance the rotation. Called after the probe classifies its page and
+    before any awaited worker run, so a killed sweep cannot pin the probe on a
+    poison page. ``None`` restarts at the first row."""
+    client = firestore_client or get_firestore_client()
+    client.collection('cap_hold_redrive').document('choices').set({'after': after}, timeout=10)
+
+
 def _aggregation_map(results) -> dict:
     if not results:
         return {}
@@ -82,55 +99,53 @@ def _nonnegative(value) -> float:
 
 
 def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
-    """Authoritative held and backlog totals for one redrive cadence.
+    """Authoritative aged-hold reading for one redrive cadence.
 
-    One indexed holds count, one dated-hold count
-    (``listed_at`` > 0, same index as the oldest row), one oldest ``limit(1)``,
-    and one backlog sum. ``undated_pending`` is the pending count minus that
-    dated count: holds with a missing, non-numeric, or non-positive
-    ``listed_at``. The scheduler sweep is the only caller. An empty population
-    is a real zero, not a missing sample. ``timeout`` bounds each RPC; the
-    default is env-configurable because the fleet count outruns a per-document
-    budget (a fixed 10 s budget failed every sweep with RetryError).
+    One oldest ``limit(1)`` over dated holds, one ``limit(1)`` existence probe
+    only when no dated hold exists, and one backlog sum. The fleet counts that
+    used to be here scanned about 18.9k index pages per attempt; the census
+    stock ``omi_batch_pipeline_census_state_units{machine="cap_hold"}`` is the
+    pending count now (ruling: reuse the census COUNT).
+
+    ``has_pending`` separates "no pending holds" from "pending holds with no
+    positive listed_at", which the age gauge reports as the -1 sentinel. The
+    scheduler sweep is the only caller. An empty population is a real zero, not
+    a missing sample. ``timeout`` bounds each RPC; the default is
+    env-configurable because a fleet aggregation outruns a per-document budget.
     """
     client = firestore_client or get_firestore_client()
     budget = _snapshot_timeout(timeout)
     pending = list(PENDING_STATES)
-    holds = client.collection_group('stt_cap_holds').where(filter=firestore.FieldFilter('state', 'in', pending))
-    totals = _aggregation_map(holds.count(alias='count').get(timeout=budget))
-    dated_totals = _aggregation_map(
+    dated = (
         client.collection_group('stt_cap_holds')
         .where(filter=firestore.FieldFilter('state', 'in', pending))
         .where(filter=firestore.FieldFilter('listed_at', '>', 0))
-        .count(alias='dated')
-        .get(timeout=budget)
     )
-    oldest_rows = list(
-        client.collection_group('stt_cap_holds')
-        .where(filter=firestore.FieldFilter('state', 'in', pending))
-        .where(filter=firestore.FieldFilter('listed_at', '>', 0))
-        .order_by('listed_at')
-        .limit(1)
-        .stream(timeout=budget)
-    )
+    oldest_rows = list(dated.order_by('listed_at').limit(1).stream(timeout=budget))
     oldest = None
     if oldest_rows:
         listed = (oldest_rows[0].to_dict() or {}).get('listed_at')
         if not isinstance(listed, bool) and isinstance(listed, (int, float)) and listed > 0:
             oldest = float(listed)
+    has_pending = bool(oldest_rows)
+    if not has_pending:
+        # One read asks only whether any pending hold exists at all, so an
+        # undated population still reports the age sentinel instead of zero.
+        probe = (
+            client.collection_group('stt_cap_holds')
+            .where(filter=firestore.FieldFilter('state', 'in', pending))
+            .limit(1)
+            .stream(timeout=budget)
+        )
+        has_pending = any(True for _ in probe)
     backlog = _aggregation_map(
         client.collection_group('processing_backlog')
         .where(filter=firestore.FieldFilter('state', '==', 'processing'))
         .sum('count', alias='items')
         .get(timeout=budget)
     )
-    pending_count = int(_nonnegative(totals['count']))
-    dated_count = int(_nonnegative(dated_totals['dated']))
     return {
-        'pending_count': pending_count,
         'oldest_listed_at': oldest,
-        # Two aggregations are not one transaction. A hold that appears only in
-        # the dated count cannot make this gauge negative.
-        'undated_pending': max(0, pending_count - dated_count),
+        'has_pending': has_pending,
         'backlog_items': int(_nonnegative(backlog['items'])),
     }

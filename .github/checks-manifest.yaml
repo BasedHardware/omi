@@ -9,6 +9,16 @@
 # from Hygiene job logs (97 PR runs up to 2026-12-09). run_checks.py rejects a
 # fast check without that value or over 3 s. Whole-repo scans stay `local: ci`.
 checks:
+  - id: openai-gateway-boundary
+    command: ["python3", ".github/scripts/check_openai_gateway_boundary.py"]
+    triggers: ["backend/**/*.py", "backend-go/**/*.go", ".github/scripts/check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-7488: reject new backend OpenAI SDK access and direct API URLs outside the gateway"
+  - id: openai-gateway-boundary-tests
+    command: ["python3", ".github/scripts/test_check_openai_gateway_boundary.py"]
+    triggers: [".github/scripts/check_openai_gateway_boundary.py", ".github/scripts/test_check_openai_gateway_boundary.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-7488: direct LangChain client imports from submodules must count against the gateway boundary"
   - id: notifications-job-image-only-tests
     command: ["python3", ".github/scripts/test_notifications_job_image_only.py"]
     triggers: ["backend/scripts/notifications_job_image_only*.py", "backend/scripts/render_backend_runtime_env.py", "backend/scripts/verify-llm-gateway-serving.py", "backend/deploy/runtime_env.yaml", "backend/deploy/runtime_env/**", ".github/scripts/test_notifications_job_image_only.py", ".github/workflows/gcp_notifications_job.yml", ".github/checks-manifest.yaml"]
@@ -29,6 +39,11 @@ checks:
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-6559: prove the production env rehearsals and isolated fixture inverses are server-dry-run only and refuse drift"
+  - id: worker-env-primary-tests
+    command: ["python3", ".github/scripts/test_worker_env_primary.py"]
+    triggers: [".github/scripts/worker_env_primary.py", ".github/scripts/test_worker_env_primary.py", ".github/scripts/worker_depth_only.py", ".github/scripts/worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
+    lanes: ["local", "ci"]
+    reason: "SCA-5990: prove the primary-only env CAS writes only the primary, takes its value from the reviewed chart, refuses CAS or T4 drift and runs the rehearsed inverse on a failed roll"
   - id: pusher-image-only-tests
     command: ["python3", ".github/scripts/test_pusher_image_only.py"]
     triggers: [".github/scripts/pusher_*.py", "backend/scripts/verify_pusher_live_deployment_gate.py", "backend/scripts/verify_pusher_promotion_evidence.py", ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/gcp_backend_pusher_auto_deploy.yml", ".github/scripts/test_pusher_image_only.py", ".github/checks-manifest.yaml"]
@@ -1359,6 +1374,16 @@ checks:
     triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the change-note retention cap must keep counting only references outside changes/ and pruning oldest first"
+  - id: pipeline-docs
+    command: ["python3", ".github/scripts/check_pipeline_docs.py"]
+    triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
+  - id: pipeline-docs-tests
+    command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
+    triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
@@ -1826,6 +1851,11 @@ checks:
     triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verifies batch shadow chart isolation, default disablement, read limits and migration identity"
+  - id: backend-go-fetch-retry-contract
+    command: ["python3", ".github/scripts/test_backend_go_fetch_retry.py"]
+    triggers: ["backend-go/Makefile", "backend-go/scripts/retry-download.sh", ".github/scripts/test_backend_go_fetch_retry.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Backend Go Checks run 48674672607 attempt 1 failed make check on a proxy stream reset while building the pinned golangci-lint and attempt 2 of the same commit passed; the go command downloads each missing module once without retrying, so the check's build inputs must be fetched through a bounded retry before the checks run and the checks themselves must stay un-retried"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]

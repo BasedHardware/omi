@@ -122,6 +122,17 @@ telemetry silence. Staged transcript loss and account erasure have separate
 deadlines. The account erasure census uses the original `changed_at` for
 unresolved `account_deleted` late-sweep rows, including retained dead letters.
 
+`omi-flow-cap-paid-hold-age` reads `omi_held_content_paid_oldest_age_seconds`:
+the oldest held item the redrive examined for an eligible **paid** owner in its
+latest sweep, and 0 when that sweep examined none. It is a rotating sample over
+the owners the redrive can serve, never the parked or free stock, so read it with
+`max_over_time` and gate it on `omi_held_content_paid_observed_at_seconds`; a
+replica that stopped sweeping must not page for a hold it has since drained. A
+seven-day reading means a paid owner's audio is waiting on its own choice or
+allowance, not on discovery. The fleet-wide `omi_held_content_oldest_age_seconds`
+is a different number: it includes parked earlier-month stock and Free holds, so
+it is not evidence of a paid owner waiting.
+
 ## Hourly waiting-age distribution
 
 `batch-stock-census-ages` runs at minute five UTC. Its authenticated request

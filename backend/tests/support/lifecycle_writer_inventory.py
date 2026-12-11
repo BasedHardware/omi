@@ -1,6 +1,19 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # These are ephemeral transport outcomes. No socket reply writes a conversation lifecycle.
+    'utils/batch_pipeline/pendant_journal_routes.py': [
+        ('routes.answer', 'status', "'conflict'", ('status', 'version')),
+        ('routes.answer', 'status', "'held'", ('status', 'version')),
+        ('routes.answer', 'status', "'invalid'", ('status', 'version')),
+        ('routes.answer', 'status', "'retry'", ('status', 'version')),
+        ('routes.upload', 'status', "'retry'", ('status', 'version')),
+        ('routes.upload', 'status', "'too_large'", ('status', 'version')),
+    ],
+    # Each returned state describes a source range in the response payload.
+    'utils/batch_pipeline/pendant_journal_transport.py': [
+        ('handle', 'state', 's', ('state',)),
+    ],
     # Plugin Transport v2 scope TTL map; unrelated to conversation or job status.
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
@@ -52,6 +65,28 @@ FIELD_SITES = {
             "'owner_cancelled' if cancelled else 'go_session_receipt'",
             ('engine', 'engine_epoch', 'expires_at', 'job_id', 'status'),
         ),
+    ],
+    # Go Batch Phase 2a: a native recording's ledger fence, written before workerd sees its
+    # audio, and the Python record obligation closed once workerd reports it published.
+    'utils/batch_pipeline/go_native_record.py': [
+        (
+            '_claim.body',
+            'status',
+            "'go_session_receipt'",
+            (
+                'claim_token',
+                'engine',
+                'engine_epoch',
+                'job_id',
+                'kind',
+                'routed_at',
+                'status',
+                'submit_lease_until',
+                'submit_state',
+                'upload_revision',
+            ),
+        ),
+        ('_close.body', 'state', "'committed'", ('completed_at', 'merge_pending', 'state')),
     ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
@@ -4281,26 +4316,6 @@ FIELD_SITES = {
             'MemoryItemStatus.superseded.value',
             ('status', 'target_memory_ids'),
         )
-    ],
-    'utils/memory/projections.py': [
-        (
-            'rebuild_memory_memory_projections',
-            'status',
-            "'active'",
-            ('content', 'content_hash', 'memory_id', 'predicate', 'projection_source', 'status'),
-        ),
-        (
-            'rebuild_memory_memory_projections',
-            'status',
-            '_status(fact)',
-            ('content', 'evidence_count', 'memory_id', 'projection_source', 'status'),
-        ),
-        (
-            'rebuild_memory_memory_projections',
-            'status',
-            '_status(fact)',
-            ('content', 'memory_id', 'projection_source', 'status'),
-        ),
     ],
     'utils/memory/required_promotion.py': [
         (

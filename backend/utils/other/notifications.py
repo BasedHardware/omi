@@ -525,6 +525,8 @@ async def start_cron_job() -> None:
             _record_daily_summary_fallback(
                 from_mode='run_locked', to_mode='run_unlocked', reason='other', outcome='degraded'
             )
+            # An acquire may have reached Redis before its reply was lost.
+            await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
         else:
             if not acquired:
                 logger.warning(
@@ -556,8 +558,11 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
         return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
     except Exception as error:
         logger.warning('notifications_job_run_lock_acquire_retry error=%s', error)
-    await asyncio.sleep(_RUN_LOCK_RETRY_DELAY_SECONDS)
-    return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+        await asyncio.sleep(_RUN_LOCK_RETRY_DELAY_SECONDS)
+        if await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token):
+            return True
+        # The retry may have found the lease from the first SET.
+        raise
 
 
 async def _run_push_passes(run_locked: bool) -> None:

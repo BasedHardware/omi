@@ -5,7 +5,7 @@ transcribed speech. The preview uses one managed GPT-6 Luna attempt with
 at most 1,024 input tokens and 32 output tokens. The gateway rate card bounds
 the estimated cost at $0.00012160 per eligible conversation. The existing
 Home and detail refreshes read the title from the same conversation.
-See the [pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [pipeline contract](../conversations-v3.md#recording-derived-conversations-v3).
 
 ## Production readback
 

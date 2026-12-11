@@ -1,0 +1,3 @@
+environment: prod
+# Live settings read omi-uc1, as the Python pusher does. Unused while settings: fixed.
+firestoreDatabaseId: "omi-uc1"
