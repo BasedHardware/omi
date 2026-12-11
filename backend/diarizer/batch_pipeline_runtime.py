@@ -34,6 +34,7 @@ from utils.observability.firestore_probe_export import register_probe_collectors
 from utils.stt.allowance_metrics import COLLECTORS as ALLOWANCE_WATCH_COLLECTORS
 from database.batch_pipeline_upload_metrics import COLLECTORS as UPLOAD_COLLECTORS
 from database.guarded_scan import COLLECTORS as SCAN_LOOP_COLLECTORS
+from database.batch_pipeline_staging import RESULT_RESERVATION_COLLECTORS
 from config.batch_pipeline import worker_pipeline_depth, worker_processes
 from config.go_batch import compute_endpoint
 from diarizer.batch_pipeline_mps import MPS_DIRECTORY_ENV, mps_daemon
@@ -194,6 +195,8 @@ def health_server(
     for collector in ALLOWANCE_WATCH_COLLECTORS:  # batch_gpu observations live in the default registry
         registry.register(collector)
     for collector in UPLOAD_COLLECTORS:
+        registry.register(collector)
+    for collector in RESULT_RESERVATION_COLLECTORS:
         registry.register(collector)
     registry.register(TRANSITIONS)
     registry.register(DURATION)

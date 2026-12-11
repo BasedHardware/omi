@@ -5,6 +5,7 @@ from utils.observability.stt_cap_dispatch import DispatchPath, DispatchReason, r
 from dataclasses import fields
 import time
 
+from database.batch_pipeline_staging import ResultReservationUnavailable
 from database.batch_pipeline_policy import load_stage_policy, UnpinnedPolicyRefused
 from config.batch_paid_attempt import retryable
 from database.batch_pipeline_paid_attempt import mark_spent
@@ -203,20 +204,23 @@ def redrive_one(
                     )
                     else 'fenced'
                 )
-            return (
-                'reconciled'
-                if protocol.settle(
-                    sid,
-                    token,
-                    plan_digest,
-                    clock(),
-                    uri,
-                    outcome=outcome,
-                    measured_held_vad_speech_seconds=measured,
-                    independent_silence=independent_silence,
+            try:
+                return (
+                    'reconciled'
+                    if protocol.settle(
+                        sid,
+                        token,
+                        plan_digest,
+                        clock(),
+                        uri,
+                        outcome=outcome,
+                        measured_held_vad_speech_seconds=measured,
+                        independent_silence=independent_silence,
+                    )
+                    else 'fenced'
                 )
-                else 'fenced'
-            )
+            except ResultReservationUnavailable:
+                pass  # Continue through the existing missing-result disposition.
         if clock() - marker['started_at'] > 900:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             if protocol.settle(sid, token, plan_digest, clock(), failure=failure):
@@ -453,16 +457,19 @@ def prepared_independent_one(
                     )
                     else 'fenced'
                 )
-            changed = protocol.settle(
-                sid,
-                token,
-                clock(),
-                uri,
-                outcome=outcome,
-                measured_held_vad_speech_seconds=result_vad_evidence(payload),
-                independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
-            )
-            return 'reconciled' if changed else 'fenced'
+            try:
+                changed = protocol.settle(
+                    sid,
+                    token,
+                    clock(),
+                    uri,
+                    outcome=outcome,
+                    measured_held_vad_speech_seconds=result_vad_evidence(payload),
+                    independent_silence=payload.get('words_provider') == 'independent_empty_strict_vad',
+                )
+                return 'reconciled' if changed else 'fenced'
+            except ResultReservationUnavailable:
+                pass  # Continue through the existing missing-result disposition.
         if clock() - recovery.get('started_at', 0) > 900:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             if protocol.settle(sid, token, clock(), failure=failure):

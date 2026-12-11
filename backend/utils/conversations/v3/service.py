@@ -41,6 +41,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     boundary_seconds,
     capture_continuity_enabled,
+    head_set_aside_filters,
     live_title_enabled,
     max_window_seconds,
     settle_older_enabled,
@@ -469,6 +470,11 @@ async def _load_live_batch(
         if not attempts:
             raise Conflict('v3_derived_budget')
     overflow = None
+    # The pending recording whose own lane (one pending seed, no unlocked seed) overflowed a closure budget, and
+    # whether this pass's lane without a pending seed loaded nothing at all: no open window and no unlocked row.
+    # Only then was the overflowing load the head's closure and nothing else, so only then does it answer for the
+    # park. Beside an open window the two could overflow together while each fits alone.
+    head, bare = None, False
     for index, options in enumerate(attempts):
         try:
             extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
@@ -483,16 +489,24 @@ async def _load_live_batch(
                 db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
             )
         except Conflict as error:
+            if str(error) in budget_reasons and unlocked_page is not None:
+                error.pulled = tuple(sorted(unlocked_page.fenced))
+            if str(error) in budget_reasons and _seed_limits(options) == (1, 0) and unlocked_page is not None:
+                # Not when this very load also held an open window (one that opened since the other lane ran),
+                # or pulled a set-aside head back in: the overflow is then not the seed's own.
+                own = not unlocked_page.independent and not unlocked_page.fenced
+                head = unlocked_page.pending_ids[0] if own and len(unlocked_page.pending_ids) == 1 else None
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
-                raise
+                raise _pinned(error, head, bare)
             overflow = error
             await _renew_lease(uid, 'builder', token, clock)
         else:
             if _lane_without_seed(options, unlocked_page):
+                bare = bare or not (options['pending_limit'] or result[0] or result[1])
                 # A lane with nothing of its own to load is not progress: the overflow still stands and
                 # an empty commit would clear the park. Try the other lane, or park on the overflow.
                 if index == len(attempts) - 1:
-                    raise overflow or Conflict('v3_derived_budget')
+                    raise _pinned(overflow or Conflict('v3_derived_budget'), head, bare)
                 continue
             size = options.get('pending_limit', 32)
             if size < 32:
@@ -501,6 +515,14 @@ async def _load_live_batch(
             # Only a pass that seeded pending rows may change the remembered pending page.
             return (*result, size or None)
     raise AssertionError('bounded pending batch sizes are empty')
+
+
+def _pinned(error, head, bare):
+    """``error`` naming the pending recording it is pinned on (Conflict.head), when the pass proved one: the lane
+    without the pending seed loaded nothing (``bare``), so the overflowing load was the head's closure alone."""
+    if str(error) in store.HEAD_BUDGET_REASONS:
+        error.head = head if bare else None
+    return error
 
 
 def _smaller_seed_ceiling(error, page, ceiling=None):
@@ -599,7 +621,20 @@ def _quarantine_park(error, pending_limit, page):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
     found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
-    return {'quarantine': found} if found else {}
+    if found:
+        return {'quarantine': found}
+    # A park pinned on one pending recording (a closure budget: _load_live_batch; a deleted target: the commit's
+    # _deleted_head): record_blocked counts its run.
+    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
+    if back:
+        # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
+        return {'pulled': tuple(back)}
+    if filtering and error.head:
+        return {'head': error.head}
+    # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
+    pulled = error.pulled if filtering else ()
+    return {'pulled': pulled} if pulled else {}
 
 
 def _reached(starts, recordings, existing, planned, neighbours=None):
