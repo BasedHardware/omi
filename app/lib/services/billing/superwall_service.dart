@@ -29,6 +29,9 @@ abstract final class SuperwallService {
   /// decline paywall there (today's paywall offers monthly at that moment).
   static const checkoutAbandonedPlacement = 'omi_checkout_abandoned';
 
+  /// The subscription cancel flow (`SuperwallCancelPage`): Superwall draws it, the app does the work.
+  static const cancelPlacement = 'omi_cancel';
+
   /// The Superwall entitlement both products grant; a paid Omi plan holds it.
   static const entitlement = 'pro';
 

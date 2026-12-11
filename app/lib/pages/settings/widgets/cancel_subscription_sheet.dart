@@ -15,6 +15,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
+import 'package:omi/pages/settings/widgets/superwall_cancel_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -50,7 +51,11 @@ class CancelSubscriptionFlow extends StatefulWidget {
   /// The page Check My Omi opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
 
-  static Future<bool?> show(BuildContext context) {
+  /// The Superwall-drawn flow for the readers it has a screen for ([SuperwallCancelPage]); this flow for
+  /// everyone else, and whenever Superwall shows nothing.
+  static Future<bool?> show(BuildContext context) async {
+    final served = await SuperwallCancelPage.showInstead(context);
+    if (served != null || !context.mounted) return served;
     return Navigator.of(context).push<bool>(omiPageRoute(builder: (_) => const CancelSubscriptionFlow()));
   }
 
@@ -173,7 +178,7 @@ const _deviceCheckReasons = {'not_using_enough', 'audio_quality'};
 /// A connected or remembered Omi. Uses the provider's capability-normalized identity (an OmiGlass that
 /// advertises as Omi resolves as OpenGlass) and falls back to the saved pairing before the provider
 /// hydrates it. Without an Omi, Device Settings has nothing to check.
-bool _hasOmi(DeviceProvider? device) {
+bool cancelFlowHasOmi(DeviceProvider? device) {
   final normalized = device?.capabilityNormalizedDevice;
   final identity = normalized != null && normalized.id.isNotEmpty ? normalized : SharedPreferencesUtil().btDevice;
   return identity.id.isNotEmpty && DeviceConnectionFactory.resolveDeviceType(identity) == DeviceType.omi;
@@ -208,8 +213,9 @@ class _CancelFeedbackStep extends StatelessWidget {
     void next() => routeToPage(context, _CancelConfirmStep(flow: flow));
     final reason = flow.reason;
     final field = LeaveFlowTextField(controller: flow.details, maxLength: 300);
-    final offerCheck =
-        reason != null && _deviceCheckReasons.contains(reason) && context.select<DeviceProvider?, bool>(_hasOmi);
+    final offerCheck = reason != null &&
+        _deviceCheckReasons.contains(reason) &&
+        context.select<DeviceProvider?, bool>(cancelFlowHasOmi);
 
     return LeaveFlowStepScaffold(
       step: 1,
@@ -254,7 +260,6 @@ class _CancelFeedbackStep extends StatelessWidget {
 }
 
 /// When the free trial of [sub] ends, while it is still running; null for a paid subscription (the usual flow).
-@visibleForTesting
 DateTime? cancelFlowTrialEnd(Subscription? sub, DateTime now) {
   final end = sub?.trialEnd;
   if (sub == null || end == null || sub.status != SubscriptionStatus.active || !sub.plan.isPaid) return null;
