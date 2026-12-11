@@ -68,9 +68,7 @@ type Minter interface {
 // Referrals is the referral program's hook into sign-in. The default does nothing
 // (docs/ports/authsession/requests/referral-claim-port.md).
 type Referrals interface {
-	// Accept checks a referral cookie and returns the code to carry through the flow.
-	Accept(cookie string) (code string, ok bool)
-	// Claim grants the referral to a newly created account. A failure does not fail sign-in.
+	// Claim grants a referral carried by a stored grant to a newly created account.
 	Claim(ctx context.Context, call apix.Call, uid, code string) error
 }
 
@@ -120,11 +118,8 @@ func (p Ports) Validate() error {
 	return nil
 }
 
-// NoReferrals is the Referrals port that accepts nothing and claims nothing.
+// NoReferrals leaves referral grants to the referral program.
 type NoReferrals struct{}
-
-// Accept accepts no cookie.
-func (NoReferrals) Accept(string) (string, bool) { return "", false }
 
 // Claim does nothing.
 func (NoReferrals) Claim(context.Context, apix.Call, string, string) error { return nil }

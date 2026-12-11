@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -274,6 +278,45 @@ func TestUnitMountsFiveRoutesEachWithAFullPolicy(t *testing.T) {
 	}
 }
 
+func TestAuthorizeRefusalThroughHTTPShell(t *testing.T) {
+	t.Parallel()
+	api := apitest.Open(t, Unit(testPorts(t)), apitest.Deps{
+		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/auth/authorize?provider=unsupported&redirect_uri=omi://auth/callback", nil)
+	rec := httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, req)
+
+	var body struct {
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusBadRequest || body.Detail != "Unsupported provider" {
+		t.Fatalf("authorize returned %d, %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAuthorizeServesExpiredLinkPageThroughHTTPShell(t *testing.T) {
+	t.Parallel()
+	api := apitest.Open(t, Unit(testPorts(t)), apitest.Deps{
+		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/auth/authorize?provider=google&redirect_uri="+testRedirect, nil)
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	api.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest ||
+		rec.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-store" ||
+		rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) ||
+		rec.Body.String() != rules.LinkExpiredPage() {
+		t.Fatalf("authorize returned %d, headers %v, body %q", rec.Code, rec.Header(), rec.Body)
+	}
+}
+
 func TestUnitDoesNotMountWithAMissingPort(t *testing.T) {
 	t.Parallel()
 	breaks := map[string]func(p *Ports){
@@ -378,8 +421,8 @@ func TestRequestWithoutAFormDefaultsAreFastAPIs(t *testing.T) {
 	}
 	authorize, refusal := decodeAuthorize(input(
 		map[string][]string{"provider": {"google"}, "redirect_uri": {testRedirect}, "state": {""}},
-		map[string]string{"accept": "text/html", "cookie": "omi_desktop_referral=ref1.a.b"}, ""))
-	if refusal != nil || !authorize.stated || authorize.state != "" || !authorize.acceptsHTML || authorize.cookie != "ref1.a.b" {
+		map[string]string{"accept": "text/html"}, ""))
+	if refusal != nil || !authorize.stated || authorize.state != "" || !authorize.acceptsHTML {
 		t.Errorf("authorize: %+v", authorize)
 	}
 }
@@ -396,12 +439,12 @@ func TestEncodedResponsesAreNeverCacheable(t *testing.T) {
 		if out.Header["Cache-Control"] != "no-store" {
 			t.Errorf("%s: headers %v", name, out.Header)
 		}
-		if strings.Contains(name, "page") != (out.Stream != nil && out.Header["Content-Type"] == "text/html; charset=utf-8") {
+		if strings.Contains(name, "page") != (string(out.Raw) == "<html>" && out.Header["Content-Type"] == "text/html; charset=utf-8") {
 			t.Errorf("%s: a page is HTML sent as it is, anything else is JSON", name)
 		}
 	}
 	to := encodeRedirect(redirect{location: "https://provider.example.test/consent"})
-	if to.Status != 307 || to.Header["Location"] == "" || to.Stream != nil || to.Body != nil {
+	if to.Status != 307 || to.Header["Location"] == "" || to.Raw != nil || to.Body != nil {
 		t.Errorf("redirect %+v", to)
 	}
 	if storeDown().Status != 503 || storeDown().Header["Retry-After"] == "" {
