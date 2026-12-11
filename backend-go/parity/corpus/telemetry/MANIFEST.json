@@ -82,11 +82,11 @@
     },
     {
       "id": "telemetry-aggregates-one-day",
-      "sha256": "b47744f0f0702d025b2ec9a45dc787ed7f733e6177d605504d701a39e4bfa34e"
+      "sha256": "9f76ea8b12b425609a57bca6d22517d28c2497ac03d145f2d4245582f1cf4fbd"
     },
     {
       "id": "telemetry-aggregates-production-channel",
-      "sha256": "d051bba7c614951f5db545e274b31bac2647f8f605b80336856678034f01eae9"
+      "sha256": "e10c5e4f16350aaad858b02240b0ea39058c12aee947f139d505e338607414f6"
     },
     {
       "id": "telemetry-aggregates-unknown-channel",
@@ -190,11 +190,11 @@
     },
     {
       "id": "telemetry-csat-rating-comment-above-configured-threshold",
-      "sha256": "786be21f85045626ea4d91358d1937ed21181abb9638bcaef118ca7a38e72485"
+      "sha256": "a1fa6c37aa528980d07db9c3fad360d7120e1f78ce1ab970b81e7570b1113c15"
     },
     {
       "id": "telemetry-csat-rating-created",
-      "sha256": "e9ad3f52aaf53ed03062654f24fe312ce3680a4bc22f132f8cb9368c5c17d5db"
+      "sha256": "6916aa4f9788e07d59a169aed8b5e9fb71108445083aa7ab17fb5c8276ab34f8"
     },
     {
       "id": "telemetry-csat-rating-no-authorization",
@@ -206,7 +206,7 @@
     },
     {
       "id": "telemetry-csat-rating-score-a-bool",
-      "sha256": "fe6a6d3288d4a27f46141fa51ae2c684ebe963d7ba3329028dcc6c88d052b6e7"
+      "sha256": "cc1bf7d8bc4e014b86a4124735388617d12464b3e4db8e5233b0a44874d50efb"
     },
     {
       "id": "telemetry-csat-rating-score-six",
@@ -446,7 +446,7 @@
     },
     {
       "id": "telemetry-t10-enroll-channel-beta",
-      "sha256": "83e7703ce087f2d39b1190226965390585546e9dde7393bd93575ac1d016626f"
+      "sha256": "ce751ffc94e97043e2f62c159ff5a1482ed034a500015b6863431dc9147bc1c7"
     },
     {
       "id": "telemetry-t11-admin-create-malformed-and-unauthenticated",
@@ -458,7 +458,7 @@
     },
     {
       "id": "telemetry-t12-admin-create-blank-id",
-      "sha256": "a160bc3b54a01f60edd899a8c460fe41e549abbd40a4b7e29314fb995b90ba26"
+      "sha256": "11777e2559abf084cf6b5482b83e9b7c79fc43a1b03d1a83c8e77d5069acef1f"
     },
     {
       "id": "telemetry-t3-aggregates-roster-by-row-actor",

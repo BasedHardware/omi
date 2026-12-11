@@ -45,10 +45,6 @@
       "sha256": "cd129d12ceb967784c0bd55a5f65ccccbb3a454ef27793f877510c90d6934050"
     },
     {
-      "id": "action-items-conversation-delete",
-      "sha256": "79340bc1412b0f9017370ac3af31cf40bb2f7b1c10ddc92ae474646f142d12ad"
-    },
-    {
       "id": "action-items-conversation-items-deleted-conversation",
       "sha256": "b314f291eaf143a37361bdb1ad192118e3e9729ba2a180533feb61a0a206cd0e"
     },
