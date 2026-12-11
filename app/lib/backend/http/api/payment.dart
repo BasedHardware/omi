@@ -166,7 +166,7 @@ Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/paymen
 /// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
 /// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
 /// An older backend without this route has no experiments. Null means the read failed.
-Future<Map<String, dynamic>?> getOnboardingPaywallTests({required bool assign}) async {
+Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests({required bool assign}) async {
   try {
     final response = await makeApiCall(
       url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
@@ -181,12 +181,12 @@ Future<Map<String, dynamic>?> getOnboardingPaywallTests({required bool assign}) 
   }
 }
 
-Map<String, dynamic>? onboardingPaywallTestsFromResponse(int status, String body) {
+wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse(int status, String body) {
   if (status != 200 && status != 404) return null;
   final decoded = jsonDecode(body);
   if (decoded is! Map<String, dynamic>) return null;
-  if (status == 404) return decoded['detail'] == 'Not Found' ? const {} : null;
-  return decoded;
+  if (status == 200) return wire.GeneratedOnboardingPaywallTestsResponse.fromJson(decoded);
+  return decoded['detail'] == 'Not Found' ? const wire.GeneratedOnboardingPaywallTestsResponse() : null;
 }
 
 /// The decline-moment arm for this reader, asked once they are back from the yearly checkout without

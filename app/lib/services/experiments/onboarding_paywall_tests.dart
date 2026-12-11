@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// The two onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
@@ -19,12 +20,12 @@ class OnboardingPaywallArms {
 
   bool get yearlyOnly => trialTerms == TrialTerms.yearlyOnly;
 
-  static OnboardingPaywallArms fromJson(Map<String, dynamic> json) {
-    final terms = json['trial_terms'];
-    final placement = json['placement'];
+  static OnboardingPaywallArms fromWire(wire.GeneratedOnboardingPaywallTestsResponse response) {
+    final terms = response.trialTerms;
+    final placement = response.placement;
     return OnboardingPaywallArms(
-      trialTerms: TrialTerms.arms.contains(terms) ? terms as String : null,
-      placement: placement is String && placement.isNotEmpty ? placement : null,
+      trialTerms: TrialTerms.arms.contains(terms) ? terms : null,
+      placement: placement != null && placement.isNotEmpty ? placement : null,
     );
   }
 }
@@ -52,8 +53,8 @@ abstract final class OnboardingPaywallTests {
   static Future<OnboardingPaywallArms?> read({required bool assign}) async {
     final override = debugRead;
     if (override != null) return override(assign: assign);
-    final json = await payment_api.getOnboardingPaywallTests(assign: assign);
-    return json == null ? null : OnboardingPaywallArms.fromJson(json);
+    final response = await payment_api.getOnboardingPaywallTests(assign: assign);
+    return response == null ? null : OnboardingPaywallArms.fromWire(response);
   }
 
   /// Test seam: replaces the server read.

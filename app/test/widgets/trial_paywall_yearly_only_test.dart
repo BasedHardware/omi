@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/payment.dart' show onboardingPaywallTestsFromResponse;
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -141,7 +142,7 @@ void main() {
     OnboardingPaywallTests.debugRead = ({required bool assign}) async {
       asked.add(assign);
       await hold?.future;
-      return OnboardingPaywallArms.fromJson({'trial_terms': arm});
+      return OnboardingPaywallArms.fromWire(wire.GeneratedOnboardingPaywallTestsResponse(trialTerms: arm));
     };
   }
 
@@ -285,8 +286,14 @@ void main() {
   });
 
   test('the legacy missing route and a successful empty response keep the original terms', () {
-    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}'), isEmpty);
-    expect(onboardingPaywallTestsFromResponse(200, '{}'), isEmpty);
+    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}'),
+        isA<wire.GeneratedOnboardingPaywallTestsResponse>());
+    final empty = onboardingPaywallTestsFromResponse(200, '{}')!;
+    expect(empty.trialTerms, isNull);
+    expect(empty.placement, isNull);
+    final assigned = onboardingPaywallTestsFromResponse(200, '{"trial_terms":"yearly_only","placement":"both"}')!;
+    expect(assigned.trialTerms, TrialTerms.yearlyOnly);
+    expect(assigned.placement, 'both');
     expect(onboardingPaywallTestsFromResponse(404, '{"detail":"missing reader"}'), isNull);
     expect(onboardingPaywallTestsFromResponse(503, '{}'), isNull);
     expect(onboardingPaywallTestsFromResponse(200, '[]'), isNull);
