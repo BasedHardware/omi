@@ -21,7 +21,7 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 	if owner != t.owner {
 		return nil, ErrOwnerMismatch
 	}
-	query, err := t.childScanQuery(parent, scan)
+	query, err := childScanQuery(t.store.client, parent, scan)
 	if err != nil {
 		return nil, err
 	}
@@ -41,9 +41,9 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 	return result, nil
 }
 
-func (t *Tx) childScanQuery(parent Ref, scan GroupScan) (firestore.Query, error) {
-	doc := t.store.client.Doc(parent.path)
-	if doc == nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 ||
+func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (firestore.Query, error) {
+	doc := client.Doc(parent.path)
+	if doc == nil || !scan.validPage() || len(scan.Fields) == 0 ||
 		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
 		return firestore.Query{}, ErrPath
 	}
@@ -59,9 +59,9 @@ func (t *Tx) childScanQuery(parent Ref, scan GroupScan) (firestore.Query, error)
 		}
 		query = query.OrderBy(order.Field, direction)
 	}
-	query = query.OrderBy(firestore.DocumentID, firestore.Asc)
+	query = scan.orderPage(query)
 	if scan.AfterPath != "" {
-		cursor := t.store.client.Doc(scan.AfterPath)
+		cursor := client.Doc(scan.AfterPath)
 		if cursor == nil || cursor.Parent.Path != collection.Path || len(scan.After) != len(scan.Orders) {
 			return firestore.Query{}, ErrPath
 		}

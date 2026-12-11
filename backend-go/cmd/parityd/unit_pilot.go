@@ -14,9 +14,9 @@ import (
 
 // The pilot unit is the harness's fixture (internal/api/pilot). The shared HTTP shell
 // (internal/platform/apix) cannot serve a unit yet, so this file mounts a plain http.Handler
-// and stands in for the shell's authentication and request capability itself. A unit built on
-// the shell registers the same way and returns k.Serve(unit, deps) instead.
-var _ = register("pilot", func(k *Kit) (Mount, error) {
+// and stands in for the shell's authentication and request capability itself. A unit on the shell
+// returns k.Serve(unit, deps).
+func mountPilot(k *Kit) (Mount, error) {
 	unit := &pilotUnit{kit: k, store: pilotstore.New(k.Docs, k.Redis, k.Clock)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v3/memories", unit.list)
@@ -25,7 +25,7 @@ var _ = register("pilot", func(k *Kit) (Mount, error) {
 		Routes:  []Route{{Method: http.MethodGet, Pattern: "/v3/memories"}, {Method: http.MethodPost, Pattern: "/v3/memories"}},
 		Handler: mux,
 	}, nil
-})
+}
 
 type pilotUnit struct {
 	kit   *Kit

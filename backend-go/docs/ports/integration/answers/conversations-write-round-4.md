@@ -1,0 +1,8 @@
+# Conversation writes
+
+- [Design directory](../../conversations-write/requests/docs-dir-name.md). Keep both names. Archcheck resolves `internal/api/conversationwrites` through the registry.
+- [Conversation view](../../conversations-write/requests/conversation-view.md). The read lane should provide a pure projection of the committed snapshot with explicit hold and display projection options. The write lane owns authorization and hands over the committed row. Cover the response shapes before mounting.
+- [Erasure cascade](../../conversations-write/requests/erasure-runner-cascade-flag.md). Keep DELETE on Python until the runner reads the cascade flag. Legacy missing flags mean true. Write the flag with the tombstone and allow pending false to upgrade to true.
+- [Paid lock](../../conversations-write/requests/paid-lock-heal-port.md). Keep heal-sensitive routes on Python until the recovery owner supplies a shared port. Call it outside a retriable transaction and re-read under the fence before deciding.
+- [Search convergence](../../conversations-write/requests/search-index-convergence.md). Require a durable intent keyed by conversation and committed version before handing off edits. The consumer must converge to current state across repeated or out-of-order jobs. Existing reconciler coverage is unverified.
+- [Speaker learning](../../conversations-write/requests/speaker-learning-dispatch.md). Prefer a Python sweeper over the existing leased ledger. Persist the learning and superseded-blob cleanup intents with the assignment. Keep these routes on Python until the consumer can claim and retry both intents.

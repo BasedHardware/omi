@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -157,9 +156,8 @@ var designHeadings = []string{"Implicit state", "Crash and race table"}
 var heading = regexp.MustCompile(`(?m)^#{1,6}[ \t]+(.+)$`)
 
 // designRule requires docs/ports/<unit>/DESIGN.md, with the headings above, for every
-// directory under internal/api that holds Go code. The docs directory is the Go directory's
-// name, optionally with hyphens: internal/api/latefees is described by docs/ports/late-fees,
-// because a unit's name may have a hyphen and a Go package directory should not.
+// directory under internal/api that holds Go code. Registry ownership takes precedence
+// over the hyphen-normalized package name used for units without a registry entry.
 func designRule(t *tree) []string {
 	units := map[string]bool{}
 	for _, s := range t.sources {
@@ -170,22 +168,27 @@ func designRule(t *tree) []string {
 	}
 	var problems []string
 	for unit := range units {
-		var notes []string
-		for name := range t.designs {
-			if strings.ReplaceAll(name, "-", "") == unit {
-				notes = append(notes, name)
+		notes := t.designUnits[unit]
+		if len(notes) == 0 {
+			for name := range t.designs {
+				if strings.ReplaceAll(name, "-", "") == unit {
+					notes = append(notes, name)
+				}
 			}
 		}
-		sort.Strings(notes)
 		if len(notes) == 0 {
-			problems = append(problems, fmt.Sprintf(
-				"internal/%s/%s: no %s/%s/%s: an HTTP unit ships its DESIGN note before its code, so the reads, "+
-					"writes, implicit state and crash points are stated where the next agent will look",
-				apiDir, unit, portDocs, unit, designNote))
-			continue
+			notes = []string{unit}
 		}
 		for _, name := range notes {
-			problems = append(problems, missingHeadings(name, t.designs[name])...)
+			note, ok := t.designs[name]
+			if !ok {
+				problems = append(problems, fmt.Sprintf(
+					"internal/%s/%s: no %s/%s/%s: an HTTP unit ships its DESIGN note before its code, so the reads, "+
+						"writes, implicit state and crash points are stated where the next agent will look",
+					apiDir, unit, portDocs, name, designNote))
+				continue
+			}
+			problems = append(problems, missingHeadings(name, note)...)
 		}
 	}
 	return problems

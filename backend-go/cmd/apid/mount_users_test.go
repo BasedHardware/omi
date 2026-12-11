@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/users"
@@ -17,5 +18,9 @@ func mountUsers(b *builder) (apix.Unit, error) {
 	return users.Unit(users.Ports{Store: userstore.New(b.Docs, b.Redis, version, b.Log), Clock: b.Clock}), nil
 }
 
-// Check the mount signature here while the captain owns the generated inventory.
-var _ func(*builder) (apix.Unit, error) = mountUsers
+func TestDraftUsersMountRequiresClock(t *testing.T) {
+	t.Parallel()
+	if _, err := mountUsers(&builder{lookup: func(string) (string, bool) { return "", false }}); err == nil {
+		t.Fatal("draft users mount accepted a missing clock")
+	}
+}

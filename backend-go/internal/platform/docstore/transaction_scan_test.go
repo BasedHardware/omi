@@ -160,3 +160,58 @@ func TestTxScanChildrenRetriesWhenAScannedDocumentChanges(t *testing.T) {
 		t.Fatalf("concurrent updates lost a scanned increment: %v", written.Data())
 	}
 }
+
+func TestFencedChildScanSupportsDescendingIDsAndBoundedOffset(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const parentPath = "users/owner"
+	for _, path := range []string{parentPath + "/notes/a", parentPath + "/notes/b", parentPath + "/notes/c", "users/other/notes/z"} {
+		if _, err := b.Raw.Doc(path).Set(t.Context(), map[string]any{"rank": 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	parent := ref(t, "users", "owner")
+	err := b.Store.FencedRead(t.Context(), &alive{tenant: "owner"}, "owner", func(tx *docstore.Tx) error {
+		offset := docstore.GroupScan{
+			Collection: "notes", Fields: []string{"rank"}, Orders: []docstore.ScanOrder{{Field: "rank", Descending: true}},
+			DocumentIDDescending: true, Offset: 1, Limit: 1,
+		}
+		rows, err := tx.ScanChildren(parent, offset)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].Path != parentPath+"/notes/b" {
+			t.Errorf("descending offset page = %v, want notes/b", rows)
+			return nil
+		}
+
+		cursor := offset
+		cursor.Offset, cursor.AfterPath, cursor.After = 0, rows[0].Path, []any{rows[0].Fields["rank"]}
+		rows, err = tx.ScanChildren(parent, cursor)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 || rows[0].Path != parentPath+"/notes/a" {
+			t.Errorf("descending cursor page = %v, want notes/a", rows)
+		}
+		for _, invalid := range []int{-1, 501} {
+			bad := offset
+			bad.Offset = invalid
+			if _, err := tx.ScanChildren(parent, bad); !errors.Is(err, docstore.ErrPath) {
+				t.Errorf("offset %d: %v, want ErrPath", invalid, err)
+			}
+		}
+		cursor.Offset = 1
+		if _, err := tx.ScanChildren(parent, cursor); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("offset with cursor: %v, want ErrPath", err)
+		}
+		if _, err := tx.ScanChildren(ref(t, "users", "other"), offset); !errors.Is(err, docstore.ErrOwnerMismatch) {
+			t.Errorf("foreign parent: %v, want ErrOwnerMismatch", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

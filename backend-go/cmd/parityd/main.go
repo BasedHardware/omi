@@ -93,19 +93,9 @@ func (k *Kit) Serve(unit apix.Unit, deps apitest.Deps) Mount {
 // unit holds no state across cases.
 type unitFactory func(k *Kit) (Mount, error)
 
-// registered is filled while the package's variables are initialized, by the
-// `var _ = register(...)` line of each unit file. Nothing writes it after that.
-var registered = map[string]unitFactory{}
-
-// register adds a unit and returns its id. A unit's own file calls it from a package-level
-// variable: one new file per unit, and no list that two lanes edit. (An init function would
-// do the same; the lint rules do not allow one.)
-func register(id string, factory unitFactory) string {
-	if _, dup := registered[id]; dup {
-		panic("parityd: unit " + id + " registered twice")
-	}
-	registered[id] = factory
-	return id
+var registered = map[string]unitFactory{
+	"pilot": mountPilot,
+	"users": mountUsers,
 }
 
 func unitIDs() []string {
