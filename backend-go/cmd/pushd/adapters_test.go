@@ -128,6 +128,8 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	for key, value := range map[string]string{
 		"users:" + uid + ":developer:webhook_status:audio_bytes": "true",
 		"users:" + uid + ":developer:webhook:audio_bytes":        "http://127.0.0.1:9/hook,2",
+		"users:" + uid + ":developer:webhook_status:WebhookType.audio_bytes": "true",
+		"users:" + uid + ":developer:webhook:WebhookType.audio_bytes":        "http://127.0.0.1:9/hook,2",
 	} {
 		if _, err := redis.Do(t.Context(), "SET", key, value, "EX", "300"); err != nil {
 			t.Fatal(err)
