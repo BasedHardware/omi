@@ -24,9 +24,11 @@ Go will not hold a plaintext credential at rest. Pick one:
   3. Only after both serve does any Go writer run. Go seals on every write and never writes plaintext.
   4. A one-off backfill seals the rest. Its read budget goes on the issue first.
 
-Under both paths every writer, Python included, writes only the credential fields, as an
-update with a precondition on the document's generation, and never rewrites a dict it read
-earlier. Python writers' conformance is reviewed privately (SCA-8351).
+Under both paths every Go writer writes only the credential fields, as `UpdateAtVersion` at the
+Firestore `LastUpdateTime` of the read it leased (`internal/platform/docstore/docstore.go:340`),
+and never rewrites a dict it read earlier. This needs no Python writer change: every Python
+`set(merge)` (`database/users.py:2998-3015`) advances `UpdateTime`, so Go's write loses any race
+and is dropped. Python writers' own conformance is reviewed privately (SCA-8351).
 
 Until this is answered, the adapter for slices 1a and 2a uses a field mask without credential
 fields, except a presence bit reduced inside the adapter (`calendar_onboarding.py:42`).

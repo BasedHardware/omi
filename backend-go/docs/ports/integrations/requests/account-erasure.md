@@ -13,8 +13,8 @@ The erasure runner owns the order. This unit exports the calls it needs:
    `a09850cd62d`: `import_jobs` where `uid == <uid>` (`database/import_jobs.py:97-110`), and
    `x_connector_users/{uid}` (`utils/x_connector.py:80,246-258`).
 3. **Staged imports**: the object-store prefix `imports/{uid}/` (see `import-jobs.md`).
-4. Please confirm that X post vectors (`database/vector_db.upsert_x_post_vectors_batch`) are in the
-   derived-data purge. I did not verify it.
+4. X post vectors need nothing new: `delete_all_user_vector_copies` already purges and verifies the
+   `ns_x` namespace (`X_POSTS_NAMESPACE`, `database/vector_db.py:901,1491-1507`).
 
 Already covered, unchanged: the `users/{uid}` subtree (`database/user_data_deletion.py:157-160`)
 and messaging (`MessagingStore.delete_account`, `services/users/account_deletion.py:498-500`).

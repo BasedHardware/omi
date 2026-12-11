@@ -1,5 +1,7 @@
 DESIGN: Port the third-party integration surface (connection status, calendar reads, outbound OAuth connect/callback/disconnect, the developer-app API, imports) to one `apix` unit in three slices. Go never holds a provider credential in plaintext at rest and never becomes a second writer of the legacy credential rows until the custody request is answered. Six routes stay in Python.
 
+Rev 2 (closes review `REVISE BEFORE CODE` on `9690df988bf0`): R1, every security departure and invariant cell is now count-only and points at SCA-8351. R2, the Slice-1b refresh precondition is the Firestore `LastUpdateTime` of the leased read (`docstore.UpdateAtVersion`), not a `generation` field that Python writers never bump, so no Python writer changes. R3, row 33 accounts for Plugin Transport v2 (signed setup links, pinned delivery client) and stays on Python until a signer port and its secret access are granted. Also: C10 separates the deletion fence from G1–G3, C1 states Go's atomic consume, and the erasure request records that X post vectors are already purged.
+
 Python read at `origin/main` `a09850cd62db753029556299a53e7c46a9582b2a`. Every `file:line` below is at that commit, relative to `backend/`.
 
 Unit `integrations`, lane `gp-36-integrations`, branch `lane/gp-36-integrations` from `go-port/integration` `08132ca50cd`. Packages: `internal/api/integrations` and `internal/adapters/integrationstore`. This draft is design only: no Go code, no corpus.
@@ -80,7 +82,7 @@ Route-table hazards the mount file must keep:
 | 1a | 1–13 | Rows 7: entitlements port. Rows 10–13: developer-app read ports ([`requests/app-api-reads.md`](requests/app-api-reads.md)). Rows 1–9 depend only on this unit |
 | 2a | 17–24 | Rows 22–24: entitlements port and the messaging store's transactions ported as they are |
 | custody | — | Captain picks A or B ([`requests/token-custody.md`](requests/token-custody.md)). Under B, Python's readers accept sealed fields **before** Go writes one |
-| 1b, 2b | 14–16, 25–33 | Custody answered; egress client ([`requests/oauth-egress.md`](requests/oauth-egress.md)); every SCA-8351 item that names a 2b route is closed in Go's design or ruled accepted |
+| 1b, 2b | 14–16, 25–33 | Custody answered; egress client ([`requests/oauth-egress.md`](requests/oauth-egress.md)); every SCA-8351 item that names a 2b route is closed in Go's design or ruled accepted. 1b: every refresh or reauth write is `UpdateAtVersion` at the `LastUpdateTime` of the leased read (`internal/platform/docstore/docstore.go:340`, C6); no Python writer change is a prerequisite. Row 33: the plugin-transport signer port and the Go runtime's access to `OMI_PLUGIN_SIGNER_JSON` (C12); until both exist row 33 stays on Python |
 | 3 | 34–38 | Job kinds and upload staging ([`requests/import-jobs.md`](requests/import-jobs.md)); notification intent ([`requests/notification-intent.md`](requests/notification-intent.md)) |
 
 ### Subtract: Python not ported
@@ -103,25 +105,26 @@ Route-table hazards the mount file must keep:
 type GrantVault interface {
 	// Lease runs fn with a usable access token, refreshing at most once. It never returns the token.
 	Lease(ctx context.Context, call apix.Call, provider Provider, fn func(ctx context.Context, bearer string) error) error
-	Store(ctx context.Context, owner string, provider Provider, g ExchangedGrant, gen Generation) error // create or replace, generation+1
+	// Store creates the row when seen is zero, else replaces it at the LastUpdateTime seen (docstore.UpdateAtVersion).
+	Store(ctx context.Context, owner string, provider Provider, g ExchangedGrant, seen time.Time) error
 	Disconnect(ctx context.Context, call apix.Call, provider Provider) (existed bool, err error)
 }
 ```
 
 | # | Invariant | Python today | Go |
 | --- | --- | --- | --- |
-| C1 | `state` is 256-bit random, bound to `{uid, provider}`, TTL 600 s, **single-use by one atomic consume** | generic flow: `secrets.token_urlsafe(32)` and `SETEX` (`integrations.py:491-497`), `GETDEL` (`:129`). X flow: written at `utils/x_connector.py:150-159`, consumed at `:173-191` | both flows use `redisx` `GETDEL`. Consume happens before any provider call. A missing state, a provider mismatch (`:574`) or a missing uid answers `invalid_state` and writes nothing |
-| C2 | the grant activates only for the account that started the consent and finished it | reviewed privately (SCA-8351) | departure D-O2 (reason: SCA-8351). The exchanged grant is held as `pending` for the state's uid. A one-time completion nonce goes back only in the deep link. The app's authenticated confirm activates the grant when `uid` matches. Ships behind a flag; until clients ship, Python's behaviour stays |
-| C3 | the post-consent redirect target comes from a fixed set | X stores a caller-supplied `success_redirect_url` filtered by a scheme allowlist (`utils/x_connector.py:110-134`). The generic flow is fixed at `omi://{key}/callback` (`integrations.py:89,105,642`) | app schemes `omi`, `omi-computer`, `omi-computer-dev` only (D-O3, reason: SCA-8351). The redirect is written into the page through the JSON-and-HTML escaping of `routers/x_connector.py:96-116`. No path value is reflected: an unresolved key renders the canonical `config_error` page |
+| C1 | `state` is 256-bit random, bound to `{uid, provider}`, TTL 600 s, **single-use by one atomic consume** | generic flow: `secrets.token_urlsafe(32)` and `SETEX` (`integrations.py:491-497`), `GETDEL` (`:129`). X flow: written at `utils/x_connector.py:150-159`, consumed at `:173-191` | each flow consumes its state with one atomic `redisx` `GetDel`, before any provider call. A missing state, a provider mismatch (`:574`) or a missing uid answers `invalid_state` and writes nothing |
+| C2 | the grant activates only for the account that started the consent and finished it | reviewed privately (SCA-8351) | departure D-O2; see SCA-8351 |
+| C3 | the post-consent redirect target comes from a fixed set | X: reviewed privately (SCA-8351). The generic flow is fixed at `omi://{key}/callback` (`integrations.py:89,105,642`) | departure D-O3; see SCA-8351 |
 | C4 | encrypted at rest | plaintext fields `access_token`, `refresh_token` on `users/{uid}/integrations/{google_calendar,x}` (`database/users.py:2998-3015`, `utils/x_connector.py:228-243`), as `oauth-control-plane.md` already records | `GrantVault` only. Path B: `platform/crypt.Codec` (HKDF per uid, AES-GCM, `ENCRYPTION_SECRET`, as `utils/encryption.py:15-70`) into `*_enc` fields, with the plaintext fields deleted in the same write. Go never writes a plaintext token. Its read accepts plaintext only to seal it on that write |
 | C5 | no credential crosses a port, a log, a metric label or a response | logs carry only a sanitized provider body (`integrations.py:646-648`, `utils/x_connector.py:211`) | the same sanitization; errors are typed (`apix.Reason`), never the provider body |
-| C6 | credential writes are field-scoped with a precondition (Decision 4) | reviewed privately (SCA-8351) | `Lease` refresh is `Update(access_token_enc, expires_at, updated_at)` with precondition `generation == leased generation`. A missing document is `NotFound` → drop, never recreate. Reauth is the same `Update` shape |
-| C7 | the legacy `PUT /v1/integrations/{key}` cannot inject a credential | refuses registry OAuth keys before persisting (`integrations.py:343-345`) | drops `access_token` and `refresh_token` for every key, and refuses with `409 oauth_integration_requires_authorization_flow` for every key whose credential this unit stores (`rules.Providers` plus `x`) (D-C7, reason: SCA-8351). Evidence still needed: the count of non-OAuth integration docs that carry tokens (read budget on the request) |
-| C8 | egress only to fixed provider hosts; developer URLs through the SSRF dialer | token, revoke and API hosts are literals (`utils/integrations_registry.py:34-35`, `utils/x_connector.py:72-74`, `utils/retrieval/google_calendar_selection.py:18`). The developer `setup_completed_url` goes through `safe_request_target` with redirects off (`oauth.py:226-233`) | one `providerhttp` client per provider: fixed scheme, host and path, `CheckRedirect` refuse, response bounded. `setup_completed_url` and every developer URL use `safehttp.PublicDial` plus `Breakers` (`internal/platform/safehttp`) with redirects off. No route takes a URL that Go fetches, except the developer's stored URL |
+| C6 | credential writes are field-scoped with a precondition (Decision 4) | reviewed privately (SCA-8351) | `Lease` reads the row with its server `UpdateTime` (`docstore.Tx.GetVersion`). A refresh is `UpdateAtVersion(access_token_enc, expires_at, updated_at)` at that time, so the precondition is `firestore.LastUpdateTime(leased)` (`internal/platform/docstore/docstore.go:340`). Every Python writer of the row (`database/users.py:2998-3015` `set(merge)`, called from `routers/integrations.py:637` and `utils/retrieval/tools/google_utils.py:67,132`) advances `UpdateTime` on each write, so any interleaved Python refresh, reauth mark or reconnect fails Go's precondition with no Python change; Python never bumps a `generation` field, so none is used. A failed precondition or a missing document drops Go's write and never recreates the row. Reauth is the same `UpdateAtVersion` shape |
+| C7 | the legacy `PUT /v1/integrations/{key}` cannot inject a credential | refuses registry OAuth keys before persisting (`integrations.py:343-345`) | departure D-C7; see SCA-8351. Evidence still needed is listed under Production state not read (read budget on the request) |
+| C8 | egress only to fixed provider hosts; developer URLs through the SSRF dialer | token, revoke and API hosts are literals (`utils/integrations_registry.py:34-35`, `utils/x_connector.py:72-74`, `utils/retrieval/google_calendar_selection.py:18`). The developer `setup_completed_url` goes through `safe_request_target` with redirects off (`oauth.py:226-233`) | one `providerhttp` client per provider: fixed scheme, host and path, `CheckRedirect` refuse, response bounded. `setup_completed_url` and every developer URL use `safehttp.PublicDial` plus `Breakers` (`internal/platform/safehttp`) with redirects off and, matching `get_pinned_delivery_client`, no keep-alive reuse across pinned hosts (C12). No route takes a URL that Go fetches, except the developer's stored URL |
 | C9 | revocation at the provider | none: disconnect deletes or blanks the row (`integrations.py:364`, `x_connector.py:695-697`); account deletion deletes the subtree (`database/user_data_deletion.py:157-160`) | D-R1, off by default (parity). When on: Google `POST https://oauth2.googleapis.com/revoke` and X `POST https://api.x.com/2/oauth2/revoke` run synchronously **before** the row delete, within a 3 s budget. `invalid_token` counts as revoked. On failure the row is still deleted and `omi_integrations_revoke_total{outcome="failed"}` counts it. A per-`{uid,provider}` Redis lock refuses oauth-url while a revoke is in flight, because a late revoke kills a replacement grant (`oauth-control-plane.md`, "Reconnect is permitted only after…") |
-| C10 | account deletion | per route: G1–G3 inside the user dependency; `oauth.py:193` calls the HTTP fence itself | every transaction of every route, K and N included, reads `account_deletions/{uid}` (D-A1, reason: SCA-8351). A callback for a deleting owner stores nothing and renders `server_error`. Wipe coverage is below |
+| C10 | account deletion | U routes: the deletion fence `_account_deletion_status` (`utils/other/endpoints.py:103-117`, fail-closed 503) via `enforce_account_deletion_http_access` (`:121-134`) inside the Firebase user dependency. This fence is separate from README gates G1–G3 (account cutover, directory-plane resolution, BYOK enrolment), which `apix.AuthFirebaseUser` must also clear. Row 33 calls the HTTP fence itself (`oauth.py:193`). K and N routes: reviewed privately (SCA-8351) | U routes: the shell's deletion fence plus G1–G3 per the README. Other routes: departure D-A1; see SCA-8351. Wipe coverage is below |
 | C11 | developer-app API key | `sha256` of the key minus `sk_`, compared by an indexed lookup (`utils/apps.py` `verify_api_key`) | the same hash lookup through the apps-catalog port; no plaintext comparison |
-| C12 | inbound app OAuth (rows 32–33) | double-submit cookie `omi_oauth_csrf`, HttpOnly, Secure, SameSite=Strict, 600 s, `hmac.compare_digest` (`oauth.py:52,127-150,174`); Firebase ID token verified (`:180-191`); deletion fence (`:193`) | ported as is. Paid-app, private-app and tester checks and `enable_app` go through the apps-catalog port |
+| C12 | inbound app OAuth (rows 32–33) | double-submit cookie `omi_oauth_csrf`, HttpOnly, Secure, SameSite=Strict, 600 s, `hmac.compare_digest` (`oauth.py:52,127-150,174`); Firebase ID token verified (`:180-191`); deletion fence (`:193`). **Plugin Transport v2** on row 33: `plugin_transport(app.id)` reads `OMI_PLUGIN_TRANSPORT_JSON` (`utils/plugin_transport.py:171-200`; a malformed registration answers 503, `oauth.py:202-207`). For a registered app, `setup_completed_url` is rewritten by `transport.setup_url(url, uid, 'status')` (`oauth.py:218-225`; `plugin_transport.py:136-140`), which mints an Ed25519 `EdDSA` JWT (`iss`, `aud`=app id, `sub`=uid, `scope`, `exp`, `jti`, launch binding; `:106-126`) from `OMI_PLUGIN_SIGNER_JSON`, checked against `OMI_PLUGIN_VERIFY_KEYS` (`:38-52`), and is fetched with `get_pinned_delivery_client()` (`oauth.py:227`; `utils/http_client.py:565-582`, keep-alive off because pinned dials present another hostname). The returned `app_home_url` is signed the same way with scope `setup` (`oauth.py:278-286`) | row 32 ported as is. Row 33 ports the cookie, ID-token and fence checks as is; paid-app, private-app and tester checks and `enable_app` go through the apps-catalog port; the signed setup links need a plugin-transport signer port shared with `appscatalog` (which today refuses to mount when `OMI_PLUGIN_TRANSPORT_JSON` is set, `internal/api/appscatalog/config.go:33-47`). **Access caveat:** minting needs the Go runtime's service account to read the `OMI_PLUGIN_SIGNER_JSON` secret, an access change that needs David's approval. Recommendation: row 33 stays on Python until that grant and the signer port exist ([`requests/oauth-egress.md`](requests/oauth-egress.md)) |
 
 ### Wipe coverage (`account_deletions/{uid}`; account-lifecycle unit owns the runner)
 
@@ -129,7 +132,7 @@ type GrantVault interface {
 | --- | --- | --- |
 | `users/{uid}/integrations/*` (credentials) | subtree purge, `database/user_data_deletion.py:157-160`; no provider revoke | revoke first (C9 path, best effort, 24 h disposition per `oauth-control-plane.md`), then purge |
 | `users/{uid}/meetings`, `users/{uid}/x_posts`, `users/{uid}.google_calendar_read_selections` | subtree or user-doc purge | unchanged |
-| X post vectors (`database/vector_db.upsert_x_post_vectors_batch`) | not verified here | the erasure request asks the owner to confirm |
+| X post vectors (`database/vector_db.upsert_x_post_vectors_batch`, namespace `ns_x`) | `delete_all_user_vector_copies` purges and verifies `X_POSTS_NAMESPACE` (`database/vector_db.py:1491-1507`) | unchanged |
 | `channel_*` messaging rows | `MessagingStore.delete_account` (`services/users/account_deletion.py:498-500`) | unchanged; Go adds no messaging collection |
 | `import_jobs/{job_id}` (top-level, field `uid`) | no deletion reference found (`git grep import_jobs`) | purge `where uid ==` |
 | `x_connector_users/{uid}` (top-level registry) | no deletion reference found | delete |
@@ -181,7 +184,7 @@ type GrantVault interface {
 | 10–13 | 1 app read, 1 key query, 1 Redis, up to 1000 docs. **No rate policy on reads** (`integration.py:209-715`); only rows 40–41 are limited (`:96,172`) | same reads. Open question for the captain: declare `integration:reads` per `{app_id}:{uid}` (not shipped as parity) |
 | 14–16 | 1 integration read, 1–20 Google catalog pages (`google_calendar_selection.py:20`), 1 events page (≤500), on 401 one refresh POST and 1 write; 16 adds ≤500 conversation reads | marker + same; refresh is 1 `Update` with a precondition |
 | 25 / 29 | 1 Redis `SETEX` | same |
-| 26 / 30 | 1 Redis consume, 1 token POST (30: + `GET /2/users/me`), 1 exists read + 1 set | consume, POST, 1 transaction (marker + pending create) |
+| 26 / 30 | 1 Redis consume, 1 token POST (30: + `GET /2/users/me`), 1 exists read + 1 set | consume, POST, 1 transaction (marker + store) |
 | 33 | Firebase verify, app read, enabled check, optional developer GET, paid check, enable + count | same |
 | 35 | quota Lua (`import_quotas.py:14-30`), job create, upload staging; then in-process parsing | quota, job create, object-store write, 1 job enqueue |
 | 36 | job create, staging, in-process parse (`imports.py:59-118`) | job create, object-store write, 1 enqueue; declared policy D-I1 (reason: SCA-8351) |
@@ -209,6 +212,7 @@ The production number that would prove it: `omi_api_requests_total{unit="integra
 | Upload staging | `_temp/` on the instance filesystem (`imports.py:43,91,172`) | object-store prefix `imports/{uid}/{job_id}`; the file name is never part of the path |
 | Messaging kill switch | Firestore doc named by `OMI_MESSAGING_KILL_SWITCH_DOC` (`utils/messaging/access.py:32`) | read through the entitlements and access port, never cached |
 | App OAuth cookie | `omi_oauth_csrf`, 600 s, Strict (`oauth.py:52,143-150`) | same |
+| Plugin transport registry and signer | `OMI_PLUGIN_TRANSPORT_JSON` parsed per call (`utils/plugin_transport.py:171-200`); signer `OMI_PLUGIN_SIGNER_JSON` `{kid, seed}` checked against `OMI_PLUGIN_VERIFY_KEYS`, `lru_cache` (`:38-52`) | a shared signer port loaded once at mount, refusing to start on a mismatch; until it exists row 33 is not mounted in Go (C12) |
 | Integration key charset | any path segment; Firestore-invalid ids (`.`, `..`, `__x__`) raise 500 | `^[a-z0-9_-]{1,64}$`, else 404 (D-K1) |
 
 ## 4. Crash and race table
@@ -221,12 +225,12 @@ The production number that would prove it: `omi_api_requests_total{unit="integra
 | callback: exchange ok, process dies before store | none | the provider grant is orphaned at Google or X (same gap) | user restarts | — |
 | callback: store ok, page render fails | grant row | the client polls row 1 / 3 | connected | the fenced store was refused, or it committed before the marker and the wipe removes it |
 | callback for an owner being deleted | — | — | `server_error` page, nothing stored | refused in the store transaction |
-| refresh in two requests at once (Go+Go or Go+Python) | grant row | both: Google does not rotate the refresh token on refresh (documented behaviour, not measured), so both access tokens are valid | last `Update` wins; both preconditions match the same generation | — |
-| refresh while the user disconnects | row deleted | disconnect | Go's `Update` is `NotFound` → dropped, never recreated | same |
-| refresh while the user reconnects | new generation | the callback | Go's `Update` fails its generation precondition → dropped; the new grant survives | — |
-| refresh answers `invalid_grant` | grant row | the request | `Update(connected=false, reauth_required=true, reauth_reason='invalid_grant', access_token deleted)` at the same generation; a newer grant is never marked dead | — |
+| refresh in two requests at once (Go+Go or Go+Python) | grant row | both: Google does not rotate the refresh token on refresh (documented behaviour, not measured), so both access tokens are valid | the first `UpdateAtVersion` wins; the second fails its `LastUpdateTime` precondition and is dropped (that request still uses its own valid access token) | — |
+| refresh while the user disconnects | row deleted | disconnect | Go's `UpdateAtVersion` fails (missing document or precondition) → dropped, never recreated | same |
+| refresh while the user reconnects | new `UpdateTime` | the callback | Go's `UpdateAtVersion` fails its `LastUpdateTime` precondition → dropped; the new grant survives | — |
+| refresh answers `invalid_grant` | grant row | the request | `UpdateAtVersion(connected=false, reauth_required=true, reauth_reason='invalid_grant', access_token deleted)` at the leased `LastUpdateTime`; a newer grant is never marked dead | — |
 | refresh while the account is wiped | — | the wipe | `NotFound` or marker refusal | refused |
-| X refresh | Python only (row 42) | Python | Go never refreshes X; Go's X store (row 30) bumps the generation; Python writer conformance is SCA-8351 | — |
+| X refresh | Python only (row 42) | Python | Go never refreshes X; Go's X store (row 30) is a create or an `UpdateAtVersion` at the `LastUpdateTime` it read; Python writer conformance is SCA-8351 | — |
 | disconnect with D-R1 on: revoke ok, crash before the delete | row | the retry: revoke answers `invalid_token` = revoked; delete | 204 | the wipe deletes the row |
 | disconnect with D-R1 on: revoke fails | — | the row is deleted anyway; metric counted; the grant stays valid at the provider until the user revokes it | 204 | — |
 | reconnect while a revoke is in flight | Redis revoke lock | the revoke | oauth-url answers 409 `revoke_in_progress` | — |
@@ -250,10 +254,10 @@ The production number that would prove it: `omi_api_requests_total{unit="integra
 
 | Id | Route rows | Change | Reason |
 | --- | --- | --- | --- |
-| D-O2 | 26, 30 | pending grant plus app confirm | redacted, SCA-8351 |
-| D-O3 | 29, 30 | redirect schemes limited to app schemes | redacted, SCA-8351 |
-| D-C7 | 17 | token fields never persisted; refusal set widened | redacted, SCA-8351 |
-| D-A1 | 10–13, 34 | uniform marker read in every K-route transaction | redacted, SCA-8351 |
+| D-O2 | 26, 30 | see SCA-8351 | redacted, SCA-8351 |
+| D-O3 | 29, 30 | see SCA-8351 | redacted, SCA-8351 |
+| D-C7 | 17 | see SCA-8351 | redacted, SCA-8351 |
+| D-A1 | 10–13, 34 | see SCA-8351 | redacted, SCA-8351 |
 | D-I1 | 36 | declared upload policy | redacted, SCA-8351 |
 | D-I2 | 9, 37, 38 | foreign job answers 404, not 403 | no existence oracle |
 | D-R1 | 27, 31 | provider revoke before delete, flag default off | custody; ordering per `oauth-control-plane.md` |
@@ -261,7 +265,7 @@ The production number that would prove it: `omi_api_requests_total{unit="integra
 
 ## Production state not read
 
-Values of `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `X_OAUTH_CLIENT_ID`, `X_OAUTH_CLIENT_SECRET`, `X_OAUTH_REDIRECT_URI` (which callback path X uses), `X_OAUTH_SCOPES`, `BASE_API_URL`, and `OMI_MESSAGING_KILL_SWITCH_DOC`. How many integration docs carry plaintext tokens, per key. Whether any non-registry key carries a token (C7 evidence). The live rate-limit table values. None of these was read; each is named where a slice gate depends on it.
+Values of `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `X_OAUTH_CLIENT_ID`, `X_OAUTH_CLIENT_SECRET`, `X_OAUTH_REDIRECT_URI` (which callback path X uses), `X_OAUTH_SCOPES`, `BASE_API_URL`, `OMI_MESSAGING_KILL_SWITCH_DOC`, and `OMI_PLUGIN_TRANSPORT_JSON` (which apps are registered, so whether row 33 signs in production); whether the Go runtime's service account can read `OMI_PLUGIN_SIGNER_JSON`. How many integration docs carry plaintext tokens, per key. Whether any non-registry key carries a token (C7 evidence). The live rate-limit table values. None of these was read; each is named where a slice gate depends on it.
 
 ## 5. Requests
 
