@@ -3,6 +3,7 @@ package finalization
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
@@ -90,6 +91,26 @@ type Documents interface {
 	CheckLive(ctx context.Context, g queue.Guarded, intent Intent, syncRevision int64) error
 	Load(ctx context.Context, g queue.Guarded, ref Ref) (Conversation, error)
 	ApplyFinalization(ctx context.Context, g queue.Guarded, claim Claim, before Conversation, notes *Notes, inputHash string, outputHash string) error
+}
+
+// AtomicFanoutDocuments commits completion and the fanout claim in one transaction.
+// A multi-mode adapter must advertise support for its configured mode.
+type AtomicFanoutDocuments interface {
+	Documents
+	SupportsInlineFanout() bool
+	ApplyAndClaimFanout(context.Context, queue.Guarded, Claim, Conversation, *Notes, string, string) (Fanout, error)
+}
+
+// ErrAtomicFanoutRequired prevents a serving plan from losing its atomicity on replay.
+var ErrAtomicFanoutRequired = errors.New("finalization: inline fanout requires atomic documents")
+
+// RequireAtomicFanout validates the same capability at registration and execution.
+func RequireAtomicFanout(d Documents) (AtomicFanoutDocuments, error) {
+	atomic, ok := d.(AtomicFanoutDocuments)
+	if !ok || !atomic.SupportsInlineFanout() {
+		return nil, ErrAtomicFanoutRequired
+	}
+	return atomic, nil
 }
 
 // FanoutState is the transactional outcome of acquiring ordinary fanout.
