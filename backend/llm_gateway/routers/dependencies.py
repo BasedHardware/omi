@@ -29,6 +29,7 @@ def get_provider_registry() -> ProviderRegistry:
             'perplexity': OpenAICompatibleChatCompletionProvider(
                 api_key_env='PERPLEXITY_API_KEY',
                 base_url='https://api.perplexity.ai',
+                default_headers={'X-Pplx-Integration': 'omi'},
             ),
             'gemini': VertexGeminiProvider(),
             'anthropic': AnthropicMessagesProvider(),
