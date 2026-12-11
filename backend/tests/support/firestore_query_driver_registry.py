@@ -2734,6 +2734,7 @@ _add(
         domains={'app_id': [None, 'app-1']},
     )
 )
+_add(DriverEntry('database.memories.recent_search_memories', base={'uid': UID}, neutrals={'budget': _BUDGET}))
 _add(DriverEntry('database.memories.ripple_source_deletion', base={'uid': UID, 'source_id': 'src-1'}))
 _add(
     DriverEntry(
@@ -4629,7 +4630,7 @@ _add(
     DriverEntry(
         'utils.memory.memory_service.MemoryService._canonical_statuses_by_query',
         base={'self': _WQ7MemoryService(), 'uid': UID},
-        domains={'memory_ids': [['mem-1'], _WQ7_IDS]},
+        domains={'memory_ids': [['mem-1'], _WQ7_IDS], 'search_receipts': [False, True]},
         neutrals={'budget': _BUDGET},
         setup=_seed_canonical_status_pairs,
         trials=4,

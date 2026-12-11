@@ -500,6 +500,8 @@ def search_memories_vector(
 ):
     """Search developer-readable default memory memory through hydrated vector candidates.
 
+    By default, keyword search covers the 32 newest old-format memories and vector search skips old-format memories.
+
     This narrow developer API vector endpoint fails closed unless the authenticated
     Developer API app/key has a verified memories.read scope and a persisted app/key
     default-read grant. Vector hits are hydrated through the universal repository

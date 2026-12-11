@@ -975,6 +975,7 @@ and an explicit empty literal renders as `''`.
 | `LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED` | Default off; allows the private command to remove expired sealed notes payloads while retaining their attempt fences | llm-gateway | env | closed | — | — | — | — | keep | keep | — | pipeline |
 | `MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS` | Hosted MCP detail default is 500 segments; set 120 to roll back; clamp 1..500, invalid uses 500 | backend | env | open | — | — | — | — | keep | keep | — | quality-lead / q12-mcp-paging |
 | `MEMORY_ENABLED` | Global incident stop for canonical memory intake and reads | backend | env | closed | on | on (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher, pusher (chart)) | on (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher, job/x-connector-sync-job, pusher (chart)) | — | keep | keep | — | auditfix |
+| `MEMORY_HISTORICAL_SEARCH_ENABLED` | Default off. Set on to restore historical Pinecone search for mixed memory queries and disable the recent historical keyword scan. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `MEMORY_IMPORT_BODY_STORAGE_MODE` | Select memory import body storage mode | backend | env | closed | — | — | — | — | keep | keep | — | unowned |
 | `MEMORY_RELEASED_WRITERS_COVERED` | Initially absent; v2:<unique-epoch> attests every released-memory writer atomically advances a retry-safe server generation | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `MEMORY_TYPESENSE_READINESS_REQUIRED` | Require Typesense projection readiness for memory reads | backend | env | closed | — | — | — | — | keep | keep | — | unowned |
@@ -1618,6 +1619,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS` — Hosted MCP detail default is 500 segments; set 120 to roll back; clamp 1..500, invalid uses 500 (fail: open)
 - `MCP_DAILY_ROLLUP_ENABLED` — Default on; accumulate hosted MCP successes per uid/client/UTC day in Redis and emit the MCP Daily Activity PostHog snapshot that replaces the per-call MCP Tool Use Succeeded stream; false/off/0/no stops recording and flushing (fail: open)
 - `MEDIA_NOISE_MODE_SHADOW_PERCENT` — Media/noise shadow uid sample percentage; default 5 (fail: closed)
+- `MEMORY_HISTORICAL_SEARCH_ENABLED` — Default off. Set on to restore historical Pinecone search for mixed memory queries and disable the recent historical keyword scan. (fail: closed)
 - `MEMORY_IMPORT_BODY_STORAGE_MODE` — Select memory import body storage mode (fail: closed)
 - `MEMORY_IMPORT_WRITE_BLOCK_MODE` — Block memory import writes during incident (fail: inverted)
 - `MEMORY_L1_PROMPT_SCHEMA_TRIM_ENABLED` — Default on; omit five server-derived fields from the generation-only L1 schema. Original parsing and deterministic policy/id derivation remain unchanged; false restores the complete legacy schema. (fail: open)

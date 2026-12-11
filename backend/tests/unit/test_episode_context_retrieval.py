@@ -46,6 +46,53 @@ def test_default_vector_only_does_not_query_history_or_typesense(monkeypatch):
     assert query.call_args.kwargs['timeout_seconds'] == 10
 
 
+@pytest.mark.parametrize('restore', [False, True])
+def test_mixed_and_legacy_only_search_query_counts(monkeypatch, restore):
+    from tests.unit.test_memory_service_parity import _sample_memory_dict
+    from utils.memory import atom_keyword_index, memory_service
+
+    db = Mock()
+    db.get_all.return_value = []
+    repo = MemoryService(db_client=db)
+    if restore:
+        monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
+    else:
+        monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+    owner = Mock()
+    old_hit = {'score': 0.9, 'metadata': {'memory_id': 'old'}}
+    owner.query.side_effect = lambda **kwargs: {
+        'matches': [old_hit] if kwargs['caller'] == 'find_similar_memories' else []
+    }
+    monkeypatch.setattr(vector_db, 'index', object())
+    monkeypatch.setattr(vector_db, 'owner_index', Mock(return_value=owner))
+    monkeypatch.setattr(vector_db, 'embeddings', Mock())
+    monkeypatch.setattr(atom_keyword_index, 'keyword_search_memory_ids', Mock(return_value=['old']))
+    monkeypatch.setattr(
+        memory_service.memories_db, 'get_memories_by_ids', Mock(return_value=[_sample_memory_dict('old')])
+    )
+    repo.canonical_statuses = Mock(return_value={})
+
+    scan = Mock(return_value=[_sample_memory_dict('old')])
+    monkeypatch.setattr(memory_service.memories_db, 'recent_search_memories', scan)
+    repo._canonical_statuses_by_query = Mock(return_value={})
+    mixed = repo.search('uid-test', 'hiking')
+    expected = ['query_memory_vector_candidates']
+    if restore:
+        expected.append('find_similar_memories')
+    assert [(c.kwargs['namespace'], c.kwargs['caller']) for c in owner.query.call_args_list] == [
+        ('ns2', caller) for caller in expected
+    ]
+    assert [hit.memory.id for hit in mixed] == ['old']
+    assert scan.call_count == (0 if restore else 1)
+
+    owner.query.reset_mock()
+    legacy = memory_service.LegacyMemoryBackend().search('uid-test', 'hiking')
+    assert [hit.memory.id for hit in legacy] == ['old']
+    owner.query.assert_called_once()
+    assert owner.query.call_args.kwargs['caller'] == 'find_similar_memories'
+    assert owner.query.call_args.kwargs['namespace'] == 'ns2'
+
+
 def test_chat_search_does_not_gain_composer_options(monkeypatch):
     from utils.memory import memory_service as module
 
@@ -206,7 +253,16 @@ def test_profile_projection_matches_real_document_client_signature(monkeypatch):
     owner.get.assert_called_once_with(field_paths=['ai_user_profile'], timeout=10, retry=None)
 
 
-def test_owner_summary_search_includes_historical_only_after_canonical_success():
+@pytest.mark.parametrize('restore', [False, True])
+def test_owner_summary_search_includes_historical_only_after_canonical_success(monkeypatch, restore):
+    if restore:
+        monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
+    else:
+        monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+    from database import memories
+
+    scan = Mock(return_value=[])
+    monkeypatch.setattr(memories, 'recent_search_memories', scan)
     repo = MemoryService(db_client=Mock())
     bounded = budget(640)
     repo._canonical.search = create_autospec(repo._canonical.search, return_value=[], spec_set=True)
@@ -216,7 +272,10 @@ def test_owner_summary_search_includes_historical_only_after_canonical_success()
         == []
     )
     assert repo._canonical.search.call_args.kwargs['owner_summary'] is True
-    assert repo.history.search.call_args.kwargs['budget'] is bounded
+    if restore:
+        assert repo.history.search.call_args.kwargs['budget'] is bounded
+    else:
+        repo.history.search.assert_not_called()
     repo._canonical.search.side_effect = RuntimeError('canonical unavailable')
     repo.history.search.reset_mock()
     from fastapi import HTTPException

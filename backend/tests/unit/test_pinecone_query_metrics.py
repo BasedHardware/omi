@@ -157,9 +157,15 @@ def test_cloud_run_profiles_admit_meter_counters():
         'omi_pinecone_queries_total',
         'omi_pinecone_read_units_total',
         'omi_pinecone_query_missing_usage_total',
+        'omi_pinecone_historical_keyword_searches_total',
         'omi_pinecone_query_metering_errors_total',
     ]
-    for profile in ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'):
+    for profile in (
+        'cloud_run_gmp_sidecar.yaml',
+        'cloud_run_gmp_sync.yaml',
+        'cloud_run_gmp_backend_integration.yaml',
+        'cloud_run_gmp_backend_sync.yaml',
+    ):
         config = yaml.safe_load((root / 'deploy' / profile).read_text())
         rules = config['spec']['endpoints'][0]['metricRelabeling']
         for name in names:
