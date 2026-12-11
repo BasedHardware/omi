@@ -1,0 +1,39 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "review",
+  "id": "review-changes-next-page",
+  "rules": [
+    "review.changes.physical_cursor"
+  ],
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "id_seed": 32,
+    "firestore": {
+      "users/uid-test-review-a2/review_changes/1b6c91218e176ce6cd4f087ae932cfb824cb53c74575ae78465bc2b4fc6021fd": {"fields": {"created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "change": {"mapValue": {"fields": {"change_id": {"stringValue": "draft-change-06"}, "created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "kind": {"stringValue": "title_conversation"}, "title": {"stringValue": "Synthetic title edit"}, "edit_kind": {"stringValue": "title"}, "before": {"stringValue": "R\u00e9sum\u00e9"}, "after": {"stringValue": "Recap"}}}}, "phase": {"stringValue": "undo"}}},
+      "users/uid-test-review-a2/review_changes/065712cff3a3d2b1db14bdb4b05538fb777b2ccdd1f9aae07d9c7332f0078862": {"fields": {"created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "change": {"mapValue": {"fields": {"change_id": {"stringValue": "draft-change-13"}, "created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "kind": {"stringValue": "title_conversation"}, "title": {"stringValue": "Synthetic title edit"}, "edit_kind": {"stringValue": "title"}, "before": {"stringValue": "R\u00e9sum\u00e9"}, "after": {"stringValue": "Recap"}}}}}},
+      "users/uid-test-review-a2/review_changes/04e26f8f87ddcded3a7b16f76ff1070eb5e7397ec4bc9c620f0f52aa6687f955": {"fields": {"created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "change": {"mapValue": {"fields": {"change_id": {"stringValue": "draft-change-25"}, "created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "kind": {"stringValue": "title_conversation"}, "title": {"stringValue": "Synthetic title edit"}, "edit_kind": {"stringValue": "title"}, "before": {"stringValue": "R\u00e9sum\u00e9"}, "after": {"stringValue": "Recap"}}}}}},
+      "users/uid-test-review-a2/review_changes/00b8f8a1bcff7f1fe1326b3a2514dfdbb01246bfcd4f5acf8885ed8c8463a452": {"fields": {"created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "change": {"mapValue": {"fields": {"change_id": {"stringValue": "draft-change-12"}, "created_at": {"timestampValue": "2026-12-11T07:00:00Z"}, "kind": {"stringValue": "title_conversation"}, "title": {"stringValue": "Synthetic title edit"}, "edit_kind": {"stringValue": "title"}, "before": {"stringValue": "R\u00e9sum\u00e9"}, "after": {"stringValue": "Recap"}}}}}}
+    },
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/review/changes",
+    "query": [
+      [
+        "cursor",
+        "draft-change-06"
+      ]
+    ],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review-a2"
+      ]
+    ],
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/review"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -56,4 +58,23 @@ func reviewRecapCohort(mode, percent, digests string) func(string) bool {
 		return uid != "" && percentage > 0 && percentage <= 100 &&
 			float64(binary.BigEndian.Uint32(salted[:4]))/float64(1<<32)*100 < percentage
 	}
+}
+
+// MountReviewChanges constructs the isolated Slice A2 staging unit. The serving
+// registry still calls mountReview. Staging supplies its own local cell pools and audience.
+func MountReviewChanges(b *builder, directory, cell *pgxpool.Pool, audience reviewstore.DreamAudience) (apix.Unit, error) {
+	mode, _ := b.Env("REVIEW_SURFACE_MODE")
+	spaces, _ := b.Env("SPACES_SYNC_API_ENABLED")
+	secret, _ := b.Env("ENCRYPTION_SECRET")
+	reviewOn := oneOf(mode, "on")
+	if b.Docs != nil && reviewOn {
+		if err := crypt.Check(secret); err != nil {
+			return apix.Unit{}, err
+		}
+	}
+	return review.ChangesUnit(
+		reviewstore.NewChanges(b.Docs, b.Clock, secret, audience),
+		reviewstore.NewSpaces(directory, cell, b.Clock),
+		reviewOn, strings.EqualFold(spaces, "true"),
+	), nil
 }
