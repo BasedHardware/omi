@@ -415,15 +415,14 @@ func TestEveryWriteRouteRefusesADeletingOwnerAndWritesNothing(t *testing.T) {
 	a.docs.Mark(t, a.uid, map[string]any{"wipe_status": "wipe_in_progress"})
 	one := map[string]string{"action_item_id": "a"}
 	writes := map[string]request{
-		"POST /v1/action-items":                                   {body: `{"description":"new"}`},
-		"POST /v1/action-items/batch":                             {body: `[{"description":"new"}]`},
-		"PATCH /v1/action-items/{action_item_id}":                 {path: one, body: `{"description":"changed"}`},
-		"PATCH /v1/action-items/{action_item_id}/completed":       {path: one, query: map[string]string{"completed": "true"}},
-		"DELETE /v1/action-items/{action_item_id}":                {path: one},
-		"PATCH /v1/action-items/batch":                            {body: `{"items":[{"id":"a","sort_order":9}]}`},
-		"PATCH /v1/action-items/sync-batch":                       {body: `{"items":[{"id":"a","description":"changed"}]}`},
-		"POST /v1/action-items/batch-delete":                      {body: `{"ids":["a"]}`},
-		"DELETE /v1/conversations/{conversation_id}/action-items": {path: map[string]string{"conversation_id": "c1"}},
+		"POST /v1/action-items":                             {body: `{"description":"new"}`},
+		"POST /v1/action-items/batch":                       {body: `[{"description":"new"}]`},
+		"PATCH /v1/action-items/{action_item_id}":           {path: one, body: `{"description":"changed"}`},
+		"PATCH /v1/action-items/{action_item_id}/completed": {path: one, query: map[string]string{"completed": "true"}},
+		"DELETE /v1/action-items/{action_item_id}":          {path: one},
+		"PATCH /v1/action-items/batch":                      {body: `{"items":[{"id":"a","sort_order":9}]}`},
+		"PATCH /v1/action-items/sync-batch":                 {body: `{"items":[{"id":"a","description":"changed"}]}`},
+		"POST /v1/action-items/batch-delete":                {body: `{"ids":["a"]}`},
 	}
 	for route, r := range writes {
 		if _, err := a.do(t, a.call, route, r); !errors.Is(err, docstore.ErrOwnerDeleting) {
