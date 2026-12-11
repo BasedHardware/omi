@@ -41,9 +41,10 @@ def onboarding_paywall_tests_endpoint(
     arms = paywall_tests.assign(
         uid,
         resolve=omi_flags.resolve,
+        platform=x_app_platform,
         play_client=play_billing_config.client_uses_play(x_app_platform, x_app_build, uid),
         reader=lambda: new_owner_offer.reader_for(uid),
-        stored=lambda: users_db.get_paywall_test_arms(uid),
+        stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
         store=lambda test, record: users_db.set_paywall_test_arm(uid, test, record),
         create=assign,
     )

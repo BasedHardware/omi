@@ -53,6 +53,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import batch_pipeline_purge, conversation_batch_purge_jobs as batch_purge_jobs, legal_holds
 from database.firestore_write_probe import suspend_committed_write_count
@@ -61,7 +62,7 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils.conversations.v3 import silent_finish
+from utils.conversations.v3 import adoption, silent_finish
 from utils.conversations.v3 import (
     card_trace,
     Conflict,
@@ -548,7 +549,10 @@ def _size_detail(error, recordings, existing, rows):
 
 
 def _size_quarantine(reason, pending_limit, page, commit, oversized):
-    """The pending recordings a one-seed pass's rejected commit pins to its seed (SCA-2918), or ().
+    """The pending recordings a rejected commit sets aside for size (SCA-2918, #27655), or ().
+
+    A pending recording Firestore names is set aside on its own, on any pass. Otherwise only a one-seed pass
+    sets anything aside, through the seed attribution below.
 
     A one-seed park otherwise re-seeds the same oldest recording every backoff and freezes the owner's
     whole backlog behind it. Quarantine needs positive attribution: Firestore must name the oversize
@@ -560,11 +564,16 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     Recordings only loaded alongside (time siblings of unrelated rows) are not set aside. ``commit`` is the
     (recordings, existing rows, planned rows) of the rejected commit.
     """
-    if reason != 'document_too_large' or pending_limit != 1 or page is None or not size_quarantine_enabled():
-        return ()
-    if len(page.pending_ids) != 1 or oversized is None or not commit:
+    if reason != 'document_too_large' or not size_quarantine_enabled() or oversized is None or not commit:
         return ()
     recordings, existing, planned = commit
+    if (recordings.get(oversized) or {}).get('v3_pending'):
+        # Firestore named a pending recording itself: it has no room for the claims any plan of its speech adds,
+        # whichever seed or open window loaded it (#27655). It alone is set aside; while held, a closure that
+        # still loads it plans only its claimed lines (store.freeze_size_held), so it cannot block the pass again.
+        return (oversized,)
+    if pending_limit != 1 or page is None or len(page.pending_ids) != 1:
+        return ()
     (seed,) = page.pending_ids
     reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
     if seed not in recordings or oversized in reached:
@@ -709,6 +718,7 @@ async def _reconcile_outlines(
     flex_owner_deadline,
     ownership: planner.Ownership | None = None,
     keep_stored=False,
+    preserve_open_cache=False,
     clock=None,
     end_watch=None,
 ):
@@ -817,7 +827,7 @@ async def _reconcile_outlines(
             keyed = {'lines_key': lines_key} if on_demand else {}
             cache.append({'fingerprint': fingerprint, 'entries': entries, **keyed, **preview_fields})
 
-    partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or keep_stored:
         cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
     return outlines, cache
@@ -1414,6 +1424,22 @@ async def _plan_projection(
     return rows
 
 
+def _groups_for_open(groups, target, *, promote_outline, outline_retry):
+    # An earlier open may have recovered the row before this pass acquired the lease.
+    if target is None or (outline_retry and not policy.outline_recovery_target(target)):
+        return []
+    if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
+        return []
+    ids = set(target.get('v3_recording_ids') or [])
+    return [
+        group
+        for group in groups
+        if any(line['conversation_id'] in ids for line in group['lines'])
+        and group['lines'][0]['start'] <= target['finished_at']
+        and group['end'] >= target['started_at']
+    ]
+
+
 @_measure_reconcile_writes
 @card_trace.timed_pass
 @pass_timing.measured
@@ -1422,6 +1448,7 @@ async def reconcile(
     *,
     on_open=False,
     promote_llm=False,
+    outline_retry=False,
     conversation_id=None,
     derive=False,
     since=None,
@@ -1512,6 +1539,8 @@ async def reconcile(
             return 'backoff'
     first_open_gating = v3_summary_first_open_gating_enabled()
     flex_enabled = background_outline_flex_enabled()
+    if outline_retry and not flex_enabled:
+        return 'stored'
     retry_failed_outlines = first_open_gating or flex_enabled
     flex_owner_deadline = (
         time.monotonic() + OUTLINE_BACKGROUND_BUDGET_SECONDS
@@ -1519,7 +1548,7 @@ async def reconcile(
         else None
     )
     promote_outline = on_open and promote_llm and flex_enabled and not derive
-    promote = {'promote_llm': True} if promote_outline else {}
+    promote = {'promote_llm': True} if promote_outline and not outline_retry else {}
     if not lean:
         token = await end_priority.first_claim(
             uid,
@@ -1536,6 +1565,7 @@ async def reconcile(
     smaller_seeds = None
     unlocked_page = None
     unlocked_wake = None
+    adopt_rounds = 0
     try:
         finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
@@ -1671,20 +1701,9 @@ async def reconcile(
                     # The forced boundary settles the prefix independently of that clock.
                     group['locked'] = True
         if on_open and conversation_id:
-            target = existing.get(conversation_id)
-            if target is None:
-                return 'stored'
-            # An earlier open may have recovered the row before this pass acquired the lease.
-            if promote_outline and not policy.needs_open_reconcile(target, promote_llm=True):
-                return 'stored'
-            ids = set(target.get('v3_recording_ids') or [])
-            groups = [
-                g
-                for g in groups
-                if any(l['conversation_id'] in ids for l in g['lines'])
-                and g['lines'][0]['start'] <= target['finished_at']
-                and g['end'] >= target['started_at']
-            ]
+            groups = _groups_for_open(
+                groups, existing.get(conversation_id), promote_outline=promote_outline, outline_retry=outline_retry
+            )
             if not groups:
                 return 'stored'
         if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
@@ -1725,6 +1744,7 @@ async def reconcile(
             flex_owner_deadline=flex_owner_deadline,
             ownership=ownership,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
+            preserve_open_cache=promote_outline,
             end_watch=end_watch,
             **({'clock': clock} if lean else {}),
         )
@@ -1770,17 +1790,12 @@ async def reconcile(
         )
 
         rows = await plan(ownership=ownership)
-        # A planned id that already exists outside the loaded closure is adopted as the prior once,
-        # never overwritten and never retried in a loop (each replan may cost outline work).
+        # A planned id stored outside the loaded closure is adopted as its prior, never overwritten (adoption.py).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
-        unseen = [] if derive else [row['id'] for row in rows if row['id'] not in existing]
-        batched = {'batched': True} if lean else {}
-        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen, **batched) if unseen else {}
-        if adopted:
-            metrics.ADOPTED.inc(len(adopted))
-            logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
-            existing.update(adopted)
-            rows = await plan()
+        if not derive:
+            batched = {'batched': True} if lean else {}
+            read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
+            rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
         if not (derive or on_open):
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
@@ -1935,6 +1950,17 @@ async def reconcile(
         if reason not in BLOCKED:
             metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
             raise
+        if reason == 'target_exists':
+            # Adoption rounds that adopted a row before the commit refused (adoption.py): a count, never ids.
+            error.detail = ' '.join(filter(None, (getattr(error, 'detail', ''), f'adopt_rounds={adopt_rounds}')))
+        if (
+            reason == 'account_deletion'
+            and await run_blocking(db_executor, get_user_deletion_wipe_status, uid, fresh=True) == 'completed'
+        ):
+            # Queued backoff continuations can outlive the wipe. A completed account has no work to resume.
+            report['blocked_reason'] = reason
+            primary_failed = False
+            return 'blocked'
         smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
         if smaller_seeds is not None:
             # The locked-closure batch cap fails before any write, and fewer seeds of either kind may fit (Codex

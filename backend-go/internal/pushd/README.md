@@ -8,9 +8,16 @@ binary must do next (`Action`). It does no I/O and declares no ports.
 Frames are a little-endian `uint32` opcode then a payload. Inbound: `100` heartbeat, `101`
 audio (`float64` LE start timestamp then PCM16), `102` transcript JSON, `103` conversation id
 (UTF-8), `104` process/close-control JSON, `105` speaker-sample JSON. Outbound: `201`
-finalization result, `202` audio-timeline v2 ack, `206` record-close result. pushd never
-sends `203` (custody ACK) or `204` (record-close capability), so listen keeps the legacy
-custody and close paths for a pushd socket.
+finalization result, `202` audio-timeline v2 ack, `206` record-close result. `203` (custody
+ACK) is built here byte for byte, but no session sends it until the custody window engine
+lands; pushd never sends `204` (record-close capability), so listen keeps the legacy close
+path for a pushd socket.
+
+`custody.go` holds the pure half of private-cloud custody (`audio_outbox.commit_pcm_window`):
+the window's object name, capture metadata, GCS provenance metadata, manifest bytes and the
+receipt. `pyjson.go` encodes values the way Python's `json.dumps` does, including `repr`
+floats. `testdata/custody/golden.json` is written by `generate.py` from the real Python
+functions, so these tests compare against Python's own output.
 
 | Rule | Test |
 | --- | --- |
@@ -25,6 +32,10 @@ custody and close paths for a pushd socket.
 | Opcode 104 with a conversation id starts a process-scoped finalization. A close control is answered `unsupported` at watermark 0, as Python does with no close protocol. | `TestProcessStartsFinalizationOrAnswersCloseControlUnsupported` |
 | Speaker-sample requests wait 120 s, except at shutdown, when all of them run. | `TestSpeakerSamplesWaitTheMinimumAgeUnlessShuttingDown` |
 | A session's outcome is `success` for 1000/1001, `failure` for 1011 or an application failure, and otherwise `cancelled`. | `TestSessionOutcomeClassifiesCloseCodes` |
+| The `203` custody ACK is byte-identical to `audio_custody_ack_frame`, including `None` fields, non-ASCII escapes and `repr` floats; NaN is refused like `allow_nan=False`. | `TestAudioCustodyAckIsByteIdenticalToPython` |
+| Floats print as Python's `repr`, and the hour bucket uses CPython's float floor division. | `TestFloatReprAndFloorDivisionMatchPython` |
+| A window's name (`{conversation or unlinked}/{start // 3600}/0/{root}/{first sequence}`), capture metadata, provenance metadata and sorted compact manifest match `commit_pcm_window` and `provenance`. pushd keeps PCM16 and never transcodes to FLAC, which Python also skips whenever its optional encoder is off or busy. | `TestCustodyNameCaptureManifestAndProvenanceMatchPython` |
+| An empty, odd-length or frameless window, an odd PCM run, and a conversation id or root that could leave its object prefix are refused before any write. | `TestCustodyWindowRefusesWhatPythonRefusesAndPathEscapes` |
 
 Known differences from Python, all at the edges of the contract: JSON `NaN`/`Infinity` and
 integers outside `int64` are rejected (Python accepts them), and the overlap of a v2 replay

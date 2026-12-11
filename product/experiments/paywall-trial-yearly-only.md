@@ -37,9 +37,8 @@ rule enrolls a reader once, if all of these hold, and the arm is stored on `user
 (`paywall_tests.trial_terms`):
 - free plan, never billed by Stripe or Google Play, still trial-eligible;
 - the build buys through Stripe (Play-billed Android builds are excluded: Play trials are Play
-  offers set per base plan, and the readout needs a Stripe-verifiable cohort; none today, prod
-  keeps every Android build on Stripe);
-- not reserved by Superwall (`utils.omi_flags.in_superwall_paywall_layer`, either platform; Superwall
+  offers set per base plan, and the readout needs a Stripe-verifiable cohort);
+- not reserved by Superwall on the requesting platform (`utils.omi_flags.superwall_reserves`; Superwall
   replaces the native paywall) and not enrolled by `paywall-decline-offer` (#27897, whose control arm is the monthly
   7-day trial this test removes). Checked at assignment, and again at checkout: if one of those
   rules enrolls a stored reader later, that rule's terms win and the reader is dropped from the
@@ -86,13 +85,14 @@ Order by event time. An account with both responses is excluded and counted (exp
 the first charge): refunds, disputes, subscriptions ended by Support. Also trial starts per exposed
 reader and `Product Error` per reader.
 
-**Sample size.** About 780 exposed per arm detects a 7-point change in trial starts; revenue per
-viewer is noisier and likely needs about 1,500 per arm. About 258 accounts a day open the onboarding
-paywall for the first time (PostHog `Paywall Opened`, `source = onboarding`, first per person, Nov 26
-to Dec 9: iOS 159, Android 97). Play-billed Android is none today (prod `ANDROID_BILLING=stripe`,
-empty Play cohort) and the Superwall arm enrolls nobody yet, so nearly all of them are eligible.
-At 100% of that traffic: about 6 days for the trial-start read and 12 for the revenue read, plus
-14 days of outcome window; less traffic if `paywall-decline-offer` takes its share first.
+**Sample size.** Plan for 1,500 exposed per arm for revenue per viewer. A sample of 780 per arm detects a
+7-point change in trial starts. Superwall reserves all iOS traffic. In Nov 26–Dec 9, 2026, 1,339
+of 1,364 first Android onboarding viewers matched the reconstructed eligibility checks. The other 25 had
+no matching Firestore user record. At 100%, that estimates 95.6 eligible/day, or 47.8/arm/day.
+Allow 32 days of enrolment and 14 days for outcomes. If the Dec 15 train is live and approved
+that day, enrolment ends about Jan 16 and the read is Jan 30 (Jan 18 and Feb 1 for a Dec 17
+start). See the [registry](README.md#where-the-numbers-come-from) for the billing checks and
+historical limits.
 
 **Decision rule.** Ship `yearly_only` if revenue per exposed reader is higher and paid subscribers
 per exposed reader are not lower by more than 5% relative, with no guardrail worse by more than

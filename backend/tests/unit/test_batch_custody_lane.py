@@ -29,7 +29,6 @@ BACKEND = Path(__file__).resolve().parents[2]
 PROFILES = (
     BACKEND / 'deploy/cloud_run_gmp_sync.yaml',
     BACKEND / 'deploy/cloud_run_gmp_backend_sync.yaml',
-    BACKEND / 'deploy/cloud_run_gmp_projection_pump.yaml',
     BACKEND / 'deploy/cloud_run_gmp_sidecar.yaml',
 )
 FAMILIES = (

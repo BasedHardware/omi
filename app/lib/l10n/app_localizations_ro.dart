@@ -16354,7 +16354,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
+      'Dispozitivele deja configurate pe acest telefon sunt enumerate mai sus și nu vor apărea când asociezi unul nou. Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l.';
 
   @override
   String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
@@ -17256,7 +17256,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Descarcă tot';
 
   @override
   String get captureCheckSttKey => 'Verifică cheia API';
@@ -17266,6 +17266,88 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon cald, pauză';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Primește încă $days zile gratuite. Perioada ta de probă durează acum până pe $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Primește încă $days zile gratuite';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gata. Perioada ta de probă gratuită durează acum până pe $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/lună în primul an';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/lună în anul următor';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturare anuală: $amount pe $date, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planul tău trece la facturare anuală. Facturare anuală: $amount pe $date, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Rămâi pentru $price/lună';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gata. Vei fi taxat cu $amount pe $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, facturat pe $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Înseamnă $price/lună timp de un an, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planul tău trece la facturare anuală. Înseamnă $price/lună timp de un an, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Păstrează planul meu';
+
+  @override
+  String get deviceCalendarTitle => 'Calendarul dispozitivului';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Accesul la calendar este dezactivat. Activează-l în Setări.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nu există calendare pe acest dispozitiv.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pe acest dispozitiv';
+
+  @override
+  String get deviceCalendarSynced => 'Calendar sincronizat';
 
   @override
   String get paywallTrialMonthlyNoTrial => 'Fără perioadă de probă gratuită';

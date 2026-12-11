@@ -423,7 +423,6 @@ allowance check for every unit. It is read per decision on these roles:
 
 - backend-sync: the GPU admission RPC (`/v2/batch-pipeline/authorize-compute`, the workers' `BATCH_PIPELINE_API_URL`).
 - backend-integration: provider STT (`PROVIDER_STT_TASKS_HANDLER_URL`), quarantine recovery, the allowance-hold release and projection.
-- backend-projection-pump: derives integration's env.
 
 backend and backend-sync-backfill mount the same routers. The GPU workers, record-seal jobs and listen never call a reader. Operator scripts (speech redrive, projection repair, held disposition, terminal-empty, the release below) read their own process env.
 

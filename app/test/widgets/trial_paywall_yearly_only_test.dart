@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/http/api/payment.dart' show onboardingPaywallTestsFromResponse;
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -43,6 +44,19 @@ UserSubscriptionResponse _subscription() => UserSubscriptionResponse(
 class _Usage extends UsageProvider {
   _Usage() {
     debugSetSubscription(_subscription());
+  }
+
+  final sessions = <(String, int?)>[];
+
+  @override
+  Future<Map<String, dynamic>?> createUserCheckoutSession({
+    required String priceId,
+    String? promotionCode,
+    int? trialDays,
+    String? currency,
+  }) async {
+    sessions.add((priceId, trialDays));
+    return null;
   }
 
   @override
@@ -131,12 +145,12 @@ void main() {
     };
   }
 
-  Future<void> open(WidgetTester tester, _Checkout checkout, {String source = 'onboarding'}) async {
+  Future<void> open(WidgetTester tester, _Checkout? checkout, {String source = 'onboarding', _Usage? usage}) async {
     await pumpRenderApp(
       tester,
-      TrialPaywallPage(source: source, offer: _offer, now: DateTime(2026, 12, 10), checkout: checkout.call),
+      TrialPaywallPage(source: source, offer: _offer, now: DateTime(2026, 12, 10), checkout: checkout?.call),
       brightness: Brightness.light,
-      providers: [ChangeNotifierProvider<UsageProvider>.value(value: _Usage())],
+      providers: [ChangeNotifierProvider<UsageProvider>.value(value: usage ?? _Usage())],
     );
     await settleRenderFrames(tester);
   }
@@ -270,22 +284,94 @@ void main() {
     expect(exposures, ['paywall-trial-yearly-only=yearly_only']);
   });
 
-  testWidgets('monthly tapped before the arm answered: waits, then redraws instead of opening checkout',
+  test('the legacy missing route and a successful empty response keep the original terms', () {
+    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"Not Found"}'), isEmpty);
+    expect(onboardingPaywallTestsFromResponse(200, '{}'), isEmpty);
+    expect(onboardingPaywallTestsFromResponse(404, '{"detail":"missing reader"}'), isNull);
+    expect(onboardingPaywallTestsFromResponse(503, '{}'), isNull);
+    expect(onboardingPaywallTestsFromResponse(200, '[]'), isNull);
+  });
+
+  for (final arm in <String?>[TrialTerms.yearlyOnly, null]) {
+    testWidgets('failed monthly read retries, shows the recovered terms ($arm), then submits on a fresh tap',
+        (tester) async {
+      final retry = Completer<OnboardingPaywallArms?>();
+      OnboardingPaywallTests.debugRead = ({required bool assign}) async {
+        asked.add(assign);
+        return asked.length == 1 ? null : retry.future;
+      };
+      final usage = _Usage();
+      await open(tester, null, usage: usage, source: 'settings');
+      await chooseMonthly(tester);
+      expect(terms(tester), 'Unable to load plans');
+      expect(find.text('Try Again'), findsOneWidget);
+      expect(exposures, isEmpty);
+      await captureRenderFrame(tester, 'test1-monthly-read-failed');
+      await tapCta(tester);
+      expect(asked, [false, false]);
+      expect(terms(tester), 'US\$29.99/month');
+      expect(find.textContaining('days free'), findsNothing);
+      await tapCta(tester);
+      expect(asked, hasLength(2));
+      retry.complete(OnboardingPaywallArms(trialTerms: arm));
+      await settleRenderFrames(tester);
+      expect(usage.sessions, isEmpty);
+      expect(terms(tester), arm == null ? '7 days free, then US\$29.99/month' : 'US\$29.99/month, charged today');
+      await tapCta(tester);
+      expect(usage.sessions, [('price_month', arm == null ? 7 : null)]);
+    });
+  }
+
+  for (final systemBack in [false, true]) {
+    testWidgets('monthly read in flight keeps ${systemBack ? 'system back' : 'close'} usable', (tester) async {
+      final hold = Completer<void>();
+      serverSays(TrialTerms.yearlyOnly, hold: hold);
+      final checkout = _Checkout([]);
+      await pumpRenderApp(
+          tester,
+          Builder(
+              builder: (context) => TextButton(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) =>
+                            TrialPaywallPage(source: 'onboarding', offer: _offer, checkout: checkout.call))),
+                    child: const Text('Open'),
+                  )),
+          providers: [ChangeNotifierProvider<UsageProvider>.value(value: _Usage())]);
+      await tester.tap(find.text('Open'));
+      await settleRenderFrames(tester);
+      await chooseMonthly(tester);
+      await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+      if (systemBack) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.byKey(const Key('trial_paywall_close')));
+      }
+      await settleRenderFrames(tester);
+      expect(find.text('Open'), findsOneWidget);
+      hold.complete();
+      await settleRenderFrames(tester);
+      expect(checkout.opened, isEmpty);
+      expect(exposures, isEmpty);
+    });
+  }
+
+  testWidgets('a timed out read leaves yearly available and suppresses the undisclosed monthly fallback',
       (tester) async {
     final hold = Completer<void>();
-    serverSays(TrialTerms.yearlyOnly, hold: hold);
-    final checkout = _Checkout([PaywallCheckoutOutcome.purchased]);
+    serverSays(TrialTerms.control, hold: hold);
+    final checkout = _Checkout([PaywallCheckoutOutcome.cancelled]);
     await open(tester, checkout);
     await chooseMonthly(tester);
-    expect(terms(tester), '7 days free, then US\$29.99/month');
-    await tester.tap(find.byKey(const Key('trial_paywall_cta')));
-    await settleRenderFrames(tester);
-    expect(checkout.opened, isEmpty, reason: 'checkout waits for the arm');
-    hold.complete();
-    await settleRenderFrames(tester, frames: 12);
-    expect(checkout.opened, isEmpty, reason: 'the reader sees the new terms before paying');
-    expect(terms(tester), 'US\$29.99/month, charged today');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Try Again'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('trial_paywall_yearly')));
+    await tester.pump();
     await tapCta(tester);
-    expect(checkout.opened, [_offer.monthly]);
+    expect(checkout.opened, [_offer.yearly]);
+    expect(find.text('Not ready for a year?'), findsNothing);
+    hold.complete();
+    await settleRenderFrames(tester);
+    expect(exposures, isEmpty);
   });
 }

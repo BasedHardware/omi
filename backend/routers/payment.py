@@ -998,7 +998,11 @@ def create_checkout_session_endpoint(
         raise HTTPException(status_code=400, detail="trial_unavailable")
     # Trial-terms experiment: a reader assigned yearly-only gets free days on the yearly plan alone.
     if request.trial_days and paywall_tests.monthly_trial_refused(
-        uid, request.price_id, resolve=omi_flags.resolve, stored=lambda: users_db.get_paywall_test_arms(uid)
+        uid,
+        request.price_id,
+        platform=x_app_platform,
+        resolve=omi_flags.resolve,
+        stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
     ):
         raise HTTPException(status_code=400, detail="trial_unavailable")
 
@@ -1302,6 +1306,18 @@ def upgrade_subscription_endpoint(
                 raise HTTPException(status_code=400, detail="Invalid or expired promotion code.")
             resolved_promo_id = promo_list.data[0].id
 
+        # Check before releasing a schedule or swapping plans. A cross-plan change also preserves a running trial.
+        trialing = stripe_sub.get('status') == 'trialing'
+        trial_end = stripe_sub.get('trial_end')
+        if trialing and paywall_tests.monthly_trial_refused(
+            uid,
+            request.price_id,
+            platform=http_request.headers.get('X-App-Platform') if http_request is not None else None,
+            resolve=omi_flags.resolve,
+            stored=lambda: users_db.get_onboarding_paywall_test_arms(uid),
+        ):
+            raise HTTPException(status_code=400, detail="trial_unavailable")
+
         # A previously-scheduled change (e.g. monthly→annual) leaves a schedule
         # attached to the subscription, which Stripe then refuses to modify or
         # re-schedule. Release it first so the user can switch plans again.
@@ -1345,13 +1361,7 @@ def upgrade_subscription_endpoint(
         # ends the trial and bills the full current price at once (#23298). Only Stripe's status
         # says trialing; the stored status never does. Every swap issues a new latest_invoice, so
         # the key replays a retry of this change, never a later switch back.
-        trial_end = stripe_sub.get('trial_end')
-        if stripe_sub.get('status') == 'trialing' and trial_end:
-            # The yearly-only arm sells monthly without free days: no moving a yearly trial onto monthly.
-            if paywall_tests.monthly_trial_refused(
-                uid, request.price_id, resolve=omi_flags.resolve, stored=lambda: users_db.get_paywall_test_arms(uid)
-            ):
-                raise HTTPException(status_code=400, detail="trial_unavailable")
+        if trialing and trial_end:
             modify_params = {
                 'items': [{'id': current_item_id, 'price': request.price_id}],
                 'proration_behavior': 'none',
@@ -2137,17 +2147,25 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
             )
             stale_guard = late_subscription_event.guard_enabled()
-            if (
-                new_subscription
-                and stale_guard
-                and is_paid_plan(new_subscription.plan)
-                and await run_blocking(stripe_executor, late_subscription_event.paid_snapshot_is_late, subscription_obj)
-            ):
-                logger.info(
-                    f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
-                    "Stripe no longer reports the subscription as active."
+            if new_subscription and stale_guard and is_paid_plan(new_subscription.plan):
+                live_subscription = await run_blocking(
+                    stripe_executor, late_subscription_event.resolve_stale_paid_snapshot, subscription_obj
                 )
-                return {"status": "success", "message": "Late subscription event ignored."}
+                if live_subscription is not None:
+                    if live_subscription.get('status') not in late_subscription_event.LIVE_PAID_STATUSES:
+                        logger.info(
+                            f"Ignoring late {event['type']} (sub {subscription_obj.get('id')}) for user {uid}: "
+                            "Stripe no longer reports the subscription as active."
+                        )
+                        return {"status": "success", "message": "Late subscription event ignored."}
+                    logger.info(
+                        f"Projecting live state for late {event['type']} (sub {subscription_obj.get('id')}) "
+                        f"for user {uid}: a newer paid snapshot already landed."
+                    )
+                    subscription_obj = live_subscription
+                    new_subscription = _build_subscription_from_stripe_object(
+                        subscription_obj, grant_cancel_grace=True, now=now, period_paid=period_paid
+                    )
             if new_subscription:
                 if (
                     is_paid_plan(new_subscription.plan)

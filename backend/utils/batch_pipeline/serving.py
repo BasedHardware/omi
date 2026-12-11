@@ -26,9 +26,6 @@ from config.batch_pipeline import (
     serving_metrics_min_refresh_seconds,
     serving_projection_sweep_enabled,
     serving_tick_seconds,
-    projection_pump_enabled,
-    projection_pump_sweep_pages,
-    projection_pump_tick_seconds,
     scan_parking_enabled,
 )
 from database.outbox import OutboxKind, outbox_for
@@ -609,9 +606,15 @@ class Serving:
             else:
                 self.metrics.delivered_share.deactivate()
         if self.cleanup:
-            try:
-                if self.reap_staging:
+            # Separate failures: a reaper error must never skip artifact cleanup (SCA-7909).
+            if self.reap_staging:
+                try:
                     self.reap_staging(self.store, datetime.now(timezone.utc))
+                except Exception as error:
+                    logging.getLogger(__name__).error(
+                        'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
+                    )
+            try:
                 self.cleanup(self.store, datetime.now(timezone.utc))
             except Exception as error:
                 logging.getLogger(__name__).error(
@@ -841,54 +844,11 @@ async def _supervise_held_dead_letters(stop):
 
 def start_serving_from_env():
     """Start projection consumers on the processes that own projection policy."""
-    pump_enabled = projection_pump_enabled()
     serving_enabled = os.getenv('BATCH_PIPELINE_SERVING_ENABLED', 'false').strip().lower() == 'true'
-    if not (pump_enabled or serving_enabled):
+    if not serving_enabled:
         return None
     outbox_enabled = projection_outbox_enabled()
     stop = asyncio.Event()
-
-    async def projection_pump():
-        # Dedicated instances only discover and drain owners. They never enter
-        # reconcile or either leader-leased maintenance/recovery path.
-        metrics = _metrics()
-        while not stop.is_set():
-            started = time.monotonic()
-            sweeps = owners_requested = 0
-            try:
-                service = await run_blocking(sync_executor, serving_for_stage, current_stage())
-                projector = service.projector
-                if projector is None:
-                    raise RuntimeError('projection pump requires a projector')
-                for _ in range(projection_pump_sweep_pages()):
-                    await run_blocking(sync_executor, projector.sweep)
-                    sweeps += 1
-                    if projector.has_async_followups or getattr(projector, 'owes_followups', False) is True:
-                        await projector.start_followups(())
-                    if getattr(projector, 'owes_index', False) is True:
-                        projector.schedule_index_flush()
-                if projector.owes_drains:
-                    with projector.handoff:
-                        owners_requested = len(projector.drain_requests)
-                    projector.start_drains()
-            except Exception as error:
-                logging.getLogger(__name__).error(
-                    'event=batch_projection_pump outcome=retry exception_type=%s', type(error).__name__
-                )
-            else:
-                metrics.projection_pump_last_success.set(time.time())
-            finally:
-                metrics.projection_pump_last_tick.set(time.time())
-                logging.getLogger(__name__).info(
-                    'event=batch_projection_pump outcome=tick sweeps=%d owners_requested=%d elapsed_seconds=%.3f',
-                    sweeps,
-                    owners_requested,
-                    time.monotonic() - started,
-                )
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=projection_pump_tick_seconds())
-            except asyncio.TimeoutError:
-                pass
 
     async def supervise():
         while not stop.is_set():
@@ -1018,31 +978,27 @@ def start_serving_from_env():
 
         # Owner drains hold live-target owners passively only while this loop
         # will sweep them again.
-        set_recurring_sweep('pump' if pump_enabled else 'serving')
+        set_recurring_sweep('serving')
         try:
-            if pump_enabled:
-                loops = (projection_pump(), drain_upload_holds())
-            else:
-                loops = (
-                    supervise(),
-                    _supervise_allowance_holds(stop),
-                    drain(),
-                    dispatch_recovery(),
-                    dispatch_fresh_recovery(),
-                    _supervise_held_dead_letters(stop),
-                    drain_upload_holds(),
-                    _supervise_fresh_guard(stop),
-                    _supervise_followup_recent(stop),
-                    _supervise_backlog_heartbeat(stop),
-                )
+            loops = (
+                supervise(),
+                _supervise_allowance_holds(stop),
+                drain(),
+                dispatch_recovery(),
+                dispatch_fresh_recovery(),
+                _supervise_held_dead_letters(stop),
+                drain_upload_holds(),
+                _supervise_fresh_guard(stop),
+                _supervise_followup_recent(stop),
+                _supervise_backlog_heartbeat(stop),
+            )
             if outbox_enabled:
                 loops += (supervise_projection_outbox(),)
             await asyncio.gather(*loops)
         finally:
             set_recurring_sweep(None)
 
-    supervisor_name = 'batch_projection_pump' if pump_enabled else 'batch_pipeline_serving'
-    return stop, start_background_task(run(), name=supervisor_name)
+    return stop, start_background_task(run(), name='batch_pipeline_serving')
 
 
 async def stop_serving(runtime):

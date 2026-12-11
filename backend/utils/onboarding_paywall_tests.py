@@ -21,15 +21,14 @@ app builds that can show every arm), and the arm is stored on the user document.
 the stored arm while the rule still enrolls the reader; switching the rule off puts everyone back on
 the shipped paywall. Builds that never ask are never assigned, so checkout never refuses them.
 
-Eligibility, checked once before the first assignment: a free plan, never billed by Stripe or Google
-Play, still trial-eligible, a build that buys through Stripe (Google Play trials are Play offers),
-and not reserved by Superwall (``omi_flags.in_superwall_paywall_layer``). Test 1 also steps aside for the
-decline-moment test (``paywall-decline-offer``), whose control is the monthly free trial this test
-removes: a reader that rule enrolls is never put in Test 1.
+First assignment requires a free account that is still trial-eligible and has no Stripe or Google
+Play billing history. Both new and stored arms apply only on Stripe builds where Superwall does
+not reserve the reader's platform. With no platform header, the account-wide reservation applies.
+Test 1 also steps aside for the decline-moment test (``paywall-decline-offer``), whose control
+offers the monthly free trial.
 
-Money. ``monthly_trial_refused`` is read by checkout and by a trial's interval switch: a reader stored
-in ``yearly_only`` whose rule still enrolls them gets no free days on any price that is not a yearly
-plan, whatever the client asks.
+Checkout and changes to a running trial both enforce the stored ``yearly_only`` arm on non-yearly
+prices while its rule enrolls the reader and neither higher-priority experiment takes precedence.
 """
 
 from __future__ import annotations
@@ -58,13 +57,10 @@ AFTER_CONNECT = 'after_connect'
 BOTH = 'both'
 PLACEMENT_ARMS = (SIGNUP, AFTER_CONNECT, BOTH)
 
-# The stored field on ``users/{uid}`` per test (``database.users.paywall_test_arms``).
+# The stored field on ``users/{uid}`` per test (``database.users.get_onboarding_paywall_test_arms``).
 TRIAL_TERMS_FIELD = 'trial_terms'
 PLACEMENT_FIELD = 'placement'
 
-# Superwall replaces the native paywall for every account its rule reserves, so neither test runs on
-# them. Asked through ``omi_flags.in_superwall_paywall_layer`` (platform ignored) so the rule's key
-# lives in one place and the two populations stay disjoint on both platforms.
 # Test 1 only: the decline-moment test's control is the monthly 7-day trial.
 TRIAL_TERMS_EXCLUSIVE_WITH = ('paywall-decline-offer',)
 
@@ -108,46 +104,44 @@ def _owned_elsewhere(
     test: Test,
     uid: str,
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
-    superwall: Optional[Callable[[str], bool]],
+    platform: Optional[str],
 ) -> bool:
     """Superwall reserves the account, or a rule this test steps aside for enrolls it."""
-    if (superwall or omi_flags.in_superwall_paywall_layer)(uid):
+    if omi_flags.superwall_reserves(uid, platform):
         return True
     return any(_enrolled(resolve, other, uid) for other in test.exclusive_with)
 
 
-def eligible(reader: new_owner_offer.Reader, play_client: bool) -> bool:
-    """The readers both tests sample from: first-time, free, trial-eligible, buying through Stripe."""
-    return (
-        not play_client
-        and reader.plan_is_free
-        and not reader.stripe_customer
-        and not reader.play_history
-        and reader.trial_eligible
-    )
+def eligible(reader: new_owner_offer.Reader) -> bool:
+    """Eligibility checked only when first assigning an arm."""
+    return reader.plan_is_free and not reader.stripe_customer and not reader.play_history and reader.trial_eligible
 
 
 def assign(
     uid: str,
     *,
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
+    platform: Optional[str],
     play_client: bool,
     reader: Callable[[], new_owner_offer.Reader],
     stored: Callable[[], dict],
     store: Callable[[str, dict], None],
     create: bool = True,
     now: Optional[datetime] = None,
-    superwall: Optional[Callable[[str], bool]] = None,
 ) -> Arms:
     """Each test's arm for this reader, assigning and storing one the first time an active rule
     enrolls an eligible reader. With ``create`` false only a stored arm is returned (a paywall outside
     onboarding reads the arm, it never enrolls). Lookups are passed in and run only as needed."""
+    if play_client:
+        return Arms()
     arms: dict[str, Optional[str]] = {}
     record: Optional[dict] = None
     facts: Optional[new_owner_offer.Reader] = None
     for test in TESTS:
         arms[test.field] = None
         if not _enrolled(resolve, test.key, uid):
+            continue
+        if _owned_elsewhere(test, uid, resolve, platform):
             continue
         if record is None:
             record = stored() or {}
@@ -157,11 +151,9 @@ def assign(
             continue
         if not create:
             continue
-        if _owned_elsewhere(test, uid, resolve, superwall):
-            continue
         if facts is None:
             facts = reader()
-        if not eligible(facts, play_client):
+        if not eligible(facts):
             continue
         arm = arm_for(test, uid)
         store(test.field, {'arm': arm, 'assigned_at': now or datetime.now(timezone.utc)})
@@ -193,7 +185,7 @@ def monthly_trial_refused(
     *,
     resolve: Callable[[str, str], Optional[omi_flags.Resolved]],
     stored: Callable[[], dict],
-    superwall: Optional[Callable[[str], bool]] = None,
+    platform: Optional[str],
 ) -> bool:
     """Free days on a non-yearly price, at checkout or by switching a trial's interval, for a reader
     stored in ``yearly_only`` while the rule still enrolls them and nothing else owns them (Superwall, or a
@@ -202,6 +194,6 @@ def monthly_trial_refused(
     if is_yearly_price(price_id) or not _enrolled(resolve, TRIAL_TERMS_KEY, uid):
         return False
     # A rule this test steps aside for, widened after the arm was stored, keeps its own terms.
-    if _owned_elsewhere(TRIAL_TERMS, uid, resolve, superwall):
+    if _owned_elsewhere(TRIAL_TERMS, uid, resolve, platform):
         return False
     return _stored_arm(stored() or {}, TRIAL_TERMS) == YEARLY_ONLY

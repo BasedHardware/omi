@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-blobless-checkout-truncated-hydration",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A blobless checkout must not fail a CI job on a clean commit when the lazy blob pack that hydrates its sparse tree arrives truncated: actions/checkout retries only its ref fetch, never that hydration, so the transfer fault reaches the merge gate as a red required check while the same commit passes on a rerun.",
+  "canonical_prevention": "Every blobless checkout in the workflow (the scope job and each gauntlet) runs with continue-on-error and is immediately followed by one bounded recovery step that re-fetches the depth-1 commit, re-applies that job's sparse cone, checks out with --force, and only then requires `git diff --quiet HEAD --`; a tree that still differs fails the job instead of reaching the work. Each hosting job's ceiling admits the checkout, the recovery and its existing work budget, so a timeout kill cannot turn into a cancelled result the PR gate reads as superseded. The workflow's wiring test pins the filter, cone, recovery step and ceiling slack.",
+  "canonical_prevention_artifact": [
+    ".github/workflows/backend-hermetic-e2e.yml",
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/backend-hermetic-e2e.yml",
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py"
+  ],
+  "status": "open"
+}

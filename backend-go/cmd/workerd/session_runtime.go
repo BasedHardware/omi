@@ -93,15 +93,20 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
+	byok, err := sessionBYOK(lookup)
+	if err != nil {
+		closeRuntime()
+		return nil, err
+	}
 	vendors := sessionVendors(lookup, logger)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, admitUpload: privacy.Admit,
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, byok: byok, admitUpload: privacy.Admit,
 		nativeRecord:  cfg.nativeRecord,
 		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
 		observeIntake: func(outcome string) { intakes.WithLabelValues(outcome).Inc() }}
 	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
 		caller: authorizeBatchCompute(validator.Validate, audience, subject)}
 	mux := http.NewServeMux()
-	mux.Handle("POST "+sessionAdmissionPath, edge.auth(edge.admit))
+	mux.Handle("POST "+sessionAdmissionPath, edge.authFunded(edge.admit))
 	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
 	mux.Handle("GET "+sessionStatusPath+"{handle}", edge.auth(edge.status))
 	mux.Handle("GET /internal/batch/session-ready", edge.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
@@ -191,6 +196,19 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("session privacy schema is unavailable")
 	}
 	return store, privacy, docs, closeRuntime, nil
+}
+
+// sessionBYOK reads the BYOK admission kill switch. Unset means on: Python
+// decides which owners are BYOK and signs that decision into the owner proof.
+func sessionBYOK(lookup lookupEnv) (bool, error) {
+	switch value, _ := lookup("GO_BATCH_SESSION_BYOK"); value {
+	case "", "on":
+		return true, nil
+	case "off":
+		return false, nil
+	default:
+		return false, errors.New("invalid GO_BATCH_SESSION_BYOK; want on or off")
+	}
 }
 
 func sessionVendors(lookup lookupEnv, logger *slog.Logger) map[session.Route]sessionVendor {

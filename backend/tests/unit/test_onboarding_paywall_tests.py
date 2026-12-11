@@ -25,12 +25,20 @@ NOW = datetime(2026, 12, 9, tzinfo=timezone.utc)
 FREE = new_owner_offer.Reader(plan_is_free=True, stripe_customer=False, play_history=False, trial_eligible=True)
 MONTHLY = 'price_pro_monthly_test'
 
-
-def NO_SUPERWALL(uid):
-    return False
-
-
 YEARLY = 'price_pro_yearly_test'
+
+
+@pytest.fixture(autouse=True)
+def no_flags_in_store(monkeypatch):
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={}))
+
+
+@pytest.fixture
+def ios_superwall(monkeypatch):
+    rule = omi_flags.FlagRule.from_doc(
+        omi_flags.SUPERWALL_PAYWALL_FLAG_KEY, {'active': True, 'rollout_percentage': 100, 'platforms': ['ios']}
+    )
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
 
 
 def _rules(*enabled, inactive=()):
@@ -59,7 +67,7 @@ class _Store:
         self.record[field] = value
 
 
-def _assign(uid='uid_1', *, resolve, store=None, reader=FREE, play_client=False, create=True, superwall=NO_SUPERWALL):
+def _assign(uid='uid_1', *, resolve, store=None, reader=FREE, play_client=False, create=True, platform=None):
     store = store or _Store()
     calls = []
 
@@ -76,7 +84,7 @@ def _assign(uid='uid_1', *, resolve, store=None, reader=FREE, play_client=False,
         store=store.write,
         create=create,
         now=NOW,
-        superwall=superwall,
+        platform=platform,
     )
     return arms, store, calls
 
@@ -152,24 +160,27 @@ def test_google_play_builds_are_left_out():
     assert store.writes == []
 
 
-def test_superwall_readers_are_in_neither_test():
-    resolve = _rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY)
-    arms, store, _ = _assign(resolve=resolve, superwall=lambda uid: True)
+@pytest.mark.parametrize('platform', ['ios', None, ''])
+@pytest.mark.parametrize('create', [False, True])
+def test_reserved_platform_hides_even_stored_arms_without_overwriting_them(ios_superwall, platform, create):
+    stored = _Store({'trial_terms': {'arm': tests.YEARLY_ONLY}, 'placement': {'arm': tests.BOTH}})
+    arms, store, calls = _assign(
+        resolve=_rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY), platform=platform, store=stored, create=create
+    )
     assert arms == tests.Arms()
+    assert store.writes == [] and calls == []
+    arms, _, _ = _assign(
+        resolve=_rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY), platform='android', store=store, create=False
+    )
+    assert arms == tests.Arms(trial_terms=tests.YEARLY_ONLY, placement=tests.BOTH)
+
+
+def test_later_decline_offer_enrollment_hides_only_stored_trial_terms():
+    store = _Store({'trial_terms': {'arm': tests.YEARLY_ONLY}, 'placement': {'arm': tests.BOTH}})
+    resolve = _rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY, 'paywall-decline-offer')
+    arms, _, _ = _assign(resolve=resolve, store=store, create=False)
+    assert arms == tests.Arms(placement=tests.BOTH)
     assert store.writes == []
-
-
-def test_superwall_reservation_is_asked_through_omi_flags(monkeypatch):
-    # One key, one place: the rule's key and its platform-blind read live in utils.omi_flags.
-    asked = []
-    monkeypatch.setattr(omi_flags, 'in_superwall_paywall_layer', lambda uid: asked.append(uid) or True)
-    resolve = _rules(tests.TRIAL_TERMS_KEY, tests.PLACEMENT_KEY)
-    arms, store, _ = _assign('uid_9', resolve=resolve, superwall=None)
-    assert arms == tests.Arms() and store.writes == []
-    assert asked == ['uid_9', 'uid_9']  # once per test
-    stored = {'trial_terms': {'arm': tests.YEARLY_ONLY}}
-    assert not tests.monthly_trial_refused('uid_9', MONTHLY, resolve=resolve, stored=lambda: stored)
-    assert asked == ['uid_9'] * 3
 
 
 def test_decline_offer_readers_skip_trial_terms_but_not_placement():
@@ -226,9 +237,7 @@ def prices(monkeypatch):
 def _refused(price_id, *, arm, enabled=True):
     resolve = _rules(tests.TRIAL_TERMS_KEY) if enabled else _rules(inactive=(tests.TRIAL_TERMS_KEY,))
     stored = {'trial_terms': {'arm': arm}} if arm else {}
-    return tests.monthly_trial_refused(
-        'uid_1', price_id, resolve=resolve, stored=lambda: stored, superwall=NO_SUPERWALL
-    )
+    return tests.monthly_trial_refused('uid_1', price_id, resolve=resolve, stored=lambda: stored, platform=None)
 
 
 def test_yearly_price_is_recognised(prices):
@@ -250,12 +259,10 @@ def test_guard_refuses_monthly_free_days_only_for_a_stored_yearly_only_reader(pr
 def test_guard_steps_aside_for_a_decline_offer_reader_enrolled_later(prices):
     stored = {'trial_terms': {'arm': tests.YEARLY_ONLY}}
     resolve = _rules(tests.TRIAL_TERMS_KEY, 'paywall-decline-offer')
-    assert not tests.monthly_trial_refused(
-        'uid_1', MONTHLY, resolve=resolve, stored=lambda: stored, superwall=NO_SUPERWALL
-    )
+    assert not tests.monthly_trial_refused('uid_1', MONTHLY, resolve=resolve, stored=lambda: stored, platform=None)
 
 
-def _checkout(price_id, trial_days, stored):
+def _checkout(price_id, trial_days, stored, *, platform=None):
     captured = {}
 
     def create_session(uid, price_id, idempotency_key, **options):
@@ -271,12 +278,12 @@ def _checkout(price_id, trial_days, stored):
         patch.object(payment, '_new_buyer_checkout_currency', return_value=None),
         patch.object(payment.users_db, 'get_stripe_customer_id', return_value=None),
         patch.object(payment.play_subscriptions_db, 'is_play_customer', return_value=False),
-        patch.object(payment.users_db, 'get_paywall_test_arms', return_value=stored),
+        patch.object(payment.users_db, 'get_onboarding_paywall_test_arms', return_value=stored),
         patch.object(payment.omi_flags, 'resolve', side_effect=_rules(tests.TRIAL_TERMS_KEY)),
         patch.object(payment.stripe_utils, 'create_subscription_checkout_session', side_effect=create_session),
     ):
         result = payment.create_checkout_session_endpoint(
-            CreateCheckoutRequest(price_id=price_id, trial_days=trial_days), uid='uid_1'
+            CreateCheckoutRequest(price_id=price_id, trial_days=trial_days), uid='uid_1', x_app_platform=platform
         )
     return result, captured
 
@@ -288,6 +295,18 @@ def test_checkout_refuses_a_monthly_trial_to_a_yearly_only_reader(prices):
     with pytest.raises(HTTPException) as excinfo:
         _checkout(MONTHLY, 7, YEARLY_ONLY_READER)
     assert excinfo.value.status_code == 400
+    assert excinfo.value.detail == 'trial_unavailable'
+
+
+@pytest.mark.parametrize('platform', ['ios', None, ''])
+def test_checkout_keeps_superwall_monthly_terms_on_reserved_platforms(prices, ios_superwall, platform):
+    _, captured = _checkout(MONTHLY, 7, YEARLY_ONLY_READER, platform=platform)
+    assert captured['trial_period_days'] == 7
+
+
+def test_android_checkout_enforces_yearly_only_with_ios_superwall(prices, ios_superwall):
+    with pytest.raises(HTTPException) as excinfo:
+        _checkout(MONTHLY, 7, YEARLY_ONLY_READER, platform='android')
     assert excinfo.value.detail == 'trial_unavailable'
 
 
@@ -312,7 +331,8 @@ def test_checkout_keeps_the_monthly_trial_for_control_and_unassigned_readers(pri
 # --- endpoint -------------------------------------------------------------------------------------
 
 
-def test_endpoint_assigns_and_stores_through_the_user_document():
+@pytest.mark.parametrize('platform, reserved', [('android', False), ('ios', True), (None, True)])
+def test_endpoint_assigns_and_stores_only_on_unreserved_platform(ios_superwall, platform, reserved):
     writes = []
     with (
         patch.object(
@@ -322,7 +342,7 @@ def test_endpoint_assigns_and_stores_through_the_user_document():
         ),
         patch.object(paywall_tests_router.play_billing_config, 'client_uses_play', return_value=False),
         patch.object(paywall_tests_router.new_owner_offer, 'reader_for', return_value=FREE),
-        patch.object(paywall_tests_router.users_db, 'get_paywall_test_arms', return_value={}),
+        patch.object(paywall_tests_router.users_db, 'get_onboarding_paywall_test_arms', return_value={}),
         patch.object(
             paywall_tests_router.users_db,
             'set_paywall_test_arm',
@@ -330,8 +350,12 @@ def test_endpoint_assigns_and_stores_through_the_user_document():
         ),
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(
-            assign=True, uid='uid_3', x_app_platform='ios', x_app_build='1000'
+            assign=True, uid='uid_3', x_app_platform=platform, x_app_build='1000'
         )
+    if reserved:
+        assert response.trial_terms is None and response.placement is None
+        assert writes == []
+        return
     assert response.trial_terms == tests.arm_for(tests.TRIAL_TERMS, 'uid_3')
     assert response.placement == tests.arm_for(tests.PLACEMENT, 'uid_3')
     assert writes == [
@@ -340,7 +364,8 @@ def test_endpoint_assigns_and_stores_through_the_user_document():
     ]
 
 
-def test_endpoint_for_a_play_build_assigns_nothing():
+@pytest.mark.parametrize('stored', [{}, {'trial_terms': {'arm': tests.YEARLY_ONLY}, 'placement': {'arm': tests.BOTH}}])
+def test_endpoint_for_a_play_build_returns_no_arms(stored):
     with (
         patch.object(
             paywall_tests_router.omi_flags,
@@ -349,7 +374,7 @@ def test_endpoint_for_a_play_build_assigns_nothing():
         ),
         patch.object(paywall_tests_router.play_billing_config, 'client_uses_play', return_value=True),
         patch.object(paywall_tests_router.new_owner_offer, 'reader_for', return_value=FREE),
-        patch.object(paywall_tests_router.users_db, 'get_paywall_test_arms', return_value={}),
+        patch.object(paywall_tests_router.users_db, 'get_onboarding_paywall_test_arms', return_value=stored),
         patch.object(paywall_tests_router.users_db, 'set_paywall_test_arm') as store,
     ):
         response = paywall_tests_router.onboarding_paywall_tests_endpoint(

@@ -292,7 +292,6 @@ def test_real_sdk_counts_successful_pages_and_retry_attempts_without_identifiers
     'profile',
     [
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
     ],

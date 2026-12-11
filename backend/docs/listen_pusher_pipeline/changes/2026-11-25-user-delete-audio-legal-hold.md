@@ -15,4 +15,4 @@ The regressions check the same gate token at every blob mutation and place a
 hold between the request and audio gates to verify retention and release follow-up.
 The change requires no rollout flag and can be reverted.
 
-[Canonical audio archive contract](../../listen_pusher_pipeline.mdx#forward-canonical-audio-archive-default-off)
+[Canonical audio archive contract](../audio-custody-and-playback.md#forward-canonical-audio-archive-default-off)

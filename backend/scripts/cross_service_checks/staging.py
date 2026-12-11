@@ -165,7 +165,7 @@ def staging_diff(root: Path) -> list[tuple[str, str, str]]:
     prod = composer.compose_environment('prod', base_path=base, runtime_env_dir=runtime_env_dir)
 
     problems: list[tuple[str, str, str]] = []
-    # Prod-only services the composer drops from staging on purpose (SCA-3120 projection pump).
+    # Prod-only services the composer drops from staging on purpose.
     excluded = set(getattr(composer, 'STAGING_EXCLUDED_SERVICES', ()))
     prod_services = {
         name: cfg for name, cfg in prod.get('cloud_run', {}).get('services', {}).items() if name not in excluded

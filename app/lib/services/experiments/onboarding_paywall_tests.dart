@@ -5,8 +5,8 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// The two onboarding paywall experiments the server assigns (`backend/utils/onboarding_paywall_tests.py`,
 /// `product/experiments/paywall-trial-yearly-only.md`, `product/experiments/onboarding-trial-paywall-after-connect.md`).
-/// The server enrolls, splits and stores each arm; the app only shows it and records the exposure. A
-/// read that fails, or a reader outside a test, gets the shipped paywall and no exposure.
+/// The server enrolls, splits and stores each arm; the app only shows it and records the exposure. An
+/// empty answer means the shipped terms. A failed read leaves monthly Stripe terms unknown.
 @immutable
 class OnboardingPaywallArms {
   const OnboardingPaywallArms({this.trialTerms, this.placement});

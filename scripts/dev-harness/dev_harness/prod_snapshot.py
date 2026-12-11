@@ -55,7 +55,6 @@ CLOUD_RUN = {
     "backend-sync": "backend-sync",
     "backend-sync-backfill": "backend-sync-backfill",
     "backend-integration": "backend-integration",
-    "backend-projection-pump": "backend-projection-pump",
 }
 GKE = {
     "prod-omi-backend-listen": "backend-listen",
@@ -265,6 +264,7 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
         for marker, service in (
             ("backend-sync-backfill", "backend-sync-backfill"),
             ("backend-integration", "backend-integration"),
+            ("receipts", "backend-integration"),  # receipt waits, docs/runbooks/receipts-wait-route.md
             ("backend-sync", "backend-sync"),
             ("backend-listen", "backend-listen"),
             ("backend", "backend"),
@@ -273,11 +273,18 @@ def _routes(url_map: Mapping[str, Any]) -> tuple[list[tuple[str, str]], str]:
                 return service
         return label
 
+    def backend_of(rule: Mapping[str, Any]) -> str:
+        if "service" in rule:
+            return rule["service"]
+        # A weighted canary rule: model the arm serving most of the traffic.
+        arms = rule["routeAction"]["weightedBackendServices"]
+        return max(arms, key=lambda arm: arm["weight"])["backendService"]
+
     routes: list[tuple[str, str]] = []
     for rule in matcher.get("pathRules", []):
         for path in rule.get("paths", []):
             if path != "/*":
-                routes.append((path, service_of(rule["service"])))
+                routes.append((path, service_of(backend_of(rule))))
     # Longest pattern first is the load balancer's own precedence.
     routes.sort(key=lambda route: len(route[0]), reverse=True)
     return routes, service_of(matcher["defaultService"])
