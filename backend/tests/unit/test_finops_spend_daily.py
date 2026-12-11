@@ -70,10 +70,9 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
 
 def test_pull_gcp_margin_class_sql_includes_variable_cloud_run_services():
     pull_gcp = load('pull_gcp')
-    assert (
-        "IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', "
-        "'desktop-backend', 'backend-projection-pump')"
-    ) in pull_gcp.MARGIN_CLASS_SQL
+    services = "('backend', 'backend-integration', 'backend-sync', 'desktop-backend')"
+    assert f"IFNULL(resource.name, '') IN {services}" in pull_gcp.MARGIN_CLASS_SQL
+    assert "backend-projection-pump" not in pull_gcp.MARGIN_CLASS_SQL
 
 
 @pytest.mark.parametrize(
