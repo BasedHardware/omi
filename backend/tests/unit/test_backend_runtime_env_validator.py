@@ -3995,26 +3995,11 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
     generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
     assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
-    # SCA-6348 ramp: one share on the five prod reconciler/consumer hosts;
-    # every other surface, including the batch worker, stays closed.
-    ramp = {
-        'chart/prod/backend-listen',
-        'runtime/prod/gke/backend-listen',
-        *(
-            f'runtime/prod/cloud_run/services/{service}'
-            for service in (
-                'backend',
-                'backend-sync',
-                'backend-sync-backfill',
-                'backend-integration',
-            )
-        ),
-    }
-    late_erasure = {
-        name: surface['effective']['bpp_late_erasure_execute'] for name, surface in generated['surfaces'].items()
-    }
-    assert {name for name, value in late_erasure.items() if value} == ramp
-    assert {late_erasure[name] for name in ramp} == {10}
+    # SCA-8216 stopped the owner ramp. No deploy surface may reopen it.
+    for name, surface in generated['surfaces'].items():
+        if name != 'code/defaults':
+            assert 'bpp_late_erasure_execute' not in surface['explicit'], name
+        assert surface['effective']['bpp_late_erasure_execute'] == 0, name
     notes = '\n'.join(generated['notes'])
     assert 'RESOLVED: prod chart-vs-CR batch_timeliness_leader is 100' in notes
     assert 'UNRESOLVED: README-vs-base triple' in notes
