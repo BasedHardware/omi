@@ -1,0 +1,123 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-1/candidates/detail": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "detail"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "compatibility": {
+            "mapValue": {
+              "fields": {
+                "metadata": {
+                  "stringValue": "fixture"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-detail"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-03T01:00:00Z"
+          },
+          "idempotency_key": {
+            "stringValue": "key-detail"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Read the sample"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "workflow_mode": {
+            "stringValue": "unknown"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-reject-unknown-mode-fallback",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "staged-tasks.resolution",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "x-account-generation",
+        "3"
+      ]
+    ],
+    "json": {},
+    "method": "POST",
+    "path": "/v1/candidates/detail/reject",
+    "query": []
+  }
+}
