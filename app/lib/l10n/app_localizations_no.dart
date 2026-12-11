@@ -16287,7 +16287,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.';
+      'Enheter som allerede er konfigurert på denne telefonen, står i listen ovenfor og dukker ikke opp når du kobler til en ny. Står den ikke i listen? Slå den på, hold den tett inntil telefonen din, og koble den deretter til.';
 
   @override
   String get voiceSetupTitle => 'Lær Omi å kjenne igjen stemmer';
@@ -17180,7 +17180,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Last ned alle';
 
   @override
   String get captureCheckSttKey => 'Sjekk API-nøkkelen';
@@ -17190,4 +17190,22 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefonen er varm, pauser';
+
+  @override
+  String get deviceCalendarTitle => 'Enhetskalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synkroniser kalendere fra denne enheten for møtenotater og chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendertilgang er slått av. Slå den på i Innstillinger.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Ingen kalendere på denne enheten.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'På denne enheten';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenderen er synkronisert';
 }

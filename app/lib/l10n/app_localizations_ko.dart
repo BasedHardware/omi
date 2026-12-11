@@ -16047,7 +16047,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingPairNewDevice => '새 기기 페어링';
 
   @override
-  String get pairingNewDeviceHint => '목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 다음 새 기기로 페어링하세요.';
+  String get pairingNewDeviceHint =>
+      '이 휴대전화에서 이미 설정된 기기는 위 목록에 표시되지만, 새 기기를 페어링할 때는 표시되지 않습니다. 목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 후 페어링하세요.';
 
   @override
   String get voiceSetupTitle => 'Omi가 목소리를 알아보도록 가르치기';
@@ -16932,7 +16933,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => '모두 다운로드';
 
   @override
   String get captureCheckSttKey => 'API 키 확인';
@@ -16942,4 +16943,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
+
+  @override
+  String get deviceCalendarTitle => '기기 캘린더';
+
+  @override
+  String get deviceCalendarConnectBody => '회의 노트와 채팅을 위해 이 기기의 캘린더를 동기화합니다.';
+
+  @override
+  String get deviceCalendarAccessOff => '캘린더 접근이 꺼져 있습니다. 설정에서 켜 주세요.';
+
+  @override
+  String get deviceCalendarNoCalendars => '이 기기에 캘린더가 없습니다.';
+
+  @override
+  String get deviceCalendarOnThisDevice => '이 기기';
+
+  @override
+  String get deviceCalendarSynced => '캘린더 동기화 완료';
 }

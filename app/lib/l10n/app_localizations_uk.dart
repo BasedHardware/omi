@@ -16318,7 +16318,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Не бачите у списку? Увімкніть пристрій, піднесіть його до телефона, а потім підключіть як новий.';
+      'Пристрої, уже налаштовані на цьому телефоні, наведено вище та не з\'являться під час сполучення нового пристрою. Немає у списку? Увімкніть його, тримайте поруч із телефоном, а потім сполучіть.';
 
   @override
   String get voiceSetupTitle => 'Навчіть Omi розпізнавати голоси';
@@ -17220,7 +17220,7 @@ class AppLocalizationsUk extends AppLocalizations {
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Завантажити все';
 
   @override
   String get captureCheckSttKey => 'Перевірте API-ключ';
@@ -17230,4 +17230,22 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Телефон нагрівається, пауза';
+
+  @override
+  String get deviceCalendarTitle => 'Календар пристрою';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронізуйте календарі з цього пристрою для нотаток із зустрічей та чату.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Доступ до календаря вимкнено. Увімкніть його в Налаштуваннях.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'На цьому пристрої немає календарів.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На цьому пристрої';
+
+  @override
+  String get deviceCalendarSynced => 'Календар синхронізовано';
 }

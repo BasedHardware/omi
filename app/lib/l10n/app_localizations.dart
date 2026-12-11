@@ -28653,10 +28653,10 @@ abstract class AppLocalizations {
   /// **'Pair a New Device'**
   String get pairingPairNewDevice;
 
-  /// Connect page: hint under the Pair a New Device button
+  /// Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired.
   ///
   /// In en, this message translates to:
-  /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
+  /// **'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.'**
   String get pairingNewDeviceHint;
 
   /// People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing
@@ -30092,6 +30092,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Phone warm, pausing'**
   String get capturePhoneWarm;
+
+  /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Calendar'**
+  String get deviceCalendarTitle;
+
+  /// One-line explanation under the title on the phone calendar connect screen, above the Connect button.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync calendars from this device for meeting notes and chat.'**
+  String get deviceCalendarConnectBody;
+
+  /// Shown when the user denied the phone's calendar permission; Settings means the phone's system settings app.
+  ///
+  /// In en, this message translates to:
+  /// **'Calendar access is off. Turn it on in Settings.'**
+  String get deviceCalendarAccessOff;
+
+  /// Shown on the phone calendar settings page when the phone has no calendars to choose from.
+  ///
+  /// In en, this message translates to:
+  /// **'No calendars on this device.'**
+  String get deviceCalendarNoCalendars;
+
+  /// Section header for phone calendars that belong to no named account (local calendars).
+  ///
+  /// In en, this message translates to:
+  /// **'On this device'**
+  String get deviceCalendarOnThisDevice;
+
+  /// Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Calendar synced'**
+  String get deviceCalendarSynced;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

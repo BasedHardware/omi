@@ -16325,7 +16325,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu.';
+      'Peranti yang telah disediakan pada telefon ini disenaraikan di atas dan tidak akan muncul apabila anda memadankan peranti baharu. Tiada dalam senarai? Hidupkan peranti, pegang berhampiran telefon anda, kemudian padankan.';
 
   @override
   String get voiceSetupTitle => 'Ajar Omi mengenali suara';
@@ -17225,7 +17225,7 @@ class AppLocalizationsMs extends AppLocalizations {
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Muat turun semua';
 
   @override
   String get captureCheckSttKey => 'Semak kunci API';
@@ -17235,4 +17235,22 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon panas, dijeda';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendar Peranti';
+
+  @override
+  String get deviceCalendarConnectBody => 'Segerakkan kalendar dari peranti ini untuk nota mesyuarat dan sembang.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalendar dimatikan. Hidupkannya dalam Tetapan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tiada kalendar pada peranti ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pada peranti ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendar disegerakkan';
 }

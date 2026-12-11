@@ -16334,7 +16334,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie.';
+      'Urządzenia już skonfigurowane na tym telefonie znajdują się na liście powyżej i nie pojawią się podczas parowania nowego urządzenia. Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj.';
 
   @override
   String get voiceSetupTitle => 'Naucz Omi rozpoznawać głosy';
@@ -17234,7 +17234,7 @@ class AppLocalizationsPl extends AppLocalizations {
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Pobierz wszystkie';
 
   @override
   String get captureCheckSttKey => 'Sprawdź klucz API';
@@ -17244,4 +17244,23 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon się grzeje, pauza';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendarz urządzenia';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synchronizuj kalendarze z tego urządzenia na potrzeby notatek ze spotkań i czatu.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Dostęp do kalendarza jest wyłączony. Włącz go w Ustawieniach.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Brak kalendarzy na tym urządzeniu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tym urządzeniu';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendarz został zsynchronizowany';
 }

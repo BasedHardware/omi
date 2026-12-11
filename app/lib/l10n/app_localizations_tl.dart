@@ -16417,7 +16417,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device.';
+      'Ang mga device na naka-set up na sa teleponong ito ay nakalista sa itaas at hindi lalabas kapag magpa-pair ka ng bago. Wala sa listahan? I-on ito, hawakan nang malapit sa iyong telepono, tapos i-pair.';
 
   @override
   String get voiceSetupTitle => 'Turuan si Omi na kumilala ng mga boses';
@@ -17327,7 +17327,7 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'I-download lahat';
 
   @override
   String get captureCheckSttKey => 'Suriin ang API key';
@@ -17337,4 +17337,23 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Mainit ang phone, pina-pause';
+
+  @override
+  String get deviceCalendarTitle => 'Calendar sa Device';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'I-sync ang mga calendar mula sa device na ito para sa meeting notes at chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Naka-off ang access sa calendar. I-on ito sa Mga Setting.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Walang mga calendar sa device na ito.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Sa device na ito';
+
+  @override
+  String get deviceCalendarSynced => 'Na-sync na ang calendar';
 }

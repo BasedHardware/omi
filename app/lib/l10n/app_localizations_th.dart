@@ -16206,7 +16206,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get pairingPairNewDevice => 'จับคู่อุปกรณ์ใหม่';
 
   @override
-  String get pairingNewDeviceHint => 'ไม่เห็นในรายการใช่ไหม เปิดอุปกรณ์ วางไว้ใกล้โทรศัพท์ แล้วจับคู่เป็นอุปกรณ์ใหม่';
+  String get pairingNewDeviceHint =>
+      'อุปกรณ์ที่ตั้งค่าไว้แล้วบนโทรศัพท์เครื่องนี้จะแสดงอยู่ด้านบน และจะไม่ปรากฏเมื่อคุณจับคู่อุปกรณ์ใหม่ ไม่อยู่ในรายการ? ให้เปิดอุปกรณ์ ถือไว้ใกล้โทรศัพท์ แล้วจับคู่';
 
   @override
   String get voiceSetupTitle => 'สอนให้ Omi จดจำเสียงพูด';
@@ -17095,7 +17096,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'ดาวน์โหลดทั้งหมด';
 
   @override
   String get captureCheckSttKey => 'ตรวจสอบ API key';
@@ -17105,4 +17106,22 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'โทรศัพท์ร้อน พักชั่วคราว';
+
+  @override
+  String get deviceCalendarTitle => 'ปฏิทินอุปกรณ์';
+
+  @override
+  String get deviceCalendarConnectBody => 'ซิงค์ปฏิทินจากอุปกรณ์นี้เพื่อใช้สำหรับโน้ตการประชุมและแชท';
+
+  @override
+  String get deviceCalendarAccessOff => 'การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า';
+
+  @override
+  String get deviceCalendarNoCalendars => 'ไม่มีปฏิทินในอุปกรณ์นี้';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'ในอุปกรณ์นี้';
+
+  @override
+  String get deviceCalendarSynced => 'ซิงค์ปฏิทินแล้ว';
 }

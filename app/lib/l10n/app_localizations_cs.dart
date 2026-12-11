@@ -16282,7 +16282,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Není v seznamu? Zapněte ho, přidržte ho blízko telefonu a spárujte ho jako nové zařízení.';
+      'Zařízení, která jsou už na tomto telefonu nastavena, jsou uvedena výše a při párování nového zařízení se nezobrazí. Není v seznamu? Zapněte ho, držte ho blízko telefonu a pak ho spárujte.';
 
   @override
   String get voiceSetupTitle => 'Naučte Omi rozpoznávat hlasy';
@@ -17176,7 +17176,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Dobře. Pátek v 10 je volný. Zavolejte do středy a podržíme ho.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Stáhnout vše';
 
   @override
   String get captureCheckSttKey => 'Zkontrolovat klíč API';
@@ -17186,4 +17186,22 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon se zahřál, pauza';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendář zařízení';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synchronizujte kalendáře z tohoto zařízení pro poznámky ze schůzek a chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Přístup ke kalendáři je vypnutý. Zapněte jej v Nastavení.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Na tomto zařízení nejsou žádné kalendáře.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'V tomto zařízení';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendář synchronizován';
 }

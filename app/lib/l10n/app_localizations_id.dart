@@ -16301,7 +16301,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.';
+      'Perangkat yang sudah disiapkan di ponsel ini tercantum di daftar di atas dan tidak akan muncul saat Anda memasangkan perangkat baru. Tidak tercantum? Nyalakan perangkat, dekatkan ke ponsel Anda, lalu pasangkan.';
 
   @override
   String get voiceSetupTitle => 'Ajari Omi mengenali suara';
@@ -17203,7 +17203,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Unduh semua';
 
   @override
   String get captureCheckSttKey => 'Periksa kunci API';
@@ -17213,4 +17213,22 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Ponsel hangat, dijeda';
+
+  @override
+  String get deviceCalendarTitle => 'Kalender Perangkat';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinkronkan kalender dari perangkat ini untuk catatan rapat dan chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalender nonaktif. Aktifkan di Pengaturan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tidak ada kalender di perangkat ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Di perangkat ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender tersinkronisasi';
 }

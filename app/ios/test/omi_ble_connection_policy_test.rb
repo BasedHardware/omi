@@ -150,6 +150,16 @@ class OmiBleConnectionPolicyTest < Minitest::Test
                 intent = OmiSavedReconnectIntent(defaults: defaults)
                 precondition(intent.action(saved, poweredOn: true, state: nil) == .suppressed)
                 precondition(intent.action(other, poweredOn: true, state: nil) == .scan)
+                // Account deletion: nothing saved or blocked outlives the account, across a relaunch.
+                intent.suppress(saved)
+                precondition(intent.clearAll() == [other])
+                precondition(intent.saved.isEmpty && intent.blocked.isEmpty)
+                intent = OmiSavedReconnectIntent(defaults: defaults)
+                precondition(intent.saved.isEmpty && intent.blocked.isEmpty)
+                precondition(intent.action(other, poweredOn: true, state: nil) == .suppressed)
+                intent.configure(saved, enabled: true)
+                precondition(intent.action(saved, poweredOn: true, state: .disconnected) == .connect,
+                             "a cleared block never suppresses the next account's pairing")
 
                 var telemetry = OmiSavedReconnectTelemetry()
                 precondition(telemetry.admit("attempted"))

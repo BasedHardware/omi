@@ -16400,7 +16400,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε την, κρατήστε την κοντά στο τηλέφωνό σας και, στη συνέχεια, συζεύξτε την ως νέα συσκευή.';
+      'Οι συσκευές που έχουν ήδη ρυθμιστεί σε αυτό το τηλέφωνο εμφανίζονται στη λίστα παραπάνω και δεν θα εμφανίζονται όταν κάνετε σύζευξη νέας συσκευής. Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε τη, κρατήστε τη κοντά στο τηλέφωνό σας και κάντε τη σύζευξη.';
 
   @override
   String get voiceSetupTitle => 'Μάθετε στο Omi να αναγνωρίζει φωνές';
@@ -17309,7 +17309,7 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Λήψη όλων';
 
   @override
   String get captureCheckSttKey => 'Έλεγχος κλειδιού API';
@@ -17319,4 +17319,24 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Τηλέφωνο ζεστό, παύση';
+
+  @override
+  String get deviceCalendarTitle => 'Ημερολόγιο συσκευής';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Συγχρονίστε ημερολόγια από αυτήν τη συσκευή για σημειώσεις συσκέψεων και συνομιλία.';
+
+  @override
+  String get deviceCalendarAccessOff =>
+      'Η πρόσβαση στο ημερολόγιο είναι απενεργοποιημένη. Ενεργοποιήστε τη στις Ρυθμίσεις.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Δεν υπάρχουν ημερολόγια σε αυτήν τη συσκευή.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Σε αυτήν τη συσκευή';
+
+  @override
+  String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
 }
