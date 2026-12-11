@@ -259,7 +259,7 @@ func TestTheListAnswersFromItsCacheUntilAWrite(t *testing.T) {
 		out.Header["Cache-Control"] != "private, no-cache" {
 		t.Fatalf("first page = %v headers %v", first, out.Header)
 	}
-	a.seed(t, "written-behind-the-cache", map[string]any{"completed": false, "due_at": a.now})
+	a.seed(t, "written-behind-the-cache", map[string]any{"description": "D", "completed": false, "due_at": a.now})
 	cached, err := a.do(t, a.call, "GET /v1/action-items", list)
 	if err != nil || cached.Header["ETag"] != etag || !slices.Equal(listed(decoded(t, cached)), listed(first)) {
 		t.Errorf("the second read was not served from the cache: %v err %v", cached.Header, err)
@@ -271,7 +271,8 @@ func TestTheListAnswersFromItsCacheUntilAWrite(t *testing.T) {
 	}
 	a.create(t, "", "C")
 	fresh, err := a.do(t, a.call, "GET /v1/action-items", list)
-	if err != nil || fresh.Status == 304 || fresh.Header["ETag"] == etag || listed(decoded(t, fresh))[0] != "written-behind-the-cache" {
+	if err != nil || fresh.Status == 304 || fresh.Header["ETag"] == etag ||
+		!slices.Equal(listed(decoded(t, fresh)), []string{"written-behind-the-cache"}) {
 		t.Errorf("after a write the list must be read again: status %d etag %s err %v", fresh.Status, fresh.Header["ETag"], err)
 	}
 	filtered, err := a.do(t, a.call, "GET /v1/action-items", request{query: map[string]string{"conversation_id": "c1"}})
