@@ -19,8 +19,12 @@ func (writeFixturePorts) Heal(context.Context, apix.Call, string) conversationwr
 }
 
 func (writeFixturePorts) Plan(context.Context, *docstore.Tx, string) (conversationwritestore.DirtyPlan, error) {
-	return nil, nil
+	return fixtureDirtyPlan{}, nil
 }
+
+type fixtureDirtyPlan struct{}
+
+func (fixtureDirtyPlan) Stage(*docstore.Tx, string) error { return nil }
 
 func (writeFixturePorts) Visibility(context.Context, apix.Call, string, string) {}
 func (writeFixturePorts) PeopleStats(context.Context, apix.Call)                {}
