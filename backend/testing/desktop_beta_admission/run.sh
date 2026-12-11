@@ -14,7 +14,8 @@ elif command -v uv >/dev/null 2>&1; then
     --with "google-cloud-firestore==2.20.0"
     --with "fastapi==0.121.0"
     --with "prometheus-client==0.21.1"
-    --with "redis==5.0.8" -- python
+    --with "redis==5.0.8"
+    --with "cachetools==5.5.0" -- python
   )
 else
   echo "Missing backend/.venv and uv. Run backend/scripts/sync-python-deps.sh first." >&2

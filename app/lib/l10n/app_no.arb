@@ -5143,12 +5143,18 @@
     "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
     "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
     "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Last ned alle",
     "captureCheckSttKey": "Sjekk API-nøkkelen",
     "captureSttAudioRefused": "Noe lyd er ikke transkribert",
     "capturePhoneWarm": "Telefonen er varm, pauser",
     "heldAudioWaitingTitle": "Venter på behandling",
     "heldAudioWaitingStatus": "Venter på behandling",
     "heldAudioKeptNotice": "Lagret på telefonen din. Serverne våre beholder det i 60 dager.",
-    "heldAudioUpgradeToProcess": "Oppgrader for å behandle nå"
+    "heldAudioUpgradeToProcess": "Oppgrader for å behandle nå",
+    "deviceCalendarTitle": "Enhetskalender",
+    "deviceCalendarConnectBody": "Synkroniser kalendere fra denne enheten for møtenotater og chat.",
+    "deviceCalendarAccessOff": "Kalendertilgang er slått av. Slå den på i Innstillinger.",
+    "deviceCalendarNoCalendars": "Ingen kalendere på denne enheten.",
+    "deviceCalendarOnThisDevice": "På denne enheten",
+    "deviceCalendarSynced": "Kalenderen er synkronisert"
 }

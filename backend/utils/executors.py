@@ -384,6 +384,16 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
+# Revalidation is the bounded fan-out after batch identity decoding. Keep it
+# shared across conversations so concurrent passes cannot each create a pool.
+BATCH_IDENTITY_REVALIDATION_WORKERS = 8
+batch_identity_revalidation_executor = MonitoredThreadPoolExecutor(
+    name="batch_identity_revalidation",
+    max_workers=BATCH_IDENTITY_REVALIDATION_WORKERS,
+    max_queue_size=64,
+    wait_on_saturation=True,
+    thread_name_prefix="batch-identity-revalidation",
+)
 # Optional playback discovery cannot consume mandatory custody/readback workers.
 # Its process coordinator admits at most two calls; this pool has no queue.
 playback_metadata_executor = MonitoredThreadPoolExecutor(
@@ -447,6 +457,7 @@ _ALL_EXECUTORS = [
     cleanup_executor,
     erasure_executor,
     storage_executor,
+    batch_identity_revalidation_executor,
     playback_metadata_executor,
     playback_debt_executor,
     speaker_tag_verify_executor,
