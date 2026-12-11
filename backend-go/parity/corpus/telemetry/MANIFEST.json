@@ -213,6 +213,10 @@
       "sha256": "04098a5a4bdaa718eefdf132d9f73c1bb517a3ceb980145a1982438f1181abc3"
     },
     {
+      "id": "telemetry-csat-rating-truncates-app-version",
+      "sha256": "0dfeac8c846a8edb4d74a2467b943b50d9d79113434bda5d985776db0d7f05ef"
+    },
+    {
       "id": "telemetry-csat-rating-unknown-platform",
       "sha256": "1c8d38d2b1702e961c04809b942997ac23616b361e7c4ef9e42b28be5a76076c"
     },
