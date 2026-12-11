@@ -101,6 +101,15 @@ def test_unknown_environment_fails_closed():
     assert status.held and status.holders[0].environment == 'unknown'
 
 
+def test_a_listed_stuck_run_never_holds_it_but_others_still_do():
+    stuck = next(iter(lock.STUCK_RUNS))
+    assert lock.read_status(FakeApi([_run(stuck, 'gcp_backend.yml', status='queued')])).held is False
+    status = lock.read_status(
+        FakeApi([_run(stuck, 'gcp_backend.yml', status='queued'), _run(5, 'gcp_backend.yml', status='queued')])
+    )
+    assert [h.run_id for h in status.holders] == [5]
+
+
 def test_run_waiting_on_prod_approval_holds_it():
     api = FakeApi([_run(6, 'config_train.yml', status='waiting')], pending={6: ['prod']})
     assert lock.read_status(api).holders[0].environment == 'prod'

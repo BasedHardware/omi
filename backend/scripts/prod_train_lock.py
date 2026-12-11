@@ -54,6 +54,14 @@ PROD_TRAIN_WORKFLOWS = frozenset(
 )
 ACTIVE_RUN_STATES = ('in_progress', 'queued', 'waiting', 'requested', 'pending')
 ACTIVE_DEPLOYMENT_STATES = frozenset({'queued', 'in_progress', 'pending', 'waiting'})
+# Runs GitHub still lists as active that can never start or be removed. Each entry is one run id
+# with its evidence; never a pattern, so no live deploy can slip past the lock.
+STUCK_RUNS = {
+    # gcp_backend.yml workflow_dispatch, Dec 7 2026 19:27Z, head e42df4945f, 0 jobs. Listed as
+    # queued, but cancel answers "completed", force-cancel 409 and delete 403, even for admins.
+    # It held the lock from Dec 7 while the late_absorb crash fix #27939 waited (Nik approved, Dec 11).
+    47900620327,
+}
 RUN_URL = re.compile(r'/actions/runs/(\d+)')
 # The run title's lock label comes from the same mode test as the concurrency group, so any source value
 # (even one the workflow later rejects) takes the build group, not prod-train.
@@ -197,7 +205,11 @@ def read_status(api: Api = gh_api) -> LockStatus:
             for run in _active_runs(api, registered[workflow], workflow, state):
                 # Prod is reachable only through workflow_dispatch (environment input); push and
                 # workflow_run entry points always target development.
-                if run.get('event') == 'workflow_dispatch' and not _outside_lock(run):
+                if (
+                    run.get('event') == 'workflow_dispatch'
+                    and not _outside_lock(run)
+                    and int(run['id']) not in STUCK_RUNS
+                ):
                     runs[int(run['id'])] = run
     if not runs:
         return LockStatus(held=False)
