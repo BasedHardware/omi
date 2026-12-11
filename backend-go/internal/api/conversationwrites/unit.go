@@ -60,7 +60,7 @@ type Heal interface {
 }
 
 // ViewFunc renders the edited snapshot for title and starred responses.
-type ViewFunc func(context.Context, apix.Call, Committed, Kind) (any, error)
+type ViewFunc func(context.Context, apix.Call, Committed, Kind) (map[string]any, error)
 
 // Hints refreshes derived caches after commit.
 type Hints interface {
@@ -147,6 +147,11 @@ func (p Ports) apply(ctx context.Context, call apix.Call, edit Edit) (map[string
 		view, err := p.View(ctx, call, row, edit.Kind)
 		if err != nil {
 			return nil, err
+		}
+		// The mutation response carries stored timing. The detail renderer
+		// also derives timing for legacy rows served by the read endpoint.
+		for _, key := range []string{"arrival_at", "clock", "recorded_start", "recorded_end"} {
+			view[key] = row.Fields[key]
 		}
 		body["conversation"] = view
 	case Summary:

@@ -79,23 +79,30 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 	if err != nil {
 		return conversationwrites.Committed{}, err
 	}
-	result := conversationwrites.Committed{Fields: committed}
 	if edit.Kind == conversationwrites.Title || edit.Kind == conversationwrites.Starred {
-		err = s.Docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
-			var row map[string]any
-			version, readErr := tx.GetVersion(ref, &row)
-			if readErr != nil {
-				return readErr
-			}
-			if version.IsZero() || row["deleted"] == true {
-				return rules.ErrMissing
-			}
-			if row["home_source_version"] == committed["home_source_version"] {
-				result = conversationwrites.Committed{Fields: row, Version: version}
-			}
-			return nil
-		})
+		return s.readCommitted(ctx, call, ref, committed)
 	}
+	return conversationwrites.Committed{Fields: committed}, nil
+}
+
+func (s Store) readCommitted(ctx context.Context, call apix.Call, ref docstore.Ref, committed map[string]any) (conversationwrites.Committed, error) {
+	result := conversationwrites.Committed{Fields: committed}
+	err := s.Docs.FencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
+		var row map[string]any
+		version, err := tx.GetVersion(ref, &row)
+		if err != nil {
+			return err
+		}
+		if version.IsZero() || row["deleted"] == true {
+			return rules.ErrMissing
+		}
+		// A later edit rotates the source version. Keep the original projection
+		// without a timestamp if the re-read can no longer identify this edit.
+		if row["home_source_version"] == committed["home_source_version"] {
+			result = conversationwrites.Committed{Fields: row, Version: version}
+		}
+		return nil
+	})
 	return result, err
 }
 

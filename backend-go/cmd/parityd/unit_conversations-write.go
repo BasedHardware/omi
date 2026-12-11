@@ -47,7 +47,7 @@ func mountConversationsWrite(k *Kit) (Mount, error) {
 	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
 }
 
-func renderConversationWrite(_ context.Context, _ apix.Call, row conversationwrites.Committed, kind conversationwrites.Kind) (any, error) {
+func renderConversationWrite(_ context.Context, _ apix.Call, row conversationwrites.Committed, kind conversationwrites.Kind) (map[string]any, error) {
 	return conversationviews.RenderCommitted(row.Fields, conversationviews.RenderOptions{
 		Version: row.Version, ApplyHold: kind == conversationwrites.Starred,
 	})

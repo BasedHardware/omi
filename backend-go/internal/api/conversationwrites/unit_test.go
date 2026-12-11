@@ -13,7 +13,7 @@ func (fixture) Apply(context.Context, apix.Call, Edit) (Committed, error) {
 	return Committed{}, nil
 }
 func (fixture) Heal(context.Context, apix.Call, string) HealResult { return NotEligible }
-func (fixture) Render(context.Context, apix.Call, Committed, Kind) (any, error) {
+func (fixture) Render(context.Context, apix.Call, Committed, Kind) (map[string]any, error) {
 	return map[string]any{}, nil
 }
 func (fixture) Visibility(context.Context, apix.Call, string, string) {}
