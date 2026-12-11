@@ -38,7 +38,31 @@ func (s *Store) OwnApps(ctx context.Context, call apix.Call) ([]appscatalog.App,
 	if err != nil {
 		return nil, err
 	}
-	records, err := s.scan(ctx, []docstore.Filter{{Field: "uid", Operator: "==", Value: uid}})
+	return s.ownApps(ctx, uid)
+}
+
+// OwnUnlistedApps reads the viewer's private and unapproved public apps for the v1 list.
+func (s *Store) OwnUnlistedApps(ctx context.Context, call apix.Call) ([]appscatalog.App, error) {
+	uid, err := tenant(call)
+	if err != nil {
+		return nil, err
+	}
+	private, err := s.ownApps(ctx, uid, docstore.Filter{Field: "private", Operator: "==", Value: true})
+	if err != nil {
+		return nil, err
+	}
+	pending, err := s.ownApps(ctx, uid,
+		docstore.Filter{Field: "private", Operator: "==", Value: false},
+		docstore.Filter{Field: "approved", Operator: "==", Value: false},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return append(private, pending...), nil
+}
+
+func (s *Store) ownApps(ctx context.Context, uid string, filters ...docstore.Filter) ([]appscatalog.App, error) {
+	records, err := s.scan(ctx, append(filters, docstore.Filter{Field: "uid", Operator: "==", Value: uid}))
 	if err != nil {
 		return nil, err
 	}
