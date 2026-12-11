@@ -361,7 +361,7 @@ func TestTheLedgerSwitchAlsoControlsUnownedAttempts(t *testing.T) {
 	if _, err := f.post(t, RouteChat, input(map[string]string{headerUserUID: ""}, `{"model":"lane"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.rec.written) != 1 || f.rec.written[0].Invocation.Caller.UserUID != "" || len(f.rec.delivery) != 1 || f.rec.delivery[0] != DeliveryWritten {
+	if len(f.rec.written) != 1 || len(f.rec.written[0]) != 1 || f.rec.written[0][0].Invocation.Caller.UserUID != "" || len(f.rec.delivery) != 1 || f.rec.delivery[0] != DeliveryWritten {
 		t.Fatalf("an unowned attempt: %+v %v", f.rec.written, f.rec.delivery)
 	}
 	provider, rec := &scripted{}, &recorder{now: testNow}
