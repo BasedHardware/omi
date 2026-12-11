@@ -473,7 +473,10 @@ one oldest-first rule).
   public eval (FLEURS, 12 languages, and ASCEND code-switch), Soniox beat Velma on every language except
   English, where they tie.
 - Soniox is a primary (`failover_only: false`), with no daily cap or monthly budget. The
-  `omi-batch-soniox-daily-hours` page fires above 1,500 audio-h in 24 h. Because Soniox is a primary in the
+  `omi-batch-soniox-hours-warning` agent rule fires above 900 audio-h in 24 h ($108 at list).
+  It stays muted for humans. Compare the admitted language buckets, overflow and Modulate health.
+  The separate `omi-batch-soniox-daily-hours` human page fires above 1,500 audio-h in 24 h.
+  Both rules require five minutes above threshold. Because Soniox is a primary in the
   English row too, waiting English moves to Soniox's slots when Modulate is down instead of waiting.
   A Soniox outage starts unsupported languages on Modulate.
 - Modulate carries a `daily_audio_hours_cap` of 5,000 (3,000 from lead2, Luna

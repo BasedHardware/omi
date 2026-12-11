@@ -650,7 +650,7 @@ def test_kill_switch_off_keeps_vendor_failure_terminal(world, monkeypatch, error
     unit = item('p1', 10)
     admit(monkeypatch, store, [unit], 'content-p', JA)
     artifacts, vendor = Artifacts(), Vendor(error)
-    before = _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language')
+    before = _bucket_audio('modulate', 'ja', 'unsupported_language')
     outcome = stage(store, artifacts, vendor).run('p1')
     assert (outcome.outcome, outcome.reason, outcome.provider_reason) == ('done', 'processed', 'provider_failed')
     row = job(store, 'p1')
@@ -660,7 +660,7 @@ def test_kill_switch_off_keeps_vendor_failure_terminal(world, monkeypatch, error
     # Held VAD evidence from the CPU Silero inspection (SPEECH: 0.5s), as quarantine recovery records it.
     assert row['measured_held_vad_speech_seconds'] == 2.5
     assert vendor.calls == 1
-    assert _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language') == before + unit.duration_seconds
+    assert _bucket_audio('modulate', 'ja', 'unsupported_language') == before + unit.duration_seconds
 
 
 def test_silence_settles_without_a_vendor_call(world, monkeypatch):
@@ -1642,7 +1642,7 @@ def test_a_reconciled_saved_result_counts_overflow_spend(world, monkeypatch, rou
     assert _overflow_spent() - before == (unit.duration_seconds if counts else 0)
 
 
-@pytest.mark.parametrize('route,bucket,counts', [(EN_OVERFLOW, 'en', True), (JA, 'eval_unsupported', False)])
+@pytest.mark.parametrize('route,bucket,counts', [(EN_OVERFLOW, 'en', True), (JA, 'ja', False)])
 def test_an_abandoned_billed_intent_counts_overflow_spend(world, monkeypatch, route, bucket, counts):
     _, store = world
     unit = item('p1', 10)
@@ -1812,11 +1812,11 @@ def test_an_abandoned_skipped_intent_settles_as_silence_without_billing(world, m
     health = _real_health(lambda: 200.0)
     attempt = Mock(wraps=vendor_route_metrics.attempt)
     monkeypatch.setattr(vendor_route_metrics, 'attempt', attempt)
-    before = _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language')
+    before = _bucket_audio('modulate', 'ja', 'unsupported_language')
     outcome = _silent_abandon(store, artifacts, vendor, health, 'p1', 200.0)
     assert outcome.reason == 'processed' and vendor.calls == 0
     attempt.assert_called_once_with('modulate', VendorAttemptOutcome.SILENCE, 0.0, route=JA)
-    assert _bucket_audio('modulate', 'eval_unsupported', 'unsupported_language') == before
+    assert _bucket_audio('modulate', 'ja', 'unsupported_language') == before
     row = job(store, 'p1')
     assert row['state'] == 'result_ready'
     outcomes = [a.get('outcome') for a in row.get('provider_attempts') or []]
@@ -2034,3 +2034,62 @@ def test_native_finish_shadow_handoff_requires_current_provider_owner(world, mon
         assert protocol.start(sid, 'provider-token', 221, 'soniox') is None
         assert protocol.settle(sid, 'provider-token', 222, 'gs://synthetic/stale.enc') is False
     assert Scheduler(store).pull(230, limit=4) == []
+
+
+def test_paid_vad_clips_valid_end_of_file_overrun_to_pcm_duration():
+    inspection = (SPEECH[0], 5.0, [{'start': 0.0, 'end': 5.05}])
+    assert provider_stt._attempt_vad(inspection) == {'audio': 5.0, 'speech': 5.0, 'retained': 5.0}
+
+
+def _paid_vad():
+    return tuple(
+        counter.labels('modulate', 'ja')._value.get()
+        for counter in (
+            vendor_route_metrics.VAD_AUDIO,
+            vendor_route_metrics.VAD_SPEECH,
+            vendor_route_metrics.VAD_RETAINED,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    'path', ['success', 'timeout', 'reconciled', 'abandoned', 'credit_refusal', 'rate_limited', 'local_failure', 'skip']
+)
+def test_paid_vad_uses_paired_intent_once_per_billed_settlement(world, monkeypatch, path):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    # Padding clips at both ends, merges the first two spans and leaves a 1.25s interior gap.
+    spans = [{'start': 0.0, 'end': 1.0}, {'start': 1.25, 'end': 2.25}, {'start': 4.0, 'end': 5.0}]
+    inspected = SHORT_SPEECH if path == 'skip' else (SPEECH[0], 5.0, spans)
+    error = None
+    if path in ('timeout', 'credit_refusal', 'rate_limited', 'local_failure'):
+        error = provider_stt.VendorCallFailure('provider', 'provider_failed', VendorAttemptOutcome(path))
+    artifacts, vendor = Artifacts(), Vendor(error)
+    artifacts.fail_persist = path in ('reconciled', 'abandoned')
+    before = _paid_vad()
+    stage(store, artifacts, vendor, inspect=lambda *_: inspected).run('p1')
+    if artifacts.fail_persist:
+        assert _paid_vad() == before
+        intent = job(store, 'p1')['provider_intent']
+        assert intent['attempt_vad'] == {'audio': 5.0, 'speech': 3.0, 'retained': 3.75}
+        if path == 'reconciled':
+            artifacts.fail_persist = False
+            artifacts.persist_recovery_result(
+                item('p1', 10), Vendor()(None, 'ja', inspected, service='modulate'), intent['token']
+            )
+        stage(store, artifacts, vendor, now=200.0 + ABANDON_SECONDS + 1).run('p1')
+    # Redelivery cannot spend or measure the same attempt twice.
+    stage(store, artifacts, vendor, now=200.0 + ABANDON_SECONDS + 2).run('p1')
+    assert vendor.calls == (0 if path == 'skip' else 1)
+    delta = tuple(after - old for after, old in zip(_paid_vad(), before))
+    assert delta == ((5.0, 3.0, 3.75) if path in ('success', 'timeout', 'reconciled', 'abandoned') else (0, 0, 0))
+
+
+@pytest.mark.parametrize(
+    'measurement',
+    [None, {}, {'audio': 1, 'speech': 2, 'retained': 1}, {'audio': 5, 'speech': float('nan'), 'retained': 3}],
+)
+def test_legacy_or_invalid_measurement_cannot_bias_any_paid_vad_series(measurement):
+    before = _paid_vad()
+    vendor_route_metrics.paid_vad('modulate', {'attempt_vad': measurement}, 'ja')
+    assert _paid_vad() == before

@@ -2429,6 +2429,10 @@
     "omi_batch_pipeline_census_sample_failures_total",
     "omi_batch_pipeline_vendor_attempt_audio_seconds_total",
     "omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total",
+    "omi_batch_pipeline_vendor_vad_audio_seconds_total",
+    "omi_batch_pipeline_vendor_vad_speech_seconds_total",
+    "omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total",
+    "omi_listen_receive_failures_total",
     "omi_held_content_paid_oldest_age_seconds",
     "omi_held_content_paid_observed_at_seconds",
     "omi_cap_hold_redrive_owners_total"

@@ -739,7 +739,7 @@ and an explicit empty literal renders as `''`.
 | `SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED` | Fallback to keyword search for screen activity | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `SCREEN_TASK_STOP` | Stop screen-task gate and flagged extraction admission; default false; clients poll every 30 seconds with a 55-second lease | backend | env | inverted | — | — | — | — | keep | keep | — | auditfix |
 | `SERVER_BATCH_ONLY_ENABLED` | Default on; consented supported-language platform sessions reserve durable batch ownership and open no managed live STT | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
-| `SONIOX_IDLE_CLOSE_SECONDS` | Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 20 s with no client frames; 0 or off is the kill switch | backend | env | open | — | — | — | — | keep | keep | — | backend |
+| `SONIOX_IDLE_CLOSE_SECONDS` | Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 10 s with no client frames; 0 or off is the kill switch | backend | env | open | — | — | — | — | keep | keep | — | backend |
 | `SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED` | Default on. Verify the post-root speaker evidence sweep with one name-only child list per swept conversation. Off skips verification reads and records disabled coverage. | backend | env | open | — | — | — | — | keep | keep | — | Backend / SCA-4262 |
 | `SPEAKER_IDENTITY_REPAIR_ENABLED` | Default on; repair unsupported notes participant bindings while preserving People-spelled prose mentions and owner names | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_RECURRING_VOICES_ENABLED` | Default on; private recurring voices learned only after the batch final pass revalidates | backend | env | open | — | — | — | — | keep | keep | — | speaker rollout lead |
@@ -1755,7 +1755,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `SELFHEAL_MODE` — Conversation self-heal sweeper mode: off/detect-only/nudge/heal (fail: closed)
 - `SERVER_BATCH_ONLY_ENABLED` — Default on; consented supported-language platform sessions reserve durable batch ownership and open no managed live STT (fail: open)
 - `SERVER_BATCH_ONLY_PLATFORMS` — Default macos,windows; comma-separated desktop platforms admitted to server batch-only capture; linux supported explicitly (fail: closed)
-- `SONIOX_IDLE_CLOSE_SECONDS` — Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 20 s with no client frames; 0 or off is the kill switch (fail: open)
+- `SONIOX_IDLE_CLOSE_SECONDS` — Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 10 s with no client frames; 0 or off is the kill switch (fail: open)
 - `SPACES_SYNC_API_ENABLED` — Default off; /v1/spaces change-feed, snapshot, mutation and cursor endpoints over the cell store (fail: closed)
 - `SPEAKER_AUTO_ENROLL_ENABLED` — Default on; explicit speaker tags teach an encrypted vector-only roster for retained private-cloud sync users (fail: closed)
 - `SPEAKER_BATCH_STORE_ENABLED` — Default on; a final:batch unit speaker window refused for overlapping stores is proven and cut only on its admission-stamped timing store, inside the per-window cohort (fail: closed)
