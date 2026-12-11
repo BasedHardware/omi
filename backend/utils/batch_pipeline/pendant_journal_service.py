@@ -117,6 +117,12 @@ def dispatch(uid, body, transport, *, on_work=None):
     from utils.other.storage import get_private_cloud_sync_bucket
     from utils.batch_pipeline.pendant_journal_transport import handle
 
+    # An epoch registered before enrollment closed, or before the owner joined Go Batch, is
+    # held (409) rather than served: the phone keeps its original and nothing is admitted.
+    if not elected(uid):
+        raise IntakeDenied('enrollment disabled')
+    if session_cohort_contains(uid):
+        raise IntakeDenied('go batch owner')
     return handle(
         repository(uid, on_work=on_work),
         get_private_cloud_sync_bucket(),

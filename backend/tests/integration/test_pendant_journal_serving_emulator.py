@@ -81,6 +81,10 @@ async def test_registered_replay_worker_and_generation_erase(serving, monkeypatc
     with pytest.raises(IntakeDenied):
         service.capability(uid, source)
     assert service.capability(uid)['replay']
+    # Disabling enrollment also holds the already-registered epoch; the phone keeps its copy.
+    with pytest.raises(IntakeDenied, match='enrollment disabled'):
+        service.dispatch(uid, data, 'upload')
+    monkeypatch.setenv('PENDANT_JOURNAL_ENROLL_PERCENT', '100')
     assert service.dispatch(uid, data, 'upload') == answer
     queue = client.collection('pendant_journal_dispatch_dev')
     [pending] = [entry for entry in queue.stream() if entry.get('uid') == uid]
