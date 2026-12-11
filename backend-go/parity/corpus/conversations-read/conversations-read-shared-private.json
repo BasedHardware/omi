@@ -1,27 +1,33 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "conversations-read",
-  "id": "conversations-read-shared-private",
-  "rules": [
-    "shared.visibility"
-  ],
+  "expect_go": null,
   "given": {
     "clock": "2026-12-07T21:38:49Z",
-    "id_seed": 7,
     "firestore": {
       "users/uid-test-conversations/conversations/note": {
         "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
           "id": {
             "stringValue": "note"
           },
-          "created_at": {
-            "timestampValue": "2026-12-01T10:00:00Z"
+          "source": {
+            "stringValue": "omi"
           },
           "started_at": {
             "timestampValue": "2026-12-01T10:00:00Z"
           },
-          "finished_at": {
-            "timestampValue": "2026-12-01T10:00:00Z"
+          "status": {
+            "stringValue": "completed"
           },
           "structured": {
             "mapValue": {
@@ -32,36 +38,51 @@
               }
             }
           },
-          "source": {
-            "stringValue": "omi"
-          },
-          "status": {
-            "stringValue": "completed"
-          },
-          "discarded": {
-            "booleanValue": false
-          },
-          "data_protection_level": {
-            "stringValue": "standard"
-          },
           "visibility": {
             "stringValue": "private"
           }
         }
       }
     },
+    "id_seed": 7,
     "redis": {
       "memories-visibility:note": "uid-test-conversations"
     }
   },
+  "id": "conversations-read-shared-private",
+  "normalize": [],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "shared.visibility"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Conversation is private"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "conversations-read",
   "when": {
+    "headers": [],
+    "json": null,
     "method": "GET",
     "path": "/v1/conversations/note/shared",
-    "query": [],
-    "headers": [],
-    "json": null
-  },
-  "normalize": [],
-  "then": null,
-  "expect_go": null
+    "query": []
+  }
 }

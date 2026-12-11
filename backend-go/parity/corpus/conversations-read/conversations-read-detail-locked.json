@@ -1,27 +1,36 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "conversations-read",
-  "id": "conversations-read-detail-locked",
-  "rules": [
-    "detail.lock"
-  ],
+  "expect_go": null,
   "given": {
     "clock": "2026-12-07T21:38:49Z",
-    "id_seed": 7,
     "firestore": {
       "users/uid-test-conversations/conversations/note": {
         "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
           "id": {
             "stringValue": "note"
           },
-          "created_at": {
-            "timestampValue": "2026-12-01T10:00:00Z"
+          "is_locked": {
+            "booleanValue": true
+          },
+          "source": {
+            "stringValue": "omi"
           },
           "started_at": {
             "timestampValue": "2026-12-01T10:00:00Z"
           },
-          "finished_at": {
-            "timestampValue": "2026-12-01T10:00:00Z"
+          "status": {
+            "stringValue": "completed"
           },
           "structured": {
             "mapValue": {
@@ -31,40 +40,52 @@
                 }
               }
             }
-          },
-          "source": {
-            "stringValue": "omi"
-          },
-          "status": {
-            "stringValue": "completed"
-          },
-          "discarded": {
-            "booleanValue": false
-          },
-          "data_protection_level": {
-            "stringValue": "standard"
-          },
-          "is_locked": {
-            "booleanValue": true
           }
         }
       }
     },
+    "id_seed": 7,
     "redis": {}
   },
+  "id": "conversations-read-detail-locked",
+  "normalize": [],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "detail.lock"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "A paid plan is required to access this conversation."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 402
+  },
+  "unit": "conversations-read",
   "when": {
-    "method": "GET",
-    "path": "/v1/conversations/note",
-    "query": [],
     "headers": [
       [
         "Authorization",
         "Bearer apitest-admin-key-0123456789abcdefuid-test-conversations"
       ]
     ],
-    "json": null
-  },
-  "normalize": [],
-  "then": null,
-  "expect_go": null
+    "json": null,
+    "method": "GET",
+    "path": "/v1/conversations/note",
+    "query": []
+  }
 }
