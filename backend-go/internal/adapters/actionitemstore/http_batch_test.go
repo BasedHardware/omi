@@ -17,9 +17,9 @@ func TestBatchReorderIsAllOrNothingAndReportsWhatItDidNotChange(t *testing.T) {
 	if a.stored(t, "a")["sort_order"] != int64(3) || a.stored(t, "b")["indent_level"] != int64(2) {
 		t.Error("reorder did not write; it has no deleted or locked check")
 	}
-	detail := a.ok(t, "PATCH /v1/action-items/batch", request{body: `{"items":[{"id":"a","sort_order":5},{"id":"gone","sort_order":1},{"id":"b"}]}`})
+	detail := a.ok(t, "PATCH /v1/action-items/batch", request{body: `{"items":[{"id":"a","sort_order":5},{"id":"gone","sort_order":1},{"id":"b"},{"id":"absent-noop"}]}`})
 	if detail["updated_count"] != float64(1) || !slices.Equal(texts(detail["updated_ids"]), []string{"a"}) ||
-		!slices.Equal(texts(detail["missing_ids"]), []string{"gone"}) || !slices.Equal(texts(detail["noop_ids"]), []string{"b"}) {
+		!slices.Equal(texts(detail["missing_ids"]), []string{"gone"}) || !slices.Equal(texts(detail["noop_ids"]), []string{"b", "absent-noop"}) {
 		t.Errorf("receipt = %v", detail)
 	}
 	if a.stored(t, "gone") != nil {

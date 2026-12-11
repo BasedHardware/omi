@@ -90,7 +90,7 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 
 | Route | Python today | Go design |
 | --- | --- | --- |
-| 1 batch reorder | 0 R, N W | m + N R, N W in one transaction: each row is read so that a missing id is reported and never created, and so the whole batch commits or none of it does (AI-2). N more reads than Python; the route carries at most 500 entries |
+| 1 batch reorder | 0 R, N W | m + N R, N W in one transaction: each entry that sets a field is read so that a missing id is reported and never created, and so the whole batch commits or none of it does (AI-2). N more reads than Python; the route carries at most 500 entries |
 | 2 pending-sync | ≤150 R | m + ≤150 R |
 | 3 sync-batch | N pre-reads + ≤N completion reads + ≤N re-reads, N W | m + N R, ≤N W, one transaction |
 | 4 create | control 1 R + idempotency query ≥1 R + source conversation 1 R + undo marker 1 R + re-read 1 R, 1 W | m + control 1 R + the same conditional reads, 1 W; no re-read (the response is built from what was written) |

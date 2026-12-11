@@ -2,7 +2,6 @@ package actionitems
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"time"
 
@@ -40,32 +39,36 @@ func (u unit) reorder(ctx context.Context, call apix.Call, entries []rules.Reord
 		byID[entry.ID] = entry
 		ids = append(ids, entry.ID)
 	}
-	ids = distinct(ids)
-	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, ids, nil,
-		func(id string, found bool, current rules.Fields) (rules.Write, error) {
+	var out rules.Receipt
+	pending := make(map[string]rules.Fields, len(ids))
+	updates := make([]string, 0, len(ids))
+	for _, id := range distinct(ids) {
+		fields, changes := rules.ReorderFields(byID[id], now)
+		if !changes {
+			out.Noop = append(out.Noop, id)
+			continue
+		}
+		pending[id] = fields
+		updates = append(updates, id)
+	}
+	if len(updates) == 0 {
+		return out, nil
+	}
+	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, updates, nil,
+		func(id string, found bool, _ rules.Fields) (rules.Write, error) {
 			if !found {
 				return rules.Write{}, nil
 			}
-			fields, changes := rules.ReorderFields(byID[id], now)
-			if !changes {
-				return rules.Write{After: current}, nil
-			}
-			after := maps.Clone(current)
-			maps.Copy(after, fields)
-			return rules.Write{Fields: fields, Changed: true, After: after}, nil
+			return rules.Write{Fields: pending[id], Changed: true}, nil
 		})
 	if err != nil {
 		return rules.Receipt{}, known(err)
 	}
-	var out rules.Receipt
 	for i, write := range writes {
-		switch {
-		case write.Changed:
-			out.Updated = append(out.Updated, ids[i])
-		case write.After == nil:
-			out.Missing = append(out.Missing, ids[i])
-		default:
-			out.Noop = append(out.Noop, ids[i])
+		if write.Changed {
+			out.Updated = append(out.Updated, updates[i])
+		} else {
+			out.Missing = append(out.Missing, updates[i])
 		}
 	}
 	return out, nil
