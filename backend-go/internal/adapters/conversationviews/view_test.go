@@ -127,3 +127,17 @@ func wireObject(t *testing.T, body map[string]any) map[string]any {
 	}
 	return wire
 }
+
+func TestActionItemsKeepHoldTitle(t *testing.T) {
+	t.Parallel()
+	fields := committedFixture()
+	fields["structured"] = map[string]any{"title": "Discussion 2", "action_items": []any{map[string]any{"description": "Follow up"}}}
+	body, err := RenderCommitted(fields, RenderOptions{ApplyHold: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, ok := body["structured"].(map[string]any)
+	if !ok || note["title"] != "Discussion 2" {
+		t.Errorf("note %+v", note)
+	}
+}

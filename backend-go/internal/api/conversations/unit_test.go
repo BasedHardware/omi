@@ -65,3 +65,25 @@ func TestHomeRevealFilter(t *testing.T) {
 		}
 	}
 }
+
+func TestCountAndNoiseBoundaries(t *testing.T) {
+	t.Parallel()
+	q := url.Values{}
+	in := apix.Input{Query: func(key string) []string { return q[key] }}
+	for _, status := range []string{"", "completed"} {
+		q.Set("statuses", status)
+		f, issue := decodeFilter(false)(in)
+		if issue != nil || f.HideHome != (status == "") {
+			t.Errorf("count status %q: %+v %v", status, f, issue)
+		}
+	}
+	q.Set("start_date", "2026-01-01")
+	q.Set("end_date", "2026-02-01")
+	if _, issue := decodeNoise(in); issue != nil {
+		t.Errorf("31 days rejected: %v", issue)
+	}
+	q.Set("end_date", "2026-02-01T00:00:01Z")
+	if _, issue := decodeNoise(in); issue == nil || issue.Status != 400 {
+		t.Errorf("oversize window: %v", issue)
+	}
+}
