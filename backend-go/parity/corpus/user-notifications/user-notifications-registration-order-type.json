@@ -1,0 +1,45 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-notifications-registration-order-type",
+  "normalize": [
+    "validation-message"
+  ],
+  "rules": [
+    "user-notifications.fcm-token"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-notifications",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-user-notifications"
+      ],
+      [
+        "X-App-Platform",
+        "ios"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "fixture"
+      ]
+    ],
+    "json": {
+      "fcm_token": "fixture-token",
+      "registration_order": "4",
+      "time_zone": "UTC"
+    },
+    "method": "POST",
+    "path": "/v1/users/fcm-token",
+    "query": []
+  }
+}
