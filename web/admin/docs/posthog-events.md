@@ -157,7 +157,9 @@ Chat and product analytics stay on PostHog. The admin reliability reader's repla
 **PostHog is for product analytics only.** Debugging and health signals
 (failures, retries, health samples, wedge/stuck/coverage observations) go to the
 client telemetry collector (#21449) and Prometheus, not to PostHog. Ruling:
-David Zhang, 2026-11-23 (SCA-3665); budget under $500 a month.
+David Zhang, 2026-11-23 (SCA-3665). The savings target is under $500 a month
+on the vendor billing projection. David set a standing $700/month ceiling
+on December 7, 2026 (SCA-3921).
 
 The ingestion config lives in
 [`contracts/analytics/posthog.json`](../../../contracts/analytics/posthog.json):
@@ -175,8 +177,7 @@ To change sampling:
    `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` and fails when an event kept
    at 100% has no measured estimate or no reader, when a debug/ops event is
    kept above 2% without an unexpired waiver signed by David Zhang, when the
-   estimate exceeds `budget.monthly_usd` (a `budget.waiver` raises it to its
-   `monthly_usd` only while it is signed by David Zhang and unexpired), when
+   estimate exceeds the standing ceiling in `budget.monthly_usd`, when
    `feature_flags.measured_requests_per_day` is missing, or when a warehouse
    schema full-refreshes more than 1M rows per run. It also prints the
    estimate at flags = 0.
@@ -342,10 +343,14 @@ After step A, drift against the checked-in file should show only this event's
 keep-list and drop-stage input changes. At step B, plan and apply the
 checked-in file after the first full UTC day matches the raw-row reader.
 
-The waiver cap is tracked in `contracts/analytics/posthog.json` (`budget.waiver`): it
-covers residual `/flags` requests from older mobile builds and returns to the target
-budget once those builds upgrade (see `budget.waiver.reason`). Separately, four events with only presence
-checks or long-unviewed insights as readers also take the 2% default:
+CI enforces the standing $700/month ceiling in `budget.monthly_usd`, which
+has no expiry or renewal. The vendor billing projection target is under
+$500/month. Event-level sampling waivers expire and allow only the specified
+debug/ops event to exceed 2%. The cost estimate includes traffic from waived
+events.
+
+Four events with only presence checks or long-unviewed insights as readers
+also take the 2% default:
 `Rewind Screenshot Viewed`, `Battery Indicator Clicked`,
 `Apple Reminders Sync Completed` and `Action Items Page Opened`.
 
