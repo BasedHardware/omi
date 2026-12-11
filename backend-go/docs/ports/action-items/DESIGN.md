@@ -96,7 +96,7 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 | 4 create | control 1 R + idempotency query ≥1 R + source conversation 1 R + undo marker 1 R + re-read 1 R, 1 W | m + control 1 R + the same conditional reads, 1 W; no re-read (the response is built from what was written) |
 | 5 list, cache hit or 304 | 0 R | 0 R (the cache is consulted before any Firestore call) |
 | 5 list, miss, `completed` set | ≤ P + 32 R | m + the same |
-| 5 list, miss, default | active ≤ P + 32, then when short: 2 count reads (per 1,000 index entries), a legacy scan of ≤ max(8P, 128) only if the counts differ, then completed ≤ (P − active) + 32 | m + the same, **once `Tx.Count` exists** (request `docstore-tx-count.md`). Until then Go has no count and takes Python's own fallback (`database/action_items.py:625-633`): the bounded legacy scan every time the active bucket is short. That is up to max(8P, 128) extra reads on most default lists, so the route must not ramp before the request lands. |
+| 5 list, miss, default | active ≤ P + 32, then when short: 2 count reads (per 1,000 index entries), a legacy scan of ≤ max(8P, 128) only if the counts differ, then completed ≤ (P − active) + 32 | m + the same (`Tx.CountChildren`, both counts in the list's one snapshot; `bucketReader.hasLegacyRows`). As in Python (`database/action_items.py:745-771`) only a list with no conversation or date filter asks the counts; a filtered list that is short always runs the legacy scan. A count that fails fails the read; Python falls back to the scan (`:625-633`). |
 | 6 search | vector hits H: H R | m + H R |
 | 7 ids | one read per 500-id page with no fields (`select([])`) or per document in the bucket | the same pages; `ScanChildren` refuses an empty projection, so the all-ids scan projects `completed` (same billed reads, a few more bytes) |
 | 8 get | 1 R | m + 1 R |
@@ -105,7 +105,7 @@ Firestore document reads (R) and writes (W) for one request. `m` is the deletion
 | 11 delete | validity 1 R + existence 1 R, 1 W | m + 1 R, 1 W |
 | 12 batch-delete | N R preflight, N W | up to 499 ids: m + N R, N W in one transaction. More than 499: Python's N R preflight for the whole request (m per 500) first, then m + N R, N W per 499-chunk, so a locked item anywhere refuses the request before anything is deleted |
 | 13 conversation list | conversation 1 R + list as route 5 default with P = 2,000 | m + the same |
-| 14 conversation count | conversation 1 R + 2 counts + deleted subset | with `Tx.Count`: the same. Without: conversation 1 R + a two-field scan of the conversation's items (one read per item) |
+| 14 conversation count | conversation 1 R + 2 counts + deleted subset | m + the same, in one snapshot (`Store.Count`: two `Tx.CountChildren` and a two-field scan of the soft-deleted subset) |
 | 15 conversation delete | conversation 1 R + list (≤2,000 R) + a second stream of the same items, N W | m + conversation 1 R + one scan, N W |
 | 16 batch create | control 1 R (+ links, sources), N W, N re-reads | m + control 1 R (+ links, sources), N W, no re-reads |
 | 17 share | N R | m + N R |
@@ -233,6 +233,6 @@ Ports (each at most six methods, every context-taking method takes `apix.Call`):
 
 Goal and workstream links are validated before the write, outside its transaction, as Python's router does; Python's additional relationship check inside the create and update transactions (`TaskRelationshipConflictError`, `database/action_items.py`) is not ported (request `links-in-transaction.md`), and until a `Links` adapter exists a task that names a goal or workstream is refused with 503.
 
-Requests filed with this note (each is a file under `requests/`): `docstore-tx-count.md` (count aggregation inside a fenced read), `docstore-scan-order.md` (a scan whose tie-break follows the last order direction, so Go uses the indexes Python already has), `share-grant-read.md` (a read of another tenant's documents authorised by a share record, for routes 18 and 19), `effects-job-family.md` (a family directory and workerd wiring for `action_item_effects`), `product-telemetry.md`, and, added while building: `links-in-transaction.md`, `task-search-index.md`, `display-name-directory.md`, `hot-client-ceiling.md`, `tenant-callback-capability.md`.
+Requests filed with this note (each is a file under `requests/`): `docstore-tx-count.md` (count aggregation inside a fenced read; built by integration as `Tx.CountChildren` and in use), `docstore-scan-order.md` (a scan whose tie-break follows the last order direction, so Go uses the indexes Python already has), `share-grant-read.md` (a read of another tenant's documents authorised by a share record, for routes 18 and 19), `effects-job-family.md` (a family directory and workerd wiring for `action_item_effects`), `product-telemetry.md`, and, added while building: `links-in-transaction.md`, `task-search-index.md`, `display-name-directory.md`, `hot-client-ceiling.md`, `tenant-callback-capability.md`.
 
 ETA: 14 hours of lane time for rules, adapter, handlers and the corpus halves; recording and the mutation run add 2 hours once the harness is on `go-port/integration`.

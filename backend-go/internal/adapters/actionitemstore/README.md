@@ -26,6 +26,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | The list ranks open before completed and dated before undated, finds rows with no `completed` field, drops soft-deleted rows. | `TestListRanksOpenBeforeCompletedAndDatedBeforeUndated`, `TestListReturnsNormalizedRows` |
 | Conversation and date filters; scans page past 500 documents. | `TestListFiltersByConversationAndByDateRange`, `TestListReadsABucketLargerThanOneScanPage` |
 | A list read stops at its document or time budget and says so. | `TestListStopsAtItsDocumentBudgetAndSaysSo` |
+| The default list asks two counts whether a row with no `completed` field exists, scans for such rows only when one does, and spends the counts from the list budget. | `TestTheDefaultListScansForOldRowsOnlyWhenTheCountsSayOneExists` |
 | Ids, reminders-sync rows, conversation counts and the conversation gate. | `TestIDsReturnsTheCensusOrOneLiveBucket`, `TestPendingSyncSplitsRequestedFromExported`, `TestCountLeavesSoftDeletedRowsOutOfBothNumbers`, `TestConversationReportsVisibilityAndLock`, `TestConversationRoutesGateOnTheConversationThenReadCountAndDeleteItsItems` |
 | Every write method bumps `ail:ver:{uid}` once when a document changed and closes its ticket whatever happened. | `TestEveryWriteMethodBumpsTheListVersionAndClosesItsTicket` |
 | While any ticket is held the page-cache version reads `!busy`; the last release publishes a version for 7 days. | `TestTheCacheVersionReadsBusyWhileAWriterHoldsATicket` |
@@ -49,9 +50,6 @@ unit's tests may not import an adapter: `http_test.go` calls each route's handle
 
 - `ReadGranted` returns `ErrGrantReadUnavailable`: `docstore` refuses an owner that is not the
   caller (`docs/ports/action-items/requests/share-grant-read.md`).
-- The legacy probe: with no count aggregation inside a fenced read, the compatibility scan for
-  rows with no `completed` field runs whenever the open bucket is short
-  (`requests/docstore-tx-count.md`).
 - The worker for `action_item_effects` (`docs/ports/action-items/WIRING.md`).
 
 Run: `./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race ./internal/adapters/actionitemstore/...`

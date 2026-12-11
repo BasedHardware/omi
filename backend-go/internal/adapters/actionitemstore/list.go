@@ -93,7 +93,7 @@ func (s *Store) List(ctx context.Context, call apix.Call, q ListQuery) (ListResu
 		documents = 0
 		reader := bucketReader{tx: tx, owner: owner, query: q, meter: m, documents: &documents}
 		var err error
-		rows, err = reader.rows(need)
+		rows, err = reader.rows(ctx, need)
 		return err
 	})
 	if err != nil {
@@ -111,7 +111,7 @@ type bucketReader struct {
 	documents *int
 }
 
-func (r bucketReader) rows(need int) ([]rules.Row, error) {
+func (r bucketReader) rows(ctx context.Context, need int) ([]rules.Row, error) {
 	if r.query.Completed != nil {
 		return r.bucket(r.query.Completed, need)
 	}
@@ -121,14 +121,23 @@ func (r bucketReader) rows(need int) ([]rules.Row, error) {
 		return nil, err
 	}
 	if len(active) < need && r.meter.open() {
-		// Old rows with no completed field match no equality filter. With no count
-		// aggregation available inside a fenced read (request docstore-tx-count), the
-		// bounded compatibility scan runs whenever the open bucket is short.
-		scanned, scanErr := r.scan(nil, rules.LegacyScanBudget(need))
-		if scanErr != nil {
-			return nil, scanErr
+		// Old rows with no completed field match no equality filter, so the open bucket
+		// alone would hide them. A bounded compatibility scan finds them; an unfiltered
+		// list first asks two counts whether any such row exists and skips the scan when
+		// none does. A filtered list always scans, as the Python list does.
+		legacy := true
+		if filters, _ := base(r.query); len(filters) == 0 {
+			if legacy, err = r.hasLegacyRows(ctx); err != nil {
+				return nil, err
+			}
 		}
-		active = rules.MergeLegacy(active, scanned, need)
+		if legacy && r.meter.open() {
+			scanned, scanErr := r.scan(nil, rules.LegacyScanBudget(need))
+			if scanErr != nil {
+				return nil, scanErr
+			}
+			active = rules.MergeLegacy(active, scanned, need)
+		}
 	}
 	if len(active) >= need || !r.meter.open() {
 		return active, nil
@@ -139,6 +148,39 @@ func (r bucketReader) rows(need int) ([]rules.Row, error) {
 		return nil, err
 	}
 	return rules.Join(active, completed), nil
+}
+
+// hasLegacyRows reports whether the owner has any action item whose completed field is not a
+// boolean: the count of rows an equality filter can match differs from the count of all
+// rows. Both counts read one snapshot. Each is billed one read per 1,000 counted entries,
+// at least one, and that charge is spent from the list budget.
+func (r bucketReader) hasLegacyRows(ctx context.Context) (bool, error) {
+	parent, err := ownerRef(r.owner)
+	if err != nil {
+		return false, err
+	}
+	canonical, err := r.count(ctx, parent, docstore.Filter{Field: rules.FieldCompleted, Operator: "in", Value: []any{false, true}})
+	if err != nil {
+		return false, err
+	}
+	total, err := r.count(ctx, parent)
+	return canonical != total, err
+}
+
+func (r bucketReader) count(ctx context.Context, parent docstore.Ref, filters ...docstore.Filter) (int64, error) {
+	n, err := r.tx.CountChildren(ctx, parent, itemsCollection, filters...)
+	if err != nil {
+		return 0, err
+	}
+	billed := countReads(n)
+	r.meter.charge(billed)
+	*r.documents += billed
+	return n, nil
+}
+
+// countReads is what Firestore bills for an aggregation count of n entries.
+func countReads(n int64) int {
+	return int(max(1, (n+999)/1000))
 }
 
 // bucket reads the rows of one completion bucket, ranked, at most want of them.
@@ -293,32 +335,41 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 }
 
 // Count returns the task-progress badge of one conversation: its live items and how many
-// of them are completed.
+// of them are completed. It is two count aggregations and a read of the soft-deleted subset,
+// all in one snapshot.
 func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string) (rules.Counts, error) {
 	var counts rules.Counts
 	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
-		rows, scanErr := scanItems(tx, owner, itemScan{
-			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
+		parent, err := ownerRef(owner)
+		if err != nil {
+			return err
+		}
+		inConversation := docstore.Filter{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}
+		total, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation)
+		if err != nil {
+			return err
+		}
+		completed, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation,
+			docstore.Filter{Field: rules.FieldCompleted, Operator: "==", Value: true})
+		if err != nil {
+			return err
+		}
+		// Soft-deleted rows are rare: read that subset and subtract it, which needs no
+		// composite index for a filtered aggregation.
+		removed, err := scanItems(tx, owner, itemScan{
+			filters: []docstore.Filter{inConversation, {Field: rules.FieldDeleted, Operator: "==", Value: true}},
 			fields:  []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
 		})
-		if scanErr != nil {
-			return scanErr
+		if err != nil {
+			return err
 		}
-		var total, completed, deletedTotal, deletedCompleted int64
-		for _, row := range rows {
-			done := row.Fields[rules.FieldCompleted] == true
-			total++
-			if done {
-				completed++
-			}
-			if row.Fields.Deleted() {
-				deletedTotal++
-				if done {
-					deletedCompleted++
-				}
+		var removedCompleted int64
+		for _, row := range removed {
+			if rules.Truthy(row.Fields[rules.FieldCompleted]) {
+				removedCompleted++
 			}
 		}
-		counts = rules.CountLive(total, completed, deletedTotal, deletedCompleted)
+		counts = rules.CountLive(total, completed, int64(len(removed)), removedCompleted)
 		return nil
 	})
 	return counts, err

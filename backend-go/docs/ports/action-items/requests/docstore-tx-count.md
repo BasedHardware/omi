@@ -1,5 +1,10 @@
 # Request: a count aggregation inside a fenced read
 
+Status: met. Integration built `Tx.CountChildren` (`internal/platform/docstore/tx_count.go`, answer
+`docs/ports/integration/answers/folders-docstore-count-children.md`); both places below use it
+(`bucketReader.hasLegacyRows` and `Store.Count` in `actionitemstore/list.go`). The text below is
+the request as filed.
+
 To: the owner of `internal/platform/docstore`. From: `gp-16-actionitems`.
 
 **Need.** `Tx.Count(parent Ref, scan GroupScan) (int64, error)` (or `CountChildren`), usable inside

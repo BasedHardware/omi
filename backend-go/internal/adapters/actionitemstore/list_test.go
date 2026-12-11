@@ -62,6 +62,29 @@ func TestListRanksOpenBeforeCompletedAndDatedBeforeUndated(t *testing.T) {
 	}
 }
 
+func TestTheDefaultListScansForOldRowsOnlyWhenTheCountsSayOneExists(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.seed(t, "open-a", map[string]any{"completed": false})
+	b.seed(t, "open-b", map[string]any{"completed": false})
+	b.seed(t, "done", map[string]any{"completed": true})
+	canonical := b.list(t, actionitemstore.ListQuery{Limit: 50})
+	// Two open rows, two count reads, one completed row: no compatibility scan.
+	if len(canonical.Rows) != 3 || canonical.Documents != 5 {
+		t.Errorf("every row stores completed: %d rows for %d billed documents, want 3 for 5", len(canonical.Rows), canonical.Documents)
+	}
+	b.seed(t, "legacy", map[string]any{"description": "from before the completed field"})
+	mixed := b.list(t, actionitemstore.ListQuery{Limit: 50})
+	// The counts now differ, so the scan of all four rows runs as well.
+	if !slices.Contains(rowIDs(mixed.Rows), "legacy") || len(mixed.Rows) != 4 || mixed.Documents != 9 {
+		t.Errorf("one old row: rows %v for %d billed documents, want 4 rows for 9", rowIDs(mixed.Rows), mixed.Documents)
+	}
+	spent := b.list(t, actionitemstore.ListQuery{Limit: 50, Budget: actionitemstore.Budget{MaxDocuments: 3}})
+	if !spent.Truncated || slices.Contains(rowIDs(spent.Rows), "legacy") {
+		t.Errorf("a budget the counts spend must stop before the scan: rows %v truncated %v", rowIDs(spent.Rows), spent.Truncated)
+	}
+}
+
 func TestListReturnsNormalizedRows(t *testing.T) {
 	t.Parallel()
 	b := open(t)
