@@ -871,7 +871,7 @@ retired rows are replaced by nothing on rerun.
 
 **GCP usage split.** `pull_gcp.py` writes `gcp_day_margin_class.json` with
 `MARGIN_CLASS_SQL`: Firestore read/write/delete ops, GCS Class A/B ops, Cloud Run
-`backend`/`backend-integration`/`backend-sync`/`desktop-backend`/`backend-projection-pump`,
+`backend`/`backend-integration`/`backend-sync`/`desktop-backend`,
 and CPU/RAM SKUs of the audio GKE node pools (`batch-pipeline|parakeet|nllb|engine-|diarizer|vad-|backend-listen|pusher`)
 are variable; GPU SKUs stay fixed (the busy share is not in billing). Its prod
 total must match the service/SKU extract within $0.05 per day or assembly fails.

@@ -53,10 +53,12 @@ MAX_BYTES_PER_DAY = 64 * 1024 * 1024
 
 # The margin usage classifier (SCA-5490 / SCA-6832). A row is variable only when it is a
 # usage SKU of a demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops,
-# the five request-serving Cloud Run services (backend, backend-integration, backend-sync,
-# desktop-backend, backend-projection-pump), and CPU/RAM of the audio GKE node pools.
-# The private KB margin basis (2026-11-28.1) names the same five services in its GCP usage
-# SKU rule and split.line_classes; the ledger method version is unchanged because the
+# the four request-serving Cloud Run services (backend, backend-integration, backend-sync,
+# desktop-backend), and CPU/RAM of the audio GKE node pools.
+# The retired backend-projection-pump is out of the list (Cloud Run deletion 2026-12-11,
+# SCA-8585); days it still had billed Cloud Run rows classify as fixed on a rerun.
+# The private KB margin basis (2026-11-28.1) names the same request-serving services in its GCP
+# usage SKU rule and split.line_classes; the ledger method version is unchanged because the
 # method is the same and only the service list was corrected (David 2026-12-05).
 MARGIN_CLASS_SQL = """
 SELECT DATE(usage_start_time) AS usage_day,
@@ -72,7 +74,7 @@ SELECT DATE(usage_start_time) AS usage_day,
             WHEN service.description = 'Cloud Storage'
               THEN REGEXP_CONTAINS(sku.description, r'Class A Operations|Class B Operations')
             WHEN service.description = 'Cloud Run'
-              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', 'desktop-backend', 'backend-projection-pump')
+              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync', 'desktop-backend')
             WHEN service.description IN ('Compute Engine', 'Kubernetes Engine')
               THEN REGEXP_CONTAINS(IFNULL((SELECT l.value FROM UNNEST(labels) l
                                            WHERE l.key = 'goog-k8s-node-pool-name' LIMIT 1), ''),
