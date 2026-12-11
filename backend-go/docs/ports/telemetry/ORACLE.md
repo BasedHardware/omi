@@ -12,10 +12,9 @@ apply the existing generated-ID rule to the opaque memo token. Two new
 Python recordings cover device registration, preserving signup metadata and
 Redis throttling.
 
-Round 11 already includes the T3/T14 roster, T10 enrollment and T12 blank-ID
-outcomes and the three re-recorded CSAT cases. The
-[admin denial request](requests/round-11-admin-denials.md) contains the four
-T11 pins and five operator denial bodies still owned by the Captain and apix.
+Round 11 includes the T3/T14 roster, T10 enrollment and T12 blank-ID outcomes
+and the three re-recorded CSAT cases. Round 12 includes the four T11 pins and
+five operator denial bodies from the [admin denial request](requests/round-11-admin-denials.md).
 H8 remains pending for announcement routes 16 and 17. The serving mount uses
 `NoNotices` while the shared flag reader is absent.
 
@@ -54,9 +53,8 @@ is what the corpus is for.
 
 ## The cases
 
-128 public files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
-the tree; the files are the source from here on. Seeds that are client-telemetry documents
-are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), not typed.
+129 public cases, each with a `telemetry-<slug>` ID. The client-telemetry
+document seeds come from the Python `plan_batch` output in `batch_plans.json`.
 
 | Rule id | Route | Cases |
 | --- | --- | --- |
@@ -68,7 +66,7 @@ are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), n
 | `enroll-channel` | 6 | 4 |
 | `fleet` | 7 | 7 |
 | `feedback` | 8 | 15 |
-| `csat-config`, `csat-rating` | 9, 10 | 3, 8 |
+| `csat-config`, `csat-rating` | 9, 10 | 3, 9 |
 | `unsubscribe-page`, `unsubscribe-write` | 11, 12 | 3, 7 |
 | `announcements-public` | 13, 14, 15 | 11 |
 | `announcements-pending`, `announcements-dismiss` | 16, 17 | 6, 6 |
@@ -130,17 +128,26 @@ lookup and cannot recreate an absent account.
 
 SECURITY-FINDING: count=1 (redacted — see private tracker SCA-8351)
 
-## Verification
+## Round 12 verification
 
-Replay on the local Firestore and Redis emulators:
+Integration base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`, replayed against
+local Firestore and Redis with harness `58981b0b233a`. The baseline had zero
+errors, unexplained differences, cost overruns, and must-kill survivors.
 
 ```text
-PARITY unit=telemetry score=0.93 passed=119 total=128 failed=9 errors=0 unexplained=13 cost_over=0 rules_uncovered=0 stale=0 executed=128 comparisons=3960 python=7fda5858eb81 harness=150508ba082e
+PARITY unit=telemetry score=1.00 passed=128 total=128 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=128 comparisons=3960 python=7fda5858eb81 harness=58981b0b233a mutants_killed=15/20
 SELFTEST unit=telemetry mutations=11 cases=131 applied=521 detected=521 missed=0
 ```
 
-The nine misses are the admin denials in the Captain request above. Go mutant
-scoring requires a 1.00 replay baseline.
+`telemetry-csat-rating-truncates-app-version` records the 32-character limit
+on the stored app version after trimming surrounding whitespace. It kills
+mutant 04, which raises the limit to 33. The official dual-oracle gate at
+seed 1 killed 16/20 (80%), including all three must-kill mutants.
+
+```text
+PARITY unit=telemetry score=1.00 passed=129 total=129 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=129 comparisons=3975 python=7fda5858eb81 harness=58981b0b233a mutants_killed=16/20
+SELFTEST unit=telemetry mutations=11 cases=132 applied=526 detected=526 missed=0
+```
 
 `go build ./...`, `go vet ./...`, `make arch` and `make lint` passed.
 Lint reported zero issues. Firestore and Redis emulator `-race` tests passed

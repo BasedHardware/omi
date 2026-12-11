@@ -1,0 +1,103 @@
+{
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "digest": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "telemetry-csat-rating-truncates-app-version",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "csat-rating",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created": true,
+      "id": "macos_uid-test-owner"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "csat_ratings/macos_uid-test-owner": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.2.3+abcdefghijklmnopqrstuvwxyz"
+          },
+          "comment": {
+            "stringValue": ""
+          },
+          "created_at": {
+            "integerValue": "1765368030"
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "revision": {
+            "integerValue": "3"
+          },
+          "score": {
+            "integerValue": "4"
+          },
+          "uid": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 201
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "app_version": "  1.2.3+abcdefghijklmnopqrstuvwxyz-rc1  ",
+      "comment": "too slow",
+      "platform": "macos",
+      "revision": 3,
+      "score": 4
+    },
+    "method": "POST",
+    "path": "/v1/csat/ratings",
+    "query": []
+  }
+}
