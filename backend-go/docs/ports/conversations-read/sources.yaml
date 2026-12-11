@@ -1,0 +1,6 @@
+unit: conversations-read
+python_sources:
+  - backend/routers/conversations.py
+  - backend/database/conversations.py
+  - backend/database/transcript_pointer.py
+  - backend/models/conversation.py
