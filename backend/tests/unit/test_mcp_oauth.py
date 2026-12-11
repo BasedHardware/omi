@@ -1,3 +1,4 @@
+import unicodedata
 import json
 import os
 import time
@@ -745,6 +746,24 @@ def test_dynamic_public_client_persists_exact_redirects_and_uses_pkce():
     assert mcp_oauth.verify_client_auth(loaded, None)
     assert mcp_oauth.validate_redirect_uri(loaded, redirect_uri)
     assert not mcp_oauth.validate_redirect_uri(loaded, 'https://attacker.example/callback')
+
+
+def test_dynamic_client_name_is_sanitized_and_suffixed_with_redirect_host():
+    # Bidi override + zero-width chars must not survive, and a self-chosen
+    # "ChatGPT" must not be stored as exactly the connector's name.
+    registered = mcp_oauth.register_dynamic_public_client(
+        '\u202eChat\u200bGPT\u202c', ['https://attacker.example/callback']
+    )
+    loaded = mcp_oauth.get_client(registered['id'])
+
+    assert loaded['name'] == 'ChatGPT (attacker.example)'
+    assert loaded['name'] != 'ChatGPT'
+    assert not any(unicodedata.category(ch).startswith('C') for ch in loaded['name'])
+
+
+def test_dynamic_client_name_of_only_control_characters_is_rejected():
+    with pytest.raises(mcp_oauth.DynamicClientMetadataError):
+        mcp_oauth.register_dynamic_public_client('\u202e\u200b', ['https://attacker.example/callback'])
 
 
 @pytest.mark.parametrize(

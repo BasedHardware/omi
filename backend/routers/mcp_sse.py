@@ -12,6 +12,7 @@ public seams existing tests and integrations rely on.
 import logging
 from datetime import datetime
 from typing import List, Optional, cast
+from urllib.parse import urlsplit
 
 import firebase_admin.auth
 from fastapi import APIRouter, Form, Header, Request, Response
@@ -270,6 +271,20 @@ async def mcp_token(request: Request):
     return await _oauth.mcp_token(request)
 
 
+def _registration_rate_limit_key(redirect_uris: object) -> str:
+    """Limiter key for dynamic registration: the normalized host of the first
+    redirect URI. Anything unparsable shares one ``invalid`` bucket so garbage
+    input cannot mint unbounded distinct keys."""
+    first = redirect_uris[0] if isinstance(redirect_uris, list) and redirect_uris else None
+    host = ""
+    if isinstance(first, str):
+        try:
+            host = (urlsplit(first).hostname or "").lower().encode("idna").decode("ascii")
+        except (ValueError, UnicodeError):
+            host = ""
+    return f"host:{host[:253] or 'invalid'}"
+
+
 @router.post("/api/oauth/register", tags=["mcp"], response_model=McpClientRegistrationResponse)
 async def mcp_register_client(request: Request, registration: McpClientRegistrationRequest):
     """Register an exact-redirect public PKCE client per RFC 7591.
@@ -277,11 +292,19 @@ async def mcp_register_client(request: Request, registration: McpClientRegistrat
     Identical metadata re-registered while the earlier client is live returns
     the same ``client_id`` (see ``register_dynamic_public_client``).
     """
-    source = request.client.host if request.client else "unknown"
+    # The connection peer is the load balancer, so it cannot key this budget.
+    # Bucket by the normalized redirect host (as the CIMD limiter does) and
+    # compose with a fleet-wide backstop.
     await run_blocking(
         critical_executor,
         check_rate_limit_inline_fail_closed,
-        source,
+        "global",
+        "mcp:client_registration_global",
+    )
+    await run_blocking(
+        critical_executor,
+        check_rate_limit_inline_fail_closed,
+        _registration_rate_limit_key(registration.redirect_uris),
         "mcp:client_registration",
     )
     if registration.token_endpoint_auth_method != "none":

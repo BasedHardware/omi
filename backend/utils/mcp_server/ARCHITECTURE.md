@@ -125,16 +125,22 @@ array bodies, status codes, and rate buckets.
 - `docs/mcp-rest-sync.md` — REST cursor/`X-Next-Cursor` contract and the
   `400 incremental_sync_unsupported` gates on conversations/memories.
 
+## Client registration
+
+Clients are configured (`MCP_OAUTH_CLIENTS_JSON` etc.), self-describing via
+CIMD, or registered through `POST /api/oauth/register` (RFC 7591,
+`routers/mcp_sse.py`; `database/mcp_oauth.py:register_dynamic_public_client`).
+Registered clients are public PKCE clients with no secret. Redirect URIs are
+matched exactly (https, or loopback http where `_loopback_redirect_matches`
+accepts any port) and the client expires after 7 days unused or 90 days idle.
+Identical metadata re-registers to the same `client_id` while that client is
+live. The stored name is sanitized like a CIMD name and suffixed with the
+redirect host. Registration is rate limited per normalized redirect host with
+a fleet-wide backstop, because the connection peer is the load balancer.
+
 ## Non-goals
 
-- Dynamic Client Registration is limited to public PKCE clients. Clients are
-  configured (`MCP_OAUTH_CLIENTS_JSON` etc.), self-describing via CIMD, or
-  registered through `POST /api/oauth/register` (RFC 7591,
-  `routers/mcp_sse.py`; `database/mcp_oauth.py:register_dynamic_public_client`).
-  Registered clients have no secret, exact-match redirect URIs only (https, or
-  loopback http), and expire after 7 days unused or 90 days idle. Identical
-  metadata re-registers to the same `client_id` while that client is live.
-  Confidential clients are never minted.
+- No confidential dynamic clients: Dynamic Client Registration only mints public PKCE clients.
 - No MCP SDK transport; this is the custom FastAPI JSON-RPC implementation.
 - No REST response-contract changes beyond additive fields/headers
   (`updated_at`/`deleted`, `truncated`, `X-Next-Cursor`, `X-Scan-Truncated`)

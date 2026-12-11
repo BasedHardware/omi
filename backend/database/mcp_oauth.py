@@ -479,6 +479,15 @@ def dynamic_client_is_expired(client: Dict[str, Any], now: datetime) -> bool:
     return expiry is None or expiry <= now
 
 
+def _dynamic_redirect_host(uri: str) -> str:
+    """ASCII (IDNA) host of a validated redirect URI, for display."""
+    hostname = urlsplit(uri).hostname or ""
+    try:
+        return hostname.encode("idna").decode("ascii")
+    except UnicodeError:
+        return hostname.encode("ascii", "backslashreplace").decode("ascii")
+
+
 def register_dynamic_public_client(
     client_name: Optional[str],
     redirect_uris: object,
@@ -497,9 +506,16 @@ def register_dynamic_public_client(
     stay dead. The returned dict carries ``reused`` to tell the two apart.
     """
     validated_redirect_uris = validate_dynamic_redirect_uris(redirect_uris)
-    resolved_name = (client_name or "MCP client").strip()
-    if not resolved_name or len(resolved_name) > 100:
+    raw_name = (client_name or "MCP client").strip()
+    if not raw_name or len(raw_name) > 100:
         raise DynamicClientMetadataError("client_name must be between 1 and 100 characters")
+    # Same treatment as CIMD names: NFKC, no bidi/control characters, and the
+    # redirect host (of the sorted-first URI, so order does not change identity) appended so a self-chosen name like "ChatGPT" can never
+    # read as a registered connector on the consent screen.
+    clean_name = mcp_client_metadata.sanitize_client_name(raw_name)
+    if not clean_name:
+        raise DynamicClientMetadataError("client_name must contain printable characters")
+    resolved_name = f"{clean_name} ({_dynamic_redirect_host(sorted(validated_redirect_uris)[0])})"
     resolved_grant_types = _normalize_dynamic_grant_types(grant_types)
     fingerprint = dynamic_client_fingerprint(resolved_name, validated_redirect_uris, resolved_grant_types)
     registration_ref = db.collection(DYNAMIC_CLIENT_REGISTRATIONS_COLLECTION).document(fingerprint)

@@ -774,7 +774,7 @@ def test_dynamic_registration_returns_public_pkce_client_over_http():
     app.include_router(sse.router)
 
     with (
-        patch.object(sse, 'run_blocking', new=AsyncMock(side_effect=[None, registered])) as run_blocking,
+        patch.object(sse, 'run_blocking', new=AsyncMock(side_effect=[None, None, registered])) as run_blocking,
         patch.object(sse.mcp_oauth_db, 'register_dynamic_public_client'),
     ):
         response = TestClient(app).post(
@@ -796,7 +796,45 @@ def test_dynamic_registration_returns_public_pkce_client_over_http():
         'grant_types': ['authorization_code', 'refresh_token'],
         'response_types': ['code'],
     }
-    assert run_blocking.await_args_list[0].args[2:] == ('testclient', 'mcp:client_registration')
+    # Backstop first, then the per-redirect-host bucket; never the peer address.
+    assert run_blocking.await_args_list[0].args[2:] == ('global', 'mcp:client_registration_global')
+    assert run_blocking.await_args_list[1].args[2:] == ('host:accounts.google.com', 'mcp:client_registration')
+
+
+@pytest.mark.parametrize(
+    'redirect_uris, expected',
+    [
+        (['https://Accounts.Google.com/cb'], 'host:accounts.google.com'),
+        (['https://bücher.example/cb'], 'host:xn--bcher-kva.example'),
+        (['not a uri'], 'host:invalid'),
+        ([], 'host:invalid'),
+        ('https://x.example', 'host:invalid'),
+        ([42], 'host:invalid'),
+    ],
+)
+def test_registration_rate_limit_key_is_the_redirect_host(redirect_uris, expected):
+    assert sse._registration_rate_limit_key(redirect_uris) == expected
+
+
+@pytest.mark.asyncio
+async def test_registration_budget_is_not_shared_between_callers_behind_the_balancer():
+    # Two callers with the same load-balancer peer but different redirect hosts
+    # must land in different buckets.
+    keys = []
+
+    async def fake_run_blocking(_executor, _fn, key, policy):
+        keys.append((key, policy))
+
+    request = SimpleNamespace(client=SimpleNamespace(host='10.0.0.1'))
+    for host in ('a.example', 'b.example'):
+        payload = sse.McpClientRegistrationRequest(
+            redirect_uris=[f'https://{host}/cb'], token_endpoint_auth_method='client_secret_post'
+        )
+        with patch.object(sse, 'run_blocking', new=fake_run_blocking):
+            await sse.mcp_register_client(request, payload)
+
+    per_host = {key for key, policy in keys if policy == 'mcp:client_registration'}
+    assert per_host == {'host:a.example', 'host:b.example'}
 
 
 @pytest.mark.asyncio
@@ -812,7 +850,7 @@ async def test_dynamic_registration_rejects_confidential_clients_before_write():
 
     assert response.status_code == 400
     assert json.loads(response.body)['error'] == 'invalid_client_metadata'
-    assert run_blocking.await_count == 1
+    assert run_blocking.await_count == 2
 
 
 def test_authorize_request_accepts_chatgpt_public_client():
