@@ -63,8 +63,21 @@ func sessionUnit(c session.Chunk, key batch.UnitKey, m session.Metadata) batch.U
 		Key: key, Position: rules.Position{CaptureAt: c.CaptureStart, SegmentID: string(c.Key)},
 		DurationSeconds: c.CaptureEnd - c.CaptureStart, Kind: rules.CaptureSpan, Priority: priority,
 		FreshCapture: m.Fresh, Audio: batch.ObjectRef(c.Object), CustodyDeadline: c.ReceivedAt.Add(24 * time.Hour),
-		PrivacyGeneration: m.PrivacyGeneration, RequiresAdmission: true, Route: rules.Parakeet, Funding: rules.Platform,
+		PrivacyGeneration: m.PrivacyGeneration, RequiresAdmission: true, Route: rules.Parakeet, Funding: unitFunding(m.Funding),
 		TargetConversationID: c.SessionID, Recognizer: "nvidia/parakeet-tdt-0.6b-v3", Language: m.Language, UntrustedCapture: m.UntrustedCapture,
+	}
+}
+
+// unitFunding reports the admission decision to the GPU worker. The grant
+// itself is decided by Store.Authorize; the worker only carries the label.
+func unitFunding(funding session.Funding) rules.Funding {
+	switch funding {
+	case session.BYOKFunded:
+		return rules.BYOK
+	case session.PlatformFunded:
+		return rules.Platform
+	default:
+		return rules.Platform
 	}
 }
 

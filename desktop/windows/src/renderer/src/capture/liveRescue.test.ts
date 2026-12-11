@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
+  STABLE_CONNECTION_MS,
+  connectionWasStable,
   MAX_RECONNECT_ATTEMPTS,
   reconnectDelayMs,
   reconnectDelayJitteredMs,
@@ -10,6 +12,18 @@ import {
   createSegmentRetainer
 } from './liveRescue'
 import type { BackendSegment } from '../../../shared/types'
+
+describe('connectionWasStable', () => {
+  it('is false for a socket that never opened', () => {
+    expect(connectionWasStable(null, 10_000_000)).toBe(false)
+  })
+  it('is false for a drop shortly after open (the 25-50s no-text loop)', () => {
+    expect(connectionWasStable(1_000, 1_000 + 50_000)).toBe(false)
+  })
+  it('is true once the socket stayed open for STABLE_CONNECTION_MS', () => {
+    expect(connectionWasStable(1_000, 1_000 + STABLE_CONNECTION_MS)).toBe(true)
+  })
+})
 
 describe('reconnectDelayMs', () => {
   it('backs off exponentially and caps at 32s (matches the macOS reference)', () => {

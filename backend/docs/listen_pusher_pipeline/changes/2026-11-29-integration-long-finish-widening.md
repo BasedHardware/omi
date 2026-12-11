@@ -4,7 +4,7 @@ The production omi-deployer overlay sets `CONVERSATIONS_V3_FAST_FINISH_LONG_PERC
 `CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS=1000000000` on `backend-integration`, the record
 admission carrier. The daily cap is non-binding in normal traffic. Long passes and retries still
 reserve provider audio against the shared Redis counter and fail closed when Redis cannot answer.
-See the [Fast Finish contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [Fast Finish contract](../conversations-v3.md#recording-derived-conversations-v3).
 
 Release confirms the eligible Integration predecessor and its effective values, current traffic
 map and deployer conditions, and the Integration-only admission preview before admitting the reviewed

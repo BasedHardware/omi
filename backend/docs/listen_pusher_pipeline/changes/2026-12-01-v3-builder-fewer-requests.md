@@ -128,4 +128,4 @@ the same hours before the rule; the expected change scales with the admitted sha
 
 Old against new for one account, exactly, is what the emulator test above measures.
 
-See the [pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [pipeline contract](../conversations-v3.md#recording-derived-conversations-v3).

@@ -81,6 +81,39 @@ function fixture(): EconomicsSnapshot {
 }
 
 describe("plan economics snapshot", () => {
+  it("includes system cost with zero revenue and no subscriber or user units", () => {
+    const snapshot = fixture();
+    const system = snapshot.costs
+      .filter((row) => row.segment_type === "total")
+      .map((row) => {
+        const usd = ["variable_total", "fully_loaded"].includes(row.component)
+          ? 0.45
+          : 0;
+        row.usd += usd;
+        return {
+          ...row,
+          segment_type: "plan" as const,
+          segment: "system",
+          users: 0,
+          usd,
+        };
+      });
+    snapshot.costs.push(...system);
+
+    const result = buildPlanEconomics(snapshot, "2026-09-18");
+    expect(result.partial).toBe(false);
+    expect(result.rows.find((row) => row.plan === "system")).toMatchObject({
+      planName: "System",
+      mrr: 0,
+      subscribers: 0,
+      estimatedCostMonthly: 13.5,
+      activeUsersPerDay: 0,
+      costPerSubscriber: null,
+      costPerActiveDay: null,
+      estimatedMarginPct: null,
+    });
+  });
+
   it("normalizes costs once, keeps free costs, and uses the correct two denominators", () => {
     const result = buildPlanEconomics(fixture(), "2026-09-18");
     expect(result.partial).toBe(false);

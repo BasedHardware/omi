@@ -1,6 +1,6 @@
 # Local-preview leakage stays in server batch before streaming fleet retirement
 
-The [local-preview contract](../../listen_pusher_pipeline.mdx#mobile-local-preview-lane-kill-switch-default-on)
+The [local-preview contract](../record-admission.md#mobile-local-preview-lane-kill-switch-default-on)
 now promotes an admitted session's unexpected pendant audio to durable batch custody.
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` defaults on. Before the first decoded frame is
 appended to the durable archive, one Firestore transaction per recording claims

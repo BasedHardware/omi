@@ -8,6 +8,8 @@ run fits a CI job. What each mode scales, and what no setting can scale, is spel
 from dataclasses import dataclass
 from uuid import uuid4
 
+from testing.batch_push_chain.common import serving_page_rows
+
 CLASSES = ('clean', 'dead', 'aged', 'slow', 'held')
 UNIT_SECONDS = 15.0
 
@@ -193,6 +195,55 @@ def arm_plan(run: str, timing: Timing) -> dict:
     for index in range(timing.stuck_owners):
         owners.append({'id': owner_id(run, 'stuck', False, index), 'kind': 'stuck', 'old': timing.stuck_uploads})
     return {'owners': owners, 'units': units}
+
+
+def stuck_upload_size(owner: dict) -> int:
+    """Units of one seeded ``stuck`` upload: the finished prefix and the last unit that never finishes."""
+    return max(2, int(owner.get('units', 2)))
+
+
+def result_rows(plan: dict) -> int:
+    """Rows a stock read has to walk to reach a fresh one: the plan's own units and the finished units of
+    its seeded ``stuck`` uploads. Only a result row is on that page, so a ``dead``, ``aged`` or ``vendor``
+    unit (a job with no result) and a ``stuck`` upload's last unit never count."""
+    return len(plan['units']) + sum(
+        int(owner.get('old', 1)) * (stuck_upload_size(owner) - 1)
+        for owner in plan['owners']
+        if owner['kind'] == 'stuck'
+    )
+
+
+def stock_page_rows(page_rows: int) -> int:
+    """Rows of the stock scan one pass advances.
+
+    A pass that reads the newest commits spends half its limit there: ``ProjectionDiscovery.next`` reads
+    ``limit // 2`` in ``recent_page`` and gives the read what is left (``limit - read``), so a successful
+    recent read of a full half page leaves at most the other half for the cursor read."""
+    return max(1, page_rows - page_rows // 2)
+
+
+def stock_reads(plan: dict, page_rows: int | None = None) -> int:
+    """Stock reads a row the newest-commits read missed can wait for.
+
+    The scan advances one stock page per read, and a row committed after that cursor waits out the pages
+    between the two. One read covers a stock page; one more keeps the ceiling off the exact page a process
+    happens to run with (the deploy literal above is what the harness sets, not a guarantee of the reader).
+    The newest-commits read of the same pass can take a full half page, so budget the other half: a plan
+    whose rows need three whole serving pages needs four reads at the page the reader actually walks."""
+    page = serving_page_rows() if page_rows is None else page_rows
+    return -(-result_rows(plan) // stock_page_rows(page)) + 1
+
+
+def text_ceiling(plan: dict, timing: Timing, *, paced: bool = True) -> float:
+    """The longest a row of an account without a wake may wait for its text.
+
+    Where the scans are paced, the newest-commits read samples a random half page inside its window on every
+    pass, so a row it did not offer during its window is carried by the paced stock scan: that window, the
+    stock reads that reach it, two serving passes and the fixed slack. Unpaced, the same stock read runs on
+    every pass and one stock interval covers the row."""
+    if not paced:
+        return timing.stock_interval + 2 * timing.pass_period + 2
+    return timing.recent_window + stock_reads(plan) * timing.stock_interval + 2 * timing.pass_period + 2
 
 
 def small_plan(

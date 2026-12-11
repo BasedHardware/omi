@@ -32,6 +32,16 @@ rate_cards:
     cached_input_micro_usd_per_million: 5000
     output_micro_usd_per_million: 400000
 
+  # Embeddings report input tokens only, so the cached and output rates are
+  # inert ($0.13 per 1M input tokens; no cache discount, no output units).
+  # The omi:auto:openai-embeddings lane serves this model.
+  - rate_card_id: openai.text-embedding-3-large.2026-12-10
+    provider: openai
+    model: text-embedding-3-large
+    input_micro_usd_per_million: 130000
+    cached_input_micro_usd_per_million: 130000
+    output_micro_usd_per_million: 0
+
   - rate_card_id: openai.gpt-5.4-nano.2026-07-17
     provider: openai
     model: gpt-5.4-nano

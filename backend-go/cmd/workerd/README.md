@@ -48,10 +48,36 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `MAX_ATTEMPTS` | 5 | 1–1000000 claims |
 | `DETERMINISTIC_MAX_ATTEMPTS` | 4 | 1–1000000 attempts |
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
+| `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
+
+## Session BYOK funding
+
+The session edge's owner proof is `base64(uid):expiry[:funding]`, signed with
+`GO_BATCH_SESSION_EDGE_KEY`. Only an admission carries funding, and only
+`platform` or `byok` is accepted. Funding is read from the signed proof and
+stamped into each chunk's metadata. A request body that names funding is
+refused with 422, and a retried chunk keeps its first decision.
+
+BYOK is a funding exemption only, matching Python's batch route (David, 10-19:
+"sync pre-recorded STT has never used a BYOK key"). Python validates the
+owner's keys before it signs `byok`. No customer key reaches workerd, Postgres
+or a vendor call; Modulate, Soniox and the GPU use managed credentials as they
+do for platform chunks. A BYOK chunk is never held by platform entitlement
+(no allowance deadline, claimable and authorizable while the tenant is held),
+and is not added to `owner_usage`. Its own `paid` and `speech_seconds` remain on
+the chunk row as cost evidence. GPU leases label it `funding: byok`.
+
+| Rule | Test |
+| --- | --- |
+| Only a signed admission proof carries funding; unknown or malformed values are 401, and the kill switch makes BYOK 403 | `TestSessionOwnerProofBindsMethodAndPath`, `TestSessionBYOKKillSwitchParsesClosedValues` |
+| Funding comes from the proof, never the body, and a retry keeps the first decision | `TestSessionAdmissionStampsFundingFromProofOnly` |
+| GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
+| BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
+| Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 
 ## Preflight
 

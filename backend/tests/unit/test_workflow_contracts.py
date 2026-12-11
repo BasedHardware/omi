@@ -588,7 +588,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert (BACKEND_DIR / "scripts/backend_unit_shard_weights.tsv").is_file()
     assert "key=lambda index: (loads[index], counts[index], index)" in sharding
     assert "assigned[path] = target" in sharding
-    assert 'if [[ "${FULL_CI:-false}" != true ]]' in prepare
+    assert "FULL_CI" not in prepare
     assert 'target_met="$(python3 -c' in prepare
 
 
@@ -598,10 +598,11 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
         ("false", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
         ("false", "backend/tests/unit/test_audio_fleet_helm.py", 1, "true"),
         ("false", "backend/tests/unit/test_capture_window_resolution_r4.py", 1, "true"),
-        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 8, "true"),
+        # The tier no longer reaches the planner: a same-repository PR is sized like a fork PR.
+        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
     ],
 )
-def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
+def test_backend_unit_pr_shards_follow_the_selection_on_every_tier(
     tmp_path, full_ci, changed_path, expected_shard_count, expected_history
 ):
     repo = tmp_path / "repo"

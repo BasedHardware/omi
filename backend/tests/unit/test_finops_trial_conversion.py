@@ -393,3 +393,42 @@ def test_refresh_settled_plan_allocations_repins_ledger_rows_only():
     by_key = {(r['segment'], r['component']): r['usd'] for r in rows}
     assert by_key[('unlimited_v2', 'ledger_variable_total')] == pytest.approx(50.0)
     assert by_key[('unlimited_v2', 'ledger_all_in_total')] == pytest.approx(70.0)
+
+
+def test_trial_windows_hash_the_owner_and_keep_only_omi_plan_trials():
+    stripe = load('pull_stripe')
+    mapped = make_sub('sub_a', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-08')
+    mapped['metadata'] = {'uid': 'user-a'}
+    ended = make_sub(
+        'sub_b',
+        created='2026-11-01',
+        trial_start='2026-11-01',
+        trial_end='2026-11-08',
+        status='canceled',
+        ended_at='2026-11-03',
+    )
+    ended['metadata'] = {'uid': ' user-b '}
+    unmapped = make_sub('sub_c', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-08')
+    app = make_sub('sub_d', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-08', app_id='app')
+    app['metadata']['uid'] = 'user-d'
+    incomplete = make_sub(
+        'sub_e', created='2026-12-01', trial_start='2026-12-01', trial_end='2026-12-08', status='incomplete'
+    )
+    incomplete['metadata'] = {'uid': 'user-e'}
+    no_trial = {'id': 'sub_f', 'status': 'active', 'metadata': {'uid': 'user-f'}, 'trial_start': None}
+
+    art = stripe.trial_windows([mapped, ended, unmapped, app, incomplete, no_trial])
+    assert art['status'] == 'ready'
+    assert art['unmapped_trial_subs'] == 1
+    by_hash = {r['uid_hash']: r for r in art['rows']}
+    assert set(by_hash) == {stripe.uid_hash('user-a'), stripe.uid_hash('user-b')}
+    assert stripe.uid_hash('user-b') == stripe.uid_hash(' user-b ')  # same strip rule as the gateway ledger
+    assert by_hash[stripe.uid_hash('user-a')] == {
+        'uid_hash': stripe.uid_hash('user-a'),
+        'trial_start': utc_ts('2026-12-01'),
+        'trial_end': utc_ts('2026-12-08'),
+        'ended_at': None,
+    }
+    assert by_hash[stripe.uid_hash('user-b')]['ended_at'] == utc_ts('2026-11-03')
+    text = json.dumps(art)
+    assert 'user-' not in text and 'sub_' not in text  # no raw uid or subscription id on disk

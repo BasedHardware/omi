@@ -6,8 +6,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
-// Every effect a session has leaves through one of these ports. This build fills them with
-// shadow adapters that count and drop; README.md lists the real adapter each one needs.
+// Every effect a session has leaves through one of these ports. Ports without a selected
+// production adapter (adapters.go, wiring.go) keep shadow adapters that count and drop, and
+// serve refuses to start while any port is unported. README.md lists which exist.
 
 // settingsSource reads the owner's switches once per socket: is_audio_bytes_app_enabled,
 // get_audio_bytes_webhook_seconds and get_user_private_cloud_sync_enabled.
@@ -44,6 +45,9 @@ type sinks struct {
 	audio       map[pushd.AudioKind]audioSink
 	finalizer   finalizer
 	speaker     speakerLearner
+	// custody commits private-cloud windows. It is nil unless PUSHD_CUSTODY=live, which
+	// needs PUSHD_MODE=serve: a shadow pod never writes audio.
+	custody custodian
 }
 
 // Destination labels for omi_pushd_dispatch_total.

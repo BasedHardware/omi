@@ -18,6 +18,9 @@ type Settings struct {
 	AudioApps bool
 	// PrivateCloudSync selects durable audio custody, which pushd does not yet own.
 	PrivateCloudSync bool
+	// Encrypted is data_protection_level == 'enhanced': custody objects are sealed with the
+	// owner's key.
+	Encrypted bool
 }
 
 // ActionKind is what the binary must do after a frame. The set is closed.
@@ -109,7 +112,7 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 		return Action{}
 	case OpAudio:
 		return s.audio(f.Audio)
-	case OpFinalizationResult, OpAudioTimelineAck, OpRecordCloseResult:
+	case OpFinalizationResult, OpAudioTimelineAck, OpAudioCustodyAck, OpRecordCloseResult:
 	}
 	return Action{}
 }

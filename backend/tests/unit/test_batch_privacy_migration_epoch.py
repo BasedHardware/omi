@@ -134,7 +134,7 @@ def test_reconcile_dead_letters_a_copied_intent(monkeypatch):
     monkeypatch.setattr(
         late_sweeps,
         'due_jobs',
-        lambda now, limit, execution=False, firestore_client=None: [] if execution else [copied],
+        lambda now, limit, execution=False, firestore_client=None, after=None: [] if execution else [copied],
     )
     assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=MagicMock()) == {'dead_lettered': 1}
     assert copied.reference.update.call_args.args[0]['dead_letter_error'] == 'migration_epoch'

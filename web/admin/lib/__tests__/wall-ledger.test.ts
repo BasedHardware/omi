@@ -929,6 +929,39 @@ describe("settled plan allocation", () => {
     });
 
     const plans = ledger.plans!;
+    const withSystem = {
+      ...ledger,
+      plans: [
+        ...plans.slice(0, 2),
+        ...plans.slice(2).map((row) => ({ ...row, usd: 0 })),
+        ...plans.slice(2).map((row) => ({ ...row, segment: "system" })),
+      ],
+      planSegments: [
+        ...ledger.planSegments!,
+        { day, segment: "system", mrrUsd: 0 },
+      ],
+    };
+    expect(
+      settledLedgerPlans(withSystem, settled).get(day)?.get("system")
+    ).toEqual({
+      variable: 5_000,
+      allIn: 10_000,
+      mrr: 0,
+    });
+    const frames = healthFrames(
+      { ledger: withSystem },
+      null,
+      new Date("2026-11-28T12:00:00Z")
+    );
+    expect(frames.marginByPlan).toEqual([
+      expect.objectContaining({
+        systemCost: 100,
+        systemVariableCost: 50,
+        unattributedCost: 0,
+        unattributedVariableCost: 0,
+      }),
+    ]);
+
     for (const bad of [
       plans.slice(1),
       [plans[1], ...plans.slice(1)],

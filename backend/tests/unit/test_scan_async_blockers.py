@@ -80,10 +80,10 @@ def test_lazy_async_redis_constructor_is_distinguished_from_sync_redis_factory(s
         tmp_path,
         """
         from database.redis_connection import create_async_redis_client as make_async_client
-        from database.redis_connection import create_bounded_redis_client
+        from database.redis_connection import create_bounded_redis_client, redis_username_kwargs
 
         async def read_async():
-            return await make_async_client().get('key')
+            return await make_async_client(**redis_username_kwargs()).get('key')
 
         async def read_sync():
             return create_bounded_redis_client(0.1).get('key')

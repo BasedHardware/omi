@@ -69,4 +69,4 @@ Cost per purged row:
 `held`, `intakes_pending`, `intakes_failed` and `erased`. The `audio-outbox/`
 prefix is now listed with the other voice prefixes under
 `retain_until_user_deletes` in the retention contract. Rollback: revert the PR.
-[Pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+[Pipeline contract](../conversations-v3.md#recording-derived-conversations-v3)

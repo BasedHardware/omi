@@ -24,6 +24,20 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.sync.capture import chunk_identity
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
+
+@pytest.fixture(autouse=True)
+def _bpp_shadow_not_expired(monkeypatch):
+    """These tests exercise BPP_CERT_MODE=shadow itself, so they must not depend on the wall clock.
+
+    config/shadow_expiry.py turns an expired shadow into off from its registry date
+    (BPP_CERT_MODE: 2026-12-11), which turned main red at 00:00Z that day. The expiry
+    behaviour keeps its own test (test_bpp_cert.py::test_expired_shadow_is_off).
+    """
+    from config import refactor_modes
+
+    monkeypatch.setitem(refactor_modes.SHADOW_EXPIRES, 'BPP_CERT_MODE', '2999-01-01')
+
+
 UID = 'cert-test-owner'
 OWNER = privacy.privacy_owner_key(UID)
 TOKEN = ('batch_pipeline_privacy', OWNER)

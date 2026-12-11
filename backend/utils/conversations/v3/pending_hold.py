@@ -32,6 +32,10 @@ def until(group, members, now, lock_delay) -> datetime | None:
         return None
     first, end = group['lines'][0]['start'], group['end']
     due = group['settle_from'] + lock_delay
+    # Keep the normal wake until the hold actually prevents a lock. A transcript landing or a Finish
+    # can settle the stretch first, leaving an early hold wake to take an idle builder lease.
+    if now < due:
+        return None
     holds = []
     for row in members:
         if row.get('transcript_segments') or row.get('record_lane_owner') not in BATCH_RECORD_OWNERS:

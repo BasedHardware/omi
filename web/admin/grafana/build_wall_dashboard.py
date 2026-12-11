@@ -477,7 +477,8 @@ def margin_by_plan():
     money = [(f"{k}{part}", f"{n} {part.lower()}/day", "number")
              for k, n in PLAN_NAMES.items() for part in ("Revenue", "Cost", "Margin")]
     money += [("basicCost", "Free cost/day", "number"), ("unattributedCost", "Unattributed cost/day", "number"),
-              ("shared", "Shared pool/day", "number"), ("allInTotal", "All-in total/day", "number")]
+              ("shared", "Shared pool/day", "number"), ("allInTotal", "All-in total/day", "number"),
+              ("systemCost", "System cost/day", "number")]
     free = {"matcher": {"id": "byName", "options": FREE}, "properties": [
         {"id": "displayName", "value": FREE}, {"id": "unit", "value": "currencyUSD"},
         {"id": "color", "value": {"mode": "fixed", "fixedColor": MUTED}},
@@ -497,7 +498,8 @@ def margin_by_plan():
                  "All-in margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR ÷ 30.44, "
                  "assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals "
                  "reconcile to the ledger. The legacy view uses the previous FinOps allocation and shared pool. "
-                 "Paid plans show margins as percentages. Free shows cost per day. The tooltip gives the unattributed amount. "
+                 "Paid plans show margins as percentages. Free shows cost per day. "
+                 "The tooltip gives system costs and the unattributed amount. "
                  "The billed cost belongs to the whole product. Each plan's share is an estimate.",
                  [target("health", "marginByPlan", [DATE, *pct, ("basicMargin", FREE, "number"), *money])],
                  unit="percent", decimals=0, time_from="35d", soft_min=None,

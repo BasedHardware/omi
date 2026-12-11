@@ -17233,6 +17233,9 @@ class AppLocalizationsRu extends AppLocalizations {
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Скачать всё';
+
+  @override
   String get captureCheckSttKey => 'Проверьте API-ключ';
 
   @override

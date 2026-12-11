@@ -1,6 +1,6 @@
 # Short automatic conversations stay on Home (`CONVERSATIONS_V3_HOME_LIST_SHORT`, default off, on in prod)
 
-Contract: [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+Contract: [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3)
 (the `CONVERSATIONS_V3_HOME_LIST_SHORT` paragraph).
 
 ## Why

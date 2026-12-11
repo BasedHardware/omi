@@ -17,6 +17,10 @@ for enrolled BYOK owners. An explicitly enabled owner-key route takes an already
 validated key from the caller and does not fall back to the managed key. The adapter
 does not implement credential enrollment, vendor failover, or production wiring.
 
+The reserved session path (`SendReserved`) always uses the managed key. A
+BYOK-funded session chunk is sent exactly like a platform one, and a request
+that selects an owner key is refused as unbilled before any network call.
+
 ## Operation and billing
 
 The [synchronous batch endpoint](https://docs.modulate.ai/api-reference/stt/batch)
@@ -93,3 +97,5 @@ propagates to the caller. Errors contain closed causes, with no vendor payload o
 | Invalid and contradictory vendor replies cannot settle as silence | `TestModulateSilenceRequiresACoherentReply` |
 | Top-level text and duration are used only to validate silence | `TestModulateOnlyUsesTopLevelMetadataToValidateSilence` |
 | Language voting breaks ties on duration and then first occurrence | `TestModulateLanguageUsesWordCountThenDurationThenFirstSeen` |
+| Reserved sends authenticate with the managed key, even for BYOK-funded chunks | `TestReservedSendsUseTheManagedCredential` |
+| Reserved sends refuse owner keys unbilled, with no request and no key in the error | `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` |

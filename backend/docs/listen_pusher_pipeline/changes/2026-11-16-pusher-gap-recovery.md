@@ -21,7 +21,7 @@ invalidate every local raw index, including unframed packs; batch intake's
 archive-required inventory is fresh, bounded and still subject to READ consent.
 Inventory exclusions have closed reasons instead of silent skips.
 
-The [contract](../../listen_pusher_pipeline.mdx#durable-playback-projection-rebuild-debt)
+The [contract](../audio-custody-and-playback.md#durable-playback-projection-rebuild-debt)
 names proof bounds, counters and kill switch. Decode proof caching never holds
 PCM and revalidates the current manifest before reuse. Failed proofs retain
 metadata debt and original bytes; no silence, completeness receipt, token clear,

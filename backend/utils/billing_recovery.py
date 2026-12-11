@@ -65,9 +65,26 @@ def payment_recovery_notification_issue(
     issue = payment_issue_from_stripe(uid, subscription, invoice)
     # The Home row stays payable after retries end. Trial pushes require an upcoming retry.
     if issue and issue.kind == TRIAL_CHARGE_DECLINED:
-        if issue.status != 'past_due' or not invoice or not invoice.get('next_payment_attempt'):
+        if issue.status != 'past_due' or not _trial_retry_coming(invoice):
             return None
     return issue
+
+
+def _trial_retry_coming(invoice: Optional[Mapping[str, Any]]) -> bool:
+    """Stripe will retry the declined first charge.
+
+    Stripe dates the first retry in its own invoice.updated a few seconds after the past_due
+    subscription event, so the webhook sees the first failed attempt with no date yet.
+    """
+    if not invoice:
+        return False
+    if invoice.get('next_payment_attempt'):
+        return True
+    return (
+        invoice.get('attempt_count') == 1
+        and invoice.get('status') == 'open'
+        and invoice.get('collection_method') == 'charge_automatically'
+    )
 
 
 def push_switched_on(issue: PaymentIssue, renewal_enabled: bool, trial_mode: str) -> bool:

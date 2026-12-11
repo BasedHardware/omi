@@ -1,7 +1,7 @@
 # A user's End goes first on the account's builder lock
 
 One experiment, a per-account flag store rule, default off: `end_lock_priority` (backend). Both arms report lock outcomes.
-See the [manual End contention contract](../../listen_pusher_pipeline.mdx#manual-end-and-builder-lock-contention).
+See the [manual End contention contract](../conversations-v3.md#manual-end-and-builder-lock-contention).
 
 ## What was slow
 

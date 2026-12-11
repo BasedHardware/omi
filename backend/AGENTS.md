@@ -34,7 +34,7 @@ Directory layout, the inter-service call map and per-service detail: [service ma
 - Subscription plan contract: edit `config/plan_catalog.json`, then run `python scripts/generate_plan_catalog.py`; runtime code imports `config.plan_catalog`, never JSON or a copied plan set. Before review run `python scripts/generate_plan_catalog.py --check --base-ref origin/main`. Current Stripe amounts are import-blocked; follow `.github/agent-docs/plan-source-of-truth.md` and never publish or rebind a Price from an ordinary code-change workflow.
 - Dream agent: `docs/runbooks/dream-agent.md`. [Reset recovery](docs/locked-content-reset-recovery.md). Funded-STT dispatch: [contract](docs/stt-cap-dispatch.md). [Plugin transport](docs/plugin-transport.md).
 
-Update the service map for inter-service call changes. For audio, transcription, conversation lifecycle (including advisory cross-device overlap links), speakers, or listen/pusher WebSocket changes, add a note under `docs/listen_pusher_pipeline/changes/` in the same PR (see its README); edit `docs/listen_pusher_pipeline.mdx` only for env/wire/payload contract changes.
+Update the service map for inter-service call changes. For audio, transcription, conversation lifecycle (including advisory cross-device overlap links), speakers, or listen/pusher WebSocket changes, add a note under `docs/listen_pusher_pipeline/changes/` in the same PR (see its README); for an env/wire/payload contract change edit the owning topic doc under `docs/listen_pusher_pipeline/` (index: `docs/listen_pusher_pipeline.mdx`).
 
 **Go port.** Python files listed in `backend-go/docs/port-map.yaml` are mirrored in `backend-go/`. A PR touching one runs `Backend Go Checks` (`make check`). Port the behavior in the same PR or say in the PR body why Go needs no change. The ordinary-sync Python/Go replay harness is deleted, so that check no longer replays it.
 
@@ -157,4 +157,4 @@ WS handlers in `transcribe.py` and `pusher.py` manage 5-11 concurrent tasks per 
 11. **Audio custody** — never drop uncommitted audio. Queue durable receipts and backpressure producers; see the [runbook](docs/runbooks/audio-durable-outbox.md).
 12. **`langdetect` unreliable on short text** — don't use on <20 chars or gate paid API calls on interim streaming text
 
-Speaker assignments: [owner and teaching](docs/listen_pusher_pipeline.mdx).
+Speaker assignments: [owner and teaching](docs/listen_pusher_pipeline/speakers.md).

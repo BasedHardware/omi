@@ -12,6 +12,8 @@ console.log(
 const redisClient = new Redis({
   host: process.env.REDIS_HOST,
   port: parseInt(process.env.REDIS_PORT || '6379', 10),
+  // Named ACL user. Unset or blank keeps the password-only login.
+  username: process.env.REDIS_USERNAME?.trim() || undefined,
   password: process.env.REDIS_PASSWORD,
   lazyConnect: true, // Connect only when needed
   showFriendlyErrorStack: process.env.NODE_ENV === 'development',

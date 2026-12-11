@@ -1,6 +1,6 @@
 # 2026-12-01: fresh class for new audio (flag `fresh_class_for_new_audio`, default off)
 
-Contract: [Fresh class for new audio](../../listen_pusher_pipeline.mdx#fresh-class-for-new-audio).
+Contract: [Fresh class for new audio](../batch-pipeline.md#fresh-class-for-new-audio).
 
 ## Why
 

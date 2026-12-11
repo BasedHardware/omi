@@ -9,6 +9,7 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/local_recording.dart';
+import 'package:omi/pages/activity/save_phone_audio.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/recording_list_item.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
@@ -37,7 +38,9 @@ bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive, required
 
 /// Recordings kept only on this phone, in the same rows Home uses (play, Try Again, swipe to
 /// delete with a confirm; one too old to transcribe offers Save and Delete), under a header that
-/// counts them and offers Transcribe all. Nothing when there are none.
+/// counts them and offers Transcribe all. When none of them can be sent (for example, all are too
+/// old), the header offers Save All instead: the phone's one audio export, which also saves the
+/// owner_unknown files on this phone (REQ-004). Nothing when there are none.
 class OnThisPhoneSection extends StatefulWidget {
   const OnThisPhoneSection({super.key});
 
@@ -51,6 +54,14 @@ class OnThisPhoneSection extends StatefulWidget {
 
 class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
   bool _sending = false;
+  bool _saving = false;
+
+  Future<void> _saveAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    await savePhoneAudio(context, provider, recordings, source: 'all');
+    if (mounted) setState(() => _saving = false);
+  }
 
   Future<void> _transcribeAll(LocalRecordingsProvider provider, List<LocalRecording> recordings) async {
     if (_sending) return;
@@ -107,14 +118,25 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
         ],
       ),
     );
-    final transcribeAll = sendable.isEmpty
-        ? null
-        : OmiButton.tertiary(
+    final savable = [
+      for (final r in recordings)
+        if (provider.canPlay(r)) r,
+    ];
+    final transcribeAll = sendable.isNotEmpty
+        ? OmiButton.tertiary(
             key: const Key('activity_transcribe_all'),
             label: l.activityTranscribeAll,
             isLoading: _sending,
             onPressed: _sending ? null : () => _transcribeAll(provider, sendable),
-          );
+          )
+        : savable.isNotEmpty
+            ? OmiButton.tertiary(
+                key: const Key('activity_save_all'),
+                label: l.phoneOnlyDownloadAll,
+                isLoading: _saving,
+                onPressed: _saving ? null : () => _saveAll(provider, savable),
+              )
+            : null;
     return Column(
       key: const Key('activity_on_this_phone'),
       crossAxisAlignment: CrossAxisAlignment.stretch,

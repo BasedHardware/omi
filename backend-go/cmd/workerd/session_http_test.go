@@ -49,23 +49,136 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 	if got := s.owner(request).uid; got != "" {
 		t.Fatal("expired proof accepted")
 	}
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	request.Header.Set("X-Omi-Session-Owner", proof(http.MethodGet, path, subject+":125:byok"))
+	if got := s.owner(request).uid; got != "" {
+		t.Fatal("funding claim accepted outside admission")
+	}
+	enabled := s
+	enabled.byok = true
 	for _, tc := range []struct {
-		claim  string
-		status int
+		edge    sessionHTTP
+		claim   string
+		status  int
+		funding session.Funding
 	}{
-		{":125:byok", http.StatusForbidden},
-		{":125", http.StatusUnauthorized},
-		{":125:platform", http.StatusNoContent},
+		{s, ":125:byok", http.StatusForbidden, ""},
+		{enabled, ":125:byok", http.StatusNoContent, session.BYOKFunded},
+		{enabled, ":125:platform", http.StatusNoContent, session.PlatformFunded},
+		{s, ":125:platform", http.StatusNoContent, session.PlatformFunded},
+		{enabled, ":125", http.StatusUnauthorized, ""},
+		{enabled, ":125:", http.StatusUnauthorized, ""},
+		{enabled, ":125:BYOK", http.StatusUnauthorized, ""},
+		{enabled, ":125:byok:platform", http.StatusUnauthorized, ""},
+		{enabled, ":125:already_paid", http.StatusUnauthorized, ""},
 	} {
-		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
-		request.Header.Set("X-Omi-Session-Owner", proof(http.MethodPost, request.URL.Path, subject+tc.claim))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+		req.Header.Set("X-Omi-Session-Owner", proof(http.MethodPost, req.URL.Path, subject+tc.claim))
 		response := httptest.NewRecorder()
-		s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {
+		var funded session.Funding
+		tc.edge.authFunded(func(w http.ResponseWriter, _ *http.Request, proof sessionOwnerProof) {
+			funded = proof.funding
 			w.WriteHeader(http.StatusNoContent)
-		})(response, request)
-		if response.Code != tc.status {
-			t.Errorf("%q admission status = %d, want %d", tc.claim, response.Code, tc.status)
+		})(response, req)
+		if response.Code != tc.status || funded != tc.funding {
+			t.Errorf("%q byok=%t admission = %d %q, want %d %q", tc.claim, tc.edge.byok, response.Code, funded, tc.status, tc.funding)
 		}
+	}
+	// A BYOK proof signed for one owner cannot be replayed as another owner's.
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+	signed := proof(http.MethodPost, sessionAdmissionPath, subject+":125:byok")
+	other := base64.RawURLEncoding.EncodeToString([]byte("other"))
+	request.Header.Set("X-Omi-Session-Owner", other+signed[len(subject):])
+	if got := enabled.owner(request); got.uid != "" || got.funding != "" {
+		t.Fatalf("re-addressed BYOK proof accepted: %+v", got)
+	}
+}
+
+func TestSessionBYOKKillSwitchParsesClosedValues(t *testing.T) {
+	for value, want := range map[string]bool{"": true, "on": true, "off": false} {
+		got, err := sessionBYOK(func(string) (string, bool) { return value, value != "" })
+		if err != nil || got != want {
+			t.Errorf("GO_BATCH_SESSION_BYOK=%q = %t, %v; want %t", value, got, err, want)
+		}
+	}
+	for _, value := range []string{"true", "1", "ON", "yes"} {
+		if _, err := sessionBYOK(func(string) (string, bool) { return value, true }); err == nil {
+			t.Errorf("GO_BATCH_SESSION_BYOK=%q accepted", value)
+		}
+	}
+}
+
+func TestSessionUnitCarriesAdmissionFunding(t *testing.T) {
+	key := batch.UnitKey{OwnerID: "owner", Epoch: 1, SegmentID: "segment"}
+	for funding, want := range map[session.Funding]rules.Funding{
+		session.PlatformFunded: rules.Platform, session.BYOKFunded: rules.BYOK,
+	} {
+		unit := sessionUnit(session.Chunk{CaptureEnd: 1}, key, session.Metadata{Funding: funding})
+		if unit.Funding != want || !unit.RequiresAdmission {
+			t.Errorf("funding %q unit = %q admission=%t, want %q", funding, unit.Funding, unit.RequiresAdmission, want)
+		}
+	}
+}
+
+func TestSessionAdmissionStampsFundingFromProofOnly(t *testing.T) {
+	ctx := t.Context()
+	store, privacy, pool, q := openSessionHTTPTestStores(t)
+	edge := sessionHTTP{queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit, byok: true}
+	audio := silentSessionWAV()
+	post := func(uid string, capture float64, funding, body session.Funding) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, err := json.Marshal(sessionAdmissionWire{Version: 1, Files: 1, Lane: "fresh",
+			Chunks: []sessionAudioWire{{Bytes: audio, Capture: capture, Route: session.GPU,
+				Meta: session.Metadata{EngineEpoch: 1, Funding: body}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := httptest.NewRecorder()
+		edge.admit(response, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(raw)),
+			sessionOwnerProof{uid: uid, funding: funding})
+		return response
+	}
+	// The body is unsigned: it can neither claim nor restate an exemption.
+	for _, tc := range []struct{ proof, body session.Funding }{
+		{session.PlatformFunded, session.BYOKFunded},
+		{session.BYOKFunded, session.BYOKFunded},
+		{session.BYOKFunded, "platform"},
+	} {
+		if response := post("byok-owner", 50, tc.proof, tc.body); response.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("proof %q with body funding %q = %d %s", tc.proof, tc.body, response.Code, response.Body)
+		}
+	}
+	funding := func(uid string, capture float64) string {
+		t.Helper()
+		var got string
+		key := session.Key(uid, capture, sha256.Sum256(audio))
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(metadata->>'funding','') FROM session_chunks WHERE uid=$1 AND chunk_key=$2`,
+			uid, key).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		uid     string
+		funding session.Funding
+		want    string
+	}{
+		{"byok-owner", session.BYOKFunded, "byok"},
+		{"platform-owner", session.PlatformFunded, ""},
+	} {
+		if response := post(tc.uid, 100, tc.funding, ""); response.Code != http.StatusOK {
+			t.Fatalf("%s admission = %d %s", tc.uid, response.Code, response.Body)
+		}
+		if got := funding(tc.uid, 100); got != tc.want {
+			t.Fatalf("%s stored funding = %q, want %q", tc.uid, got, tc.want)
+		}
+	}
+	// Admission decides once: a platform retry of a BYOK chunk keeps BYOK.
+	if response := post("byok-owner", 100, session.PlatformFunded, ""); response.Code != http.StatusOK {
+		t.Fatalf("retry = %d %s", response.Code, response.Body)
+	}
+	if got := funding("byok-owner", 100); got != "byok" {
+		t.Fatalf("retry changed funding to %q", got)
 	}
 }
 
@@ -139,7 +252,7 @@ func TestSessionAdmissionAppendsToOneHandleAcrossRequests(t *testing.T) {
 			t.Fatal(err)
 		}
 		response := httptest.NewRecorder()
-		edge.admit(response, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), uid)
+		edge.admit(response, httptest.NewRequestWithContext(ctx, http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: uid})
 		return response
 	}
 	if response := post(3800); response.Code != http.StatusUnprocessableEntity {

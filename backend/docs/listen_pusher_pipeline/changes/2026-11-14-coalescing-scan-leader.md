@@ -1,5 +1,5 @@
 SCA-1800 repairs replicated coalescing scans under the approved strict-owner
-design. Contract: [fleet recovery scan coordination](../../listen_pusher_pipeline.mdx#fleet-recovery-scan-coordination).
+design. Contract: [fleet recovery scan coordination](../sync-and-recovery.md#fleet-recovery-scan-coordination).
 
 Every serving or projection-pump process previously queried groups and updated
 `coalesce_quota/global` every 2s. The 2026-11-14 16:37Z Verify receipt reported

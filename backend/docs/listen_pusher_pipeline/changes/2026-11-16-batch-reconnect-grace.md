@@ -127,4 +127,4 @@ presentation of absorbed pre-origin sync content (A3) also remains separate; no
 `app/lib` changes are included. No production deployment or flag change is part
 of this PR.
 
-Contract: [disconnect recovery](../../listen_pusher_pipeline.mdx#mobile-server-batch-reconnect-grace).
+Contract: [disconnect recovery](../record-seal-and-scheduling.md#mobile-server-batch-reconnect-grace).

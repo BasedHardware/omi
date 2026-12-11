@@ -197,4 +197,4 @@ skips the scan. Cuts already stored stay.
 The pipeline lab's batch lane now writes `has_content` with
 `server_batch_audio_end` at seal, as production's audio custody does in the same
 transaction.
-[Pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+[Pipeline contract](../conversations-v3.md#recording-derived-conversations-v3)

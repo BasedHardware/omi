@@ -17184,6 +17184,9 @@ class AppLocalizationsMr extends AppLocalizations {
       'ठीक आहे. शुक्रवारी 10 वाजता वेळ मोकळी आहे. बुधवारपर्यंत फोन करा, आम्ही ती राखून ठेवू.';
 
   @override
+  String get phoneOnlyDownloadAll => 'सर्व डाउनलोड करा';
+
+  @override
   String get captureCheckSttKey => 'API की तपासा';
 
   @override

@@ -49,4 +49,4 @@ worker, privacy or capacity failures; local tests do not establish live latency.
 `config/record_partial.py`, `database/record_partial.py`,
 `utils/batch_pipeline/record_partial.py`, `record_partial_audio.py`,
 `tests/unit/test_record_partial.py`; operator details in
-`docs/listen_pusher_pipeline.mdx`.
+`docs/listen_pusher_pipeline/record-seal-and-scheduling.md`.

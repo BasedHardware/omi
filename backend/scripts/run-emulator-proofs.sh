@@ -76,6 +76,8 @@ run_proof "record nojob seal (synthetic cleanup ownership)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_record_seal_nojob_emulator.py
 run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_enrichment_age_gate_unpark_emulator.py
+run_proof "late-sweep execution paging (snapshot cursor over execute_at ties, page cap)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_batch_privacy_late_sweep_paging_emulator.py
 run_proof "lifecycle properties (real Firestore, named producer exits)" \
   "$PYTHON" -m testing.lifecycle_sim.run \
   --extra-test-module testing/lifecycle_properties/test_properties.py

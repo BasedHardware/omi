@@ -4245,7 +4245,7 @@
     {
       "type": "timeseries",
       "title": "Margin by plan",
-      "description": "All-in margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR \u00f7 30.44, assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals reconcile to the ledger. The legacy view uses the previous FinOps allocation and shared pool. Paid plans show margins as percentages. Free shows cost per day. The tooltip gives the unattributed amount. The billed cost belongs to the whole product. Each plan's share is an estimate.",
+      "description": "All-in margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR \u00f7 30.44, assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals reconcile to the ledger. The legacy view uses the previous FinOps allocation and shared pool. Paid plans show margins as percentages. Free shows cost per day. The tooltip gives system costs and the unattributed amount. The billed cost belongs to the whole product. Each plan's share is an estimate.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -4395,6 +4395,11 @@
             {
               "selector": "allInTotal",
               "text": "All-in total/day",
+              "type": "number"
+            },
+            {
+              "selector": "systemCost",
+              "text": "System cost/day",
               "type": "number"
             }
           ]
@@ -5564,6 +5569,58 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "System cost/day"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "System cost/day"
+              },
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "min",
+                "value": -1000000.0
+              },
+              {
+                "id": "max",
+                "value": 1000000.0
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "hidden"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.pointSize",
+                "value": 1
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -5608,7 +5665,8 @@
               "Free cost/day": 22,
               "Unattributed cost/day": 23,
               "Shared pool/day": 24,
-              "All-in total/day": 25
+              "All-in total/day": 25,
+              "System cost/day": 26
             },
             "excludeByName": {},
             "renameByName": {}

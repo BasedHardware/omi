@@ -17219,6 +17219,9 @@ class AppLocalizationsBe extends AppLocalizations {
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
 
   @override
+  String get phoneOnlyDownloadAll => 'Загрузіць усё';
+
+  @override
   String get captureCheckSttKey => 'Праверка API-ключа';
 
   @override

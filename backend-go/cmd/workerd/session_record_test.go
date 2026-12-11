@@ -133,7 +133,7 @@ func (b recordBench) post(uid string, wire sessionAdmissionWire) int {
 		b.t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
-	b.edge.admit(response, httptest.NewRequestWithContext(b.t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), uid)
+	b.edge.admit(response, httptest.NewRequestWithContext(b.t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: uid})
 	return response.Code
 }
 

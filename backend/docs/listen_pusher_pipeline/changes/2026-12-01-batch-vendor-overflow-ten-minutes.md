@@ -95,5 +95,5 @@ ordered merge; fake vendors), with the shipped route table and the overlay's own
   other service.
 - `tests/unit/test_batch_vendor_overflow.py`: the saturation sampler at 1200 against 600.
 
-[Contract](../../listen_pusher_pipeline.mdx#batch-vendor-overflow-priorities),
+[Contract](../batch-pipeline.md#batch-vendor-overflow-priorities),
 [runbook](../../runbooks/batch-vendor-routing-capacity.md#overflow-when-the-gpu-floor-is-full).

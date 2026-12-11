@@ -17075,6 +17075,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'حسنًا. الجمعة الساعة 10 متاح. اتصل بنا قبل الأربعاء وسنحجزه لك.';
 
   @override
+  String get phoneOnlyDownloadAll => 'تنزيل الكل';
+
+  @override
   String get captureCheckSttKey => 'تحقّق من مفتاح API';
 
   @override

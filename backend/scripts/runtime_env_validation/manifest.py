@@ -549,10 +549,11 @@ def _validate_desktop_backend_vertex_pt_contract(env: str, env_config: ConfigDic
     return errors
 
 
-def _validate_proactivity_v2_flag_hosts(
-    env: str, env_config: ConfigDict, *, chart_root: Path = ROOT
-) -> list[ValidationError]:
-    """Every feed/mentor host and gateway admission executor needs the dedicated token."""
+def _validate_proactivity_v2_flag_hosts(env: str, env_config: ConfigDict) -> list[ValidationError]:
+    """Every feed/mentor host and gateway admission executor needs the dedicated token.
+
+    The gateway chart's rendering of these keys is checked by _validate_llm_gateway_chart_env.
+    """
     gke = _as_config_dict(env_config.get('gke')) or {}
     cloud_run = _as_config_dict(env_config.get('cloud_run')) or {}
     services = _as_config_dict(cloud_run.get('services')) or {}
@@ -567,23 +568,43 @@ def _validate_proactivity_v2_flag_hosts(
         errors.extend(
             validate_proactivity_v2_posthog_token(scope=f'{env}/{name}', env_entries=env_map, required=source != 'omi')
         )
+    return errors
 
-    # Gateway has its own manifest section, outside _validate_gke's service loop.
+
+def _validate_llm_gateway_chart_env(
+    env: str, env_config: ConfigDict, *, strict_provisional: bool = False, chart_root: Path = ROOT
+) -> list[ValidationError]:
+    """Every manifest `llm_gateway.env` key must be rendered by the hand-maintained gateway chart values.
+
+    The gateway has its own manifest section, outside _validate_gke's service loop, and Helm deploys
+    only the values file. A key declared here but missing from the chart never reaches the gateway
+    (SCA-6906: LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX served on for backend but absent from the gateway).
+    """
     gateway = _as_config_dict(env_config.get('llm_gateway')) or {}
     gateway_env = _as_config_dict(gateway.get('env')) or {}
     values = _load_yaml(chart_root / f'backend/charts/llm-gateway/{env}_omi_llm_gateway_values.yaml')
-    errors.extend(
-        _validate_env_entries(
-            scope=f'{env}/llm_gateway',
-            expected={
-                name: gateway_env[name]
-                for name in ('PROACTIVITY_V2_POSTHOG_TOKEN', 'PROACTIVITY_V2_POSTHOG_HOST')
-                if name in gateway_env
-            },
-            actual=_env_entries_by_name(values.get('env', [])),
-            strict_provisional=True,
-        )
+    actual = _env_entries_by_name(values.get('env', []))
+    scope = f'{env}/llm_gateway'
+    # The gateway chart has no envFrom: a ConfigMap binding is a per-key configMapKeyRef.
+    config_map_bindings = {
+        name: _as_config_dict((_as_config_dict(entry) or {}).get('config_map'))
+        for name, entry in gateway_env.items()
+        if 'config_map' in (_as_config_dict(entry) or {})
+    }
+    errors = _validate_env_entries(
+        scope=scope,
+        expected={name: entry for name, entry in gateway_env.items() if name not in config_map_bindings},
+        actual=actual,
+        strict_provisional=strict_provisional,
     )
+    for name, binding in config_map_bindings.items():
+        value_from = _as_config_dict((actual.get(name) or {}).get('valueFrom')) or {}
+        ref = _as_config_dict(value_from.get('configMapKeyRef')) or {}
+        expected_ref = {'name': (binding or {}).get('name'), 'key': (binding or {}).get('key')}
+        if name not in actual:
+            errors.append(ValidationError(scope, f'missing env {name}'))
+        elif {'name': ref.get('name'), 'key': ref.get('key')} != expected_ref:
+            errors.append(ValidationError(scope, f'env {name} ConfigMap mismatch: expected {expected_ref!r}'))
     return errors
 
 
@@ -713,7 +734,10 @@ def validate_runtime_env(
 
     errors.extend(ValidationError(env, error) for error in validate_write_admission(env, env_config))
     errors.extend(_validate_desktop_backend_vertex_pt_contract(env, env_config))
-    errors.extend(_validate_proactivity_v2_flag_hosts(env, env_config, chart_root=chart_root))
+    errors.extend(_validate_proactivity_v2_flag_hosts(env, env_config))
+    errors.extend(
+        _validate_llm_gateway_chart_env(env, env_config, strict_provisional=strict_provisional, chart_root=chart_root)
+    )
     # A pump-only run (the declared selector, never a skip flag) mutates no GKE workload,
     # so listen chart-vs-manifest drift is not its target's drift (SCA-3318). Every other
     # selector, including 'all', still checks every GKE workload.

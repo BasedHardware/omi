@@ -15,7 +15,7 @@ from utils.llm import vertex_reservation_state as vertex
 @pytest.fixture(autouse=True)
 def isolated_clients(monkeypatch):
     v2._client.cache_clear()
-    for key in ('HOST', 'PORT', 'PASSWORD'):
+    for key in ('HOST', 'PORT', 'PASSWORD', 'USERNAME'):
         monkeypatch.delenv(f'PROACTIVITY_REDIS_{key}', raising=False)
     yield
     v2._client.cache_clear()

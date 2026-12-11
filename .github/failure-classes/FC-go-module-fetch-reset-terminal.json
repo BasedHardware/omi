@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-go-module-fetch-reset-terminal",
+  "family": "retry-classification",
+  "violated_contract": "A CI check whose first run on a runner must fetch its build inputs must not report a transient transport failure of that fetch as a check failure. The go command downloads each missing module once and does not retry it, and this module pins golangci-lint as a `go run` tool, so the linter's ~250 modules are fetched inside `make check` on every runner without a restored module cache. Backend Go Checks run 48674672607 attempt 1 (job 149616495772) failed `make check` with `github.com/kunwardeep/paralleltest@v1.0.16: read \"https://proxy.golang.org/github.com/kunwardeep/paralleltest/@v/v1.0.16.zip\": stream error: stream ID 519; INTERNAL_ERROR; received from peer`, and attempt 2 of the same commit passed, so the linter source and the commit were not the defect.",
+  "canonical_prevention": "Fetch every input the checks build from before a check runs, through backend-go/scripts/retry-download.sh: `make deps` retries `go mod download` and the pinned linter build with a bounded number of attempts, and finished downloads stay in GOMODCACHE so the next attempt resumes. The checks themselves are never retried, so a real finding still fails on its first run and its own output is the failure.",
+  "canonical_prevention_artifact": [
+    "backend-go/scripts/retry-download.sh",
+    "backend-go/Makefile",
+    ".github/scripts/test_backend_go_fetch_retry.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend-go/Makefile",
+    "backend-go/scripts/"
+  ],
+  "status": "open"
+}

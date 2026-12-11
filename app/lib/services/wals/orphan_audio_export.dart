@@ -1,0 +1,80 @@
+// Audio files on this phone whose owning account cannot be proven (`owner_unknown`), listed for the
+// phone's one audio export (Save All, SCA-8066). David's 2026-12-08 decision for REQ-004: the
+// existing export saves all local audio, attributed and owner_unknown, in one export.
+//
+// Read-only. This takes its own census and never adopts a file, spends the recovery budget, writes
+// the dry-run report or reclaim journal, or touches LocalWalSyncImpl's frame cache. Files stay where
+// they are with their custody unchanged (CUSTODY.md, "Files classified owner_unknown are retained").
+
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/recording_inventory.dart';
+import 'package:omi/utils/batch_recording.dart';
+import 'package:omi/utils/logger.dart';
+
+/// One owner_unknown file to export: its absolute path and what its name says about the audio.
+class OrphanAudioExportFile {
+  const OrphanAudioExportFile({required this.path, required this.info});
+
+  final String path;
+  final BatchRecordingInfo info;
+}
+
+/// The owner_unknown files on this phone, and finished native batch recordings nothing adopted,
+/// oldest first. Empty when no one is signed in, when the
+/// census is incomplete (an incomplete census cannot tell owner_unknown from audio still being
+/// written), or when it fails: the export then saves the attributed recordings alone.
+Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
+  LocalWalSyncImpl phone, {
+  Future<RecordingOrphanCensus> Function()? censusOverride,
+  DateTime Function() now = DateTime.now,
+}) async {
+  final uid = SharedPreferencesUtil().uid;
+  if (uid.isEmpty) return const [];
+  try {
+    final RecordingOrphanCensus census;
+    if (censusOverride != null) {
+      census = await censusOverride();
+    } else {
+      final documents = await getApplicationDocumentsDirectory();
+      final prefs = await SharedPreferences.getInstance();
+      final preferences = RecordingInventoryPreferences.capture(prefs.getKeys(), prefs.get);
+      // No frameCache and no dryRunObservation: nothing this pass learns is written anywhere.
+      census = await captureRecordingCensus(
+        documents: documents.path,
+        memoryBuckets: phone.recordingInventorySnapshot,
+        phoneSeconds: now().millisecondsSinceEpoch ~/ 1000,
+        currentOwner: uid,
+        additionalDirectories: preferences.directories,
+        legacyFiles: preferences.files,
+        legacyJobs: preferences.jobs,
+        corruptLegacyJobs: preferences.corruptJobs,
+        legacyPreferencesComplete: preferences.complete,
+      );
+    }
+    if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
+    final files = <OrphanAudioExportFile>[];
+    for (final file in census.orphans) {
+      if (file.classification == 'owner_unknown' && file.info != null) {
+        files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!));
+        continue;
+      }
+      // The classifier calls every native batch file (`audio_omibatch*`, `audio_omimobilebatch*`)
+      // `working` by name, before parsing it, so a finished batch recording intake never adopted
+      // lands there too. Take the finished ones (`.bin`, not `.part`/`.torn`) whose name parses;
+      // one still being written exports what it holds so far.
+      if (file.classification == 'working' && file.filePath.endsWith('.bin')) {
+        final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
+        if (info != null) files.add(OrphanAudioExportFile(path: file.filePath, info: info));
+      }
+    }
+    return files..sort((a, b) => a.info.timerStart.compareTo(b.info.timerStart));
+  } catch (e) {
+    Logger.error('Audio export: owner_unknown census failed: $e');
+    return const [];
+  }
+}

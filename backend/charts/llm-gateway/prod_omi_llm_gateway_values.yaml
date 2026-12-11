@@ -67,6 +67,11 @@ env:
     value: "omi-flags"
   - name: OMI_FLAGS_SOURCE
     value: "omi"
+  # SCA-6906: scoped Flex for background V3 outline and summary (must match the runtime_env overlay).
+  # Ships "off". Activation sets "on" here and in the overlay after Margin GO and the paired replay
+  # (docs/runbooks/conversation-flex-replay.md); "off" is also the kill switch.
+  - name: LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX
+    value: "off"
   # Cohort admission uses a separate Redis connection from reservation evidence.
   - name: MENTOR_PIPELINE
     value: cohort

@@ -212,6 +212,9 @@ class _StubLocalRecordings extends ChangeNotifier implements LocalRecordingsProv
   bool isPlaying(LocalRecording recording) => false;
 
   @override
+  bool canPlay(LocalRecording recording) => false;
+
+  @override
   Future<void> refresh() async {}
 
   @override

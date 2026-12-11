@@ -17,4 +17,4 @@ Read back settlement outcomes, pending files and bytes, capacity refusals,
 duplicate proof GCS requests and sync 503s by reason during a separately approved
 rollout.
 
-[Native record WAL custody handoff contract](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-2-settlement)
+[Native record WAL custody handoff contract](../record-seal-and-scheduling.md#native-record-wal-custody-handoff-phase-2-settlement)

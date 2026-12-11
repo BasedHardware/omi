@@ -3826,6 +3826,68 @@ def test_proactivity_v2_posthog_token_is_required_only_off_the_omi_flag_store():
     assert [error.scope for error in errors] == ['prod/llm_gateway']
 
 
+def _gateway_chart_check(stage, env_config, chart_root=None):
+    from scripts.runtime_env_validation import manifest as manifest_validation
+
+    check = manifest_validation._validate_llm_gateway_chart_env  # pyright: ignore[reportPrivateUsage]
+    return check(stage, env_config) if chart_root is None else check(stage, env_config, chart_root=chart_root)
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+def test_every_manifest_gateway_env_key_is_rendered_by_the_gateway_chart(stage):
+    # SCA-6906: the gateway chart is hand-maintained and is all Helm deploys. A key the manifest
+    # declares under llm_gateway.env but the chart omits never reaches the gateway.
+    validator = load_validator()
+    env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), stage)
+    assert env_config['llm_gateway']['env']
+    assert _gateway_chart_check(stage, env_config) == []
+
+
+@pytest.mark.parametrize('stage', ['dev', 'prod'])
+def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path):
+    validator = load_validator()
+    env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), stage)
+    relative = Path(f'backend/charts/llm-gateway/{stage}_omi_llm_gateway_values.yaml')
+    values = yaml.safe_load((ROOT.parent / relative).read_text())
+    (tmp_path / relative).parent.mkdir(parents=True)
+    for name in env_config['llm_gateway']['env']:
+        drifted = copy.deepcopy(values)
+        drifted['env'] = [entry for entry in drifted['env'] if entry['name'] != name]
+        write_yaml(tmp_path / relative, drifted)
+        errors = _gateway_chart_check(stage, env_config, chart_root=tmp_path)
+        assert [(error.scope, error.message) for error in errors] == [(f'{stage}/llm_gateway', f'missing env {name}')]
+
+
+@pytest.mark.parametrize(
+    'name,entry,message',
+    [
+        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'on'}, 'value mismatch'),
+        (
+            'PROACTIVITY_REDIS_PASSWORD',
+            {'valueFrom': {'secretKeyRef': {'name': 'other', 'key': 'X'}}},
+            'secret mismatch',
+        ),
+        (
+            'PROACTIVITY_REDIS_HOST',
+            {'valueFrom': {'configMapKeyRef': {'name': 'prod-omi-backend-config', 'key': 'OTHER'}}},
+            'ConfigMap mismatch',
+        ),
+        ('PROACTIVITY_REDIS_HOST', {'value': '10.0.0.1'}, 'ConfigMap mismatch'),
+    ],
+)
+def test_gateway_chart_rejects_a_different_binding_for_a_manifest_key(tmp_path, name, entry, message):
+    validator = load_validator()
+    env_config = validator._get_env_config(validator._load_yaml(validator.DEFAULT_MANIFEST), 'prod')
+    relative = Path('backend/charts/llm-gateway/prod_omi_llm_gateway_values.yaml')
+    values = yaml.safe_load((ROOT.parent / relative).read_text())
+    values['env'] = [{'name': name, **entry} if item['name'] == name else item for item in values['env']]
+    (tmp_path / relative).parent.mkdir(parents=True)
+    write_yaml(tmp_path / relative, values)
+    errors = _gateway_chart_check('prod', env_config, chart_root=tmp_path)
+    assert len(errors) == 1 and errors[0].scope == 'prod/llm_gateway'
+    assert name in errors[0].message and message in errors[0].message
+
+
 def test_guarded_long_recovery_stays_disabled_and_hours_are_inert():
     manifest = _repo_manifest()
     for stage in ('dev', 'prod'):

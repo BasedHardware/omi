@@ -189,6 +189,10 @@ class WallV2Contract(unittest.TestCase):
         board = load("omi-tv-v2")
         margin = dict(next(p for p in board["panels"] if p["title"] == "Margin by plan"))
         margin.pop("id"), margin.pop("gridPos"), margin.pop("description")
+        # Compare the original fields independently of the new System cost tooltip.
+        self.assertEqual(margin["targets"][0]["columns"].pop()["selector"], "systemCost")
+        self.assertEqual(margin["fieldConfig"]["overrides"].pop()["matcher"]["options"], "System cost/day")
+        margin["transformations"][0]["options"]["indexByName"].pop("System cost/day")
         self.assertEqual(margin, {k: v for k, v in pinned["Margin by plan"].items() if k != "description"})
         # Rollback help text keeps the pinned pre-ledger wording with the
         # current uptime source.
@@ -465,6 +469,7 @@ class WallV2Contract(unittest.TestCase):
                 self.assertIn(key + suffix, fields)
         self.assertIn("basicMargin", fields)
         self.assertIn("unattributedCost", fields)  # its own row, never folded in
+        self.assertIn("systemCost", fields)
         self.assertEqual(set(PLAN_NAMES), {"unlimited", "unlimited_v2", "operator", "plus", "architect"})
         styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
                   for o in panel["fieldConfig"]["overrides"]}
@@ -485,6 +490,7 @@ class WallV2Contract(unittest.TestCase):
         # Tooltip rows: drawn invisibly on their own hidden scale (Grafana 13 drops
         # viz-hidden fields from the tooltip).
         money = styled["Neo revenue/day"]
+        self.assertEqual(styled["System cost/day"]["custom.hideFrom"], money["custom.hideFrom"])
         self.assertEqual(money["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
         self.assertEqual((money["custom.lineWidth"], money["custom.fillOpacity"], money["custom.axisPlacement"]),
                          (0, 0, "hidden"))

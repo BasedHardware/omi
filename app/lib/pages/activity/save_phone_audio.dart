@@ -13,8 +13,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
-/// Saves [recordings]' audio in one share sheet. [source]: row | all. A failure says so in a toast;
-/// a share sheet the reader closes is not a save.
+/// Saves [recordings]' audio in one share sheet. [source]: row | all. Save All (`all`) is the
+/// phone's one audio export: it also includes every owner_unknown file on this phone (REQ-004). A
+/// failure says so in a toast; a share sheet the reader closes is not a save.
 Future<void> savePhoneAudio(
   BuildContext context,
   LocalRecordingsProvider provider,
@@ -23,9 +24,21 @@ Future<void> savePhoneAudio(
 }) async {
   final failed = context.l10n.phoneOnlySaveFailed;
   try {
-    final status = await provider.saveAudio(recordings);
+    final ShareResultStatus status;
+    var count = recordings.length;
+    if (source == 'all') {
+      // A partial export reports the failure before its share sheet opens, then shares the rest.
+      final result = await provider.saveAllAudio(recordings, onPartial: (_) {
+        if (context.mounted) OmiFeedback.error(context, failed);
+      });
+      if (result.skipped > 0) return;
+      status = result.status;
+      count = result.saved;
+    } else {
+      status = await provider.saveAudio(recordings);
+    }
     if (status != ShareResultStatus.dismissed) {
-      PlatformManager.instance.analytics.phoneOnlyAudioSaved(count: recordings.length, source: source);
+      PlatformManager.instance.analytics.phoneOnlyAudioSaved(count: count, source: source);
     }
   } catch (e) {
     Logger.error('Phone-only audio: save failed: $e');

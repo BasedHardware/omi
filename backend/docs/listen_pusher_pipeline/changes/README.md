@@ -10,10 +10,13 @@ had to merge `main` back in. Each catch-up re-ran the pre-push gate and a full C
 
 - **Change notes go here.** This covers what changed, why, the rollout and flag state, and the evidence links:
   the narrative sections that used to be appended to the pipeline doc.
-- **Contracts stay in `../../listen_pusher_pipeline.mdx`.** That means env vars and their defaults, wire and
-  payload fields, ordering and idempotency guarantees, and the sequence diagrams. Tests and the flag registry cite
-  that file directly (for example `tests/unit/test_vad_cache_ttl_config.py`), so edit the contract section there
-  when a contract changes.
+- **Contracts live in the topic docs beside this directory (`../<topic>.md`).** That means env vars and their
+  defaults, wire and payload fields, ordering and idempotency guarantees, and the sequence diagrams. Tests and the
+  flag registry cite the owning topic doc directly (for example `tests/unit/test_vad_cache_ttl_config.py` reads
+  `../sync-and-recovery.md`), so edit the contract section there when a contract changes.
+  `../../listen_pusher_pipeline.mdx` is the index: the topic map, the wire protocol and the timing constants. CI
+  check `pipeline-docs` (`.github/scripts/check_pipeline_docs.py`) budgets the index and every topic doc and
+  fails on an anchor into them that does not resolve.
 
 A note links to the contract section it changes. CI check `pipeline-change-notes-retention`
 (`.github/scripts/check_pipeline_change_notes_retention.py`) caps notes that no file outside this directory

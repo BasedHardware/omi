@@ -1407,8 +1407,8 @@ function ledgerHealthFrames(
 }
 
 /** Plans on the margin chart, as FinOps plan ids: Neo (legacy), Unlimited,
- * Pro, Plus, Architect, Free. Every other FinOps segment (`unattributed`,
- * `none`, a retired id) is the unattributed row. */
+ * Pro, Plus, Architect, Free. System has its own cost row. Other FinOps
+ * segments (`unattributed`, `none`, a retired id) go to the unattributed row. */
 export const MARGIN_PLANS = [
   "unlimited",
   "unlimited_v2",
@@ -1441,7 +1441,7 @@ function marginFramesFromTotals(
   allIn: Map<string, number>,
   now: Date
 ) {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const rows: Row[] = [];
   // The panel window is now − MARGIN_DAYS (`timeFrom` 35d), so the day
   // MARGIN_DAYS back starts at 00:00Z before it and can never render. When
@@ -1475,6 +1475,7 @@ function marginFramesFromTotals(
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
     }
+    if (plans.system) row.systemCost = round(allocated(plans.system));
     row.unattributedCost = round(
       segments
         .filter(([plan]) => !known.has(plan))
@@ -1495,7 +1496,7 @@ function ledgerMarginFrames(
   ledger: LedgerHistory | undefined,
   allInByDay: ReadonlyMap<string, number>
 ): Row[] {
-  const known = new Set<string>(MARGIN_PLANS);
+  const known = new Set<string>([...MARGIN_PLANS, "system"]);
   const settled = settledLedgerPlans(ledger, allInByDay);
   return Array.from(settled.entries()).map(([day, plans]) => {
     const row: Row = { date: ts(day), allInTotal: round(allInByDay.get(day)!) };
@@ -1509,6 +1510,11 @@ function ledgerMarginFrames(
       row[`${plan}Margin`] = round(revenue - cost);
       row[`${plan}Pct`] =
         revenue > 0 ? round((100 * (revenue - cost)) / revenue, 1) : null;
+    }
+    const system = plans.get("system");
+    if (system) {
+      row.systemCost = system.allIn / 100;
+      row.systemVariableCost = system.variable / 100;
     }
     const other = Array.from(plans).filter(([plan]) => !known.has(plan));
     row.unattributedCost = other.reduce((sum, [, p]) => sum + p.allIn, 0) / 100;

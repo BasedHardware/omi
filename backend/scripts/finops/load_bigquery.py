@@ -129,6 +129,9 @@ SCHEMAS = {
         ("run_id", "STRING"),
         ("computed_at", "TIMESTAMP"),
         ("inputs_settled", "BOOL"),
+        # Added 2026-12-10 (nullable; `ensure_table` adds it before the first load, no backfill).
+        # Stripe trial running at 00:00 UTC of the usage day; NULL when the trial pull was unavailable.
+        ("trial", "BOOL"),
     ],
 }
 CLUSTER = {
@@ -885,6 +888,7 @@ def build_rows(
                 "run_id": run_id,
                 "computed_at": computed_at,
                 "inputs_settled": settled(r["date"]),
+                "trial": {"True": True, "False": False}.get(r.get("trial") or ""),
             },
             **{c: f(r[c]) for c in COMPS},
         )
