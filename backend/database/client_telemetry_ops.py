@@ -15,10 +15,12 @@ sol blockers closed here:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from config.client_telemetry import STALE_AFTER, TelemetryContractError
+from google.cloud.firestore_v1.base_query import FieldFilter
+
+from config.client_telemetry import STALE_AFTER, TelemetryContractError, iso_z
 from database import client_telemetry as store
 from database.client_telemetry import (
     ATTEMPTS,
@@ -148,12 +150,16 @@ def purge_expired_observations(
     joins ride the observation document). This is the durable cleanup pass the
     contract requires beyond query-time hiding. Returns per-collection counts.
     """
-    moment = now or datetime.now(timezone.utc)
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     client = firestore_client if firestore_client is not None else _default_client()
+    # Stored UTC strings may omit the fractional part. Include the whole
+    # boundary second, then compare parsed datetimes before deleting.
+    cutoff = iso_z(moment.replace(microsecond=0) + timedelta(seconds=1))
     removed: dict[str, int] = {}
     for collection in (DEDUP, OBSERVATIONS, ATTEMPTS):
         cutoff_expired: list[Any] = []
-        for snapshot in client.collection(collection).stream():
+        candidates = client.collection(collection).where(filter=FieldFilter('expires_at', '<', cutoff))
+        for snapshot in candidates.limit(batch_limit).stream():
             data = snapshot.to_dict() if hasattr(snapshot, "to_dict") else None
             expires_at = (data or {}).get("expires_at")
             if not isinstance(expires_at, str):
@@ -167,8 +173,6 @@ def purge_expired_observations(
                 expiry = expiry.replace(tzinfo=timezone.utc)
             if expiry <= moment:
                 cutoff_expired.append(snapshot)
-            if len(cutoff_expired) >= batch_limit:
-                break
         deleted = 0
         for snapshot in cutoff_expired:
             reference = getattr(snapshot, "reference", None)

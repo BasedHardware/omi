@@ -752,6 +752,19 @@ def test_seal_rechecks_freshness_after_a_concurrent_acceptance(monkeypatch):
     assert not db.read_committed((DAYS, day)).get('rollup_sealed')
 
 
+def test_purge_pages_expired_observations_and_respects_the_exact_cutoff():
+    from database.client_telemetry_ops import purge_expired_observations
+
+    db = TelemetryMemoryFirestore()
+    db.plant(store.OBSERVATIONS, 'expired-1', {'expires_at': '2026-10-12T11:00:00Z'})
+    db.plant(store.OBSERVATIONS, 'expired-2', {'expires_at': '2026-10-12T12:00:00Z'})
+    db.plant(store.OBSERVATIONS, 'still-active', {'expires_at': '2026-10-12T12:00:00.010000Z'})
+
+    assert purge_expired_observations(firestore_client=db, now=NOW, batch_limit=1)[store.OBSERVATIONS] == 1
+    assert purge_expired_observations(firestore_client=db, now=NOW)[store.OBSERVATIONS] == 1
+    assert db.read_committed((store.OBSERVATIONS, 'still-active')) is not None
+
+
 def test_seal_settled_day_guardrails_and_roster_exclusion(monkeypatch):
     import pytest as _pytest
 
