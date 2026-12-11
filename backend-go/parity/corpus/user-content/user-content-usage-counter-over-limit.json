@@ -46,7 +46,7 @@
           "input": 10001,
           "loc": [
             "body",
-            "proactive_cards_shown"
+            "ptt_turns"
           ],
           "msg": "Input should be less than or equal to 10000",
           "type": "less_than_equal"
@@ -80,8 +80,8 @@
       "date": "2026-01-02",
       "listening_seconds": 2,
       "proactive_cards_acted": 0,
-      "proactive_cards_shown": 10001,
-      "ptt_turns": 0,
+      "proactive_cards_shown": 0,
+      "ptt_turns": 10001,
       "timezone": "UTC",
       "watching_seconds": 8
     },
