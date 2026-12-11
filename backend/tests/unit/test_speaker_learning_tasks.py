@@ -280,6 +280,122 @@ def test_claim_recovery_and_late_audio_use_real_ledger(client, real_ledger, monk
     owner_retry.assert_called_once_with(uid, {'c'})
 
 
+def _seed_projection_jobs(uid, user, count):
+    conversation = user.collection('conversations').document('c')
+    template = conversation.get().to_dict()['transcript_segments'][0]
+    conversation.update(
+        {
+            'transcript_segments': [
+                dict(
+                    template,
+                    id=f's{i}',
+                    speaker=f'SPEAKER_{i:02}',
+                    speaker_id=i,
+                    start=float(i * 8),
+                    end=float((i + 1) * 8),
+                )
+                for i in range(count)
+            ]
+        }
+    )
+    for i in range(count):
+        person_id = f'p{i}'
+        user.collection('people').document(person_id).set({'id': person_id, 'name': f'Synthetic {i}'})
+        conversations.assign_conversation_speaker(uid, 'c', person_id=person_id, segment_ids=[f's{i}'])
+    return ledger.jobs_ref(user, 'c')
+
+
+@pytest.mark.parametrize('count', [5, 6])
+def test_projection_wake_at_pass_cap(client, real_ledger, monkeypatch, count):
+    uid, user, _ = real_ledger
+    ref = _seed_projection_jobs(uid, user, count)
+    outcome = 'stored' if count == 6 else 'no_audio'
+    extract = AsyncMock(return_value=outcome)
+    monkeypatch.setattr(jobs, 'extract_speaker_samples', extract)
+    owner_retry = Mock()
+    monkeypatch.setattr(route, 'schedule_completed_identity_retries', owner_retry)
+    retry = {'v': 1, 'kind': 'retry', 'uid': uid, 'conversation_id': 'c'}
+
+    response = client.post(route.PATH, json=retry, headers=HEADERS)
+    assert extract.await_count == 5
+    if count == 6:
+        assert (response.status_code, response.json()) == (503, {'outcome': 'pending'})
+        owner_retry.assert_not_called()
+        rows = ref.get().to_dict()['jobs'].values()
+        assert [(row['state'], row['attempts'], row['lease_token']) for row in rows if row['state'] != 'terminal'] == [
+            ('pending', 0, None)
+        ]
+        response = client.post(route.PATH, json=retry, headers=HEADERS)
+    assert response.status_code == 200
+    assert extract.await_count == count
+    assert {row['last_outcome'] for row in ref.get().to_dict()['jobs'].values()} == {outcome}
+    owner_retry.assert_called_once_with(uid, {'c'})
+
+
+@pytest.mark.parametrize('reconcile_early', [False, True])
+def test_projection_wake_continues_after_reconciled_publication(client, real_ledger, monkeypatch, reconcile_early):
+    uid, user, _ = real_ledger
+    ref = _seed_projection_jobs(uid, user, 2)
+    monkeypatch.setattr(route, 'schedule_completed_identity_retries', Mock())
+
+    async def publish(uid, person_id, cid, segment_ids, **_kwargs):
+        person = user.collection('people').document(person_id)
+        row = next(job for job in ref.get().to_dict()['jobs'].values() if job['person_id'] == person_id)
+        previous = person.get().to_dict().get('updated_at')
+        assert (
+            users.replace_person_speech_profile(
+                uid,
+                person_id,
+                previous,
+                'synthetic-sample.wav',
+                '',
+                [1.0],
+                cid,
+                segment_ids,
+                expected_receipt_generation=row['generation'],
+            )
+            == []
+        )
+        if reconcile_early:
+            assignment = {'target': 'person', 'person_id': person_id, 'segment_ids': segment_ids}
+            assert ledger.claim_next_job(uid, cid, assignment=assignment) is None
+            reconciled = next(job for job in ref.get().to_dict()['jobs'].values() if job['person_id'] == person_id)
+            assert reconciled['state'] == 'terminal' and reconciled['lease_token'] is None
+        return 'stored'
+
+    extract = AsyncMock(side_effect=publish)
+    monkeypatch.setattr(jobs, 'extract_speaker_samples', extract)
+    retry = {'v': 1, 'kind': 'retry', 'uid': uid, 'conversation_id': 'c'}
+    assert client.post(route.PATH, json=retry, headers=HEADERS).status_code == 200
+    assert extract.await_count == 2
+    assert {(row['state'], row['last_outcome'], row['attempts']) for row in ref.get().to_dict()['jobs'].values()} == {
+        ('terminal', 'stored', 1)
+    }
+    for person_id in ('p0', 'p1'):
+        assert user.collection('people').document(person_id).get().get('speech_samples') == ['synthetic-sample.wav']
+
+
+def test_projection_wake_retries_when_a_new_lease_owns_the_unsettled_job(client, real_ledger, monkeypatch):
+    uid, user, clock = real_ledger
+    ref = _seed_projection_jobs(uid, user, 1)
+    replacement = {}
+
+    async def lose_claim(*_args, **_kwargs):
+        clock[0] += ledger.LEASE_DURATION + timedelta(seconds=1)
+        replacement.update(ledger.claim_next_job(uid, 'c'))
+        return 'no_audio'
+
+    monkeypatch.setattr(jobs, 'extract_speaker_samples', lose_claim)
+    owner_retry = Mock()
+    monkeypatch.setattr(route, 'schedule_completed_identity_retries', owner_retry)
+    retry = {'v': 1, 'kind': 'retry', 'uid': uid, 'conversation_id': 'c'}
+    response = client.post(route.PATH, json=retry, headers=HEADERS)
+    assert (response.status_code, response.json()) == (503, {'outcome': 'interrupted'})
+    row = ref.get().to_dict()['jobs'][replacement['job_id']]
+    assert row['state'] == 'running' and row['lease_token'] == replacement['lease_token']
+    owner_retry.assert_not_called()
+
+
 def test_wipe_during_publication_never_recreates_person_or_ledger(client, real_ledger, monkeypatch):
     uid, user, _ = real_ledger
     conversations.assign_conversation_speaker(uid, 'c', person_id='p', segment_ids=['s0'])

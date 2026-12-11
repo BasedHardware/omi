@@ -750,10 +750,11 @@ def claim_delivery_job(
     *,
     assignment: Optional[Mapping[str, Any]] = None,
     skip_job_ids: frozenset[str] = frozenset(),
+    check_only: bool = False,
     now: Optional[datetime] = None,
     firestore_client: Any = None,
 ) -> tuple[Optional[dict], str]:
-    """Return the claim and its delivery disposition from the same ledger transaction."""
+    """Return the claim and disposition. A check-only pass reconciles without taking a lease."""
     client = _client(firestore_client)
     now = now or _now()
     claimed: dict = {}
@@ -791,6 +792,9 @@ def claim_delivery_job(
                     disposition = 'pending'
         if not eligible:
             return False
+        if check_only:
+            disposition = 'pending'
+            return False
         jid, job = min(
             eligible,
             key=lambda item: _as_utc(item[1].get('created_at')) or datetime.min.replace(tzinfo=timezone.utc),
@@ -819,10 +823,11 @@ def finish_job(
     lease_token: str,
     outcome: str,
     *,
+    accept_terminal: bool = False,
     now: Optional[datetime] = None,
     firestore_client: Any = None,
 ) -> bool:
-    """Record the claimed attempt's outcome; a stale lease token is a no-op."""
+    """Record the claimed outcome or, for task delivery, acknowledge a reconciled terminal row."""
     client = _client(firestore_client)
     now = now or _now()
     applied: dict = {'done': False}
@@ -831,7 +836,12 @@ def finish_job(
     def body(transaction, jobs, check, source_status, conversation, user_doc, people, user_ref, writes, events) -> bool:
         applied['done'] = False
         job = jobs.get(job_id)
-        if job is None or job.get('lease_token') != lease_token:
+        if job is None:
+            return False
+        if accept_terminal and job.get('state') == 'terminal':
+            applied['done'] = True
+            return False
+        if job.get('lease_token') != lease_token:
             return False
         final = source_status or check(job) or normalized
         attempts = int(job.get('attempts') or 0)

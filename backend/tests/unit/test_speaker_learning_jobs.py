@@ -39,7 +39,7 @@ def world(monkeypatch):
     monkeypatch.setattr(jobs, 'extract_speaker_samples', extract)
     claim = MagicMock(side_effect=lambda uid, cid: claimed.pop(0) if claimed else None)
     monkeypatch.setattr(jobs.learning_jobs_db, 'claim_next_job', claim)
-    finish = MagicMock(side_effect=lambda *args: finished.append(args))
+    finish = MagicMock(side_effect=lambda *args, **kwargs: finished.append(args))
     monkeypatch.setattr(jobs.learning_jobs_db, 'finish_job', finish)
     scheduled = []
     monkeypatch.setattr(

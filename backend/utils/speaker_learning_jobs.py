@@ -39,6 +39,7 @@ async def _finish(
             job['job_id'],
             job['lease_token'],
             outcome,
+            accept_terminal=task_delivery,
         )
         if task_delivery and not applied:
             raise RuntimeError('speaker learning claim changed before settlement')
@@ -123,6 +124,16 @@ async def run_speaker_learning_jobs(uid: str, conversation_id: str, *, task_deli
                 await _finish(uid, conversation_id, job, outcome, task_delivery=task_delivery)
                 if task_delivery and outcome == 'timeout':
                     return outcome
+            if task_delivery:
+                _, disposition = await run_blocking(
+                    db_executor,
+                    learning_jobs_db.claim_delivery_job,
+                    uid,
+                    conversation_id,
+                    skip_job_ids=frozenset(attempted),
+                    check_only=True,
+                )
+                return disposition
     except TimeoutError:
         logger.info('speaker_voice_learning job deadline')
         if task_delivery:
