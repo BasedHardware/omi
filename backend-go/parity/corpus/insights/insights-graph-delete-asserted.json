@@ -1,0 +1,129 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/knowledge_edges/ab": {
+        "fields": {
+          "id": {
+            "stringValue": "ab"
+          },
+          "label": {
+            "stringValue": "related"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "m"
+                }
+              ]
+            }
+          },
+          "source_id": {
+            "stringValue": "a"
+          },
+          "target_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-insights/knowledge_nodes/a": {
+        "fields": {
+          "aliases": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "label": {
+            "stringValue": "Alpha"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "m"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-insights/knowledge_nodes/b": {
+        "fields": {
+          "aliases": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "label": {
+            "stringValue": "Beta"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      },
+      "users/uid-test-insights/memory_graph_assertions/old": {
+        "fields": {
+          "schema_version": {
+            "stringValue": "unknown"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-graph-delete-asserted",
+  "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.graph_delete",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Canonical knowledge graph state is derived from canonical memories and cannot be deleted or rebuilt directly."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "DELETE",
+    "path": "/v1/knowledge-graph",
+    "query": []
+  }
+}

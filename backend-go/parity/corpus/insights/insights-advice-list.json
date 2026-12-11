@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2025-12-31T01:02:03Z",
     "firestore": {
@@ -59,11 +60,46 @@
   },
   "id": "insights-advice-list",
   "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
-    "insights.advice_list"
+    "insights.advice_list",
+    "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": [
+      {
+        "category": "focus",
+        "confidence": 0.5,
+        "content": "Pause for a stretch.",
+        "context_summary": null,
+        "created_at": "2025-12-31T01:02:03Z",
+        "current_activity": null,
+        "id": "item",
+        "is_dismissed": false,
+        "is_read": false,
+        "reasoning": null,
+        "source_app": null,
+        "updated_at": "2025-12-31T01:02:03Z"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "insights",
   "when": {
     "headers": [

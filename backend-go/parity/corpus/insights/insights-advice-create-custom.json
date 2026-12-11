@@ -1,0 +1,118 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-advice-create-custom",
+  "normalize": [
+    "generated-id"
+  ],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.advice_create",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "category": "focus",
+      "confidence": 0.9,
+      "content": "Take a stretch.",
+      "context_summary": "Synthetic context",
+      "created_at": "2025-12-31T01:02:03Z",
+      "current_activity": "Reading",
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "is_dismissed": false,
+      "is_read": false,
+      "reasoning": "Synthetic break",
+      "source_app": "Editor",
+      "updated_at": "2025-12-31T01:02:03Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-insights/advice/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "confidence": {
+            "doubleValue": 0.9
+          },
+          "content": {
+            "stringValue": "Take a stretch."
+          },
+          "context_summary": {
+            "stringValue": "Synthetic context"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          },
+          "current_activity": {
+            "stringValue": "Reading"
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "reasoning": {
+            "stringValue": "Synthetic break"
+          },
+          "source_app": {
+            "stringValue": "Editor"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "category": "focus",
+      "confidence": "0.9",
+      "content": "  Take a stretch. ",
+      "context_summary": "Synthetic context",
+      "current_activity": "Reading",
+      "reasoning": "Synthetic break",
+      "source_app": "Editor"
+    },
+    "method": "POST",
+    "path": "/v1/advice",
+    "query": []
+  }
+}

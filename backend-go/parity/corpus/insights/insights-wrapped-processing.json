@@ -1,0 +1,86 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/wrapped/2025": {
+        "fields": {
+          "progress": {
+            "mapValue": {
+              "fields": {
+                "pct": {
+                  "doubleValue": 0.5
+                }
+              }
+            }
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "summary": {
+                  "stringValue": "Synthetic"
+                }
+              }
+            }
+          },
+          "status": {
+            "stringValue": "processing"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-wrapped-processing",
+  "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.wrapped_read",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "error": null,
+      "progress": {
+        "pct": 0.5
+      },
+      "result": {
+        "summary": "Synthetic"
+      },
+      "status": "processing",
+      "year": 2025
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/wrapped/2025",
+    "query": []
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/memory_state/head": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "commit_sequence": {
+            "integerValue": "1"
+          },
+          "head_commit_id": {
+            "stringValue": "synthetic-head"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "source": {
+            "stringValue": "memory_state_head"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-graph-canonical-invalid-cursor",
+  "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.graph_canonical",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "invalid_or_stale_cursor"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/knowledge-graph/canonical",
+    "query": [
+      [
+        "cursor",
+        "v3.invalid.invalid"
+      ]
+    ]
+  }
+}

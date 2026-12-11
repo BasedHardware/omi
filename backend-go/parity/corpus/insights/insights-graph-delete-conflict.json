@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2025-12-31T01:02:03Z",
     "firestore": {
@@ -100,11 +101,33 @@
   },
   "id": "insights-graph-delete-conflict",
   "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
-    "insights.graph_delete"
+    "insights.graph_delete",
+    "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "Canonical knowledge graph state is derived from canonical memories and cannot be deleted or rebuilt directly."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
   "unit": "insights",
   "when": {
     "headers": [

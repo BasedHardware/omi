@@ -1,0 +1,92 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/advice/item": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-advice-patch-malformed-row",
+  "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.advice_patch",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Advice not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-insights/advice/item": {
+        "fields": {
+          "category": {
+            "stringValue": "focus"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": true
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "is_read": true
+    },
+    "method": "PATCH",
+    "path": "/v1/advice/item",
+    "query": []
+  }
+}

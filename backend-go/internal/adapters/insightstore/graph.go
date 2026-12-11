@@ -81,14 +81,11 @@ func legacyGraph(tx *docstore.Tx, owner graphOwner) (insights.Graph, error) {
 }
 
 func legacyRows(tx *docstore.Tx, owner graphOwner) (graphRecords, bool, error) {
-	nodes, err := boundedRows(tx, owner.parent, nodeCollection,
-		[]string{"id", "label", "node_type", "aliases", "aliases_lower", "label_lower", "memory_ids", "created_at", "updated_at"},
-		graphLimit+1)
+	nodes, err := boundedRows(tx, owner.parent, nodeCollection, nil, graphLimit+1)
 	if err != nil {
 		return graphRecords{}, false, err
 	}
-	edges, err := boundedRows(tx, owner.parent, edgeCollection,
-		[]string{"id", "source_id", "target_id", "label", "relationship", "memory_ids", "created_at"}, legacyEdgeLimit+1)
+	edges, err := boundedRows(tx, owner.parent, edgeCollection, nil, legacyEdgeLimit+1)
 	if err != nil {
 		return graphRecords{}, false, err
 	}
@@ -97,7 +94,7 @@ func legacyRows(tx *docstore.Tx, owner graphOwner) (graphRecords, bool, error) {
 }
 
 func boundedRows(tx *docstore.Tx, parent docstore.Ref, collection string, fields []string, count int) ([]docstore.ScanRow, error) {
-	scan := docstore.GroupScan{Collection: collection, Fields: fields}
+	scan := docstore.GroupScan{Collection: collection, Fields: fields, FullDocument: len(fields) == 0}
 	rows := make([]docstore.ScanRow, 0)
 	for len(rows) < count {
 		scan.Limit = min(batchSize, count-len(rows))
@@ -206,12 +203,15 @@ func (s *Store) DeleteGraph(ctx context.Context, call apix.Call, _ struct{}) (in
 	if err != nil {
 		return insights.Status{}, insights.Refuse(503, insights.Unavailable, deleteUnknown)
 	}
-	for _, collection := range []string{nodeCollection, edgeCollection} {
-		if err := s.deleteCollection(ctx, call, owner, collection); err != nil {
+	for {
+		count, err := s.deleteGraphBatch(ctx, call, owner)
+		if err != nil {
 			return insights.Status{}, graphDeleteFailure(err)
 		}
+		if count < batchSize {
+			return insights.Status{Status: "deleted"}, nil
+		}
 	}
-	return insights.Status{Status: "deleted"}, nil
 }
 
 func graphDeleteFailure(err error) error {
@@ -221,25 +221,34 @@ func graphDeleteFailure(err error) error {
 	return storageFailure(err, "Internal Server Error")
 }
 
-func (s *Store) deleteCollection(ctx context.Context, call apix.Call, owner graphOwner, collection string) error {
-	scan := docstore.GroupScan{Collection: collection, Fields: []string{"id"}, Limit: batchSize}
-	for {
-		count := 0
-		err := s.docs.Fenced(ctx, call, owner.uid, func(tx *docstore.Tx) error {
-			if err := owner.requireLegacy(tx); err != nil {
-				return err
-			}
-			rows, err := tx.ScanChildren(owner.parent, scan)
+func (s *Store) deleteGraphBatch(ctx context.Context, call apix.Call, owner graphOwner) (int, error) {
+	var count int
+	err := s.docs.Fenced(ctx, call, owner.uid, func(tx *docstore.Tx) error {
+		if err := owner.requireLegacy(tx); err != nil {
+			return err
+		}
+		nodes, err := scanGraphDelete(tx, owner.parent, nodeCollection, batchSize)
+		if err != nil {
+			return err
+		}
+		var edges []docstore.ScanRow
+		if remaining := batchSize - len(nodes); remaining > 0 {
+			edges, err = scanGraphDelete(tx, owner.parent, edgeCollection, remaining)
 			if err != nil {
 				return err
 			}
-			count = len(rows)
-			return deleteRows(tx, owner.uid, collection, rows)
-		})
-		if err != nil || count < batchSize {
+		}
+		count = len(nodes) + len(edges)
+		if err := deleteRows(tx, owner.uid, nodeCollection, nodes); err != nil {
 			return err
 		}
-	}
+		return deleteRows(tx, owner.uid, edgeCollection, edges)
+	})
+	return count, err
+}
+
+func scanGraphDelete(tx *docstore.Tx, parent docstore.Ref, collection string, limit int) ([]docstore.ScanRow, error) {
+	return tx.ScanChildren(parent, docstore.GroupScan{Collection: collection, Fields: []string{"id"}, Limit: limit})
 }
 
 func deleteRows(tx *docstore.Tx, owner, collection string, rows []docstore.ScanRow) error {

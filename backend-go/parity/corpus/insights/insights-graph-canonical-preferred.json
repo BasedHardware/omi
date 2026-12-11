@@ -1,0 +1,363 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/knowledge_edges/ab": {
+        "fields": {
+          "id": {
+            "stringValue": "ab"
+          },
+          "label": {
+            "stringValue": "related"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "m"
+                }
+              ]
+            }
+          },
+          "source_id": {
+            "stringValue": "a"
+          },
+          "target_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-insights/knowledge_nodes/a": {
+        "fields": {
+          "aliases": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "label": {
+            "stringValue": "Alpha"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "m"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-insights/knowledge_nodes/b": {
+        "fields": {
+          "aliases": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "label": {
+            "stringValue": "Beta"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      },
+      "users/uid-test-insights/memory_items/a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "content": {
+            "stringValue": "Synthetic  a"
+          },
+          "memory_id": {
+            "stringValue": "a"
+          },
+          "processing_state": {
+            "stringValue": "processed"
+          },
+          "promotion": {
+            "mapValue": {
+              "fields": {}
+            }
+          },
+          "sensitivity_labels": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "source_state": {
+            "stringValue": "active"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "tier": {
+            "stringValue": "long_term"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      },
+      "users/uid-test-insights/memory_items/b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "content": {
+            "stringValue": "   "
+          },
+          "memory_id": {
+            "stringValue": "b"
+          },
+          "processing_state": {
+            "stringValue": "processed"
+          },
+          "promotion": {
+            "mapValue": {
+              "fields": {}
+            }
+          },
+          "sensitivity_labels": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "source_state": {
+            "stringValue": "active"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "tier": {
+            "stringValue": "long_term"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      },
+      "users/uid-test-insights/memory_items/c": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "content": {
+            "stringValue": "Synthetic  c"
+          },
+          "memory_id": {
+            "stringValue": "c"
+          },
+          "processing_state": {
+            "stringValue": "processed"
+          },
+          "promotion": {
+            "mapValue": {
+              "fields": {}
+            }
+          },
+          "sensitivity_labels": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "credential"
+                }
+              ]
+            }
+          },
+          "source_state": {
+            "stringValue": "active"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "tier": {
+            "stringValue": "long_term"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      },
+      "users/uid-test-insights/memory_items/d": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "content": {
+            "stringValue": "Synthetic  d"
+          },
+          "memory_id": {
+            "stringValue": "d"
+          },
+          "processing_state": {
+            "stringValue": "processed"
+          },
+          "promotion": {
+            "mapValue": {
+              "fields": {
+                "is_locked": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "sensitivity_labels": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "source_state": {
+            "stringValue": "active"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "tier": {
+            "stringValue": "long_term"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      },
+      "users/uid-test-insights/memory_items/e": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "content": {
+            "stringValue": "Synthetic  e"
+          },
+          "memory_id": {
+            "stringValue": "e"
+          },
+          "processing_state": {
+            "stringValue": "processed"
+          },
+          "promotion": {
+            "mapValue": {
+              "fields": {}
+            }
+          },
+          "sensitivity_labels": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "source_state": {
+            "stringValue": "active"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "tier": {
+            "stringValue": "long_term"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      },
+      "users/uid-test-insights/memory_state/head": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "commit_sequence": {
+            "integerValue": "1"
+          },
+          "head_commit_id": {
+            "stringValue": "synthetic-head"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "source": {
+            "stringValue": "memory_state_head"
+          },
+          "uid": {
+            "stringValue": "uid-test-insights"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-graph-canonical-preferred",
+  "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.graph_read",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "edge_count": 0,
+      "edge_limit": 500,
+      "edges": [],
+      "node_count": 0,
+      "node_limit": 500,
+      "nodes": [],
+      "truncated": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 13,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/knowledge-graph",
+    "query": []
+  }
+}
