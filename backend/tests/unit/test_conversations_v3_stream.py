@@ -27,7 +27,7 @@ AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
 @pytest.fixture(autouse=True)
 def no_first_open_stamp(monkeypatch):
-    """An explicit open stamps the conversation off the request path (first_open.py); keep that out of these tests."""
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
     monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
 
 

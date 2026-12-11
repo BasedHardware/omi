@@ -39,13 +39,14 @@ title-lag guard. Roll back with `OMI_V3_OUTLINE_POLICY=off`.
 
 An explicit open is `GET /v1/conversations/{id}` (not `status_poll=1`) or
 `GET /v1/conversations/{id}/summary/stream` sent with `X-Omi-Recording-Detail: 1`. The first one for a
-`v3_derived` conversation writes `v3_first_opened_at` on the conversation document and counts once, by the
-time since the conversation ended: `lt1h`, `1to24h`, `1to7d`, `gt7d`.
+`v3_derived` conversation counts once, by the time from the conversation's end to the open: `lt1h`, `1to24h`,
+`1to7d`, `gt7d`.
 
-- The request does not wait for the write and does not fail with it (`first_open.note` queues it on the
-  database pool; errors are logged by type).
-- Both routes of one open load the row before either writes, so the write is a transaction that reads the one
-  field and writes only when it is absent: one small read and at most one write per conversation, and nothing
-  once the field is set.
-- `idle_backlog.opened_at` is a different marker (the idle-backlog title claim) and is not reused.
-- The field is not in the API response model.
+- No Firestore read or write, and no new field. The conversation document is not touched: a write to it would
+  change its revision and make a builder or on-open pass in flight discard its commit as `source_changed`.
+- First is decided by one Redis `SET v3:first_open:{uid}:{conversation_id} NX EX 2592000` per explicit open,
+  through the bounded request client, on the database pool (`first_open.note` queues it; the request does not
+  wait). Both routes of one open ask; only the one that sets the key counts.
+- The key lives 30 days, so a conversation opened again after that counts again.
+- When Redis is unavailable nothing is counted and the error is logged by type.
+- The age uses the time `note` was called, not when the pool ran the write.

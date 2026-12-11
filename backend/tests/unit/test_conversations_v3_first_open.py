@@ -1,10 +1,9 @@
-"""The first explicit open of a v3 conversation is stamped once and counted by age."""
+"""The first explicit open of a v3 conversation is counted once, by age, with no Firestore read or write."""
 
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from database import conversations_v3_first_open as store
 from utils.conversations.v3 import first_open, metrics
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
@@ -44,42 +43,72 @@ def count(age):
     return metrics.FIRST_OPENS.labels(age)._value.get()
 
 
-def test_record_counts_only_the_write_that_won(monkeypatch):
+class _Redis:
+    def __init__(self, fail=False):
+        self.keys, self.calls, self.fail = {}, [], fail
+
+    def set(self, key, value, ex=None, nx=False):
+        self.calls.append((key, value, ex, nx))
+        if self.fail:
+            raise ConnectionError('redis down')
+        if key in self.keys:
+            return None
+        self.keys[key] = value
+        return True
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    client = _Redis()
+    monkeypatch.setattr(first_open.redis_db, 'request_deadline_redis_client', lambda: client)
+    return client
+
+
+def test_record_counts_only_the_first_open(redis):
     row = {'id': 'c', 'v3_derived': True, 'finished_at': NOW - timedelta(hours=2)}
-    seen = []
-    outcomes = iter([True, False])
-    monkeypatch.setattr(store, 'stamp', lambda uid, cid, at: seen.append((uid, cid, at)) or next(outcomes))
     before = count('1to24h')
     first_open.record('u', row, NOW)
     first_open.record('u', row, NOW)  # the summary stream of the same open
-    assert seen == [('u', 'c', NOW), ('u', 'c', NOW)]
+    assert redis.calls == [('v3:first_open:u:c', '1', 30 * 24 * 60 * 60, True)] * 2
     assert count('1to24h') == before + 1
+    first_open.record('other', row, NOW)  # another owner's conversation of the same id is its own key
+    assert count('1to24h') == before + 2
 
 
-def test_record_swallows_a_failed_write(monkeypatch):
-    def fail(*args):
-        raise RuntimeError('firestore down')
-
-    monkeypatch.setattr(store, 'stamp', fail)
+def test_the_age_is_taken_at_the_open_not_when_the_queue_ran(redis):
+    row = {'id': 'c', 'finished_at': NOW - timedelta(minutes=59)}
     before = count('lt1h')
+    first_open.record('u', row, NOW)  # opened at NOW, whenever the pool ran it
+    assert count('lt1h') == before + 1
+
+
+def test_redis_down_counts_nothing_and_does_not_raise(redis):
+    redis.fail = True
+    before = [count(age) for age in metrics.FIRST_OPEN_AGES]
     first_open.record('u', {'id': 'c', 'finished_at': NOW}, NOW)
-    assert count('lt1h') == before
+    assert [count(age) for age in metrics.FIRST_OPEN_AGES] == before
+
+
+def test_the_feature_has_no_firestore_access():
+    source = open(first_open.__file__).read()
+    assert 'firestore' not in source.split('"""', 2)[2].lower()
 
 
 @pytest.mark.parametrize(
     'row, queued',
-    [
-        ({'id': 'c', 'v3_derived': True}, True),
-        ({'id': 'c', 'v3_derived': True, store.FIELD: NOW}, False),
-        ({'id': 'c'}, False),
-        ({'v3_derived': True}, False),
-    ],
+    [({'id': 'c', 'v3_derived': True}, True), ({'id': 'c'}, False), ({'v3_derived': True}, False)],
 )
-def test_note_queues_only_an_unstamped_v3_conversation(monkeypatch, row, queued):
+def test_note_queues_a_v3_conversation_with_the_time_of_the_open(monkeypatch, row, queued):
     submitted = []
     monkeypatch.setattr(first_open, 'submit_with_context', lambda pool, fn, *args: submitted.append((fn, args)))
+    before = datetime.now(timezone.utc)
     first_open.note('u', row)
-    assert submitted == ([(first_open.record, ('u', row))] if queued else [])
+    if not queued:
+        assert submitted == []
+        return
+    [(fn, (uid, noted, opened_at))] = submitted
+    assert fn is first_open.record and uid == 'u' and noted is row
+    assert before <= opened_at <= datetime.now(timezone.utc)
 
 
 def test_note_never_raises(monkeypatch):
@@ -89,71 +118,3 @@ def test_note_never_raises(monkeypatch):
     monkeypatch.setattr(first_open, 'submit_with_context', full)
     first_open.note('u', {'id': 'c', 'v3_derived': True})
     first_open.note('u', None)
-
-
-class _Snapshot:
-    def __init__(self, data):
-        self.exists, self._data = data is not None, data
-
-    def to_dict(self):
-        return self._data
-
-
-class _Ref:
-    def __init__(self, rows, path):
-        self.rows, self.path = rows, path
-
-    def collection(self, name):
-        return _Ref(self.rows, (*self.path, name))
-
-    document = collection
-
-    def get(self, field_paths=None, transaction=None):
-        assert field_paths == [store.FIELD] and transaction is not None
-        data = self.rows.get(self.path)
-        return _Snapshot(None if data is None else {k: v for k, v in data.items() if k in field_paths})
-
-
-class _Tx:
-    _read_only = False
-    _max_attempts = 1
-    _id = None
-
-    def __init__(self, rows):
-        self.rows = rows
-
-    def _begin(self, retry_id=None):
-        self._id = b'tx'
-
-    def _commit(self):
-        return []
-
-    def _rollback(self):
-        pass
-
-    def _clean_up(self):
-        self._id = None
-
-    def update(self, ref, data):
-        self.rows[ref.path].update(data)
-
-
-class _Client(_Ref):
-    def __init__(self, rows):
-        super().__init__(rows, ())
-
-    def transaction(self):
-        return _Tx(self.rows)
-
-
-def test_stamp_writes_once_and_never_creates_a_document():
-    path = ('users', 'u', 'conversations', 'c')
-    rows = {path: {'v3_derived': True}}
-    client = _Client(rows)
-    assert store.stamp('u', 'c', NOW, firestore_client=client) is True
-    assert rows[path][store.FIELD] == NOW
-    later = NOW + timedelta(minutes=1)
-    assert store.stamp('u', 'c', later, firestore_client=client) is False
-    assert rows[path][store.FIELD] == NOW
-    assert store.stamp('u', 'gone', NOW, firestore_client=client) is False
-    assert ('users', 'u', 'conversations', 'gone') not in rows
