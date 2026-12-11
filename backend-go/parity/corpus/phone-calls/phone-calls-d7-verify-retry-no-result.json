@@ -2,14 +2,23 @@
   "expect_go": null,
   "given": {
     "clock": "2025-12-10T21:38:49Z",
-    "faults": [
-      {
-        "fault": "crash",
-        "nth": 1,
-        "port": "phonecalls.Claims.Placed"
-      }
-    ],
     "firestore": {
+      "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": {
+        "fields": {
+          "claimant": {
+            "stringValue": "uid-test-1"
+          },
+          "created_at": {
+            "stringValue": "2025-12-10T21:37:49+00:00"
+          },
+          "operation": {
+            "stringValue": "d9417f8ce483d64bc5ab26715bd5e0db"
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          }
+        }
+      },
       "users/uid-test-1": {
         "fields": {
           "subscription": {

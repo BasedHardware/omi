@@ -82,11 +82,11 @@
     },
     {
       "id": "phone-calls-d7-verify-retry-no-result",
-      "sha256": "b30691771d15e282beb5a5ab39074e7ae20cc400ff5b380aecca09a120038392"
+      "sha256": "f74b527cc16d95e38e69d1b7b34dde2f0946ec14206833814eb193d6a2321170"
     },
     {
       "id": "phone-calls-d7-verify-retry-same-key",
-      "sha256": "5315eda8ac7e321a063ae6f5218a30061844c7505904bb2946107b699a546f26"
+      "sha256": "78f2b64c8c78e8d70ccae2d44574b63bd34617f9988579ec71ddc279dc45e5d8"
     },
     {
       "id": "phone-calls-list-empty",
@@ -171,6 +171,10 @@
     {
       "id": "phone-calls-twiml-destination-with-punctuation",
       "sha256": "21cd95ea9c1da91bb4ab8794e7b6bd09671a79b6da7d6931f2d2ae7c2a7c75da"
+    },
+    {
+      "id": "phone-calls-twiml-free-austria-destination",
+      "sha256": "ff1c5ec433da9b6aeffb96a337b489f689a19956a2f8c51540e79a8ff67577f8"
     },
     {
       "id": "phone-calls-twiml-free-destination-allowed",
