@@ -18,7 +18,7 @@
     "validation-message"
   ],
   "python": {
-    "commit": "a3dc2b0d4e939a1a56b7e87c3bcfafb54b4f464c",
+    "commit": "be7cdd0c80d48f1fe26b5b343a7cf282c5af7648",
     "recorder": "port-goldens/1"
   },
   "rules": [

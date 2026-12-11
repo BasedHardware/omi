@@ -2,183 +2,183 @@
   "cases": [
     {
       "id": "users-language-blank",
-      "sha256": "0b2d3ea70ec6bf2b8e6dc349b817ff5d4f731f3a60bdb632d51b62a3fe06a085"
+      "sha256": "6a5ec39b5fac0196e2b132c2265f0c4bda46a3599c0ac9c5dd16c25c7b269480"
     },
     {
       "id": "users-language-catalog",
-      "sha256": "1cd3d0d2c140997553af62e160c8df7a7f2b47e9adbcdc2e54efd80f15f87f19"
+      "sha256": "5882548b8f10318a3c69cd6df56e06d17ed489dcc493d0b2532c52ce642f5dc2"
     },
     {
       "id": "users-language-empty",
-      "sha256": "253c8f506df97d78bedc08456c82d15f03dfd8c36cd8fbc9e7f511f96565ac4a"
+      "sha256": "662b378861a064f81b873d18ad1ec7e1a2d838c2bd902ede7eb23385f40e4b87"
     },
     {
       "id": "users-language-missing-field",
-      "sha256": "558ab10a9279797e20502070bdd76cb752f29ed95080759369c54fc4bc8a676a"
+      "sha256": "bc9aa64862cbadad88815ea52e435da3f53d532ee6e3e1e3bb134674655a6344"
     },
     {
       "id": "users-language-missing",
-      "sha256": "d0e70b4c30274ae4806717e4220baa200daa82e88538e279057953721eac3fc2"
+      "sha256": "08bea2ed0debc97032e7d958604bc4b4932c086ad71c636c83dfba8e66e28948"
     },
     {
       "id": "users-language-region",
-      "sha256": "2b728ca22dec38298e27c7b92c655561abb5d41218b40571ba89c6eb00768564"
+      "sha256": "af3598f044cd75ae506712c2263d8564783313b7154eb4dc6cae12643df3eb3c"
     },
     {
       "id": "users-language-stored",
-      "sha256": "062a368be9ccded7255fdae5868d56b3190ebfd8223bc121c2576e112388029b"
+      "sha256": "f1a52d465a6d837718d5724e2457e72ea81d8d39a564530280d98561126b3590"
     },
     {
       "id": "users-language-unsupported",
-      "sha256": "dba86c6089c9d2ea2aa96c51d81bcb9252c1cdd13460dce236fdd85ac29b4fba"
+      "sha256": "d3e8eb1b10769d5662ea352867ca3024c252343123566c66a49a29030a00e243"
     },
     {
       "id": "users-language-write",
-      "sha256": "565e11fec0cc83e5acd740f788f8d69981effc5ba8d7d1a62be714a7853ad118"
+      "sha256": "f02cca04ea75211cb63ac1f053d192c756bab61e23fcc7c963e359dab53621da"
     },
     {
       "id": "users-location-grant",
-      "sha256": "df5a4679e070a840785cea59cfb97ab761095cec3cdb44db220ead5037f459d2"
+      "sha256": "31bfd46af0081e2179b4e9d09b49fe5ba0d5ab498ad9938d6ecc6ee0cfc5fd3d"
     },
     {
       "id": "users-location-missing",
-      "sha256": "ec5eef0f324583fff8b9d64a6872d5062ef5e6e837799bad8ecc17339ab8f361"
+      "sha256": "a09c1d463d93f6e3063b2156ad4ce3c8010f3e7a86de88bb984e53323cb4d9b9"
     },
     {
       "id": "users-location-refused",
-      "sha256": "e30eed56c90df7070df0c9ad0a356cb940667be85dfb5720a01778ba2ec491cf"
+      "sha256": "5d8f0e28d111297c4c2822f1d0be984d9e50da8393a0a01bebaf355d118bb84e"
     },
     {
       "id": "users-location-required",
-      "sha256": "997b416c372c4eb5a813b82eed6cf0a8d15d961a1f05b28ef2718d33027576d1"
+      "sha256": "8d9a6ef340c522873c3a8eb604a811ae101d0246b1632111fb7342a4f9989930"
     },
     {
       "id": "users-location-revoke",
-      "sha256": "2a01b4cf47dff9bdaf921d47734246c98b643af422a91b6193ab68a21d653906"
+      "sha256": "9210ddc57c14bc9b4377c117e724b20f0726fb508532e53cc299f8934944eba8"
     },
     {
       "id": "users-onboarding-merge",
-      "sha256": "c0c107d42b0ee0147c5b57358342f5c1574e073fcc4fa5e62f701a2a2ab3125e"
+      "sha256": "2fc10840cf8000c5edb8e50233ba56ad8e86852850d29ca4134adceffdacae15"
     },
     {
       "id": "users-onboarding-new",
-      "sha256": "44e2698d9df7dd42ce0993662207758125b91635f78e3545f6fb857a79531591"
+      "sha256": "53beb044f36bef57960e155e3cb535b7f16afb98f17de1ecc364a621407c4126"
     },
     {
       "id": "users-onboarding-noop",
-      "sha256": "74c1cfe66e5cea3b8a1598a1bf2526fdf79c1f8e95576852270a04489efd1538"
+      "sha256": "a2fc01a7f64e19058766641b059dad13c43a7550b0c15777325110c4bca4b89b"
     },
     {
       "id": "users-preferences-clear",
-      "sha256": "0df849829c7bd880119abfd31dd2a80d258bc852fed57070af81cc6af0a165c8"
+      "sha256": "717bc157bf2f4c3b7282162adac331f66eddce2d6a1a16e30bd43985cc577554"
     },
     {
       "id": "users-preferences-default",
-      "sha256": "03008f69edbf720d342e263e394d84ce3088b25d0ba4a33b6d605bc301f85ea5"
+      "sha256": "ae5e05acf1afe5d0cbe8ecd7cd5a09362018b6ad41c78d29555b62cf027a40e6"
     },
     {
       "id": "users-preferences-existing",
-      "sha256": "95b7c2786f4cb1e6cbe4d47efe9e17eb5dad22c89170c4b35d21789d5cc123f5"
+      "sha256": "8865e085140bb07e888dfaf19e208a1b4445b6a178e2b1c223b80b8b4e3a6c83"
     },
     {
       "id": "users-preferences-legacy",
-      "sha256": "9eea15676abb048e324c16465cad8d0dedfbfde94bc571140d076a5bf0e86cd4"
+      "sha256": "46d72407d46cb9ae1094f2daf8b1a12bd036a74bad0ab698cac57d18753962ad"
     },
     {
       "id": "users-preferences-mixed",
-      "sha256": "197344aabe0e8e534b95b3e2b701398ccfd2cb6ee13a797d79efa156871a8ab5"
+      "sha256": "f72bfda5e803a0d23b38402aec8be2af4b6bd5625df75471356856f48e4e7fd6"
     },
     {
       "id": "users-preferences-noop",
-      "sha256": "0c8579d5fc5884e4d130385cf71f68675c900e354472258aa9ece9b421006089"
+      "sha256": "f59e5c8445111a01c59ecee20856f1e3a4efd6570bea242cfb49ad7aa84ddbe1"
     },
     {
       "id": "users-preferences-null",
-      "sha256": "cb41b1e31ba179155c272d53b05cd6e828f3f8f469d6ff73943fae860dd7163d"
+      "sha256": "64157a273155c5315d0a36ece4e194fc9e015e9ebee1db72d1af8c3a65f966fa"
     },
     {
       "id": "users-preferences-too-many",
-      "sha256": "47ddedab9a2ddd945ece68f9274ba5a7b6b8ee4348f2905c54a727764c182405"
+      "sha256": "9eb50601d23ef856496a43455dc3fa9670edbcbc4951bfc33fb3956d9fcdf24a"
     },
     {
       "id": "users-private-default",
-      "sha256": "58511739b925c15a8cbbbe4a71d93007ad3792330410a8af43be637e2d62da0d"
+      "sha256": "3af141b91b5a50b4fab6827b16bdc6938d13967643bb1d2873e627e391089fe8"
     },
     {
       "id": "users-private-disabled",
-      "sha256": "656a5a0874f75199f21997b606b0c8b059982965a1d6f26da55ec8e64821f193"
+      "sha256": "b66c7d47d7609e737ed2d944343fb077854c06966c67e2e2c213fedafcd84b8a"
     },
     {
       "id": "users-private-enabled",
-      "sha256": "cf28bcb68f1d2492c9f752580e8bb818d530b797fc4755dc207e471c26a2a07e"
+      "sha256": "0b5f616006aa76a24bc8dc36f13efb7eed979d0c4bf0a2df1541621cf365faf0"
     },
     {
       "id": "users-profile-empty",
-      "sha256": "d42dfdd9fb1494a5f8c7311f81bf92c2e7f41628e9aa1c370a131977500937fb"
+      "sha256": "ee2a6dfb6016172ebf0833b4ce0428932621b4634cc674cf1188d0339d9e29e5"
     },
     {
       "id": "users-profile-missing",
-      "sha256": "45f1df60e314738c87c995909214e7978e975ad768414b78c7549e0dffdcf21c"
+      "sha256": "28fec2f5365d934628d644dcd1f39396c232bc22ff8e1901e4de5d9f20346563"
     },
     {
       "id": "users-profile-named",
-      "sha256": "3822486c8f07f6cf0e34c3958e42fa8f856d3619f5a920ce301cbec8ffdd60cc"
+      "sha256": "6fac18d7e5ab8b9ff83fa257488b038f0b5db44ff817baf6b40c383c97719f58"
     },
     {
       "id": "users-profile-no-auth",
-      "sha256": "aaefeeea649c5ae101af6613b09733080926e271cfa9e43078ee9db61ce90bca"
+      "sha256": "c2b3347a65015d974b70edd9592d07e04702e8383a190ee3265601fa0cdcbd8c"
     },
     {
       "id": "users-profile-old-shape",
-      "sha256": "5e6b620bf627565c0ad5136d509a02a2fa9f310d2ee2a7a3092fa225b3980fe7"
+      "sha256": "8aa72dc8ff547084a6f5976ccd3e6aae087515c2f3a3d51e9c9926f5b4a402d0"
     },
     {
       "id": "users-profile-with-uid",
-      "sha256": "665a0423a36b621e6a93310b9b53f1ac97d1fdd2b7ce099854f396355661ae35"
+      "sha256": "0ea804f012f838d36bc426de56b2e5ded9daf8106f3e5edc14b308c792cc8850"
     },
     {
       "id": "users-recording-disabled",
-      "sha256": "805b2e881b70cd0b83faa3c95ced4a1d31fc3281ae8bbff54ff927570237b8b0"
+      "sha256": "6a1ec1e4e63f042dcb499a97401929e58baa2df0a505c38369da1689e616bdfa"
     },
     {
       "id": "users-recording-enabled",
-      "sha256": "561c7e705e56ec57c3f593e9220fc29a2682883cee832da085463971062b2cc6"
+      "sha256": "ea86c5664f0b6c3c44094bb9cc834eb4b73bd1122580d2bbfcc84f4644b75098"
     },
     {
       "id": "users-recording-missing",
-      "sha256": "75e4f056fe384e7edbf3984c5a6c9c80999824fa0f5ff4da0828099fc9d09285"
+      "sha256": "5b7528ea7deb18dafc22bd95cdca783fbbce86837bc79acde060b299abe40626"
     },
     {
       "id": "users-recording-write-deleting",
-      "sha256": "c2c1dc3bc54d725af8e58fe6dba0ca67dbde432f0923f6e74b1ec7dedbe4673b"
+      "sha256": "3408386d1302849fe30cb348971d0e93693d5d4ae85276a44b73a7f123b40edb"
     },
     {
       "id": "users-recording-write-grant",
-      "sha256": "7341af83ab6f3b033db1e750b4fb06cf363b2db1453fa108aec69507473e8a87"
+      "sha256": "501138573311f4321c2cc95b715d743cf38b19cfb3a2c2b899a2fb9cfef60dc2"
     },
     {
       "id": "users-recording-write-invalid",
-      "sha256": "486654cf44cb2bc55f2c883fe3ea2c6a9d37f517fecd7bd25826e3e0e8198c30"
+      "sha256": "23a3d653d66290d960d4fe7d4653cb5b2f4e39c11a3159be92dfa31cd33cc25c"
     },
     {
       "id": "users-recording-write-missing",
-      "sha256": "ab96eaac64ab43ab78f96020f438328f93e3817be284d5751da9ec2dca043385"
+      "sha256": "b570de8b8325f958ad0be5cfc4471f36fd6db3685dd50aaef1defdedfcc2046c"
     },
     {
       "id": "users-recording-write-revoke",
-      "sha256": "1984c088e9cf7aa84e4b654526cf692eedcc39a29823395fb825c6ae5567d461"
+      "sha256": "cefcc6f0dd7de0cc2b432a40e8ea236cc8fdf187f92dfc72a47d75f8202c1d65"
     },
     {
       "id": "users-training-missing",
-      "sha256": "be3ef9edadfe37563c0b068a90248e7e74902df4693738feb1b4871da6ba65b1"
+      "sha256": "498d910370bb390936113be7b1917b03bbd07cdeaa41590f7ff326878825737b"
     },
     {
       "id": "users-training-pending",
-      "sha256": "f84702dc1b636334ff25b1f9ab129d22bd1f631027920c059da24dfffc9be23b"
+      "sha256": "b231cc8ce58096953a8c49f00f079038fe9b4e4fd9660ed8f18001bc3a777fa9"
     }
   ],
   "python": {
-    "commit": "a3dc2b0d4e939a1a56b7e87c3bcfafb54b4f464c",
+    "commit": "be7cdd0c80d48f1fe26b5b343a7cf282c5af7648",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
@@ -188,7 +188,7 @@
     "backend/routers/dream_cohort.py": "3740263489a7db096b76c85387bd3dc8f4cffbdbf05c22a6db98fea17f17373e",
     "backend/routers/dream_report.py": "73d5b271c76cd8c98a1a5495098ee89667b6b812e4b33d0c8a0773cfb9ce67df",
     "backend/routers/notifications.py": "448e378dbef40d6947cd949eb780ad11b9d1f28e90e68a8bf5a71b699d665c33",
-    "backend/routers/users.py": "f144f0f74618544aee47a142365c27ab35b24852c8ea87127a2b6635860d4771",
+    "backend/routers/users.py": "9807f5c9c0014fe5847252b36021e57d5642558a8dcf896d1bbcf267eb40d820",
     "backend/utils/user_language.py": "9cd09665752a56fef5140f6a9eaa20bcbec94e19144e8483407c548918029369"
   },
   "schema": "parity-manifest/v1",
