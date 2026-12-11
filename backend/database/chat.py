@@ -31,12 +31,12 @@ from utils.other.portability_read import (
     iter_portability_guarded,
     verified_encrypted_read,
 )
-from ._client import db, get_firestore_client
+from ._client import db, get_data_plane_firestore_client, get_firestore_client
 from .helpers import prepare_for_read, prepare_for_write, set_data_protection_level
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
-from database.pushd_app_integration_claims import Claim, check_live
+from database.pushd_app_integration_claims import Claim, assert_transaction_owner, check_live
 
 logger = logging.getLogger(__name__)
 
@@ -182,19 +182,22 @@ def add_app_message(
     proactivity_item_id: Optional[str] = None,
     request_id: Optional[str] = None,
     owner_token: Optional[str] = None,
+    owner_epoch: Optional[int] = None,
 ) -> Message:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
     a message stored without one is never returned on that path."""
     document_id = None
-    if request_id is not None or owner_token is not None:
-        if not request_id or not owner_token:
-            raise ValueError('request_id and owner_token must be supplied together')
-        claim = Claim(uid, request_id, owner_token)
+    claim = None
+    if request_id is not None or owner_token is not None or owner_epoch is not None:
+        if not request_id or not owner_token or not owner_epoch:
+            raise ValueError('request_id, owner_token, and owner_epoch must be supplied together')
+        claim = Claim(uid, request_id, owner_token, owner_epoch)
         check_live(claim)
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
+    client = get_data_plane_firestore_client() if claim is not None else db
 
-    chat_session = get_chat_session(uid, app_id=app_id)
+    chat_session = get_chat_session(uid, app_id=app_id, firestore_client=client)
     chat_session_id = chat_session['id'] if chat_session else None
 
     ai_message = Message(
@@ -211,16 +214,62 @@ def add_app_message(
     payload = ai_message.model_dump()
     if proactivity_item_id:
         payload['proactivity_item_id'] = proactivity_item_id
-    if request_id is not None and owner_token is not None:
-        check_live(claim)
-        add_message(uid, payload, document_id=document_id)
+    if claim is not None:
+        assert document_id is not None
+        _add_app_message_with_owner_fence(
+            uid,
+            payload,
+            document_id=document_id,
+            chat_session_id=chat_session_id,
+            claim=claim,
+            firestore_client=client,
+        )
     else:
         add_message(uid, payload)
-    if chat_session_id:
-        if request_id is not None and owner_token is not None:
-            check_live(claim)
+    if chat_session_id and claim is None:
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message
+
+
+@set_data_protection_level(data_arg_name='message_data')
+@prepare_for_write(data_arg_name='message_data', prepare_func=_prepare_data_for_write, preserve_result=True)
+def _add_app_message_with_owner_fence(
+    uid: str,
+    message_data: Dict[str, Any],
+    *,
+    document_id: str,
+    chat_session_id: Optional[str],
+    claim: Claim,
+    firestore_client: Any,
+) -> None:
+    """Commit the app message and session link under the durable request epoch."""
+    message_data.pop('memories', None)
+    user_ref = firestore_client.collection('users').document(uid)
+    message_ref = user_ref.collection('messages').document(document_id)
+    session_ref = (
+        user_ref.collection('chat_sessions').document(chat_session_id) if chat_session_id is not None else None
+    )
+
+    @firestore.transactional
+    def apply(transaction):
+        assert_transaction_owner(transaction, firestore_client, claim)
+        existing_message = message_ref.get(transaction=transaction)
+        session_snapshot = session_ref.get(transaction=transaction) if session_ref is not None else None
+        if not existing_message.exists:
+            transaction.create(message_ref, message_data)
+        if session_ref is not None and session_snapshot is not None and session_snapshot.exists:
+            session_data = session_snapshot.to_dict() or {}
+            message_ids = session_data.get('message_ids')
+            message_ids = list(message_ids) if isinstance(message_ids, list) else []
+            if document_id not in message_ids:
+                message_ids.append(document_id)
+                transaction.update(session_ref, {'message_ids': message_ids})
+
+    run_with_transaction_contention_retry(
+        firestore_client.transaction,
+        apply,
+        operation_name='pushd_app_message_write',
+    )
 
 
 def add_integration_chat_message(text: str, app_id: Optional[str], uid: str) -> Message:
@@ -828,7 +877,9 @@ def add_chat_session(uid: str, chat_session_data: Dict[str, Any]) -> Dict[str, A
     return chat_session_data
 
 
-def get_chat_session(uid: str, app_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+def get_chat_session(
+    uid: str, app_id: Optional[str] = None, *, firestore_client: Any = None
+) -> Optional[Dict[str, Any]]:
     """The user's current chat session for an app.
 
     Newest-first: an unordered `.limit(1)` lets Firestore return any matching
@@ -845,7 +896,8 @@ def get_chat_session(uid: str, app_id: Optional[str] = None) -> Optional[Dict[st
     session. A session with no timestamp sorts oldest, and its id breaks ties so
     the answer is stable across calls.
     """
-    collection = db.collection('users').document(uid).collection('chat_sessions')
+    client = firestore_client if firestore_client is not None else db
+    collection = client.collection('users').document(uid).collection('chat_sessions')
     ordered_sessions = (
         CURRENT_CHAT_SESSION_ORDERED_QUERY.build(
             collection,

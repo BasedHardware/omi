@@ -19,14 +19,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from database import pushd_app_integration_claims as claims
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
-from utils.apps import get_available_apps
 from utils.app_integrations import trigger_realtime_integrations
 from utils.executors import db_executor, run_blocking, start_background_task
+from utils.journey_metrics_contract import bounded_client_kind
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-MAX_BODY_BYTES = 64 * 1024
+MAX_BODY_BYTES = (4 * 1024 * 1024) + 4096
 MAX_ACTIVE_PER_PROCESS = 24
 _slots = threading.BoundedSemaphore(MAX_ACTIVE_PER_PROCESS)
 
@@ -67,6 +67,8 @@ def validate_pushd_app_integrations_config() -> None:
         raise RuntimeError('enabled pushd app integrations need authorization approval')
     if os.getenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', '').strip().lower() != 'true':
         raise RuntimeError('enabled pushd app integrations need backend-sync headroom approval')
+    if os.getenv('PUSHD_APP_INTEGRATIONS_RETENTION_APPROVED', '').strip().lower() != 'true':
+        raise RuntimeError('enabled pushd app integrations need durable owner-record retention approval')
     if not audience or not caller:
         raise RuntimeError('enabled pushd app integrations need a dedicated OIDC audience and invoker service account')
     if speaker_caller and speaker_caller == caller:
@@ -85,6 +87,7 @@ def _authorize_pushd_app_integrations(request: Request) -> None:
     if (
         os.getenv('PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED', '').strip().lower() != 'true'
         or os.getenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', '').strip().lower() != 'true'
+        or os.getenv('PUSHD_APP_INTEGRATIONS_RETENTION_APPROVED', '').strip().lower() != 'true'
     ):
         raise HTTPException(status_code=503, detail='pushd app integration live gates are closed')
     if not audience or not caller:
@@ -103,17 +106,28 @@ class RequestOwner:
     def __init__(self, claim: claims.Claim):
         self.claim = claim
         self._lost = threading.Event()
+        self._deletion_checked = False
+        self._deletion_lock = threading.Lock()
 
     def check_sync(self) -> None:
         if self._lost.is_set():
             raise claims.AppIntegrationOwnershipLost('app integration request token was lost')
-        claims.check_live(self.claim)
+        with self._deletion_lock:
+            if not self._deletion_checked:
+                claims.check_live(self.claim)
+                self._deletion_checked = True
+                return
+        claims.check_token_live(self.claim)
 
     async def check(self) -> None:
         await run_blocking(db_executor, self.check_sync)
 
+    def mark_lost(self) -> None:
+        self._lost.set()
+
     def begin_sync(self, effect_id: str) -> bool:
-        self.check_sync()
+        if self._lost.is_set():
+            raise claims.AppIntegrationOwnershipLost('app integration request token was lost')
         return claims.begin_effect(self.claim, effect_id)
 
     async def begin(self, effect_id: str) -> bool:
@@ -134,7 +148,7 @@ async def _refresh_lease(owner: RequestOwner) -> None:
         except Exception:
             refreshed = False
         if not refreshed:
-            owner._lost.set()
+            owner.mark_lost()
             return
 
 
@@ -150,9 +164,6 @@ async def _read_bounded_body(request: Request) -> bytes:
 def _revalidate_before_claim(uid: str) -> None:
     if account_deletion_blocks_user_work(uid, fresh=True):
         raise HTTPException(status_code=410, detail='account_blocked')
-    # The catalog query confirms this uid's enabled/private app relationship before
-    # accepted work starts. The normal processor loads the catalogue again at use time.
-    get_available_apps(uid, enabled_only=True)
 
 
 async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsRequest) -> None:
@@ -164,7 +175,7 @@ async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsReques
             payload.uid,
             payload.segments,
             payload.conversation_id,
-            client_kind=payload.client_kind,
+            client_kind=bounded_client_kind(payload.client_kind),
             ownership=owner,
         )
     except (claims.AppIntegrationAccountBlocked, claims.AppIntegrationOwnershipLost):
@@ -204,22 +215,38 @@ async def run_realtime_integrations(
 
     if not _slots.acquire(blocking=False):
         raise HTTPException(status_code=503, detail='queue_timeout')
+    slot_owned = True
+    claimed = None
     try:
         claimed = await run_blocking(db_executor, claims.claim, payload.uid, payload.request_id)
-    except Exception as exc:
-        _slots.release()
-        raise HTTPException(status_code=503, detail='app integration ownership unavailable') from exc
-    if claimed.duplicate:
-        _slots.release()
-        return {'outcome': 'duplicate'}
+        if claimed.duplicate:
+            return {'outcome': 'duplicate'}
 
-    assert claimed.claim is not None
-    owner = RequestOwner(claimed.claim)
-    worker = start_background_task(
-        _run_accepted(owner, payload),
-        name='pushd_realtime_app_integrations',
-    )
-    # The tracked worker owns its admission slot until executor and durable writes
-    # settle. Return the accepted receipt now; the Go request deadline must not
-    # bound Python's accepted work.
-    return {'outcome': 'accepted'}
+        assert claimed.claim is not None
+        durable_claim = await run_blocking(db_executor, claims.register_durable_owner, claimed.claim)
+        owner = RequestOwner(durable_claim)
+        start_background_task(
+            _run_accepted(owner, payload),
+            name='pushd_realtime_app_integrations',
+        )
+        # The tracked worker owns its admission slot until executor and durable writes
+        # settle. Return the accepted receipt now; the Go request deadline must not
+        # bound Python's accepted work.
+        slot_owned = False
+        return {'outcome': 'accepted'}
+    except claims.AppIntegrationAccountBlocked as exc:
+        if claimed is not None and claimed.claim is not None:
+            await run_blocking(db_executor, claims.finish_request, claimed.claim, failed=True)
+        raise HTTPException(status_code=410, detail='account_blocked') from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if claimed is not None and claimed.claim is not None:
+            try:
+                await run_blocking(db_executor, claims.finish_request, claimed.claim, failed=True)
+            except Exception:
+                pass
+        raise HTTPException(status_code=503, detail='app integration ownership unavailable') from exc
+    finally:
+        if slot_owned:
+            _slots.release()

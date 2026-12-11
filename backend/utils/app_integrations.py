@@ -1009,6 +1009,7 @@ async def _async_trigger_realtime_integrations(
                     conversation_id,
                     request_id=ownership.claim.request_id,
                     owner_token=ownership.claim.token,
+                    owner_epoch=ownership.claim.epoch,
                 )
                 await ownership.finish(app_message_effect)
                 messages.append(stored)

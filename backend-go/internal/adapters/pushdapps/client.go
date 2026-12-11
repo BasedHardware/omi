@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/idtoken"
 
@@ -24,6 +23,10 @@ import (
 )
 
 const endpointPath = "/internal/pushd/realtime-integrations"
+
+// Python wraps a transcript frame with request identity fields. The route allows
+// the 4 MiB pushd frame plus a bounded envelope for those fields.
+const maxRequestBodyBytes = (4 << 20) + 4096
 
 // Config is the backend-sync endpoint and the exact OIDC audience it accepts.
 type Config struct {
@@ -98,7 +101,7 @@ func (c *Client) Transcript(ctx context.Context, uid, clientKind string, item pu
 	}
 	requestID := item.RequestID
 	if requestID == "" {
-		requestID = uuid.NewString()
+		return errors.New("pushd app integrations: stable request ID is required")
 	}
 	segments := item.Segments
 	if segments == nil {
@@ -114,6 +117,9 @@ func (c *Client) Transcript(ctx context.Context, uid, clientKind string, item pu
 	})
 	if err != nil {
 		return errors.New("pushd app integrations: request encoding failed")
+	}
+	if len(body) > maxRequestBodyBytes {
+		return errors.New("pushd app integrations: transcript exceeds the backend-sync request limit")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {

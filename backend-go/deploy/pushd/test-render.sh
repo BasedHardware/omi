@@ -36,7 +36,7 @@ grep -qF 'httpGet: {path: /ready, port: http}' <<<"$shadow"
 grep -qF 'httpGet: {path: /health, port: http}' <<<"$shadow"
 grep -qF '{port: http, path: /metrics, interval: 15s}' <<<"$shadow"
 grep -qE 'terminationGracePeriodSeconds: 90$' <<<"$shadow"
-if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_APP_INTEGRATIONS_URL|PUSHD_APP_INTEGRATIONS_AUDIENCE' <<<"$shadow"; then
+if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS|PUSHD_APP_INTEGRATIONS_URL|PUSHD_APP_INTEGRATIONS_AUDIENCE' <<<"$shadow"; then
   echo "a shadow render must expose no Service and carry no credential or store setting" >&2
   exit 1
 fi

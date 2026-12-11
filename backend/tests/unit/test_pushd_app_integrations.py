@@ -14,6 +14,7 @@ import database.chat as chat_db
 import database.pushd_app_integration_claims as claims
 import routers.pushd_app_integrations as pushd_route
 import utils.app_integrations as app_integrations
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 
 @pytest.fixture
@@ -54,6 +55,48 @@ def test_deletion_recheck_fails_closed_before_effect_start(claim_redis, monkeypa
         claims.begin_effect(first.claim, 'app:app-1:proactive_fcm')
 
 
+def test_durable_owner_epoch_fences_takeover_and_deletion(claim_redis, monkeypatch):
+    _redis, _now = claim_redis
+    database = StrictFirestore()
+    monkeypatch.setattr(claims, 'get_data_plane_firestore_client', lambda: database)
+    first = claims.register_durable_owner(claims.Claim('uid-durable', 'request-1', 'token-1'))
+    second = claims.register_durable_owner(claims.Claim('uid-durable', 'request-1', 'token-2'))
+
+    assert first.epoch == 1
+    assert second.epoch == 2
+    with pytest.raises(claims.AppIntegrationOwnershipLost):
+        claims.assert_transaction_owner(database.transaction(), database, first)
+
+    database.rows[('account_deletions', 'uid-durable')] = {'wipe_status': 'pending_deletion'}
+    with pytest.raises(claims.AppIntegrationAccountBlocked):
+        claims.assert_transaction_owner(database.transaction(), database, second)
+
+
+def test_app_message_and_session_link_share_durable_fence(claim_redis, monkeypatch):
+    _redis, _now = claim_redis
+    database = StrictFirestore()
+    monkeypatch.setattr(claims, 'get_data_plane_firestore_client', lambda: database)
+    monkeypatch.setattr(chat_db, 'get_data_plane_firestore_client', lambda: database)
+    monkeypatch.setattr(chat_db, 'check_live', lambda _claim: None)
+    monkeypatch.setattr(chat_db, 'get_chat_session', lambda *_args, **_kwargs: {'id': 'session-1'})
+    monkeypatch.setattr(chat_db.encryption, 'encrypt', lambda value, _uid: value)
+    database.rows[('users', 'uid-write')] = {'data_protection_level': 'standard'}
+    database.rows[('users', 'uid-write', 'chat_sessions', 'session-1')] = {'id': 'session-1', 'message_ids': []}
+    owner = claims.register_durable_owner(claims.Claim('uid-write', 'request-write', 'token-1'))
+
+    message = chat_db.add_app_message(
+        'message',
+        'app-1',
+        'uid-write',
+        request_id=owner.request_id,
+        owner_token=owner.token,
+        owner_epoch=owner.epoch,
+    )
+
+    assert database.rows[('users', 'uid-write', 'messages', message.id)]['text'] == 'message'
+    assert database.rows[('users', 'uid-write', 'chat_sessions', 'session-1')]['message_ids'] == [message.id]
+
+
 def test_late_old_token_cannot_reach_durable_or_redis_sink(claim_redis, monkeypatch):
     redis, now = claim_redis
     subscriber = redis.pubsub()
@@ -69,7 +112,9 @@ def test_late_old_token_cannot_reach_durable_or_redis_sink(claim_redis, monkeypa
     called = []
     monkeypatch.setattr(chat_db, 'get_chat_session', lambda *_args, **_kwargs: called.append('session'))
     with pytest.raises(claims.AppIntegrationOwnershipLost):
-        chat_db.add_app_message('message', 'app-1', 'uid-1', request_id='request-write', owner_token=first.claim.token)
+        chat_db.add_app_message(
+            'message', 'app-1', 'uid-1', request_id='request-write', owner_token=first.claim.token, owner_epoch=1
+        )
     assert called == []
     with pytest.raises(claims.AppIntegrationOwnershipLost):
         claims.publish_proactive_message(first.claim, 'app-1', 'App', 'message', None)
@@ -109,6 +154,22 @@ def test_processor_checks_token_before_llm_fcm_and_counters(monkeypatch):
     )
 
 
+def test_request_owner_caches_deletion_read_but_rechecks_redis_token(monkeypatch):
+    calls = {'deletion': 0, 'token': 0}
+    monkeypatch.setattr(claims, 'check_live', lambda _claim: calls.__setitem__('deletion', calls['deletion'] + 1))
+    monkeypatch.setattr(
+        claims,
+        'check_token_live',
+        lambda _claim: calls.__setitem__('token', calls['token'] + 1),
+    )
+    owner = pushd_route.RequestOwner(claims.Claim('uid-1', 'request-cache', 'token-1'))
+
+    owner.check_sync()
+    owner.check_sync()
+
+    assert calls == {'deletion': 1, 'token': 1}
+
+
 def test_deletion_after_webhook_stops_processor_before_generated_effects(monkeypatch):
     class Owner:
         def check_sync(self):
@@ -137,6 +198,7 @@ def test_disabled_route_fails_closed_and_caller_identity_isolated(monkeypatch):
     monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', 'pushd@app.iam.gserviceaccount.com')
     monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED', 'true')
     monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', 'true')
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_RETENTION_APPROVED', 'true')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'legacy@app.iam.gserviceaccount.com')
     monkeypatch.setenv('PUSHD_SPEAKER_TASKS_INVOKER_SA', 'speaker@app.iam.gserviceaccount.com')
     seen = {}
@@ -185,6 +247,7 @@ async def test_late_executor_keeps_slot_until_real_completion_and_discards_resul
     pushd_route._slots = threading.BoundedSemaphore(1)
     assert pushd_route._slots.acquire(blocking=False)
     monkeypatch.setattr(claims, 'check_live', lambda _claim: None)
+    monkeypatch.setattr(claims, 'check_token_live', lambda _claim: None)
     monkeypatch.setattr(claims, 'refresh', lambda _claim: False)
     monkeypatch.setattr(claims, 'finish_request', lambda *_args, **_kwargs: True)
 
@@ -253,6 +316,11 @@ async def test_route_returns_accepted_while_worker_retains_slot(monkeypatch):
         'claim',
         lambda uid, request_id: claims.ClaimResult(claims.Claim(uid, request_id, 'token-1'), False),
     )
+    monkeypatch.setattr(
+        pushd_route.claims,
+        'register_durable_owner',
+        lambda claim: claims.Claim(claim.uid, claim.request_id, claim.token, 1),
+    )
     monkeypatch.setattr(pushd_route.claims, 'check_live', lambda _claim: None)
     monkeypatch.setattr(pushd_route.claims, 'finish_request', lambda *_args, **_kwargs: True)
 
@@ -291,4 +359,40 @@ async def test_route_returns_accepted_while_worker_retains_slot(monkeypatch):
     finally:
         release.set()
         await asyncio.gather(*workers, return_exceptions=True)
+        pushd_route._slots = original_slots
+
+
+@pytest.mark.asyncio
+async def test_cancelled_claim_releases_admission_slot(monkeypatch):
+    entered_claim = asyncio.Event()
+    original_slots = pushd_route._slots
+    pushd_route._slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(pushd_route, '_revalidate_before_claim', lambda _uid: None)
+
+    async def blocking_claim(_executor, fn, *args, **kwargs):
+        if fn is pushd_route.claims.claim:
+            entered_claim.set()
+            await asyncio.Event().wait()
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(pushd_route, 'run_blocking', blocking_claim)
+    raw = b'{"request_id":"request-1","uid":"uid-1","segments":[]}'
+    receives = iter(({'type': 'http.request', 'body': raw, 'more_body': False},))
+
+    async def receive():
+        return next(receives)
+
+    request = Request(
+        {'type': 'http', 'method': 'POST', 'path': '/', 'headers': [(b'content-type', b'application/json')]},
+        receive=receive,
+    )
+    task = asyncio.create_task(pushd_route.run_realtime_integrations(request))
+    try:
+        await asyncio.wait_for(entered_claim.wait(), timeout=1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert pushd_route._slots.acquire(blocking=False)
+        pushd_route._slots.release()
+    finally:
         pushd_route._slots = original_slots
