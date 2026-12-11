@@ -1108,11 +1108,28 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(writer["name"]))
         # No always(), continue-on-error, or second job can route around a failed gate.
         self.assertNotIn("continue-on-error", writer)
-        self.assertEqual(set(self.workflow["jobs"]), {"deploy", "worker-env-rehearsal"})
-        self.assertEqual(self.workflow["jobs"]["deploy"]["if"],
-                         "inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'")
+        self.assertEqual(set(self.workflow["jobs"]), {"deploy", "worker-env-rehearsal", "batch-worker-provenance"})
+        self.assertEqual(
+            self.workflow["jobs"]["deploy"]["if"],
+            "!cancelled() && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' "
+            "&& (needs.batch-worker-provenance.result == 'success' "
+            "|| needs.batch-worker-provenance.result == 'skipped')",
+        )
         self.assertEqual(self.workflow["jobs"]["worker-env-rehearsal"]["if"],
                          "inputs.mode == 'worker-env-only' || inputs.mode == 'worker-env-fixture-inverse'")
+        # custody C0 (SCA-8610): the protected provenance build is its own gated job, with the
+        # approved minimum token permissions, and the deploy job can only start after it succeeds
+        # or is skipped. It never touches a cluster or a Helm release.
+        provenance = self.workflow["jobs"]["batch-worker-provenance"]
+        self.assertEqual(provenance["permissions"],
+                         {"contents": "read", "id-token": "write", "attestations": "write"})
+        self.assertEqual(self.workflow["jobs"]["deploy"]["permissions"],
+                         {"contents": "read", "id-token": "write", "attestations": "read"})
+        self.assertEqual(self.workflow["jobs"]["deploy"]["needs"], ["batch-worker-provenance"])
+        self.assertIn("inputs.worker_dry_run != true", provenance["if"])
+        provenance_text = "\n".join(step.get("run", "") + step.get("uses", "") for step in provenance["steps"])
+        for mutation in ("helm -n", "kubectl", "get-gke-credentials", "rollout status"):
+            self.assertNotIn(mutation, provenance_text)
         immutable = self.step("Checkout immutable worker image-only control")
         self.assertEqual(immutable["with"]["ref"], "${{ github.workflow_sha }}")
         self.assertEqual(immutable["with"]["sparse-checkout"], "/.github/scripts/worker_image_only.py")
@@ -1355,12 +1372,12 @@ class WorkflowTests(unittest.TestCase):
         ("worker-env-rehearsal", 5, "Rehearse standalone inverse on isolated fixtures"): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
         ("deploy", 0, "Validate Environment Input"): "af4eaefd68db1ee9c3e0425a74507e626712c9b85a160da1abfdf11ddac8988c",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
-        ("deploy", 3, "Select merged production source and image tag"): "2d5c8dacc781541ea25633c34cbd21c0b5a58e9b8a5676c78517e3454face672",
+        ("deploy", 3, "Select merged production source and image tag"): "3db476e968e0291759962ed410120b4b1daeece94c6aec151d2d3ff3d5f81f1f",
         ("deploy", 8, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
         ("deploy", 12, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
-        ("deploy", 15, "Verify promoted worker digest"): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
-        ("deploy", 16, "Admit producer-proof contract"): "9db9fec5fbb58f96a13289aff5a61ec37b325b6215966e5e679250c62d50190c",
-        ("deploy", 23, "Dry-run worker image preserving live runtime"): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
+        ("deploy", 14, "Verify promoted worker digest"): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
+        ("deploy", 15, "Admit producer-proof contract"): "fb39ea2fa1cac233d55d982b7db7f49b3501da417d5e7647f0b2842665c19ab7",
+        ("deploy", 22, "Dry-run worker image preserving live runtime"): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
     }
 
     @staticmethod
@@ -1372,7 +1389,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "a3a732560d577b4bf58fb443416de2a21d115e6a2c89c0d3090a1c7bcafc16e0"
+    DRY_RUN_CONTEXT_DIGEST = "e5b388cb7ca84bc3ada7afb42d4a0426f84cef28fa41c92b51652a9bc6468511"
 
     def context_digest(self):
         context = {
@@ -1406,9 +1423,9 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 9, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ("deploy", 10, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 11, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ("deploy", 17, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ("deploy", 27, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "b58779117076161c1b2fd3b2150355d59adfecfe920bc7ee6f12b728c2333738",
-        ("deploy", 28, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "54df686e6450a64e6aa06545ef0a66f6f9664e5f29a71da0b468bc4d16497173",
+        ("deploy", 16, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ("deploy", 26, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "b58779117076161c1b2fd3b2150355d59adfecfe920bc7ee6f12b728c2333738",
+        ("deploy", 27, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "54df686e6450a64e6aa06545ef0a66f6f9664e5f29a71da0b468bc4d16497173",
     }
 
     @staticmethod

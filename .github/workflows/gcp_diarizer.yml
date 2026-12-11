@@ -220,15 +220,171 @@ jobs:
           python3 .github/scripts/worker_env_fixture_inverse.py "$RUNNER_TEMP/worker-env-fixtures.json" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Custody C0 (SCA-8598 rev 5, SCA-8610). The production batch-worker image is built and signed in
+  # its own job: `attestations: write` is a job-scoped token permission, so it must exist only for
+  # this protected operation. The shared deploy job below also runs development and non-worker
+  # services, so David's approval (2026-12-11T20:02Z, R-20261022-01) scopes the write here and the
+  # deploy job keeps only `attestations: read` for `gh attestation verify`. The deploy job consumes
+  # this job's digest and source, so the admitted image is exactly the one deployed.
+  batch-worker-provenance:
+    if: >-
+      github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker'
+      && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
+      && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
+      && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+      # Sigstore build provenance for the pushed prod worker digest. No cloud access.
+      attestations: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      source_sha: ${{ steps.vars.outputs.source_sha }}
+      image_digest: ${{ steps.build.outputs.image_digest }}
+    steps:
+      - name: Delete huge unnecessary tools folder
+        run: rm -rf /opt/hostedtoolcache
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # Same production-source selection as the deploy job, so the image is built from the exact
+      # merged commit the deploy pins to. Keep these two in step.
+      - name: Select merged production source and image tag
+        id: vars
+        env:
+          DEPLOY_REF: ${{ github.event.inputs.branch }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          source_sha=$(git rev-parse origin/main)
+          if [[ "$DEPLOY_REF" != main ]]; then
+            [[ "$DEPLOY_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "Production source must be main or a full merged SHA" >&2; exit 1; }
+            source_sha="$DEPLOY_REF"
+          fi
+          if [[ "$MODE" == publish-only && "$(git cat-file -t "$source_sha")" != commit ]]; then
+            echo "Publish-only source must name a commit object" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "$source_sha" origin/main
+          if [[ "$PRESERVE_LIVE" == true ]]; then
+            # Apply the same immutable source floor to forward and reverse image moves.
+            git merge-base --is-ancestor f3902ec5435809d95ac7c15f6be7e9f056564d3d "$source_sha"
+          fi
+          git checkout --detach "$source_sha"
+          echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # The deploy job's full input validation still gates the rollout. Refuse only the requests it
+      # would reject before spending a build and a push here.
+      - name: Refuse a build the deploy job would reject
+        env:
+          SOURCE_REF: ${{ github.event.inputs.branch }}
+          MODE: ${{ inputs.mode || 'standard' }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
+          CANDIDATE_DIGEST: ${{ inputs.image_digest }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          [[ "${MODE:-standard}" =~ ^(standard|publish-only)$ ]] || {
+            echo "Batch worker provenance requires standard or publish-only mode" >&2
+            exit 1
+          }
+          if [[ "$MODE" == publish-only ]]; then
+            [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]] || {
+              echo "Batch worker publish-only requires a full source SHA in branch" >&2
+              exit 1
+            }
+            [[ "$PRESERVE_LIVE" != true && -z "$LIVE_BASELINE$ROLLBACK_RECEIPT$CANDIDATE_DIGEST$RELEASE_VERSION" ]] || {
+              echo "Publish-only cannot be combined with image deploy inputs" >&2
+              exit 1
+            }
+          elif [[ "$PRESERVE_LIVE" == true && -z "$LIVE_BASELINE" ]]; then
+            echo "preserve_live_worker requires an admitted inventory" >&2
+            exit 1
+          fi
+
+      - name: Resolve production worker image
+        id: target
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          # Matches the deploy job's Resolve deployment target for this service.
+          echo "image_repository=gcr.io/${GCP_PROJECT_ID}/batch-pipeline-worker" >> "$GITHUB_OUTPUT"
+          echo "dockerfile=backend/diarizer/Dockerfile.batch-pipeline" >> "$GITHUB_OUTPUT"
+
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - run: gcloud auth configure-docker
+
+      - name: Build and push batch worker image
+        id: build
+        env:
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          image="${IMAGE_REPOSITORY}:${{ steps.vars.outputs.short_sha }}"
+          # B7: every image names its source commit and tree, so a digest can be promoted by tree equality.
+          docker build -t "$image" -f "$DOCKERFILE" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "omi.release.tree=$(git rev-parse 'HEAD^{tree}')" .
+          python3 backend/scripts/runtime_image_contracts.py smoke --dockerfile "$DOCKERFILE" --image "$image"
+          docker push "$image"
+          image_digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+          if [[ ! "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Registry did not return a valid image digest for $image"
+            exit 1
+          fi
+          echo "image_digest=$image_digest" >> "$GITHUB_OUTPUT"
+          if [[ "$MODE" == publish-only ]]; then
+            {
+              echo "### Worker image published"
+              echo "${IMAGE_REPOSITORY}@${image_digest}"
+              echo "Source: $(git rev-parse HEAD)"
+              echo "Tree: $(git rev-parse 'HEAD^{tree}')"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Sigstore-signed provenance for the pushed digest, so admission can bind a digest to this
+      # workflow on main. A label cannot forge it and a dev-branch run cannot produce it.
+      - name: Attest batch worker build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.target.outputs.image_repository }}
+          subject-digest: ${{ steps.build.outputs.image_digest }}
+          push-to-registry: false
+
   deploy:
-    if: inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
+    if: >-
+      !cancelled()
+      && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
+      && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')
+    needs: [batch-worker-provenance]
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: 'read'
       id-token: 'write'
-      # Build provenance for prod batch-pipeline-worker digests (custody C0, SCA-8610): the
-      # producer-proof admission step verifies it before any image moves. No cloud access.
-      attestations: 'write'
+      # Read-only: the admission step verifies provenance. The write permission lives only on
+      # batch-worker-provenance, the protected production batch-worker operation (SCA-8610).
+      attestations: 'read'
 
     runs-on: ubuntu-latest
     # Healthy runs take ~14 min (build ~12, verify ~4) on 50% rolls; a prod worker
@@ -368,6 +524,7 @@ jobs:
           DEPLOY_REF: ${{ github.event.inputs.branch }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
           MODE: ${{ inputs.mode }}
+          PINNED_SOURCE: ${{ needs.batch-worker-provenance.outputs.source_sha }}
         run: |
           set -euo pipefail
           if [[ "$DEPLOY_ENVIRONMENT" == prod ]]; then
@@ -376,7 +533,10 @@ jobs:
             fi
             git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
             source_sha=$(git rev-parse origin/main)
-            if [[ "$DEPLOY_REF" != main ]]; then
+            if [[ -n "${PINNED_SOURCE:-}" ]]; then
+              # The provenance job built and signed this exact commit; deploy the same source.
+              source_sha="$PINNED_SOURCE"
+            elif [[ "$DEPLOY_REF" != main ]]; then
               [[ "$DEPLOY_REF" =~ ^[0-9a-f]{40}$ ]] || { echo "Production source must be main or a full merged SHA" >&2; exit 1; }
               source_sha="$DEPLOY_REF"
             fi
@@ -528,9 +688,11 @@ jobs:
       - run: gcloud auth configure-docker
         if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
 
+      # Production batch-pipeline-worker builds happen in batch-worker-provenance, where the
+      # attestations write token is scoped. Every other service and development run builds here.
       - name: Build and Push Docker image
         id: build
-        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
+        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
@@ -571,16 +733,6 @@ jobs:
             fi
           fi
 
-      # Sigstore-signed provenance for the pushed digest, so admission can bind a digest to this
-      # workflow on main. A label cannot forge it and a dev-branch run cannot produce it.
-      - name: Attest batch worker build provenance
-        if: github.event.inputs.environment == 'prod' && env.SERVICE == 'batch-pipeline-worker' && steps.build.outputs.image_digest != '' && inputs.worker_dry_run != true
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-name: ${{ steps.target.outputs.image_repository }}
-          subject-digest: ${{ steps.build.outputs.image_digest }}
-          push-to-registry: false
-
       - name: Verify promoted worker digest
         id: promote
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest != ''
@@ -607,9 +759,9 @@ jobs:
             --labels-json "$RUNNER_TEMP/worker-labels.json" --sha "$(git rev-parse HEAD)"
           echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
 
-      # Every image-moving path (Helm rebuild or digest promotion, an independent repair pin in the
-      # source values, preserve-live forward/rollback/dry-run) admits each distinct digest by
-      # provenance plus the in-image release/hold probe while the trusted floor exists. Each write
+      # Each image-moving path (the batch-worker-provenance build, digest promotion, an independent
+      # repair pin in the source values, preserve-live forward/rollback/dry-run) admits every distinct
+      # digest by provenance plus the in-image release/hold probe while the trusted floor exists. Each write
       # step below requires this step's success. Depth and env modes never change an image.
       # PRODUCER_PROOF_FLOOR_REQUIRED stays "0" until the floor PR (after C0 SERVING and its 24 h
       # readback) adds the floor file and sets it to "1"; from then on a missing or lowered floor
@@ -630,7 +782,7 @@ jobs:
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
+          IMAGE_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
         run: |
           set -euo pipefail
           if [[ "$DEPLOY_ENVIRONMENT" != prod || "$SERVICE" != batch-pipeline-worker ]]; then
@@ -741,11 +893,11 @@ jobs:
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
           TARGET_VALUES_OVERLAY: ${{ steps.target.outputs.values_overlay }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest }}
+          IMAGE_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
-              -f "./$TARGET_VALUES" --set-string "image.digest=${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
+              -f "./$TARGET_VALUES" --set-string "image.digest=${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
             if [[ "$DEPLOY_ENV" == "prod" ]]; then
               # The helper qualifies the external HPA metric while the fallback
@@ -808,7 +960,7 @@ jobs:
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
+          IMAGE_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
         run: |
           set -euo pipefail
           umask 077
@@ -843,7 +995,7 @@ jobs:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
           DEPLOY_ENV: ${{ vars.ENV }}
           TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
-          EXPECTED_DIGEST: ${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
+          EXPECTED_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
         run: |
           rollout_timeout=600s

@@ -332,13 +332,24 @@ def test_floor_required_flag_pinned_in_workflow():
     assert not (ROOT / 'backend/charts/batch-pipeline-worker/producer-proof-floor.json').exists()
 
 
-def test_build_provenance_is_attested_for_prod_worker_digests():
+def test_build_provenance_is_attested_in_the_protected_job_only():
+    # David's approval (2026-12-11T20:02Z, R-20261022-01) scopes `attestations: write` to the
+    # protected production batch-worker provenance operation, never the shared deploy job.
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    assert workflow['jobs']['deploy']['permissions']['attestations'] == 'write'
-    step = _steps()['Attest batch worker build provenance']
+    provenance = workflow['jobs']['batch-worker-provenance']
+    assert provenance['permissions'] == {'contents': 'read', 'id-token': 'write', 'attestations': 'write'}
+    assert "github.event.inputs.service == 'batch-pipeline-worker'" in provenance['if']
+    assert "github.event.inputs.environment == 'prod'" in provenance['if']
+    assert 'inputs.worker_dry_run != true' in provenance['if']
+    assert workflow['jobs']['deploy']['permissions']['attestations'] == 'read'
+    assert workflow['jobs']['deploy']['needs'] == ['batch-worker-provenance']
+    step = next(s for s in provenance['steps'] if s.get('name') == 'Attest batch worker build provenance')
     assert step['uses'].startswith('actions/attest-build-provenance@')
     assert step['with']['subject-digest'] == '${{ steps.build.outputs.image_digest }}'
-    assert "env.SERVICE == 'batch-pipeline-worker'" in step['if']
+    # A fresh signed digest is the one the deploy job admits and rolls; a promoted digest was
+    # signed when it was published and is verified from its own attestation.
+    for name in ('Deploy Diarizer to GKE cluster using Helm', 'Deploy worker image preserving live runtime'):
+        assert 'needs.batch-worker-provenance.outputs.image_digest ||' in _steps()[name]['env']['IMAGE_DIGEST'], name
 
 
 def test_helm_path_renders_with_the_deploy_arguments_and_admits_the_repair_pin(floor, capsys):
