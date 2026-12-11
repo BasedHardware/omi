@@ -251,6 +251,7 @@ This replaces the batch at `mcp_api_key.py:464-511`. Its inputs are `Principal.T
    - If any repair is needed, the grant is not current, or `last_used_at` is null: commit nothing, skip step 4 and go to step 5. Python repairs the key the next time it authenticates it (D2).
    - Otherwise, update **only** `{last_used_at: now}`. The touch never writes `id`, `app_id`, `scopes` or `explicit_scopes`. It never writes any value carried on the principal.
 4. **Fill, only if `Key.Fill` is true.** Fill both positive-cache keys with Python's `_FILL_IF_ACTIVE` Lua script and a TTL of 3600 (`api_key_cache.py:25-31,74-78`).
+   - Before filling, Go asserts that the step-2 document's `user_id` equals `Principal.Tenant` and its `hashed_key` equals `Key.Hash`; on a mismatch it skips the fill.
    - The `mcp_api_key_auth:{hash}` value is `json.dumps` with Python's default separators and key order (`backend/database/redis_db.py:855-864`): `{"user_id", "scopes", "key_id", "app_id", "memory_grant_seeded": true, "auth_context_version": 3}`. Add `"agent": agent_for_key_name(name)` only when it is nonempty.
    - `scopes`, `app_id` and `name` come from the document read in step 2, not from the principal.
    - The legacy `mcp_api_key:{hash}` value is the uid.
@@ -326,7 +327,7 @@ No route calls an LLM, the vector index or an external API. Go adds one Firestor
 | D2 | The touch runs after admission, and only for `Fresh` keys. It writes `last_used_at` only for keys that need no repair and have been used before. For any other key it checks existence and writes nothing. Refused requests do not update `last_used_at`. Legacy-key repair and first-use telemetry stay with Python until the [product-event request](requests/key-first-use-event.md) lands. | A key used only on Go routes keeps its stored `last_used_at`, so the ramp waits on that request. |
 | D3 | Goal and action-item reads take one fenced snapshot. | Python streams outside a transaction. |
 | D4 | A cache hit reads the marker twice, not three times. | `read_context` re-reads the marker. |
-| D5 | An unknown revocation-marker reply during authentication, with the key document found in Firestore, or during the touch, answers 503 `auth_unavailable` with `Retry-After: 1` (fail closed). | see SCA-8351 |
+| D5 | An unknown revocation-marker reply during authentication, with the key document found in Firestore, or during the touch, answers 503 `auth_unavailable` with `Retry-After: 1` (fail closed). | Python reloads without the positive cache and lets the Firestore record decide (`mcp_api_key.py:384-389,432-433`). Go applies D1's rule to every unknown auth dependency. |
 | D6 | `limit` or `offset` that does not fit in a signed 64-bit integer answers 422. **Required parity case**, pinned as an expected divergence: `limit=10**30`. Python answers 200 with a page of at most 500 rows. Go answers 422. | Python ints are unbounded, so `min(limit, 500)` clamps. |
 
 ## Subtract
