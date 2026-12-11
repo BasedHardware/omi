@@ -74,18 +74,33 @@ class _Doc:
 class _Query:
     def __init__(self, docs):
         self.docs = docs
+        self.orders = []
+        self.page_size = None
 
     def where(self, **_kwargs):
         return self
 
-    def order_by(self, *_args, **_kwargs):
+    def order_by(self, field, **_kwargs):
+        self.orders.append(field)
         return self
 
-    def limit(self, _n):
+    def limit(self, n):
+        self.page_size = n
         return self
+
+    def start_after(self, cursor):
+        assert self.orders == ['start_time', '__name__']
+        cursor_key = self._key(cursor)
+        page = _Query([doc for doc in self.docs if self._key(doc) > cursor_key])
+        page.orders = self.orders
+        return page.limit(self.page_size)
+
+    @staticmethod
+    def _key(doc):
+        return doc.to_dict().get('start_time', NOW), doc.id
 
     def stream(self):
-        return iter(self.docs)
+        return iter(sorted(self.docs, key=self._key)[: self.page_size])
 
 
 class _Batch:
@@ -118,6 +133,32 @@ def test_mark_device_meetings_removed_tombstones_only_missing_same_source_rows(m
     assert marked == 1
     assert batch.updates == [('b', {'removed_at': NOW})]
     assert batch.committed
+
+
+def test_reconcile_reaches_removed_events_after_a_full_page_with_the_same_start(monkeypatch):
+    docs = [
+        _Doc(doc_id, {'calendar_source': 'ios_calendar', 'calendar_event_id': doc_id, 'start_time': NOW})
+        for doc_id in ('e', 'd', 'c', 'b', 'a')
+    ]
+    batches = []
+
+    def create_batch():
+        batch = _Batch()
+        batches.append(batch)
+        return batch
+
+    monkeypatch.setattr(calendar_db, '_get_meetings_collection', lambda _uid: _Query(docs))
+    monkeypatch.setattr(calendar_db, 'db', SimpleNamespace(batch=create_batch))
+
+    marked = calendar_db.mark_device_meetings_removed(
+        'owner', 'ios_calendar', NOW, NOW + timedelta(days=14), {'a', 'b', 'd'}, NOW, scan_limit=2
+    )
+
+    assert marked == 2
+    assert [batch.updates for batch in batches if batch.committed] == [
+        [('c', {'removed_at': NOW})],
+        [('e', {'removed_at': NOW})],
+    ]
 
 
 def test_tombstoned_meetings_are_left_out_of_linking_and_listing(monkeypatch):
