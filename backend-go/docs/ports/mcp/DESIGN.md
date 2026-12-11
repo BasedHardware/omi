@@ -16,7 +16,7 @@ Lane `gp-35-mcp`, unit `mcp`. Go packages: `internal/api/mcprest` (routes, wire,
 - `backend/database/mcp_api_key.py` gained a memory-grant delete fix at `:171-184`, outside the auth path. Every later line moved down by 7. Citations here use the `eac3c43b5b1d` numbering.
 - `backend/route_policy_manifest.yaml` gained one unrelated route.
 
-Status: design only. No code exists yet.
+Slice 1 is staged. The [handoff](requests/slice-1-staging.md) tracks the remaining wiring and rollout gates. The parity review used Python at `9c0b5cd8a669` and Go integration at `4eea163ae93f`. The original revision references below describe the design baseline.
 
 SECURITY-FINDING: count=7 (redacted — see private tracker SCA-8351)
 
@@ -48,6 +48,7 @@ Neither route runs `with_rate_limit`. Both take the `mcp:read` charge from `requ
 ### Response projection (`internal/api/mcprest/rules`)
 
 - **Action item.** `clean_action_item` (`backend/utils/mcp_data.py:51-69`) is projected through `SimpleActionItem`. The output has exactly `id, description, completed, created_at, due_at, completed_at, conversation_id, source, updated_at, deleted`, with null for missing fields. `due`, `reminder_origin` and `creation_receipt` are dropped by `response_model`.
+  - `database/action_item_codec.py:87` prepares stored rows first. Missing or null completion derives from status. Missing source defaults to `legacy`, while explicit null allows the conversation fallback. Nonempty ISO strings are normalized to UTC and malformed ones are dropped before response validation.
   - If `is_locked` is set and the description is longer than 70 code points, it is cut to 70 code points plus `...`.
   - `source` follows `action_item_source` (`mcp_data.py:110-120`) over the selected fields only. `chat_session_id`, `message_id` and `manually_added` are never selected, so those branches cannot fire.
   - A row that fails `SimpleActionItem` validation is skipped (`mcp.py:929-945`). The skip happens after the cursor is computed (see the cursor codec), so a skipped row never moves the cursor.
@@ -56,7 +57,7 @@ Neither route runs `with_rate_limit`. Both take the `mcp:read` charge from `requ
   1. **Per-row skip.** Each streamed row is normalized on its own. If `normalize_goal_storage` raises `AttributeError`, `TypeError` or `ValueError`, the row is skipped (`goals.py:399-405`). That includes failures inside metric parsing (`_metric_from_storage`, `goals.py:352`), not only a non-list `success_criteria` (`:356-357`). Go's `normalized` must report a skip for exactly the inputs where Python raises one of those three classes. A store read error still fails the request.
   2. **Second active filter.** When `include_inactive` is false, rows whose normalized `is_active` is false are dropped after normalization (`goals.py:461-462`). Normalization recomputes `is_active` from `status` (`:375`), so a row stored with `is_active == true` but status `achieved` or `abandoned` is dropped.
   3. **Sort.** The key is the coerced `created_at`, with missing values as `datetime.min` (`goals.py:258-259`). Python sorts with `sort(..., reverse=True)` (`:463`), which is stable: rows with equal keys keep stream order. Go uses `sort.SliceStable` with a strict "later than" comparator. Go must never sort ascending and then reverse, because that would invert ties.
-- **Encoding.** Datetimes are serialized the way FastAPI `jsonable_encoder` writes them. The parity cases pin this, not this prose.
+- **Encoding.** Both routes use FastAPI response models. Pydantic writes UTC timestamps with `Z` and six fractional digits when microseconds are nonzero. Cursor fingerprints still use Python `isoformat()`.
 
 ### Cursor codec (`rules`, pure)
 
@@ -79,6 +80,8 @@ The cursor is `base64url(json({"v":1,"k":kind,"u":uid,"p":position,"f":fp}))` wi
 
 - A Python-minted token resumes at offset 100 on Go.
 - Go mints the same token string for the same inputs, and Python accepts it.
+
+Firestore `DatetimeWithNanoseconds.rfc3339()` emits `.000000Z` for a whole second and strips trailing fractional zeros for nonzero nanoseconds. Use the unmodified timestamp for sync resume.
 
 Go's `isoformat` must match Python's exactly. That means `+00:00` for UTC, microseconds only when they are nonzero (6 digits), no offset for a naive value, and `±HH:MM[:SS]` offsets.
 
@@ -117,7 +120,7 @@ The authenticator tracks `Fill`, which starts true. It is Python's `cache_availa
 
 - A marker read during this authentication returns unknown.
 - The cache read fails (a Redis error).
-- The cache entry is present but is not JSON, or is not a JSON object.
+- The nonempty cache entry is invalid UTF-8, invalid JSON or not a JSON object. A missing or empty entry triggers the legacy lookup. Invalid UTF-8 in that legacy value also disables fill.
 
 Python returns `ApiKeyCacheReadMode.ERROR` in those cache cases (`backend/database/api_key_cache.py:81-117`).
 

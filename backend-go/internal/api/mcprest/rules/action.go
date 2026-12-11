@@ -3,6 +3,7 @@ package rules
 import (
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -48,7 +49,12 @@ func Truthy(value any) bool {
 	}
 }
 
-// ProjectActionItem validates and projects one prepared row.
+// Strip matches Python str.strip, including the ASCII information separators.
+func Strip(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f })
+}
+
+// ProjectActionItem applies the read defaults to stored or already prepared rows.
 func ProjectActionItem(row map[string]any, sync bool) (ActionItem, bool) {
 	id, ok := textField(row, "id")
 	if !ok {
@@ -64,7 +70,11 @@ func ProjectActionItem(row map[string]any, sync bool) (ActionItem, bool) {
 	if Truthy(row["is_locked"]) && utf8.RuneCountInString(description) > 70 {
 		description = string([]rune(description)[:70]) + "..."
 	}
-	item := ActionItem{ID: id, Description: description, Completed: Truthy(row["completed"]), Source: actionSource(row)}
+	done := Truthy(row["completed"])
+	if row["completed"] == nil {
+		done = row["status"] == "completed"
+	}
+	item := ActionItem{ID: id, Description: description, Completed: done, Source: actionSource(row)}
 	created, cOK := rowDate(row["created_at"])
 	due, dOK := rowDate(row["due_at"])
 	completed, fOK := rowDate(row["completed_at"])
@@ -96,7 +106,10 @@ func textField(row map[string]any, field string) (string, bool) {
 }
 
 func actionSource(row map[string]any) string {
-	if source, ok := row["source"].(string); ok && strings.TrimSpace(source) != "" {
+	if _, present := row["source"]; !present {
+		return "legacy"
+	}
+	if source, ok := row["source"].(string); ok && Strip(source) != "" {
 		return source
 	}
 	if Truthy(row["conversation_id"]) {
@@ -112,9 +125,21 @@ func rowDate(value any) (*string, bool) {
 	case nil:
 		return nil, true
 	case time.Time:
-		date, ok = DateTime{Time: raw, Aware: true}, true
+		date, ok = DateTime{Time: raw.UTC(), Aware: true}, true
 	case string:
-		date, ok = ParseDateTime(raw)
+		// prepare_action_item_for_read drops malformed nonempty strings.
+		if raw == "" {
+			return nil, false
+		}
+		parsed, valid := ParseISO(strings.ReplaceAll(raw, "Z", "+00:00"))
+		if !valid {
+			return nil, true
+		}
+		at := parsed.Instant().UTC()
+		if at.Year() < 1 || at.Year() > 9999 {
+			return nil, true
+		}
+		date, ok = DateTime{Time: at, Aware: true}, true
 	case int64:
 		date, ok = epochDateTime(float64(raw))
 	case int:
@@ -125,9 +150,6 @@ func rowDate(value any) (*string, bool) {
 	if !ok {
 		return nil, false
 	}
-	wire := date.ISOFormat()
-	if rest, found := strings.CutSuffix(wire, "+00:00"); found {
-		wire = rest + "Z"
-	}
+	wire := wireUTC(date.Instant())
 	return &wire, true
 }

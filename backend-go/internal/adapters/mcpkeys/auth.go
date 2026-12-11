@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest"
+	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
@@ -104,7 +105,7 @@ func identity(uid, app, id, hash string, scopes []string, fresh, fill bool) Iden
 }
 
 func userID(value any) string {
-	if s, ok := value.(string); ok && s == strings.TrimSpace(s) && !rawKeyText.MatchString(s) {
+	if s, ok := value.(string); ok && s == rules.Strip(s) && !rawKeyText.MatchString(s) {
 		return s
 	}
 	return ""

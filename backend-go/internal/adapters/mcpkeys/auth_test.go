@@ -180,3 +180,30 @@ func refusedDetail(refused *apix.Error) string {
 	}
 	return ""
 }
+
+func TestStoredIdentityFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		user, app any
+		missing   bool
+		want      string
+	}{
+		{uid, nil, true, "mcp-api"}, {uid, nil, false, ""}, {uid, "a" + strings.Repeat("_", 127), false, "a" + strings.Repeat("_", 127)},
+		{uid, strings.Repeat("a", 129), false, ""}, {uid, "bad.name", false, ""}, {uid + "\x1c", app, false, ""},
+		{uid + " ", app, false, ""}, {nil, app, false, ""}, {uid, "", false, ""},
+	} {
+		fields := map[string]any{"user_id": tc.user, "app_id": tc.app}
+		if tc.missing {
+			delete(fields, "app_id")
+		}
+		redis := &scriptRedis{t: t, next: []redisReply{missing(markerKey(digest)), stringReply(contextKey(digest), "{}"), missing(markerKey(digest))}}
+		got, refused := New(Config{Docs: &authDocuments{t: t, fields: fields}, Redis: redis}).Authenticate(t.Context(), authInput(bearer))
+		if tc.want == "" {
+			if refused == nil || refused.Status != 401 {
+				t.Errorf("expected invalid metadata refusal, got %v", refused)
+			}
+		} else if refused != nil || got.Key.App != tc.want || got.Principal.RateKey != "mcp:"+uid+":"+tc.want+":"+id {
+			t.Errorf("incorrect app identity: %+v %v", got, refused)
+		}
+	}
+}

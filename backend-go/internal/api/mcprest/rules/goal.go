@@ -233,7 +233,8 @@ func applyMetric(goal, metric map[string]any) {
 func GoalWire(value any) any {
 	switch v := value.(type) {
 	case time.Time:
-		return DateTime{Time: v, Aware: true}.ISOFormat()
+		// List[Dict[str, Any]] is serialized by Pydantic in JSON mode.
+		return wireUTC(v)
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, field := range v {

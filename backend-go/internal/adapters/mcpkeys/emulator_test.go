@@ -282,3 +282,22 @@ func assertOnlyTimestamp(t *testing.T, before, after map[string]any, want time.T
 func sameValue(a, b any) bool {
 	return fmt.Sprintf("%#v", a) == fmt.Sprintf("%#v", b)
 }
+
+func TestRedisContextDecoding(t *testing.T) {
+	valid := cacheJSON(uid, id, app, "manual_key", []string{"goals.read"})
+	t.Parallel()
+	redis := redistest.Open(t, os.Getenv)
+	auth := New(Config{Redis: redis})
+	for _, tc := range []struct {
+		raw, legacy string
+		fill        bool
+	}{
+		{"", uid, true}, {"", "\xff", false}, {valid[:1] + "\"extra\":\"\xff\"," + valid[1:], uid, false},
+	} {
+		command(t, redis, "SET", contextKey("context-decoding"), tc.raw)
+		command(t, redis, "SET", legacyKey("context-decoding"), tc.legacy)
+		if got, fill := auth.cached(t.Context(), "context-decoding"); got.Key.ID != "" || fill != tc.fill {
+			t.Errorf("cache hit=%v fill=%v want miss fill=%v", got.Key.ID != "", fill, tc.fill)
+		}
+	}
+}

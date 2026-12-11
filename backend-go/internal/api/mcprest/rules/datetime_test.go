@@ -58,3 +58,12 @@ func TestPydanticDateTimeAndInstant(t *testing.T) {
 		t.Fatalf("instant %s want %s", d.Instant(), want)
 	}
 }
+
+func TestDueDateSingleZone(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"2026-01-01T00:00z+0100", "2026-01-01T00:00Z0100", "2026-01-01T00:00+01:0:"} {
+		if _, ok := ParseDateTime(raw); ok {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}

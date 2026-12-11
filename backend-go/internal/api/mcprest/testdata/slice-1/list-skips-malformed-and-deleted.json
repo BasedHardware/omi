@@ -29,11 +29,12 @@
       "description": "🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂🙂",
       "completed": true,
       "conversation_id": "conv-1",
+      "source": null,
       "is_locked": true
     },
     {
       "id": "broken",
-      "due_at": "broken"
+      "conversation_id": 77
     },
     {
       "id": "lookahead"

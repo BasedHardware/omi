@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 )
@@ -50,12 +51,12 @@ func (a *Authenticator) cached(ctx context.Context, hash string) (Identity, bool
 	if err != nil {
 		return Identity{}, false
 	}
-	if value.Nil {
-		_, err := a.cfg.Redis.Do(ctx, "GET", legacyKey(hash))
-		return Identity{}, err == nil
+	if value.Nil || value.Str == "" {
+		legacy, err := a.cfg.Redis.Do(ctx, "GET", legacyKey(hash))
+		return Identity{}, err == nil && utf8.ValidString(legacy.Str)
 	}
 	var doc map[string]any
-	if json.Unmarshal([]byte(value.Str), &doc) != nil || doc == nil {
+	if !utf8.ValidString(value.Str) || json.Unmarshal([]byte(value.Str), &doc) != nil || doc == nil {
 		return Identity{}, false
 	}
 	id, hasID := doc["key_id"].(string)

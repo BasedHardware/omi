@@ -14,7 +14,7 @@
       "due_at": null,
       "completed_at": null,
       "conversation_id": null,
-      "source": "unknown",
+      "source": "legacy",
       "updated_at": null,
       "deleted": null
     }

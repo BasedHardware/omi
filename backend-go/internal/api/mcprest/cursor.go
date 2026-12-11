@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 )
@@ -57,7 +58,12 @@ func EncodeOffset(uid, fp string, offset int) string {
 
 // EncodeKeyset mints a cursor from the last stored row, preserving nanoseconds.
 func EncodeKeyset(uid, fp string, position Keyset) string {
-	return encodeCursor(uid, fp, `{"ts":`+rules.ASCIIQuote(position.At.UTC().Format(time.RFC3339Nano))+`,"id":`+rules.ASCIIQuote(position.ID)+"}")
+	// DatetimeWithNanoseconds.rfc3339 delegates whole seconds to to_rfc3339.
+	layout := time.RFC3339Nano
+	if position.At.Nanosecond() == 0 {
+		layout = "2006-01-02T15:04:05.000000Z"
+	}
+	return encodeCursor(uid, fp, `{"ts":`+rules.ASCIIQuote(position.At.UTC().Format(layout))+`,"id":`+rules.ASCIIQuote(position.ID)+"}")
 }
 
 func encodeCursor(uid, fp, position string) string {
@@ -70,7 +76,7 @@ func decodeCursor(token, uid, fp string) (map[string]json.RawMessage, error) {
 		return nil, ErrCursor
 	}
 	data, err := base64.RawURLEncoding.Strict().DecodeString(token)
-	if err != nil {
+	if err != nil || !utf8.Valid(data) {
 		return nil, ErrCursor
 	}
 	// Map lookups preserve Python's case-sensitive JSON names.
@@ -115,11 +121,11 @@ func DecodeKeyset(token, uid, fp string) (Keyset, error) {
 		return Keyset{}, err
 	}
 	stamp, id := stringField(position, "ts"), stringField(position, "id")
-	if strings.TrimSpace(id) == "" || strings.Contains(id, "/") {
+	if rules.Strip(id) == "" || strings.Contains(id, "/") {
 		return Keyset{}, ErrCursor
 	}
 	if strings.HasSuffix(stamp, "Z") && !strings.Contains(stamp, ",") {
-		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil && at.Year() > 0 {
 			return Keyset{At: at, ID: id}, nil
 		}
 	}

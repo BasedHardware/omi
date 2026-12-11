@@ -209,3 +209,39 @@ func TestLimiterAndIndexRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestListQueryLimits(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		params        string
+		limit, offset int
+	}{
+		{"limit=-1&offset=-1", 2, 0},
+		{"limit=4&limit=5_01.00&offset=9223372036854775807", 501, 2000},
+		{"limit=1&offset=1999", 2, 1999},
+	} {
+		s := &services{}
+		rec := serve(t, s, itemsPath+"?"+tc.params, []string{"action_items.read"}, true, false)
+		if rec.Code != 200 || s.filter.Limit != tc.limit || s.filter.Offset != tc.offset {
+			t.Errorf("%s: %d %+v", tc.params, rec.Code, s.filter)
+		}
+	}
+}
+
+func TestDateValidationDetails(t *testing.T) {
+	t.Parallel()
+	for raw, msg := range map[string]string{
+		"bad":                   "input is too short",
+		"2026-02-29":            "day value is outside expected range",
+		"2026-13-01":            "month value is outside expected range of 1-12",
+		"2026/01/01":            "invalid date separator, expected `-`",
+		"2026-01-01T00:00Z0000": "unexpected extra characters at the end of the input",
+		"0000-01-01":            "year 0 is out of range",
+	} {
+		s := &services{}
+		rec := serve(t, s, itemsPath+"?due_start_date="+raw, []string{"action_items.read"}, true, false)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"ctx":{"error":"`+msg+`"}`) || !slices.Equal(s.log, []string{"auth", "gate", "limiter", "touch"}) {
+			t.Errorf("%s: %d %s %v", raw, rec.Code, rec.Body, s.log)
+		}
+	}
+}

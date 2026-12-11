@@ -14,7 +14,7 @@ func (d Deps) goals(ctx context.Context, call apix.Call, key KeyRef, in apix.Inp
 	q := query{in: in}
 	inactive := q.flag("include_inactive")
 	if len(q.issues) != 0 {
-		return apix.Output{}, apix.Invalid(q.issues...)
+		return apix.Output{}, q.invalid()
 	}
 	rows, err := d.Goals.StoredList(ctx, call, inactive != nil && *inactive)
 	if err != nil {
@@ -34,7 +34,7 @@ func (d Deps) actionItems(ctx context.Context, call apix.Call, key KeyRef, in ap
 	decoder := query{in: in}
 	q := decoder.action()
 	if len(decoder.issues) != 0 {
-		return apix.Output{}, apix.Invalid(decoder.issues...)
+		return apix.Output{}, decoder.invalid()
 	}
 	if q.updatedSince != nil {
 		return d.syncPage(ctx, call, q)
@@ -68,6 +68,9 @@ func (d Deps) listPage(ctx context.Context, call apix.Call, q actionQuery) (apix
 		}
 		filter.Offset = offset
 	}
+	// Python caps demand at 2,000 before slicing. Saturate here so the
+	// shared reader can add the lookahead without overflowing an int.
+	filter.Offset = min(filter.Offset, 2000)
 	fetched, err := d.ActionItems.List(ctx, call, filter)
 	if err != nil {
 		return apix.Output{}, actionReadError(err)

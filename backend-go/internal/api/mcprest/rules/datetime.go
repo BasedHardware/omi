@@ -46,6 +46,11 @@ func (d DateTime) ISOFormat() string {
 	return stamp + zone
 }
 
+func wireUTC(at time.Time) string {
+	stamp := DateTime{Time: at.UTC()}
+	return stamp.ISOFormat() + "Z"
+}
+
 // ParseISO accepts the calendar and week date forms of datetime.fromisoformat.
 func ParseISO(input string) (DateTime, bool) {
 	date, rest, ok := isoDate(input)
@@ -148,6 +153,9 @@ func isoClock(s string, offset bool) (hour, minute, second, nano int, valid bool
 		if whole[2] != ':' || len(whole) == 8 && whole[5] != ':' {
 			return 0, 0, 0, 0, false
 		}
+		if strings.Count(whole, ":") != (len(whole)-2)/3 {
+			return 0, 0, 0, 0, false
+		}
 		whole = strings.ReplaceAll(whole, ":", "")
 	}
 	if len(whole) != 2 && len(whole) != 4 && len(whole) != 6 {
@@ -209,13 +217,16 @@ func pydanticISO(s string) (DateTime, bool) {
 	}
 	clock, zone, aware := splitZone(strings.ReplaceAll(s[11:], "−", "-"))
 	if clean, found := strings.CutSuffix(clock, "z"); found {
+		if aware {
+			return DateTime{}, false
+		}
 		clock, zone, aware = clean, "Z", true
 	}
 	if len(clock) != 5 && (len(clock) < 8 || clock[5] != ':') {
 		return DateTime{}, false
 	}
 	if aware {
-		if zone != "Z" && len(zone) != 5 && len(zone) != 6 {
+		if zone != "Z" && (zone[0] == 'Z' || len(zone) != 5 && len(zone) != 6) {
 			return DateTime{}, false
 		}
 		if _, _, ok := isoOffset(zone, true); !ok {

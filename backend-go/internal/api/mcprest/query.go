@@ -3,6 +3,7 @@ package mcprest
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -10,7 +11,7 @@ import (
 
 type query struct {
 	in     apix.Input
-	issues []apix.Issue
+	issues []map[string]any
 }
 
 func (q *query) last(name string) *string {
@@ -22,7 +23,12 @@ func (q *query) last(name string) *string {
 }
 
 func (q *query) issue(name, kind, message, input string) {
-	q.issues = append(q.issues, apix.Issue{Type: kind, Loc: []any{"query", name}, Msg: message, Input: input})
+	q.issues = append(q.issues, map[string]any{"type": kind, "loc": []string{"query", name}, "msg": message, "input": input})
+}
+
+// Date errors carry Pydantic's ctx.error, which apix.Issue does not expose.
+func (q *query) invalid() *apix.Error {
+	return &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: q.issues}
 }
 
 func (q *query) flag(name string) *bool {
@@ -82,10 +88,46 @@ func (q *query) datetime(name string) *rules.DateTime {
 	}
 	value, ok := rules.ParseDateTime(*raw)
 	if !ok {
-		q.issue(name, "datetime_from_date_parsing", "Input should be a valid datetime or date", *raw)
+		reason := dateError(*raw)
+		kind, prefix := "datetime_from_date_parsing", "Input should be a valid datetime or date, "
+		if reason == "year 0 is out of range" {
+			kind, prefix = "datetime_parsing", "Input should be a valid datetime, "
+		}
+		q.issue(name, kind, prefix+reason, *raw)
+		q.issues[len(q.issues)-1]["ctx"] = map[string]string{"error": reason}
 		return nil
 	}
 	return &value
+}
+
+// Pydantic retries a failed datetime as a calendar date and reports that error.
+func dateError(s string) string {
+	const separator = "invalid date separator, expected `-`"
+	switch {
+	case len(s) < 10:
+		return "input is too short"
+	case strings.Trim(s[:4], "0123456789") != "":
+		return "invalid character in year"
+	case s[4] != '-':
+		return separator
+	case strings.Trim(s[5:7], "0123456789") != "":
+		return "invalid character in month"
+	case s[7] != '-':
+		return separator
+	case strings.Trim(s[8:10], "0123456789") != "":
+		return "invalid character in day"
+	case s[5:7] < "01" || s[5:7] > "12":
+		return "month value is outside expected range of 1-12"
+	}
+	if _, err := time.Parse("2006-01-02", s[:10]); err != nil {
+		return "day value is outside expected range"
+	}
+	if s[:4] == "0000" {
+		if _, ok := rules.ParseDateTime("2000" + s[4:]); ok {
+			return "year 0 is out of range"
+		}
+	}
+	return "unexpected extra characters at the end of the input"
 }
 
 type actionQuery struct {
@@ -104,7 +146,7 @@ func (q *query) action() actionQuery {
 }
 
 func parseSince(input string) (rules.DateTime, error) {
-	if strings.TrimSpace(input) == "" {
+	if rules.Strip(input) == "" {
 		return rules.DateTime{}, badRequest("Invalid updated_since format: empty value. Expected ISO 8601 with a timezone offset.")
 	}
 	since, ok := rules.ParseISO(strings.ReplaceAll(input, "Z", "+00:00"))

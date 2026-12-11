@@ -1,0 +1,12 @@
+{
+  "path": "/v1/mcp/action-items",
+  "scopes": ["action_items.read"],
+  "status": 200,
+  "limit": 101,
+  "rows": [
+    {"id":"old","completed":null,"status":"completed","due_at":"broken","created_at":"2026-01-01T02:00:00+02:00","completed_at":"20260102"}
+  ],
+  "body": [
+    {"id":"old","description":"","completed":true,"created_at":"2026-01-01T00:00:00Z","due_at":null,"completed_at":"2026-01-02T00:00:00Z","conversation_id":null,"source":"legacy","updated_at":null,"deleted":null}
+  ]
+}

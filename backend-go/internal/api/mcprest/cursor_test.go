@@ -85,3 +85,34 @@ func TestNanoKeysetAndASCII(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestPythonCursorEdges(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{0, 100000} {
+		if got, err := DecodeOffset(EncodeOffset("u", "fp", n), "u", "fp"); err != nil || got != n {
+			t.Errorf("offset %d: %d %v", n, got, err)
+		}
+	}
+	const stamp = "2026-01-02T12:00:00.000000Z"
+	if got := EncodeKeyset("u", "fp", Keyset{At: time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC), ID: "a"}); got != encodeCursor("u", "fp", `{"ts":"`+stamp+`","id":"a"}`) {
+		t.Error("whole second must include six zeros")
+	}
+	for _, p := range []string{`{"ts":"0000-01-01T00:00:00Z","id":"a"}`, `{"ts":"2026-01-01T00:00:00Z","id":"\u001c"}`, `{"ts":"2026-01-01T00:00:00Z","id":"` + "\xff" + `"}`} {
+		if _, err := DecodeKeyset(encodeCursor("u", "fp", p), "u", "fp"); err == nil {
+			t.Errorf("accepted %q", p)
+		}
+	}
+}
+
+func TestCursorLengthBoundary(t *testing.T) {
+	t.Parallel()
+	raw := `{"v":1,"k":"rest_get_action_items","u":"u","f":"fp","p":{"offset":7}}`
+	raw += strings.Repeat(" ", 3072-len(raw))
+	token := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	if n, err := DecodeOffset(token, "u", "fp"); len(token) != 4096 || err != nil || n != 7 {
+		t.Fatalf("4096-char token: %d %v", n, err)
+	}
+	if _, err := DecodeOffset(base64.RawURLEncoding.EncodeToString([]byte(raw+" ")), "u", "fp"); err == nil {
+		t.Error("accepted oversized token")
+	}
+}
