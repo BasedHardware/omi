@@ -4,14 +4,7 @@ Lane `gp-43-desktop-proxy`, unit `desktop-proxy`. Wave 4. Python read at `origin
 
 Status: **design only.** This lane adds no Go, no cases and no mount. It made no production reads, so every production value below is marked unread.
 
-Revision 2 (2026-12-11), after the Opus design review:
-
-- Public wording is narrowed to contract statements (status, body, durability); review detail lives in SCA-8351.
-- Metering invariant 1 uses a server-derived metering idempotency key.
-- #14 billing rule: Go applies quota and rate limits whenever Omi pays for the upstream call, including the thinking-escalation lane.
-- Go returns a sanitized generic body for upstream transport errors (D-7).
-- The P-1 custody exception is stated in the custody table.
-- Route #11's input bounds and its gateway lane are listed; the owners of the other routers in `desktop_backend.py` are named.
+Rev 2: review dispositions are private.
 
 SECURITY-FINDING: count=9 (redacted — see private tracker SCA-8351)
 
@@ -57,7 +50,7 @@ Auth abbreviations:
 1. **gp-11 `gatewayd` serves** the surfaces in `requests/gateway-desktop-surfaces.md`.
 2. G1–G3 are ported or shown off.
 3. The entitlements and quota ports in `requests/entitlements-quota-port.md` are on the integration branch.
-4. An **Opus design review** of this document has passed, with the private findings in SCA-8351 dispositioned.
+4. An **Opus design review** of this document has passed, and the private findings behind the SECURITY-FINDING marker are dispositioned.
 
 ### Wire contracts that clients pin
 
@@ -101,14 +94,14 @@ Why this split was chosen:
 | --- | --- | --- | --- |
 | #11 screen-task gate | one LLM decision per frame | never | always `omi` (`desktop_task_gate.py:67`) |
 | #12, #13 Gemini proxy | text and embeddings through gateway lanes | Gemini models with an enrolled and validated Gemini key, except the explicit Luna alias, which is always Omi-paid (`desktop_proxy.py:1140`, `desktop_gemini_gateway.py:790-804`) | the validated request BYOK context |
-| #14 chat | managed gateway lanes, direct Anthropic when the gateway mode is off, and the thinking-escalation lane (`omi-luna-think`, `desktop_chat.py:285,307-312`), which is Omi-paid whether or not the user has an enrolled Anthropic key (`:1815-1818`) | direct Anthropic with an enrolled Anthropic key, only for a call that key pays for (`desktop_chat.py:1810-1820`) | the gateway mode switch, the alias and the validated BYOK context |
+| #14 chat | managed gateway lanes, direct Anthropic when the gateway mode is off, and the thinking-escalation lane (`omi-luna-think`, `desktop_chat.py:285,307-312`), which is always Omi-paid (`:1815-1818`) | direct Anthropic with an enrolled Anthropic key, only for a call that key pays for (`desktop_chat.py:1810-1820`) | the gateway mode switch, the alias and the validated BYOK context |
 | #15, #16 realtime | always: the minted credential is Omi's | never (`byok_exempt=False`) | fixed |
 
-**Billing rule.** Go applies quota and rate-limit enforcement to every call Omi pays for. The BYOK exemption applies only when the user's own key pays for that upstream call; the presence of an enrolled key does not exempt an Omi-paid call.
+**Billing rule.** Go applies quota and rate-limit enforcement to every call Omi pays for. The BYOK exemption applies only when the user's own key pays for that upstream call.
 
 ### Metering invariants Go must hold
 
-1. **One quota question per accepted turn, recorded exactly once.** It is recorded only after the upstream accepted the turn: after the first gateway byte, or after the Anthropic stream opened (`desktop_chat.py:1599`, `:1883`). No question is recorded for a refused or failed call. The writer is `database/llm_usage.py:335-388`, an event document plus a usage increment in one transaction. Go ports the writer as one adapter keyed by a **server-derived metering idempotency key**. Coordinating that key across both runtimes during a ramp is tracked in SCA-8351.
+1. **One quota question per accepted turn, recorded exactly once.** It is recorded only after the upstream accepted the turn: after the first gateway byte, or after the Anthropic stream opened (`desktop_chat.py:1599`, `:1883`). No question is recorded for a refused or failed call. The writer is `database/llm_usage.py:335-388`, an event document plus a usage increment in one transaction. Go ports the writer as one adapter keyed by a **server-derived metering idempotency key**.
 2. **The turn's token usage and its quota question commit in one transaction.** Python writes them separately on the chat route (`:1599` then `:1624`). It joins them only on the realtime route (`desktop_realtime.py:221-245`, `usage_update_for`). Go joins them everywhere (D-2).
 3. **Company cost is recorded once, by the side that paid.** For gateway lanes, `gatewayd` writes the priced attempt. The desktop unit writes token counts to `llm_usage` with `cost_status` `missing` or `partial`, plus web-search request cost (`desktop_chat.py:1212-1265`). It never writes a second priced copy. For direct Anthropic, the unit writes token counts and its own web-search cost. For BYOK, the unit writes the `byok_provider_cost` exclusion only (`:1213-1225`).
 4. **Rate limits use Python's Redis key shape** `rl:{policy}:{uid}` so counters are shared during a ramp. The burst and daily proxy limits and the chat limit are `SubjectCustom`, enforced in the unit, because their outage behaviour (`503`) and BYOK exemption are per request. The BYOK exemption follows the billing rule above: on #14 it applies only to a call the user's own key pays for, so the thinking-escalation lane and every other Omi-paid lane are quota-checked and rate-limited. The screen-task budgets are `SubjectCustom` with `OutageRefuse`.
@@ -134,7 +127,7 @@ The unit owns none of the plan arithmetic. An unavailable port answers exactly a
 | Company LLM keys (Anthropic, OpenAI, Vertex ADC, AI Studio) | the desktop-backend process environment | `gatewayd` only | `internal/api/desktop` has no config field for them, so a start-up check refuses one. The single, narrow exception is the P-1 fallback in the next row: only if gp-11 declines P-1, the two realtime mint keys (and no other company key) get `apid` config fields, used only by #15, and the start-up check admits exactly those two names |
 | Realtime mint keys `OPENAI_API_KEY`, `GEMINI_API_KEY` (`desktop_realtime.py:156,178`) | desktop-backend | **Slice 2a: `gatewayd`** behind a new service route that mints a client secret (proposal P-1 in `requests/gateway-desktop-surfaces.md`). If gp-11 declines, and only then, they go to two `apid` config fields with no `String()`, read once at start-up (the exception named in the row above) | minted tokens are returned once and never logged. Python stores `sha256(token)` as the session document id (`desktop_realtime.py:126-138`); Go stores the same digest and never the token |
 | BYOK user keys (`x-byok-*` headers, `utils/byok.py:99-105`) | a request contextvar, validated against enrolled fingerprints (`:239-296`) | a typed credential read (apix request #2 in `requests/apix-desktop-shell.md`), passed only to the gateway call | never persisted, logged or echoed. A key that did not validate is absent, never "present but unvalidated" |
-| `FIREBASE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` (`desktop_core.py:95-104`) | the environment, returned to the client | the same: two config fields | these keys exist to be shipped to the client; Go returns the same two configured values. Their configuration belongs to the key owner (see SCA-8351) |
+| `FIREBASE_API_KEY`, `GOOGLE_CALENDAR_API_KEY` (`desktop_core.py:95-104`) | the environment, returned to the client | the same: two config fields | these keys exist to be shipped to the client; Go returns the same two configured values. Their configuration is owned by the key owner |
 | `ADMIN_KEY` (uid-prefix auth) | `verify_token` | apix `AuthAdminKeyUID` (exists) | not this unit's to change |
 | `BYOK_FINGERPRINT_PEPPER` | `utils/byok.py:34` | G3 owner | not this unit's |
 
@@ -226,8 +219,8 @@ Paid calls per request are never more than Python's.
 | D-4 | Realtime logs the uid in failure lines (`desktop_realtime.py:145,302`) | Logs carry the request id and a pseudonymous owner id only | the logging rule | `desktop-realtime-logs-no-uid` |
 | D-5 | `runtime_implementation:"python"` | `"go"`. Clients do not branch on it; deploy verification reads it to tell the runtimes apart | truthful provenance | `desktop-health-runtime-go` |
 | D-6 | The BYOK Gemini direct call to AI Studio goes from the BFF (`desktop_proxy.py:415-420`) | Through `gatewayd` with forwarded BYOK headers (Slice 2b) | one egress process for every model call; the gateway's BYOK no-fallback rule applies | `desktop-proxy-byok-via-gateway` |
-| D-7 | The message of a proxy transport-error reply (`desktop_proxy.py:607-657`) | A sanitized generic body: the closed `code` with a fixed message | see SCA-8351 | `desktop-proxy-transport-error-generic` |
-| R-1 … R-9 | redacted | redacted | see private tracker SCA-8351 | authored privately |
+| D-7 | The message of a proxy transport-error reply (`desktop_proxy.py:607-657`) | A sanitized generic body: the closed `code` with a fixed message | uniform error contract | `desktop-proxy-transport-error-generic` |
+| R-1 … R-9 | redacted | redacted | see the SECURITY-FINDING marker | authored privately |
 
 Not departures (parity is required): every status code, header and SSE frame listed under "Wire contracts", and every body except the transport-error message in D-7, the Redis key shapes, the `chat_quota_events` and `llm_usage` document shapes, and the realtime session document shape.
 
@@ -273,7 +266,7 @@ This would be a closer match to Python's separate Cloud Run service, but it adds
 | --- | --- | --- |
 | 1a | #1, #2, #3, #5, #8, #9, #10 (no tenant) | the apix shell serves; recorded cases |
 | 1b | #4, #6, #7 | 1a plus G1–G3 |
-| 2a | #11, #12, #13 (Omi-paid), #14 (managed lanes) | 1b, gp-11 `gatewayd` serving with streaming (its Slice 3) and the desktop surfaces request, gp-27 ports, Opus review, SCA-8351 dispositioned |
+| 2a | #11, #12, #13 (Omi-paid), #14 (managed lanes) | 1b, gp-11 `gatewayd` serving with streaming (its Slice 3) and the desktop surfaces request, gp-27 ports, Opus review, the private findings behind the SECURITY-FINDING marker are dispositioned |
 | 2b | #12, #13 BYOK via the gateway; #14 BYOK Anthropic and the kill-switch path via gateway `/v1/messages` (gp-11 Slice 4) | 2a plus gp-11 Slice 4 |
 | 2c | #15, #16 | 2a plus the realtime mint decision (P-1) |
 
@@ -282,7 +275,7 @@ ETA: 3 h for Slice 1 with cases; 14 h for Slices 2a–2c with rules, adapters an
 ## Open questions (production state unread)
 
 1. Which handler answers `/health` and `/ready` on `main:app` (`app_roles.py:242` vs `:297`), and whether `apid` must answer both bodies.
-2. Who owns the configuration of the two client-facing keys returned by #4 (tracked in SCA-8351).
+2. Who owns the configuration of the two client-facing keys returned by #4 (owned by the key owner).
 3. The production values of `SCREEN_TASK_STOP`, `SCREEN_TASK_MIN_MACOS_BUILD`, `CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED`, the gateway-mode switch behind `should_route_chat_agent_through_gateway()`, and the `screen_task:*` limits in `utils/rate_limit_config.py`.
 4. Whether the release owner wants a dedicated `desktop` deployment of `apid`.
 
