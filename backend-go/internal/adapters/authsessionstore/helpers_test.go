@@ -216,15 +216,10 @@ func (w *world) serve(t *testing.T, r request) (response, *apix.Error) {
 type response struct {
 	Status int
 	Header map[string]string
-	// Raw is a streamed body (the HTML pages); Body is a JSON body, marshalled.
+	// Raw is an HTML body. Body is a marshalled JSON body.
 	Raw  string
 	Body string
 }
-
-// buffer collects a streamed body.
-type buffer struct{ strings.Builder }
-
-func (*buffer) Flush() error { return nil }
 
 func render(t *testing.T, out apix.Output) response {
 	t.Helper()
@@ -232,13 +227,7 @@ func render(t *testing.T, out apix.Output) response {
 	if r.Status == 0 {
 		r.Status = 200
 	}
-	if out.Stream != nil {
-		var b buffer
-		if err := out.Stream(t.Context(), &b); err != nil {
-			t.Fatal(err)
-		}
-		r.Raw = b.String()
-	}
+	r.Raw = string(out.Raw)
 	if out.Body != nil {
 		body, err := json.Marshal(out.Body)
 		if err != nil {

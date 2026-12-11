@@ -1,0 +1,274 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/artifact_refs/artifact-1": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "artifact-1"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "brief"
+          },
+          "status": {
+            "stringValue": "draft"
+          },
+          "uri": {
+            "stringValue": "synthetic:brief"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-artifact-status-transition",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.artifacts",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "artifact_id": "artifact-1",
+      "content_hash": "0123456789abcdef",
+      "created_at": "2030-01-15T12:00:00Z",
+      "evidence_event_ids": [],
+      "evidence_refs": [],
+      "kind": "document",
+      "logical_key": "brief",
+      "source_run_id": null,
+      "status": "awaiting_review",
+      "supersedes_artifact_id": null,
+      "uri": "synthetic:brief",
+      "version": 1,
+      "workstream_id": "thread"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 4,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-workstreams/workflow_mutation_receipts/mutation_bd0986029cfa8beec11708bba25f9744": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "request_hash": {
+            "stringValue": "ad2309476f322e2a7a0eb393f86b88f1ff28ddea90ff87a439adf935dbc57b60"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "artifact_id": {
+                  "stringValue": "artifact-1"
+                },
+                "content_hash": {
+                  "stringValue": "0123456789abcdef"
+                },
+                "created_at": {
+                  "timestampValue": "2030-01-15T12:00:00Z"
+                },
+                "evidence_event_ids": {
+                  "arrayValue": {}
+                },
+                "evidence_refs": {
+                  "arrayValue": {}
+                },
+                "kind": {
+                  "stringValue": "document"
+                },
+                "logical_key": {
+                  "stringValue": "brief"
+                },
+                "source_run_id": {
+                  "nullValue": null
+                },
+                "status": {
+                  "stringValue": "awaiting_review"
+                },
+                "supersedes_artifact_id": {
+                  "nullValue": null
+                },
+                "uri": {
+                  "stringValue": "synthetic:brief"
+                },
+                "version": {
+                  "integerValue": "1"
+                },
+                "workstream_id": {
+                  "stringValue": "thread"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "last_meaningful_progress_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "5"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/artifact_refs/artifact-1": {
+        "fields": {
+          "artifact_id": {
+            "stringValue": "artifact-1"
+          },
+          "content_hash": {
+            "stringValue": "0123456789abcdef"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "kind": {
+            "stringValue": "document"
+          },
+          "logical_key": {
+            "stringValue": "brief"
+          },
+          "status": {
+            "stringValue": "awaiting_review"
+          },
+          "uri": {
+            "stringValue": "synthetic:brief"
+          },
+          "version": {
+            "integerValue": "1"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/events/wse_13ea75a744aced750f45d9b01e8cbc78": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "wse_13ea75a744aced750f45d9b01e8cbc78"
+          },
+          "evidence_refs": {
+            "arrayValue": {}
+          },
+          "kind": {
+            "stringValue": "system"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "5"
+          },
+          "summary": {
+            "stringValue": "Artifact brief version 1 moved to awaiting_review"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "status"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "status": "awaiting_review"
+    },
+    "method": "PATCH",
+    "path": "/v1/workstreams/thread/artifacts/artifact-1/status",
+    "query": []
+  }
+}

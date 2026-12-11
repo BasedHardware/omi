@@ -1,22 +1,30 @@
-# Request: normalisation for values that are signed at request time
+# Record the OAuth redirects and signed effects
 
-To: `wave0-cloud-harness`. From: `gp-15-authsession`.
+To the Wave 0 harness owner. Base `f310f4d4638f`.
 
-**What.** Two named rules in `parity/normalize.json`:
+1. In `backend/testing/port_goldens/app.py`, send authsession requests
+   with `follow_redirects=False`. The authorize route's response is the
+   API's 307, including the provider consent URL in `Location`.
+2. Apply the existing GitHub transport redirect pattern to the exact
+   Google token, Apple token, and Identity Toolkit endpoints used by
+   `backend/routers/auth.py`. Preserve path, query and request body.
+   The recorder's network guard should remain active.
+3. Share synthetic OAuth config and an RSA signing fixture with
+   `cmd/parityd`. Initialize the Python Firebase signer with the fixture
+   inside the hermetic recorder. For the Apple display-name fixture,
+   route the authenticated Firebase Admin SDK update to the stub too.
+   Record its path against the recorder's demo project and make both
+   runtimes use the same synthetic project or a harness-level path rule.
+4. For the Apple token exchange, compare the form fields and verify the
+   ES256 client-secret signature against the synthetic public key before
+   hashing its decoded header and claims. Both signers emit a fresh
+   signature, so the raw form-body hash differs even between Python
+   re-recordings. The other fields and the effect count still need exact
+   comparison. The shared RSA key makes Firebase custom tokens
+   deterministic.
 
-1. `es256-client-secret`: in an outbound form effect on lane `oauth.apple.token`, compare the
-   `client_secret` field by its JWT header and claims (decoded), not by bytes, and check on
-   each side that the signature is 64 bytes.
-2. `firebase-custom-token`: in the response body of `POST /v1/auth/token`, compare
-   `custom_token` by header and claims when the two sides sign with different keys. Not needed
-   if the recorder and the kit are given the same synthetic service-account key: RS256 is
-   deterministic and the Go signer writes `firebase_admin`'s exact bytes
-   (`TestCustomTokenIsWhatFirebaseAdminSigns`).
-
-**Why.** An ECDSA signature uses a fresh random value every time, in Python and in Go, so
-`body_sha256` of the Apple exchange can never match between two runs of even one runtime.
-
-**Also.** The stub must be reachable from both sides under the three endpoints this unit
-calls. In Go they are `oauthproviders.Endpoints` (`GoogleToken`, `AppleToken`, `Identity`),
-set by `cmd/parityd/unit_authsession.go`; Python hard-codes the three URLs
-(`backend/routers/auth.py:919`, `1019`, `1107`), so the recorder has to intercept them.
+Acceptance is a successful `make parity-record UNIT=authsession` followed
+by `make parity-rerecord UNIT=authsession` with `differing=0`. The
+consent fixtures must record 307 with a `location` header. The Apple,
+Google and Firebase exchange fixtures must record the specified stub
+effects.

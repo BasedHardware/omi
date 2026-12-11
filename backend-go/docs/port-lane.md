@@ -74,7 +74,7 @@ in your report with its case id. A case may list a rule from `parity/normalize.j
 refuses a diff that leaves the unit's `go_paths`; changes `tools/parity/**`,
 `tools/mutate/**`, `tools/archcheck/**`, `parity/normalize.json`, `parity/mutations.json`,
 `parity/units.json`, `scripts/**`, `Makefile`, `.golangci.yml`, `go.mod`, `go.sum`,
-`cmd/parityd/main.go`, `backend/testing/port_goldens/**` or `.github/**`; touches another
+`cmd/parityd/main.go`, `backend-go/parity/port_goldens/**` or `.github/**`; touches another
 unit's corpus; edits or deletes a recorded case's `then`; adds `expect_go`, `t.Skip`,
 `//nolint` or a build tag; or lowers the manifest's case count. Need one of those changed?
 Write `docs/ports/<unit-id>/requests/<name>.md`.

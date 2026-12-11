@@ -9,10 +9,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-const disabled apix.Reason = "review_surface_disabled"
+const (
+	disabled            apix.Reason = "review_surface_disabled"
+	malformedProjection apix.Reason = "review_projection_malformed"
+)
 
 // Reasons lists Review-specific admission refusals.
-func Reasons() []apix.Reason { return []apix.Reason{disabled} }
+func Reasons() []apix.Reason { return []apix.Reason{disabled, malformedProjection} }
 
 // Unit binds the implemented Review reads to the API shell.
 func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
@@ -35,7 +38,8 @@ func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
 				}
 				value := values[len(values)-1]
 				if value != "project" {
-					return struct{}{}, apix.Invalid(apix.Issue{Loc: []any{"query", "type"}, Type: "literal_error", Msg: "Input should be 'project'", Input: value})
+					return struct{}{}, invalidQuery("type", "literal_error", "Input should be 'project'", value,
+						map[string]any{"expected": "'project'"})
 				}
 				return struct{}{}, nil
 			},
@@ -54,8 +58,10 @@ func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
 					return nil, nil
 				}
 				value := values[len(values)-1]
-				if utf8.RuneCountInString(value) > 64 {
-					return nil, apix.Invalid(apix.Issue{Loc: []any{"query", "time_zone"}, Type: "string_too_long", Msg: "String should have at most 64 characters", Input: value})
+				const maxZoneLength = 64
+				if utf8.RuneCountInString(value) > maxZoneLength {
+					return nil, invalidQuery("time_zone", "string_too_long", "String should have at most 64 characters", value,
+						map[string]any{"max_length": maxZoneLength})
 				}
 				return ParseZone(value), nil
 			},
@@ -72,6 +78,23 @@ func Unit(reader Reader, enabled, openLoops bool) apix.Unit {
 
 func disabledError() *apix.Error {
 	return &apix.Error{Status: 404, Reason: disabled, Detail: string(disabled)}
+}
+
+func invalidQuery(field, kind, message, value string, ctx map[string]any) *apix.Error {
+	return &apix.Error{
+		Status: 422, Reason: apix.ReasonInvalidRequest,
+		Detail: []map[string]any{{
+			"loc": []string{"query", field}, "type": kind, "msg": message, "input": value, "ctx": ctx,
+		}},
+	}
+}
+
+// MalformedProjection answers as FastAPI does when a stored record cannot be projected.
+func MalformedProjection() *apix.Error {
+	return &apix.Error{
+		Status: 500, Reason: malformedProjection, Raw: []byte("Internal Server Error"),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+	}
 }
 
 // ParseZone accepts IANA names without consulting the process's local zone.

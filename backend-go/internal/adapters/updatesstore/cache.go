@@ -1,6 +1,6 @@
 // Package updatesstore implements the updates unit's stores: the release-list and channel
-// pointer caches in Redis, shared with the Python backend key for key, and (once the
-// document store offers non-tenant transactions) the release documents in Firestore.
+// pointer caches in Redis, shared with the Python backend key for key, and the global
+// release documents in Firestore.
 //
 // Nothing in Redis here is a record: every value is a copy of something GitHub or Firestore
 // holds, and a cache entry is never evidence for a write.

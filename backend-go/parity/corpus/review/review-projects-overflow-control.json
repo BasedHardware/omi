@@ -1,0 +1,108 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "users/uid-test-review/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "doubleValue": 9.223372036854776e+18
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/a": {
+        "fields": {
+          "title": {
+            "stringValue": "Legacy"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/b": {
+        "fields": {
+          "account_generation": {
+            "doubleValue": 0.0
+          },
+          "title": {
+            "stringValue": "Stored double zero"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/c": {
+        "fields": {
+          "account_generation": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": "Stored boolean zero"
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-projects-overflow-control",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.projects.generation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "entities": [
+        {
+          "entity_id": "a",
+          "name": "Legacy",
+          "type": "project"
+        },
+        {
+          "entity_id": "b",
+          "name": "Stored double zero",
+          "type": "project"
+        },
+        {
+          "entity_id": "c",
+          "name": "Stored boolean zero",
+          "type": "project"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/entities",
+    "query": [
+      [
+        "type",
+        "project"
+      ]
+    ]
+  }
+}

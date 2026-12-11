@@ -1,0 +1,323 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-1/candidates/work-1": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "work-1"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.8
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-newer"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-work-1"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "workstream"
+          },
+          "workstream_proposal": {
+            "mapValue": {
+              "fields": {
+                "anchor_task": {
+                  "mapValue": {
+                    "fields": {
+                      "description": {
+                        "stringValue": "Arrange boxes"
+                      }
+                    }
+                  }
+                },
+                "objective": {
+                  "stringValue": "Prepare a sample"
+                },
+                "title": {
+                  "stringValue": "Shared title"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/work-2": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "work-2"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.8
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-newer"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-work-2"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "workstream"
+          },
+          "workstream_proposal": {
+            "mapValue": {
+              "fields": {
+                "anchor_task": {
+                  "mapValue": {
+                    "fields": {
+                      "description": {
+                        "stringValue": "Arrange boxes"
+                      }
+                    }
+                  }
+                },
+                "objective": {
+                  "stringValue": "Review a sample"
+                },
+                "title": {
+                  "stringValue": "Shared title"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "workflow_mode": {
+            "stringValue": "write"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-candidate-list-suggested-workstreams",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "staged-tasks.candidates",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "candidates": [
+        {
+          "account_generation": 3,
+          "candidate_id": "work-2",
+          "capture_confidence": 0.8,
+          "compatibility": null,
+          "created_at": "2026-01-02T02:00:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "evidence-newer",
+              "kind": "external",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-work-2",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": null,
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "workstream",
+          "task_change": null,
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": {
+            "anchor_task": {
+              "description": "Arrange boxes",
+              "due": null,
+              "due_at": null,
+              "due_confidence": null,
+              "owner": "unknown",
+              "priority": null,
+              "recurrence_parent_id": null,
+              "recurrence_rule": null
+            },
+            "objective": "Review a sample",
+            "title": "Shared title"
+          }
+        },
+        {
+          "account_generation": 3,
+          "candidate_id": "work-1",
+          "capture_confidence": 0.8,
+          "compatibility": null,
+          "created_at": "2026-01-02T01:00:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "evidence-newer",
+              "kind": "external",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-work-1",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": null,
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "workstream",
+          "task_change": null,
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": {
+            "anchor_task": {
+              "description": "Arrange boxes",
+              "due": null,
+              "due_at": null,
+              "due_confidence": null,
+              "owner": "unknown",
+              "priority": null,
+              "recurrence_parent_id": null,
+              "recurrence_rule": null
+            },
+            "objective": "Prepare a sample",
+            "title": "Shared title"
+          }
+        }
+      ],
+      "has_more": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/candidates",
+    "query": [
+      [
+        "surface",
+        "suggested"
+      ]
+    ]
+  }
+}

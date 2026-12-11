@@ -1,0 +1,93 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "users/uid-test-review/open_loop_cards/2026-11-30": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "context_line": {
+                        "integerValue": "7"
+                      },
+                      "id": {
+                        "integerValue": "42"
+                      },
+                      "question": {
+                        "booleanValue": true
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-open-loops-coerces-card-fields",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.open-loops.fallback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "cards": [
+        {
+          "card_id": "42",
+          "context_line": "7",
+          "date": "2026-11-30",
+          "question": "True"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/review/open-loops",
+    "query": [
+      [
+        "time_zone",
+        "UTC"
+      ]
+    ]
+  }
+}

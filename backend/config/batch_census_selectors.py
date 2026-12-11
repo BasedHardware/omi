@@ -396,7 +396,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1000,
         'lifecycle gauge refresh',
         'Publish age distribution from enrichment transitions',
-        '69cddf42201bc5d800614992ada8c09126d377eef3734f1c842a08de989e5cbc',
+        '01125eef12ecc04c7484893460b0ba21ce8986da02a1be0fdf0dd447fb392fbb',
     ),
     'database.lifecycle_metrics_queries.nojob': _legacy(
         'Bounded no-job audit reconciles recorded custody by keyed existence',

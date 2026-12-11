@@ -206,3 +206,82 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
 def test_other_backend_runs_still_hold_the_lock(title, branch):
     api = FakeApi([_titled(12, title, branch=branch)], {'prod': [(120, '2026-10-19T06:01:00Z', 12)]})
     assert lock.read_status(api).held is True
+
+
+STUCK_ID = 47900620327
+
+
+def _stuck_run(**changes):
+    run = {
+        'id': STUCK_ID,
+        'html_url': f'https://github.com/BasedHardware/omi/actions/runs/{STUCK_ID}',
+        'triggering_actor': {'login': 'Git-on-my-level'},
+        **lock.STUCK_RUNS[STUCK_ID],
+    }
+    run.update(changes)
+    return run
+
+
+class StuckApi(FakeApi):
+    def __init__(self, runs, jobs=0, approvals=(), fail=None, **kwargs):
+        super().__init__(runs, **kwargs)
+        self.jobs, self.approvals, self.fail = jobs, list(approvals), fail
+
+    def __call__(self, path, params):
+        if self.fail and path.endswith(self.fail):
+            raise lock.LockReadError(f'boom {path}')
+        if path.endswith('/jobs'):
+            return self.jobs if isinstance(self.jobs, dict) else {'total_count': self.jobs, 'jobs': []}
+        if path.endswith('/approvals'):
+            self.calls.append((path, dict(params)))
+            return self.approvals
+        return super().__call__(path, params)
+
+
+def test_an_inert_listed_stuck_run_leaves_the_lock_free():
+    assert lock.read_status(StuckApi([_stuck_run()])).held is False
+
+
+def test_another_queued_run_beside_the_stuck_one_still_holds_it():
+    status = lock.read_status(StuckApi([_stuck_run(), _run(5, 'gcp_backend.yml', status='queued')]))
+    assert [h.run_id for h in status.holders] == [5]
+
+
+@pytest.mark.parametrize(
+    'changes',
+    [
+        {'status': 'in_progress'},
+        {'run_attempt': 2},
+        {'updated_at': '2026-12-11T08:00:00Z'},
+        {'head_sha': '0' * 40},
+        {'conclusion': 'cancelled'},
+    ],
+)
+def test_any_drift_from_the_fingerprint_holds_it(changes):
+    status = lock.read_status(StuckApi([_stuck_run(**changes)]))
+    assert [h.run_id for h in status.holders] == [STUCK_ID]
+
+
+@pytest.mark.parametrize(
+    'kwargs',
+    [
+        {'jobs': 1},
+        {'approvals': [{'state': 'approved'}]},
+        {'pending': {STUCK_ID: ['prod']}},
+        {'deployments': {'prod': [(90, '2026-12-08T00:00:00Z', STUCK_ID)]}},
+    ],
+)
+def test_any_activity_on_the_stuck_run_holds_it(kwargs):
+    assert lock.read_status(StuckApi([_stuck_run()], **kwargs)).holders[0].run_id == STUCK_ID
+
+
+@pytest.mark.parametrize('fail', ['/jobs', '/approvals', '/pending_deployments'])
+def test_a_failed_activity_read_is_unknown(fail):
+    with pytest.raises(lock.LockReadError):
+        lock.read_status(StuckApi([_stuck_run()], fail=fail))
+    assert lock.main(['status'], api=StuckApi([_stuck_run()], fail=fail)) == lock.EXIT_UNKNOWN
+
+
+def test_an_unreadable_jobs_answer_is_unknown():
+    with pytest.raises(lock.LockReadError):
+        lock.read_status(StuckApi([_stuck_run()], jobs={'jobs': []}))

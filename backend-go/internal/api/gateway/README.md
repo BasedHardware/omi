@@ -21,7 +21,7 @@ Anthropic messages surface, notes v2, images, systemone, Vertex.
 
 Pure rules (`rules/`) are checked against vectors recorded from the Python functions
 (`rules/testdata/python_vectors.json`, written by
-`backend/testing/go_port_vectors/gateway_http/gen_rule_vectors.py`).
+`backend-go/parity/go_port_vectors/gateway_http/gen_rule_vectors.py`).
 
 | Rule | Test |
 | --- | --- |

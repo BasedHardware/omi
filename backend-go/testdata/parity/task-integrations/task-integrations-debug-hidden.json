@@ -1,0 +1,113 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1/task_recommendation_decisions/decision_7c4da24e6c9fe9ea6e7e62568a0243d8": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "decisions": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "subject_id": {
+                        "stringValue": "malformed"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "evaluation_id": {
+            "stringValue": "evaluation-1"
+          },
+          "projection": {
+            "mapValue": {
+              "fields": {
+                "evaluation_id": {
+                  "stringValue": "evaluation-1"
+                },
+                "expires_at": {
+                  "timestampValue": "2026-12-01T12:20:00Z"
+                },
+                "generated_at": {
+                  "timestampValue": "2026-12-01T11:50:00Z"
+                },
+                "material_version": {
+                  "stringValue": "material-1"
+                },
+                "output_version": {
+                  "stringValue": "output-1"
+                },
+                "recommendations": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 38010,
+    "providers": [],
+    "redis": {
+      "users:uid-test-1:client_device_write:macos_abcdef12": "1",
+      "users:uid-test-1:platform_write:desktop": "1"
+    }
+  },
+  "id": "task-integrations-debug-hidden",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "debug-opt-in"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef12"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/task-intelligence/debug/evaluations/evaluation-1",
+    "query": []
+  }
+}

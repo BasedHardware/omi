@@ -1,0 +1,276 @@
+package developer_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+)
+
+type scenario struct {
+	events  []string
+	scopes  []string
+	deleted bool
+	outage  string
+	refuse  string
+}
+
+func (s *scenario) Authenticate(_ context.Context, class apix.AuthClass, _ apix.Input) (apix.Principal, *apix.Error) {
+	s.events = append(s.events, "auth")
+	return apix.Principal{Class: class, Tenant: "uid-test-owner", Scopes: s.scopes, RateKey: "dev:uid-test-owner:developer_api:key-1"}, nil
+}
+
+func (s *scenario) Status(context.Context, string) (apix.Marker, error) {
+	s.events = append(s.events, "deletion")
+	return apix.Marker{Exists: s.deleted, Status: "pending"}, nil
+}
+
+func (s *scenario) fence(name string) developer.Fence {
+	return func(_ context.Context, _ apix.Call, _ apix.Input) (map[string]string, *apix.Error) {
+		s.events = append(s.events, name)
+		if s.refuse == name {
+			return nil, &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: name}
+		}
+		if name == "ladder" {
+			return map[string]string{"X-Omi-Usage-State": "ok"}, nil
+		}
+		return nil, nil
+	}
+}
+
+func (s *scenario) Take(_ context.Context, limit apix.RateLimit, key string) (apix.Count, error) {
+	s.events = append(s.events, limit.Name+" "+key)
+	if limit.Name == s.outage {
+		return apix.Count{}, errors.New("unavailable")
+	}
+	if limit.Name == s.refuse {
+		return apix.Count{Current: 121, Max: 120, TTLSeconds: 8}, nil
+	}
+	return apix.Count{Current: 1, Max: int64(limit.Max)}, nil
+}
+
+func (s *scenario) handler(t *testing.T) http.Handler {
+	t.Helper()
+	data := reads{s}
+	unit, err := developer.Unit(developer.Ports{
+		Keys: data, Content: data, Conversations: data, Memories: data, ActionItems: data, Folders: data, Goals: data,
+		Fences: developer.Fences{Cutover: s.fence("g1"), Directory: s.fence("g2"), DailyCap: s.fence("ladder")},
+		Limits: func(ctx context.Context, _ apix.Call, policy apix.RateLimit, key string) (apix.Count, error) {
+			return s.Take(ctx, policy, key)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unit.Routes) != 17 {
+		t.Fatalf("mount declares %d routes, want 17", len(unit.Routes))
+	}
+	auth := make(apix.Authenticators)
+	auth[apix.AuthDevAPIKey] = s
+	auth[apix.AuthFirebaseUser] = s
+	return apitest.Open(t, unit, apitest.Deps{Gate: s, Limiter: s, Auth: auth}).Handler()
+}
+
+func TestAdmissionOrderAndKeySubjects(t *testing.T) {
+	t.Parallel()
+	const subject = " dev:uid-test-owner:developer_api:key-1"
+	tests := []struct {
+		name, path, outage, refusal string
+		scopes                      []string
+		deleting                    bool
+		status                      int
+		afterGate                   []string
+	}{
+		{name: "deletion", path: "/goals", deleting: true, status: 403},
+		{name: "cutover", path: "/goals", refusal: "g1", status: 503, afterGate: []string{"g1"}},
+		{name: "directory", path: "/goals", refusal: "g2", status: 503, afterGate: []string{"g1", "g2"}},
+		{name: "daily cap", path: "/goals", refusal: "ladder", status: 503, afterGate: []string{"g1", "g2", "ladder"}},
+		{name: "empty grant before limits and decoding", path: "/goals?limit=bad", scopes: []string{}, status: 403, afterGate: []string{"g1", "g2", "ladder"}},
+		{name: "legacy cannot opt in", path: "/profile", status: 403, afterGate: []string{"g1", "g2", "ladder"}},
+		{name: "read ceiling", path: "/conversations/c1?include_transcript=true", status: 200,
+			afterGate: []string{"g1", "g2", "ladder", "dev:conversation_reads_total" + subject, "dev:conversation_detail_read" + subject, "dev:conversation_transcript_read" + subject, "conversation"}},
+		{name: "read ceiling outage", path: "/conversations", outage: "dev:conversation_reads_total", status: 503,
+			afterGate: []string{"g1", "g2", "ladder", "dev:conversation_reads_total" + subject}},
+		{name: "opt-in profile", path: "/profile", scopes: []string{"profile:read"}, status: 200,
+			afterGate: []string{"g1", "g2", "ladder", "dev:conversations_read" + subject, "profile"}},
+		{name: "key limiter outage", path: "/../key", outage: "dev:key_read", status: 503,
+			afterGate: []string{"g1", "g2", "ladder", "dev:key_read app:developer_api:key:key-1"}},
+		{name: "key with no scopes", path: "/../key", scopes: []string{}, status: 200,
+			afterGate: []string{"g1", "g2", "ladder", "dev:key_read app:developer_api:key:key-1", "key"}},
+		{name: "key rate limit", path: "/../key", refusal: "dev:key_read", status: 429,
+			afterGate: []string{"g1", "g2", "ladder", "dev:key_read app:developer_api:key:key-1"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: test.scopes, deleted: test.deleting, outage: test.outage, refuse: test.refusal}
+			path := "/v1/dev/user" + test.path
+			if strings.HasPrefix(test.path, "/../") {
+				path = "/v1/dev" + strings.TrimPrefix(test.path, "/..")
+			}
+			resp := request(t, s.handler(t), "GET", path)
+			want := append([]string{"auth", "deletion"}, test.afterGate...)
+			if resp.Code != test.status || !slices.Equal(s.events, want) {
+				t.Fatalf("status = %d, effects = %v, want %d %v; response %s", resp.Code, s.events, test.status, want, resp.Body)
+			}
+			if test.status == 429 && resp.Header().Get("Retry-After") != "8" {
+				t.Fatalf("missing retry window: %v", resp.Header())
+			}
+			if slices.Contains(test.afterGate, "ladder") && test.refusal != "ladder" && resp.Header().Get("X-Omi-Usage-State") != "ok" {
+				t.Fatalf("missing ladder header: %v", resp.Header())
+			}
+		})
+	}
+}
+
+func TestSliceOneGetsReachTheirReadPorts(t *testing.T) {
+	t.Parallel()
+	routes := map[string]string{
+		"/v1/dev/key": "key", "/v1/dev/keys": "keys", "/v1/mcp/keys": "mcp keys", "/v1/mcp/keys/scopes": "g2",
+		"/v1/dev/user/memories?categories=work": "memories", "/v1/dev/user/action-items?completed=false": "tasks",
+		"/v1/dev/user/daily-summaries": "summaries", "/v1/dev/user/daily-summaries/s1": "summary",
+		"/v1/dev/user/folders": "folders", "/v1/dev/user/conversations": "conversations", "/v1/dev/user/conversations/c1": "conversation",
+		"/v1/dev/user/goals": "goals", "/v1/dev/user/goals/g1": "goal", "/v1/dev/user/goals/g1/history?days=365": "history",
+		"/v1/dev/user/people": "people", "/v1/dev/user/profile": "profile", "/v1/dev/user/screen-activity?limit=1000": "screen",
+	}
+	for path, terminal := range routes {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: []string{"conversations:read", "memories:read", "action_items:read",
+				"goals:read", "people:read", "profile:read", "screen_activity:read"}}
+			resp := request(t, s.handler(t), "GET", path)
+			if resp.Code != 200 || len(s.events) == 0 || s.events[len(s.events)-1] != terminal {
+				t.Fatalf("%s: %d effects=%v body=%s", path, resp.Code, s.events, resp.Body)
+			}
+			if (path == "/v1/dev/user/action-items?completed=false" || path == "/v1/dev/user/conversations/c1") &&
+				strings.Contains(resp.Body.String(), "internal_field") {
+				t.Fatal("stored fields escaped the public projection")
+			}
+			if strings.Contains(path, "/keys") && slices.Contains(s.events, "ladder") {
+				t.Fatal("Firebase credential listing spent daily API usage")
+			}
+		})
+	}
+}
+
+func TestQueryAndMemoryReadRefusals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path   string
+		status int
+		body   string
+		scope  string
+	}{
+		{"goals/g1/history?days=366", 422, "less_than_equal", "goals:read"},
+		{"screen-activity?limit=0", 422, "greater_than_equal", "screen_activity:read"},
+		{"conversations?folder_id=", 422, "string_too_short", "conversations:read"},
+		{"conversations?include_transcript=true&cursor=continuation", 400, "cursor requires", "conversations:read"},
+		{"memories?offset=5000&limit=1", 413, "Memory pagination window exceeded", "memories:read"},
+		{"memories?categories=unrecognized", 400, "Invalid category", "memories:read"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: []string{tc.scope}}
+			resp := request(t, s.handler(t), "GET", "/v1/dev/user/"+tc.path)
+			if resp.Code != tc.status || !strings.Contains(resp.Body.String(), tc.body) {
+				t.Fatalf("status = %d, body = %s", resp.Code, resp.Body)
+			}
+		})
+	}
+}
+
+func TestWritesAndSubtractedReadsCannotReachContent(t *testing.T) {
+	t.Parallel()
+	s := scenario{}
+	h := s.handler(t)
+	for _, trial := range []struct{ method, path string }{
+		{"POST", "/v1/dev/keys"}, {"POST", "/v1/mcp/keys"}, {"DELETE", "/v1/dev/keys/key-1"},
+		{"POST", "/v1/dev/user/memories"}, {"PATCH", "/v1/dev/user/goals/g1"}, {"DELETE", "/v1/dev/user/conversations/c1"},
+		{"POST", "/v1/dev/user/conversations/from-segments"}, {"GET", "/v1/dev/user/conversations/search"},
+		{"GET", "/v1/dev/user/memories/search"}, {"GET", "/v1/dev/user/memories/vector/search"},
+	} {
+		resp := request(t, h, trial.method, trial.path)
+		if resp.Code != 404 && resp.Code != 405 {
+			t.Errorf("%s %s: status %d", trial.method, trial.path, resp.Code)
+		}
+	}
+	if slices.Contains(s.events, "conversation") {
+		t.Fatal("a Python-owned route reached the Go conversation reader")
+	}
+}
+
+func request(t *testing.T, h http.Handler, method, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	return resp
+}
+
+type reads struct{ s *scenario }
+
+func (r reads) record(name string) developer.Document {
+	r.s.events = append(r.s.events, name)
+	return developer.Document{"id": "fixture", "created_at": "2026-12-11T12:00:00Z",
+		"started_at": "2026-12-11T12:00:00Z", "finished_at": "2026-12-11T12:00:00Z",
+		"description": "test action", "completed": false, "internal_field": "stripped"}
+}
+func (r reads) CallingKey(context.Context, apix.Call) (developer.Document, error) {
+	return r.record("key"), nil
+}
+func (r reads) ListKeys(_ context.Context, _ apix.Call, mcp bool) ([]developer.Document, error) {
+	if mcp {
+		return []developer.Document{r.record("mcp keys")}, nil
+	}
+	return []developer.Document{r.record("keys")}, nil
+}
+func (r reads) Summaries(context.Context, apix.Call, developer.SummaryQuery) ([]developer.Document, error) {
+	return []developer.Document{r.record("summaries")}, nil
+}
+func (r reads) Summary(context.Context, apix.Call, string) (developer.Document, error) {
+	return r.record("summary"), nil
+}
+func (r reads) People(context.Context, apix.Call) ([]developer.Document, error) {
+	return []developer.Document{r.record("people")}, nil
+}
+func (r reads) Profile(context.Context, apix.Call) (developer.Document, error) {
+	return r.record("profile"), nil
+}
+func (r reads) Screen(context.Context, apix.Call, developer.ScreenQuery) ([]developer.Document, *string, error) {
+	return []developer.Document{r.record("screen")}, nil, nil
+}
+func (r reads) MemoryGrant(context.Context, apix.Call) (string, error) {
+	r.record("grant")
+	return "", nil
+}
+func (r reads) ConversationPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
+	return developer.Page{Rows: []developer.Document{r.record("conversations")}}, nil
+}
+func (r reads) Conversation(context.Context, apix.Call, string, bool) (developer.Document, error) {
+	return r.record("conversation"), nil
+}
+func (r reads) MemoryPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
+	return developer.Page{Rows: []developer.Document{r.record("memories")}}, nil
+}
+func (r reads) ActionItemPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
+	return developer.Page{Rows: []developer.Document{r.record("tasks")}}, nil
+}
+func (r reads) Folders(context.Context, apix.Call) ([]developer.Document, error) {
+	return []developer.Document{r.record("folders")}, nil
+}
+func (r reads) Goals(context.Context, apix.Call, int, bool) ([]developer.Document, error) {
+	return []developer.Document{r.record("goals")}, nil
+}
+func (r reads) Goal(context.Context, apix.Call, string) (developer.Document, error) {
+	return r.record("goal"), nil
+}
+func (r reads) GoalHistory(context.Context, apix.Call, string, int) ([]developer.Document, error) {
+	return []developer.Document{r.record("history")}, nil
+}

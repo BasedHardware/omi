@@ -112,14 +112,12 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.edit.Kind == conversationwrites.Title || tc.edit.Kind == conversationwrites.Starred {
-				snapshot, err := b.Raw.Doc(notePath).Get(t.Context())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !committed.Version.Equal(snapshot.UpdateTime) {
-					t.Fatalf("response version %v, want %v", committed.Version, snapshot.UpdateTime)
-				}
+			note, err := b.Raw.Doc(notePath).Get(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !committed.Version.Equal(note.UpdateTime) {
+				t.Fatalf("response version %v, want %v", committed.Version, note.UpdateTime)
 			}
 			if b.Exists(t, intentPath()) != tc.indexed || b.Exists(t, "dream_users/"+owner+"/dirty/note") != tc.dream {
 				t.Fatal("wrong durable effects")
@@ -140,7 +138,7 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 					t.Fatalf("unexpected job %v", job)
 				}
 			}
-			row := readNote(t, b)
+			row := note.Data()
 			if row["home_source_version"] == nil || row["home_list_transcript"] != nil || row["home_list_transcript_source_version"] != nil {
 				t.Fatalf("stale Home projection: %v", row)
 			}

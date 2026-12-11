@@ -25,6 +25,8 @@ const (
 	// ReasonGateUnavailable is a deletion marker that could not be read: refused, never
 	// allowed.
 	ReasonGateUnavailable    Reason = "gate_unavailable"
+	ReasonBYOKKeyMissing     Reason = "byok_key_missing"
+	ReasonBYOKKeyMismatch    Reason = "byok_key_mismatch"
 	ReasonRateLimited        Reason = "rate_limited"
 	ReasonLimiterUnavailable Reason = "limiter_unavailable"
 	ReasonBodyTooLarge       Reason = "body_too_large"
@@ -50,7 +52,8 @@ const (
 func ShellReasons() []Reason {
 	return []Reason{
 		ReasonOK, ReasonAdminImpersonation, ReasonUnauthenticated, ReasonForbidden, ReasonAuthUnavailable,
-		ReasonAccountDeleting, ReasonAccountErased, ReasonGateUnavailable, ReasonRateLimited,
+		ReasonAccountDeleting, ReasonAccountErased, ReasonGateUnavailable,
+		ReasonBYOKKeyMissing, ReasonBYOKKeyMismatch, ReasonRateLimited,
 		ReasonLimiterUnavailable, ReasonBodyTooLarge, ReasonBadJSON, ReasonInvalidRequest, ReasonDeadline,
 		ReasonClockSkew, ReasonClientClosed, ReasonNoRoute, ReasonMethodNotAllowed, ReasonCORSRefused,
 		ReasonShutdown, ReasonPanic, ReasonUnknown,

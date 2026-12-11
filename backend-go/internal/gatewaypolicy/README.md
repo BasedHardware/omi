@@ -11,7 +11,7 @@ There are no ports. The decisions are pure functions in [`rules`](rules/README.m
 package loads the compiled configuration, parses the operator switches once, and supplies
 SHA-256 to the three rules that hash.
 
-- `policy.json` is written by `backend/testing/go_port_vectors/gateway_policy/export_config.py`
+- `policy.json` is written by `backend-go/parity/go_port_vectors/gateway_policy/export_config.py`
   from the Python gateway's own loaders in production mode. Do not edit it: change the Python
   configuration and run the exporter (`--check` fails when the file is stale).
 - `testdata/vectors/*.json` are written by `generate_vectors.py` in the same directory, by

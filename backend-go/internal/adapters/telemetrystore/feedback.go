@@ -239,10 +239,14 @@ func (s *Store) OptOut(ctx context.Context, call apix.Call, now time.Time) error
 		return fault(err)
 	}
 	err = s.fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-		return tx.Update(ref, map[string]any{
+		if writeErr := tx.Update(ref, map[string]any{
 			"email_preferences.lifecycle_opted_out":    true,
 			"email_preferences.lifecycle_opted_out_at": now.UTC(),
-		})
+		}); writeErr != nil {
+			return writeErr
+		}
+		// Keep Python's memo rotation in the same commit as the existence-checked update.
+		return tx.RotateBatchPrivacyToken(owner)
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrMissing) {
 		return nil

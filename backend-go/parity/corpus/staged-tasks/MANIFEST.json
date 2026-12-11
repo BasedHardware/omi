@@ -1,0 +1,178 @@
+{
+  "cases": [
+    {
+      "id": "staged-tasks-candidate-control-default",
+      "sha256": "7f96a604dfe55c6e65aae2bd376aca5bda7ebf020a0454a249a23de75eab1e7c"
+    },
+    {
+      "id": "staged-tasks-candidate-control-generation",
+      "sha256": "c525e885648378686d122501d0960387ab0dba751235f36cd8f2f534abc1795a"
+    },
+    {
+      "id": "staged-tasks-candidate-control-invalid-document",
+      "sha256": "f77f971bbc268ffccb4682cc10366cba7f37d4ac020a551e36d74bf7a2255a59"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-accepted-without-result",
+      "sha256": "d0d509c9468ff722a9f220955d6c1d9d743067815f2b70c0cf395df41e8b4df2"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-found",
+      "sha256": "796272405bf7b5ef0ad59ec3d4d9aba35a289e59f8c009bbda20f39dbc441cd4"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-invalid-compatibility",
+      "sha256": "d8a57a6939e2005c296cb9e68ef303fa79297827c97817e64692ef99b32ebc0b"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-malformed-document",
+      "sha256": "1cfddfc8fbb9e07f267e0253e5a08dcb369589e9ef5124b61655af8fdef8e3f7"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-missing",
+      "sha256": "8bc4fa672ac9c362ceeff72582eb0ee33aaa135f4db6f0f1ab9af8c9a10865f1"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-old-generation",
+      "sha256": "aa4f12c0cbd445ef83d42dead07f38289b6119005674398d884884ccd530b4f0"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-priority-update",
+      "sha256": "869b301ad01ae7e09e0d34634aa0909deb6e14cbfede84c15359e29b2c20db69"
+    },
+    {
+      "id": "staged-tasks-candidate-detail-reminder-due",
+      "sha256": "652f1e8411c0958d4ea748875eb7c58b31c6fdda0ec47c64e3be5dd4483c6a92"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-coercion",
+      "sha256": "76d4a183df0aa0afae745240edf8b5ff0fe7a16167ff8b69d71d7c0575a96d5e"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-default",
+      "sha256": "5f57b79574a659e9bf23087dc898426148c8f6f2f272109cf6ad9cf91e239f57"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-empty",
+      "sha256": "443ee26bceee65f9ee5e3ab785d2375095206e78a2ffccd79ffad54458dca021"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-end",
+      "sha256": "c926d69aed4780273fd0667df8389730fbe3f28737fe0195666151329dce0ce1"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-missing-body",
+      "sha256": "aa717b4adc1f36d085f76e35d3c3285bc7cb5e586cd1b59c44e13592477f0fb5"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-page",
+      "sha256": "a12412352c6b6eb9af71331edfa8c810ed25213efb731c4bafce0cf6138f6b75"
+    },
+    {
+      "id": "staged-tasks-candidate-inventory-validation",
+      "sha256": "b4075c3fc51a7b2339d7b002148328021845a2fe7153798e9677753cd14a1e8a"
+    },
+    {
+      "id": "staged-tasks-candidate-list-deletion-fenced",
+      "sha256": "3cdf091bc67bca84fd6b8edecba15e4b89a38f27441d211e5dd4b35c298969a9"
+    },
+    {
+      "id": "staged-tasks-candidate-list-empty",
+      "sha256": "5224c9aad0a36f659477b6c3323479c3f3b5c8f0eba53b71e936046bd52a8f3c"
+    },
+    {
+      "id": "staged-tasks-candidate-list-filtered-offset",
+      "sha256": "e0bcbe1ca3c043472d5becdc47aa0d6dba162418782193db9c582481a5adab24"
+    },
+    {
+      "id": "staged-tasks-candidate-list-invalid-auth",
+      "sha256": "4706914fa7ea2b7d51773824d6770c8d75481dfcd3b84d8211a8dafdd2e3007b"
+    },
+    {
+      "id": "staged-tasks-candidate-list-no-auth",
+      "sha256": "93d578931f704691f4f358ada4386b96cb96593ddb04e70414abd04e52007fdb"
+    },
+    {
+      "id": "staged-tasks-candidate-list-offset-past-end",
+      "sha256": "bcc35d0590cd0a457664c9985f14931c4c34b4affb35b3462c1ad6ed8c720365"
+    },
+    {
+      "id": "staged-tasks-candidate-list-suggested-identity",
+      "sha256": "f7e6b13c83d23fbe0e365230896241bc5b71fd0625ef2473119a41fe4f298d11"
+    },
+    {
+      "id": "staged-tasks-candidate-list-suggested-workstreams",
+      "sha256": "347b9e1a103409ad3532e7496324b8992c0e7e5ffab1de29cce02da5daac1112"
+    },
+    {
+      "id": "staged-tasks-candidate-list-suggested",
+      "sha256": "869c59bb3e9e666b7ff9081788fac0a4947787be28278512cbda9d6e875584c1"
+    },
+    {
+      "id": "staged-tasks-candidate-list-validation",
+      "sha256": "04ceb7b032bad4e870284432dbcda0d115de02adf3dca5cbcc38d8dc0bd428ea"
+    },
+    {
+      "id": "staged-tasks-staged-conversation-migrate-cursor-boundary",
+      "sha256": "e541b04e9ea387d5c4751ee3f643bcab8cc8d0f6d2ebad237d58e4d553fbf73b"
+    },
+    {
+      "id": "staged-tasks-staged-conversation-migrate-retired",
+      "sha256": "604714d1c3ff17174b89183c0c200ee9e59d6469d32e3b8f25ac19ba46879f0b"
+    },
+    {
+      "id": "staged-tasks-staged-conversation-migrate-validation",
+      "sha256": "b5c1e03807d2c1481b3e98cc2643072a89ab7d6024e2b3c8baa3fb0198b808a4"
+    },
+    {
+      "id": "staged-tasks-staged-conversation-restore-retired",
+      "sha256": "bbcd098782d2fc754f6126ec36c89bf422767562ba3131622c12186925a656ba"
+    },
+    {
+      "id": "staged-tasks-staged-conversation-restore-validation",
+      "sha256": "bda51a92381fd6aac379c54042d0f0967eac8afc1a7f0480630c9853688fcdc7"
+    },
+    {
+      "id": "staged-tasks-staged-list-deletion-fenced",
+      "sha256": "cf9fb22c11d55a412ffad2251cc2e6d715549b7ee4d16f6104cc28fd96ff99ff"
+    },
+    {
+      "id": "staged-tasks-staged-list-empty",
+      "sha256": "c8957f1378dd7965be57ff352ab6c4adba1816f719b246d4361fb7e0a44238b2"
+    },
+    {
+      "id": "staged-tasks-staged-list-mixed",
+      "sha256": "7ebac337c584488c580b64bc8f4f3b1be8f73d85885a8d4569a25d093b63736d"
+    },
+    {
+      "id": "staged-tasks-staged-list-offset-past-end",
+      "sha256": "6b728bdbdf7c706dff942ef4261a8b159ff3aeb4262aa364c43ec6f0e5564618"
+    },
+    {
+      "id": "staged-tasks-staged-list-page",
+      "sha256": "e4b85f9eef42c3660722d47cfcebf97b8117101f27f5359a0272688532a97adf"
+    },
+    {
+      "id": "staged-tasks-staged-list-validation",
+      "sha256": "21d7317631ba6079f189a81e4f68f387cc54b72f640e5744241c31b3aa2c175d"
+    },
+    {
+      "id": "staged-tasks-staged-migrate-retired",
+      "sha256": "9cccb81523739f5a5aa12be7d0d58f78a05b1a6d17689baa1d079f52b75d8cf5"
+    }
+  ],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/candidates.py": "1486fa0895aad75171713deb62f8c835ca3298e41eb06ba6452d8c16ddea464c",
+    "backend/database/staged_tasks.py": "bb77c52ea62a035aa1a25400fe5e6513836756d9afbd716b6b258ee41fc152cf",
+    "backend/database/task_intelligence_control.py": "ecac3caee3da662969d0525bc0db9a0ee9694d5154118ddf4b2917dc22a890b2",
+    "backend/routers/candidates.py": "a74a6f28a4caa6a4b08d108ae916938e811fa02205106b5b8bf7729cca1f18d2",
+    "backend/routers/staged_tasks.py": "196b9f8d679b7a3724c5a48165b4942c6f6c10e677adbcb15a3a97c54e31de14",
+    "backend/utils/task_intelligence/staged_migration.py": "4c555143882b4f168e9fa7332739a14747e8d8e34809f155f57071de40b4e9f1"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "staged-tasks"
+}

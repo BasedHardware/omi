@@ -42,4 +42,4 @@ Slice B requires independent Opus DESIGN: OK. It comprises the six webhook route
 
 Python retains `POST /v1/users/daily-summaries`, `POST /v1/users/daily-summaries/{summary_id}/regenerate`, `POST /v1/users/ai-profile/refresh`, `POST /v1/users/ai-profile/synthesize`, and `GET` and `POST /v1/dream/runs`. Python also owns background AI profile refresh scheduling.
 
-SECURITY-FINDING: count=2 (redacted — see private tracker SCA-8351)
+SECURITY-FINDING: count=2 (redacted — same private tracker as DESIGN-SLICE-B.md)
