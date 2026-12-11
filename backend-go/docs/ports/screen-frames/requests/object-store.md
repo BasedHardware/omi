@@ -1,0 +1,5 @@
+# GCS object store
+
+Implement the consumer port in `internal/api/screenframes/ports.go`. Keep configured temporary, permanent and screenshot buckets fixed at startup. Map owner-scoped request keys as in `backend/utils/retrieval/frame_request_storage.py:17–89` and approved screenshot keys as in `backend/utils/other/storage.py` (`get_screen_frame_signed_url` and `get_screen_frame_thumbnail_signed_url`). Object creation and copy must be create-only and retry-safe, and deletes must tolerate absence. Use the existing screenshot encryption and at-rest photo protection contracts. Return actual signature expiries, and cap read bytes before returning them to HTTP. Pass deployment codec and bucket configuration separately from request data.
+
+The external adapter must honor the live capability and cooperate with account deletion and Python cleanup receipts. Go writes the Python receipt collections and kinds. Validate cross-runtime cleanup and provider errors against a disposable storage environment before any traffic. No test in this lane uses a live bucket.
