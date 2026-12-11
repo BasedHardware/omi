@@ -186,6 +186,11 @@ connection.
 
 ## 6. Event Wire Protocol
 
+For relay auth shadowing, `/v4/listen` accepts the upstream request header
+`X-Omi-Edge-Auth-Shadow: 1`. On credential rejection it marks the HTTP 403
+upgrade refusal with `X-Omi-Edge-Auth-Verdict: rejected`. The relay consumes
+the verdict and forwards the refusal status to the client.
+
 ### Server → Client (JSON over WS text frames)
 
 | Type | Format | Example |

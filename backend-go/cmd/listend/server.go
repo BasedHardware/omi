@@ -32,6 +32,12 @@ import (
 
 const listenPath = "/v4/listen"
 
+type dialRefusal struct {
+	status       int
+	lep1         bool
+	authRejected bool
+}
+
 type server struct {
 	upstream       url.URL
 	percent        float64
@@ -86,15 +92,25 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	mode := admission.String()
-	upstream, status, refusedLEP1, err := s.dial(r, audio != nil)
-	if refusedLEP1 && audio != nil {
+	observe, finish := s.observeAuth(r.Context(), token, r.URL.Path)
+	var verdict firebaseauth.PythonOutcome
+	defer func() { finish(verdict) }()
+	upstream, refusal, err := s.dial(r, audio != nil)
+	if refusal.lep1 && audio != nil {
 		audio = nil
 		mode = "edge_refused"
-		upstream, status, _, err = s.dial(r, false)
+		upstream, refusal, err = s.dial(r, false)
 	}
 	if err != nil {
-		if status != 0 {
-			w.WriteHeader(status)
+		if refusal.status != 0 {
+			w.WriteHeader(refusal.status)
+			if refusal.authRejected && observe != nil {
+				verdict = firebaseauth.PythonRejected
+				// Deliver the refusal while the bounded shadow comparison finishes.
+				if flushErr := http.NewResponseController(w).Flush(); flushErr != nil {
+					slog.Debug("listen auth refusal flush failed")
+				}
+			}
 		} else {
 			retryLater(w, r)
 		}
@@ -112,8 +128,6 @@ func (s *server) listen(w http.ResponseWriter, r *http.Request) {
 	gauge := s.active.WithLabelValues(mode)
 	gauge.Inc()
 	defer gauge.Dec()
-	observe, finish := s.observeAuth(ctx, token, r.URL.Path)
-	defer finish()
 	listen.Relay(ctx, s.wall, listenws.New(client, s.wall, nil, s.closeErrors.Inc),
 		listenws.New(upstream, s.wall, observe, s.closeErrors.Inc),
 		audio, s.refusedControl.Inc)
@@ -136,14 +150,17 @@ func bearer(value string) string {
 	return ""
 }
 
-func (s *server) dial(r *http.Request, edge bool) (*websocket.Conn, int, bool, error) {
+func (s *server) dial(r *http.Request, edge bool) (*websocket.Conn, dialRefusal, error) {
 	target := s.upstream
 	target.Path, target.RawQuery, target.ForceQuery = r.URL.Path, r.URL.RawQuery, r.URL.ForceQuery
 	header := upstreamHeaders(r.Header)
+	if s.verifier != nil && r.URL.Path == listenPath {
+		header.Set("X-Omi-Edge-Auth-Shadow", "1")
+	}
 	if edge {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
-			return nil, 0, false, err
+			return nil, dialRefusal{}, err
 		}
 		header.Set("X-Omi-Edge", "lep1")
 		header.Set("X-Omi-Edge-Session", hex.EncodeToString(id[:]))
@@ -152,10 +169,14 @@ func (s *server) dial(r *http.Request, edge bool) (*websocket.Conn, int, bool, e
 	conn, resp, err := dialer.DialContext(r.Context(), target.String(), header)
 	if err != nil && resp != nil {
 		defer closeQuietly(resp.Body)
-		refusedLEP1 := resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-Omi-Edge-Refused") == "lep1"
-		return nil, resp.StatusCode, refusedLEP1, err
+		forbidden := resp.StatusCode == http.StatusForbidden
+		return nil, dialRefusal{
+			status:       resp.StatusCode,
+			lep1:         forbidden && resp.Header.Get("X-Omi-Edge-Refused") == "lep1",
+			authRejected: forbidden && resp.Header.Get("X-Omi-Edge-Auth-Verdict") == "rejected",
+		}, err
 	}
-	return conn, 0, false, err
+	return conn, dialRefusal{}, err
 }
 
 // Copy end-to-end headers, including Python's BYOK and auth context.
@@ -252,11 +273,11 @@ func (s *server) drainSession(ctx context.Context, cancel context.CancelFunc) {
 	}
 }
 
-func (s *server) observeAuth(ctx context.Context, token, path string) (func(listen.Message, *rules.Peer), func()) {
+func (s *server) observeAuth(ctx context.Context, token, path string) (func(listen.Message, *rules.Peer), func(firebaseauth.PythonOutcome)) {
 	if s.verifier == nil || path != listenPath {
-		return nil, func() {}
+		return nil, func(firebaseauth.PythonOutcome) {}
 	}
-	verifyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	verifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	result := make(chan firebaseauth.EdgeOutcome, 1)
 	go func() {
 		_, err := s.verifier.Verify(verifyCtx, token)
@@ -273,12 +294,15 @@ func (s *server) observeAuth(ctx context.Context, token, path string) (func(list
 			once.Do(func() { python = firebaseauth.PythonAccepted })
 		}
 	}
-	return observe, func() {
+	return observe, func(handshake firebaseauth.PythonOutcome) {
+		defer cancel()
+		if handshake != 0 {
+			python = handshake
+		}
 		if python == 0 {
-			cancel()
+			return
 		}
 		edge := <-result
-		cancel()
 		s.shadow.Record(edge, python)
 	}
 }

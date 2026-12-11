@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/lep"
 )
 
@@ -254,5 +255,72 @@ func TestExplicitLEP1RefusalFallsBackToPassthrough(t *testing.T) {
 	kind, data, err := conn.ReadMessage()
 	if err != nil || kind != websocket.BinaryMessage || !bytes.Equal(data, raw) {
 		t.Fatalf("fallback echo: kind=%d body=%x err=%v", kind, data, err)
+	}
+}
+
+func TestAuthShadowCountsOnlyMarkedHandshakeDenials(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		marked  bool
+		percent float64
+	}{
+		{name: "unmarked"},
+		{name: "token rejected", marked: true},
+		{name: "token rejected after LEP1 refusal", marked: true, percent: 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Omi-Edge-Auth-Shadow") != "1" {
+					t.Error("missing upstream shadow opt-in")
+				}
+				if r.Header.Get("X-Omi-Edge") == "lep1" {
+					w.Header().Set("X-Omi-Edge-Refused", "lep1")
+				} else if tc.marked {
+					w.Header().Set("X-Omi-Edge-Auth-Verdict", "rejected")
+				}
+				w.WriteHeader(http.StatusForbidden)
+			}))
+			defer backend.Close()
+			target, err := url.Parse(wsURL(backend.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, registry, err := newServer(config{upstream: *target, project: "test-project"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.percent = tc.percent
+			request := httptest.NewRequest(http.MethodGet, listenPath, nil)
+			request.Header.Set("Connection", "Upgrade")
+			request.Header.Set("Upgrade", "websocket")
+			request.Header.Set("Sec-WebSocket-Version", "13")
+			request.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString(make([]byte, 16)))
+			payload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"test"}`))
+			request.Header.Set("Authorization", "Bearer e30."+payload+".test")
+			response := httptest.NewRecorder()
+			s.listen(response, request)
+			if response.Code != http.StatusForbidden || response.Header().Get("X-Omi-Edge-Auth-Verdict") != "" {
+				t.Fatalf("client refusal: status=%d headers=%v", response.Code, response.Header())
+			}
+			families, err := registry.Gather()
+			if err != nil {
+				t.Fatal(err)
+			}
+			total := float64(0)
+			for _, family := range families {
+				if family.GetName() == firebaseauth.ShadowMetric {
+					for _, metric := range family.GetMetric() {
+						total += metric.GetCounter().GetValue()
+						if metric.GetCounter().GetValue() > 0 && metric.GetLabel()[0].GetValue() != "agree_deny" {
+							t.Errorf("unexpected shadow result: %v", metric)
+						}
+					}
+				}
+			}
+			if (tc.marked && total != 1) || (!tc.marked && total != 0) {
+				t.Fatalf("shadow comparisons=%v, marked=%t", total, tc.marked)
+			}
+		})
 	}
 }
