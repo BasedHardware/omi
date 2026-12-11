@@ -32,8 +32,8 @@ const (
 	ActNone ActionKind = iota
 	// ActReply: send Reply to listen now.
 	ActReply
-	// ActFinalize: start Finalize at process scope. It must outlive this socket.
-	ActFinalize
+	// ActProcessClose: an external or legacy process frame signals the end of recording.
+	ActProcessClose
 	// ActCustody: the frame needed durable audio custody, which is not ported. The binary
 	// counts it; a serving binary never admits such a session.
 	ActCustody
@@ -41,9 +41,9 @@ const (
 
 // Action is the result of one frame.
 type Action struct {
-	Kind     ActionKind
-	Reply    []byte
-	Finalize Process
+	Kind  ActionKind
+	Reply []byte
+	Close Process
 }
 
 // Session is one /v1/trigger/listen connection's state. Handle is called only from the
@@ -126,7 +126,11 @@ func (s *Session) process(p Process) Action {
 		// close_protocol is None and every control answers unsupported at watermark 0.
 		return Action{Kind: ActReply, Reply: RecordCloseResultFrame(p.ConversationID, p.RequestID, p.Phase, "unsupported", 0)}
 	}
-	return Action{Kind: ActFinalize, Finalize: p}
+	action := Action{Kind: ActProcessClose, Close: p}
+	if !p.External {
+		action.Reply = legacyFinalizationReply(p)
+	}
+	return action
 }
 
 // audio applies audio-timeline v2 continuity, then feeds the optional consumers.

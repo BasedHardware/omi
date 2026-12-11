@@ -28,8 +28,6 @@ type config struct {
 	drainTimeout time.Duration
 	// shutdownGrace is how long SIGTERM waits for sockets to end before closing them 1012.
 	shutdownGrace time.Duration
-	// finalizeTimeout bounds process-scoped finalization tasks at shutdown.
-	finalizeTimeout time.Duration
 	// shadowSettings are the switches every session uses while PUSHD_SETTINGS=fixed.
 	shadowSettings pushd.Settings
 	// adapters selects the production adapters.
@@ -45,7 +43,6 @@ func readConfig(lookup lookupEnv) (config, error) {
 	cfg := config{
 		addr: ":8080", mode: modeShadow, maxSessions: 1000, maxFrameBytes: 4 << 20,
 		receiveTimeout: 300 * time.Second, drainTimeout: 30 * time.Second,
-		shutdownGrace: 0, finalizeTimeout: 30 * time.Second,
 	}
 	if v, ok := lookup("PUSHD_ADDR"); ok && v != "" {
 		cfg.addr = v
@@ -77,7 +74,7 @@ func readConfig(lookup lookupEnv) (config, error) {
 		dst *time.Duration
 	}{
 		{"PUSHD_RECEIVE_TIMEOUT", &cfg.receiveTimeout}, {"PUSHD_DRAIN_TIMEOUT", &cfg.drainTimeout},
-		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace}, {"PUSHD_FINALIZE_TIMEOUT", &cfg.finalizeTimeout},
+		{"PUSHD_SHUTDOWN_GRACE", &cfg.shutdownGrace},
 	} {
 		if durationErr := durationEnv(lookup, d.key, d.dst); durationErr != nil {
 			return config{}, durationErr
