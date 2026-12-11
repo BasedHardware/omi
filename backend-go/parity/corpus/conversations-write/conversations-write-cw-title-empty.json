@@ -48,6 +48,7 @@
   },
   "id": "conversations-write-cw-title-empty",
   "normalize": [
+    "generated-id",
     "server-timestamp-in-window"
   ],
   "python": {

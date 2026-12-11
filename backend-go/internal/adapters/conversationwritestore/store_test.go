@@ -103,10 +103,21 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, s, call := setup(t, map[string]any{"v3_native_manual_notes_visibility": "visible", "v3_notes_written": true,
-				"summary_covers_through": 42, "owner_uid": owner, "apps_results": []any{map[string]any{"app_id": "app", "content": "old", "extra": true}}})
+				"summary_covers_through": 42, "owner_uid": owner, "home_list_transcript": "stale",
+				"home_list_transcript_source_version": "prior", "apps_results": []any{map[string]any{"app_id": "app", "content": "old", "extra": true}}})
 			tc.edit.ID = "note"
-			if _, err := s.Apply(t.Context(), call, tc.edit); err != nil {
+			committed, err := s.Apply(t.Context(), call, tc.edit)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.edit.Kind == conversationwrites.Title || tc.edit.Kind == conversationwrites.Starred {
+				snapshot, err := b.Raw.Doc(notePath).Get(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !committed.Version.Equal(snapshot.UpdateTime) {
+					t.Fatalf("response version %v, want %v", committed.Version, snapshot.UpdateTime)
+				}
 			}
 			if b.Exists(t, intentPath()) != tc.indexed || b.Exists(t, "dream_users/"+owner+"/dirty/note") != tc.dream {
 				t.Fatal("wrong durable effects")
@@ -128,6 +139,18 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 				}
 			}
 			row := readNote(t, b)
+			if row["home_source_version"] == nil || row["home_list_transcript"] != nil || row["home_list_transcript_source_version"] != nil {
+				t.Fatalf("stale Home projection: %v", row)
+			}
+			for id, key := range map[string]string{"note": "home_dirty", "home_feed_control": "generation"} {
+				snapshot, err := b.Raw.Doc("users/" + owner + "/episode_links/" + id).Get(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if snapshot.Data()[key] == nil || (id == "home_feed_control" && snapshot.Data()["ready"] != false) {
+					t.Fatalf("invalid Home receipt: %v", snapshot.Data())
+				}
+			}
 			if tc.name == "overview" {
 				assertCleared(t, row)
 			}
@@ -184,8 +207,8 @@ func (f healFixture) Heal(ctx context.Context, call apix.Call, id string) conver
 
 type fixtureView struct{}
 
-func (fixtureView) Render(_ context.Context, _ apix.Call, row map[string]any, _ conversationwrites.Kind) (any, error) {
-	return row, nil
+func (fixtureView) Render(_ context.Context, _ apix.Call, row conversationwrites.Committed, _ conversationwrites.Kind) (any, error) {
+	return row.Fields, nil
 }
 
 func TestHealGatesAndRereadOnFirestore(t *testing.T) {
@@ -220,7 +243,7 @@ func TestHealGatesAndRereadOnFirestore(t *testing.T) {
 				}
 				return tc.result
 			})
-			unit := conversationwrites.Unit(conversationwrites.Ports{Store: s, Heal: heal, View: fixtureView{}})
+			unit := conversationwrites.Unit(conversationwrites.Ports{Store: s, Heal: heal, View: (fixtureView{}).Render})
 			out, err := unit.Routes[0].Handle(t.Context(), call, apix.Input{
 				Path:  func(string) string { return "note" },
 				Query: func(string) []string { return []string{"true"} },

@@ -42,15 +42,15 @@ func (s Store) IndexedEditsReady() bool {
 }
 
 // Apply commits an edit and returns its projected row.
-func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrites.Edit) (map[string]any, error) {
+func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrites.Edit) (conversationwrites.Committed, error) {
 	owner := call.Tenant()
 	ref, err := docstore.Doc("users", owner, "conversations", edit.ID)
 	if err != nil {
-		return nil, rules.ErrMissing
+		return conversationwrites.Committed{}, rules.ErrMissing
 	}
 	tombstone, err := docstore.Doc("users", owner, "deleted_conversations", edit.ID)
 	if err != nil {
-		return nil, rules.ErrMissing
+		return conversationwrites.Committed{}, rules.ErrMissing
 	}
 	var committed map[string]any
 	err = s.Docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
@@ -77,9 +77,26 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return conversationwrites.Committed{}, err
 	}
-	return committed, nil
+	result := conversationwrites.Committed{Fields: committed}
+	if edit.Kind == conversationwrites.Title || edit.Kind == conversationwrites.Starred {
+		err = s.Docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
+			var row map[string]any
+			version, readErr := tx.GetVersion(ref, &row)
+			if readErr != nil {
+				return readErr
+			}
+			if version.IsZero() || row["deleted"] == true {
+				return rules.ErrMissing
+			}
+			if row["home_source_version"] == committed["home_source_version"] {
+				result = conversationwrites.Committed{Fields: row, Version: version}
+			}
+			return nil
+		})
+	}
+	return result, err
 }
 
 func (s Store) stage(ctx context.Context, tx *docstore.Tx, owner string, edit conversationwrites.Edit, ref docstore.Ref, version time.Time, row map[string]any) (map[string]any, error) {
@@ -99,7 +116,7 @@ func (s Store) stage(ctx context.Context, tx *docstore.Tx, owner string, edit co
 			return nil, err
 		}
 	}
-	if err := tx.UpdateAtVersion(ref, fields, version); err != nil {
+	if err := stageHome(tx, owner, edit.ID, ref, fields, version); err != nil {
 		return nil, err
 	}
 	if plan != nil {
