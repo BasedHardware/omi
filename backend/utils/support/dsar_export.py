@@ -49,6 +49,9 @@ from database.support_actions import ActionContext, ActionRecord
 from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
 
 EXPORT_BUCKET = "based-hardware-privacy-exports"
+# Keep in sync with the production backend and plugins target in prod.overlay.yaml.
+PROD_REDIS_DB_HOST = "redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com"
+PROD_REDIS_DB_PORT = "13151"
 MAX_URL_DAYS = 7
 DEFAULT_URL_DAYS = 7
 AUDIO_PREFIXES = ("chunks", "playback")
@@ -117,7 +120,7 @@ def _export_firestore_clients() -> dict[str, Any]:
 
 
 def assert_customer_data_plane() -> dict[str, str]:
-    """Refuse unless every export client targets the production customer database."""
+    """Refuse unless export clients target production Firestore and shared Redis."""
 
     try:
         clients = _export_firestore_clients()
@@ -134,6 +137,14 @@ def assert_customer_data_plane() -> dict[str, str]:
                 "OMI_CUSTOMER_DATA_PROJECT, OMI_FIRESTORE_DATA_PLANE_PROJECT and FIRESTORE_DATABASE_ID"
             )
         targets[name] = f"{project}/{database}"
+    redis_host = os.getenv("REDIS_DB_HOST", "").strip().lower().rstrip(".")
+    redis_port = os.getenv("REDIS_DB_PORT", "").strip()
+    redis_password = os.getenv("REDIS_DB_PASSWORD", "")
+    if redis_host != PROD_REDIS_DB_HOST or redis_port != PROD_REDIS_DB_PORT or not redis_password:
+        raise DsarExportError(
+            "REDIS_DB_HOST/REDIS_DB_PORT must target production plugins Redis and REDIS_DB_PASSWORD must be set; "
+            "load REDIS_DB_* from the production operator environment"
+        )
     return targets
 
 

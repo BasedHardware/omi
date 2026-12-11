@@ -47,10 +47,13 @@ def _text(value: bytes | str) -> str:
 
 
 def _redis_state(uid: str) -> dict:
-    client = redis_db.r
-    values = client.mget([f'{field}:{uid}' for field in SCALAR_FIELDS])
+    # Portability exports may run outside an HTTP request (notably operator
+    # DSAR exports), so select the bounded client explicitly in both paths.
+    with redis_db.bounded_redis():
+        client = redis_db.request_deadline_redis_client()
+        values = client.mget([f'{field}:{uid}' for field in SCALAR_FIELDS])
+        hooks = client.smembers(f'{SET_FIELD}:{uid}')
     state = {field: _text(value) for field, value in zip(SCALAR_FIELDS, values) if value is not None}
-    hooks = client.smembers(f'{SET_FIELD}:{uid}')
     if hooks:
         state[SET_FIELD] = sorted(_text(hook) for hook in hooks)
     return state

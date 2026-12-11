@@ -1046,13 +1046,14 @@ class TestUsersLockEnforcement:
                             return_value=iter(()),
                         ):
                             with patch("services.users.data_export.MemoryService", return_value=memory_service):
-                                from services.users.data_export import iter_user_data_export
+                                with patch.object(data_export, "export_plugin_user_state", return_value={}):
+                                    from services.users.data_export import iter_user_data_export
 
-                                # Exercise the export producer directly and keep every
-                                # user-data source hermetic. This test module can be
-                                # collected after the real data-export module, so its
-                                # import-time dependency stubs are not reliable isolation.
-                                body = "".join(iter_user_data_export(uid="test-uid"))
+                                    # Exercise the export producer directly and keep every
+                                    # user-data source hermetic. This test module can be
+                                    # collected after the real data-export module, so its
+                                    # import-time dependency stubs are not reliable isolation.
+                                    body = "".join(iter_user_data_export(uid="test-uid"))
 
         import json
 

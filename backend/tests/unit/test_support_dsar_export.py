@@ -127,7 +127,10 @@ def _data_plane_clients(project="based-hardware", database="omi-uc1"):
 
 
 @pytest.fixture
-def seams():
+def seams(monkeypatch):
+    monkeypatch.setenv("REDIS_DB_HOST", dsar_export.PROD_REDIS_DB_HOST)
+    monkeypatch.setenv("REDIS_DB_PORT", dsar_export.PROD_REDIS_DB_PORT)
+    monkeypatch.setenv("REDIS_DB_PASSWORD", "synthetic-test-password")
     client = FakeClient(dict(AUDIO))
     with patch.object(dsar_export, "_storage_client", return_value=client), patch.object(
         dsar_export, "_credentials", return_value=FakeCredentials()
@@ -386,6 +389,36 @@ def test_unresolvable_data_plane_refuses_before_any_read(seams):
         with pytest.raises(dsar_export.DsarExportError, match="could not be resolved"):
             dsar_export.export(_args(), _ctx(False), ActionRecord(action_id="a"))
     export_chunks.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "host, port",
+    [
+        ("", "13151"),
+        ("localhost", "6379"),
+        ("redis-10797.c62.us-east-1-4.ec2.redns.redis-cloud.com", "10797"),
+        (dsar_export.PROD_REDIS_DB_HOST, "6379"),
+    ],
+)
+def test_export_refuses_nonproduction_redis_target(seams, monkeypatch, host, port):
+    monkeypatch.setenv("REDIS_DB_HOST", host)
+    monkeypatch.setenv("REDIS_DB_PORT", port)
+    with patch.object(dsar_export, "_export_chunks") as export_chunks, pytest.raises(
+        dsar_export.DsarExportError, match="production plugins Redis"
+    ):
+        dsar_export.export(_args(audio=False), _ctx(False), ActionRecord(action_id="a"))
+    export_chunks.assert_not_called()
+    assert seams.created == []
+
+
+def test_export_refuses_missing_redis_password(seams, monkeypatch):
+    monkeypatch.delenv("REDIS_DB_PASSWORD")
+    with patch.object(dsar_export, "_export_chunks") as export_chunks, pytest.raises(
+        dsar_export.DsarExportError, match="REDIS_DB_PASSWORD must be set"
+    ):
+        dsar_export.export(_args(audio=False), _ctx(False), ActionRecord(action_id="a"))
+    export_chunks.assert_not_called()
+    assert seams.created == []
 
 
 def test_export_reports_the_verified_data_plane(seams):

@@ -48,12 +48,29 @@ def _stores(monkeypatch):
     log = []
     redis = FakeRedis(log)
     monkeypatch.setattr(plugin_user_state.redis_db, 'r', redis)
+    monkeypatch.setattr(plugin_user_state.redis_db, 'request_deadline_redis_client', lambda: redis)
     docs = {}
     plugin_docs = FakeDocs(docs, log)
     data_plane = MagicMock(name='data_plane')
     other = data_plane.collection.return_value
     data_plane.collection.side_effect = lambda name: plugin_docs if name == 'plugin_user_state' else other
     return redis, docs, data_plane, log
+
+
+def test_export_selects_bounded_redis_client(monkeypatch):
+    redis = FakeRedis([])
+    selected_while_bounded = []
+
+    def request_deadline_redis_client():
+        selected_while_bounded.append(plugin_user_state.redis_db._BOUNDED_REDIS.get())
+        return redis
+
+    monkeypatch.setattr(plugin_user_state.redis_db, 'request_deadline_redis_client', request_deadline_redis_client)
+    data_plane = MagicMock()
+    data_plane.collection.return_value.document.return_value.get.return_value.exists = False
+
+    assert plugin_user_state.export_plugin_user_state(UID, data_plane) == {}
+    assert selected_while_bounded == [True]
 
 
 def _seed(redis, docs, uid):
