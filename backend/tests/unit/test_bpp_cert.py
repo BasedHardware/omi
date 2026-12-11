@@ -10,11 +10,13 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import inspect
 import json
+from types import SimpleNamespace
 
 import fakeredis
 from google.api_core import exceptions as google_errors
 import pytest
 
+from config import refactor_modes
 from database import batch_pipeline_privacy as privacy
 from database import batch_privacy_cert as cert
 from database import batch_privacy_owner_cache as storage
@@ -36,8 +38,16 @@ EPOCH = (cert.EPOCH_COLLECTION, cert.EPOCH_DOCUMENT)
 T0 = datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc)
 
 
+def pin_rollout_clock(monkeypatch, instant=T0):
+    """Exercise the historical shadow without extending its real registry expiry."""
+    monkeypatch.setattr(refactor_modes, 'datetime', SimpleNamespace(now=lambda _tz: instant))
+
+
 class World:
     def __init__(self, monkeypatch):
+        # Dispatch and permit-tracking tests reuse this world. Their shadow
+        # belongs to its fixture date, not the day CI happens to execute.
+        pin_rollout_clock(monkeypatch)
         self.db = StrictFirestore(
             {
                 USER: {'data_protection_level': 'standard'},
@@ -144,15 +154,16 @@ def test_recovery_uses_covered_post_intake_certificate_without_enrolling_account
     'raw, expected',
     [('', 'off'), ('off', 'off'), ('shadow', 'shadow'), ('ON', 'on'), ('serve', 'off'), ('true', 'off'), ('1', 'off')],
 )
-def test_unknown_values_are_off(raw, expected):
+def test_unknown_values_are_off(raw, expected, monkeypatch):
+    pin_rollout_clock(monkeypatch)
     assert cert.mode({'BPP_CERT_MODE': raw}) == expected
 
 
-def test_expired_shadow_is_off(monkeypatch):
-    from config import refactor_modes
-
-    monkeypatch.setattr(refactor_modes, 'SHADOW_EXPIRES', {'BPP_CERT_MODE': '2026-01-01'})
-    assert cert.mode({'BPP_CERT_MODE': 'shadow'}) == 'off'
+@pytest.mark.parametrize('days_from_expiry, expected', [(-1, 'shadow'), (0, 'off'), (1, 'off')])
+def test_shadow_stops_at_the_configured_expiry(monkeypatch, days_from_expiry, expected):
+    expires = datetime.fromisoformat(refactor_modes.SHADOW_EXPIRES['BPP_CERT_MODE']).replace(tzinfo=timezone.utc)
+    pin_rollout_clock(monkeypatch, expires + timedelta(days=days_from_expiry))
+    assert cert.mode({'BPP_CERT_MODE': 'shadow'}) == expected
     assert cert.mode({'BPP_CERT_MODE': 'on'}) == 'on'
 
 
