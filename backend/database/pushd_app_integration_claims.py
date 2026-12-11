@@ -299,8 +299,10 @@ def refresh(claim_value: Claim) -> bool:
         return False
 
 
-def begin_effect(claim_value: Claim, effect_id: str) -> bool:
-    check_live(claim_value)
+def begin_effect(claim_value: Claim, effect_id: str, *, request_checked: bool = False) -> bool:
+    """Atomically start an effect, optionally reusing its RequestOwner's fence."""
+    if not request_checked:
+        check_live(claim_value)
     effect = hashlib.sha256(effect_id.encode('utf-8')).hexdigest()
     result = redis_db.r.eval(
         _BEGIN_EFFECT,

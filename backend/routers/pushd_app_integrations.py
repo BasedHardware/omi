@@ -126,9 +126,8 @@ class RequestOwner:
         self._lost.set()
 
     def begin_sync(self, effect_id: str) -> bool:
-        if self._lost.is_set():
-            raise claims.AppIntegrationOwnershipLost('app integration request token was lost')
-        return claims.begin_effect(self.claim, effect_id)
+        self.check_sync()
+        return claims.begin_effect(self.claim, effect_id, request_checked=True)
 
     async def begin(self, effect_id: str) -> bool:
         return await run_blocking(db_executor, self.begin_sync, effect_id)
@@ -193,6 +192,46 @@ async def _run_accepted(owner: RequestOwner, payload: RealtimeIntegrationsReques
         _slots.release()
 
 
+async def _admit_accepted(payload: RealtimeIntegrationsRequest) -> dict[str, str] | HTTPException:
+    """Own the admission slot until claim setup settles or the worker takes it."""
+    slot_owned = True
+    claimed = None
+    try:
+        claimed = await run_blocking(db_executor, claims.claim, payload.uid, payload.request_id)
+        if claimed.duplicate:
+            return {'outcome': 'duplicate'}
+
+        assert claimed.claim is not None
+        durable_claim = await run_blocking(db_executor, claims.register_durable_owner, claimed.claim)
+        owner = RequestOwner(durable_claim)
+        start_background_task(
+            _run_accepted(owner, payload),
+            name='pushd_realtime_app_integrations',
+        )
+        slot_owned = False
+        return {'outcome': 'accepted'}
+    except claims.AppIntegrationAccountBlocked:
+        if claimed is not None and claimed.claim is not None:
+            try:
+                await run_blocking(db_executor, claims.finish_request, claimed.claim, failed=True)
+            except Exception:
+                pass
+        return HTTPException(status_code=410, detail='account_blocked')
+    except HTTPException as exc:
+        return exc
+    except Exception as exc:
+        if claimed is not None and claimed.claim is not None:
+            try:
+                await run_blocking(db_executor, claims.finish_request, claimed.claim, failed=True)
+            except Exception:
+                pass
+        logger.warning('pushd app integration admission failed error_type=%s', type(exc).__name__)
+        return HTTPException(status_code=503, detail='app integration ownership unavailable')
+    finally:
+        if slot_owned:
+            _slots.release()
+
+
 @router.post('/internal/pushd/realtime-integrations', status_code=202)
 async def run_realtime_integrations(
     request: Request,
@@ -215,38 +254,23 @@ async def run_realtime_integrations(
 
     if not _slots.acquire(blocking=False):
         raise HTTPException(status_code=503, detail='queue_timeout')
-    slot_owned = True
-    claimed = None
     try:
-        claimed = await run_blocking(db_executor, claims.claim, payload.uid, payload.request_id)
-        if claimed.duplicate:
-            return {'outcome': 'duplicate'}
-
-        assert claimed.claim is not None
-        durable_claim = await run_blocking(db_executor, claims.register_durable_owner, claimed.claim)
-        owner = RequestOwner(durable_claim)
-        start_background_task(
-            _run_accepted(owner, payload),
-            name='pushd_realtime_app_integrations',
+        admission = start_background_task(
+            _admit_accepted(payload),
+            name='pushd_realtime_app_integration_admission',
         )
-        # The tracked worker owns its admission slot until executor and durable writes
-        # settle. Return the accepted receipt now; the Go request deadline must not
-        # bound Python's accepted work.
-        slot_owned = False
-        return {'outcome': 'accepted'}
-    except claims.AppIntegrationAccountBlocked as exc:
-        if claimed is not None and claimed.claim is not None:
-            await run_blocking(db_executor, claims.finish_request, claimed.claim, failed=True)
-        raise HTTPException(status_code=410, detail='account_blocked') from exc
-    except HTTPException:
+    except Exception as exc:
+        _slots.release()
+        raise HTTPException(status_code=503, detail='app integration admission unavailable') from exc
+
+    # A disconnected caller must not cancel a submitted claim or owner registration.
+    # The tracked admission task retains the permit until it settles or transfers it.
+    try:
+        outcome = await asyncio.shield(admission)
+    except asyncio.CancelledError:
         raise
     except Exception as exc:
-        if claimed is not None and claimed.claim is not None:
-            try:
-                await run_blocking(db_executor, claims.finish_request, claimed.claim, failed=True)
-            except Exception:
-                pass
-        raise HTTPException(status_code=503, detail='app integration ownership unavailable') from exc
-    finally:
-        if slot_owned:
-            _slots.release()
+        raise HTTPException(status_code=503, detail='app integration admission unavailable') from exc
+    if isinstance(outcome, HTTPException):
+        raise outcome
+    return outcome

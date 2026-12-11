@@ -170,6 +170,62 @@ def test_request_owner_caches_deletion_read_but_rechecks_redis_token(monkeypatch
     assert calls == {'deletion': 1, 'token': 1}
 
 
+@pytest.mark.asyncio
+async def test_request_owner_reuses_deletion_check_for_sync_and_async_effect_starts(claim_redis, monkeypatch):
+    _redis, _now = claim_redis
+    deletion_reads = 0
+    original_deletion_check = claims.account_deletion_blocks_user_work
+
+    def count_deletion_reads(uid, *, fresh):
+        nonlocal deletion_reads
+        deletion_reads += 1
+        return original_deletion_check(uid, fresh=fresh)
+
+    monkeypatch.setattr(claims, 'account_deletion_blocks_user_work', count_deletion_reads)
+    claimed = claims.claim('uid-effect-cache', 'request-effect-cache')
+    assert claimed.claim is not None
+    owner = pushd_route.RequestOwner(claimed.claim)
+
+    assert owner.begin_sync('effect:sync-1')
+    assert owner.begin_sync('effect:sync-2')
+    assert await owner.begin('effect:async-1')
+    assert await owner.begin('effect:async-2')
+    assert deletion_reads == 1
+
+
+@pytest.mark.parametrize('failure', ['deletion_marker', 'ownership'])
+def test_request_owner_effect_start_fails_closed_before_redis_effect(claim_redis, monkeypatch, failure):
+    redis, now = claim_redis
+    claimed = claims.claim('uid-effect-fence', f'request-effect-{failure}')
+    assert claimed.claim is not None
+    owner = pushd_route.RequestOwner(claimed.claim)
+    effect_starts = []
+    original_begin_effect = claims.begin_effect
+
+    def observe_begin_effect(*args, **kwargs):
+        effect_starts.append(args[1])
+        return original_begin_effect(*args, **kwargs)
+
+    monkeypatch.setattr(claims, 'begin_effect', observe_begin_effect)
+    if failure == 'deletion_marker':
+
+        def unavailable(_uid, *, fresh):
+            raise RuntimeError('deletion marker unavailable')
+
+        monkeypatch.setattr(claims, 'account_deletion_blocks_user_work', unavailable)
+        expected = claims.AppIntegrationAccountBlocked
+    else:
+        now[0] += claims.LEASE_SECONDS * 1000 + 1
+        expected = claims.AppIntegrationOwnershipLost
+
+    with pytest.raises(expected):
+        owner.begin_sync('effect:rejected')
+
+    row = redis.hgetall(claims._key(claimed.claim.uid, claimed.claim.request_id))
+    assert not any(key.startswith(b'effect:') for key in row)
+    assert effect_starts == []
+
+
 def test_deletion_after_webhook_stops_processor_before_generated_effects(monkeypatch):
     class Owner:
         def check_sync(self):
@@ -363,19 +419,63 @@ async def test_route_returns_accepted_while_worker_retains_slot(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_claim_releases_admission_slot(monkeypatch):
-    entered_claim = asyncio.Event()
+@pytest.mark.parametrize('blocked_phase', ['claim', 'registration'])
+async def test_cancelled_handler_keeps_slot_until_blocked_admission_settles(monkeypatch, blocked_phase):
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    entered_executor = threading.Event()
+    release_executor = threading.Event()
+    worker_started = asyncio.Event()
+    release_worker = asyncio.Event()
+    background_tasks = []
+    finish_calls = []
+    claim_calls = []
+    registration_calls = []
     original_slots = pushd_route._slots
     pushd_route._slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(pushd_route, '_revalidate_before_claim', lambda _uid: None)
+    monkeypatch.setattr(pushd_route, 'db_executor', executor)
 
-    async def blocking_claim(_executor, fn, *args, **kwargs):
-        if fn is pushd_route.claims.claim:
-            entered_claim.set()
-            await asyncio.Event().wait()
-        return fn(*args, **kwargs)
+    def block_if_selected(phase):
+        if blocked_phase == phase:
+            entered_executor.set()
+            if not release_executor.wait(timeout=5):
+                raise TimeoutError('test executor release was not signaled')
 
-    monkeypatch.setattr(pushd_route, 'run_blocking', blocking_claim)
+    def blocking_claim(uid, request_id):
+        claim_calls.append(request_id)
+        block_if_selected('claim')
+        return claims.ClaimResult(claims.Claim(uid, request_id, 'token-1'), False)
+
+    monkeypatch.setattr(claims, 'claim', blocking_claim)
+
+    def blocking_registration(claim):
+        registration_calls.append(claim.request_id)
+        block_if_selected('registration')
+        return claims.Claim(claim.uid, claim.request_id, claim.token, 1)
+
+    monkeypatch.setattr(claims, 'register_durable_owner', blocking_registration)
+    monkeypatch.setattr(claims, 'check_live', lambda _claim: None)
+    monkeypatch.setattr(claims, 'check_token_live', lambda _claim: None)
+    monkeypatch.setattr(claims, 'refresh', lambda _claim: False)
+    monkeypatch.setattr(
+        claims,
+        'finish_request',
+        lambda *_args, **kwargs: finish_calls.append(kwargs.get('failed', False)) or True,
+    )
+
+    def track_background(coro, *, name, **_kwargs):
+        task = asyncio.create_task(coro, name=name)
+        background_tasks.append(task)
+        return task
+
+    monkeypatch.setattr(pushd_route, 'start_background_task', track_background)
+
+    async def held_integrations(*_args, **_kwargs):
+        worker_started.set()
+        await release_worker.wait()
+
+    monkeypatch.setattr(pushd_route, 'trigger_realtime_integrations', held_integrations)
+
     raw = b'{"request_id":"request-1","uid":"uid-1","segments":[]}'
     receives = iter(({'type': 'http.request', 'body': raw, 'more_body': False},))
 
@@ -388,11 +488,32 @@ async def test_cancelled_claim_releases_admission_slot(monkeypatch):
     )
     task = asyncio.create_task(pushd_route.run_realtime_integrations(request))
     try:
-        await asyncio.wait_for(entered_claim.wait(), timeout=1)
+        assert await asyncio.to_thread(entered_executor.wait, 1)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        assert not pushd_route._slots.acquire(blocking=False)
+
+        admission = background_tasks[0]
+        release_executor.set()
+        assert await asyncio.wait_for(admission, timeout=2) == {'outcome': 'accepted'}
+        await asyncio.wait_for(worker_started.wait(), timeout=2)
+        assert not pushd_route._slots.acquire(blocking=False)
+
+        worker = background_tasks[1]
+        release_worker.set()
+        await asyncio.wait_for(worker, timeout=2)
+        assert claim_calls == ['request-1']
+        assert registration_calls == ['request-1']
+        assert finish_calls == [False]
         assert pushd_route._slots.acquire(blocking=False)
         pushd_route._slots.release()
     finally:
+        release_executor.set()
+        release_worker.set()
+        for background_task in background_tasks:
+            if not background_task.done():
+                background_task.cancel()
+        await asyncio.gather(*background_tasks, return_exceptions=True)
+        executor.shutdown(wait=True)
         pushd_route._slots = original_slots
