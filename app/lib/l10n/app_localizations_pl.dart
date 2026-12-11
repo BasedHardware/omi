@@ -17234,7 +17234,7 @@ class AppLocalizationsPl extends AppLocalizations {
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Pobierz wszystkie';
 
   @override
   String get captureCheckSttKey => 'Sprawdź klucz API';

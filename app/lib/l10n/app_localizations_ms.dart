@@ -17225,7 +17225,7 @@ class AppLocalizationsMs extends AppLocalizations {
       'Baik. Jumaat pukul 10 masih kosong. Telefon kami sebelum Rabu dan kami simpan.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Muat turun semua';
 
   @override
   String get captureCheckSttKey => 'Semak kunci API';
