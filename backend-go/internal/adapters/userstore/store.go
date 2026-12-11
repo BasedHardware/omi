@@ -4,6 +4,7 @@ package userstore
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -19,6 +20,7 @@ type Store struct {
 	redis        *redisx.Client
 	cacheVersion string
 	log          *slog.Logger
+	homeID       func() (string, error)
 }
 
 // New constructs a store without opening network connections.
@@ -26,7 +28,7 @@ func New(docs *docstore.Store, cache *redisx.Client, version string, log *slog.L
 	if version == "" {
 		version = "1"
 	}
-	return &Store{docs: docs, redis: cache, cacheVersion: version, log: log}
+	return &Store{docs: docs, redis: cache, cacheVersion: version, log: log, homeID: randomHomeID}
 }
 
 type storedPreferences struct {
@@ -92,8 +94,17 @@ func (s *Store) Write(ctx context.Context, call apix.Call, patch users.Patch) er
 		if merge {
 			return tx.Merge(ref, fields)
 		}
-		return tx.Update(ref, fields)
+		if updateErr := tx.Update(ref, fields); updateErr != nil {
+			return updateErr
+		}
+		if patch.Recording != nil {
+			return s.invalidateHomePolicy(tx, owner)
+		}
+		return nil
 	}); err != nil {
+		if patch.Feedback != nil && errors.Is(err, docstore.ErrMissing) {
+			return users.ErrProfileMissing
+		}
 		return err
 	}
 	s.invalidate(ctx, owner, patch)
@@ -103,6 +114,12 @@ func (s *Store) Write(ctx context.Context, call apix.Call, patch users.Patch) er
 func mutations(p users.Patch) (map[string]any, bool) {
 	fields := make(map[string]any)
 	switch {
+	case p.Feedback != nil:
+		fields["pendant_stop_feedback"] = map[string]any{
+			"reason": p.Feedback.Reason, "details": p.Feedback.Details,
+			"days_without_connection": p.Feedback.Days, "timestamp": p.Feedback.Timestamp,
+		}
+		return fields, false
 	case p.Consent != nil:
 		fields["location_context_consent"] = storedConsent(*p.Consent)
 		return fields, true

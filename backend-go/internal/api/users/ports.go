@@ -14,7 +14,7 @@ import (
 type Profile struct {
 	UID, Email, Name, TimeZone, Motivation, UseCase, Job, Company, DataProtectionLevel *string
 	CreatedAt                                                                          *time.Time
-	MigrationStatus                                                                    map[string]any
+	MigrationStatus, Onboarding                                                        map[string]any
 }
 
 // Onboarding holds only fields explicitly supplied by the caller.
@@ -47,8 +47,16 @@ type Settings struct {
 	TrainingStatus         *string
 }
 
+// Feedback replaces the owner's optional pendant stop note.
+type Feedback struct {
+	Reason, Details string
+	Days            int64
+	Timestamp       time.Time
+}
+
 // Patch holds changes for one settings write.
 type Patch struct {
+	Feedback   *Feedback
 	Onboarding *Onboarding
 	Recording  *bool
 	Language   string
@@ -65,6 +73,9 @@ type Store interface {
 	Read(context.Context, apix.Call) (Settings, error)
 	ReadProfile(context.Context, apix.Call) (*Profile, error)
 	Write(context.Context, apix.Call, Patch) error
+	ClearPreferredApp(context.Context, apix.Call) error
+	Assistant(context.Context, apix.Call, map[string]any) (map[string]any, error)
+	CacheGeolocation(context.Context, apix.Call, Geolocation) (bool, error)
 }
 
 // Ports supplies the store and request clock.

@@ -3,6 +3,7 @@ package users
 
 import (
 	"context"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -22,7 +23,16 @@ func (p Ports) routes() []apix.Route {
 	firebaseGet, firebaseBody := get, body
 	firebaseGet.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	firebaseBody.Auth = firebaseGet.Auth
+	feedbackPolicy := body
+	feedbackPolicy.RateLimit = apix.RateLimit{
+		Name: "memories:modify", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
+	}
 	return []apix.Route{
+		{Method: "GET", Pattern: "/v1/users/assistant-settings", Policy: get, Handle: apix.Typed(nothing, p.getAssistant, output)},
+		{Method: "PATCH", Pattern: "/v1/users/assistant-settings", Policy: body, Handle: apix.Typed(decodeAssistant, p.setAssistant, output)},
+		{Method: "PATCH", Pattern: "/v1/users/geolocation", Policy: body, Handle: apix.Typed(decodeGeolocation, p.setGeolocation, output)},
+		{Method: "POST", Pattern: "/v1/users/pendant-stop-feedback", Policy: feedbackPolicy, Handle: apix.Typed(decodeFeedback, p.submitFeedback, noContent)},
+		{Method: "DELETE", Pattern: "/v1/users/preferences/app", Policy: get, Handle: apix.Typed(nothing, p.clearPreferredApp, output)},
 		{Method: "GET", Pattern: "/v1/users/profile", Policy: get, Handle: apix.Typed(nothing, p.profile, output)},
 		{Method: "GET", Pattern: "/v1/users/available-languages", Policy: firebaseGet, Handle: apix.Typed(nothing, catalog, output)},
 		{Method: "GET", Pattern: "/v1/users/language", Policy: get, Handle: read(p, language)},

@@ -23,7 +23,11 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 	bench := docstoretest.Open(t)
 	const uid = "uid-test-language"
 	ref := bench.Raw.Doc("users/" + uid)
-	if _, err := ref.Set(t.Context(), map[string]any{"name": "Sample Name", "transcription_preferences": map[string]any{"vocabulary": []string{"sample"}}}); err != nil {
+	if _, err := ref.Set(t.Context(), map[string]any{
+		"name": "Sample Name", "byok": map[string]any{"fingerprint": "sample"},
+		"onboarding":                map[string]any{"completed": true},
+		"transcription_preferences": map[string]any{"vocabulary": []string{"sample"}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	u := users.Unit(users.Ports{Store: userstore.New(bench.Store, nil, "", nil), Clock: clock.System{}})
@@ -31,13 +35,13 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 	for _, check := range []struct{ method, path, body, want string }{
 		{"PATCH", "language", `{"language":"Japanese"}`, `"status":"ok"`},
 		{"GET", "transcription-preferences", "", `"vocabulary":["sample"]`},
-		{"GET", "profile", "", `"name":"Sample Name"`},
+		{"GET", "profile", "", `"onboarding":{"completed":true}`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), check.method, "/v1/users/"+check.path, strings.NewReader(check.body))
 		req.Header.Set("Authorization", apitest.Bearer(uid))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), check.want) {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), check.want) || strings.Contains(rec.Body.String(), `"byok"`) {
 			t.Fatalf("%s %s: %d %s", check.method, check.path, rec.Code, rec.Body.String())
 		}
 	}

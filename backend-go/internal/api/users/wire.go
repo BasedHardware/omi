@@ -130,11 +130,15 @@ func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer,
 	if v.UID != nil {
 		uid = *v.UID
 	}
-	return answer{
+	result := answer{
 		"uid": uid, "email": v.Email, "name": v.Name, "time_zone": v.TimeZone, "created_at": v.CreatedAt,
 		"motivation": v.Motivation, "use_case": v.UseCase, "job": v.Job, "company": v.Company,
 		"data_protection_level": v.DataProtectionLevel, "migration_status": v.MigrationStatus,
-	}, nil
+	}
+	if v.Onboarding != nil {
+		result["onboarding"] = v.Onboarding
+	}
+	return result, nil
 }
 
 func language(s Settings, _ string) (answer, error) {

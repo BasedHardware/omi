@@ -135,7 +135,7 @@ Go's document-only GETs are one marker read and one user read. Document-only wri
 
 - D1. Every Go document write is fenced. Oracle case `users-recording-write-deleting`.
 - USERS-ATOMIC-LANGUAGE. Python `users.py:1031` writes language and mode separately. Go must commit them together. Oracle case `users-language-write`.
-- USERS-PROFILE-PROJECTION. Python `users.py:245,363` permits document extensions. Limit the Go response to the documented projection pending owner review. Oracle case `users-profile-old-shape`.
+- USERS-PROFILE-PROJECTION. Python `users.py:245,363` permits document extensions. Go includes the legacy onboarding map and keeps an explicit projection for the rest of the document. The user document also carries unrelated entitlement and privacy fields. Oracle case `users-profile-old-shape` verifies the onboarding wire shape.
 
 ## Decision
 
@@ -145,10 +145,29 @@ ETA: 8 hours for the document slice and initial emulator oracle. The remaining c
 
 ### Draft boundary and cache retention
 
-The first Go draft mounts 13 operations in the parity binary. The apid mount
-function awaits the captain's generated registration. The other operations in
-the profile/settings destination remain on Python while their contracts and
-parity are unresolved.
+The parity binary mounts 18 operations. Pass 3 adds assistant settings GET
+and PATCH, pendant stop feedback POST, geolocation PATCH, and preferred app
+DELETE. The captain owns generated apid registration.
+
+Assistant PATCH merges sections in a fenced transaction. Pendant feedback
+replaces the note on an existing profile and keeps the Python rate policy.
+Geolocation retains the shared 30-minute Redis TTL and validates coordinates
+before caching. Preferred app DELETE removes the owner’s Redis key
+idempotently.
+
+The remaining profile/settings operations stay with their dependency owners.
+
+| Operation | Required contract |
+| --- | --- |
+| GET onboarding | Listen admission issuance |
+| POST private cloud sync | Atomic privacy authority write and enrolment |
+| PUT preferred app | App catalog visibility |
+| POST training opt-in | Review notification dispatch and private sync |
+| POST client state | Expiring demand intent |
+| PUT release channel | Dream release gate |
+
+Budget choice and recording deletion stay with payments and recording
+lifecycle, respectively.
 
 Language and transcription caches are optional shared Redis projections
 (`backend/database/firestore_cache.py:39–77`), keyed

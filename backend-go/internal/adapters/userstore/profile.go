@@ -27,9 +27,12 @@ func (s *Store) ReadProfile(ctx context.Context, call apix.Call) (*users.Profile
 	if len(fields) == 0 {
 		return nil, users.ErrProfileMissing
 	}
-	var migration map[string]any
+	var migration, onboarding map[string]any
 	if stored := storedValue[map[string]any](fields, "migration_status"); stored != nil {
 		migration = *stored
+	}
+	if stored := storedValue[map[string]any](fields, "onboarding"); stored != nil {
+		onboarding = *stored
 	}
 	created := storedValue[time.Time](fields, "created_at")
 	if raw := storedValue[string](fields, "created_at"); raw != nil {
@@ -43,7 +46,7 @@ func (s *Store) ReadProfile(ctx context.Context, call apix.Call) (*users.Profile
 		Motivation: storedValue[string](fields, "motivation"), UseCase: storedValue[string](fields, "use_case"),
 		Job: storedValue[string](fields, "job"), Company: storedValue[string](fields, "company"),
 		DataProtectionLevel: storedValue[string](fields, "data_protection_level"),
-		CreatedAt:           created, MigrationStatus: migration,
+		CreatedAt:           created, MigrationStatus: migration, Onboarding: onboarding,
 	}, nil
 }
 
