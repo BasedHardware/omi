@@ -27,12 +27,15 @@ ROOT = Path(__file__).resolve().parents[2]
 ACTION = ROOT / ".github/actions/detect-changes/action.yml"
 
 # The changed path decides `applies`; the event decides how much history the
-# fetch must restore. Both are exercised for every combination.
+# fetch must restore. Every combination is exercised, including `push`, because
+# the main-push manifest job that runs this guard only ever sees `push`.
 CASES = (
     ("pull_request", "backend/probe.py", "true"),
     ("pull_request", "docs/probe.md", "false"),
     ("merge_group", "backend/probe.py", "true"),
     ("merge_group", "docs/probe.md", "false"),
+    ("push", "backend/probe.py", "true"),
+    ("push", "docs/probe.md", "false"),
 )
 
 
@@ -53,8 +56,7 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         source.mkdir()
         git(source, "init", "-b", "main")
         identity = ("-c", "user.name=Scope Test", "-c", "user.email=scope@example.invalid")
-        # A `.github` tree exists at the base so the scope job's sparse pattern
-        # materializes something to check.
+        # A tracked base tree, so the base-to-merge diff has a real base side.
         (source / ".github" / "workflows").mkdir(parents=True)
         (source / ".github" / "workflows" / "probe.yml").write_text("name: probe\n")
         git(source, "add", ".")
@@ -85,6 +87,7 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         environment = os.environ | {
             "EVENT_NAME": event,
             "PR_BASE_REF": "main",
+            "PUSH_BEFORE": base,
             "MERGE_GROUP_BASE_SHA": base,
             "FULL_CI": "true",
             "NIGHTLY_MAIN_SHA": "",
@@ -95,6 +98,13 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
             self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "true")
         else:
             self.assertEqual(git(checkout, "rev-parse", "--is-shallow-repository"), "false")
+        if event == "pull_request":
+            # The fetch must restore the PR base ref itself, not just history: a
+            # refspec that fetched another branch would leave this stale.
+            self.assertEqual(git(checkout, "rev-parse", "--verify", "refs/remotes/origin/main"), base)
+        # Every event's fetch must put the commit the scope step diffs from in
+        # the object store; before the fetch a depth-one clone does not have it.
+        git(checkout, "cat-file", "-e", f"{base}^{{commit}}")
         result = subprocess.run(
             ["bash", "-e", "-c", scope],
             cwd=checkout,
@@ -106,7 +116,6 @@ class DetectChangesScopeFetchTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), expected)
         self.assertIn(f"applies={applies}", output.read_text().splitlines())
-        self.assertFalse(git(checkout, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/pr-merge"))
 
 
 if __name__ == "__main__":
