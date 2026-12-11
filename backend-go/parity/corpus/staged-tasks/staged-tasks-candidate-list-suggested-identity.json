@@ -1,0 +1,563 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-1/candidates/recurrence-a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "recurrence-a"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-newer"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-recurrence-a"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Maintain sample fixture"
+                },
+                "recurrence_parent_id": {
+                  "stringValue": "parent-recurrence-a"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/recurrence-b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "recurrence-b"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:01:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-newer"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-recurrence-b"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Maintain sample fixture"
+                },
+                "recurrence_parent_id": {
+                  "stringValue": "parent-recurrence-b"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/reminder-a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "reminder-a"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:02:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "conversation-reminder-a"
+                      },
+                      "kind": {
+                        "stringValue": "conversation"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-reminder-a"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "reminder_origin": {
+            "mapValue": {
+              "fields": {
+                "extracted_at": {
+                  "timestampValue": "2026-01-02T01:00:00Z"
+                },
+                "input_revision": {
+                  "stringValue": "input-1"
+                },
+                "speaker_evidence_revision": {
+                  "stringValue": "speaker-1"
+                }
+              }
+            }
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Review tomorrow"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/reminder-b": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "reminder-b"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:03:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "conversation-reminder-b"
+                      },
+                      "kind": {
+                        "stringValue": "conversation"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-reminder-b"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "reminder_origin": {
+            "mapValue": {
+              "fields": {
+                "extracted_at": {
+                  "timestampValue": "2026-01-02T01:00:00Z"
+                },
+                "input_revision": {
+                  "stringValue": "input-1"
+                },
+                "speaker_evidence_revision": {
+                  "stringValue": "speaker-1"
+                }
+              }
+            }
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Review tomorrow"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "workflow_mode": {
+            "stringValue": "write"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-candidate-list-suggested-identity",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "staged-tasks.candidates",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "candidates": [
+        {
+          "account_generation": 3,
+          "candidate_id": "reminder-b",
+          "capture_confidence": 0.9,
+          "compatibility": null,
+          "created_at": "2026-01-02T02:03:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "conversation-reminder-b",
+              "kind": "conversation",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-reminder-b",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": {
+            "extracted_at": "2026-01-02T01:00:00Z",
+            "input_revision": "input-1",
+            "policy_revision": "explicit-reminders-v1",
+            "review_reason": null,
+            "source_at": null,
+            "speaker_evidence_revision": "speaker-1"
+          },
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "task",
+          "task_change": {
+            "description": "Review tomorrow",
+            "due": null,
+            "due_at": null,
+            "due_confidence": null,
+            "owner": "unknown",
+            "priority": null,
+            "recurrence_parent_id": null,
+            "recurrence_rule": null
+          },
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": null
+        },
+        {
+          "account_generation": 3,
+          "candidate_id": "reminder-a",
+          "capture_confidence": 0.9,
+          "compatibility": null,
+          "created_at": "2026-01-02T02:02:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "conversation-reminder-a",
+              "kind": "conversation",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-reminder-a",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": {
+            "extracted_at": "2026-01-02T01:00:00Z",
+            "input_revision": "input-1",
+            "policy_revision": "explicit-reminders-v1",
+            "review_reason": null,
+            "source_at": null,
+            "speaker_evidence_revision": "speaker-1"
+          },
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "task",
+          "task_change": {
+            "description": "Review tomorrow",
+            "due": null,
+            "due_at": null,
+            "due_confidence": null,
+            "owner": "unknown",
+            "priority": null,
+            "recurrence_parent_id": null,
+            "recurrence_rule": null
+          },
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": null
+        },
+        {
+          "account_generation": 3,
+          "candidate_id": "recurrence-b",
+          "capture_confidence": 0.9,
+          "compatibility": null,
+          "created_at": "2026-01-02T02:01:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "evidence-newer",
+              "kind": "external",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-recurrence-b",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": null,
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "task",
+          "task_change": {
+            "description": "Maintain sample fixture",
+            "due": null,
+            "due_at": null,
+            "due_confidence": null,
+            "owner": "unknown",
+            "priority": null,
+            "recurrence_parent_id": "parent-recurrence-b",
+            "recurrence_rule": null
+          },
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": null
+        },
+        {
+          "account_generation": 3,
+          "candidate_id": "recurrence-a",
+          "capture_confidence": 0.9,
+          "compatibility": null,
+          "created_at": "2026-01-02T02:00:00Z",
+          "creation_receipt": null,
+          "evidence_refs": [
+            {
+              "device_id": null,
+              "end_seconds": null,
+              "excerpt_hash": null,
+              "id": "evidence-newer",
+              "kind": "external",
+              "scope": "canonical",
+              "start_seconds": null,
+              "transcript_segment_ids": null,
+              "version": null
+            }
+          ],
+          "expires_at": null,
+          "goal_id": null,
+          "idempotency_key": "key-recurrence-a",
+          "ownership_confidence": 0.95,
+          "proposed_action": "create",
+          "reminder_origin": null,
+          "resolution_reason": null,
+          "resolved_at": null,
+          "result_task_id": null,
+          "result_workstream_id": null,
+          "source_surface": "manual",
+          "status": "pending",
+          "subject_kind": "task",
+          "task_change": {
+            "description": "Maintain sample fixture",
+            "due": null,
+            "due_at": null,
+            "due_confidence": null,
+            "owner": "unknown",
+            "priority": null,
+            "recurrence_parent_id": "parent-recurrence-a",
+            "recurrence_rule": null
+          },
+          "task_id": null,
+          "workstream_id": null,
+          "workstream_proposal": null
+        }
+      ],
+      "has_more": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 10,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/candidates",
+    "query": [
+      [
+        "surface",
+        "suggested"
+      ]
+    ]
+  }
+}
