@@ -868,7 +868,8 @@ BUILD_ONLY_OTHER_MODES = {
     "gcp_backend.yml": ("deploy", "workerd-image-only", "workerd-install", "workerd-rollback",
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
                         "repair-traffic-only", "operator-qualify-publish", "recover-pump-cap",
-                        "recover-split", "probe-app-icon"),
+                        "recover-split", "probe-app-icon", "plan-pipeline-ledger-ttl",
+                        "enable-pipeline-ledger-ttl"),
 }
 
 
