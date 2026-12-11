@@ -112,6 +112,7 @@ var registered = map[string]unitFactory{
 	"user-content":        mountUserContent,
 	"user-notifications":  mountUserNotifications,
 	"users":               mountUsers,
+	"workstreams":         mountWorkstreams,
 }
 
 func unitIDs() []string {
