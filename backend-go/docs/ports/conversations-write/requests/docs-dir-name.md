@@ -13,4 +13,5 @@ Ask (pick one, the captain's call):
    `go_paths` and the lane's Owns. Recommended: no rule changes.
 2. Or rename the docs directory to `docs/ports/conversation-writes`.
 
-Until answered no Go file is created (Stage 1 is docs-only anyway).
+Answered (Round 4, `integration/answers/conversations-write-docs-dir-name.md`): keep both names;
+archcheck resolves `internal/api/conversationwrites` to this directory through the registry. Closed.
