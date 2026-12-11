@@ -53,6 +53,10 @@
       "sha256": "8d9a6ef340c522873c3a8eb604a811ae101d0246b1632111fb7342a4f9989930"
     },
     {
+      "id": "users-location-revoke-cache",
+      "sha256": "06e155a561287781020b21249a02659b174cb23697ff61151f2b0821642ea4c7"
+    },
+    {
       "id": "users-location-revoke",
       "sha256": "9210ddc57c14bc9b4377c117e724b20f0726fb508532e53cc299f8934944eba8"
     },
