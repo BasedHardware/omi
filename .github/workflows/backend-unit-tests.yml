@@ -63,6 +63,14 @@ on:
       - 'scripts/pre-push'
       - 'scripts/pre-push-singleflight'
       - 'scripts/voice-provider-probe.sh'
+      # First-party client REST call sites checked by backend inventory tests
+      # (workflow_contracts.json *_rest_client_inventory). Pull-request scope
+      # reads these paths, so a client-only edit runs its inventory before the
+      # merge queue does (#27946).
+      - 'app/lib/backend/http/**'
+      - 'desktop/macos/Desktop/Sources/**'
+      - 'desktop/windows/src/**'
+      - 'docs/api-reference/app-client-openapi.json'
   # Draft pull requests defer the heavy jobs until `ready_for_review`; non-draft pull requests publish this
   # check and can require it. The ci-tier job decides from the push paths above whether the suite applies; when
   # it does not, the shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
