@@ -128,10 +128,15 @@ func (s *Store) publish(ctx context.Context, spec slotSpec, records []map[string
 		portable[i] = pythonForm(record)
 	}
 	raw, err := json.Marshal(portable)
-	if err == nil {
-		err = s.redis.SetEX(ctx, spec.cacheKey, string(raw), spec.ttl)
-	}
 	if err != nil {
+		s.cacheWriteFailures.Add(1)
+		return
+	}
+	s.writeCache(ctx, spec.cacheKey, string(raw), spec.ttl)
+}
+
+func (s *Store) writeCache(ctx context.Context, key, value string, ttl time.Duration) {
+	if err := s.redis.SetEX(ctx, key, value, ttl); err != nil {
 		s.cacheWriteFailures.Add(1)
 	}
 }

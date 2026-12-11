@@ -33,7 +33,6 @@ func unported() []string {
 		"finalization (process_conversation_task)",
 		"speaker learning (run_authorized_person_learning)",
 		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
-		"developer webhook notifications (send_notification)",
 	}
 }
 
@@ -41,6 +40,7 @@ func unported() []string {
 type adapterConfig struct {
 	settings    string
 	devWebhooks string
+	fcm         string
 	custody     string
 	redis       redisx.Config
 	firestore   docstore.Config
@@ -57,15 +57,14 @@ var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 const prodFirestoreProject = "based-hardware"
 
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
-	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow, custody: adapterOff}
-	if v, ok := lookup("PUSHD_SETTINGS"); ok && v != "" {
-		a.settings = v
-	}
-	if v, ok := lookup("PUSHD_DEV_WEBHOOKS"); ok && v != "" {
-		a.devWebhooks = v
-	}
-	if v, ok := lookup("PUSHD_CUSTODY"); ok && v != "" {
-		a.custody = v
+	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow, fcm: adapterShadow, custody: adapterOff}
+	for key, selection := range map[string]*string{
+		"PUSHD_SETTINGS": &a.settings, "PUSHD_DEV_WEBHOOKS": &a.devWebhooks,
+		"PUSHD_FCM": &a.fcm, "PUSHD_CUSTODY": &a.custody,
+	} {
+		if v, ok := lookup(key); ok && v != "" {
+			*selection = v
+		}
 	}
 	switch a.settings {
 	case adapterFixed:
@@ -90,12 +89,15 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 			return adapterConfig{}, err
 		}
 	}
+	if err := a.checkFCM(); err != nil {
+		return adapterConfig{}, err
+	}
 	if mode != modeServe {
 		return a, nil
 	}
-	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.custody != adapterLive {
-		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live " +
-			"and PUSHD_CUSTODY=live")
+	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.fcm != adapterLive || a.custody != adapterLive {
+		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
+			"PUSHD_FCM=live and PUSHD_CUSTODY=live")
 	}
 	if missing := unported(); len(missing) > 0 {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +
@@ -117,6 +119,22 @@ func (a *adapterConfig) checkServeOnly(key, value, off, mode, effect string) err
 		return nil
 	default:
 		return fmt.Errorf("%s must be %q or %q", key, off, adapterLive)
+	}
+}
+
+// checkFCM accepts shadow or live for PUSHD_FCM; live needs live developer webhooks.
+func (a *adapterConfig) checkFCM() error {
+	switch a.fcm {
+	case adapterShadow:
+		return nil
+	case adapterLive:
+		// The developer webhooks are its only caller, and they are live only in serve mode.
+		if a.devWebhooks != adapterLive {
+			return errors.New("PUSHD_FCM=live sends users push notifications; it needs PUSHD_DEV_WEBHOOKS=live")
+		}
+		return nil
+	default:
+		return fmt.Errorf("PUSHD_FCM must be %q or %q", adapterShadow, adapterLive)
 	}
 }
 

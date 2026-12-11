@@ -1,0 +1,153 @@
+package devapistore_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+)
+
+func TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners(t *testing.T) {
+	t.Parallel()
+	fs := docstoretest.Open(t)
+	s := devapistore.New(fs.Store, nil)
+	seed(t, fs, "dev_api_keys/key-1", developer.Document{
+		"user_id": "uid-test-owner", "name": "omi_dev_" + strings.Repeat("a", 32),
+		"key_prefix": "omi_dev_" + strings.Repeat("b", 32), "hashed_key": strings.Repeat("c", 64),
+		"scopes": []any{}, "id": "untrusted-id",
+	})
+	seed(t, fs, "dev_api_keys/other-key", developer.Document{"user_id": "uid-test-other"})
+	call := testCall(t, "uid-test-owner")
+	item, err := s.CallingKey(t.Context(), call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item["id"] != "key-1" || item["name"] != "Legacy Developer API key" || item["key_prefix"] != "omi_dev_legacy" ||
+		item["hashed_key"] != nil || item["user_id"] != nil {
+		t.Fatalf("unexpected metadata: %v", item)
+	}
+	legacy, ok := item["scopes"].([]string)
+	if !ok || len(legacy) != 4 {
+		t.Fatalf("introspection should project legacy effective scopes: %#v", item["scopes"])
+	}
+	items, err := s.ListKeys(t.Context(), call, false)
+	if err != nil || len(items) != 1 || items[0]["id"] != "key-1" {
+		t.Fatalf("inventory: %v, %v", items, err)
+	}
+	scopes, ok := items[0]["scopes"].([]string)
+	if !ok || scopes == nil || len(scopes) != 0 {
+		t.Fatalf("inventory must preserve explicit empty scopes: %#v", items[0]["scopes"])
+	}
+}
+
+func TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak(t *testing.T) {
+	t.Parallel()
+	fs := docstoretest.Open(t)
+	s := devapistore.New(fs.Store, []byte(strings.Repeat("s", 32)))
+	for _, id := range []string{"a", "b"} {
+		seed(t, fs, "users/uid-test-owner/screen_activity/"+id, developer.Document{
+			"timestamp": "2026-12-11 11:00:00.000", "appName": "Editor", "ocrText": "fixture", "deviceName": "private",
+		})
+	}
+	call := testCall(t, "uid-test-owner")
+	app := "Editor"
+	q := developer.ScreenQuery{Limit: 1, App: &app}
+	rows, next, err := s.Screen(t.Context(), call, q)
+	if err != nil || len(rows) != 1 || rows[0]["id"] != "a" || next == nil || rows[0]["deviceName"] != nil {
+		t.Fatalf("first page %v, cursor %v, error %v", rows, next, err)
+	}
+	q.Cursor = next
+	rows, next, err = s.Screen(t.Context(), call, q)
+	if err != nil || len(rows) != 1 || rows[0]["id"] != "b" || next != nil {
+		t.Fatalf("next page %v, cursor %v, error %v", rows, next, err)
+	}
+	if _, _, err := s.Screen(t.Context(), testCall(t, "uid-test-other"), q); err == nil {
+		t.Fatal("another account accepted the cursor")
+	}
+	tampered := "x" + (*q.Cursor)[1:]
+	if tampered == *q.Cursor {
+		tampered = "y" + (*q.Cursor)[1:]
+	}
+	changed := q
+	changed.Cursor = &tampered
+	if _, _, err := s.Screen(t.Context(), call, changed); err == nil {
+		t.Fatal("tampered cursor accepted")
+	}
+	q.App = nil
+	if _, _, err := s.Screen(t.Context(), call, q); err == nil {
+		t.Fatal("changed filter accepted the cursor")
+	}
+}
+
+func TestMemoryGrantIsPerKeyAndRequiresDefaultRead(t *testing.T) {
+	t.Parallel()
+	fs := docstoretest.Open(t)
+	s := devapistore.New(fs.Store, nil)
+	path := "users/uid-test-owner/memory_control/app_key_memory_grants"
+	call := testCall(t, "uid-test-owner")
+	for _, trial := range []struct {
+		enabled, defaultRead bool
+		key, want            string
+	}{
+		{true, true, "key-2", "missing_app_key_scope_grant"},
+		{false, true, "key-1", "app_key_scope_grant_disabled"},
+		{true, false, "key-1", "missing_default_read_grant"},
+		{true, true, "key-1", ""},
+	} {
+		seed(t, fs, path, developer.Document{"grants": developer.Document{"developer_api": developer.Document{
+			"apps": developer.Document{"developer_api": developer.Document{"keys": developer.Document{
+				trial.key: developer.Document{"enabled": trial.enabled, "scopes": []string{"memories.read"}, "default_read": trial.defaultRead},
+			}}},
+		}}})
+		got, err := s.MemoryGrant(t.Context(), call)
+		if err != nil || got != trial.want {
+			t.Fatalf("grant = %q, error = %v, want %q", got, err, trial.want)
+		}
+	}
+}
+
+func TestRecapPagingUsesReadableRowsAndPeopleDropsDismissedProfiles(t *testing.T) {
+	t.Parallel()
+	fs := docstoretest.Open(t)
+	s := devapistore.New(fs.Store, nil)
+	const owner = "uid-test-owner"
+	seed(t, fs, "users/"+owner+"/daily_summaries/bad", developer.Document{"date": "2026-12-11", "headline": 123})
+	seed(t, fs, "users/"+owner+"/daily_summaries/dec10", developer.Document{"id": "dec10", "date": "2026-12-10", "headline": "Test day"})
+	seed(t, fs, "users/"+owner+"/daily_summaries/dec09", developer.Document{"id": "dec09", "date": "2026-12-09", "headline": "Earlier day"})
+	call := testCall(t, owner)
+	rows, err := s.Summaries(t.Context(), call, developer.SummaryQuery{Limit: 1, Offset: 1})
+	if err != nil || len(rows) != 1 || rows[0]["id"] != "dec09" {
+		t.Fatalf("recaps = %v, error = %v", rows, err)
+	}
+	if _, summaryErr := s.Summary(t.Context(), call, "bad"); summaryErr == nil {
+		t.Fatal("invalid recap served")
+	}
+	seed(t, fs, "users/"+owner+"/people/a", developer.Document{"name": "Visible", "speech_sample_transcripts": []string{"1", "2", "3", "4", "5", "6"},
+		"speech_sample_audio": "private"})
+	seed(t, fs, "users/"+owner+"/people/b", developer.Document{"name": "Dismissed", "is_dismissed": true})
+	rows, err = s.People(t.Context(), call)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("people = %v, error = %v", rows, err)
+	}
+	samples, ok := rows[0]["speech_sample_transcripts"].([]any)
+	if !ok || len(samples) != 5 || rows[0]["speech_sample_audio"] != nil || rows[0]["name"] != "Visible" {
+		t.Fatalf("people projection = %v", rows)
+	}
+}
+
+func seed(t *testing.T, fs docstoretest.Bench, path string, doc developer.Document) {
+	t.Helper()
+	if _, err := fs.Raw.Doc(path).Set(t.Context(), doc); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testCall(t *testing.T, uid string) apix.Call {
+	t.Helper()
+	return apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{
+		Class: apix.AuthDevAPIKey, Tenant: uid, RateKey: "dev:" + uid + ":developer_api:key-1",
+	}})
+}

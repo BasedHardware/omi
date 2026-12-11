@@ -1,0 +1,66 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-proactivity-outcome-text-body",
+  "normalize": [],
+  "python": {
+    "commit": "fe2dd0e09b007c895aaaf6460646dcd20562b77f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "edge.outcome.body"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": "[",
+          "loc": [
+            "body"
+          ],
+          "msg": "Input should be a valid dictionary or object to extract fields from",
+          "type": "model_attributes_type"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
+      ],
+      [
+        "content-type",
+        "text/plain"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/proactivity/items/item-1/outcomes",
+    "query": [],
+    "text": "["
+  }
+}

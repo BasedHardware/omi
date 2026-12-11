@@ -53,9 +53,9 @@ REST_FINALIZATION_RACE_ENV = (
 )
 RECORDING_LIFECYCLE_FAULT_ENV = 'OMI_STACK_RECORDING_LIFECYCLE_FAULT'
 RECORDING_LIFECYCLE_FAULT_KEYS = frozenset({'uid', 'recording_session_id', 'conversation_id', 'phase'})
-# Client budget for the concurrent REST finalization burst: four parties race
-# one deliberately contended Firestore transaction through the bounded retry
-# chain (5 attempts, 0.2-1s backoff), which measured 4-13s on an idle machine.
+# Client budget for the concurrent REST finalization burst. The listener harness
+# admits the four stale-snapshot parties one at a time (listener_app.py), so a
+# healthy burst is well under a second; the budget stays wide for slow runners.
 REST_FINALIZATION_RACE_TIMEOUT_SECONDS = 60.0
 
 
@@ -871,9 +871,9 @@ async def _request_rest_finalization(
 ) -> list[httpx.Response]:
     """Issue one or more public REST admissions through the durable outbox.
 
-    The burst is deliberately contended (see REST_FINALIZATION_RACE_TIMEOUT_SECONDS), so its
-    duration is reported rather than asserted: the scenario owns durable behavior, and the log
-    line keeps a route-latency regression visible without letting runner speed fail a run.
+    The burst duration is reported rather than asserted (see REST_FINALIZATION_RACE_TIMEOUT_SECONDS):
+    the scenario owns durable behavior, and the log line keeps a route-latency regression visible
+    without letting runner speed fail a run.
     """
     if requests < 1:
         raise ValueError('REST finalization requires at least one request')

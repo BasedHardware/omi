@@ -1,0 +1,180 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "users/uid-test-other/workstreams/a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "title": {
+            "stringValue": "Other owner"
+          }
+        }
+      },
+      "users/uid-test-review/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "workflow_mode": {
+            "stringValue": "read"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/a": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "title": {
+            "stringValue": "Keep first"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/b": {
+        "fields": {
+          "title": {
+            "stringValue": "Legacy"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/c": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "status": {
+            "stringValue": "deleted"
+          },
+          "title": {
+            "stringValue": "Deleted"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/d": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "status": {
+            "stringValue": "cancelled"
+          },
+          "title": {
+            "stringValue": "Cancelled"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/e": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "title": {
+            "stringValue": "Stale"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/f": {
+        "fields": {
+          "account_generation": {
+            "doubleValue": 2.0
+          },
+          "title": {
+            "stringValue": "Stored integral double"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/g": {
+        "fields": {
+          "account_generation": {
+            "stringValue": "2"
+          },
+          "title": {
+            "stringValue": "Stored string generation"
+          }
+        }
+      },
+      "users/uid-test-review/workstreams/z": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          },
+          "title": {
+            "stringValue": "Keep last"
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-projects-generation",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.projects.generation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "entities": [
+        {
+          "entity_id": "a",
+          "name": "Keep first",
+          "type": "project"
+        },
+        {
+          "entity_id": "f",
+          "name": "Stored integral double",
+          "type": "project"
+        },
+        {
+          "entity_id": "z",
+          "name": "Keep last",
+          "type": "project"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 12,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/entities",
+    "query": [
+      [
+        "type",
+        "project"
+      ]
+    ]
+  }
+}

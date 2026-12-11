@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-user-notifications": {
+        "fields": {
+          "daily_summary_enabled": {
+            "booleanValue": false
+          },
+          "daily_summary_hour_local": {
+            "integerValue": "0"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-notifications-timezone-brazil",
+  "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "user-notifications.time-zone"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-user-notifications": {
+        "fields": {
+          "daily_summary_enabled": {
+            "booleanValue": false
+          },
+          "daily_summary_hour_local": {
+            "integerValue": "0"
+          },
+          "time_zone": {
+            "stringValue": "America/Fortaleza"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "user-notifications",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-user-notifications"
+      ]
+    ],
+    "json": {
+      "time_zone": "America/Fortaleza"
+    },
+    "method": "PUT",
+    "path": "/v1/users/time-zone",
+    "query": []
+  }
+}

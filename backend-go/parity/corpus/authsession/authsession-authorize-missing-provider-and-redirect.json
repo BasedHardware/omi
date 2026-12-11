@@ -2,21 +2,60 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [],
     "redis": {}
   },
   "id": "authsession-authorize-missing-provider-and-redirect",
-  "normalize": [],
-  "python": null,
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "2939b9cb09775106d09ccfb3cd8ddb427719789c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "authorize.required"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": null,
+          "loc": [
+            "query",
+            "provider"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "input": null,
+          "loc": [
+            "query",
+            "redirect_uri"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
   "unit": "authsession",
   "when": {
     "headers": [],

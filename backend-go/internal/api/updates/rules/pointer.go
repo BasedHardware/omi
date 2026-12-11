@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"math"
 	"strconv"
 	"time"
 )
@@ -125,6 +126,12 @@ func BuildPointer(current StoredPointer, manifest Manifest, move Move, now time.
 			return Pointer{}, false, refuse(RefusalState, "roll_forward_only")
 		}
 	}
+	if generation == math.MaxInt64 {
+		return Pointer{}, false, refuse(RefusalGeneration, "generation_exhausted")
+	}
+	if !validServingText(move.Serving) {
+		return Pointer{}, false, refuse(RefusalParameter, "serving_backend_text")
+	}
 	return Pointer{
 		Platform: move.Platform, Channel: move.Channel, ReleaseID: move.ReleaseID, Version: manifest.Version(),
 		BuildNumber: manifest.BuildNumber(), Generation: generation + 1, UpdatedAt: now, Serving: move.Serving,
@@ -189,4 +196,13 @@ func PyISOFormat(t time.Time) string {
 func RFC3339Z(t time.Time) string {
 	text := PyISOFormat(t)
 	return text[:len(text)-len("+00:00")] + "Z"
+}
+
+func validServingText(backends *ServingBackends) bool {
+	if backends == nil {
+		return true
+	}
+	desktop := backends.Desktop
+	return (!desktop.ReleaseChannel.Set || desktop.ReleaseChannel.Value != "") &&
+		(!desktop.ChatContractVersion.Set || desktop.ChatContractVersion.Value != "")
 }

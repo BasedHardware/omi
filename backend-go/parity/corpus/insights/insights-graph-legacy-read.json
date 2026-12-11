@@ -1,0 +1,99 @@
+{
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {
+      "users/uid-test-insights/knowledge_edges/ab": {
+        "fields": {
+          "id": {
+            "stringValue": "ab"
+          },
+          "label": {
+            "stringValue": "related"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "m"
+                }
+              ]
+            }
+          },
+          "source_id": {
+            "stringValue": "a"
+          },
+          "target_id": {
+            "stringValue": "b"
+          }
+        }
+      },
+      "users/uid-test-insights/knowledge_nodes/a": {
+        "fields": {
+          "aliases": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "id": {
+            "stringValue": "a"
+          },
+          "label": {
+            "stringValue": "Alpha"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "m"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-insights/knowledge_nodes/b": {
+        "fields": {
+          "aliases": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "id": {
+            "stringValue": "b"
+          },
+          "label": {
+            "stringValue": "Beta"
+          },
+          "memory_ids": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-graph-legacy-read",
+  "normalize": [],
+  "rules": [
+    "insights.graph_read"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/knowledge-graph",
+    "query": []
+  }
+}

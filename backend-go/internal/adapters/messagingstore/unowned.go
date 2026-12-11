@@ -2,7 +2,6 @@ package messagingstore
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint"
@@ -10,45 +9,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
-
-// Unowned is the part of Firestore this adapter needs and internal/platform/docstore does
-// not offer yet: a transaction over one document that belongs to no account, and its
-// descendants. The exact methods are requested from docstore's owner in
-// backend-go/docs/ports/scheduled-jobs/requests/docstore-unowned-writes.md.
-//
-// CLEANUP-NOTE: when docstore has them, *docstore.Store satisfies this interface (or a
-// three-line wrapper does), NotYet goes away, and cmd/maintd passes the store here.
-type Unowned interface {
-	// InTree runs fn in one transaction confined to root and its descendants. Firestore may
-	// run fn more than once, so fn must be safe to repeat. Reads come before writes.
-	InTree(ctx context.Context, root docstore.Ref, fn func(Tree) error) error
-}
-
-// Tree is one transaction over a root document and its descendants.
-type Tree interface {
-	// Root reads the root document into dst and reports whether it exists.
-	Root(dst any) (bool, error)
-	// HasChildMatching reports whether a direct child collection of the root holds a
-	// document matching every filter.
-	HasChildMatching(collection string, filters ...docstore.Filter) (bool, error)
-	// Descendants returns up to limit documents below the root, at any depth.
-	Descendants(limit int) ([]docstore.Ref, error)
-	// Update changes fields of the root document, which must exist.
-	Update(fields map[string]any) error
-	// Delete removes the root document or one of its descendants.
-	Delete(ref docstore.Ref) error
-}
-
-// ErrUnowned means this build cannot write a document that belongs to no account.
-var ErrUnowned = errors.New("messagingstore: docstore has no unowned writes yet")
-
-// NotYet is the Unowned of a build whose docstore lacks the requested methods. It refuses
-// every call, so the identities and inbox passes fail closed with CauseRejected and delete
-// nothing, instead of deleting without the transaction the design requires.
-type NotYet struct{}
-
-// InTree refuses.
-func (NotYet) InTree(context.Context, docstore.Ref, func(Tree) error) error { return ErrUnowned }
 
 // treePage is how many descendants one purge transaction deletes. Firestore allows 500
 // writes in a transaction.
@@ -63,7 +23,7 @@ const treePage = 200
 // purge that lost a race with a sender writing again stops at the unmarked document.
 func (s Store) purge(ctx context.Context, g queue.Guarded, root docstore.Ref, cut messagingmaint.Cut) (messagingmaint.Disposition, error) {
 	verdict := rules.Gone
-	err := s.Unowned.InTree(ctx, root, func(tree Tree) error {
+	err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error {
 		facts, readErr := identityFacts(tree, cut)
 		if readErr != nil {
 			return readErr
@@ -85,7 +45,7 @@ func (s Store) purge(ctx context.Context, g queue.Guarded, root docstore.Ref, cu
 			return "", guardErr
 		}
 		var step purgeStep
-		err := s.Unowned.InTree(ctx, root, func(tree Tree) error {
+		err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error {
 			var pageErr error
 			step, pageErr = purgePage(tree, root)
 			return pageErr
@@ -117,7 +77,7 @@ const (
 	purgeDone
 )
 
-func purgePage(tree Tree, root docstore.Ref) (purgeStep, error) {
+func purgePage(tree *docstore.Tree, root docstore.Ref) (purgeStep, error) {
 	var fields map[string]any
 	exists, err := tree.Root(&fields)
 	if err != nil {
@@ -146,7 +106,7 @@ func purgePage(tree Tree, root docstore.Ref) (purgeStep, error) {
 
 // identityFacts reads what the identity rule needs. The running-row query is made only
 // when every other fact would already allow the purge, as in Python.
-func identityFacts(tree Tree, cut messagingmaint.Cut) (rules.IdentityFacts, error) {
+func identityFacts(tree *docstore.Tree, cut messagingmaint.Cut) (rules.IdentityFacts, error) {
 	var fields map[string]any
 	exists, err := tree.Root(&fields)
 	if err != nil || !exists {
@@ -174,7 +134,7 @@ func (s Store) deleteInboxRow(ctx context.Context, path string, row docstore.Ref
 	if !ok {
 		return messagingmaint.KeptMalformed, nil
 	}
-	err := s.Unowned.InTree(ctx, root, func(tree Tree) error { return tree.Delete(row) })
+	err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error { return tree.Delete(row) })
 	if err != nil {
 		return "", classify(err)
 	}

@@ -1,0 +1,52 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-focus-delete-missing",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.focus-delete",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Focus session not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": null,
+    "method": "DELETE",
+    "path": "/v1/focus-sessions/missing",
+    "query": []
+  }
+}

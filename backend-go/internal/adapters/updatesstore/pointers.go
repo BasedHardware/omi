@@ -174,13 +174,31 @@ func (p *PointerCache) Remember(ctx context.Context, live interface{ Err() error
 		return err
 	}
 	path := pointerPath(release.Pointer.Platform, release.Pointer.Channel)
-	// Last good first: if only one write lands, the copy that outlives the other is the new one.
-	err = errors.Join(
-		p.cache.set(ctx, path+":lkg", payload, rules.PointerLastGoodTTL),
-		p.cache.set(ctx, path, payload, rules.PointerLiveTTL),
-	)
+	_, err = p.cache.redis.Do(ctx, "EVAL", rememberPointer, "2", p.cache.key(path), p.cache.key(path+":lkg"),
+		payload, redisx.Itoa(release.Pointer.Generation), redisx.Itoa(int64(rules.PointerLiveTTL/time.Second)),
+		redisx.Itoa(int64(rules.PointerLastGoodTTL/time.Second)))
 	if err != nil {
 		p.observe(EventCacheWriteFailed)
 	}
 	return err
 }
+
+// A Firestore read or commit can finish its Redis write after a newer commit.
+// Compare against both copies before publishing either, so a late Go writer
+// cannot bring back the previous release. Python uses these same keys directly.
+const rememberPointer = `
+local function generation(key)
+  local raw = redis.call("GET", key)
+  if not raw then return 0 end
+  local ok, value = pcall(cjson.decode, raw)
+  if not ok or type(value) ~= "table" or type(value.pointer) ~= "table" then return 0 end
+  local number = value.pointer.generation
+  if type(number) ~= "number" and type(number) ~= "string" then return 0 end
+  return tonumber(number) or 0
+end
+local next = tonumber(ARGV[2])
+if generation(KEYS[1]) > next or generation(KEYS[2]) > next then return 0 end
+redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[3])
+redis.call("SET", KEYS[2], ARGV[1], "EX", ARGV[4])
+return 1
+`

@@ -1,0 +1,78 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "users/uid-test-review/open_loop_cards/2026-11-28": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-too-old"
+                      },
+                      "question": {
+                        "stringValue": "Question too-old?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-open-loops-empty",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.open-loops.fallback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "cards": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/review/open-loops",
+    "query": []
+  }
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/updatesstore"
@@ -19,7 +20,7 @@ func mountUpdates(k *Kit) (Mount, error) {
 	if base == "" {
 		return Mount{}, errors.New("updates parity requires the github.releases provider stub")
 	}
-	github, err := githubreleases.New(githubreleases.Config{Base: base}, safehttp.NewBreakers(k.Clock), k.Clock)
+	github, err := githubreleases.New(githubreleases.Config{Base: base, Token: apitest.TestAdminKey}, safehttp.NewBreakers(k.Clock), k.Clock)
 	if err != nil {
 		return Mount{}, err
 	}
@@ -36,8 +37,20 @@ func mountUpdates(k *Kit) (Mount, error) {
 	if err != nil {
 		return Mount{}, err
 	}
+
+	registry, err := updatesstore.NewRegistry(docs, pointers, k.Clock)
+	if err != nil {
+		return Mount{}, err
+	}
+	evidence, err := githubreleases.NewEvidence(github, base, k.Clock, 7*24*time.Hour)
+	if err != nil {
+		return Mount{}, err
+	}
 	unit, err := updates.Unit(updates.Ports{
-		Releases: releases, Pointers: pointers, Previews: docs, Policies: docs,
+		Registry: registry, Beta: registry, Evidence: evidence,
+		PreviewKey:       "apitest-preview-publish-key-0123456789abcdef",
+		BetaPromotionKey: "apitest-beta-promotion-token-0123456789abcdef",
+		Releases:         releases, Pointers: pointers, Previews: docs, Policies: docs,
 		Notices: updatesNoNotice{}, Clock: k.Clock, Mode: updates.PointersPrimary,
 	})
 	if err != nil {
@@ -47,6 +60,7 @@ func mountUpdates(k *Kit) (Mount, error) {
 	handler := mount.Handler
 	mount.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer github.Close()
+		defer evidence.Close()
 		handler.ServeHTTP(w, r)
 	})
 	return mount, nil

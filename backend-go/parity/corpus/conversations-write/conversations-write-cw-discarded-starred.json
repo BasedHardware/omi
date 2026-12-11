@@ -51,6 +51,7 @@
   },
   "id": "conversations-write-cw-discarded-starred",
   "normalize": [
+    "generated-id",
     "server-timestamp-in-window"
   ],
   "python": {

@@ -178,24 +178,6 @@ func ParseBool(s string) (value, ok bool) {
 	return false, false
 }
 
-// CookieValue returns the last value of the named cookie in a Cookie header, with
-// surrounding double quotes removed.
-func CookieValue(header, name string) (string, bool) {
-	value, found := "", false
-	for chunk := range strings.SplitSeq(header, ";") {
-		key, val, ok := strings.Cut(chunk, "=")
-		if !ok || strings.TrimSpace(key) != name {
-			continue
-		}
-		val = strings.TrimSpace(val)
-		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
-			val = val[1 : len(val)-1]
-		}
-		value, found = val, true
-	}
-	return value, found
-}
-
 // AcceptsHTML reports whether an Accept header lists text/html as a media type on its own,
 // as Python checks before serving the expired-link page (routers/auth.py:377).
 func AcceptsHTML(accept string) bool {

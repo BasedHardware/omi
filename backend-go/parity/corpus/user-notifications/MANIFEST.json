@@ -1,0 +1,194 @@
+{
+  "cases": [
+    {
+      "id": "user-notifications-daily-summary-settings-default",
+      "sha256": "7231850a23e8a43a0cb5b1e8f2b7f12b549434832e5f7d53d72f47da1f4da5aa"
+    },
+    {
+      "id": "user-notifications-mentor-missing-frequency",
+      "sha256": "6a68304dac1371a0ff90ab109d028c9c72dd192f357e1543b76c63ec411cf32f"
+    },
+    {
+      "id": "user-notifications-mentor-notification-settings-default",
+      "sha256": "c4471ab445e467740cf523d1763b7d6043c846457a55afaf6bf8158282af169a"
+    },
+    {
+      "id": "user-notifications-mentor-patch",
+      "sha256": "2441e05f716aa4bf8e97f04590d8d29aba63af5a11017575f46dc7d5a1cf7070"
+    },
+    {
+      "id": "user-notifications-mentor-range",
+      "sha256": "637257957c3785c92eaa6597c852ac6bedb375313e1a0ecb0307fc6833f7de12"
+    },
+    {
+      "id": "user-notifications-mentor-stored-frequency",
+      "sha256": "c7ab77837333b986a635e814a36e056ea30b6b45826f66025474bff0914c35d1"
+    },
+    {
+      "id": "user-notifications-notification-settings-default",
+      "sha256": "99ba380a93323fdb77ecb85f087e23a00f6c18d671ab600ca0adf45b22ce7935"
+    },
+    {
+      "id": "user-notifications-preferences-enabled-only",
+      "sha256": "b0c4e7b49181467cfc68bd416acde788016a3250234cd19f6f449b9db6cfbc3a"
+    },
+    {
+      "id": "user-notifications-preferences-invalid",
+      "sha256": "20e4ee559a17b9d915f68bc871518bd4748c18361b953b1c687cc6dba1bbcb7c"
+    },
+    {
+      "id": "user-notifications-preferences-minimum-rejected",
+      "sha256": "734f87458102d63cd5f38540a57775ae364e6d0e81109338c89388024011948a"
+    },
+    {
+      "id": "user-notifications-preferences-patch",
+      "sha256": "8f2b2500dde69989295c1e4540c778aab3f19ea0a69046de77c3a3c5701c292e"
+    },
+    {
+      "id": "user-notifications-preferences-unauthenticated",
+      "sha256": "6fe3480d529cb8c46f32943ba5d40184b6cc9e819a91789c15dc99c3a271a496"
+    },
+    {
+      "id": "user-notifications-registration-client-device-throttled",
+      "sha256": "018706d7b5f0711f5acc6cf1233e784fa120ce4f02e6af437350059ceedf4e5c"
+    },
+    {
+      "id": "user-notifications-registration-client-device",
+      "sha256": "2f66c1e39681a8f4b7362c7f2e9422b5f8b3badad1cff63fbc22d29553fdbf49"
+    },
+    {
+      "id": "user-notifications-registration-default-device",
+      "sha256": "9c29b8eb2af1f89faf5913844fcbdee2c22720183a83ce2b09d55b717a06da86"
+    },
+    {
+      "id": "user-notifications-registration-deleting-owner",
+      "sha256": "55bb8ed3f737a061fe80de1cf3d1f906085ca35b73a709034b9fa62216b158de"
+    },
+    {
+      "id": "user-notifications-registration-equal-order-conflict",
+      "sha256": "f6eb7213d16e465022b5ea2bdf1c8e76bfb6db7c61ea25b7dddfcba393e49168"
+    },
+    {
+      "id": "user-notifications-registration-existing-device-owns-legacy",
+      "sha256": "729ee6f69ea46fc04fb0ab93ef0c3f469923d41a1c18222532209e9f50001c80"
+    },
+    {
+      "id": "user-notifications-registration-first-without-device-headers",
+      "sha256": "fdfd403ef6cbac30ccee6f0e47a889c87785da03ce440ec66b8d93a56537df5d"
+    },
+    {
+      "id": "user-notifications-registration-legacy",
+      "sha256": "58b97bafd50493b1082520377480bdeb9214c1c1b6dcaa2e281690bfce908028"
+    },
+    {
+      "id": "user-notifications-registration-order-above-maximum",
+      "sha256": "9b68324d5c7fd3c23e76fad02fe4c8ad94d816ac562d7658f97bc67ce43d08b6"
+    },
+    {
+      "id": "user-notifications-registration-order-below-minimum",
+      "sha256": "5f579c32d4a93db6d1e6ff5ad563397501c43b1d9c417ffc954fa4a39fe5ed54"
+    },
+    {
+      "id": "user-notifications-registration-order-maximum",
+      "sha256": "71fb5ed6422b8afba386f2ceeb6ad67a18d1ecba83aa75b566e1656f5fc978e1"
+    },
+    {
+      "id": "user-notifications-registration-order-minimum",
+      "sha256": "b10b289817de847208f24289765ed7f0f87332d553e36b03277f5b9ad2d7d053"
+    },
+    {
+      "id": "user-notifications-registration-order-type",
+      "sha256": "b97802cd4366543595acd544ba114155b95ed00f9dd2406952c1361bb73898f5"
+    },
+    {
+      "id": "user-notifications-registration-ordered-replaces-fallback",
+      "sha256": "27bc4cc7cae4b47646291527555988630f93d6b3b391894e809e669929538378"
+    },
+    {
+      "id": "user-notifications-registration-ordered",
+      "sha256": "db6b098cb838b66b411ba05e316772ab0f225079c46cf73a51a7fb5ac0b4e7b1"
+    },
+    {
+      "id": "user-notifications-registration-retry-migrates-legacy",
+      "sha256": "177051bcf05a8cbe9d48f38a3c6b0525b338eb7c9296369b5218695de3a670f5"
+    },
+    {
+      "id": "user-notifications-registration-retry-removes-duplicate-fallback",
+      "sha256": "222d7931fc2fcbf65956f2b1ad3183e5fecc290f7b403b641c53b687ac049062"
+    },
+    {
+      "id": "user-notifications-registration-retry",
+      "sha256": "d47e75cb10b83e4449f2b84bb78a09ae844c87a1f19263e1aa443bc881a53272"
+    },
+    {
+      "id": "user-notifications-registration-stale",
+      "sha256": "f71cc7784d4d55ae65865b866fbf507c762cebf84a6e9270f0a53ac9fdbfee93"
+    },
+    {
+      "id": "user-notifications-summary-depth-invalid",
+      "sha256": "090ecb11df0df51ca94b3493302929e0e6a2b73470fc041a5cde96816f8e45e0"
+    },
+    {
+      "id": "user-notifications-summary-existing-depth-only",
+      "sha256": "c588cbf02fd7d43ae18ee0f6b688cd3ac5c14cff78bceaeda72274fd63013e0d"
+    },
+    {
+      "id": "user-notifications-summary-noop",
+      "sha256": "72b90a1df132c9641043eb9ffb0bb593eadf2afd222e66c24fb74c453136fb99"
+    },
+    {
+      "id": "user-notifications-summary-patch",
+      "sha256": "9361699bd7a071afa158fe0f5168dfaca0f54e2d50e2a60141b8de31bcc3759a"
+    },
+    {
+      "id": "user-notifications-summary-range",
+      "sha256": "aef6f8c5e5bdf46842b6d8be0a41d77d43cf94a2acbc0c283b05adcded1ca117"
+    },
+    {
+      "id": "user-notifications-summary-stored-settings",
+      "sha256": "0098d7f79187eebd7611b4c0835d2a1f4631b3c835ccf00a4650516903433dd0"
+    },
+    {
+      "id": "user-notifications-timezone-brazil",
+      "sha256": "c127c4822b804ab68c2d7e0ed0546e76826a48b9b14fc24a4ebc4dc7d4d80fb3"
+    },
+    {
+      "id": "user-notifications-timezone-change",
+      "sha256": "809da5ef6342bdefc609e5175c17684f81be530e9f114883d56188ce3c3ac253"
+    },
+    {
+      "id": "user-notifications-timezone-empty",
+      "sha256": "807d907382b82db3c6b093aaee5119bbce61c9c1c9b4899243e4aa7dd95e9d1d"
+    },
+    {
+      "id": "user-notifications-timezone-invalid",
+      "sha256": "f3f447b78f2d3a0b51c39339247b1e08785fdb3c41dbfa3d8146b7b4ce0f1a21"
+    },
+    {
+      "id": "user-notifications-timezone-line-islands",
+      "sha256": "ffa37051534981f47b190d56afadf8c79eb056b8d014d5b2e5498915d0715722"
+    },
+    {
+      "id": "user-notifications-timezone-mexico",
+      "sha256": "8a526c39c5e79fc26f410634e4e5e24e3806723f1de2d3275331e104aae85fc8"
+    },
+    {
+      "id": "user-notifications-timezone-unchanged",
+      "sha256": "3346b6380994c2b3924143617a0218ecaa3490be2028df8f88904604bbd6285e"
+    }
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/notifications.py": "78a52805ae8ab77aaf2bea578b37eedf18630a40f21f4f08af72d3a4b3f9c205",
+    "backend/database/users.py": "c6d8928548e028fb00e202045c75da478b267a6c69ae244571aabb2288e605c2",
+    "backend/models/other.py": "d0ed7dcdc1aa60ce56aea1f64a62f2cefe42fb88519951446edd8048b0d9ed5e",
+    "backend/models/time_zone_admission.py": "1ca2e7485e9505ba3362520d07d86d2de0a8b8143bc2a5d1d9998de50f0558f0",
+    "backend/routers/notifications.py": "448e378dbef40d6947cd949eb780ad11b9d1f28e90e68a8bf5a71b699d665c33",
+    "backend/routers/users.py": "f144f0f74618544aee47a142365c27ab35b24852c8ea87127a2b6635860d4771"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "user-notifications"
+}

@@ -1,0 +1,163 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-03-08T18:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-08-04": {
+        "fields": {
+          "day": {
+            "integerValue": "8"
+          },
+          "hour": {
+            "integerValue": "4"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "100"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-08-05": {
+        "fields": {
+          "day": {
+            "integerValue": "8"
+          },
+          "hour": {
+            "integerValue": "5"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "1"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-09-03": {
+        "fields": {
+          "day": {
+            "integerValue": "9"
+          },
+          "hour": {
+            "integerValue": "3"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "2"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-03-09-04": {
+        "fields": {
+          "day": {
+            "integerValue": "9"
+          },
+          "hour": {
+            "integerValue": "4"
+          },
+          "month": {
+            "integerValue": "3"
+          },
+          "words_transcribed": {
+            "integerValue": "100"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "entitlements-usage-dst",
+  "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "entitlements.usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "all_time": null,
+      "history": [
+        {
+          "date": "2026-03-08T05:00:00Z",
+          "insights_gained": 0,
+          "memories_created": 0,
+          "speech_seconds": 0,
+          "transcription_seconds": 0,
+          "words_transcribed": 1
+        },
+        {
+          "date": "2026-03-09T03:00:00Z",
+          "insights_gained": 0,
+          "memories_created": 0,
+          "speech_seconds": 0,
+          "transcription_seconds": 0,
+          "words_transcribed": 2
+        }
+      ],
+      "monthly": null,
+      "today": {
+        "insights_gained": 0,
+        "memories_created": 0,
+        "speech_seconds": 0,
+        "transcription_seconds": 0,
+        "words_transcribed": 3
+      },
+      "yearly": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 12,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/usage",
+    "query": []
+  }
+}

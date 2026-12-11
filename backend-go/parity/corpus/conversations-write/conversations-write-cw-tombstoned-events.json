@@ -1,5 +1,22 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": "Conversation not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
   "given": {
     "clock": "2026-12-07T21:38:49Z",
     "firestore": {

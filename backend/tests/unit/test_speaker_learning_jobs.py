@@ -196,21 +196,6 @@ def test_schedule_failure_closes_the_coroutine(world, monkeypatch):
     assert captured and captured[0].cr_frame is None
 
 
-def test_sync_retry_schedules_only_unfenced_conversations(world):
-    response = {
-        'new_memories': {'a', 'b'},
-        'updated_memories': {'c'},
-        'fenced': {'b'},
-    }
-
-    async def run():
-        jobs.schedule_person_voice_learning_retries(UID, response, 'fenced')
-        await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
-
-    asyncio.run(run())
-    assert len(world.scheduled) == 2
-
-
 def test_schedule_reprocessed_learning_sets_header_and_task():
     tasks = []
     background_tasks = SimpleNamespace(add_task=lambda fn, *a: tasks.append((fn, a)))

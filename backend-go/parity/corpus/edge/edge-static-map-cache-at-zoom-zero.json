@@ -1,0 +1,76 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "staticmap:73428759bf09f3af9cb8c26addf97bd1c4f9089580514fae9ff3713930df1a9a": "cached-wide-render"
+    },
+    "redis_observe": [
+      "staticmap:73428759bf09f3af9cb8c26addf97bd1c4f9089580514fae9ff3713930df1a9a",
+      "staticmap:73428759bf09f3af9cb8c26addf97bd1c4f9089580514fae9ff3713930df1a9a:render-lock"
+    ]
+  },
+  "id": "edge-static-map-cache-at-zoom-zero",
+  "normalize": [],
+  "python": {
+    "commit": "fe2dd0e09b007c895aaaf6460646dcd20562b77f",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "edge.map.cache"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "cached-wide-render"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "cache-control": "private, max-age=86400",
+      "content-type": "image/png"
+    },
+    "redis_after": {
+      "staticmap:73428759bf09f3af9cb8c26addf97bd1c4f9089580514fae9ff3713930df1a9a": "cached-wide-render",
+      "staticmap:73428759bf09f3af9cb8c26addf97bd1c4f9089580514fae9ff3713930df1a9a:render-lock": null
+    },
+    "status": 200
+  },
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/static-map",
+    "query": [
+      [
+        "pins",
+        "0,-10|0,10"
+      ],
+      [
+        "width",
+        "64"
+      ],
+      [
+        "height",
+        "64"
+      ]
+    ]
+  }
+}

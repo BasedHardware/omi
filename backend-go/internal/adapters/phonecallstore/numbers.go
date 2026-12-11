@@ -65,19 +65,37 @@ func (s *Store) served(owner string, fields map[string]any) (phonecalls.Number, 
 
 // Primary returns the owner's primary number in the clear.
 func (s *Store) Primary(ctx context.Context, call apix.Call) (string, bool, error) {
-	records, err := s.scanOnce(ctx, call)
+	owner := call.Tenant()
+	var records []docstore.ScanRow
+	err := s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
+		parent, err := ownerRef(owner)
+		if err != nil {
+			return err
+		}
+		query := docstore.GroupScan{
+			Collection: numbersCollection,
+			Fields:     []string{"phone_number", "data_protection_level"},
+			Filters:    []docstore.Filter{{Field: "is_primary", Operator: "==", Value: true}},
+			Limit:      1,
+		}
+		records, err = tx.ScanChildren(parent, query)
+		if err != nil || len(records) != 0 {
+			return err
+		}
+		query.Filters = nil
+		records, err = tx.ScanChildren(parent, query)
+		return err
+	})
 	switch {
 	case errors.Is(err, docstore.ErrPath):
 		// A tenant that cannot name a document owns none.
 		return "", false, nil
 	case err != nil:
 		return "", false, err
-	}
-	index := rules.PrimaryIndex(rowsOf(records))
-	if index < 0 {
+	case len(records) == 0:
 		return "", false, nil
 	}
-	number, err := s.open(call.Tenant(), records[index].fields)
+	number, err := s.open(owner, records[0].Fields)
 	return number, err == nil, err
 }
 

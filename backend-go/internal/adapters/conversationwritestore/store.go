@@ -42,18 +42,18 @@ func (s Store) IndexedEditsReady() bool {
 }
 
 // Apply commits an edit and returns its projected row.
-func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrites.Edit) (map[string]any, error) {
+func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrites.Edit) (conversationwrites.Committed, error) {
 	owner := call.Tenant()
 	ref, err := docstore.Doc("users", owner, "conversations", edit.ID)
 	if err != nil {
-		return nil, rules.ErrMissing
+		return conversationwrites.Committed{}, rules.ErrMissing
 	}
 	tombstone, err := docstore.Doc("users", owner, "deleted_conversations", edit.ID)
 	if err != nil {
-		return nil, rules.ErrMissing
+		return conversationwrites.Committed{}, rules.ErrMissing
 	}
 	var committed map[string]any
-	err = s.Docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
+	commitTime, err := s.Docs.FencedCommitTime(ctx, call, owner, func(tx *docstore.Tx) error {
 		tombstoned, readErr := tx.Get(tombstone, &struct{}{})
 		if readErr != nil {
 			return readErr
@@ -77,9 +77,9 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return conversationwrites.Committed{}, err
 	}
-	return committed, nil
+	return conversationwrites.Committed{Fields: committed, Version: commitTime}, nil
 }
 
 func (s Store) stage(ctx context.Context, tx *docstore.Tx, owner string, edit conversationwrites.Edit, ref docstore.Ref, version time.Time, row map[string]any) (map[string]any, error) {
@@ -99,7 +99,7 @@ func (s Store) stage(ctx context.Context, tx *docstore.Tx, owner string, edit co
 			return nil, err
 		}
 	}
-	if err := tx.UpdateAtVersion(ref, fields, version); err != nil {
+	if err := stageHome(tx, owner, edit.ID, ref, fields, version); err != nil {
 		return nil, err
 	}
 	if plan != nil {

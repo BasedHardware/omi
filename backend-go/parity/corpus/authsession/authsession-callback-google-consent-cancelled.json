@@ -2,27 +2,48 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [],
     "redis": {
-      "auth_session:11111111-2222-4333-8444-555555555555": {
-        "ttl_seconds": 300,
-        "value": "{\"provider\": \"google\", \"redirect_uri\": \"omi://auth/callback\", \"state\": \"flow-1|client-state\", \"flow_type\": \"user_auth\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
-      }
-    }
+      "auth_session:11111111-2222-4333-8444-555555555555": "{\"provider\": \"google\", \"redirect_uri\": \"omi://auth/callback\", \"state\": \"flow-1|client-state\", \"flow_type\": \"user_auth\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
+    },
+    "redis_observe": [
+      "auth_session:11111111-2222-4333-8444-555555555555"
+    ]
   },
   "id": "authsession-callback-google-consent-cancelled",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "2939b9cb09775106d09ccfb3cd8ddb427719789c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "callback.denied",
     "A10"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "Auth error: access_denied"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_after": {
+      "auth_session:11111111-2222-4333-8444-555555555555": "{\"provider\": \"google\", \"redirect_uri\": \"omi://auth/callback\", \"state\": \"flow-1|client-state\", \"flow_type\": \"user_auth\", \"code_challenge\": \"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\", \"code_challenge_method\": \"S256\", \"auth_flow_id\": \"flow-1\", \"created_at\": 1767323045.0, \"referral_code\": null}"
+    },
+    "status": 400
+  },
   "unit": "authsession",
   "when": {
     "headers": [],

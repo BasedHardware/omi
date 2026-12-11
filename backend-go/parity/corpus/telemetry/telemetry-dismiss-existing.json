@@ -381,7 +381,8 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
-    "announcements-dismiss"
+    "announcements-dismiss",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

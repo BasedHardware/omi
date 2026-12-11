@@ -11,6 +11,8 @@ type Policy struct {
 	OptionalFirebaseAudience bool
 	// Deletion says what the account-deletion gate does for this route.
 	Deletion DeletionGate
+	// BYOK selects the route's BYOK fence mode. The zero value validates credentials.
+	BYOK BYOKMode
 	// RateLimit names the shared counter this route spends from; NoRateLimit() when none.
 	RateLimit RateLimit
 	// Timeout is the deadline class; its duration comes from Config.Timeouts.
@@ -29,6 +31,16 @@ type Policy struct {
 // BodyNone is the MaxBodyBytes of a route that takes no request body. A body sent to such
 // a route is not read.
 const BodyNone int64 = -1
+
+// BYOKMode is how a route handles bring-your-own-key validation.
+type BYOKMode uint8
+
+const (
+	// BYOKValidate refuses invalid enrolled credentials.
+	BYOKValidate BYOKMode = iota
+	// BYOKRecovery keeps a recovery route reachable with invalid enrolled credentials.
+	BYOKRecovery
+)
 
 // AuthClass is an authentication mechanism. The set is closed; zero is not a class.
 type AuthClass string

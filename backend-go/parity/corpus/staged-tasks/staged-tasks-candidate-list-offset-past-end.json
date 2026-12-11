@@ -1,0 +1,398 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-1/candidates/accepted": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "accepted"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-accepted"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-accepted"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "resolved_at": {
+            "timestampValue": "2026-01-02T03:01:00Z"
+          },
+          "result_task_id": {
+            "stringValue": "fixture-result"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "accepted"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Other status"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/future": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "4"
+          },
+          "candidate_id": {
+            "stringValue": "future"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-future"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-future"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Different generation"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/newer": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "newer"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T02:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-newer"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-newer"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "First row"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/second": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "second"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-second"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-second"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Second row"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/candidates/third": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "candidate_id": {
+            "stringValue": "third"
+          },
+          "capture_confidence": {
+            "doubleValue": 0.9
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T23:00:00Z"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "evidence-third"
+                      },
+                      "kind": {
+                        "stringValue": "external"
+                      },
+                      "scope": {
+                        "stringValue": "canonical"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "idempotency_key": {
+            "stringValue": "key-third"
+          },
+          "ownership_confidence": {
+            "doubleValue": 0.95
+          },
+          "proposed_action": {
+            "stringValue": "create"
+          },
+          "source_surface": {
+            "stringValue": "manual"
+          },
+          "status": {
+            "stringValue": "pending"
+          },
+          "subject_kind": {
+            "stringValue": "task"
+          },
+          "task_change": {
+            "mapValue": {
+              "fields": {
+                "description": {
+                  "stringValue": "Third row"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "3"
+          },
+          "workflow_mode": {
+            "stringValue": "write"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-candidate-list-offset-past-end",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "staged-tasks.candidates",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "candidates": [],
+      "has_more": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/candidates",
+    "query": [
+      [
+        "status",
+        "accepted"
+      ],
+      [
+        "offset",
+        "2"
+      ]
+    ]
+  }
+}
