@@ -1,0 +1,62 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users": {
+        "fields": {
+          "store_recording_permission": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "users-recording-enabled",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "a3dc2b0d4e939a1a56b7e87c3bcfafb54b4f464c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "users.store-recording-permission"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "store_recording_permission": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/store-recording-permission",
+    "query": []
+  }
+}
