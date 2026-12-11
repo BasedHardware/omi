@@ -1,7 +1,7 @@
 import json
 import logging
 import struct
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any, Dict, Literal, Optional
 
@@ -62,12 +62,14 @@ async def process_conversation_task(
     uid: str,
     conversation_id: str,
     language: str,
-    websocket: WebSocket,
+    websocket: WebSocket | None = None,
     byok_keys: Optional[Dict[str, str]] = None,
     finalization_job_id: Optional[str] = None,
     dispatch_generation: Optional[int] = None,
     client_kind: str = 'unknown',
     finalization_result_protocol: int = FINALIZATION_RESULT_PROTOCOL_LEGACY,
+    *,
+    on_result: Callable[[Dict[str, Any]], Awaitable[None]] | None = None,
 ) -> None:
     """Process a leased conversation job and send a minimal result to listen.
 
@@ -87,11 +89,11 @@ async def process_conversation_task(
         close after handing opcode 104 to pusher, so a failed result write must
         never turn an already-completed durable job into a worker failure.
         """
-        data = bytearray()
-        data.extend(struct.pack("I", 201))
-        data.extend(bytes(json.dumps(result), "utf-8"))
         try:
-            await websocket.send_bytes(bytes(data))
+            if on_result is not None:
+                await on_result(result)
+            elif websocket is not None:
+                await websocket.send_bytes(struct.pack("I", 201) + json.dumps(result).encode("utf-8"))
         except Exception:
             logger.info(
                 'pusher finalization result undeliverable after source close uid=%s conversation=%s',

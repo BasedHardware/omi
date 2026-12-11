@@ -53,7 +53,7 @@ func TestShadowSinksNeverWriteCustody(t *testing.T) {
 	if closeErr := closeSinks(); closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if s.custody != nil {
+	if s.custody.writer != nil || s.custody.windows != nil || s.custody.tokens != nil {
 		t.Fatal("a shadow pod must have no custody writer")
 	}
 }
@@ -83,10 +83,10 @@ func TestADeletingOwnerIsClosedWithPolicyBeforeAnyDispatch(t *testing.T) {
 		t.Fatalf("close code = %d, want 1008", code)
 	}
 	eventually(t, "session count", func() bool { return sessionCount(h.m, "cancelled", reasonOwnerDeleting) == 1 })
-	transcripts, audio, finalized, learned := rec.snapshot()
-	if f.inner.Load() != 0 || len(transcripts) != 0 || audio+finalized+learned != 0 {
-		t.Fatalf("a deleting owner reached settings %d times and sinks %v/%d/%d/%d",
-			f.inner.Load(), transcripts, audio, finalized, learned)
+	transcripts, audio, learned := rec.snapshot()
+	if f.inner.Load() != 0 || len(transcripts) != 0 || audio+learned != 0 {
+		t.Fatalf("a deleting owner reached settings %d times and sinks %v/%d/%d",
+			f.inner.Load(), transcripts, audio, learned)
 	}
 }
 

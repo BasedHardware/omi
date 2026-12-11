@@ -30,9 +30,8 @@ func unported() []string {
 	return []string{
 		"realtime app integrations (trigger_realtime_integrations)",
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
-		"finalization (process_conversation_task)",
 		"speaker learning (run_authorized_person_learning)",
-		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
+		"private-cloud custody recovery policy (pushdrecord.Config.RecoveryPolicy: Python's admission_fallback / resolve_batch_policy has no Go port)",
 	}
 }
 
@@ -47,6 +46,8 @@ type adapterConfig struct {
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
 	encryptionSecret string
+	// record is the C2 producer-token configuration, read only when PUSHD_CUSTODY=live.
+	record recordSettings
 }
 
 var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
@@ -190,5 +191,13 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
+	if err := checkCustodyGates(lookup); err != nil {
+		return err
+	}
+	record, err := readRecordSettings(lookup)
+	if err != nil {
+		return err
+	}
+	a.record = record
 	return nil
 }

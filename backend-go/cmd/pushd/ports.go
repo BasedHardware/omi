@@ -27,12 +27,6 @@ type audioSink interface {
 	Audio(ctx context.Context, uid string, item pushd.AudioItem) error
 }
 
-// finalizer runs one opcode-104 finalization at process scope, so it survives the socket.
-// reply sends an optional opcode-201 result; it fails quietly once the socket is gone.
-type finalizer interface {
-	Finalize(ctx context.Context, uid, clientKind string, p pushd.Process, reply func([]byte)) error
-}
-
 // speakerLearner runs one aged opcode-105 request.
 type speakerLearner interface {
 	Learn(ctx context.Context, uid string, sampleRate int, item pushd.SpeakerItem) error
@@ -43,11 +37,11 @@ type sinks struct {
 	settings    settingsSource
 	transcripts map[string]transcriptSink
 	audio       map[pushd.AudioKind]audioSink
-	finalizer   finalizer
 	speaker     speakerLearner
-	// custody commits private-cloud windows. It is nil unless PUSHD_CUSTODY=live, which
-	// needs PUSHD_MODE=serve: a shadow pod never writes audio.
-	custody custodian
+	// custody drives private-cloud sessions (custody_session.go). It is empty unless
+	// PUSHD_CUSTODY=live, which needs PUSHD_MODE=serve: a shadow pod never writes audio. A
+	// session is built only when every custody port is present (custodyPorts.complete).
+	custody custodyPorts
 }
 
 // Destination labels for omi_pushd_dispatch_total.
@@ -56,7 +50,6 @@ const (
 	sinkTranscriptWebhook = "transcript_webhook"
 	sinkAudioApp          = "audio_app"
 	sinkAudioWebhook      = "audio_webhook"
-	sinkFinalization      = "finalization"
 	sinkSpeakerLearning   = "speaker_learning"
 )
 
@@ -80,10 +73,6 @@ func (shadow) Transcript(context.Context, string, string, pushd.TranscriptItem) 
 
 func (shadow) Audio(context.Context, string, pushd.AudioItem) error { return nil }
 
-func (shadow) Finalize(context.Context, string, string, pushd.Process, func([]byte)) error {
-	return nil
-}
-
 func (shadow) Learn(context.Context, string, int, pushd.SpeakerItem) error { return nil }
 
 func shadowSinks(settings pushd.Settings) sinks {
@@ -92,7 +81,6 @@ func shadowSinks(settings pushd.Settings) sinks {
 		settings:    s,
 		transcripts: map[string]transcriptSink{sinkIntegrations: s, sinkTranscriptWebhook: s},
 		audio:       map[pushd.AudioKind]audioSink{pushd.AudioApp: s, pushd.AudioWebhook: s},
-		finalizer:   s,
 		speaker:     s,
 	}
 }

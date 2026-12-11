@@ -726,7 +726,7 @@ def test_frontier_advances_before_work_and_plan_never_writes(source, proof, monk
 
     client = CursorClient()
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (8, 240, 1500, mode))
@@ -755,7 +755,7 @@ def test_run_budget_deferral_cannot_reset_the_unattempted_tail(source, proof, mo
         ]
     )
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (2, 240, 1500, 'apply'))
@@ -834,7 +834,7 @@ def test_last_attempt_checkpoint_skips_refused_prefix_and_wrap_revisits_oldest(s
         ]
     )
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (2, 1, 2.1, 'apply'))
@@ -1201,7 +1201,7 @@ def test_row_reuses_exactly_one_gcs_client_and_reports_stages(source, proof, mon
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(cluster, 'silent_dependencies', nullcontext)
     monkeypatch.setattr(batch_pipeline_store, 'FirestoreStore', lambda _: store)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.setattr(storage.audio_archive, 'admitted', lambda *a: False)
     monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic')
@@ -1605,7 +1605,7 @@ def test_run_gauge_excludes_invalid_enqueue_clocks_without_changing_discovery(so
         document=jobs.document,
     )
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'jobs_enabled', lambda: True)
@@ -1628,7 +1628,7 @@ def test_run_gauge_excludes_invalid_enqueue_clocks_without_changing_discovery(so
 @pytest.mark.parametrize('ages,expected', [([None, 1000], 1000), ([None], 0)])
 def test_run_gauge_excludes_absent_conversation_ages(source, proof, monkeypatch, ages, expected):
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: CursorClient())
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'jobs_enabled', lambda: False)
@@ -1965,7 +1965,7 @@ def test_phase_budget_never_fabricates_seals_and_final_checkpoint_retains_counts
     monkeypatch.setattr(config, 'settings', lambda: (2, 240, 1500, 'apply'))
     client = CursorClient()
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(cluster, 'promote_record_recoveries', lambda *a, **kw: 0)
     monkeypatch.setattr(cluster.record_custody_receipts, 'prune', lambda *a, **kw: 0)
     selected = {

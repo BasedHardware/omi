@@ -16,6 +16,7 @@ from config import record_seal_repair as repair_config
 
 from database._client import run_transactional
 from database.record_audio import observe_record_sealed
+from database.record_producer_marker import pushd_marker_patch
 from database import pipeline_ledger
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked
 from utils.batch_pipeline.contracts import Priority, WorkItem
@@ -74,6 +75,12 @@ def plan_digest(value):
     def encode(obj):
         if isinstance(obj, datetime):
             return obj.isoformat()
+        if isinstance(obj, frozenset):
+            # A reader-built producer proof records its own query coverage as a frozenset so the
+            # liveness predicate can tell it apart from a hand-built proof. Plans digest the whole
+            # proof, so keep that authority bound in the approval while hashing it as deterministic
+            # JSON. The in-memory type check in record_producer_proof is unchanged.
+            return sorted(obj)
         raise TypeError('unsupported plan value')
 
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=encode, separators=(',', ':')).encode()).hexdigest()
@@ -373,6 +380,7 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
                 patch['record_sealed_at'] = time.time()
             if row.get('record_upload_sessions'):
                 patch['record_upload_sessions'] = {}  # Only the exact proven-dead map.
+                patch.update(pushd_marker_patch(row, {}))
             if row.get('record_upload_failed'):
                 patch['record_upload_failed'] = False
             check_budget()

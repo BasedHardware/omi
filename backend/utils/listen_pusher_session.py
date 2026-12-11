@@ -141,6 +141,7 @@ class ListenPusherSessionConfig:
     # boundary). The pusher must acknowledge capability before v2 audio is sent.
     audio_timeline_v2: bool = False
     audio_timeline_spans: bool = False
+    pushd_url: str | None = None
 
 
 @dataclass
@@ -294,6 +295,27 @@ class ListenPusherSession:
             'dispatch_generation': dispatch_generation or (existing or {}).get('dispatch_generation'),
         }
         self.pending_request_event.set()
+
+    async def send_external_finalization_notice(
+        self, conversation_id: str, job_id: str | None = None, dispatch_generation: int | None = None
+    ) -> bool:
+        """Send the ordered recording-close notice without registering a pending result."""
+        socket = self.pusher_ws
+        if not self.pusher_connected or socket is None:
+            return False
+        payload: Dict[str, Any] = {'conversation_id': conversation_id, 'finalization_route': 'external'}
+        if job_id and dispatch_generation is not None:
+            # An old Python pusher sees a platform-key request and must use the same durable claim.
+            payload.update(finalization_job_id=job_id, dispatch_generation=dispatch_generation)
+        try:
+            async with asyncio.timeout(RECORD_CLOSE_ATTEMPT_SECONDS), self.audio_flush_lock:
+                await self._audio_bytes_flush(lock_held=True)
+                if socket is not self.pusher_ws or not self.pusher_connected or self.audio_total_size:
+                    return False  # Let the existing rollover/socket-end path close the retained tail.
+                await socket.send(struct.pack('<I', 104) + json.dumps(payload).encode('utf-8'))
+        except (TimeoutError, ConnectionClosed):
+            return False
+        return True
 
     async def request_conversation_processing(
         self,
@@ -1314,6 +1336,8 @@ class ListenPusherSession:
                 'is_active': self.deps.is_active,
                 'client_kind': self.config.client_kind,
             }
+            if self.config.pushd_url is not None:
+                connect_kwargs['pushd_url'] = self.config.pushd_url
             wants_timeline = self.config.audio_timeline_v2 or self.config.audio_timeline_spans
             self.record_close_supported = False
             self.record_close_abort_supported = False

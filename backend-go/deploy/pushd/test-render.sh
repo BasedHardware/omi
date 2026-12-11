@@ -34,7 +34,7 @@ grep -qF 'command: ["/pushd", "drain"]' <<<"$shadow"
 grep -qF 'httpGet: {path: /ready, port: http}' <<<"$shadow"
 grep -qF 'httpGet: {path: /health, port: http}' <<<"$shadow"
 grep -qF '{port: http, path: /metrics, interval: 15s}' <<<"$shadow"
-grep -qE 'terminationGracePeriodSeconds: 90$' <<<"$shadow"
+grep -qE 'terminationGracePeriodSeconds: 60$' <<<"$shadow"
 if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS' <<<"$shadow"; then
   echo "a shadow render must expose no Service and carry no credential or store setting" >&2
   exit 1
@@ -53,8 +53,8 @@ if grep -q PUSHD_SHADOW_ <<<"$live"; then
 fi
 
 # Termination grace follows the drain settings.
-grep -qE 'terminationGracePeriodSeconds: 50$' <<<"$(render --set enabled=true --set-string "image.digest=$digest" \
-  --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15 --set finalizeTimeoutSeconds=15)"
+grep -qE 'terminationGracePeriodSeconds: 35$' <<<"$(render --set enabled=true --set-string "image.digest=$digest" \
+  --set shutdownGraceSeconds=0 --set drainTimeoutSeconds=15)"
 
 fails "live settings need redisSecret" --set enabled=true --set-string "image.digest=$digest" --set settings=live
 fails "mode must be shadow or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
