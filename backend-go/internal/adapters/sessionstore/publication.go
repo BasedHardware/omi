@@ -29,7 +29,7 @@ func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int
           (conversation_id IS NULL AND (revision>0 OR EXISTS(
             SELECT 1 FROM session_chunks c JOIN queue_tenants q USING(uid)
             WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state IN ('pending','reserved')
-            AND (c.route<>'gpu' OR q.entitlement_check_at IS NULL)))) OR
+            AND (c.route<>'gpu' OR q.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))))) OR
           (dirty_since IS NOT NULL AND
             (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds')) OR
           (dirty_since IS NOT NULL AND finish IS NOT NULL AND `+noActiveChunks+`))

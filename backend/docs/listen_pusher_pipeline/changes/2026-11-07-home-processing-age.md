@@ -1,6 +1,6 @@
 # Bound Home Processing presentation (UO-1107-01)
 
-The [Home age contract](../../listen_pusher_pipeline.mdx#home-processing-presentation-age)
+The [Home age contract](../conversation-lifecycle.md#home-processing-presentation-age)
 limits the list's processing classification for stranded `processing` or `merging`
 conversations. At six hours the list projects `home_step=failed`; storage, status writers,
 lifecycle, finalization, search and direct links remain unchanged.

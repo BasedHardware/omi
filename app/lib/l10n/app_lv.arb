@@ -5143,6 +5143,7 @@
     "homeSampleConversationLine1": "Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.",
     "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
     "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "Pārbaudiet API atslēgu",
     "captureSttAudioRefused": "Daļa audio netranskribēta",
     "capturePhoneWarm": "Tālrunis sakarsts, pauzē",

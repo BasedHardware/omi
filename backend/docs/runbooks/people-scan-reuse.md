@@ -134,6 +134,22 @@ order unchanged. 83806b1f925 re-pinned only `purge_user_subtree` without this
 note; the merge had left the pinned fingerprint behind, which kept the inventory
 test red on main.
 
+## Retraction tombstone scope audit 2026-12-10
+
+#27818 (SCA-7631) lets `speaker_auto_enroll.retract_conversation` finish when the
+source conversation is at Firestore's document size limit. Its inner `commit` gains
+a `use_tombstone` mode, used only after the first attempt fails with that limit: it
+reads `deleted_conversations/<id>` in the transaction, returns `False` before any
+write when the tombstone is absent, and skips the final update of the source
+conversation. `commit` now returns a bool and the caller records the fallback.
+Re-audit found the People writes unchanged: each is still `transaction.update(ref,
+change)` followed by `bump_people_generation(transaction, ref)` in the same
+transaction in both modes, and both early returns precede every People write. The
+skipped write is to the conversation, not a People document. The generation
+emulator contract (31 checks) and the speaker auto-enroll Firestore proof pass.
+Only `retract_conversation` and `retract_conversation.commit` are re-pinned; the
+merge had left both fingerprints behind, which kept the inventory test red on main.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter
