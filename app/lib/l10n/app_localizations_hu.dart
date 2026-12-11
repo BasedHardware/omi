@@ -16343,7 +16343,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+      'Az ezen a telefonon már beállított eszközök a fenti listában szerepelnek, és nem jelennek meg, amikor új eszközt párosítasz. Nincs a listában? Kapcsold be, tartsd a telefonod közelében, majd párosítsd.';
 
   @override
   String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';

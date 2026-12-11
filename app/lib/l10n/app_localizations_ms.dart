@@ -16325,7 +16325,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu.';
+      'Peranti yang telah disediakan pada telefon ini disenaraikan di atas dan tidak akan muncul apabila anda memadankan peranti baharu. Tiada dalam senarai? Hidupkan peranti, pegang berhampiran telefon anda, kemudian padankan.';
 
   @override
   String get voiceSetupTitle => 'Ajar Omi mengenali suara';

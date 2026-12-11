@@ -16289,7 +16289,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'यादीत दिसत नाही? डिव्हाइस चालू करा, फोनजवळ ठेवा आणि नवीन डिव्हाइस म्हणून पेअर करा.';
+      'या फोनवर आधीच सेट केलेली डिव्हाइस वरील यादीत दिसतात आणि नवीन डिव्हाइस जोडताना ती दिसणार नाहीत. यादीत नाहीत का? डिव्हाइस चालू करा, तुमच्या फोनजवळ धरा आणि नंतर जोडा.';
 
   @override
   String get voiceSetupTitle => 'आवाज ओळखण्यासाठी Omi ला शिकवा';

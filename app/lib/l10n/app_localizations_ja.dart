@@ -16039,7 +16039,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingPairNewDevice => '新しいデバイスをペアリング';
 
   @override
-  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+  String get pairingNewDeviceHint =>
+      'この電話で設定済みのデバイスは上の一覧に表示されますが、新しいデバイスをペアリングする際には表示されません。一覧にない場合は、デバイスの電源を入れて電話に近づけ、ペアリングしてください。';
 
   @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
