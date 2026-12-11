@@ -969,6 +969,30 @@ def test_model_with_no_long_context_tier_ignores_token_count() -> None:
     assert event.rate_card_id == 'openai.gpt-5.4-nano.2026-07-17'
 
 
+def test_openai_embedding_attempt_is_priced_from_input_tokens() -> None:
+    # The embeddings adapter reports prompt tokens as uncached input and nothing else.
+    trace = AttemptTrace()
+    attempt = trace.record(
+        provider='openai',
+        configured_model='text-embedding-3-large',
+        route_artifact_id='route.openai-embeddings.embeddings.001',
+        fallback_reason=None,
+        retry_ordinal=1,
+        outcome='success',
+        error_class='none',
+        metadata=ProviderResponseMetadata(
+            token_usage_complete=True,
+            usage=ProviderUsage(prompt_tokens=2_000_000, uncached_input_tokens=2_000_000, total_tokens=2_000_000),
+        ),
+    )
+    event = build_accounting_event(_context(), attempt)
+
+    # 2,000,000 * $0.13/M = $0.26.
+    assert event.cost_status == CostStatus.ESTIMATED
+    assert event.estimated_cost_micro_usd == 260_000
+    assert event.rate_card_id == 'openai.text-embedding-3-large.2026-12-10'
+
+
 def test_short_context_luna_request_uses_short_context_rates() -> None:
     # Same shape as the long-context test above, scaled down so total input
     # context (150K) stays under the 272K-token boundary.

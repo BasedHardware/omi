@@ -1,5 +1,7 @@
 # Import cancellation settlement
 
+Contract: [Import job cancellation acknowledgement](../sync-and-recovery.md#import-job-cancellation-acknowledgement).
+
 Import cancellation now separates acceptance from worker completion. A transaction cancels only a
 pending/processing job; cancelling a processing job also sets `cancellation_pending=true`. Both
 transcript and Limitless workers claim only pending jobs with a unique worker ID. Only that worker

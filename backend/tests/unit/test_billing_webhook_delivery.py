@@ -944,6 +944,30 @@ def test_trial_decline_push_respects_the_account_deletion_block(monkeypatch):
     assert sent == []
 
 
+@pytest.mark.parametrize('hour, sent', [(14, True), (23, False)])
+def test_trial_decline_push_acts_before_stripe_dates_the_first_retry(trial_lane, monkeypatch, hour, sent):
+    # Real order: the past_due subscription event lands while the invoice is at attempt 1 with no
+    # retry date; Stripe sets next_payment_attempt in a later invoice.updated that re-triggers nothing.
+    monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')
+    trial_lane.invoice.update(attempt_count=1, collection_method='charge_automatically', next_payment_attempt=None)
+    trial_lane.hour = hour
+    pending = []
+    monkeypatch.setattr(payment.trial_decline_store, 'add_pending', lambda *args: pending.append(args[:2]))
+
+    async def run():
+        tasks = BackgroundTasks()
+        await payment._handle_stripe_event(_trial_decline_event(), tasks)
+        await tasks()
+        if sent:
+            assert trial_lane.notifications == [TRIAL_PUSH]
+            assert pending == []
+        else:
+            assert trial_lane.notifications == []
+            assert pending == [('user-fixture', 'in-recovery')]
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('status, next_attempt', [('past_due', None), ('unpaid', 1758900000)])
 def test_trial_decline_push_requires_past_due_with_a_retry(trial_lane, monkeypatch, status, next_attempt):
     monkeypatch.setenv('TRIAL_DECLINE_PUSH_MODE', 'on')

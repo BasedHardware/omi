@@ -5143,6 +5143,7 @@
     "homeSampleConversationLine1": "Buongiorno, chiamiamo dallo studio dentistico. Dobbiamo spostare la sua pulizia di giovedì.",
     "homeSampleConversationLine2": "Venerdì potrebbe andare. Controllo e vi richiamo.",
     "homeSampleConversationLine3": "Certo. Venerdì alle 10 è libero. Ci chiami entro mercoledì e glielo teniamo.",
+    "phoneOnlyDownloadAll": "Download all",
     "captureCheckSttKey": "Verifica chiave API",
     "captureSttAudioRefused": "Parte dell'audio non trascritta",
     "capturePhoneWarm": "Telefono caldo, pausa",
