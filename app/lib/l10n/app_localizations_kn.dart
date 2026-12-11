@@ -17342,13 +17342,14 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get syncWaitingAutoRetry =>
-      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+      'ನಿಮ್ಮ ಆಡಿಯೋ ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ಓಮಿ ಅದನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಪ್ರಯತ್ನಿಸುತ್ತಲೇ ಇರುತ್ತದೆ.';
 
   @override
-  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+  String get syncBackupChecking =>
+      'ಲೈವ್‌ನಲ್ಲಿ ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಎಲ್ಲಾ ಆಡಿಯೋವನ್ನು ಸರ್ವರ್ ಸ್ವೀಕರಿಸಿದೆಯೇ ಎಂದು ಓಮಿ ಪರಿಶೀಲಿಸುತ್ತಿದೆ.';
 
   @override
   String syncDeleteWholeRecording(int count) {
-    return 'This deletes all $count audio files in this recording.';
+    return 'ಇದು ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಎಲ್ಲಾ $count ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನು ಅಳಿಸುತ್ತದೆ.';
   }
 }

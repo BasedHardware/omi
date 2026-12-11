@@ -17379,13 +17379,13 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get syncWaitingAutoRetry =>
-      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+      'Il tuo audio è salvato su questo telefono. Omi continuerà a provare a caricarlo automaticamente.';
 
   @override
-  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+  String get syncBackupChecking => 'Omi sta verificando se il server ha ricevuto tutto l\'audio registrato in diretta.';
 
   @override
   String syncDeleteWholeRecording(int count) {
-    return 'This deletes all $count audio files in this recording.';
+    return 'Questo eliminerà tutti i $count file audio di questa registrazione.';
   }
 }

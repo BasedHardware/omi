@@ -5173,7 +5173,7 @@
     "paywallTrialMonthlyNoTrial": "Tasuta prooviaega pole",
     "paywallTrialChargedToday": "{price}, võetakse täna",
     "paywallPlanHeadline": "Mida Omi Pro sulle annab.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.",
+    "syncBackupChecking": "Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.",
+    "syncDeleteWholeRecording": "See kustutab selle salvestise kõik {count} helifaili."
 }

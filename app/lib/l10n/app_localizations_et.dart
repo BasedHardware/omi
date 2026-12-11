@@ -17281,13 +17281,13 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get syncWaitingAutoRetry =>
-      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+      'Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.';
 
   @override
-  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+  String get syncBackupChecking => 'Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.';
 
   @override
   String syncDeleteWholeRecording(int count) {
-    return 'This deletes all $count audio files in this recording.';
+    return 'See kustutab selle salvestise kõik $count helifaili.';
   }
 }

@@ -17288,14 +17288,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallPlanHeadline => 'Omi Pro सोबत तुम्हाला हे मिळते.';
 
   @override
-  String get syncWaitingAutoRetry =>
-      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+  String get syncWaitingAutoRetry => 'तुमचा ऑडिओ या फोनवर साठवला आहे. Omi तो आपोआप अपलोड करण्याचा प्रयत्न करत राहील.';
 
   @override
-  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+  String get syncBackupChecking => 'Omi तपासत आहे की सर्व्हरने लाइव्हमध्ये रेकॉर्ड केलेला सर्व ऑडिओ मिळाला आहे का.';
 
   @override
   String syncDeleteWholeRecording(int count) {
-    return 'This deletes all $count audio files in this recording.';
+    return 'यामुळे या रेकॉर्डिंगमधील सर्व $count ऑडिओ फाइल्स हटवल्या जातील.';
   }
 }

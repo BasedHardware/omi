@@ -17037,14 +17037,13 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallPlanHeadline => 'Omi Pro로 누리는 혜택입니다.';
 
   @override
-  String get syncWaitingAutoRetry =>
-      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+  String get syncWaitingAutoRetry => '오디오는 이 휴대전화에 저장되어 있습니다. Omi가 자동으로 업로드를 계속 시도합니다.';
 
   @override
-  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+  String get syncBackupChecking => 'Omi가 서버가 라이브로 녹음된 모든 오디오를 수신했는지 확인하고 있습니다.';
 
   @override
   String syncDeleteWholeRecording(int count) {
-    return 'This deletes all $count audio files in this recording.';
+    return '이 녹음의 오디오 파일 $count개가 모두 삭제됩니다.';
   }
 }

@@ -12679,7 +12679,7 @@
     "paywallTrialMonthlyNoTrial": "Bez besplatnog probnog perioda",
     "paywallTrialChargedToday": "{price}, naplaćuje se danas",
     "paywallPlanHeadline": "Evo šta dobijate uz Omi Pro.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Vaš audio je sačuvan na ovom telefonu. Omi će i dalje pokušavati da ga otpremi automatski.",
+    "syncBackupChecking": "Omi provjerava je li server primio sav audio snimljen uživo.",
+    "syncDeleteWholeRecording": "Ovo će izbrisati sve audio fajlove u ovom snimku ({count})."
 }

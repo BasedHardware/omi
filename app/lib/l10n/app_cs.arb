@@ -5173,7 +5173,7 @@
     "paywallTrialMonthlyNoTrial": "Bez zkušební verze zdarma",
     "paywallTrialChargedToday": "{price}, účtováno dnes",
     "paywallPlanHeadline": "Tohle získáte s Omi Pro.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Vaše audio je uloženo v tomto telefonu. Omi ho bude dál zkoušet nahrát automaticky.",
+    "syncBackupChecking": "Omi ověřuje, zda server přijal veškeré audio zaznamenané naživo.",
+    "syncDeleteWholeRecording": "Tím se smažou všechny zvukové soubory v této nahrávce ({count})."
 }

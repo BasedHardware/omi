@@ -17281,13 +17281,13 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get syncWaitingAutoRetry =>
-      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+      'Vaše audio je uloženo v tomto telefonu. Omi ho bude dál zkoušet nahrát automaticky.';
 
   @override
-  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+  String get syncBackupChecking => 'Omi ověřuje, zda server přijal veškeré audio zaznamenané naživo.';
 
   @override
   String syncDeleteWholeRecording(int count) {
-    return 'This deletes all $count audio files in this recording.';
+    return 'Tím se smažou všechny zvukové soubory v této nahrávce ($count).';
   }
 }

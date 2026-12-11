@@ -5208,7 +5208,7 @@
     "paywallTrialMonthlyNoTrial": "Без бесплатного пробного периода",
     "paywallTrialChargedToday": "{price}, списание сегодня",
     "paywallPlanHeadline": "Вот что даёт Omi Pro.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Ваше аудио сохранено на этом телефоне. Omi продолжит попытки загрузить его автоматически.",
+    "syncBackupChecking": "Omi проверяет, получил ли сервер всё аудио, записанное в реальном времени.",
+    "syncDeleteWholeRecording": "Это удалит все аудиофайлы этой записи ({count})."
 }

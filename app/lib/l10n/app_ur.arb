@@ -12679,7 +12679,7 @@
     "paywallTrialMonthlyNoTrial": "کوئی مفت ٹرائل نہیں",
     "paywallTrialChargedToday": "{price}، آج چارج ہوگا",
     "paywallPlanHeadline": "Omi Pro کے ساتھ آپ کو یہ ملتا ہے۔",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "آپ کا آڈیو اس فون پر محفوظ ہے۔ Omi اسے خودکار طور پر اپ لوڈ کرنے کی کوشش جاری رکھے گا۔",
+    "syncBackupChecking": "Omi چیک کر رہا ہے کہ آیا سرور نے لائیو ریکارڈ کیا گیا تمام آڈیو وصول کیا ہے یا نہیں۔",
+    "syncDeleteWholeRecording": "یہ اس ریکارڈنگ کی تمام {count} آڈیو فائلوں کو حذف کر دے گا۔"
 }

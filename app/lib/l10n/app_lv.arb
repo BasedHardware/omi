@@ -5173,7 +5173,7 @@
     "paywallTrialMonthlyNoTrial": "Bez bezmaksas izmēģinājuma",
     "paywallTrialChargedToday": "{price}, maksa tiek iekasēta šodien",
     "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.",
+    "syncBackupChecking": "Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.",
+    "syncDeleteWholeRecording": "Tas izdzēsīs visus {count} šī ieraksta audio failus."
 }

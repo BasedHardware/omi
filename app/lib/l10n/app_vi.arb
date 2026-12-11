@@ -5173,7 +5173,7 @@
     "paywallTrialMonthlyNoTrial": "Không có dùng thử miễn phí",
     "paywallTrialChargedToday": "{price}, thu phí hôm nay",
     "paywallPlanHeadline": "Đây là những gì bạn nhận được với Omi Pro.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Âm thanh của bạn đã được lưu trên điện thoại này. Omi sẽ tiếp tục cố gắng tải lên tự động.",
+    "syncBackupChecking": "Omi đang kiểm tra xem máy chủ đã nhận tất cả âm thanh được ghi trực tiếp hay chưa.",
+    "syncDeleteWholeRecording": "Thao tác này sẽ xóa tất cả {count} tệp âm thanh trong bản ghi này."
 }

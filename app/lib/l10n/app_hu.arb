@@ -5269,7 +5269,7 @@
     "paywallTrialMonthlyNoTrial": "Nincs ingyenes próbaidőszak",
     "paywallTrialChargedToday": "{price}, terhelés ma",
     "paywallPlanHeadline": "Ezt kapod az Omi Próval.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "A hanganyagod el van mentve ezen a telefonon. Az Omi továbbra is megpróbálja automatikusan feltölteni.",
+    "syncBackupChecking": "Az Omi ellenőrzi, hogy a szerver megkapta-e az élőben rögzített összes hangot.",
+    "syncDeleteWholeRecording": "Ez törli a felvétel összes {count} hangfájlját."
 }

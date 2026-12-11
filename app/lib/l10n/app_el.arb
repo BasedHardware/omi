@@ -5173,7 +5173,7 @@
     "paywallTrialMonthlyNoTrial": "Χωρίς δωρεάν δοκιμή",
     "paywallTrialChargedToday": "{price}, χρέωση σήμερα",
     "paywallPlanHeadline": "Δείτε τι παίρνετε με το Omi Pro.",
-    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
-    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
-    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording."
+    "syncWaitingAutoRetry": "Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο. Το Omi θα συνεχίσει να προσπαθεί να τον ανεβάσει αυτόματα.",
+    "syncBackupChecking": "Το Omi ελέγχει αν ο διακομιστής έλαβε όλο τον ήχο που ηχογραφήθηκε ζωντανά.",
+    "syncDeleteWholeRecording": "Αυτό θα διαγράψει όλα τα {count} αρχεία ήχου αυτής της εγγραφής."
 }
