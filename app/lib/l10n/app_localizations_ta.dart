@@ -16407,7 +16407,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'இந்த ஃபோனில் ஏற்கனவே அமைக்கப்பட்ட சாதனங்கள் மேலே பட்டியலிடப்பட்டுள்ளன, புதிய சாதனத்தை இணைக்கும்போது அவை தோன்றாது. பட்டியலில் இல்லையா? அதை இயக்கி, உங்கள் ஃபோனுக்கு அருகில் பிடித்திருந்து, பின்னர் அதை இணைக்கவும்.';
 
   @override
   String get voiceSetupTitle => 'குரல்களை அடையாளம் காண Omi-க்குப் பயிற்சி அளிக்கவும்';
@@ -17324,7 +17324,7 @@ class AppLocalizationsTa extends AppLocalizations {
       'சரி. வெள்ளிக்கிழமை 10 மணி காலியாக உள்ளது. புதன்கிழமைக்குள் அழையுங்கள், நாங்கள் அதை வைத்திருக்கிறோம்.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'அனைத்தையும் பதிவிறக்கவும்';
 
   @override
   String get captureCheckSttKey => 'API விசையைச் சரிபார்க்கவும்';

@@ -16275,7 +16275,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Enheder, der allerede er konfigureret på denne telefon, er angivet ovenfor og vises ikke, når du parrer en ny. Ikke på listen? Tænd for den, hold den tæt på telefonen, og par den derefter.';
 
   @override
   String get voiceSetupTitle => 'Lær Omi at genkende stemmer';
@@ -17177,7 +17177,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Fint. Fredag kl. 10 er ledig. Ring inden onsdag, så holder vi den.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Download alle';
 
   @override
   String get captureCheckSttKey => 'Tjek API-nøgle';

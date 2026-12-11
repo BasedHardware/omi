@@ -16040,7 +16040,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'この電話で設定済みのデバイスは上の一覧に表示されますが、新しいデバイスをペアリングする際には表示されません。一覧にない場合は、デバイスの電源を入れて電話に近づけ、ペアリングしてください。';
 
   @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
@@ -16923,7 +16923,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'わかりました。金曜日の10時が空いています。水曜日までにお電話いただければ確保しておきます。';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'すべてダウンロード';
 
   @override
   String get captureCheckSttKey => 'APIキーを確認してください';

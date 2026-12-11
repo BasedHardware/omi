@@ -16207,7 +16207,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'อุปกรณ์ที่ตั้งค่าไว้แล้วบนโทรศัพท์เครื่องนี้จะแสดงอยู่ด้านบน และจะไม่ปรากฏเมื่อคุณจับคู่อุปกรณ์ใหม่ ไม่อยู่ในรายการ? ให้เปิดอุปกรณ์ ถือไว้ใกล้โทรศัพท์ แล้วจับคู่';
 
   @override
   String get voiceSetupTitle => 'สอนให้ Omi จดจำเสียงพูด';
@@ -17096,7 +17096,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ได้ค่ะ วันศุกร์ 10 โมงว่างอยู่ โทรกลับภายในวันพุธ แล้วเราจะกันไว้ให้ค่ะ';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'ดาวน์โหลดทั้งหมด';
 
   @override
   String get captureCheckSttKey => 'ตรวจสอบ API key';

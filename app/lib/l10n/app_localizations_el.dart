@@ -16400,7 +16400,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Οι συσκευές που έχουν ήδη ρυθμιστεί σε αυτό το τηλέφωνο εμφανίζονται στη λίστα παραπάνω και δεν θα εμφανίζονται όταν κάνετε σύζευξη νέας συσκευής. Δεν εμφανίζεται στη λίστα; Ενεργοποιήστε τη, κρατήστε τη κοντά στο τηλέφωνό σας και κάντε τη σύζευξη.';
 
   @override
   String get voiceSetupTitle => 'Μάθετε στο Omi να αναγνωρίζει φωνές';
@@ -17309,7 +17309,7 @@ class AppLocalizationsEl extends AppLocalizations {
       'Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Λήψη όλων';
 
   @override
   String get captureCheckSttKey => 'Έλεγχος κλειδιού API';

@@ -16317,7 +16317,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Os dispositivos já configurados neste telefone estão listados acima e não aparecerão quando você parear um novo. Não está na lista? Ligue o dispositivo, segure-o perto do telefone e pareie.';
 
   @override
   String get voiceSetupTitle => 'Ensine a Omi a reconhecer vozes';
@@ -17222,7 +17222,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Claro. Sexta às 10 está livre. Ligue até quarta e seguramos para você.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Baixar tudo';
 
   @override
   String get captureCheckSttKey => 'Verificar chave de API';

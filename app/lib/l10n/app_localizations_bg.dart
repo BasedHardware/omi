@@ -16340,7 +16340,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Устройствата, настроени вече на този телефон, са изброени по-горе и няма да се показват при сдвояване на ново устройство. Не е в списъка? Включете го, задръжте го близо до телефона и след това го сдвоете.';
 
   @override
   String get voiceSetupTitle => 'Научете Omi да разпознава гласове';
@@ -17243,7 +17243,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Добре. Петък в 10 е свободно. Обадете се до сряда и ще го запазим.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Изтегли всички';
 
   @override
   String get captureCheckSttKey => 'Проверка на API ключа';

@@ -16280,7 +16280,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'دستگاه‌هایی که قبلاً روی این گوشی راه‌اندازی شده‌اند در فهرست بالا دیده می‌شوند و هنگام جفت‌کردن دستگاه جدید ظاهر نمی‌شوند. در فهرست نیست؟ آن را روشن کنید، نزدیک گوشی خود نگه دارید و سپس آن را جفت کنید.';
 
   @override
   String get voiceSetupTitle => 'به Omi یاد بدهید صداها را تشخیص دهد';
@@ -17175,7 +17175,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'دانلود همه';
 
   @override
   String get captureCheckSttKey => 'بررسی کلید API';

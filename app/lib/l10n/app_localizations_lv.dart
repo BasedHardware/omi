@@ -16318,7 +16318,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Šajā tālrunī jau iestatītās ierīces ir norādītas augstāk esošajā sarakstā un neparādīsies, kad savienosiet jaunu ierīci pārī. Nav sarakstā? Ieslēdziet to, turiet to netālu no sava telefona un pēc tam savienojiet pārī.';
 
   @override
   String get voiceSetupTitle => 'Iemāciet Omi atpazīt balsis';
@@ -17216,7 +17216,7 @@ class AppLocalizationsLv extends AppLocalizations {
       'Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Lejupielādēt visu';
 
   @override
   String get captureCheckSttKey => 'Pārbaudiet API atslēgu';

@@ -16286,7 +16286,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Các thiết bị đã thiết lập trên điện thoại này sẽ hiển thị ở phía trên và không xuất hiện khi bạn ghép nối một thiết bị mới. Không có trong danh sách? Hãy bật thiết bị, giữ gần điện thoại của bạn, rồi ghép nối.';
 
   @override
   String get voiceSetupTitle => 'Dạy Omi nhận biết giọng nói';
@@ -17182,7 +17182,7 @@ class AppLocalizationsVi extends AppLocalizations {
       'Được ạ. Thứ Sáu lúc 10 giờ còn trống. Bạn gọi lại trước thứ Tư thì chúng tôi giữ chỗ.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Tải xuống tất cả';
 
   @override
   String get captureCheckSttKey => 'Kiểm tra khóa API';

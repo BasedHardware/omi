@@ -16343,7 +16343,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Az ezen a telefonon már beállított eszközök a fenti listában szerepelnek, és nem jelennek meg, amikor új eszközt párosítasz. Nincs a listában? Kapcsold be, tartsd a telefonod közelében, majd párosítsd.';
 
   @override
   String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';
@@ -17242,7 +17242,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Összes letöltése';
 
   @override
   String get captureCheckSttKey => 'API-kulcs ellenőrzése';

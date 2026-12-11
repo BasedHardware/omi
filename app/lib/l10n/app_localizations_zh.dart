@@ -16013,8 +16013,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPairNewDevice => '配对新设备';
 
   @override
-  String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+  String get pairingNewDeviceHint => '已在此手机上设置过的设备会列在上方，并且在您配对新设备时不会出现。列表中没有？请打开设备，将其靠近手机，然后进行配对。';
 
   @override
   String get voiceSetupTitle => '教 Omi 识别声音';
@@ -16897,7 +16896,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => '下载全部';
 
   @override
   String get captureCheckSttKey => '请检查 API 密钥';

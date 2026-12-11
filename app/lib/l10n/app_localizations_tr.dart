@@ -16296,7 +16296,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.';
+      'Bu telefonda zaten kurulu cihazlar yukarıda listelenir ve yeni bir cihaz eşleştirdiğinizde görünmez. Listede yok mu? Cihazı açın, telefonunuza yakın tutun ve ardından eşleştirin.';
 
   @override
   String get voiceSetupTitle => 'Omi’ye sesleri tanımayı öğretin';
@@ -17196,7 +17196,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Tümünü indir';
 
   @override
   String get captureCheckSttKey => 'API anahtarını kontrol edin';
