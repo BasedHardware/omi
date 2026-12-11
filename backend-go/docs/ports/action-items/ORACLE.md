@@ -1,8 +1,8 @@
 # action-items: oracle
 
 Status when this was written (2026-12-11, lane `gp-16-actionitems`): **the corpus is unrecorded.**
-This branch has merged `origin/go-port/integration` at `d65a463fd8c`. That commit holds
-`parity/units.json` and `cmd/apid`; it holds no harness (`make parity`, `parity-record`,
+This branch has merged `origin/go-port/integration` at `f4964a99740` (merge round
+2026-12-10T2352Z). That commit holds `parity/units.json` and `cmd/apid`; it holds no harness (`make parity`, `parity-record`,
 `parity-selftest` and `parity-mutate` are not Makefile targets, `docs/port-lane.md` and
 `cmd/parityd` do not exist). So no case here has a `then`, no `PARITY` line exists for this
 unit, `cmd/parityd/unit_action-items.go` is not written, and nothing below claims a
@@ -17,7 +17,7 @@ comparison with Python.
 | Structure | `make arch` | clean: 0 problems |
 | Lint | `make lint` (whole module, through `omi-heavy`) | 33 findings module-wide at `840469ec250`. In this lane's paths: 15 `unused` in `cmd/apid/mount_actionitems.go`, which stay until integration regenerates `units_gen.go` and something calls `mountActionitems`; and one `govet` shadow in `actionitemstore/write.go`, renamed afterwards (the linter on the two packages alone then reports 0 issues). The other 17 are in files this lane does not own: `internal/api/edge/rules` (8), `internal/platform/apix` and its `rules` and `apitest` (9) |
 | Unit | `internal/api/actionitems/rules` (38 tests, including the two contract vector files below), `internal/api/actionitems` (12 tests on scripted ports) | pass, `-race` |
-| Emulator | `internal/adapters/actionitemstore` (48 tests on the Firestore emulator, real Postgres and real Redis, `-race`): the store, the effects protocol, the races, and all 19 routes driven through `actionitems.Unit` over the real adapter | pass: `ok … 19.955s` at `840469ec250`, 2026-12-11T00:45Z. The only later change to Go code is the variable rename above; it was compiled, vetted and linted, not run again on the emulator |
+| Emulator | `internal/adapters/actionitemstore` (48 tests on the Firestore emulator, real Postgres and real Redis, `-race`): the store, the effects protocol, the races, and all 19 routes driven through `actionitems.Unit` over the real adapter | pass: `ok … 19.955s` at `840469ec250`, 2026-12-11T00:45Z. Two things came after that run and were compiled, vetted and unit-tested but not run again on the emulator: the variable rename above, and the merge of integration at `f4964a99740`, which under `internal/platform` and `internal/queue` adds only four new `docstore` files (`global_read*.go`, `global_tx*.go`) that this unit does not call |
 | Oracle | none | not run: no harness |
 
 Commands, from `backend-go/`:
