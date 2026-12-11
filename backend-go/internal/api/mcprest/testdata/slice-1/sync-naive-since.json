@@ -1,0 +1,11 @@
+{
+  "path": "/v1/mcp/action-items?updated_since=2026-01-01T00:00:00",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 400,
+  "body": {
+    "detail": "Invalid updated_since format: '2026-01-01T00:00:00'. Expected ISO 8601 with an explicit timezone offset."
+  }
+}

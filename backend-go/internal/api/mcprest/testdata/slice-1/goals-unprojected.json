@@ -1,0 +1,27 @@
+{
+  "path": "/v1/mcp/goals?include_inactive=on",
+  "scopes": [
+    "goals.read",
+    "action_items.read"
+  ],
+  "status": 200,
+  "body": [
+    {
+      "id": "g-1",
+      "arbitrary": {
+        "kept": true
+      },
+      "status": "achieved"
+    }
+  ],
+  "goals": [
+    {
+      "id": "g-1",
+      "arbitrary": {
+        "kept": true
+      },
+      "status": "achieved"
+    }
+  ],
+  "inactive": true
+}
