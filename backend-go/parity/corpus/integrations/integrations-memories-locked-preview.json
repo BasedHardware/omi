@@ -1,0 +1,189 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "plugins_data/app-test-integrations": {
+        "fields": {
+          "external_integration": {
+            "mapValue": {
+              "fields": {
+                "actions": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "action": {
+                              "stringValue": "read_facts"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "plugins_data/app-test-integrations/api_keys/key": {
+        "fields": {
+          "hashed": {
+            "stringValue": "3379243b4cffee803102abf7cfa73161b5891c0026cde4f1cd32ddc23bc9c38d"
+          }
+        }
+      },
+      "users/uid-test-integrations/memories/first": {
+        "fields": {
+          "category": {
+            "stringValue": "interesting"
+          },
+          "content": {
+            "stringValue": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-03T10:00:00Z"
+          },
+          "id": {
+            "stringValue": "first"
+          },
+          "is_locked": {
+            "booleanValue": false
+          },
+          "uid": {
+            "stringValue": "uid-test-integrations"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-03T10:00:00Z"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-integrations/memories/locked": {
+        "fields": {
+          "category": {
+            "stringValue": "interesting"
+          },
+          "content": {
+            "stringValue": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-02T10:00:00Z"
+          },
+          "id": {
+            "stringValue": "locked"
+          },
+          "is_locked": {
+            "booleanValue": true
+          },
+          "uid": {
+            "stringValue": "uid-test-integrations"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-02T10:00:00Z"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 36028,
+    "providers": [],
+    "redis": {},
+    "redis_sets": {
+      "users:uid-test-integrations:enabled_plugins": [
+        "app-test-integrations"
+      ]
+    }
+  },
+  "id": "integrations-memories-locked-preview",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "memories"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "memories": [
+        {
+          "arguments": {},
+          "capture_device_ids": [],
+          "category": "interesting",
+          "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...",
+          "created_at": "2026-12-02T10:00:00Z",
+          "curation_weight": 0,
+          "edited": false,
+          "evidence": [],
+          "id": "locked",
+          "intent_backed": false,
+          "is_baseline": false,
+          "is_dismissed": false,
+          "is_locked": true,
+          "is_read": false,
+          "kg_extracted": false,
+          "layer": "long_term",
+          "manually_added": false,
+          "memory_id": "locked",
+          "memory_tier": "long_term",
+          "object_entity_ids": [],
+          "qualifiers": {},
+          "reviewed": false,
+          "subject_attribution": "unknown",
+          "tags": [],
+          "trigger_condition": {},
+          "uid": "uid-test-integrations",
+          "uncertainty_reasons": [],
+          "updated_at": "2026-12-02T10:00:00Z",
+          "visibility": "private"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 12,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer sk_slice1a-fixture"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/memories",
+    "query": [
+      [
+        "uid",
+        "uid-test-integrations"
+      ],
+      [
+        "limit",
+        "2"
+      ],
+      [
+        "offset",
+        "1"
+      ]
+    ]
+  }
+}

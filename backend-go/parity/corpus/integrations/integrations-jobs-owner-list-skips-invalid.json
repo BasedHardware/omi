@@ -1,0 +1,117 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "import_jobs/bad": {
+        "fields": {
+          "created_at": {
+            "stringValue": "2026-12-01T00:00:00+00:00"
+          },
+          "id": {
+            "stringValue": "bad"
+          },
+          "status": {
+            "stringValue": "broken"
+          },
+          "uid": {
+            "stringValue": "uid-test-integrations"
+          }
+        }
+      },
+      "import_jobs/foreign": {
+        "fields": {
+          "created_at": {
+            "stringValue": "2026-12-01T00:00:00+00:00"
+          },
+          "id": {
+            "stringValue": "foreign"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "uid": {
+            "stringValue": "uid-test-other"
+          }
+        }
+      },
+      "import_jobs/good": {
+        "fields": {
+          "created_at": {
+            "stringValue": "2026-12-01T00:00:00+00:00"
+          },
+          "id": {
+            "stringValue": "good"
+          },
+          "source_type": {
+            "stringValue": "limitless"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "uid": {
+            "stringValue": "uid-test-integrations"
+          }
+        }
+      }
+    },
+    "id_seed": 36023,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-jobs-owner-list-skips-invalid",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "import-jobs"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "conversations_created": null,
+        "conversations_skipped": null,
+        "created_at": "2026-12-01T00:00:00+00:00",
+        "error": null,
+        "job_id": "good",
+        "processed_files": null,
+        "source_type": "limitless",
+        "status": "completed",
+        "total_files": null
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/import/jobs",
+    "query": [
+      [
+        "limit",
+        "10"
+      ]
+    ]
+  }
+}

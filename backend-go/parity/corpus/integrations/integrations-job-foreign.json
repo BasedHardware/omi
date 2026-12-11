@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "import_jobs/bad": {
+        "fields": {
+          "created_at": {
+            "stringValue": "2026-12-01T00:00:00+00:00"
+          },
+          "id": {
+            "stringValue": "bad"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "uid": {
+            "stringValue": "uid-test-other"
+          }
+        }
+      }
+    },
+    "id_seed": 36026,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-job-foreign",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "import-jobs"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Not authorized to view this import job"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/import/jobs/bad",
+    "query": []
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "fields": {
+          "access_token": {
+            "stringValue": "test-token"
+          },
+          "connected": {
+            "booleanValue": true
+          },
+          "refresh_token": {
+            "stringValue": "test-secret"
+          }
+        }
+      }
+    },
+    "id_seed": 36008,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-onboarding-token-presence",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "calendar"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "connected": true,
+      "needs_reconnect": false,
+      "onboarding_completed": true,
+      "reauth_reason": null,
+      "state": "connected"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/calendar/onboarding/status",
+    "query": []
+  }
+}

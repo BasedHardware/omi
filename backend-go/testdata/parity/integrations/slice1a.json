@@ -253,9 +253,8 @@
       }
     },
     "status": 500,
-    "response": {
-      "detail": "Internal Server Error"
-    },
+    "response": "Internal Server Error",
+    "content_type": "text/plain; charset=utf-8",
     "reads": 3
   },
   {
@@ -737,7 +736,7 @@
         }
       ]
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "conversations_filter_and_segment_limit",
@@ -767,7 +766,7 @@
         }
       ]
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "search_hydrates_discarded",
@@ -806,7 +805,7 @@
       "current_page": 2,
       "per_page": 1
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "search_empty_clamps_pagination",
@@ -828,7 +827,7 @@
       "current_page": 1,
       "per_page": 250
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "tasks_locked_preview",
@@ -850,7 +849,7 @@
         }
       ]
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "developer_key_invalid",
@@ -890,7 +889,7 @@
     "response": {
       "detail": "App not found"
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "developer_not_enabled",
@@ -903,7 +902,7 @@
     "response": {
       "detail": "App is not enabled for this user"
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "developer_capability_missing",
@@ -916,7 +915,7 @@
     "response": {
       "detail": "App does not have the capability to read tasks"
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "invalid_due_date",
@@ -931,7 +930,7 @@
     "response": {
       "detail": "Invalid due_end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD"
     },
-    "reads": 4
+    "reads": 3
   },
   {
     "id": "firebase_header_missing",
@@ -1050,5 +1049,135 @@
       "detail": "Not Found"
     },
     "reads": 0
+  },
+  {
+    "id": "developer_memories_missing_grant",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/memories?uid=uid-test-integrations&limit=2&offset=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read memories"
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_conversations_missing_grant",
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/conversations?uid=uid-test-integrations&include_discarded=true&statuses=completed&start_date=2026-12-01&max_transcript_segments=1",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read conversations"
+    },
+    "reads": 3
+  },
+  {
+    "id": "developer_search_missing_grant",
+    "method": "POST",
+    "path": "/v2/integrations/app-test-integrations/search/conversations?uid=uid-test-integrations",
+    "auth": "app",
+    "enabled": true,
+    "capabilities": [
+      "read_tasks"
+    ],
+    "body": {
+      "page": -1,
+      "per_page": 999
+    },
+    "status": 403,
+    "response": {
+      "detail": "App does not have the capability to read conversations"
+    },
+    "reads": 3
+  },
+  {
+    "id": "messaging_seat_existing_member",
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "auth": "user",
+    "docs": {
+      "config/messaging": {
+        "imessage": true
+      },
+      "channel_capacity/imessage": {
+        "initialized": true,
+        "count": 1
+      },
+      "users/uid-test-integrations/channel_waitlist/imessage": {},
+      "channel_capacity/imessage/members/uid-test-integrations": {
+        "link_ids": [
+          "fixture-link"
+        ]
+      }
+    },
+    "status": 200,
+    "response": {
+      "links": [],
+      "availability": {
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "imessage": {
+          "available": true,
+          "reason": null,
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      }
+    },
+    "reads": 5
+  },
+  {
+    "id": "messaging_seat_remote_disabled",
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "auth": "user",
+    "docs": {
+      "config/messaging": {
+        "imessage": false
+      },
+      "channel_capacity/imessage": {
+        "initialized": true,
+        "count": 1
+      },
+      "users/uid-test-integrations/channel_waitlist/imessage": {}
+    },
+    "status": 200,
+    "response": {
+      "links": [],
+      "availability": {
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "imessage": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      }
+    },
+    "reads": 4
   }
 ]

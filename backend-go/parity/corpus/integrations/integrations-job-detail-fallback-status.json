@@ -1,0 +1,78 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "import_jobs/bad": {
+        "fields": {
+          "created_at": {
+            "stringValue": "2026-12-01T00:00:00+00:00"
+          },
+          "id": {
+            "stringValue": "bad"
+          },
+          "source_type": {
+            "stringValue": "unknown"
+          },
+          "status": {
+            "stringValue": "unknown"
+          },
+          "uid": {
+            "stringValue": "uid-test-integrations"
+          }
+        }
+      }
+    },
+    "id_seed": 36025,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-job-detail-fallback-status",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "import-jobs"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "conversations_created": null,
+      "conversations_skipped": null,
+      "created_at": "2026-12-01T00:00:00+00:00",
+      "error": null,
+      "job_id": "bad",
+      "processed_files": null,
+      "source_type": null,
+      "status": "failed",
+      "total_files": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/import/jobs/bad",
+    "query": []
+  }
+}

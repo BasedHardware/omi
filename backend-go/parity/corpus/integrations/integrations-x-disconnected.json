@@ -1,0 +1,68 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/integrations/x": {
+        "fields": {
+          "connected": {
+            "booleanValue": false
+          },
+          "handle": {
+            "stringValue": "hidden"
+          }
+        }
+      }
+    },
+    "id_seed": 36011,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-x-disconnected",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "x-connection-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "connected": false,
+      "handle": null,
+      "last_sync_source": null,
+      "last_synced_at": null,
+      "memory_count": 0,
+      "post_count": 0,
+      "success": true,
+      "syncing": false
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "query": []
+  }
+}

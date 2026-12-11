@@ -40,6 +40,11 @@ func responseError(status int, reason apix.Reason, detail any) *apix.Error {
 	return &apix.Error{Status: status, Reason: reason, Detail: detail}
 }
 
+func internalReadError() *apix.Error {
+	return &apix.Error{Status: http.StatusInternalServerError, Reason: readFailed,
+		Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+}
+
 func unavailableFence() *apix.Error {
 	return responseError(http.StatusServiceUnavailable, apix.ReasonGateUnavailable,
 		map[string]any{"code": "account_deletion_state_unavailable", "retryable": true})
@@ -56,7 +61,7 @@ func failedRead(err error) error {
 		return responseError(http.StatusForbidden, apix.ReasonAccountDeleting,
 			map[string]any{"code": "account_deletion_in_progress", "status": "in_progress", "retryable": false})
 	}
-	return responseError(http.StatusInternalServerError, readFailed, "Internal Server Error")
+	return internalReadError()
 }
 
 func (s *Store) fenced(ctx context.Context, call apix.Call, fn func(*docstore.Tx) error) error {

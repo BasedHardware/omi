@@ -1,0 +1,85 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations": {
+        "fields": {
+          "google_calendar_read_selections": {
+            "mapValue": {
+              "fields": {
+                "account": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "stringValue": "calendar"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-integrations/integrations/google_calendar": {
+        "fields": {
+          "access_token": {
+            "stringValue": "test-token"
+          },
+          "connected": {
+            "booleanValue": false
+          },
+          "refresh_token": {
+            "stringValue": "test-secret"
+          }
+        }
+      }
+    },
+    "id_seed": 36001,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-calendar-selection-survives-disconnect",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "connection-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "app_key": "google_calendar",
+      "connected": false,
+      "read_selection_configured": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/integrations/google_calendar",
+    "query": []
+  }
+}

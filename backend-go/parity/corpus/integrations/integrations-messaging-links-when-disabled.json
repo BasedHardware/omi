@@ -1,0 +1,100 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/channel_links/link": {
+        "fields": {
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "channel_link_secret": {
+            "stringValue": "test-secret"
+          },
+          "external_id": {
+            "stringValue": "fixture"
+          },
+          "linked_at": {
+            "stringValue": "2026-12-01T10:00:00Z"
+          },
+          "provider": {
+            "stringValue": "telegram"
+          }
+        }
+      }
+    },
+    "id_seed": 36021,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-messaging-links-when-disabled",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "messaging-links"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "availability": {
+        "imessage": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "telegram": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        },
+        "whatsapp": {
+          "available": false,
+          "reason": "channel_disabled",
+          "waitlisted": false
+        }
+      },
+      "links": [
+        {
+          "channel": "telegram",
+          "display_handle": null,
+          "external_id": "fixture",
+          "id": "link",
+          "insights": false,
+          "keep_private_memories_in_app": true,
+          "linked_at": "2026-12-01T10:00:00Z",
+          "provider": "telegram",
+          "visible_in_app": false,
+          "voice_notes": true
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/messaging/links",
+    "query": []
+  }
+}

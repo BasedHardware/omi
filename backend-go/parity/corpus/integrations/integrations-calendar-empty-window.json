@@ -1,0 +1,129 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/meetings/broken": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "event"
+          },
+          "duration_minutes": {
+            "integerValue": "30"
+          },
+          "start_time": {
+            "timestampValue": "2026-12-02T00:00:00Z"
+          },
+          "title": {
+            "integerValue": "4"
+          }
+        }
+      },
+      "users/uid-test-integrations/meetings/m": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "event"
+          },
+          "duration_minutes": {
+            "integerValue": "30"
+          },
+          "start_time": {
+            "timestampValue": "2026-12-01T09:30:00Z"
+          },
+          "title": {
+            "stringValue": "Sync"
+          }
+        }
+      },
+      "users/uid-test-integrations/meetings/past": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "event"
+          },
+          "duration_minutes": {
+            "integerValue": "30"
+          },
+          "start_time": {
+            "timestampValue": "2026-11-30T00:00:00Z"
+          },
+          "title": {
+            "stringValue": "Sync"
+          }
+        }
+      },
+      "users/uid-test-integrations/meetings/tombstone": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "event"
+          },
+          "duration_minutes": {
+            "integerValue": "30"
+          },
+          "removed_at": {
+            "booleanValue": true
+          },
+          "start_time": {
+            "timestampValue": "2026-12-03T00:00:00Z"
+          },
+          "title": {
+            "stringValue": "Sync"
+          }
+        }
+      }
+    },
+    "id_seed": 36120,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-calendar-empty-window",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "calendar"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/calendar/meetings",
+    "query": [
+      [
+        "start_date",
+        "2026-12-01T00:00:00Z"
+      ],
+      [
+        "end_date",
+        "2026-11-30T00:00:00Z"
+      ],
+      [
+        "limit",
+        "3"
+      ]
+    ]
+  }
+}
