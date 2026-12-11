@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -335,72 +333,10 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
             s.close()
 
 
-@pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
-@pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
-def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
-    """Execute the workflow shell against a depth-one merge, without network."""
-
-    def git(cwd, *args):
-        return subprocess.check_output(['git', '-C', str(cwd), *args], text=True).strip()
-
-    source = tmp_path / 'source'
-    source.mkdir()
-    git(source, 'init', '-b', 'main')
-    identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    # A `.github` tree exists at the base so the scope job's sparse pattern
-    # materializes something to check.
-    (source / '.github' / 'workflows').mkdir(parents=True)
-    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
-    git(source, 'add', '.')
-    git(source, *identity, 'commit', '-m', 'base')
-    base = git(source, 'rev-parse', 'HEAD')
-    git(source, 'checkout', '-b', 'pr-merge')
-    changed = source / changed_path
-    changed.parent.mkdir()
-    changed.write_text('probe\n')
-    git(source, 'add', '.')
-    git(source, *identity, 'commit', '-m', 'change')
-    # Model a PR merge ref whose first parent is main, as actions/checkout sees it.
-    git(source, 'checkout', '-b', 'merge', base)
-    git(source, *identity, 'merge', '--no-ff', 'pr-merge', '-m', 'merge')
-    checkout = tmp_path / 'checkout'
-    subprocess.run(
-        ['git', 'clone', '--no-local', '--depth=1', '--branch=merge', str(source), str(checkout)], check=True
-    )
-    assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
-    expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
-    workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
-    steps = action['runs']['steps']
-    fetch = next(step['run'] for step in steps if step.get('name') == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
-    output = tmp_path / 'output'
-    environment = os.environ | {
-        'EVENT_NAME': event,
-        'PR_BASE_REF': 'main',
-        'MERGE_GROUP_BASE_SHA': base,
-        'FULL_CI': 'true',
-        'NIGHTLY_MAIN_SHA': '',
-        'GITHUB_OUTPUT': str(output),
-    }
-    subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)
-    if event == 'merge_group':
-        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
-    else:
-        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'false'
-    result = subprocess.run(
-        ['bash', '-e', '-c', scope],
-        cwd=checkout,
-        env=environment | {'PR_BASE_REF': 'origin/main'},
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=15,
-    )
-    assert result.stdout.strip() == expected
-    assert f'applies={applies}' in output.read_text().splitlines()
-    assert not git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr-merge')
+# The merge-group scope-fetch fixture lives in
+# .github/scripts/test_detect_changes_scope_fetch.py: it guards the CI workflow
+# shell, and the deterministic manifest runs it in a job that installs only
+# pyyaml, so it cannot be a pytest node here.
 
 
 class _TimingOutFinalizeClient:
