@@ -1,0 +1,59 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-users": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "UTC"
+          }
+        }
+      },
+      "users/uid-test-users/desktop_daily_usage/2026-01-02__device": {
+        "fields": {
+          "watching_seconds": {
+            "integerValue": "12"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "user-content-usage-retry",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": null,
+  "rules": [
+    "user-content.desktop-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "client_device_id": "device",
+      "date": "2026-01-02",
+      "listening_seconds": 2,
+      "proactive_cards_acted": 0,
+      "proactive_cards_shown": 0,
+      "ptt_turns": 0,
+      "timezone": "UTC",
+      "watching_seconds": 8
+    },
+    "method": "POST",
+    "path": "/v1/users/desktop-usage/daily",
+    "query": []
+  }
+}

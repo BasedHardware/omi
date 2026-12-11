@@ -1,0 +1,61 @@
+{
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-review/open_loop_cards/2026-12-09": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-a"
+                      },
+                      "question": {
+                        "stringValue": "Confirm the test plan?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-open-loops-fallback",
+  "normalize": [],
+  "rules": [
+    "review.open-loops.fallback"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/review/open-loops",
+    "query": [
+      [
+        "time_zone",
+        "UTC"
+      ]
+    ]
+  }
+}

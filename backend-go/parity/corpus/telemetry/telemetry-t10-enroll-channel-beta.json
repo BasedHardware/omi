@@ -1,5 +1,38 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "channel": "beta",
+      "owner": "uid-test-a",
+      "updated_at": "2025-12-10T12:00:30Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_channel_roster/uid-test-a": {
+        "fields": {
+          "channel": {
+            "stringValue": "beta"
+          },
+          "owner": {
+            "stringValue": "uid-test-a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2025-12-10T12:00:30Z",
     "faults": [],

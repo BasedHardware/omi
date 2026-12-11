@@ -1,0 +1,107 @@
+{
+  "given": {
+    "clock": "2026-01-01T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2025-12-31-23": {
+        "fields": {
+          "day": {
+            "integerValue": "31"
+          },
+          "hour": {
+            "integerValue": "23"
+          },
+          "month": {
+            "integerValue": "12"
+          },
+          "transcription_seconds": {
+            "integerValue": "9"
+          },
+          "year": {
+            "integerValue": "2025"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-01-01-02": {
+        "fields": {
+          "day": {
+            "integerValue": "1"
+          },
+          "hour": {
+            "integerValue": "2"
+          },
+          "month": {
+            "integerValue": "1"
+          },
+          "speech_seconds": {
+            "integerValue": "7"
+          },
+          "transcription_seconds": {
+            "integerValue": "15"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      },
+      "users/uid-test-entitlements/hourly_usage/2026-01-01-05": {
+        "fields": {
+          "day": {
+            "integerValue": "1"
+          },
+          "hour": {
+            "integerValue": "5"
+          },
+          "month": {
+            "integerValue": "1"
+          },
+          "transcription_seconds": {
+            "integerValue": "40"
+          },
+          "year": {
+            "integerValue": "2026"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "ent-usage-all-time",
+  "normalize": [],
+  "rules": [
+    "entitlements.usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/usage",
+    "query": [
+      [
+        "period",
+        "all_time"
+      ],
+      [
+        "time_zone",
+        "invalid/zone"
+      ]
+    ]
+  }
+}

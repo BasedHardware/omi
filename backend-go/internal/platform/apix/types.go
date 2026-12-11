@@ -63,9 +63,9 @@ type Route struct {
 	Policy Policy
 	// Handle is produced by Typed.
 	Handle HandlerFunc
-	// Verify authenticates a signed link or token with the unit's own pure rule. It is
-	// required exactly when Policy.Auth contains AuthSignedToken. The Input it receives has
-	// every header and no body.
+	// Verify checks a signed request with the unit's own pure rule. It is required exactly
+	// when Policy.Auth contains AuthSignedToken. It receives all headers and the bounded
+	// request body.
 	Verify SignedVerifier
 }
 
@@ -104,8 +104,8 @@ type Input struct {
 	Header func(name string) string
 	// HeaderValues returns all values of an allowed request header, in receipt order.
 	HeaderValues func(name string) []string
-	// Body is the request body, already bounded by Policy.MaxBodyBytes. It is nil for an
-	// Authenticator.
+	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
+	// for an Authenticator or a BodyNone route.
 	Body []byte
 }
 

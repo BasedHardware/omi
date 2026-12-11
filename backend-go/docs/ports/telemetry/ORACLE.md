@@ -44,13 +44,13 @@ is what the corpus is for.
 
 ## The cases
 
-125 public files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
+126 public files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
 the tree; the files are the source from here on. Seeds that are client-telemetry documents
 are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), not typed.
 
 | Rule id | Route | Cases |
 | --- | --- | --- |
-| `batches` | 1 | 15 |
+| `batches` | 1 | 16 |
 | `home-rows` | 2 | 4 |
 | `aggregates` | 3 | 9 |
 | `seal-day` | 4 | 6 |
@@ -65,7 +65,7 @@ are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), n
 | `announcements-admin` | 18 to 22 | 20 |
 
 Cross-cutting ids on the same cases: `auth` (19: every route's missing or wrong
-credential), `signed-token` (9), and the departures `D1` (5), `T3`, `T10`,
+credential), `signed-token` (9), and the departures `D1` (deletion probes and fenced write cases), `T3`, `T10`,
 `T11` (2), `T12`, `T14` (with T3). Every route has a success case; every write has a case
 whose recorded `firestore_after` will show it.
 
@@ -85,11 +85,9 @@ the same token with the clock ten years on to record that. Tokens are minted wit
 - `given.redis` is a map of key to string value (one case: `telemetry-fleet-rate-limited`);
 - the deletion marker is `account_deletions/{uid}` with `wipe_status: pending_deletion`.
 
-**Not expressible as a case.** `parity-case/v1` carries a JSON body, so a body that is not
-JSON cannot be a case: the malformed-body responses of the routes that read a body and the
-NaN literal of departure T9 are asserted by the vectors in `testdata/http.json` and by
-`TestBatchBodyWithANonJSONLiteralIsNotJSON` instead. If the harness gains a raw-body field
-they become cases.
+**Raw requests.** `telemetry-batch-malformed-text` sends malformed JSON through
+`when.text` and compares the recorded refusal and store effects. The T9 non-finite
+literals retain focused coverage in `TestBatchBodyWithANonJSONLiteralIsNotJSON`.
 
 ## Cost table
 
@@ -106,7 +104,7 @@ write. `n` events, `u` upload attempts, `d` days, `s` shards, `h` signal hours.
 | 8 feedback | R 1 to 3, W 1 | R 1 (marker) + 1 to 3, W 0 or 1 |
 | 9 CSAT config | R 0 or 1 | R 0 or 1 |
 | 10 CSAT rating | R 0 or 1, W 1 | R 2 (marker, rating) + 1 with a cold cache, W 0 or 1 |
-| 12 unsubscribe write | W 1 | R 2, W 0 or 1 |
+| 12 unsubscribe write | W 1 | R 1 (marker), W 0 or 1 |
 | 13 to 15, 18 lists | R one per matching document | the same, in pages of 500 |
 | 16 pending | R dismissals + active announcements | R 1 (marker) + the same |
 | 17 dismiss | R 1, W 1 | R 1 (marker) + 1, W 1 |
@@ -115,26 +113,45 @@ write. `n` events, `u` upload attempts, `d` days, `s` shards, `h` signal hours.
 | 2, 11 | 0 | 0 |
 | 4, 5, 6, 20, 21, 22 | see DESIGN | seal, purge, enrollment and announcement writes use the global transaction |
 
-The systematic increase is the marker read of each fenced transaction (departure D1). Under
-the harness's 5% allowance that one read will show as `cost_over` on single-document
-routes; it is the price of D1 and is for the captain to rule on with D1.
+H1 subtracts transaction fence reads in D1 cases. Shell gate reads and ordinary
+store reads stay in the comparison. The unsubscribe update uses the store's
+existence precondition in the fenced transaction, so it needs no user document
+lookup and cannot recreate an absent account.
 
-## Replay blockers
+## Round 9 replay
 
-- Shared admin refusal shapes and raw HTML delivery are tracked in
-  [apix-shapes.md](requests/apix-shapes.md).
-- CSAT rating timestamps use Python wall-clock seconds. The
-  [recorder clock request](requests/parity-recorder-csat-clock.md) tracks deterministic
-  recording for the three affected cases.
-- Feedback still differs in shared account metadata writes. The Go feedback receipt
-  includes `persisted`, and the aggregates response keeps the stale marker in metrics.
-- Roster classification, enrollment, authentication order, and blank announcement IDs
-  still have the documented departures. The [acceptance request](requests/parity-acceptance.md)
-  also covers the measured read-budget differences.
+At integration `08132ca50cdc`, the lane replay passed 96 of 126 cases (0.76).
+All 126 executed, with zero setup errors, stale sources, uncovered rules, or
+read-cost overruns. The comparator selftest detected 512 of 512 injected
+changes. The Go mutation gate requires a 1.00 baseline.
+
+| Remaining cases | Count | Difference |
+| --- | ---: | --- |
+| Admin denials | 9 | Shell 403 shape or authentication before validation (T11) |
+| Aggregates | 2 | Go returns voice rows using the approved T3/T14 roster rules |
+| Enrollment | 1 | Approved T10 receipt |
+| Blank announcement create ID | 1 | Approved T12 rejection |
+| CSAT ratings | 3 | Existing goldens use the pre-H5 timestamp |
+| Feedback | 11 | Account activity metadata, with privacy memo writes in three cases |
+| Unsubscribe writes | 3 | Privacy memo document only |
+
+
+- The unsubscribe pages use apix verbatim HTML for success and error. The mounted
+  vector test checks the status, body, content type and byte length.
+- The Captain owns updates to existing Python goldens and approved Go outcomes.
+  H5 gives the recorder a case-local CSAT clock. The three CSAT cases were
+  re-recorded in scratch in forward and reverse order. Each pair was byte-identical
+  and stored `1765368030`. Lanecheck rejects replacements
+  of existing `then` outcomes, including recorder-generated ones.
+- The shared shell's admin denials and feedback account metadata effects still
+  require integration handling. The existing Go roster, enrollment, auth-first
+  and announcement error behavior follows the H6 rulings.
+- H8 remains pending for release of announcement routes 16 and 17. The serving
+  mount keeps `NoNotices` while the shared flag reader is absent.
 
 SECURITY-FINDING: count=1 (redacted — see private tracker SCA-8351)
 
 ## Mutation coverage
 
-The focused Go verifier tests cover invalid unsubscribe signatures. The shared mutation
-runner skipped mutant scoring because the baseline had failing cases.
+The focused Go verifier tests cover invalid unsubscribe signatures. Go mutant
+scoring remains gated on full replay parity.

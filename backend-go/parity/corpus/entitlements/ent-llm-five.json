@@ -1,0 +1,211 @@
+{
+  "given": {
+    "clock": "2026-01-15T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-13": {
+        "fields": {
+          "before_cutoff": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "input_tokens": {
+                        "integerValue": "900"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-14": {
+        "fields": {
+          "a": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "b": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "c": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "d": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "e": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "f": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "1"
+                      },
+                      "input_tokens": {
+                        "integerValue": "1"
+                      },
+                      "output_tokens": {
+                        "integerValue": "2"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/z-not-a-date": {
+        "fields": {
+          "late_feature": {
+            "mapValue": {
+              "fields": {
+                "model": {
+                  "mapValue": {
+                    "fields": {
+                      "input_tokens": {
+                        "integerValue": "5"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "ent-llm-five",
+  "normalize": [],
+  "rules": [
+    "entitlements.llm-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/llm-usage",
+    "query": [
+      [
+        "days",
+        "1"
+      ]
+    ]
+  }
+}

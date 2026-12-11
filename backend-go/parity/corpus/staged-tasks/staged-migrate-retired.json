@@ -1,0 +1,28 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-migrate-retired",
+  "normalize": [],
+  "rules": [
+    "staged-tasks.retired"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/staged-tasks/migrate",
+    "query": []
+  }
+}

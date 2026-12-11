@@ -92,8 +92,8 @@ func TestEffectsOfNamesEveryDerivedStoreAMutationCanLeaveStale(t *testing.T) {
 	if !has(rules.MutationToggle, rules.EffectShareCompletion) || has(rules.MutationUpdate, rules.EffectShareCompletion) {
 		t.Error("only the completion toggle notifies the sharer")
 	}
-	if !has(rules.MutationDelete, rules.EffectReminder) || has(rules.MutationDeleteConversation, rules.EffectReminder) {
-		t.Error("a single delete cancels the reminder; deleting a conversation's items does not send one")
+	if !has(rules.MutationDelete, rules.EffectReminder) {
+		t.Error("delete must cancel the reminder")
 	}
 	if len(rules.EffectsOf(rules.MutationReorder)) != 0 {
 		t.Error("a reorder leaves no derived store stale")

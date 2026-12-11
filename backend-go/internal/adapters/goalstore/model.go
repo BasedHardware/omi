@@ -156,6 +156,16 @@ func goalWire(g goals.Document, now time.Time) goals.Document {
 	return out
 }
 
+func goalResponse(g goals.Document, now time.Time) goals.Document {
+	out := goalWire(g, now)
+	// The Python goal routes expose the enum name in this released field.
+	// The canonical detail projection exposes the plain value.
+	if out["metric"] != nil {
+		out["goal_type"] = "GoalType." + text(out["goal_type"])
+	}
+	return out
+}
+
 func eventWire(event goals.Document) goals.Document {
 	out := fields(event, "event_id", "goal_id", "sequence", "kind", "summary", "evidence_refs", "metric", "created_at")
 	refs, ok := event["evidence_refs"].([]any)

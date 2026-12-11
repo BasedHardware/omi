@@ -30,11 +30,11 @@
     },
     {
       "id": "folders-conversations-basic",
-      "sha256": "8c97a1d4a6d4542386b0ecf7210e854d372bf05ff0fbb3dbb1ee273b81a0c1e0"
+      "sha256": "ce45b10e47ac0f02da17b2fecc84afebb3ecec68df66ca1a2a6484d55bc5d15e"
     },
     {
       "id": "folders-conversations-include-discarded-paged",
-      "sha256": "2a85b544d93d404f7355fa5b683a30e650445b01467a56e5d0209a1931c1d1a1"
+      "sha256": "cc1d4930e583b03554236557245737c7e8320aaab3d53c436f2e4604f420d7e7"
     },
     {
       "id": "folders-conversations-limit-zero",
@@ -170,7 +170,7 @@
     },
     {
       "id": "folders-move-basic",
-      "sha256": "19a5727ce17fbe1618e941e7ff1947f213d675c69acda1bd3e0664eb26161287"
+      "sha256": "e721f74bd24ad724010c52943e16d8817aaf9f50f705e661bb2e5f1521aa851f"
     },
     {
       "id": "folders-move-conversation-deleted",
@@ -186,23 +186,23 @@
     },
     {
       "id": "folders-move-discarded-conversation",
-      "sha256": "3e7f51d84e033a9478de07cc173e1bd2a502318fb01813d72af204ad2339d6e7"
+      "sha256": "8977be535aff36deef4ab001f22878b4282712ca2b8eb12a8f3e21f5fd76733f"
     },
     {
       "id": "folders-move-empty-folder-id",
-      "sha256": "c6a75a5478a048ad9a28bb2e3b31b4dc4bdc500b8cf39814858f2b93348a76f8"
+      "sha256": "f6ccd09812ff604c698c5da973640dcc5ef2f7789920d52e7bf31cf2950396b7"
     },
     {
       "id": "folders-move-folder-missing",
-      "sha256": "7b0180f4007544b60793e238048e9f10ac20f4dbb3488fe0a2f93194a78a4849"
+      "sha256": "3e1e77e7a531aa7bb26f0bcfd0ff046ddbbc2f319d70e961bdcef3b6493dd3f1"
     },
     {
       "id": "folders-move-from-a-folder-deleted-long-ago",
-      "sha256": "dcbe222f4c466ebcbc99bdc2f58b452e0a1801702d0950139ada4e9c11901491"
+      "sha256": "9c21ebbe2a6f4b3da52382da16a9bb68c248300e003782767dc0654e368c7f3e"
     },
     {
       "id": "folders-move-heals-a-stale-count",
-      "sha256": "1758f31442a63e187d038ae38c6d12d768d8f7e161dc15d42cd1d94d447cda8a"
+      "sha256": "438d669fc0ac22b836ca0e8af3a6b949564b0010dd633b64f2604ad39cd00420"
     },
     {
       "id": "folders-move-locked-is-checked-before-the-folder",
@@ -210,11 +210,11 @@
     },
     {
       "id": "folders-move-to-no-folder",
-      "sha256": "02a4afe09ca881dbeaf2ef197608d45d8221c6570a1d4f7b58a9a60bb047acba"
+      "sha256": "4dbfe5a3c5f9321a52594b33a8d3942fc9a294412856d78bf3b6461465956bf1"
     },
     {
       "id": "folders-move-within-one-folder",
-      "sha256": "03a920f56e8e439df2331b109ab31fed7c4ef2afba375e79609b675cca43141e"
+      "sha256": "e42d709e04dffd15f614b7f1b32058a58d651f7dc04b3793d021fb49b32f9df9"
     },
     {
       "id": "folders-reorder-basic",

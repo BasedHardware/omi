@@ -133,7 +133,7 @@ func (s *Service) viewerSlice(ctx context.Context, call apix.Call) (viewerSlice,
 	if slice.grant, err = s.ports.Viewer.Tester(ctx, call); err != nil {
 		return slice, err
 	}
-	if slice.own, err = s.ports.Viewer.OwnApps(ctx, call); err != nil {
+	if slice.own, err = s.ports.Viewer.OwnUnlistedApps(ctx, call); err != nil {
 		return slice, err
 	}
 	slice.grantedIDs = set(slice.grant.Apps)
