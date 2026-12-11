@@ -17353,6 +17353,69 @@ class AppLocalizationsFr extends AppLocalizations {
   String get capturePhoneWarm => 'Téléphone chaud, en pause';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Profitez de $days jours de plus offerts. Votre essai dure maintenant jusqu\'au $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Obtenir $days jours de plus offerts';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'C\'est fait. Votre essai gratuit dure maintenant jusqu\'au $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mois la première année';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mois l\'année suivante';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturation annuelle : $amount le $date, puis $renewal par an. Rien n\'est facturé aujourd\'hui.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Votre forfait passe à l\'annuel. Facturation annuelle : $amount le $date, puis $renewal par an. Rien n\'est facturé aujourd\'hui.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Rester pour $price/mois';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'C\'est fait. $amount vous seront facturés le $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount facturés le $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Soit $price/mois pendant un an, puis $renewal par an. Rien n’est facturé aujourd’hui.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Votre forfait passe à l’annuel. Soit $price/mois pendant un an, puis $renewal par an. Rien n’est facturé aujourd’hui.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Garder mon forfait';
+
+  @override
   String get deviceCalendarTitle => 'Calendrier de l\'appareil';
 
   @override
@@ -17370,4 +17433,15 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendrier synchronisé';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sans essai gratuit';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, débité aujourd\'hui';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Voici ce que vous obtenez avec Omi Pro.';
 }

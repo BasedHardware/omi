@@ -10,6 +10,7 @@
 #                        listen-only fix without a full backend train. The push runs
 #                        in the same GitHub Environment as deploy, so the prod
 #                        registry keeps the prod approval and WIF binding.
+#   listend-image-only  Publish only the admitted linux/amd64 listend relay image.
 #   workerd-image-only  Publish only the admitted prod workerd image.
 #   workerd-install     Migrate and helm-install prod workerd at workerd_digest from the admitted
 #                       SHA. Refuses unless release-identity.sh prints exactly workerd_identity.
@@ -19,7 +20,6 @@
 #                       same workerd image, same CI identity). Install renders an activation values
 #                       file (enabled: true) that release-identity.sh also receives.
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
-#   recover-pump-cap    SCA-3318 one-time service-level cap correction on the dark pump.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
 
@@ -85,6 +85,7 @@ on:
         options:
           - deploy
           - build-only
+          - listend-image-only
           - workerd-image-only
           - workerd-install
           - workerd-rollback
@@ -92,7 +93,6 @@ on:
           - workerd-rollback-batchshadow
           - repair-traffic-only
           - operator-qualify-publish
-          - recover-pump-cap
           - recover-split
           - probe-app-icon
       deploy_targets:
@@ -104,11 +104,11 @@ on:
           - all
           - cloud-run-only
       cloud_run_service:
-        description: 'Cloud Run deploy target; all retains the existing four-service path; backend-projection-pump is explicit-only (SCA-3120)'
+        description: 'Cloud Run deploy target; all retains the existing four-service path'
         required: false
         default: 'all'
         type: choice
-        options: [all, backend, backend-sync, backend-sync-backfill, backend-integration, backend-projection-pump]
+        options: [all, backend, backend-sync, backend-sync-backfill, backend-integration]
       # Named standard Integration and Sync dispatches may append ` max=<n>` to the revision.
       selected_rollback_revision:
         description: 'Named standard deploy only. Exact revision admitted at 100% serving before dispatch.'
@@ -142,18 +142,6 @@ on:
       # Plan B B2 opt-in; blank changes nothing. See backend/docs/runbooks/role-image-cutover.md.
       service_images:
         description: 'mode=deploy only: service=<role image>@sha256 pairs from a build-only run of this release_sha (blank = every service keeps its current image)'
-        required: false
-        default: ''
-      pump_control_sha:
-        description: 'Projection pump only. Full reviewed SHA of the workflow and deploy controls on main.'
-        required: false
-        default: ''
-      pump_release_disposition:
-        description: 'Existing projection pump only. Release comment UUID, serving revision, source SHA, digest-pinned image (space-separated).'
-        required: false
-        default: ''
-      pump_recovery_etag:
-        description: 'SCA-3318 cap recovery only. Fresh Cloud Run v2 service etag from Release readback.'
         required: false
         default: ''
       workerd_digest:
@@ -260,16 +248,15 @@ jobs:
     if: >-
       github.event.inputs.mode == 'deploy' ||
       github.event.inputs.mode == 'build-only' ||
+      github.event.inputs.mode == 'listend-image-only' ||
       github.event.inputs.mode == 'workerd-image-only' ||
       github.event.inputs.mode == 'workerd-install' ||
       github.event.inputs.mode == 'workerd-rollback' ||
       github.event.inputs.mode == 'workerd-install-batchshadow' ||
-      github.event.inputs.mode == 'workerd-rollback-batchshadow' ||
-      github.event.inputs.mode == 'recover-pump-cap'
+      github.event.inputs.mode == 'workerd-rollback-batchshadow'
     runs-on: ubuntu-latest
     steps:
       - name: Reject unsupported production deployment boundary before side effects
-        if: inputs.mode != 'recover-pump-cap'
         id: boundary
         env:
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
@@ -285,8 +272,6 @@ jobs:
           RELEASE_SHA: ${{ github.event.inputs.release_sha }}
           SKIP_ELIGIBILITY: ${{ github.event.inputs.skip_eligibility_proof }}
           BREAK_GLASS_LOCK: ${{ github.event.inputs.break_glass_lock }}
-          PUMP_CONTROL_SHA: ${{ inputs.pump_control_sha }}
-          PUMP_RELEASE_DISPOSITION: ${{ inputs.pump_release_disposition }}
           WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
           DEPLOY_GATEWAY: ${{ github.event.inputs.deploy_gateway }}
         run: |
@@ -319,34 +304,11 @@ jobs:
           fi
           CLOUD_RUN_SERVICE="${CLOUD_RUN_SERVICE:-all}"
           SELECTED_ROLLBACK_REVISION="${SELECTED_ROLLBACK_REVISION:-}"
-          case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-sync-backfill|backend-integration|backend-projection-pump) ;; *) exit 1 ;; esac
+          case "$CLOUD_RUN_SERVICE" in all|backend|backend-sync|backend-sync-backfill|backend-integration) ;; *) exit 1 ;; esac
           if [[ "$CLOUD_RUN_SERVICE" != all ]]; then
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_TARGETS" == cloud-run-only && "$DEPLOY_ENVIRONMENT" == prod && "$BREAK_GLASS_LOCK" != true && "$SKIP_ELIGIBILITY" != true ]] || exit 1
           fi
-          # SCA-3120: the projection pump ships the admitted fat image only, never a role-image opt-in.
-          if [[ "$CLOUD_RUN_SERVICE" == backend-projection-pump ]]; then
-            if [[ -n "${SERVICE_IMAGES//[[:space:],]/}" ]]; then
-              echo 'backend-projection-pump takes no service_images.' >&2
-              exit 1
-            fi
-            if [[ ! "$PUMP_CONTROL_SHA" =~ ^[0-9a-f]{40}$ ||
-                  "$PUMP_CONTROL_SHA" != "$WORKFLOW_CONTROL_SHA" ||
-                  "$WORKFLOW_CONTROL_SHA" != "$GITHUB_SHA" ]]; then
-              echo 'backend-projection-pump requires the reviewed workflow control SHA.' >&2
-              exit 1
-            fi
-            # Publish the actual inputs before the prod environment approval so the
-            # approver can compare the recovery disposition with the Release order.
-            {
-              echo '### Projection pump approval inputs'
-              echo '```json'
-              jq -n --arg control "$WORKFLOW_CONTROL_SHA" --arg source "$RELEASE_SHA" \
-                --arg disposition "$PUMP_RELEASE_DISPOSITION" \
-                '{dispatch_control: $control, requested_source: $source, release_disposition: $disposition}'
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [[ "$WORKFLOW_MODE" == workerd-* ]]; then
+          if [[ "$WORKFLOW_MODE" == listend-image-only || "$WORKFLOW_MODE" == workerd-* ]]; then
             if [[ "$DEPLOY_ENVIRONMENT" != prod || "$SKIP_ELIGIBILITY" == true || "$BREAK_GLASS_LOCK" == true ]]; then
               echo "$WORKFLOW_MODE requires prod and normal release admission." >&2
               exit 1
@@ -383,7 +345,7 @@ jobs:
             IFS=';' read -r version donor _ <<< "$SELECTED_SPLIT_PLAN"
             [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_ENVIRONMENT" == prod &&
                "$DEPLOY_TARGETS" == cloud-run-only && "$CLOUD_RUN_SERVICE" != all &&
-               "$CLOUD_RUN_SERVICE" != backend-projection-pump && "$INTEGRATION_ONLY" == false &&
+               "$INTEGRATION_ONLY" == false &&
                "$DEPLOY_GATEWAY" == false && -z "$SERVICE_IMAGES" &&
                "$SKIP_ELIGIBILITY" == false && "$BREAK_GLASS_LOCK" == false &&
                -z "$SELECTED_ROLLBACK_REVISION" && "$REQUESTED_BY" =~ ^selection:[0-9a-f]{32}$ &&
@@ -397,7 +359,7 @@ jobs:
               exit 1
             fi
             ROLLBACK_REVISION="$donor"
-          elif [[ "$CLOUD_RUN_SERVICE" != all && "$CLOUD_RUN_SERVICE" != backend-projection-pump && "$INTEGRATION_ONLY" != true ]]; then
+          elif [[ "$CLOUD_RUN_SERVICE" != all && "$INTEGRATION_ONLY" != true ]]; then
             selected_revision="$SELECTED_ROLLBACK_REVISION"
             if [[ "$SELECTED_ROLLBACK_REVISION" == *$'\n'* || "$SELECTED_ROLLBACK_REVISION" == *$'\r'* ]]; then
               echo 'selected_rollback_revision must be on one line.' >&2
@@ -477,39 +439,6 @@ jobs:
           fi
           printf 'integration_only=%s\nintegration_image=%s\npost_wrap_guard=%s\nrollback_revision=%s\nregistered_max_instances=%s\n' \
             "$INTEGRATION_ONLY" "$INTEGRATION_IMAGE" "$POST_WRAP_GUARD" "$ROLLBACK_REVISION" "$REGISTERED_MAX_INSTANCES" >> "$GITHUB_OUTPUT"
-
-      - name: Bind SCA-3318 recovery approval inputs
-        if: inputs.mode == 'recover-pump-cap'
-        env:
-          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
-          DEPLOY_TARGETS: ${{ inputs.deploy_targets }}
-          CLOUD_RUN_SERVICE: ${{ inputs.cloud_run_service }}
-          RELEASE_SHA: ${{ inputs.release_sha }}
-          CONTROL_SHA: ${{ inputs.pump_control_sha }}
-          WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
-          APPROVED_ETAG: ${{ inputs.pump_recovery_etag }}
-        run: |
-          set -euo pipefail
-          jq -e '.inputs |
-            .break_glass_lock == "false" and .skip_eligibility_proof == "false" and
-            .deploy_gateway == "false" and
-            ([.service_images, .pump_release_disposition, .break_glass_confirm,
-              .break_glass_reason, .release_version, .selected_rollback_revision,
-              .selected_split_plan, .selected_split_binding] | all(. == "" or . == null)) and
-            (.requested_by | test("[^[:space:]]"))' "$GITHUB_EVENT_PATH" >/dev/null
-          # Cloud Run v2 can return literal outer quotes as part of the etag.
-          etag_pattern='^([A-Za-z0-9_+/=-]{1,200}|"[A-Za-z0-9_+/=-]{1,200}")$'
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
-             "$GITHUB_REPOSITORY" == BasedHardware/omi && "$GITHUB_RUN_ATTEMPT" == 1 &&
-             "$DEPLOY_ENVIRONMENT" == prod && "$DEPLOY_TARGETS" == cloud-run-only &&
-             "$CLOUD_RUN_SERVICE" == backend-projection-pump &&
-             "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROL_SHA" == "$WORKFLOW_CONTROL_SHA" &&
-             "$WORKFLOW_CONTROL_SHA" == "$GITHUB_SHA" &&
-             "$RELEASE_SHA" == f7060aa1a0c9e3481790d497140096ae99f9b062 &&
-             "$APPROVED_ETAG" =~ $etag_pattern ]]
-          jq -n --arg control "$CONTROL_SHA" --arg etag "$APPROVED_ETAG" --arg source "$RELEASE_SHA" \
-            '{issue:"SCA-3318", service:"backend-projection-pump", control:$control, etag:$etag,
-              base_source:$source, forward_max:4, inverse_max:20}' >> "$GITHUB_STEP_SUMMARY"
 
   repair-traffic:
     if: >-
@@ -597,7 +526,7 @@ jobs:
     needs: validate-production-boundary
     if: >-
       github.ref == 'refs/heads/main' &&
-      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')
+      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       actions: 'read'
@@ -987,6 +916,64 @@ jobs:
               echo "Release-branch source: \`${RELEASE_BRANCH}\`. Use the separately reviewed Listen rollout route."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-listend:
+    name: Build and publish listend production image
+    needs: [validate-production-boundary, firestore_readiness]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      inputs.mode == 'listend-image-only' &&
+      inputs.environment == 'prod' &&
+      needs.firestore_readiness.outputs.break_glass == 'false'
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout admitted listend source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          persist-credentials: false
+
+      - name: Google Auth (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+
+      - name: Publish admitted listend image
+        env:
+          ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADMITTED_SHA" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$ADMITTED_SHA" ]]
+          repository="gcr.io/based-hardware/listend"
+          image="$repository:${ADMITTED_SHA:0:7}"
+          gcloud auth configure-docker gcr.io --quiet
+
+          if ! digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)' 2>"$RUNNER_TEMP/listend-describe.err")"; then
+            if ! grep -qF "[$image] is not found or is not a valid name" "$RUNNER_TEMP/listend-describe.err"; then
+              cat "$RUNNER_TEMP/listend-describe.err" >&2
+              exit 1
+            fi
+            docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA" \
+              --tag "$image" --file backend-go/Dockerfile.listend .
+            docker push "$image"
+            digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
+          fi
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$(docker buildx imagetools inspect "$repository@$digest" --format '{{ .Image.Os }}/{{ .Image.Architecture }}')" == linux/amd64 ]]
+          [[ "$(docker buildx imagetools inspect "$repository@$digest" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}')" == "$ADMITTED_SHA" ]]
+          printf '### Listend image (linux/amd64)\n- Admitted SHA: %s\n- Image: %s@%s\n' \
+            "$ADMITTED_SHA" "$repository" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
   publish-workerd:
     name: Build and publish workerd production image
@@ -1523,7 +1510,6 @@ jobs:
       always() &&
       github.ref == 'refs/heads/main' &&
       github.event.inputs.mode == 'deploy' &&
-      github.event.inputs.cloud_run_service != 'backend-projection-pump' &&
       needs.validate-production-boundary.result == 'success' &&
       needs.firestore_readiness.result == 'success' &&
       (needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')
@@ -1667,47 +1653,6 @@ jobs:
             --project "$PROJECT_ID" \
             --notification-channels "$ALERT_CHANNELS"
 
-  # SCA-3120: the dedicated projection pump is a fifth Cloud Run service with its own
-  # composite. It runs only for an explicit manual prod cloud-run-only selection, under
-  # the same prod-train concurrency group, admission and break-glass jobs as deploy; the
-  # deploy job above never runs for it, so the four-service stack is untouched.
-  deploy-projection-pump:
-    needs: [validate-production-boundary, firestore_readiness, record_break_glass]
-    if: >-
-      always() &&
-      github.ref == 'refs/heads/main' &&
-      github.event.inputs.mode == 'deploy' &&
-      github.event.inputs.environment == 'prod' &&
-      github.event.inputs.cloud_run_service == 'backend-projection-pump' &&
-      needs.validate-production-boundary.result == 'success' &&
-      needs.firestore_readiness.result == 'success' &&
-      (needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')
-    environment: prod
-    permissions:
-      contents: 'read'
-      id-token: 'write'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - name: Checkout workflow dispatch surface for composite action
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-
-      - name: Deploy backend projection pump
-        uses: ./.github/actions/deploy-projection-pump
-        with:
-          admitted_sha: ${{ needs.firestore_readiness.outputs.admitted_sha }}
-          reviewed_control_sha: ${{ inputs.pump_control_sha }}
-          release_disposition: ${{ inputs.pump_release_disposition }}
-          environment: ${{ github.event.inputs.environment }}
-          runtime_env: ${{ vars.ENV }}
-          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
-          workload_identity_service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          region: ${{ env.REGION }}
-          release_version: ${{ github.event.inputs.release_version }}
-
   recover-bound-split:
     if: >-
       github.event_name == 'workflow_dispatch' &&
@@ -1798,45 +1743,6 @@ jobs:
             --project "$PROJECT" --region "$REGION" --run-id "$ORIGINAL_RUN" \
             --run-metadata "$SPLIT_RECOVERY_EVIDENCE/run.json" \
             --release-floor-check .github/scripts/verify_backend_release_floor.py "${receipt[@]}"
-
-  recover-projection-pump-cap:
-    needs: validate-production-boundary
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' &&
-      inputs.mode == 'recover-pump-cap' &&
-      inputs.environment == 'prod' &&
-      inputs.cloud_run_service == 'backend-projection-pump' &&
-      !inputs.break_glass_lock &&
-      !inputs.skip_eligibility_proof &&
-      needs.validate-production-boundary.result == 'success'
-    environment: prod
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 12
-    steps:
-      - name: Checkout exact reviewed recovery controls
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Verify recovery control checkout
-        env:
-          CONTROL_SHA: ${{ inputs.pump_control_sha }}
-        run: test "$(git rev-parse HEAD)" = "$CONTROL_SHA"
-      - name: Authenticate existing production workflow identity
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
-          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
-      - name: Set up existing gcloud client
-        uses: google-github-actions/setup-gcloud@v3
-      - name: Validate, correct and read back only the pump service cap
-        env:
-          APPROVED_ETAG: ${{ inputs.pump_recovery_etag }}
-        run: python3 backend/scripts/recover_projection_pump_cap.py --etag="$APPROVED_ETAG"
 
   probe-app-icon:
     name: Probe candidate app-icon containment before promotion

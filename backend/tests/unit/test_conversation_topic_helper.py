@@ -8,6 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from database import users as users_db
+from tests.unit.fixtures.gemini_errors import gemini_permission_denied
+from utils.byok import set_byok_uid, set_validated_byok_keys
 from utils.llm import conversation_topic
 
 
@@ -18,7 +20,7 @@ def _fake_track_usage(*_args, **_kwargs):
 
 def _patch(monkeypatch, content: str, capture: dict | None = None):
     class FakeLLM:
-        def invoke(self, prompt):
+        def invoke(self, prompt, *, config=None):
             if capture is not None:
                 capture['prompt'] = prompt
             return SimpleNamespace(content=content)
@@ -135,3 +137,19 @@ def test_unparseable_response_returns_none(monkeypatch):
     _patch(monkeypatch, 'no json here')
     transcript = 'some transcript that is long enough to clear the deterministic word floor'
     assert conversation_topic.generate_conversation_topic('uid', transcript) is None
+
+
+def test_gemini_byok_rejection_surfaces_typed_failure(monkeypatch):
+    def reject(_prompt, *, config):
+        raise gemini_permission_denied()
+
+    monkeypatch.setattr(conversation_topic, 'get_llm', lambda _: SimpleNamespace(invoke=reject))
+    set_validated_byok_keys({'gemini': 'test-gemini-key'}, 'uid')
+    try:
+        with pytest.raises(conversation_topic.ConversationTopicByokInvalidKeyError):
+            conversation_topic.generate_conversation_topic(
+                'uid', 'some transcript that is long enough to clear the deterministic word floor'
+            )
+    finally:
+        set_validated_byok_keys({}, 'uid')
+        set_byok_uid(None)

@@ -17287,6 +17287,69 @@ class AppLocalizationsCa extends AppLocalizations {
   String get capturePhoneWarm => 'Telèfon calent, en pausa';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Aconsegueix $days dies més gratis. La teva prova ara dura fins al $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Aconsegueix $days dies més gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Fet. La teva prova gratuïta ara dura fins al $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes el primer any';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes l\'any vinent';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturació anual: $amount el $date i després $renewal a l\'any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'El teu pla passa a ser anual. Facturació anual: $amount el $date i després $renewal a l\'any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Queda\'t per $price/mes';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Fet. Se\'t cobraran $amount el $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount facturats el $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Són $price/mes durant l’any i després $renewal a l’any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'El teu pla passa a ser anual. Són $price/mes durant l’any i després $renewal a l’any. Avui no es cobra res.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mantenir el meu pla';
+
+  @override
   String get deviceCalendarTitle => 'Calendari del dispositiu';
 
   @override
@@ -17304,4 +17367,15 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendari sincronitzat';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sense prova gratuïta';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, es cobra avui';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Això és el que obtens amb Omi Pro.';
 }

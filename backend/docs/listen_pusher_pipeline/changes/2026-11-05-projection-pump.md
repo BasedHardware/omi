@@ -1,6 +1,6 @@
 # Dedicated projection discovery pump
 
-The [serving projection contract](../audio-custody-and-playback.md#dedicated-projection-pump)
+The [serving projection contract](../audio-custody-and-playback.md#projection-sweep-controls)
 can select one projection-only loop without starting serving maintenance,
 record admission or quarantine dispatch. Unset env preserves the existing three
 serving loops, sweep cadence and eight owner drains. No deploy configuration is

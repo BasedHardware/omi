@@ -17254,6 +17254,69 @@ class AppLocalizationsHu extends AppLocalizations {
   String get capturePhoneWarm => 'Telefon meleg, szünet';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Kérj még $days ingyenes napot. A próbaidőszakod most $date-ig tart.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Kérek még $days ingyenes napot';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Kész. Az ingyenes próbaidőszakod most $date-ig tart.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/hó az első évben';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/hó a következő évben';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Éves számlázás: $amount, időpont: $date, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Az előfizetésed éves lesz. Éves számlázás: $amount, időpont: $date, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Maradok $price/hó áron';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Kész. Terhelés: $amount, időpont: $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount terhelése: $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Ez $price/hó egy évig, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Az előfizetésed éves lesz. Ez $price/hó egy évig, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Megtartom az előfizetésem';
+
+  @override
   String get deviceCalendarTitle => 'Eszköznaptár';
 
   @override
@@ -17271,4 +17334,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Naptár szinkronizálva';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Nincs ingyenes próbaidőszak';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, terhelés ma';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Ezt kapod az Omi Próval.';
 }

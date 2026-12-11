@@ -17188,6 +17188,69 @@ class AppLocalizationsEt extends AppLocalizations {
   String get capturePhoneWarm => 'Telefon on soe, paus';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Saa $days päeva juurde tasuta. Sinu prooviperiood kestab nüüd kuni $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Saa $days päeva juurde tasuta';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Valmis. Sinu tasuta prooviperiood kestab nüüd kuni $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/kuu esimesel aastal';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/kuu järgmisel aastal';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Arveldus kord aastas: $amount kuupäeval $date, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Sinu plaan muutub aastaseks. Arveldus kord aastas: $amount kuupäeval $date, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Jää hinnaga $price/kuu';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Valmis. Sinult võetakse $amount kuupäeval $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount arveldatakse $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'See on $price/kuu aasta jooksul, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Sinu plaan muutub aastaseks. See on $price/kuu aasta jooksul, seejärel $renewal aastas. Täna ei võeta midagi.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Säilita minu plaan';
+
+  @override
   String get deviceCalendarTitle => 'Seadme kalender';
 
   @override
@@ -17204,4 +17267,15 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalender sünkronitud';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tasuta prooviaega pole';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, võetakse täna';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Mida Omi Pro sulle annab.';
 }

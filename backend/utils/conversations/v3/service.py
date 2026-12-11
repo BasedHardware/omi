@@ -41,6 +41,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     boundary_seconds,
     capture_continuity_enabled,
+    head_set_aside_filters,
     live_title_enabled,
     max_window_seconds,
     settle_older_enabled,
@@ -53,6 +54,7 @@ from config.conversations_v3 import (
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
+from database.account_deletion_marker import get_user_deletion_wipe_status
 from database.conversations_v3_row_codec import ESTIMATE_MARK
 from database import batch_pipeline_purge, conversation_batch_purge_jobs as batch_purge_jobs, legal_holds
 from database.firestore_write_probe import suspend_committed_write_count
@@ -78,7 +80,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language, retitle
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -312,12 +314,14 @@ async def _derive_outline(
     flex_owner_deadline,
     end_watch=None,
     tz: tzinfo = timezone.utc,
+    call_labels=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
     background_attempt = False
 
     def record_attempt():
         metrics.MODEL_CALLS.labels('outline').inc()
+        metrics.outline_called(call_labels)
         report['outline_calls'] = report.get('outline_calls', 0) + 1
 
     async def claim_background_attempt():
@@ -466,6 +470,11 @@ async def _load_live_batch(
         if not attempts:
             raise Conflict('v3_derived_budget')
     overflow = None
+    # The pending recording whose own lane (one pending seed, no unlocked seed) overflowed a closure budget, and
+    # whether this pass's lane without a pending seed loaded nothing at all: no open window and no unlocked row.
+    # Only then was the overflowing load the head's closure and nothing else, so only then does it answer for the
+    # park. Beside an open window the two could overflow together while each fits alone.
+    head, bare = None, False
     for index, options in enumerate(attempts):
         try:
             extra: dict[str, Any] = {**load, **({'unlocked_page': unlocked_page} if unlocked_page is not None else {})}
@@ -480,16 +489,24 @@ async def _load_live_batch(
                 db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
             )
         except Conflict as error:
+            if str(error) in budget_reasons and unlocked_page is not None:
+                error.pulled = tuple(sorted(unlocked_page.fenced))
+            if str(error) in budget_reasons and _seed_limits(options) == (1, 0) and unlocked_page is not None:
+                # Not when this very load also held an open window (one that opened since the other lane ran),
+                # or pulled a set-aside head back in: the overflow is then not the seed's own.
+                own = not unlocked_page.independent and not unlocked_page.fenced
+                head = unlocked_page.pending_ids[0] if own and len(unlocked_page.pending_ids) == 1 else None
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
-                raise
+                raise _pinned(error, head, bare)
             overflow = error
             await _renew_lease(uid, 'builder', token, clock)
         else:
             if _lane_without_seed(options, unlocked_page):
+                bare = bare or not (options['pending_limit'] or result[0] or result[1])
                 # A lane with nothing of its own to load is not progress: the overflow still stands and
                 # an empty commit would clear the park. Try the other lane, or park on the overflow.
                 if index == len(attempts) - 1:
-                    raise overflow or Conflict('v3_derived_budget')
+                    raise _pinned(overflow or Conflict('v3_derived_budget'), head, bare)
                 continue
             size = options.get('pending_limit', 32)
             if size < 32:
@@ -498,6 +515,14 @@ async def _load_live_batch(
             # Only a pass that seeded pending rows may change the remembered pending page.
             return (*result, size or None)
     raise AssertionError('bounded pending batch sizes are empty')
+
+
+def _pinned(error, head, bare):
+    """``error`` naming the pending recording it is pinned on (Conflict.head), when the pass proved one: the lane
+    without the pending seed loaded nothing (``bare``), so the overflowing load was the head's closure alone."""
+    if str(error) in store.HEAD_BUDGET_REASONS:
+        error.head = head if bare else None
+    return error
 
 
 def _smaller_seed_ceiling(error, page, ceiling=None):
@@ -596,7 +621,20 @@ def _quarantine_park(error, pending_limit, page):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
     found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
-    return {'quarantine': found} if found else {}
+    if found:
+        return {'quarantine': found}
+    # A park pinned on one pending recording (a closure budget: _load_live_batch; a deleted target: the commit's
+    # _deleted_head): record_blocked counts its run.
+    filtering = isinstance(error, Conflict) and head_set_aside_filters()
+    back = sorted(set(error.feeders) & page.fenced) if filtering and page is not None else ()
+    if back:
+        # Set-aside heads the load pulled back in fed the deleted id again: their hold ends, as below.
+        return {'pulled': tuple(back)}
+    if filtering and error.head:
+        return {'head': error.head}
+    # ... or one whose load pulled set-aside heads back in: record_blocked ends their hold.
+    pulled = error.pulled if filtering else ()
+    return {'pulled': pulled} if pulled else {}
 
 
 def _reached(starts, recordings, existing, planned, neighbours=None):
@@ -720,7 +758,9 @@ async def _reconcile_outlines(
     preserve_open_cache=False,
     clock=None,
     end_watch=None,
+    existing=None,
 ):
+    evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)  # why a model call missed: labels only
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
     if retry_failed_outlines:
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
@@ -750,7 +790,7 @@ async def _reconcile_outlines(
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
-        lines_key = context.lines_key(group, messages, preceding) if on_demand else None
+        said, lines_key = (messages, preceding), context.lines_key(group, messages, preceding) if on_demand else None
         hit = by_lines.get(lines_key) if on_demand else None
         fingerprint = hit['fingerprint'] if hit else None
         if hit is None and not (every_row_keyed and not (group['outline_ready'] or on_open or preview_key)):
@@ -802,6 +842,7 @@ async def _reconcile_outlines(
                     flex_owner_deadline=flex_owner_deadline,
                     end_watch=end_watch,
                     tz=tz,
+                    call_labels=evidence.labels(group, fingerprint, lines_key, said, on_open),
                 )
         else:
             # First speech is visible before either the title preview or the outline is ready.
@@ -816,6 +857,7 @@ async def _reconcile_outlines(
                     'emoji': '💬',
                 }
             ]
+        evidence.visited(not hit and preview is None and (group['outline_ready'] or on_open))
         outlines.append(entries)
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
         if (group['outline_ready'] or on_open or preview is not None) and (
@@ -1745,6 +1787,7 @@ async def reconcile(
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             preserve_open_cache=promote_outline,
             end_watch=end_watch,
+            existing=existing,
             **({'clock': clock} if lean else {}),
         )
         pass_timing.mark('outline')
@@ -1952,6 +1995,14 @@ async def reconcile(
         if reason == 'target_exists':
             # Adoption rounds that adopted a row before the commit refused (adoption.py): a count, never ids.
             error.detail = ' '.join(filter(None, (getattr(error, 'detail', ''), f'adopt_rounds={adopt_rounds}')))
+        if (
+            reason == 'account_deletion'
+            and await run_blocking(db_executor, get_user_deletion_wipe_status, uid, fresh=True) == 'completed'
+        ):
+            # Queued backoff continuations can outlive the wipe. A completed account has no work to resume.
+            report['blocked_reason'] = reason
+            primary_failed = False
+            return 'blocked'
         smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
         if smaller_seeds is not None:
             # The locked-closure batch cap fails before any write, and fewer seeds of either kind may fit (Codex

@@ -17196,6 +17196,69 @@ class AppLocalizationsMr extends AppLocalizations {
   String get capturePhoneWarm => 'फोन गरम, विराम';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'आणखी $days दिवस मोफत मिळवा. तुमची चाचणी आता $date पर्यंत चालेल.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'आणखी $days दिवस मोफत मिळवा';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'झाले. तुमची मोफत चाचणी आता $date पर्यंत चालेल.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'पहिल्या वर्षासाठी $price/महिना';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'पुढील वर्षासाठी $price/महिना';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'वर्षातून एकदा बिल: $amount ($date रोजी), त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'तुमची योजना वार्षिक होईल. वर्षातून एकदा बिल: $amount ($date रोजी), त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/महिना दराने सुरू ठेवा';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'झाले. $amount रक्कम $date रोजी आकारली जाईल.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount चे बिल $date रोजी';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'म्हणजे वर्षभर $price/महिना, त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'तुमची योजना वार्षिक होईल. म्हणजे वर्षभर $price/महिना, त्यानंतर दरवर्षी $renewal. आज काहीही आकारले जात नाही.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'माझी योजना कायम ठेवा';
+
+  @override
   String get deviceCalendarTitle => 'डिव्हाइस कॅलेंडर';
 
   @override
@@ -17212,4 +17275,15 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'कॅलेंडर सिंक झाला';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'मोफत ट्रायल नाही';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, आज शुल्क आकारले जाईल';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro सोबत तुम्हाला हे मिळते.';
 }

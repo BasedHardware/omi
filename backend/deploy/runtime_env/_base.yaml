@@ -2776,10 +2776,6 @@ firestore_read_lever_policy:
       bpp_late_erasure_execute:
         value: 10
         expires: '2026-12-14'
-    runtime/prod/cloud_run/services/backend-projection-pump:
-      bpp_late_erasure_execute:
-        value: 10
-        expires: '2026-12-14'
     base/gke/backend-listen:
       lifecycle_record_pending_head:
         value: 5

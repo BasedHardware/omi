@@ -26,9 +26,14 @@ on:
         description: For an approved production reconcile, type APPLY_PROD_SCHEDULER
         required: false
         type: string
+  # Daily read-only drift check (SCA-7911): prod Scheduler must equal the prod
+  # declarations in backend/deploy/scheduler/jobs.yaml, in both directions.
+  schedule:
+    - cron: '47 15 * * *'
 
 concurrency:
-  group: cloud-scheduler-${{ github.event.inputs.environment }}
+  # Scheduled checks share the prod group so they never read mid-reconcile.
+  group: cloud-scheduler-${{ github.event.inputs.environment || 'prod' }}
   cancel-in-progress: false
 
 env:
@@ -39,6 +44,7 @@ env:
 
 jobs:
   reconcile:
+    if: github.event_name == 'workflow_dispatch'
     environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: read
@@ -127,3 +133,49 @@ jobs:
           fi
           python3 backend/scripts/scheduler_reconcile.py \
             --environment "$ENVIRONMENT" --project "$PROJECT_ID" --check "${JOB_ARGS[@]}"
+
+  drift-check:
+    if: github.event_name == 'schedule'
+    # Same pattern as firestore_read_reconcile.yml: the prod WIF provider needs a
+    # GitHub environment assertion, and `cron` is the no-approval environment it
+    # accepts. This job only runs --check; it never creates, updates, pauses,
+    # resumes or deletes a Scheduler job.
+    environment: cron
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Install Scheduler reconciler dependencies
+        run: python3 -m pip install -q PyYAML==6.0.1 google-auth==2.32.0 requests==2.33.1
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Check prod Scheduler against the manifest
+        run: |
+          set -uo pipefail
+          python3 backend/scripts/scheduler_reconcile.py \
+            --environment prod --project based-hardware --check | tee check.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Cloud Scheduler drift (prod, $(git rev-parse HEAD))"
+            echo '```'
+            grep -v '^MATCH ' check.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            grep -E '^(DIFF|UNLISTED|PLANNED) ' check.txt | while IFS= read -r line; do
+              echo "::error title=Cloud Scheduler drift::$line"
+            done
+            echo "::error title=Cloud Scheduler drift::prod differs from backend/deploy/scheduler/jobs.yaml (exit $status). Declare the live job, or dispatch this workflow's reconcile for the declared one."
+          fi
+          exit "$status"

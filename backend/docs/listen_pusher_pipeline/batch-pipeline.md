@@ -1022,7 +1022,7 @@ backlog age with `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` waiting, off below half
 | `max_in_flight`, Soniox | 6 | 20 |
 
 The production values are set on backend-sync, backend-sync-backfill and backend-integration
-(backend-projection-pump inherits) and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
+and pinned by `tests/unit/test_batch_vendor_route_table_prod.py`.
 Admission writes a unit's due time from the enter seconds, so a unit stamped under an older value
 keeps it. See the
 [change note](changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).

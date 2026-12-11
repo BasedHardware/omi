@@ -17201,6 +17201,69 @@ class AppLocalizationsSr extends AppLocalizations {
   String get capturePhoneWarm => 'Телефон се загрејао, пауза';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Добијте још $days дана бесплатно. Ваш пробни период сада траје до $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Добијте још $days дана бесплатно';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Готово. Ваш бесплатни пробни период сада траје до $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/мес. прве године';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/мес. следеће године';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Годишња наплата: $amount дана $date, затим $renewal годишње. Данас се ништа не наплаћује.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Ваш план прелази на годишњи. Годишња наплата: $amount дана $date, затим $renewal годишње. Данас се ништа не наплаћује.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Останите за $price/мес.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Готово. Биће вам наплаћено $amount дана $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount биће наплаћено $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'То је $price/мес. током године, затим $renewal годишње. Данас се ништа не наплаћује.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Ваш план прелази на годишњи. То је $price/мес. током године, затим $renewal годишње. Данас се ништа не наплаћује.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Задржи мој план';
+
+  @override
   String get deviceCalendarTitle => 'Календар уређаја';
 
   @override
@@ -17217,4 +17280,15 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Календар је синхронизован';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бесплатног пробног периода';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, наплаћује се данас';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Ево шта добијате уз Omi Pro.';
 }

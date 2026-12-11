@@ -93,7 +93,8 @@ def decide(
     reader: Callable[[], new_owner_offer.Reader],
     record: Callable[[], Optional[dict]],
     currency: Callable[[], str],
-    superwall_layer: Callable[[str], bool] = omi_flags.in_superwall_paywall_layer,
+    platform: Optional[str] = None,
+    superwall_layer: Callable[[str, Optional[str]], bool] = omi_flags.superwall_reserves,
 ) -> Decision:
     """Whether this reader is in the test and in which arm. Lookups are passed in and run only as needed."""
     rule = resolve(DECLINE_FLAG_KEY, uid)
@@ -112,9 +113,9 @@ def decide(
         return Decision(reason='payload_invalid')
     for key in EXCLUSIVE_WITH + others:
         if key == omi_flags.SUPERWALL_PAYWALL_FLAG_KEY:
-            # The Superwall rule is iOS-only on the phone, but this server read has no platform:
-            # its layer reserves the uid on every platform, so the same reader is never in both.
-            if superwall_layer(uid):
+            # Superwall takes the reader only on the platforms its rule names: an Android reader under
+            # an iOS-only rule stays in this test. A request without a platform is reserved everywhere.
+            if superwall_layer(uid, platform):
                 return Decision(reason='other_experiment')
             continue
         other = resolve(key, uid)

@@ -99,6 +99,7 @@ from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
 from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_text
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
+from utils.llm.provider_route_errors import invoke_notes_model_with_route_fallback
 from utils.llm.prompt_cache import (
     EXPLICIT_CACHE_MINIMUM_TOKENS,
     EXPLICIT_CACHE_OPTIONS,
@@ -727,7 +728,10 @@ def _shaped_conversation_notes_steps(
 
             async def model_turn(shape: Mount, messages: list[Any]) -> Turn:
                 async with v3_models.summary_model_attempt():
-                    response = await call_model.ainvoke(messages)
+                    # A provider that excludes every endpoint of this route by
+                    # account data policy reroutes once instead of failing the
+                    # notes step (SCA-5512); every other failure is unchanged.
+                    response = await invoke_notes_model_with_route_fallback(call_model, messages)
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)

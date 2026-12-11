@@ -1365,3 +1365,27 @@ def test_each_committed_row_measures_its_own_stage_admission(monkeypatch):
         ('batch_result_ready', 1, 0, ''),
         ('batch_result_ready', 1, 55, 'released'),
     ]
+
+
+# The flush authority refuses a revoked journal generation (#27974): the pull probes must park it first,
+# or one revoked head fails every pull on its shard.
+def test_scheduler_parks_a_revoked_journal_head_instead_of_staging_it(monkeypatch):
+    from dataclasses import replace
+
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    probed = []
+
+    def journal(tx, uid, generation):
+        probed.append(generation)
+        if generation == 5:
+            raise BatchPrivacyBlocked('recording_privacy_changed')
+
+    monkeypatch.setattr(MemoryTransaction, '_check_journal_generation', journal, raising=False)
+    queue = Scheduler(MemoryStore())
+    queue.enqueue(replace(item('revoked'), journal_generation=5), 0)
+    queue.enqueue(replace(item('open', owner=colliding_owner('heavy')), journal_generation=6), 0)
+    queue.enqueue(item('plain', owner=colliding_owner('light')), 0)
+    leased = {lease.item.segment_id for lease in queue.pull(10, 10)}
+    assert 'revoked' not in leased and {'open', 'plain'} <= leased
+    assert 5 in probed and None not in probed  # non-journal jobs read no journal state
