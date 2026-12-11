@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-activity-owner-unknown.png",
+      "platform": "mobile-ios",
+      "description": "Activity log offers Download all under On this phone when the only local audio has no proven owner.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
