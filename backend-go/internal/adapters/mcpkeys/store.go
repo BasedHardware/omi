@@ -65,14 +65,15 @@ type FencedGrants struct {
 
 // MemoryGrants reads the tenant's grant document without a write.
 func (g FencedGrants) MemoryGrants(ctx context.Context, call apix.Call) (map[string]any, error) {
+	owner := call.Tenant()
+	ref, err := docstore.Doc("users", owner, "memory_control", "app_key_memory_grants")
+	if err != nil {
+		return nil, err
+	}
 	var fields map[string]any
-	err := g.Docs.FencedRead(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
-		ref, err := docstore.Doc("users", call.Tenant(), "memory_control", "app_key_memory_grants")
-		if err != nil {
-			return err
-		}
-		_, err = tx.Get(ref, &fields)
-		return err
+	err = g.Docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
+		_, readErr := tx.Get(ref, &fields)
+		return readErr
 	})
 	return fields, err
 }

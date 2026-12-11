@@ -23,7 +23,10 @@ func (a *Authenticator) Touch(ctx context.Context, call apix.Call, key mcprest.K
 	if err != nil {
 		return err
 	}
-	fill, err := a.touchDoc(ctx, call, uid, key, grant)
+	if callErr := call.Err(); callErr != nil {
+		return callErr
+	}
+	fill, err := a.touchDoc(ctx, uid, key, grant)
 	if err != nil {
 		return err
 	}
@@ -42,7 +45,7 @@ func (a *Authenticator) Touch(ctx context.Context, call apix.Call, key mcprest.K
 	return mcprest.ErrAuthUnavailable
 }
 
-func (a *Authenticator) touchDoc(ctx context.Context, call apix.Call, uid string, key mcprest.KeyRef, grant map[string]any) (string, error) {
+func (a *Authenticator) touchDoc(ctx context.Context, uid string, key mcprest.KeyRef, grant map[string]any) (string, error) {
 	var fill string
 	now := a.cfg.Clock.Now().UTC()
 	err := a.cfg.Docs.Transaction(ctx, func(tx KeyTx) error {
@@ -61,7 +64,7 @@ func (a *Authenticator) touchDoc(ctx context.Context, call apix.Call, uid string
 			!currentGrant(grant, app, key.ID, scopes) || doc["last_used_at"] == nil {
 			return nil
 		}
-		if err := call.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := tx.UpdateLastUsed(key.ID, now); err != nil {

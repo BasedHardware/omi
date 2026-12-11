@@ -35,6 +35,9 @@ func readLimit() apix.RateLimit {
 	return apix.RateLimit{Name: "mcp:read", Subject: apix.SubjectAppKey, Max: 300, Window: time.Hour, Outage: apix.OutageRefuse}
 }
 
+// Reasons lists every refusal emitted by these routes beyond the shell's reasons.
+func Reasons() []apix.Reason { return []apix.Reason{reasonBadRequest, reasonIndexBuilding} }
+
 // Unit constructs the two unregistered Slice 1 routes.
 func Unit(deps Deps) (apix.Unit, error) {
 	if deps.Goals == nil || deps.ActionItems == nil || deps.KeyUse == nil || deps.Key == nil || deps.Limits == nil {
@@ -42,7 +45,7 @@ func Unit(deps Deps) (apix.Unit, error) {
 	}
 	return apix.Unit{
 		Name:    "mcp",
-		Reasons: []apix.Reason{reasonBadRequest, reasonIndexBuilding},
+		Reasons: Reasons(),
 		Routes: []apix.Route{
 			deps.route("/v1/mcp/goals", "goals.read", deps.goals),
 			deps.route("/v1/mcp/action-items", "action_items.read", deps.actionItems),
