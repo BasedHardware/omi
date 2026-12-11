@@ -8,6 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/edge/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
@@ -24,6 +25,17 @@ type flagRig struct {
 func newFlagRig(t *testing.T, redis *redisx.Client, versionKey string) *flagRig {
 	t.Helper()
 	bench := docstoretest.Open(t)
+	// The emulator's first answer can take longer than the snapshot's 3 s read bound. Ask it
+	// once with the test's own deadline, so each test measures the snapshot and not the
+	// emulator starting. The document asked for is never written.
+	warm, err := docstore.Doc(flagsMeta, "never-written")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var none map[string]any
+	if found, err := bench.Store.ReadGlobal(t.Context(), warm, &none); err != nil || found {
+		t.Fatalf("emulator warm-up read: found=%v err=%v", found, err)
+	}
 	r := &flagRig{
 		t: t, bench: bench, store: &outage{FlagDocs: bench.Store},
 		clock: &manual{now: time.Date(2026, 12, 10, 22, 0, 0, 0, time.UTC)},
