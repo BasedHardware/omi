@@ -1,0 +1,2020 @@
+{
+ "admin": [
+  {
+   "presented": null,
+   "python": false
+  },
+  {
+   "presented": "",
+   "python": false
+  },
+  {
+   "presented": "apitest-admin-key-0123456789abcdef",
+   "python": true
+  },
+  {
+   "presented": "apitest-admin-key-0123456789abcdefx",
+   "python": false
+  },
+  {
+   "presented": "apitest-admin-key-0123456789abcde",
+   "python": false
+  },
+  {
+   "presented": "wrong",
+   "python": false
+  },
+  {
+   "presented": "APITEST-ADMIN-KEY-0123456789ABCDEF",
+   "python": false
+  }
+ ],
+ "admin_key": "apitest-admin-key-0123456789abcdef",
+ "bearer": [
+  {
+   "authorization": null,
+   "python": {
+    "detail": "Authorization header not found",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "",
+   "python": {
+    "detail": "Authorization header not found",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer ",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer a b",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer  apitest-admin-key-0123456789abcdefuid-test-1",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "apitest-admin-key-0123456789abcdefuid-test-1",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-1",
+   "python": {
+    "returned": "uid-test-1"
+   }
+  },
+  {
+   "authorization": "bearer apitest-admin-key-0123456789abcdefuid-test-1",
+   "python": {
+    "returned": "uid-test-1"
+   }
+  },
+  {
+   "authorization": "Token apitest-admin-key-0123456789abcdefuid-test-1",
+   "python": {
+    "returned": "uid-test-1"
+   }
+  },
+  {
+   "authorization": "Bearer apitest-admin-key-0123456789abcdef",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer apitest-admin-key-0123456789abcdeXuid-test-1",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer apitest-admin-key-0123456789abcdefuid with-dash_and.dot",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  },
+  {
+   "authorization": "Bearer not-a-token",
+   "python": {
+    "detail": "Invalid authorization token",
+    "status": 401
+   }
+  }
+ ],
+ "cors": {
+  "allowed_origins": [
+   "https://app.example.test"
+  ],
+  "cases": [
+   {
+    "body": "{\"ok\":true}",
+    "cors_headers": {},
+    "headers": {},
+    "method": "GET",
+    "name": "no origin",
+    "status": 200
+   },
+   {
+    "body": "{\"ok\":true}",
+    "cors_headers": {
+     "access-control-allow-origin": "https://app.example.test",
+     "access-control-expose-headers": "X-Omi-Effective-Limit, X-Omi-Has-More, X-Omi-Next-Offset, X-Omi-Next-Cursor, X-Next-Cursor, X-Scan-Truncated, X-Omi-Memory-Canonical-Lifecycle-Exposed, X-Omi-Memory-Default-Delete-Supported, X-Omi-Memory-Device-Scope-Supported, X-Omi-Memory-Next-Cursor, X-Omi-List-Truncated",
+     "vary": "Origin"
+    },
+    "headers": {
+     "origin": "https://app.example.test"
+    },
+    "method": "GET",
+    "name": "allowed origin",
+    "status": 200
+   },
+   {
+    "body": "{\"ok\":true}",
+    "cors_headers": {
+     "access-control-expose-headers": "X-Omi-Effective-Limit, X-Omi-Has-More, X-Omi-Next-Offset, X-Omi-Next-Cursor, X-Next-Cursor, X-Scan-Truncated, X-Omi-Memory-Canonical-Lifecycle-Exposed, X-Omi-Memory-Default-Delete-Supported, X-Omi-Memory-Device-Scope-Supported, X-Omi-Memory-Next-Cursor, X-Omi-List-Truncated"
+    },
+    "headers": {
+     "origin": "https://evil.example.test"
+    },
+    "method": "GET",
+    "name": "origin not on the list",
+    "status": 200
+   },
+   {
+    "body": "OK",
+    "cors_headers": {
+     "access-control-allow-headers": "authorization, content-type",
+     "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+     "access-control-allow-origin": "https://app.example.test",
+     "access-control-max-age": "600",
+     "vary": "Origin"
+    },
+    "headers": {
+     "access-control-request-headers": "authorization, content-type",
+     "access-control-request-method": "POST",
+     "origin": "https://app.example.test"
+    },
+    "method": "OPTIONS",
+    "name": "preflight from an allowed origin",
+    "status": 200
+   },
+   {
+    "body": "OK",
+    "cors_headers": {
+     "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+     "access-control-allow-origin": "https://app.example.test",
+     "access-control-max-age": "600",
+     "vary": "Origin"
+    },
+    "headers": {
+     "access-control-request-method": "DELETE",
+     "origin": "https://app.example.test"
+    },
+    "method": "OPTIONS",
+    "name": "preflight with no requested headers",
+    "status": 200
+   },
+   {
+    "body": "Disallowed CORS origin",
+    "cors_headers": {
+     "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+     "access-control-max-age": "600",
+     "vary": "Origin"
+    },
+    "headers": {
+     "access-control-request-method": "POST",
+     "origin": "https://evil.example.test"
+    },
+    "method": "OPTIONS",
+    "name": "preflight from an origin not on the list",
+    "status": 400
+   },
+   {
+    "body": "Disallowed CORS origin",
+    "cors_headers": {
+     "access-control-allow-headers": "authorization",
+     "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+     "access-control-max-age": "600",
+     "vary": "Origin"
+    },
+    "headers": {
+     "access-control-request-headers": "authorization",
+     "access-control-request-method": "POST",
+     "origin": "https://evil.example.test"
+    },
+    "method": "OPTIONS",
+    "name": "preflight with requested headers from an origin not on the list",
+    "status": 400
+   },
+   {
+    "body": "{\"detail\":\"Method Not Allowed\"}",
+    "cors_headers": {
+     "access-control-allow-origin": "https://app.example.test",
+     "access-control-expose-headers": "X-Omi-Effective-Limit, X-Omi-Has-More, X-Omi-Next-Offset, X-Omi-Next-Cursor, X-Next-Cursor, X-Scan-Truncated, X-Omi-Memory-Canonical-Lifecycle-Exposed, X-Omi-Memory-Default-Delete-Supported, X-Omi-Memory-Device-Scope-Supported, X-Omi-Memory-Next-Cursor, X-Omi-List-Truncated",
+     "vary": "Origin"
+    },
+    "headers": {
+     "origin": "https://app.example.test"
+    },
+    "method": "OPTIONS",
+    "name": "options without a requested method is not a preflight",
+    "status": 405
+   }
+  ],
+  "main_py_kwargs": {
+   "allow_credentials": false,
+   "allow_headers": [
+    "*"
+   ],
+   "allow_methods": [
+    "*"
+   ],
+   "expose_headers": [
+    "X-Omi-Effective-Limit",
+    "X-Omi-Has-More",
+    "X-Omi-Next-Offset",
+    "X-Omi-Next-Cursor",
+    "X-Next-Cursor",
+    "X-Scan-Truncated",
+    "X-Omi-Memory-Canonical-Lifecycle-Exposed",
+    "X-Omi-Memory-Default-Delete-Supported",
+    "X-Omi-Memory-Device-Scope-Supported",
+    "X-Omi-Memory-Next-Cursor",
+    "X-Omi-List-Truncated"
+   ]
+  }
+ },
+ "effective_limit": [
+  {
+   "base": 5,
+   "boost": 1.0,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 5,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 0.5,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 2,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 0.01,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 1,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 0.19,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 1,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 1.5,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 7,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 2.5,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 12,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 100.0,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 500,
+   "window": 3600
+  },
+  {
+   "base": 5,
+   "boost": 0.0,
+   "exempt": false,
+   "policy": "conversations:merge",
+   "python": 1,
+   "window": 3600
+  },
+  {
+   "base": 6,
+   "boost": 1.0,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 0.5,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 0.01,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 0.19,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 1.5,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 2.5,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 100.0,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 6,
+   "boost": 0.0,
+   "exempt": true,
+   "policy": "users:budget_choice",
+   "python": 6,
+   "window": 60
+  },
+  {
+   "base": 120,
+   "boost": 1.0,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 120,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 0.5,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 60,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 0.01,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 1,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 0.19,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 22,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 1.5,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 180,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 2.5,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 300,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 100.0,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 12000,
+   "window": 3600
+  },
+  {
+   "base": 120,
+   "boost": 0.0,
+   "exempt": false,
+   "policy": "chat:send_message",
+   "python": 1,
+   "window": 3600
+  },
+  {
+   "base": 12,
+   "boost": 1.0,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 0.5,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 0.01,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 0.19,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 1.5,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 2.5,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 100.0,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  },
+  {
+   "base": 12,
+   "boost": 0.0,
+   "exempt": true,
+   "policy": "action_items:list",
+   "python": 12,
+   "window": 60
+  }
+ ],
+ "fastapi": {
+  "bad_json": {
+   "allow": null,
+   "body": {
+    "detail": [
+     {
+      "ctx": {
+       "error": "Expecting value"
+      },
+      "input": {},
+      "loc": [
+       "body",
+       6
+      ],
+      "msg": "JSON decode error",
+      "type": "json_invalid"
+     }
+    ]
+   },
+   "content_type": "application/json",
+   "status": 422
+  },
+  "head_on_get_route": {
+   "allow": "POST",
+   "status": 405
+  },
+  "method_not_allowed": {
+   "allow": "POST",
+   "body": {
+    "detail": "Method Not Allowed"
+   },
+   "content_type": "application/json",
+   "status": 405
+  },
+  "missing_body": {
+   "allow": null,
+   "body": {
+    "detail": [
+     {
+      "input": null,
+      "loc": [
+       "body"
+      ],
+      "msg": "Field required",
+      "type": "missing"
+     }
+    ]
+   },
+   "content_type": "application/json",
+   "status": 422
+  },
+  "no_route": {
+   "allow": null,
+   "body": {
+    "detail": "Not Found"
+   },
+   "content_type": "application/json",
+   "status": 404
+  },
+  "ok": {
+   "allow": null,
+   "body": {
+    "n": 1
+   },
+   "content_type": "application/json",
+   "status": 200
+  },
+  "unhandled": {
+   "allow": null,
+   "body": "Internal Server Error",
+   "content_type": "text/plain; charset=utf-8",
+   "status": 500
+  },
+  "wrong_type": {
+   "allow": null,
+   "body": {
+    "detail": [
+     {
+      "input": "z",
+      "loc": [
+       "body",
+       "a"
+      ],
+      "msg": "Input should be a valid integer, unable to parse string as an integer",
+      "type": "int_parsing"
+     }
+    ]
+   },
+   "content_type": "application/json",
+   "status": 422
+  }
+ },
+ "gate": {
+  "markers": [
+   {
+    "marker": {
+     "exists": false,
+     "raw": null
+    },
+    "python": {
+     "returned": null
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "pending_deletion"
+    },
+    "python": {
+     "detail": {
+      "code": "account_pending_deletion",
+      "retryable": false,
+      "status": "pending_deletion"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": " pending_deletion "
+    },
+    "python": {
+     "detail": {
+      "code": "account_pending_deletion",
+      "retryable": false,
+      "status": "pending_deletion"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "pending"
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "pending"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "in_progress"
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "in_progress"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "completed"
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "completed"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "blocked_operational_hold"
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "blocked_operational_hold"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "cancelled"
+    },
+    "python": {
+     "returned": null
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": " cancelled"
+    },
+    "python": {
+     "returned": null
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "billing_failed"
+    },
+    "python": {
+     "returned": null
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "Cancelled"
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "Cancelled"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": ""
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "__invalid_account_deletion_status__"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": "   "
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "__invalid_account_deletion_status__"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": null
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "__invalid_account_deletion_status__"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": 7
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "__invalid_account_deletion_status__"
+     },
+     "status": 403
+    }
+   },
+   {
+    "marker": {
+     "exists": true,
+     "raw": true
+    },
+    "python": {
+     "detail": {
+      "code": "account_deletion_in_progress",
+      "retryable": false,
+      "status": "__invalid_account_deletion_status__"
+     },
+     "status": 403
+    }
+   }
+  ],
+  "unreadable": {
+   "detail": {
+    "code": "account_deletion_state_unavailable",
+    "retryable": true
+   },
+   "status": 503
+  }
+ },
+ "manifest": {
+  "canonical_sha256": "08e58792f56114d1052ac3ea0c09eac49df22b564b0dd378c14c851870f4a433",
+  "routes": 345,
+  "sha256": "ebf5d9a3ae318d7a72baf411ba3e7a9924469c34362f013187a3ac7bc112ff52"
+ },
+ "oidc": [
+  {
+   "audience": "",
+   "claims": {
+    "email": "invoker@example-project.iam.gserviceaccount.com",
+    "email_verified": true
+   },
+   "headers": {
+    "authorization": "Bearer good"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "not configured",
+   "python": {
+    "detail": "Task dispatch not configured on this service",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": {
+    "email": "invoker@example-project.iam.gserviceaccount.com",
+    "email_verified": true
+   },
+   "headers": {
+    "authorization": "Bearer good"
+   },
+   "invoker": "",
+   "name": "no invoker configured",
+   "python": {
+    "detail": "Task dispatch not configured on this service",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": null,
+   "headers": {},
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "no authorization header",
+   "python": {
+    "detail": "Missing bearer token",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": {
+    "email": "invoker@example-project.iam.gserviceaccount.com",
+    "email_verified": true
+   },
+   "headers": {
+    "authorization": "Basic good"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "not a bearer",
+   "python": {
+    "detail": "Missing bearer token",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": {
+    "email": "invoker@example-project.iam.gserviceaccount.com",
+    "email_verified": true
+   },
+   "headers": {
+    "authorization": "bearer good"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "lower-case scheme",
+   "python": {
+    "detail": "Missing bearer token",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": null,
+   "headers": {
+    "authorization": "Bearer bad"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "token refused",
+   "python": {
+    "detail": "Invalid OIDC token",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": {
+    "email": "someone@example-project.iam.gserviceaccount.com",
+    "email_verified": true
+   },
+   "headers": {
+    "authorization": "Bearer other"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "another identity",
+   "python": {
+    "detail": "Unexpected token identity",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": {
+    "email": "invoker@example-project.iam.gserviceaccount.com",
+    "email_verified": false
+   },
+   "headers": {
+    "authorization": "Bearer unverified"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "email not verified",
+   "python": {
+    "detail": "Unexpected token identity",
+    "status": 403
+   }
+  },
+  {
+   "audience": "https://apid.example.test/internal",
+   "claims": {
+    "email": "invoker@example-project.iam.gserviceaccount.com",
+    "email_verified": true
+   },
+   "headers": {
+    "authorization": "Bearer good"
+   },
+   "invoker": "invoker@example-project.iam.gserviceaccount.com",
+   "name": "accepted",
+   "python": {
+    "returned": 0
+   }
+  }
+ ],
+ "rate_limit": {
+  "outage": {
+   "fail_closed": {
+    "detail": "Rate limiter unavailable",
+    "status": 503
+   },
+   "fail_open": {
+    "returned": null
+   }
+  },
+  "redis_version": "8.10.1",
+  "script": "\nlocal key = KEYS[1]\nlocal window = tonumber(ARGV[1])\nlocal current = redis.call('INCR', key)\nif current == 1 then\n    redis.call('EXPIRE', key, window)\nend\nlocal ttl = redis.call('TTL', key)\nif ttl < 0 then\n    redis.call('EXPIRE', key, window)\n    ttl = window\nend\nreturn {current, ttl}\n",
+  "sequences": [
+   {
+    "max": 5,
+    "name": "the request that reaches the maximum is the last one allowed",
+    "policy": "conversations:merge",
+    "redis_key": "rl:conversations:merge:uid-test-vector-0",
+    "steps": [
+     {
+      "at": 0,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3600
+     },
+     {
+      "at": 1,
+      "count": 2,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3599
+     },
+     {
+      "at": 2,
+      "count": 3,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3598
+     },
+     {
+      "at": 3,
+      "count": 4,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3597
+     },
+     {
+      "at": 4,
+      "count": 5,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3596
+     },
+     {
+      "at": 5,
+      "count": 6,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 3595s.",
+       "headers": {
+        "Retry-After": "3595",
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 3595
+     },
+     {
+      "at": 6,
+      "count": 7,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 3594s.",
+       "headers": {
+        "Retry-After": "3594",
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 3594
+     }
+    ],
+    "window": 3600
+   },
+   {
+    "max": 5,
+    "name": "a new window opens when the first one expires",
+    "policy": "conversations:merge",
+    "redis_key": "rl:conversations:merge:uid-test-vector-1",
+    "steps": [
+     {
+      "at": 0,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3600
+     },
+     {
+      "at": 10,
+      "count": 2,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3590
+     },
+     {
+      "at": 20,
+      "count": 3,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3580
+     },
+     {
+      "at": 30,
+      "count": 4,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3570
+     },
+     {
+      "at": 40,
+      "count": 5,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3560
+     },
+     {
+      "at": 50,
+      "count": 6,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 3550s.",
+       "headers": {
+        "Retry-After": "3550",
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 3550
+     },
+     {
+      "at": 3599,
+      "count": 7,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 1s.",
+       "headers": {
+        "Retry-After": "1",
+        "X-RateLimit-Limit": "5",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 1
+     },
+     {
+      "at": 3600,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3600
+     },
+     {
+      "at": 3601,
+      "count": 2,
+      "python": {
+       "returned": null
+      },
+      "ttl": 3599
+     }
+    ],
+    "window": 3600
+   },
+   {
+    "max": 6,
+    "name": "refused requests keep counting and do not extend the window",
+    "policy": "users:budget_choice",
+    "redis_key": "rl:users:budget_choice:uid-test-vector-2",
+    "steps": [
+     {
+      "at": 0,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 60
+     },
+     {
+      "at": 1,
+      "count": 2,
+      "python": {
+       "returned": null
+      },
+      "ttl": 59
+     },
+     {
+      "at": 2,
+      "count": 3,
+      "python": {
+       "returned": null
+      },
+      "ttl": 58
+     },
+     {
+      "at": 3,
+      "count": 4,
+      "python": {
+       "returned": null
+      },
+      "ttl": 57
+     },
+     {
+      "at": 4,
+      "count": 5,
+      "python": {
+       "returned": null
+      },
+      "ttl": 56
+     },
+     {
+      "at": 5,
+      "count": 6,
+      "python": {
+       "returned": null
+      },
+      "ttl": 55
+     },
+     {
+      "at": 6,
+      "count": 7,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 54s.",
+       "headers": {
+        "Retry-After": "54",
+        "X-RateLimit-Limit": "6",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 54
+     },
+     {
+      "at": 30,
+      "count": 8,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 30s.",
+       "headers": {
+        "Retry-After": "30",
+        "X-RateLimit-Limit": "6",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 30
+     },
+     {
+      "at": 59,
+      "count": 9,
+      "python": {
+       "detail": "Rate limit exceeded. Try again in 1s.",
+       "headers": {
+        "Retry-After": "1",
+        "X-RateLimit-Limit": "6",
+        "X-RateLimit-Remaining": "0"
+       },
+       "status": 429
+      },
+      "ttl": 1
+     },
+     {
+      "at": 60,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 60
+     },
+     {
+      "at": 61,
+      "count": 2,
+      "python": {
+       "returned": null
+      },
+      "ttl": 59
+     }
+    ],
+    "window": 60
+   },
+   {
+    "max": 6,
+    "name": "a counter that lost its expiry gets a fresh window",
+    "policy": "users:budget_choice",
+    "redis_key": "rl:users:budget_choice:uid-test-vector-3",
+    "steps": [
+     {
+      "at": 0,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 60
+     },
+     {
+      "at": 5,
+      "count": 2,
+      "python": {
+       "returned": null
+      },
+      "ttl": 55
+     },
+     {
+      "at": 10,
+      "count": 3,
+      "lose_expiry": true,
+      "python": {
+       "returned": null
+      },
+      "ttl": 60
+     },
+     {
+      "at": 69,
+      "count": 4,
+      "python": {
+       "returned": null
+      },
+      "ttl": 1
+     },
+     {
+      "at": 70,
+      "count": 1,
+      "python": {
+       "returned": null
+      },
+      "ttl": 60
+     }
+    ],
+    "window": 60
+   }
+  ],
+  "shadow": [
+   {
+    "returned": null
+   },
+   {
+    "returned": null
+   },
+   {
+    "returned": null
+   },
+   {
+    "returned": null
+   },
+   {
+    "returned": null
+   },
+   {
+    "returned": null
+   },
+   {
+    "returned": null
+   }
+  ],
+  "subjects": [
+   {
+    "context": {
+     "uid": "uid-test-1"
+    },
+    "python": {
+     "returned": "uid-test-1"
+    }
+   },
+   {
+    "context": {
+     "app_id": "app-test-1",
+     "key_id": "key-test-1",
+     "uid": "uid-test-1"
+    },
+    "python": {
+     "returned": "app:app-test-1:key:key-test-1"
+    }
+   },
+   {
+    "context": {
+     "app_id": "app-test-1",
+     "uid": "uid-test-1"
+    },
+    "python": {
+     "detail": "Missing API key identity",
+     "status": 403
+    }
+   },
+   {
+    "context": {
+     "key_id": "key-test-1",
+     "uid": "uid-test-1"
+    },
+    "python": {
+     "detail": "Missing API key identity",
+     "status": 403
+    }
+   },
+   {
+    "context": {},
+    "python": {
+     "detail": "Authenticated subject missing",
+     "status": 401
+    }
+   }
+  ]
+ },
+ "rate_policies": {
+  "policies": {
+   "action_items:list": [
+    12,
+    60
+   ],
+   "action_items:list_hot_client": [
+    4,
+    60
+   ],
+   "action_items:write": [
+    120,
+    3600
+   ],
+   "agent:execute_tool": [
+    120,
+    3600
+   ],
+   "apps:generate_prompts": [
+    30,
+    3600
+   ],
+   "apps:twitter_initial_message": [
+    30,
+    3600
+   ],
+   "chat:device_tool_result": [
+    600,
+    3600
+   ],
+   "chat:initial": [
+    60,
+    3600
+   ],
+   "chat:send_message": [
+    120,
+    3600
+   ],
+   "connectors:synthesize": [
+    30,
+    3600
+   ],
+   "conversations:create": [
+    10,
+    3600
+   ],
+   "conversations:from-segments": [
+    30,
+    3600
+   ],
+   "conversations:historical_summary_open": [
+    30,
+    3600
+   ],
+   "conversations:historical_summary_open_daily": [
+    100,
+    86400
+   ],
+   "conversations:merge": [
+    5,
+    3600
+   ],
+   "conversations:reprocess": [
+    10,
+    3600
+   ],
+   "conversations:search": [
+    60,
+    3600
+   ],
+   "conversations:task-presence": [
+    120,
+    3600
+   ],
+   "conversations:topic": [
+    60,
+    3600
+   ],
+   "dev:action_items_read": [
+    120,
+    3600
+   ],
+   "dev:action_items_write": [
+    120,
+    3600
+   ],
+   "dev:ask": [
+    25,
+    3600
+   ],
+   "dev:conversation_detail_read": [
+    60,
+    3600
+   ],
+   "dev:conversation_reads_total": [
+    60,
+    3600
+   ],
+   "dev:conversation_transcript_read": [
+    25,
+    3600
+   ],
+   "dev:conversations": [
+    25,
+    3600
+   ],
+   "dev:conversations_from_segments": [
+    30,
+    3600
+   ],
+   "dev:conversations_read": [
+    60,
+    3600
+   ],
+   "dev:goals_read": [
+    120,
+    3600
+   ],
+   "dev:goals_write": [
+    120,
+    3600
+   ],
+   "dev:key_read": [
+    120,
+    3600
+   ],
+   "dev:memories": [
+    120,
+    3600
+   ],
+   "dev:memories_batch": [
+    15,
+    3600
+   ],
+   "dev:memories_read": [
+    120,
+    3600
+   ],
+   "dev:memories_write_burst": [
+    30,
+    60
+   ],
+   "diagnostics:chunk-upload": [
+    96,
+    3600
+   ],
+   "episodes:write": [
+    60,
+    3600
+   ],
+   "file:upload": [
+    40,
+    3600
+   ],
+   "frame_requests:read": [
+    120,
+    3600
+   ],
+   "frame_requests:upload": [
+    30,
+    3600
+   ],
+   "frame_requests:write": [
+    120,
+    3600
+   ],
+   "goals:advice": [
+    30,
+    3600
+   ],
+   "goals:extract": [
+    30,
+    3600
+   ],
+   "goals:suggest": [
+    30,
+    3600
+   ],
+   "google_calendar:selection": [
+    10,
+    60
+   ],
+   "home:prepare": [
+    12,
+    60
+   ],
+   "import:upload": [
+    30,
+    3600
+   ],
+   "integration:conversations": [
+    10,
+    3600
+   ],
+   "integration:memories": [
+    60,
+    3600
+   ],
+   "knowledge_graph:canonical": [
+    120,
+    3600
+   ],
+   "knowledge_graph:extract": [
+    30,
+    3600
+   ],
+   "knowledge_graph:rebuild": [
+    2,
+    3600
+   ],
+   "mcp:memories_read": [
+    120,
+    3600
+   ],
+   "mcp:memories_write": [
+    120,
+    3600
+   ],
+   "mcp:oauth_url_client": [
+    30,
+    60
+   ],
+   "mcp:oauth_url_client_global": [
+    600,
+    60
+   ],
+   "mcp:read": [
+    300,
+    3600
+   ],
+   "mcp:sse": [
+    2000,
+    3600
+   ],
+   "memories:batch": [
+    30,
+    3600
+   ],
+   "memories:create": [
+    60,
+    3600
+   ],
+   "memories:delete": [
+    60,
+    3600
+   ],
+   "memories:delete_all": [
+    2,
+    3600
+   ],
+   "memories:delete_batch": [
+    10,
+    3600
+   ],
+   "memories:extract": [
+    30,
+    3600
+   ],
+   "memories:modify": [
+    120,
+    3600
+   ],
+   "memories:review": [
+    120,
+    3600
+   ],
+   "memory_imports:batch": [
+    60,
+    3600
+   ],
+   "payments:play_verify": [
+    30,
+    3600
+   ],
+   "payments:prepaid_code": [
+    10,
+    3600
+   ],
+   "payments:redeem_code": [
+    10,
+    3600
+   ],
+   "proactivity:api": [
+    120,
+    60
+   ],
+   "review:read": [
+    120,
+    3600
+   ],
+   "review:write": [
+    30,
+    3600
+   ],
+   "screen_activity:sync": [
+    600,
+    3600
+   ],
+   "screen_task:gate": [
+    30,
+    60
+   ],
+   "screen_task:gate_daily": [
+    6000,
+    86400
+   ],
+   "screenshots:adjudicate": [
+    30,
+    3600
+   ],
+   "spaces:changes": [
+    600,
+    60
+   ],
+   "spaces:cursors": [
+    600,
+    60
+   ],
+   "spaces:mutations": [
+    120,
+    3600
+   ],
+   "spaces:snapshot": [
+    30,
+    3600
+   ],
+   "spaces:snapshot_page": [
+    600,
+    60
+   ],
+   "speaker_tag_prompts:answer": [
+    60,
+    3600
+   ],
+   "speaker_tag_prompts:clip": [
+    60,
+    3600
+   ],
+   "speaker_tag_prompts:list": [
+    20,
+    3600
+   ],
+   "static_map:get": [
+    240,
+    3600
+   ],
+   "storefront:plans": [
+    12,
+    60
+   ],
+   "stt:transcribe": [
+    60,
+    3600
+   ],
+   "test:prompt": [
+    30,
+    3600
+   ],
+   "tools:mutate": [
+    60,
+    3600
+   ],
+   "tools:search": [
+    60,
+    3600
+   ],
+   "tts:synthesize": [
+    300,
+    3600
+   ],
+   "users:ai_profile_refresh": [
+    8,
+    86400
+   ],
+   "users:ai_profile_synthesize": [
+    8,
+    86400
+   ],
+   "users:budget_choice": [
+    6,
+    60
+   ],
+   "users:desktop_usage_daily": [
+    600,
+    3600
+   ],
+   "users:surface_state": [
+    60,
+    60
+   ],
+   "voice:message": [
+    60,
+    3600
+   ],
+   "voice:transcribe": [
+    60,
+    3600
+   ],
+   "voice:transcribe_stream": [
+    60,
+    3600
+   ],
+   "wrapped:generate": [
+    2,
+    86400
+   ]
+  },
+  "sha256": "e68dbd5be22c762ac72532db3b7d39ef5b85394d85b0225d32f631635d751082"
+ },
+ "recorded_from": {
+  "commit": "1cb42baba6dbeca9441744bd931724960efa770f",
+  "note": "Every value under a \"python\" key, and every status and body, is what the real Python function returned.",
+  "recorder": "backend-go/internal/platform/apix/testdata/python_vectors.py"
+ },
+ "timeout": {
+  "deadline": {
+   "body": "",
+   "content_type": null,
+   "status": 504
+  },
+  "defaults": {
+   "clock_skew_allowance": 300.0,
+   "default_timeout": 120.0,
+   "maximum_age_seconds": 300.0
+  },
+  "now": 1800000000.25,
+  "skew": [
+   {
+    "body": {
+     "ok": true
+    },
+    "header": null,
+    "status": 200
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "",
+    "status": 200
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "abc",
+    "status": 200
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "nan",
+    "status": 200
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "inf",
+    "status": 200
+   },
+   {
+    "body": {
+     "client_time": 0.0,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 1800000000.2
+    },
+    "header": "0",
+    "status": 408
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "1799999401.25",
+    "status": 200
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "1799999400.25",
+    "status": 200
+   },
+   {
+    "body": {
+     "client_time": 1799999399.99,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 600.3
+    },
+    "header": "1799999399.99",
+    "status": 408
+   },
+   {
+    "body": {
+     "client_time": 1799999399.25,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 601.0
+    },
+    "header": "1799999399.25",
+    "status": 408
+   },
+   {
+    "body": {
+     "client_time": 1799999300.0,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 700.2
+    },
+    "header": "1799999300.0",
+    "status": 408
+   },
+   {
+    "body": {
+     "client_time": 1799999299.5,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 700.8
+    },
+    "header": "1799999299.5",
+    "status": 408
+   },
+   {
+    "body": {
+     "client_time": 1799913600.25,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 86400.0
+    },
+    "header": "1799913600.25",
+    "status": 408
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "1800086400.25",
+    "status": 200
+   },
+   {
+    "body": {
+     "client_time": 1799999300.25,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 700.0
+    },
+    "header": " 1799999300.25 ",
+    "status": 408
+   },
+   {
+    "body": {
+     "client_time": 10.0,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 1799999990.2
+    },
+    "header": "1_0",
+    "status": 408
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "1__0",
+    "status": 200
+   },
+   {
+    "body": {
+     "ok": true
+    },
+    "header": "_10",
+    "status": 200
+   },
+   {
+    "body": {
+     "client_time": 1000.0,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 1799999000.2
+    },
+    "header": "1e3",
+    "status": 408
+   },
+   {
+    "body": {
+     "client_time": -5.0,
+     "error": "clock_skew",
+     "hint": "Check your device date/time settings and enable automatic time",
+     "message": "Request rejected — your device clock may be out of sync",
+     "server_time": 1800000000.25,
+     "skew_seconds": 1800000005.2
+    },
+    "header": "-5",
+    "status": 408
+   }
+  ]
+ },
+ "uid": "uid-test-1"
+}

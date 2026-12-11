@@ -25,6 +25,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ServerTimestamp is a field value resolved by Firestore at commit time.
+const ServerTimestamp = firestore.ServerTimestamp
+
 // Errors a caller can match with errors.Is.
 var (
 	// ErrOwnerDeleting means the owner's deletion marker forbids the write.
@@ -237,6 +240,15 @@ type Tx struct {
 func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error) error {
 	_, err := s.fenced(ctx, live, owner, fn)
 	return err
+}
+
+// FencedCommitTime runs a fenced transaction and returns its successful server commit time.
+func (s *Store) FencedCommitTime(ctx context.Context, live Live, owner string, fn func(*Tx) error) (time.Time, error) {
+	var response firestore.CommitResponse
+	if _, err := s.fenced(ctx, live, owner, fn, firestore.WithCommitResponseTo(&response)); err != nil {
+		return time.Time{}, err
+	}
+	return response.CommitTime(), nil
 }
 
 // FencedLimited preserves both live checks and the deletion fence and caps

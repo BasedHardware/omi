@@ -58,22 +58,19 @@ func checkTypes(ctx context.Context, root, module string) ([]string, error) {
 		return os.Open(archives[path])
 	})}
 	var problems []string
+	paths := capabilityPaths{queue: module + "/" + queuePackage, apix: module + "/" + apixPackage}
 	for _, pkg := range local {
 		dir := strings.TrimPrefix(pkg.ImportPath, module+"/")
-		switch roleOf(dir) {
-		case roleQueue, roleRoot, roleFamily, roleAdapter, roleConformance:
-			found, err := checkPackage(pkg, fset, &cfg, module+"/"+queuePackage)
-			if err != nil {
-				return nil, err
-			}
-			problems = append(problems, found...)
-		case roleNone, roleRules, rolePlatform, roleTool, roleStream:
+		found, err := checkPackage(pkg, fset, &cfg, paths, dir)
+		if err != nil {
+			return nil, err
 		}
+		problems = append(problems, found...)
 	}
 	return problems, nil
 }
 
-func checkPackage(build buildPackage, fset *token.FileSet, cfg *types.Config, queuePath string) ([]string, error) {
+func checkPackage(build buildPackage, fset *token.FileSet, cfg *types.Config, paths capabilityPaths, dir string) ([]string, error) {
 	var files []*ast.File
 	for _, name := range build.GoFiles {
 		file, err := parser.ParseFile(fset, filepath.Join(build.Dir, name), nil, parser.SkipObjectResolution)
@@ -82,17 +79,27 @@ func checkPackage(build buildPackage, fset *token.FileSet, cfg *types.Config, qu
 		}
 		files = append(files, file)
 	}
-	info := &types.Info{Uses: make(map[*ast.Ident]types.Object), Types: make(map[ast.Expr]types.TypeAndValue)}
+	info := &types.Info{Defs: make(map[*ast.Ident]types.Object), Uses: make(map[*ast.Ident]types.Object), Types: make(map[ast.Expr]types.TypeAndValue)}
 	pkg, err := cfg.Check(build.ImportPath, fset, files, info)
 	if err != nil {
 		return nil, err
 	}
 	var problems []string
 	for _, file := range files {
-		problems = append(problems, capabilityEscapes(file, fset, info, queuePath)...)
-		if pkg.Path() == queuePath {
+		if !ownsHTTP(dir) {
+			problems = append(problems, httpOwnership(file, fset, info, paths.apix)...)
+		}
+		switch roleOf(dir) {
+		case roleQueue, roleRoot, roleFamily, roleAdapter, roleConformance, roleAPI:
+			problems = append(problems, capabilityEscapes(file, fset, info, paths)...)
+		case roleNone, roleRules, rolePlatform, roleTool, roleStream:
+		}
+		if pkg.Path() == paths.queue {
 			problems = append(problems, closedLists(file, pkg, info)...)
 		}
+	}
+	if roleOf(dir) == roleAPI {
+		problems = append(problems, reasonLists(files, fset, pkg, info, paths.apix)...)
 	}
 	return problems, nil
 }

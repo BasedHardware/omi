@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ScanChildren reads one bounded, projected page from a direct child collection
+// ScanChildren reads one bounded page from a direct child collection
 // of users/{uid} or one of its descendant documents. The parent must belong to
 // the fenced owner. Call before writing. To resume a page, pass the ordered
 // field values in After and the last row's relative path in AfterPath.
@@ -21,7 +21,7 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 	if owner != t.owner {
 		return nil, ErrOwnerMismatch
 	}
-	query, err := t.childScanQuery(parent, scan)
+	query, err := childScanQuery(t.store.client, parent, scan)
 	if err != nil {
 		return nil, err
 	}
@@ -36,19 +36,22 @@ func (t *Tx) ScanChildren(parent Ref, scan GroupScan) ([]ScanRow, error) {
 	result := make([]ScanRow, 0, len(rows))
 	for _, row := range rows {
 		_, path, _ := strings.Cut(row.Ref.Path, "/documents/")
-		result = append(result, ScanRow{Path: path, Fields: row.Data()})
+		result = append(result, ScanRow{Path: path, Fields: row.Data(), UpdateTime: row.UpdateTime})
 	}
 	return result, nil
 }
 
-func (t *Tx) childScanQuery(parent Ref, scan GroupScan) (firestore.Query, error) {
-	doc := t.store.client.Doc(parent.path)
-	if doc == nil || scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 ||
+func childScanQuery(client *firestore.Client, parent Ref, scan GroupScan) (firestore.Query, error) {
+	doc := client.Doc(parent.path)
+	if doc == nil || !scan.validPage() || scan.FullDocument == (len(scan.Fields) > 0) ||
 		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
 		return firestore.Query{}, ErrPath
 	}
 	collection := doc.Collection(scan.Collection)
-	query := collection.Select(scan.Fields...)
+	query := collection.Query
+	if !scan.FullDocument {
+		query = query.Select(scan.Fields...)
+	}
 	for _, filter := range scan.Filters {
 		query = query.Where(filter.Field, filter.Operator, filter.Value)
 	}
@@ -59,9 +62,17 @@ func (t *Tx) childScanQuery(parent Ref, scan GroupScan) (firestore.Query, error)
 		}
 		query = query.OrderBy(order.Field, direction)
 	}
-	query = query.OrderBy(firestore.DocumentID, firestore.Asc)
+	query = scan.orderPage(query)
+	if scan.StartPath != "" {
+		start := client.Doc(scan.StartPath)
+		if start == nil || start.Parent.Path != collection.Path || len(scan.Orders) != 0 ||
+			scan.DocumentIDDescending || scan.Offset != 0 || scan.AfterPath != "" {
+			return firestore.Query{}, ErrPath
+		}
+		query = query.StartAt(start)
+	}
 	if scan.AfterPath != "" {
-		cursor := t.store.client.Doc(scan.AfterPath)
+		cursor := client.Doc(scan.AfterPath)
 		if cursor == nil || cursor.Parent.Path != collection.Path || len(scan.After) != len(scan.Orders) {
 			return firestore.Query{}, ErrPath
 		}
@@ -79,4 +90,31 @@ func (e scanContentionError) Unwrap() error { return e.error }
 
 func (e scanContentionError) GRPCStatus() *status.Status {
 	return status.New(codes.Aborted, e.Error())
+}
+
+// AfterRow returns a copy resumed after row, replacing any initial offset
+// or inclusive start. The projection must include every ordered field.
+func (s GroupScan) AfterRow(row ScanRow) (GroupScan, error) {
+	if row.Path == "" {
+		return GroupScan{}, ErrPath
+	}
+	s.StartPath, s.Offset = "", 0
+	s.AfterPath = row.Path
+	s.After = make([]any, len(s.Orders))
+	for i, order := range s.Orders {
+		var value any = row.Fields
+		for part := range strings.SplitSeq(order.Field, ".") {
+			fields, ok := value.(map[string]any)
+			if !ok {
+				return GroupScan{}, ErrPath
+			}
+			var found bool
+			value, found = fields[part]
+			if !found {
+				return GroupScan{}, ErrPath
+			}
+		}
+		s.After[i] = value
+	}
+	return s, nil
 }

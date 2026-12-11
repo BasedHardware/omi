@@ -35,11 +35,15 @@ const (
 	// subpackages. It is a family with no queue job, so its ports take its own session token
 	// instead of a queue capability (ports.go).
 	roleStream
+	// roleAPI is one HTTP unit: internal/api/<unit> and its subpackages. It holds the unit's
+	// routes, wire types and ports, and does no I/O: the shell in internal/platform/apix
+	// decodes the request, the unit decides, an adapter acts (api.go).
+	roleAPI
 )
 
 func (r role) String() string {
 	return [...]string{
-		"unclassified", "binary", "tool", "platform", "queue", "rules", "adapter", "conformance", "family", "stream",
+		"unclassified", "binary", "tool", "platform", "queue", "rules", "adapter", "conformance", "family", "stream", "unit",
 	}[r]
 }
 
@@ -75,6 +79,11 @@ func roleOf(dir string) role {
 	case parts[1] == streamDir:
 		if len(parts) >= 3 {
 			return roleStream
+		}
+		return roleNone
+	case parts[1] == apiDir:
+		if len(parts) >= 3 {
+			return roleAPI
 		}
 		return roleNone
 	default:
@@ -132,7 +141,7 @@ func checkRoles(t *tree) []string {
 				reported[s.dir] = true
 				problems = append(problems, fmt.Sprintf(
 					"%s: package has no role. Code lives under cmd/<binary>, tools/<tool>, internal/platform/<name>, "+
-						"internal/queue, internal/adapters/<name> or internal/<family>", s.dir))
+						"internal/queue, internal/adapters/<name>, internal/api/<unit> or internal/<family>", s.dir))
 			}
 			continue
 		}
@@ -221,6 +230,8 @@ func forbiddenExternal(from role, test bool, imported string) string {
 				return "a family does no I/O itself; declare a port and let an adapter do it"
 			}
 		}
+	case roleAPI:
+		return apiExternal(test, stdlib, imported)
 	case roleNone, roleRoot, rolePlatform, roleQueue, roleAdapter, roleConformance:
 	}
 	return ""
@@ -241,7 +252,9 @@ func forbiddenInternal(from role, dir, target string) string {
 	case roleRules:
 		return "a rules package imports nothing from the module, so it can be read and tested alone"
 	case rolePlatform:
-		if to != rolePlatform {
+		// A platform package may keep its own decisions in a rules subpackage, as the queue
+		// does: the rules role already holds that package to pure standard library.
+		if to != rolePlatform && (to != roleRules || !own) {
 			return "platform packages are shared helpers; they know nothing of the queue or any family"
 		}
 	case roleQueue:
@@ -263,6 +276,8 @@ func forbiddenInternal(from role, dir, target string) string {
 		}
 	case roleStream:
 		return streamImport(dir, target, to)
+	case roleAPI:
+		return apiImport(dir, target, to)
 	case roleNone:
 	}
 	return ""
@@ -281,6 +296,8 @@ func familyImport(dir, target string, to role) string {
 		return "families do not import each other; what two families share belongs in internal/platform"
 	case to == roleStream:
 		return jobStreamApart
+	case to == roleAPI:
+		return apiJobApart
 	case to == rolePlatform:
 		return "a family uses only clock and crypt from platform; anything that does I/O comes through a port"
 	default:
@@ -308,6 +325,8 @@ func streamImport(dir, target string, to role) string {
 		return jobStreamApart
 	case to == roleStream:
 		return "stream families do not import each other; what two share belongs in internal/platform"
+	case to == roleAPI:
+		return apiJobApart
 	case to == rolePlatform:
 		return "a stream family uses only clock and crypt from platform; anything that does I/O comes through a port"
 	default:
