@@ -1,26 +1,52 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "workstreams",
-  "id": "workstreams-attention-dismiss-missing",
-  "rules": [
-    "workstreams.attention-dismiss"
-  ],
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T18:00:00Z",
-    "id_seed": 1,
+    "clock": "2030-01-15T18:00:00Z",
     "firestore": {},
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
+  "id": "workstreams-attention-dismiss-missing",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.attention-dismiss",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Attention item not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "workstreams",
   "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": null,
     "method": "POST",
     "path": "/v1/attention-items/missing/dismiss",
-    "query": {},
-    "headers": {
-      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
-    },
-    "json": null
-  },
-  "normalize": [],
-  "then": null
+    "query": []
+  }
 }

@@ -6,8 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -68,7 +71,7 @@ func TestPrintEnvListsEveryKeyAUnitReads(t *testing.T) {
 	}
 	got := strings.Split(strings.TrimSpace(out.String()), "\n")
 	for _, want := range []string{
-		"apid\tAPID_LISTEN_ADDR", "apid\tFIRESTORE_PROJECT", "apid\tREDIS_DB_HOST", "apid\tAPID_LOG_SALT",
+		"apid\tAPID_LISTEN_ADDR", "apid\tFIRESTORE_PROJECT", "apid\tREDIS_DB_HOST", "apid\tAPID_LOG_SALT", "apid\tBYOK_FINGERPRINT_PEPPER",
 		"invoices\tINVOICES_ISSUER", "ledgers\tLEDGERS_BUCKET", "ledgers\tLEDGERS_PAGE_LIMIT",
 	} {
 		if n := strings.Count("\n"+out.String(), "\n"+want+"\n"); n != 1 {
@@ -396,5 +399,51 @@ func TestRoundTenUnitsMountTogether(t *testing.T) {
 		if err := kit.Server.Mount(m.unit); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestBYOKPepperIsOpaqueAndOnlyValidatedWhenServing(t *testing.T) {
+	t.Parallel()
+	const invalid = "\xff"
+	b := newBuilder(envOf(map[string]string{"BYOK_FINGERPRINT_PEPPER": invalid}), quiet())
+	if got := readRaw(b.Env).byokPepper; got != invalid {
+		t.Fatal("readRaw altered the pepper")
+	}
+	var out bytes.Buffer
+	list := []mount{{name: "invoices", build: invoicesMount}, {name: "ledgers", build: ledgersMount}}
+	if err := printOnly(b, list, &out, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "apid\tBYOK_FINGERPRINT_PEPPER\n") ||
+		!strings.Contains(out.String(), "/v1/ledgers") {
+		t.Fatalf("print result omits the key or routes: %s", out.String())
+	}
+	registry := prometheus.NewRegistry()
+	b.Metrics = registry
+	if _, err := newServer(config{byokPepper: invalid}, b, registry); err == nil ||
+		!strings.Contains(err.Error(), "auth fences: byok: fingerprint pepper must be valid UTF-8") {
+		t.Fatalf("startup accepted invalid pepper or refused for a different reason: %v", err)
+	}
+}
+
+func TestWaveFourMountsAreLocalStagingOnly(t *testing.T) {
+	t.Parallel()
+	var ordinary, staging []string
+	for _, m := range servingMounts(config{}) {
+		ordinary = append(ordinary, m.name)
+	}
+	cfg := config{}
+	cfg.firestore.Project = "demo-round-twelve"
+	cfg.firestore.Emulator = "127.0.0.1:8080"
+	for _, m := range servingMounts(cfg) {
+		staging = append(staging, m.name)
+	}
+	for _, name := range []string{"developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes"} {
+		if slices.Contains(ordinary, name) || !slices.Contains(staging, name) {
+			t.Errorf("%s must mount only for local demo staging", name)
+		}
+	}
+	if slices.Contains(staging, "supportadmin") || slices.Contains(ordinary, "supportadmin") {
+		t.Error("supportadmin requires the isolated parity shell")
 	}
 }

@@ -42,6 +42,7 @@ type Ports struct {
 	FleetLimiter      FleetLimiter
 	Metrics           Metrics
 	Feedback          Feedback
+	FeedbackActivity  FeedbackActivity
 	ProductEvents     ProductEvents
 	CSAT              CSAT
 	Preferences       Preferences
@@ -63,6 +64,7 @@ func (p Ports) missing() []string {
 	check("FleetLimiter", p.FleetLimiter == nil)
 	check("Metrics", p.Metrics == nil)
 	check("Feedback", p.Feedback == nil)
+	check("FeedbackActivity", p.FeedbackActivity == nil)
 	check("ProductEvents", p.ProductEvents == nil)
 	check("CSAT", p.CSAT == nil)
 	check("Preferences", p.Preferences == nil)

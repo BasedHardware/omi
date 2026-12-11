@@ -5,7 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,12 +36,18 @@ func TestStoredPlanAndNoWrites(t *testing.T) {
 	now := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
 	at := now.Unix()
 	plans := entitlementstore.NewPlans(bench.Store, clock.Fixed{T: now}, entitlementstore.PlanConfig{ReferralCampaign: true})
+	noCampaign := entitlementstore.NewPlans(bench.Store, clock.Fixed{T: now}, entitlementstore.PlanConfig{})
 	grant := map[string]any{"campaign_id": "omi_pocket_match_v1", "status": "active", "starts_at": at, "ends_at": at + 1}
+	coveredGrant := map[string]any{
+		"campaign_id": "omi_pocket_match_v1", "status": "active", "starts_at": at, "ends_at": at + 1,
+		"paid_coverage": []any{map[string]any{"start": at, "end": at + 1}},
+	}
 	for _, tc := range []struct {
-		id   string
-		user map[string]any
-		want phone.Profile
-		bad  bool
+		id          string
+		user        map[string]any
+		want        phone.Profile
+		bad         bool
+		campaignOff bool
 	}{
 		{id: "absent", want: phone.ProfileFree},
 		{id: "missing", user: map[string]any{"time_zone": "UTC"}, want: phone.ProfileFree},
@@ -47,12 +56,23 @@ func TestStoredPlanAndNoWrites(t *testing.T) {
 		{id: "28056-projected", user: map[string]any{"subscription": map[string]any{"plan": "architect", "status": "inactive", "current_period_end": at}}, want: phone.ProfilePaid},
 		{id: "28056-stale-fail-open", user: map[string]any{"subscription": map[string]any{"plan": "plus", "status": "active", "current_period_end": at - 1}}, want: phone.ProfileFree},
 		{id: "paid-future", user: map[string]any{"subscription": map[string]any{"plan": "plus", "current_period_end": at + 1}}, want: phone.ProfilePaid},
+		{id: "pending-cancel", user: map[string]any{"subscription": map[string]any{"plan": "unlimited", "cancel_at_period_end": true, "current_period_end": float64(at + 1)}}, want: phone.ProfilePaid},
+		{id: "legacy-wire-types", user: map[string]any{"subscription": map[string]any{
+			"plan": "plus", "cancel_at_period_end": "no", "current_period_end": strconv.FormatInt(at, 10) + ".0",
+		}}, want: phone.ProfilePaid},
+		{id: "canceled-expired", user: map[string]any{"subscription": map[string]any{"plan": "plus", "status": "inactive", "current_period_end": at - 1}}, want: phone.ProfileFree},
+		{id: "unmapped-canceled-status", user: map[string]any{"subscription": map[string]any{"plan": "plus", "status": "canceled", "current_period_end": at + 1}}, bad: true},
 		{id: "zero", user: map[string]any{"subscription": map[string]any{"plan": "plus", "current_period_end": int64(0)}}, want: phone.ProfileFree},
 		{id: "grant-guard", user: map[string]any{"subscription": map[string]any{"plan": "plus"}, "referral_campaign_grant": grant}, want: phone.ProfileFree},
 		{id: "grant", user: map[string]any{"subscription": map[string]any{"plan": "basic"}, "referral_campaign_grant": grant}, want: phone.ProfilePaid},
+		{id: "grant-after-expiry", user: map[string]any{"subscription": map[string]any{"plan": "plus", "current_period_end": at - 1}, "referral_campaign_grant": grant}, want: phone.ProfilePaid},
+		{id: "grant-covered", user: map[string]any{"subscription": map[string]any{"plan": "basic"}, "referral_campaign_grant": coveredGrant}, want: phone.ProfileFree},
+		{id: "grant-disabled", user: map[string]any{"subscription": map[string]any{"plan": "basic"}, "referral_campaign_grant": grant}, want: phone.ProfileFree, campaignOff: true},
 		{id: "bad-end", user: map[string]any{"subscription": map[string]any{"plan": "plus", "current_period_end": "invalid"}, "referral_campaign_grant": grant}, bad: true},
 		{id: "bad-row", user: map[string]any{"subscription": "old"}, bad: true},
 		{id: "bad-enum", user: map[string]any{"subscription": map[string]any{"plan": "made-up"}}, bad: true},
+		{id: "bad-limit", user: map[string]any{"subscription": map[string]any{"limits": map[string]any{"insights_gained": "invalid"}}}, bad: true},
+		{id: "bad-metadata", user: map[string]any{"subscription": map[string]any{"deprecation_message": true}}, bad: true},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			path := "users/" + tc.id
@@ -67,7 +87,11 @@ func TestStoredPlanAndNoWrites(t *testing.T) {
 				}
 				before = row.UpdateTime
 			}
-			got, err := plans.Plan(t.Context(), apitest.CallForTest(t, tc.id))
+			resolver := plans
+			if tc.campaignOff {
+				resolver = noCampaign
+			}
+			got, err := resolver.Plan(t.Context(), apitest.CallForTest(t, tc.id))
 			if tc.bad {
 				if !errors.Is(err, rules.ErrSubscription) || got.Profile != "" {
 					t.Fatalf("malformed returned %+v, %v", got, err)
@@ -91,12 +115,33 @@ func TestStoredPlanAndNoWrites(t *testing.T) {
 
 func TestFencedAndFailedPlan(t *testing.T) {
 	bench := docstoretest.Open(t)
-	plans := entitlementstore.NewPlans(bench.Store, clock.Fixed{}, entitlementstore.PlanConfig{})
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(bench.Raw.Doc("users/"+owner).Path, "/")[1]
+	var reads atomic.Int64
+	store, openErr := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, count int) { reads.Add(int64(count)) },
+		Write:   func(_, _, _ string) { t.Error("Plan wrote to Firestore") },
+	})
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	plans := entitlementstore.NewPlans(store, clock.Fixed{}, entitlementstore.PlanConfig{})
 	call := apitest.CallForTest(t, owner)
+	if got, err := plans.Plan(t.Context(), call); err != nil || got.Profile != phone.ProfileFree || reads.Load() != 2 {
+		t.Fatalf("missing subscription returned %+v, %v after %d reads; want Free after two reads", got, err, reads.Load())
+	}
 	bench.Mark(t, owner, map[string]any{"wipe_status": "deleting"})
+	reads.Store(0)
 	got, err := plans.Plan(t.Context(), call)
-	if !errors.Is(err, docstore.ErrOwnerDeleting) || got.Profile != "" {
-		t.Fatalf("deletion returned %+v, %v", got, err)
+	if !errors.Is(err, docstore.ErrOwnerDeleting) || got.Profile != "" || reads.Load() != 1 {
+		t.Fatalf("deletion returned %+v, %v after %d reads; want refusal after one read", got, err, reads.Load())
 	}
 	if bench.Exists(t, "users/"+owner) {
 		t.Fatal("Plan wrote a user behind the deletion fence")

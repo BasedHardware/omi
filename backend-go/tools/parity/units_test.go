@@ -64,14 +64,14 @@ func TestHarnessDigestChangesWhenAFrozenFileChangesAndIgnoresUnfrozenFiles(t *te
 	write("backend-go/go.mod", "module x\n")
 	write("backend-go/tools/parity/main.go", "package main\n")
 	write("backend-go/internal/api/pilot/pilot.go", "package pilot\n")
-	write("backend/testing/port_goldens/__pycache__/x.pyc", "cache")
+	write("backend-go/parity/port_goldens/__pycache__/x.pyc", "cache")
 	tr := tree{root: root}
 	first, err := harnessDigest(tr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	write("backend-go/internal/api/pilot/pilot.go", "package pilot // changed\n")
-	write("backend/testing/port_goldens/__pycache__/y.pyc", "cache")
+	write("backend-go/parity/port_goldens/__pycache__/y.pyc", "cache")
 	if again, digestErr := harnessDigest(tr); digestErr != nil || again != first {
 		t.Errorf("an unfrozen file or an interpreter cache changed the digest: %s != %s", again, first)
 	}

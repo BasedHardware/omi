@@ -33,7 +33,7 @@ type Binding struct {
 	// CreatedAt is when authorize ran. It is read for durations, never for a decision:
 	// expiry belongs to Redis.
 	CreatedAt time.Time
-	// Referral is a referral code the Referrals port accepted, or "".
+	// Referral carries a code from a Python-issued record, or "".
 	Referral string
 }
 

@@ -1,0 +1,89 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams-other/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-event-missing-parent",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.events",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Workflow resource not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "append"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "kind": "user_note",
+      "summary": "Synthetic journal entry"
+    },
+    "method": "POST",
+    "path": "/v1/workstreams/thread/events",
+    "query": []
+  }
+}

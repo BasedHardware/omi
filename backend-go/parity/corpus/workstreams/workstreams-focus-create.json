@@ -1,30 +1,90 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "workstreams",
-  "id": "workstreams-focus-create",
-  "rules": [
-    "workstreams.focus-create"
-  ],
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T18:00:00Z",
-    "id_seed": 1,
+    "clock": "2030-01-15T18:00:00Z",
     "firestore": {},
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
+  "id": "workstreams-focus-create",
+  "normalize": [
+    "generated-id"
+  ],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.focus-create",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "app_or_site": "Editor",
+      "created_at": "2030-01-15T18:00:00Z",
+      "description": "Synthetic focus session",
+      "duration_seconds": null,
+      "id": "09d098ce-c883-4f16-9e67-f184f729f7c9",
+      "message": null,
+      "status": "focused"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-workstreams/focus_sessions/09d098ce-c883-4f16-9e67-f184f729f7c9": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Editor"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T18:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic focus session"
+          },
+          "duration_seconds": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "09d098ce-c883-4f16-9e67-f184f729f7c9"
+          },
+          "message": {
+            "nullValue": null
+          },
+          "status": {
+            "stringValue": "focused"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
   "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": {
+      "app_or_site": "Editor",
+      "description": "Synthetic focus session",
+      "status": "focused"
+    },
     "method": "POST",
     "path": "/v1/focus-sessions",
-    "query": {},
-    "headers": {
-      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
-    },
-    "json": {
-      "status": "focused",
-      "app_or_site": "Editor",
-      "description": "Synthetic focus session"
-    }
-  },
-  "normalize": [],
-  "then": null
+    "query": []
+  }
 }

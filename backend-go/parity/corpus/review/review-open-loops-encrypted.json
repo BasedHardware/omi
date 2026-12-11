@@ -1,0 +1,75 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "users/uid-test-review/open_loop_cards/2026-11-30": {
+        "fields": {
+          "data": {
+            "stringValue": "AAECAwQFBgcICQoLVVoq5q+qoGzcntgfRTdhg5F0NQ/szrVRXvOnJYXMePSrNVC0XDBLVmdx7kzjmy65ucfmPGzMfNWl+Z5UvdqC8qcMAUWw5A2ET/2tv7Rq3yzwbG5Vj9nJX4tvqgY506ZxUDciEnjjKHgt2eyjwYPNnF1RF40PcAjW/Gw5l++c5QcoJKrCuisez/oQbFzRAKwBvoShuUrRYZIrcgogXcusl8l6Zva4Y6qwUk7OpNUFzD8XcFNXJDeJdz1cvlUWXmRF"
+          },
+          "data_compressed": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-open-loops-encrypted",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.open-loops.fallback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "cards": [
+        {
+          "card_id": "task-sealed",
+          "context_line": "Sealed context",
+          "date": "2026-11-30",
+          "question": "Question sealed?"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/review/open-loops",
+    "query": [
+      [
+        "time_zone",
+        "UTC"
+      ]
+    ]
+  }
+}

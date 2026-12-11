@@ -12,7 +12,7 @@
   "id": "edge-retired-frame-image",
   "normalize": [],
   "python": {
-    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "commit": "fe2dd0e09b007c895aaaf6460646dcd20562b77f",
     "recorder": "port-goldens/1"
   },
   "rules": [

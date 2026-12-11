@@ -141,7 +141,7 @@ func (x *exchange) run(request context.Context) {
 		return
 	}
 	// The deadline is armed before anything that can wait, so it bounds the body read,
-	// authentication, the gate and the limiter as well as the handler.
+	// authentication, the gate, the fences and the limiter as well as the handler.
 	ctx, cancel := context.WithTimeout(request, x.m.timeout)
 	defer cancel()
 	x.connectionDeadline(ctx, writeGrace)

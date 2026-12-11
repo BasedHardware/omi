@@ -17,6 +17,7 @@ import (
 
 func TestEveryRouteIsDeclaredOnceWithAFullPolicy(t *testing.T) {
 	unit := (&world{}).unit(t)
+	apitest.CheckPolicies(t, unit)
 	if unit.Name != "updates" {
 		t.Errorf("unit name %q", unit.Name)
 	}
@@ -33,6 +34,15 @@ func TestEveryRouteIsDeclaredOnceWithAFullPolicy(t *testing.T) {
 		"GET /v2/desktop/previews/{slug}/{source_sha}": apix.AuthNone,
 		"GET /v2/desktop/update-policy":                apix.AuthNone,
 		"POST /v2/desktop/clear-cache":                 apix.AuthAdminKey,
+		"POST /v2/desktop/releases":                    apix.AuthAdminKey,
+		"GET /v2/desktop/releases/{release_id}":        apix.AuthAdminKey,
+		"POST /v2/desktop/channels/promote":            apix.AuthAdminKey,
+		"POST /v2/desktop/previews/publish":            apix.AuthSignedToken,
+		"DELETE /v2/desktop/previews/{slug}":           apix.AuthSignedToken,
+		"POST /v2/desktop/beta/candidates/reserve":     apix.AuthSignedToken,
+		"POST /v2/desktop/beta/promote-candidate":      apix.AuthSignedToken,
+		"PUT /v2/desktop/beta/admission":               apix.AuthAdminKey,
+		"POST /v2/desktop/beta/breakglass":             apix.AuthAdminKey,
 	}
 	seen := map[string]bool{}
 	for _, route := range unit.Routes {
@@ -46,8 +56,13 @@ func TestEveryRouteIsDeclaredOnceWithAFullPolicy(t *testing.T) {
 		if !known || len(p.Auth) == 0 || p.Auth[0] != first {
 			t.Errorf("%s: auth %v, want first %q (known %v)", key, p.Auth, first, known)
 		}
+
+		acceptsBody := route.Method != http.MethodGet && route.Pattern != "/v2/desktop/clear-cache"
+		if (p.MaxBodyBytes > 0) != acceptsBody {
+			t.Errorf("%s: MaxBodyBytes = %d", key, p.MaxBodyBytes)
+		}
 		if route.Handle == nil || p.Deletion != apix.GateNone || p.RateLimit != apix.NoRateLimit() || p.Timeout != apix.TimeoutDefault ||
-			p.MaxBodyBytes != apix.BodyNone || p.Surface == "" || p.DataDomain == "" || p.Deprecated {
+			p.Surface == "" || p.DataDomain == "" || p.Deprecated {
 			t.Errorf("%s: policy %+v", key, p)
 		}
 	}
@@ -141,8 +156,8 @@ func TestReasonsAreDeclaredOnceAndNeverReuseAShellReason(t *testing.T) {
 		}
 		seen[reason] = true
 	}
-	if len(seen) != 15 {
-		t.Errorf("%d reasons, want 15: a new reason needs a row in the README", len(seen))
+	if len(seen) != 18 {
+		t.Errorf("%d reasons, want 18: a new reason needs a row in the README", len(seen))
 	}
 	if len(updates.Feeds()) != 2 || len(updates.PointerModes()) != 2 {
 		t.Error("the Feed and PointerMode sets changed")
@@ -152,13 +167,16 @@ func TestReasonsAreDeclaredOnceAndNeverReuseAShellReason(t *testing.T) {
 func TestTheUnitDoesNotBuildWithoutEveryPortAndAMode(t *testing.T) {
 	w := &world{}
 	full := updates.Ports{
-		Releases: w, Pointers: w, Previews: w, Policies: w, Notices: w.notices(), Clock: clock.Fixed{T: now},
+		Registry: w, Beta: w, Evidence: w, Releases: w, Pointers: w, Previews: w, Policies: w, Notices: w.notices(), Clock: clock.Fixed{T: now},
 		Mode: updates.PointersPrimary,
 	}
 	if _, err := updates.Unit(full); err != nil {
 		t.Fatal(err)
 	}
 	for name, strip := range map[string]func(*updates.Ports){
+		"registry": func(p *updates.Ports) { p.Registry = nil },
+		"beta":     func(p *updates.Ports) { p.Beta = nil },
+		"evidence": func(p *updates.Ports) { p.Evidence = nil },
 		"releases": func(p *updates.Ports) { p.Releases = nil },
 		"pointers": func(p *updates.Ports) { p.Pointers = nil },
 		"previews": func(p *updates.Ports) { p.Previews = nil },

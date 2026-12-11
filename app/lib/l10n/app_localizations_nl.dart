@@ -17233,7 +17233,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Alles downloaden';
 
   @override
   String get captureCheckSttKey => 'API-sleutel controleren';
@@ -17243,4 +17243,22 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefoon warm, gepauzeerd';
+
+  @override
+  String get deviceCalendarTitle => 'Apparaatagenda';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synchroniseer agenda\'s van dit apparaat voor vergadernotities en chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Agendatoegang staat uit. Zet deze aan in Instellingen.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Geen agenda\'s op dit apparaat.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Op dit apparaat';
+
+  @override
+  String get deviceCalendarSynced => 'Agenda gesynchroniseerd';
 }

@@ -1,0 +1,24 @@
+{
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {},
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-shared-missing",
+  "normalize": [],
+  "rules": [
+    "screenshots-sharing"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "screen-frames",
+  "when": {
+    "headers": [],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/conversations/fixture-missing/shared/screenshots",
+    "query": []
+  }
+}

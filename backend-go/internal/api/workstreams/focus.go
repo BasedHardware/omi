@@ -3,20 +3,21 @@ package workstreams
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 const dayFormat = "2006-01-02"
+
+var focusDatePattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
 
 // FocusScanLimit bounds the refill scan after the requested offset.
 const FocusScanLimit = 5000
@@ -112,7 +113,9 @@ func Unit(ports Ports, c clock.Clock) apix.Unit {
 	unit.Routes = append(unit.Routes, eventRoutes(ports.Events)...)
 	unit.Routes = append(unit.Routes, checkpointRoutes(ports.Checkpoints)...)
 	unit.Routes = append(unit.Routes, artifactRoutes(ports.Artifacts)...)
-	unit.Routes = append(unit.Routes, patchRoute(ports.Workstreams, ports.Association))
+	if ports.Workstreams != nil && ports.Association != nil {
+		unit.Routes = append(unit.Routes, patchRoute(ports.Workstreams, ports.Association))
+	}
 	return unit
 }
 
@@ -124,13 +127,12 @@ func focusPolicy(bytes int64) apix.Policy {
 func jsonResponse[T any](body T) apix.Output { return apix.Output{Body: body} }
 
 func decodeFocus(in apix.Input) (FocusInput, *apix.Error) {
-	var payload map[string]any
-	if err := json.Unmarshal(in.Body, &payload); err != nil || payload == nil {
-		return FocusInput{}, apix.BadJSON(0)
+	d, refused := requestBody(in.Body)
+	if refused != nil {
+		return FocusInput{}, refused
 	}
-	d := focusDecoder{payload: payload}
 	var result FocusInput
-	if status := d.text("status", 0, 500, true); status != nil {
+	if status := d.text("status", 0, math.MaxInt, true); status != nil {
 		result.Status = *status
 		if *status != "focused" && *status != "distracted" {
 			d.add("status", "string_pattern_mismatch", "String should match pattern '^(focused|distracted)$'")
@@ -150,39 +152,7 @@ func decodeFocus(in apix.Input) (FocusInput, *apix.Error) {
 	return result, nil
 }
 
-type focusDecoder struct {
-	payload map[string]any
-	issues  []apix.Issue
-}
-
-func (d *focusDecoder) add(field, kind, message string) {
-	d.issues = append(d.issues, apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: message, Input: d.payload[field]})
-}
-
-func (d *focusDecoder) text(field string, minimum, maximum int, required bool) *string {
-	raw, exists := d.payload[field]
-	if !exists && required {
-		d.add(field, "missing", "Field required")
-		return nil
-	}
-	if raw == nil && !required {
-		return nil
-	}
-	value, ok := raw.(string)
-	switch {
-	case !ok:
-		d.add(field, "string_type", "Input should be a valid string")
-	case utf8.RuneCountInString(value) < minimum:
-		d.add(field, "string_too_short", "String is too short")
-	case utf8.RuneCountInString(value) > maximum:
-		d.add(field, "string_too_long", "String is too long")
-	default:
-		return &value
-	}
-	return nil
-}
-
-func (d *focusDecoder) duration() *int {
+func (d *bodyDecoder) duration() *int {
 	raw := d.payload["duration_seconds"]
 	if raw == nil {
 		return nil
@@ -215,8 +185,11 @@ func decodeFocusDay(in apix.Input) (time.Time, *apix.Error) {
 		return time.Time{}, nil
 	}
 	raw := values[len(values)-1]
+	if !focusDatePattern.MatchString(raw) {
+		return time.Time{}, validationError("string_pattern_mismatch", "query", "date", raw)
+	}
 	day, err := time.Parse(dayFormat, raw)
-	if err != nil || day.Format(dayFormat) != raw || day.Year() == 0 {
+	if err != nil || day.Year() == 0 {
 		return time.Time{}, &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: "Invalid date: expected a real YYYY-MM-DD date"}
 	}
 	return day, nil
@@ -224,6 +197,7 @@ func decodeFocusDay(in apix.Input) (time.Time, *apix.Error) {
 
 func decodeFocusPage(in apix.Input) (FocusPage, *apix.Error) {
 	page := FocusPage{Limit: 100}
+	var issues []apix.Issue
 	for _, field := range []struct {
 		name     string
 		target   *int
@@ -236,11 +210,15 @@ func decodeFocusPage(in apix.Input) (FocusPage, *apix.Error) {
 			continue
 		}
 		raw := values[len(values)-1]
-		value, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || value < field.min || value > field.max {
-			return FocusPage{}, apix.Invalid(apix.Issue{Type: "int_parsing", Loc: []any{"query", field.name}, Msg: "Input should be a valid integer in range", Input: raw})
+		value, issue := queryInteger(field.name, raw, int64(field.min), int64(field.max))
+		if issue != nil {
+			issues = append(issues, *issue)
+			continue
 		}
-		*field.target = value
+		*field.target = int(value)
+	}
+	if len(issues) > 0 {
+		return FocusPage{}, apix.Invalid(issues...)
 	}
 	var err *apix.Error
 	page.Day, err = decodeFocusDay(in)

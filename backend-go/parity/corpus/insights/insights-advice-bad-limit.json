@@ -1,0 +1,36 @@
+{
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-advice-bad-limit",
+  "normalize": [
+    "validation-message"
+  ],
+  "rules": [
+    "insights.advice_list"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/advice",
+    "query": [
+      [
+        "limit",
+        "0"
+      ]
+    ]
+  }
+}

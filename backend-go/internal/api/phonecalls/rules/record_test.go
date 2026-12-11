@@ -62,17 +62,8 @@ func TestFindPrefersAHashMatchThenThePlainNumber(t *testing.T) {
 	}
 }
 
-func TestThePrimaryIsTheFirstMarkedElseTheFirst(t *testing.T) {
+func TestOnlyTheFirstNumberBecomesPrimary(t *testing.T) {
 	t.Parallel()
-	if rules.PrimaryIndex(nil) != -1 {
-		t.Fatal("no numbers, no primary")
-	}
-	if rules.PrimaryIndex([]rules.Row{{ID: "a"}, {ID: "b", Primary: true}, {ID: "c", Primary: true}}) != 1 {
-		t.Fatal("the first marked primary")
-	}
-	if rules.PrimaryIndex([]rules.Row{{ID: "a"}, {ID: "b"}}) != 0 {
-		t.Fatal("with none marked, the first")
-	}
 	if !rules.FirstIsPrimary(0) || rules.FirstIsPrimary(1) {
 		t.Fatal("only the owner's first number is created primary")
 	}

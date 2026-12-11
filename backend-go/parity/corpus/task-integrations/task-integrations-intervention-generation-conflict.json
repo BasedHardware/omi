@@ -1,0 +1,73 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "2"
+          }
+        }
+      }
+    },
+    "id_seed": 38025,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-intervention-generation-conflict",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "account-generation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "account generation mismatch"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "dedupe_key": "dedupe-1",
+      "expires_at": "2026-12-01T12:20:00Z",
+      "subject_id": "task-1",
+      "subject_kind": "task",
+      "surface": "suggested"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/interventions",
+    "query": []
+  }
+}

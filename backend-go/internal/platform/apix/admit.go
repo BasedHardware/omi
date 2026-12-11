@@ -8,13 +8,15 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
-// admit runs the three steps between the body and the handler: authentication, the
-// account-deletion gate, the rate limit. It returns the refusal, or nil to proceed.
+// admit authenticates, checks the account-deletion gate and fences, then spends a rate slot.
 func (x *exchange) admit(ctx context.Context, body []byte) *reply {
 	if refusal := x.authenticate(ctx, body); refusal != nil {
 		return refusal
 	}
 	if refusal := x.gate(ctx); refusal != nil {
+		return refusal
+	}
+	if refusal := x.checkFences(ctx); refusal != nil {
 		return refusal
 	}
 	return x.limit(ctx)
@@ -64,8 +66,7 @@ func (x *exchange) verify(ctx context.Context, class AuthClass, in Input, body [
 	return Principal{}, errorFrom(rules.Internal(string(ReasonUnknown)))
 }
 
-// authInput is an authenticator's view: every header and no body. Identifying the caller
-// must not depend on, or act on, what the request asks for.
+// authInput is the view for authenticators and fences: every header and no body.
 func (x *exchange) authInput() Input {
 	return Input{
 		Path:         x.r.PathValue,
@@ -92,6 +93,30 @@ func (x *exchange) gate(ctx context.Context) *reply {
 	}
 	refused := fromRules(rules.GateRefused(decision))
 	return &refused
+}
+
+func (x *exchange) checkFences(ctx context.Context) *reply {
+	if len(x.m.fences) == 0 {
+		return nil
+	}
+	in := x.authInput()
+	for _, admit := range x.m.fences {
+		p := x.principal
+		// Keep the original scopes available to detect an in-place change.
+		p.Scopes = slices.Clone(p.Scopes)
+		p.Keys = slices.Clone(p.Keys)
+		next, refused := admit(ctx, p, in)
+		if !x.principal.sameIdentity(next) {
+			broken := fromRules(rules.Internal(string(ReasonUnknown)))
+			return &broken
+		}
+		if refused != nil {
+			r := fromError(refused, x.m.reasons)
+			return &r
+		}
+		x.principal.Keys = next.Keys
+	}
+	return nil
 }
 
 // limit spends one slot of the route's rate policy.

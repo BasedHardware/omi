@@ -1,9 +1,9 @@
 {
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T08:00:00Z",
-    "faults": [],
+    "clock": "2026-12-01T08:00:00Z",
     "firestore": {
-      "users/uid-test-review/open_loop_cards/2026-12-09": {
+      "users/uid-test-review/open_loop_cards/2026-11-28": {
         "fields": {
           "data": {
             "arrayValue": {
@@ -12,10 +12,35 @@
                   "mapValue": {
                     "fields": {
                       "id": {
-                        "stringValue": "task-a"
+                        "stringValue": "task-too-old"
                       },
                       "question": {
-                        "stringValue": "Confirm the test plan?"
+                        "stringValue": "Question too-old?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-review/open_loop_cards/2026-11-29": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-fallback"
+                      },
+                      "question": {
+                        "stringValue": "Question fallback?"
                       },
                       "state": {
                         "stringValue": "pending"
@@ -35,11 +60,40 @@
   },
   "id": "review-open-loops-fallback",
   "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
+    "D1",
     "review.open-loops.fallback"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "cards": [
+        {
+          "card_id": "task-fallback",
+          "context_line": "",
+          "date": "2026-11-29",
+          "question": "Question fallback?"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "review",
   "when": {
     "headers": [

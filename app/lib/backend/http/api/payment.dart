@@ -109,6 +109,20 @@ const useGooglePlayCode = 'use_google_play';
 String? paymentRefusalMessage(Map<String, dynamic>? result) =>
     result != null && result['error'] == true && result['code'] is String ? result['detail'] as String? : null;
 
+/// Tells the backend which Superwall transaction a finished checkout was, so the revenue events
+/// it sends Superwall can name it. Fire and forget: every failure (the route missing included) is
+/// ignored and nothing waits on the answer.
+Future<void> reportSuperwallTransaction(String customTransactionId) async {
+  try {
+    await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/superwall-transaction',
+      headers: {},
+      method: 'POST',
+      body: jsonEncode({'custom_transaction_id': customTransactionId}),
+    );
+  } catch (_) {} // omi-ux-allow: silent-catch -- attribution only; the purchase is already complete
+}
+
 Future<bool> cancelSubscription({String? reason, String? reasonDetails}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/subscription',

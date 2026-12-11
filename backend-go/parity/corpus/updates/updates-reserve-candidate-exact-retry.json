@@ -1,0 +1,83 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-13T21:00:00Z",
+    "faults": [],
+    "firestore": {
+      "desktop_beta_admission/control": {
+        "fields": {
+          "admission_updated_at": {
+            "timestampValue": "2026-12-09T18:30:00Z"
+          },
+          "control_generation": {
+            "integerValue": "4"
+          },
+          "latest_reserved_at": {
+            "timestampValue": "2026-12-09T18:30:00Z"
+          },
+          "latest_reserved_build_number": {
+            "integerValue": "11300"
+          },
+          "latest_reserved_tag": {
+            "stringValue": "v0.11.300+11300-macos"
+          },
+          "promotion_enabled": {
+            "booleanValue": true
+          },
+          "schema_version": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "updates-reserve-candidate-exact-retry",
+  "normalize": [],
+  "python": {
+    "commit": "4fa9fbde665235ee362fe7323ba11bc40e67c985",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "beta-token",
+    "admission"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "generation": 4,
+      "tag": "v0.11.300+11300-macos"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "updates",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-beta-promotion-token-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "tag": "v0.11.300+11300-macos"
+    },
+    "method": "POST",
+    "path": "/v2/desktop/beta/candidates/reserve",
+    "query": []
+  }
+}

@@ -1,0 +1,156 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/events/event-prior": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "event-prior"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "2"
+          },
+          "summary": {
+            "stringValue": "Older event"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/events/wse_9b3b71abaa43857c4fe52edbc31d319f": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "event_id": {
+            "stringValue": "wse_9b3b71abaa43857c4fe52edbc31d319f"
+          },
+          "evidence_refs": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "kind": {
+            "stringValue": "user_note"
+          },
+          "sensitivity": {
+            "stringValue": "normal"
+          },
+          "sequence": {
+            "integerValue": "4"
+          },
+          "summary": {
+            "stringValue": "Synthetic journal entry"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-event-replay",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.events",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created_at": "2030-01-15T12:00:00Z",
+      "event_id": "wse_9b3b71abaa43857c4fe52edbc31d319f",
+      "evidence_refs": [],
+      "kind": "user_note",
+      "sensitivity": "normal",
+      "sequence": 4,
+      "summary": "Synthetic journal entry",
+      "workstream_id": "thread"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ],
+      [
+        "Idempotency-Key",
+        "append"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "kind": "user_note",
+      "summary": "Synthetic journal entry"
+    },
+    "method": "POST",
+    "path": "/v1/workstreams/thread/events",
+    "query": []
+  }
+}

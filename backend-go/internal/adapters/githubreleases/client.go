@@ -118,16 +118,12 @@ func (c *Client) List(ctx context.Context, live interface{ Err() error }, keep f
 }
 
 func (c *Client) page(ctx context.Context, number int) ([]json.RawMessage, rules.FetchCause) {
-	header := map[string]string{"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-	if c.token != "" {
-		header["Authorization"] = "Bearer " + c.token
-	}
 	var page []json.RawMessage
 	fault := c.http.Do(ctx, httpx.Request{
 		Method: "GET",
 		Path:   c.path + "?per_page=" + strconv.Itoa(pageSize) + "&page=" + strconv.Itoa(number),
 		Out:    &page,
-		Header: header,
+		Header: c.headers(),
 	})
 	if fault == nil {
 		return page, rules.CauseNone
@@ -155,4 +151,12 @@ func tagOf(raw json.RawMessage) string {
 		return ""
 	}
 	return release.Tag
+}
+
+func (c *Client) headers() map[string]string {
+	header := map[string]string{"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+	if c.token != "" {
+		header["Authorization"] = "Bearer " + c.token
+	}
+	return header
 }

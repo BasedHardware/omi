@@ -1,26 +1,58 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "workstreams",
-  "id": "workstreams-focus-stats-empty",
-  "rules": [
-    "workstreams.focus-stats"
-  ],
+  "expect_go": null,
   "given": {
-    "clock": "2026-12-11T18:00:00Z",
-    "id_seed": 1,
+    "clock": "2030-01-15T18:00:00Z",
     "firestore": {},
-    "redis": {},
-    "providers": []
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
   },
+  "id": "workstreams-focus-stats-empty",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.focus-stats",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "date": "2030-01-15",
+      "distracted_count": 0,
+      "distracted_minutes": 0,
+      "focused_count": 0,
+      "focused_minutes": 0,
+      "session_count": 0,
+      "top_distractions": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
   "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": null,
     "method": "GET",
     "path": "/v1/focus-stats",
-    "query": {},
-    "headers": {
-      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
-    },
-    "json": null
-  },
-  "normalize": [],
-  "then": null
+    "query": []
+  }
 }

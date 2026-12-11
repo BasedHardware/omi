@@ -1,5 +1,60 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "phone_number_id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "verified": true
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 10,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "twilio.caller-id.read",
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      }
+    ],
+    "firestore_after": {
+      "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": null,
+      "users/uid-test-1/phone_numbers/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "data_protection_level": {
+            "stringValue": "enhanced"
+          },
+          "friendly_name": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "is_primary": {
+            "booleanValue": true
+          },
+          "phone_number": {
+            "stringValue": "16/GTr71As9nqxW6FJWEbYdmYB+J5GmqdJQcgmmjRjpEXLKhZN31bA=="
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          },
+          "twilio_sid": {
+            "stringValue": "PNtest00000000000000000000000001"
+          },
+          "verified_at": {
+            "stringValue": "2025-12-10T21:38:49+00:00"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2025-12-10T21:38:49Z",
     "faults": [],
@@ -79,7 +134,8 @@
   },
   "id": "phone-calls-check-claim-at-the-limit",
   "normalize": [
-    "generated-id"
+    "generated-id",
+    "phone-sealed-fields"
   ],
   "python": {
     "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",

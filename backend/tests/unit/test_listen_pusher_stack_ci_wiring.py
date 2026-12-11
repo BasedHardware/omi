@@ -215,9 +215,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
-        '\n  replay-harness-phase0a-gauntlet:\n', 1
-    )[0]
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  hermetic-e2e-merge-group:\n', 1)[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
@@ -295,9 +293,9 @@ def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
 def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
 
-    assert workflow.count(_REDIS_APT_UPDATE) == 3
-    assert workflow.count(_REDIS_APT_INSTALL) == 3
-    assert workflow.count('Dir::Etc::sourceparts "-"') == 3
+    assert workflow.count(_REDIS_APT_UPDATE) == 2
+    assert workflow.count(_REDIS_APT_INSTALL) == 2
+    assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
 
 
@@ -444,11 +442,11 @@ def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
 
 
 def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
-    """The burst budget must cover the retry chain the scenario deliberately creates.
+    """Runner speed must not fail the burst.
 
-    Four parties race one finalization-intent transaction, so a healthy run costs
-    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
-    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    A 15s budget produced intermittent `httpx.ReadTimeout` flakes on shared
+    runners while four parties raced one finalization-intent transaction. The
+    harness now admits them one at a time (listener_app.py); the budget stays wide.
     """
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner

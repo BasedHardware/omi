@@ -1,15 +1,50 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "phone_number": "+15550100001",
+      "status": "pending",
+      "validation_code": "654321",
+      "verification_sid": "CAtest00000000000000000000000002"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2025-12-10T21:38:49Z",
-    "faults": [
-      {
-        "fault": "crash",
-        "nth": 1,
-        "port": "response"
-      }
-    ],
     "firestore": {
+      "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": {
+        "fields": {
+          "claimant": {
+            "stringValue": "uid-test-1"
+          },
+          "created_at": {
+            "stringValue": "2025-12-10T21:37:49+00:00"
+          },
+          "operation": {
+            "stringValue": "d9417f8ce483d64bc5ab26715bd5e0db"
+          },
+          "phone_number_hash": {
+            "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+          },
+          "result": {
+            "stringValue": "AAECAwQFBgcICQoLwl7y1VVm277e1RnxLydOK8EOM8YknFdJGnHO8zME/cj4ZTyZGMQ5NuAyDp22BqS1/FCXOkUG2WDm2qntX5er1Wtepbuu+2vFPRAFu8OX9xNH+oIpsaKX2SB9d4n9nEVMTnY="
+          },
+          "uid": {
+            "stringValue": "uid-test-1"
+          }
+        }
+      },
       "users/uid-test-1": {
         "fields": {
           "subscription": {

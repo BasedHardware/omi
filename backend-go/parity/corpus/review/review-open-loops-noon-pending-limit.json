@@ -1,0 +1,181 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-review/open_loop_cards/2026-11-30": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-stale"
+                      },
+                      "question": {
+                        "stringValue": "Question stale?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "users/uid-test-review/open_loop_cards/2026-12-01": {
+        "fields": {
+          "data": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-answered"
+                      },
+                      "question": {
+                        "stringValue": "Question answered?"
+                      },
+                      "state": {
+                        "stringValue": "dropped"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-malformed"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "context_line": {
+                        "stringValue": "Synthetic context"
+                      },
+                      "id": {
+                        "stringValue": "task-first"
+                      },
+                      "question": {
+                        "stringValue": "Question first?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-second"
+                      },
+                      "question": {
+                        "stringValue": "Question second?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "id": {
+                        "stringValue": "task-over-limit"
+                      },
+                      "question": {
+                        "stringValue": "Question over-limit?"
+                      },
+                      "state": {
+                        "stringValue": "pending"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 32,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "review-open-loops-noon-pending-limit",
+  "normalize": [],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "D1",
+    "review.open-loops.fallback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "cards": [
+        {
+          "card_id": "task-first",
+          "context_line": "Synthetic context",
+          "date": "2026-12-01",
+          "question": "Question first?"
+        },
+        {
+          "card_id": "task-second",
+          "context_line": "",
+          "date": "2026-12-01",
+          "question": "Question second?"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "review",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-review"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/review/open-loops",
+    "query": [
+      [
+        "time_zone",
+        "UTC"
+      ]
+    ]
+  }
+}

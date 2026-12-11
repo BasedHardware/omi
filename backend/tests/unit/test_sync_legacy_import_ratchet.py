@@ -72,30 +72,25 @@ UNREVIEWED = 'UNREVIEWED: justify this new dependant on retiring legacy sync cod
 # module -> plan C deletion PR. Plan: omi-knowledge-base
 # projects/backend-target-architecture/plan-c-legacy-consolidation.md, section 2.
 RETIRING_MODULES: dict[str, str] = {
-    'utils.sync.pipeline': 'C11',
+    'utils.sync.legacy_segment_core': 'C11',
     'utils.sync.wal_audio_coverage': 'C11',
     'utils.sync.wal_audio_coverage_metrics': 'C11',
     'utils.sync.safety_wal_coverage': 'C11',
     'utils.sync.safety_wal_metrics': 'C11',
-    'utils.sync.empty_recovery': 'C11',
-    'utils.sync.empty_recovery_intent': 'C11',
-    'database.sync_empty_recovery': 'C11',
 }
 
 # Retiring modules are frozen (SCA-2965): each carries the RETIRING banner, and a file
 # may only shrink. Raising a ceiling is a reviewed decision to change dead code; prefer
 # fixing the batch pipeline, which serves every sync upload.
 RETIRING_LINE_CEILINGS: dict[str, int] = {
-    # +9, then +6: SCA-3508 (c') summary pre-call and its dispatch refusal mirrored into the
-    # frozen copy (test_enrichment_callback_parity).
-    'utils.sync.pipeline': 4087,
-    'utils.sync.wal_audio_coverage': 586,
+    # Plan C C11 (Wave A2): the verbatim segment-core closure moved out of the deleted
+    # utils/sync/pipeline.py (4,087 lines); A3 deletes it with the cap-hold rehome.
+    'utils.sync.legacy_segment_core': 1750,
+    # Plan C C11 (Wave A2): the neutral frame-map helpers moved to utils/capture/frame_maps.py.
+    'utils.sync.wal_audio_coverage': 341,
     'utils.sync.wal_audio_coverage_metrics': 37,
     'utils.sync.safety_wal_coverage': 373,
     'utils.sync.safety_wal_metrics': 36,
-    'utils.sync.empty_recovery': 44,
-    'utils.sync.empty_recovery_intent': 29,
-    'database.sync_empty_recovery': 40,
 }
 RETIRING_BANNER = '# RETIRING: legacy sync is dark in production'
 
@@ -436,61 +431,65 @@ def test_baseline_only_shrinks_stale_edges_are_removed(edges):
 @pytest.mark.parametrize(
     ('source', 'importer', 'expected'),
     [
-        ('import utils.sync.pipeline', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('import utils.sync.pipeline as legacy', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('from utils.sync import pipeline, reprocess', 'utils/x.py', {'utils.sync.pipeline'}),
-        ('from utils.sync.empty_recovery import inspect_strict', 'utils/x.py', {'utils.sync.empty_recovery'}),
-        ('def f():\n    from database import sync_empty_recovery\n', 'services/x.py', {'database.sync_empty_recovery'}),
-        ('from .sync_empty_recovery import x', 'database/other.py', {'database.sync_empty_recovery'}),
-        ('from . import sync_empty_recovery', 'database/other.py', {'database.sync_empty_recovery'}),
+        ('import utils.sync.legacy_segment_core', 'utils/x.py', {'utils.sync.legacy_segment_core'}),
+        ('import utils.sync.legacy_segment_core as legacy', 'utils/x.py', {'utils.sync.legacy_segment_core'}),
+        ('from utils.sync import legacy_segment_core, reprocess', 'utils/x.py', {'utils.sync.legacy_segment_core'}),
+        ('from utils.sync.safety_wal_metrics import SEGMENTS_DEDUPED', 'utils/x.py', {'utils.sync.safety_wal_metrics'}),
         (
-            'import importlib\nimportlib.import_module("utils.sync.empty_recovery")',
+            'def f():\n    from utils.sync import safety_wal_metrics\n',
+            'services/x.py',
+            {'utils.sync.safety_wal_metrics'},
+        ),
+        ('from .safety_wal_metrics import x', 'utils/sync/other.py', {'utils.sync.safety_wal_metrics'}),
+        ('from . import safety_wal_metrics', 'utils/sync/other.py', {'utils.sync.safety_wal_metrics'}),
+        (
+            'import importlib\nimportlib.import_module("utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.empty_recovery'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'import importlib\nimportlib.import_module(name="utils.sync.empty_recovery")',
+            'import importlib\nimportlib.import_module(name="utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.empty_recovery'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'from importlib import import_module as load\nload("utils.sync.empty_recovery")',
+            'from importlib import import_module as load\nload("utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.empty_recovery'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'from importlib import import_module as load\nload(name="utils.sync.empty_recovery")',
+            'from importlib import import_module as load\nload(name="utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.empty_recovery'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         (
-            'import importlib as imp\nimp.import_module("utils.sync.empty_recovery")',
+            'import importlib as imp\nimp.import_module("utils.sync.safety_wal_metrics")',
             'utils/x.py',
-            {'utils.sync.empty_recovery'},
+            {'utils.sync.safety_wal_metrics'},
         ),
         # Relative targets resolve against the literal package argument.
         (
-            'import importlib\nimportlib.import_module(".pipeline", package="utils.sync")',
+            'import importlib\nimportlib.import_module(".legacy_segment_core", package="utils.sync")',
             'utils/x.py',
-            {'utils.sync.pipeline'},
+            {'utils.sync.legacy_segment_core'},
         ),
         (
-            'import importlib\nimportlib.import_module(".pipeline", "utils.sync")',
+            'import importlib\nimportlib.import_module(".legacy_segment_core", "utils.sync")',
             'utils/x.py',
-            {'utils.sync.pipeline'},
+            {'utils.sync.legacy_segment_core'},
         ),
         (
-            'import importlib\nimportlib.import_module("..wal_audio_coverage", package="utils.sync.pipeline")',
+            'import importlib\nimportlib.import_module("..wal_audio_coverage", package="utils.sync.legacy_segment_core")',
             'utils/x.py',
             {'utils.sync.wal_audio_coverage'},
         ),
         # Relative name without a literal package cannot be resolved.
-        ('import importlib\nimportlib.import_module(".pipeline")', 'utils/x.py', set()),
+        ('import importlib\nimportlib.import_module(".legacy_segment_core")', 'utils/x.py', set()),
         # Unproven bindings are not importlib.import_module.
-        ('from importlib import load  # not import_module\nload("utils.sync.empty_recovery")', 'utils/x.py', set()),
-        ('import load\nload("utils.sync.empty_recovery")', 'utils/x.py', set()),
-        ('obj.import_module("utils.sync.empty_recovery")', 'utils/x.py', set()),
-        ('def import_module(n):\n    return None\nimport_module("utils.sync.empty_recovery")', 'utils/x.py', set()),
+        ('from importlib import load  # not import_module\nload("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
+        ('import load\nload("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
+        ('obj.import_module("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
+        ('def import_module(n):\n    return None\nimport_module("utils.sync.safety_wal_metrics")', 'utils/x.py', set()),
         ('importlib.import_module(name=name_variable)', 'utils/x.py', set()),
         ('from utils.sync import reprocess, assignment', 'utils/x.py', set()),
         ('from utils.sync.pipeline_v2 import x', 'utils/x.py', set()),
@@ -512,7 +511,7 @@ def test_import_detection(source, importer, expected):
         ('utils/sync/recording_lineage.py', True),
         ('utils/sync/reprocess.py', True),  # class (b) survivor: scanned, zero edges today
         ('routers/sync.py', False),
-        ('database/sync_empty_recovery.py', False),
+        ('utils/sync/legacy_segment_core.py', False),
         ('tests/unit/test_x.py', False),
         ('.openapi-venv/lib/python3.11/site-packages/aenum/_py2.py', False),
         ('venv/lib/x.py', False),

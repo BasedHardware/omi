@@ -1,14 +1,17 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
@@ -246,6 +249,44 @@ func TestUnsubscribeServesVerbatimHTML(t *testing.T) {
 			if got.Header().Get("Content-Type") != htmlContentType ||
 				got.Header().Get("Content-Length") != strconv.Itoa(len(*v.Text)) {
 				t.Fatalf("wrong HTML response headers: %v", got.Header())
+			}
+		})
+	}
+}
+
+func TestFeedbackActivityFollowsJSONParsing(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body   string
+		wantActivity bool
+	}{
+		{name: "invalid fields", body: "{}", wantActivity: true},
+		{name: "invalid syntax", body: "x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ports := (&recorder{}).ports()
+			var recordedOwner string
+			ports.FeedbackActivity = func(_ context.Context, call apix.Call, _, _, _ string) {
+				recordedOwner = call.Tenant()
+			}
+			unit, err := Unit(ports, Config{}, fixedClock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler := apitest.Open(t, unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/mobile/feedback", strings.NewReader(tc.body))
+			req.Header.Set("Authorization", apitest.Bearer(testUID))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-App-Platform", "ios")
+			got := httptest.NewRecorder()
+			handler.ServeHTTP(got, req)
+			wantOwner := ""
+			if tc.wantActivity {
+				wantOwner = testUID
+			}
+			if got.Code != http.StatusUnprocessableEntity || recordedOwner != wantOwner {
+				t.Errorf("status %d, activity owner %q; want 422, activity owner %q", got.Code, recordedOwner, wantOwner)
 			}
 		})
 	}

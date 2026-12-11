@@ -1,5 +1,16 @@
 DESIGN: account deletion, erasure and cutover stay one Python-owned executor in Wave 4. Go gets three fence contracts it must satisfy before any user route serves, a fail-safe answer to `gp-22`'s cascade-flag question, and at most two read-only routes.
 
+> **Rev 3 (2026-12-11).** Encodes the Pipeline goal owner's ruling on rev 2 `ee250520f934` (`SCA-8321`, comment
+> `01a263c4-bb66-76d5-9477-7e19ad9917e6`, 2026-12-11T06:22Z; rev 2 ratification withheld):
+> - **G1:** option (a) is selected (§2 G1, request). Still open: the one budgeted non-legacy cutover-state aggregation (not run by
+>   this lane). §7 case 19 stays the serving gate for every tenant-principal auth class.
+> - **G2:** the three contracts are ratified (§2 G2). New pre-R12-mount gate: §7 case 20 (runner `held` on the authoritative marker;
+>   private context in `SCA-8351`).
+> - **G3:** the Dream wipe prerequisite (`SCA-8351`) and the §7 case 6 emulator readback stay gating. New G3.2 crash recovery
+>   (consumer dies after its external upsert, before the post-check), with that ordering in §7 case 16.
+> - **`gp-22` slice 3:** the `noncascade_due_at` contract is accepted. §3 item 3 now states the scheduler invariant for every re-arm
+>   and retry, with §7 case 21. R12 stays on Python until the updated L5 runner and C2 dispatcher are verified on all serving revisions.
+
 # account-lifecycle: deletion, erasure, restore, cutover control
 
 Lane `gp-28-account-lifecycle`, Wave 3, **design only**. This document contains no Go code and no Python change.
@@ -96,11 +107,18 @@ cohort check applies only to `legacy` (`utils/account_cutover/coordinator.py:195
   `ACCOUNT_CUTOVER_ENFORCEMENT` off. `apid` reads the same rendered key at startup and **refuses to mount any route whose auth class
   carries a tenant principal** (every class except `AuthNone`, `AuthInternalOIDC` and `AuthAdminKey`) when it is on. A flip to on
   therefore fails Go closed rather than silently weakening it. The check is by auth class, not by route list, so a new
-  tenant-principal class is covered without an edit. This is the recommendation for Wave 4.
-- **(b) Ported.** An adapter behind the captain's `Fence` port (`integration/answers/apix-auth-fences.md`) runs after the deletion
-  gate and before the limiter, on **every route whose auth class is a tenant-principal class** (the same scope as (a); dev API key,
-  MCP key and MCP OAuth callers included, with the MCP Request-free case evaluated as a mutating `POST` as Python does). It reproduces
-  the table above, the HTTP/WS codes, the generation header rule, and the reachable set.
+  tenant-principal class is covered without an edit.
+  **Selected by the Pipeline goal owner** (`SCA-8321`, 2026-12-11T06:22Z): the posted config snapshot supports the flag-off premise.
+  Two items remain before any tenant-principal route serves:
+  - **Evidence.** The one budgeted non-legacy cutover-state aggregation in
+    [`requests/cutover-fence-evidence.md`](requests/cutover-fence-evidence.md) item (ii) completes the packet. It needs its own
+    authorization and read-budget statement on the issue; this lane does not run it.
+  - **Serving gate.** §7 case 19 (the `apid` startup refusal, tested for each tenant-principal auth class) passes. It stays the gate
+    for every tenant-principal auth class, including classes added later.
+- **(b) Ported** (not selected; kept as the specification if G1 is reopened). An adapter behind the captain's `Fence` port
+  (`integration/answers/apix-auth-fences.md`) runs after the deletion gate and before the limiter, on **every route whose auth
+  class is a tenant-principal class** (the same scope as (a); dev API key, MCP key and MCP OAuth callers included, with the MCP
+  Request-free case evaluated as a mutating `POST` as Python does). It reproduces the table above, the HTTP/WS codes, the generation header rule, and the reachable set.
   The reachable set is expressed as **route policy** (a `Policy` field, closed type) so it cannot spread by prefix, and it never
   covers L1–L3 or L6. It may **not** reuse the Redis idle bit unless it implements the same epoch/writer CAS protocol. Without the
   protocol it reads Firestore every time (1 read per gated request).
@@ -180,6 +198,11 @@ Writer citations, all in `database/` unless noted:
   token works until it expires (≤1 h). After L1, the marker is what refuses that token. Go's Firebase authenticator must not be
   assumed stronger or weaker: the marker gate is required on every tenant route.
 
+**Ratified** (Pipeline goal owner, `SCA-8321`): the authoritative data-plane marker as the one authority, the transaction-time
+`docstore.Fenced` read (G2.1), and Python-only marker writes (G2.3) are the contracts. One requirement follows before Go mounts R12:
+§7 case 20 proves the Python erasure runner finishes `held` whenever the authoritative marker blocks, including when the runner's
+default Firestore client points elsewhere. The private prerequisite is tracked on `SCA-8351`.
+
 **Race windows (who wins):**
 
 | Race | Python | Go |
@@ -242,11 +265,31 @@ because their IDs live in Firestore.
   This rule decides who adds the purge. It has no carve-outs. Today it covers `conversation_search_index_jobs/{h}`
   (`conversations-write/requests/search-index-convergence.md`) and **every top-level store Go's Dream `Stage` writes** (G2.2).
   For the Dream stores, ratification of this design is contingent on the tracked private prerequisite `SCA-8351` item 1 being
-  closed; this document makes no statement about the Python wipe's current coverage of them. Request:
+  closed; this document makes no statement about the Python wipe's current coverage of them. The Pipeline goal owner kept this gate
+  (`SCA-8321`): it closes on `SCA-8351` only with the emulator readback that §7 case 6 requires. Request:
   [`requests/wipe-covers-go-intents.md`](requests/wipe-covers-go-intents.md).
 - **G3.2** A consumer of a Go-written intent that writes outside Firestore (Typesense, Pinecone, GCS) must check the marker **after** its
   external write. If the marker now blocks, it deletes what it wrote. The wipe starts only after the marker blocks, so
   check-after-write leaves no window in which the step-15 purge can run before a late upsert. Check-before-write alone leaves one.
+- **G3.2 crash recovery: the consumer dies after its external upsert and before the post-check.** The intent document cannot carry
+  the recovery: wipe step 14 may already have purged it, and step 15's uid purge may have run before the late upsert landed. So:
+  1. **A durable delivery owns the retry.** The consumer is triggered by an at-least-once delivery that lives outside the tenant's
+     Firestore stores (a Cloud Task, Pub/Sub message or equivalent queue message). It acknowledges the delivery only after the
+     post-check and any delete succeed. A crash anywhere between taking the delivery and finishing the post-check leaves it un-acked,
+     so it is redelivered. A poll-only consumer whose sole record of the work is the intent document does not satisfy G3.2.
+  2. **The delivery carries the undo keys.** The payload holds `uid`, `conversation_id` and every external target the consumer may
+     write, as deterministic keys derived from `(uid, conversation_id)` alone: Typesense collection and document id, Pinecone index,
+     namespace and vector ids, GCS object names. They never come from a server-assigned id or from the intent document's contents.
+     The consumer writes only targets named by those keys.
+  3. **A retry checks before it writes.** A redelivered task first reads `account_deletions/{uid}` with `fresh=True`. If the marker
+     blocks (including `completed`, which blocks forever, §2 G2), the retry deletes every target in the payload (not-found is
+     success) and acks, without upserting and without needing the intent document. If the marker allows and the intent document is
+     gone, it acks without writing. Otherwise it runs the normal path: write, then post-check.
+  4. **No silent drop.** The queue redelivers until success for its whole retention and has no shorter max-attempt cutoff. A delivery
+     that exhausts retention goes to a dead-letter destination that keeps the payload, and its handler runs item 3. A dead-lettered
+     delivery alerts the consumer owner, because a dropped one can leave a late external write for an erased account.
+
+  Because `completed` blocks forever, item 3 is correct however long after the wipe the retry runs. §7 case 16 pins the ordering.
 - **G3.3** The Go queue erase (step 4) is the only Go participant in the wipe and stays a callee. Go never initiates, claims or completes
   an account wipe in Wave 4.
 
@@ -257,6 +300,10 @@ Question (`backend-go/docs/ports/conversations-write/requests/erasure-runner-cas
 default is `cascade=false` (`:2163`), and Python only ever accepts cascade deletes (`:2197`).
 
 **Answer: yes, with a field the old dispatcher cannot see.**
+
+**Accepted** by the Pipeline goal owner (`SCA-8321`): the `noncascade_due_at` contract, the atomic false→true promotion (item 2),
+the captured `cascade_revision` and re-arm (item 3), and the zero-row rollback guard after R12 is unmounted (item 8). The scheduler
+invariant in item 3 holds for every re-arm and retry.
 
 1. **Obligation fields.** Same document, `conversation_erasure_jobs/{sha256("erasure\0uid\0id")[:40]}` (`database/conversation_batch_purge_jobs.py:96-102`).
    - Cascade accept: the existing `accept_fields` plus `cascade: true`. Python's own accepts may keep omitting it: absent means `true`.
@@ -284,12 +331,27 @@ default is `cascade=false` (`:2163`), and Python only ever accepts cascade delet
      `cascade_revision` differs from the run's captured values, it re-arms (`release`, `due_at = now`, `last_outcome: 'rearmed'`,
      return `False`) instead of deleting the row. The next run captures `cascade: true` and erases the cascade set; the
      non-cascade work already done is a subset, so the rerun is idempotent.
-   - `due_jobs` gains a `noncascade` query on `noncascade_due_at`.
-   - Every schedule writer (`_schedule`, `defer`, `claim_dispatch`, and the direct `'due_at': current` re-arm at
-     `conversation_batch_purge_jobs.py:398`) writes the field matching the row's flag.
-   - A test pins that no code path writes `due_at` on a `cascade: false` row.
+   - `due_jobs` gains a `noncascade` query on `noncascade_due_at`, and C2 dispatches its results (the C2 dispatcher change).
+     `_scheduled_at` (`:166-169`) returns `noncascade_due_at` for a `cascade: false` row, so `claim_dispatch` sees its due time.
+   - **Scheduler invariant, for every write that schedules, re-arms or retries an erasure row.** The row's flag picks exactly one
+     schedule field. A `cascade: false` row has **only** `noncascade_due_at`: never `due_at`, never both, never `post_window_due_at`.
+     A cascade row (`true` or absent) has only `due_at`. Each writer sets the field for the row's flag at write time and deletes the
+     other in the same update. In `conversation_batch_purge_jobs.py` that is:
+     - the accept (`accept_fields`, `:113`);
+     - `claim_dispatch`'s redrive and backoff (`:243`, `:246`, `:259`);
+     - `defer` (`:291`);
+     - `begin_run`'s lease-until reschedule (`:342`);
+     - every `finish_run` branch: the `audio_source_ids` re-arm (`:398`, today a literal `'due_at': current`), the cascade re-arm
+       above, `checkpointed` (`:412`), `busy` and `artifact_pending` (`:418`), and the `held` (1 h recheck) and `failed` redrives
+       (`:421`).
+
+     The false→true promotion (item 2) is the only move between the two fields, in one transaction: set `cascade: true`, increment
+     `cascade_revision`, set `due_at`, delete `noncascade_due_at`. A schedule writer added later is bound by the same rule.
+   - A test pins the invariant per writer (§7 case 21), and a static check pins that no code path writes `due_at` on a
+     `cascade: false` row.
 4. **Active account wipe.** No Go accept commits once the marker blocks (G2.1); the client gets the gate response.
    An obligation accepted before the marker meets the runner's projection fence and finishes `held` (`:711-716`), with a 1 h recheck (`:68,420`).
+   §7 case 20 proves that fence reads the authoritative marker before Go mounts R12.
    - On restore (`cancelled`), it runs with its own `cascade` value.
    - On wipe completion, the tombstone is gone, so the runner finishes `no_tombstone` → completed, and the document is deleted (`:705-709,395-408`).
    - The wipe never waits on obligations. It erases a superset (§2 G3 steps 10, 14, 15), and it does not purge `conversation_erasure_jobs`
@@ -302,7 +364,8 @@ default is `cascade=false` (`:2163`), and Python only ever accepts cascade delet
    wipe step 14 or is self-erasing on a blocked marker, and §7 case 6 checks it. Ratification is contingent on the tracked private
    prerequisite `SCA-8351` item 1. The Dream pass must also tolerate refs to rows that no longer exist.
 6. **Search-index intents.** The accept writes the `conversation_search_index_jobs` intent in the same commit, so a hidden row leaves
-   search within the consumer's SLO, not at the runner's later erase. The consumer obeys G3.2 and runs delete-only for a `deleted` row.
+   search within the consumer's SLO, not at the runner's later erase. The consumer obeys G3.2, including its crash recovery, and
+   runs delete-only for a `deleted` row.
    The wipe purges leftover intents by uid (G3.1).
 7. **Paid locks.** Python's delete never calls `_get_valid_conversation_by_id` (`routers/conversations.py:2167-2176`), so a locked row is
    deletable and R12 never calls `Heal`. Separately, `Heal`'s own write (`conversations-write/requests/paid-lock-heal-port.md` item 3) must
@@ -326,7 +389,8 @@ default is `cascade=false` (`:2163`), and Python only ever accepts cascade delet
      tracking issue before the runner rollback starts.
    - While the count is above zero, the new runner stays and drains the rows with their own flag; the rollback waits.
 
-Until item 3 is verified on every revision that serves L5 and C2, R12 stays Python.
+R12 stays on Python until the updated L5 runner (item 3) and the C2 dispatcher (`noncascade` query) are verified on **every
+serving revision** of L5 and C2, and §7 cases 14–18, 20 and 21 pass.
 
 ## 4. Reads, writes, cost and implicit state
 
@@ -354,7 +418,7 @@ Until item 3 is verified on every revision that serves L5 and C2, R12 stays Pyth
 - **Gate:** 1 marker read per request (Go, uncached), against Python's 0–1.
 
 **Go in Wave 4 adds:** L2 and L6 (if ported, §6) at 1 marker read + 1–3 document reads per request. G1(b) adds 1 cutover document read
-per gated request. G1(a) adds 0.
+per gated request. G1(a), the selected option, adds 0.
 
 ## 5. Crash, race and partial-failure matrix
 
@@ -389,7 +453,7 @@ per gated request. G1(a) adds 0.
 | L1 delete-account, L3 restore | **Python** | marker writers (G2.3), billing and Firebase side effects, single admission authority |
 | L4 wipe, L5 purge runner, C1, C2 | **Python** | sole executor (`routers/users.py:4-6`); 17 provider steps with Python-only clients; legal-hold gate; the Go queue erase is already a callee |
 | L2 deletion-status | Go candidate (read-only, `GateOpen`, `DataDomain: auth`) | needs read ports for the held-audio summary and processing backlog owned by other units; until then Python |
-| L6 cutover control | Go candidate (read-only) | shares the cutover record reader with G1(b); build only if G1(b) is chosen |
+| L6 cutover control | Go candidate (read-only) | shares the cutover record reader with G1(b). G1(a) is selected, so L6 stays Python in Wave 4 unless G1 is reopened |
 | `endpoints.py:913-915 delete_account` | **stays** | see below |
 
 **Subtract list (each item needs its own PR in `BasedHardware/omi`; none is done here):**
@@ -433,7 +497,8 @@ and providers. Each case name is a parity or emulator case; "both" means the Pyt
 6. `al-wipe-crash-at-<step>`: kill the worker after each step. C1 reclaims after the stale window, and the rerun completes. The final
    state has the marker `completed`, the gate `completed`, no document under `users/{uid}`, no uid-keyed document in any top-level store
    in G3 step 14, plus `conversation_search_index_jobs` and every top-level store Go's Dream `Stage` writes (G3.1, G2.2), and no
-   Typesense or Pinecone doc for the uid.
+   Typesense or Pinecone doc for the uid. The emulator readback of this case for the Dream `Stage` stores is what closes the
+   `SCA-8351` prerequisite (G3.1); the readback is posted there, not here.
 7. `al-wipe-duplicate-delivery`: two concurrent L4 deliveries → exactly one runs the steps (`409 locked` for the other).
 8. `al-wipe-vs-legal-hold`: a hold placed concurrently with gate acquisition → exactly one winner. A held account is never erased.
 9. `al-wipe-billing-fail-preauth` → `billing_failed`, access restored. `al-wipe-fail-postauth` → `failed`, still blocked.
@@ -448,8 +513,21 @@ and providers. Each case name is a parity or emulator case; "both" means the Pyt
 14. `al-noncascade-old-dispatcher`: a pre-flag dispatcher (fixture pinned at the current `due_jobs`) over a `cascade:false` row →
     0 dispatched.
 15. `al-cascade-upgrade-only`: false→true upgrades. true→false and absent→false leave `cascade` true.
-16. `al-search-intent-check-after-write`: consumer upsert, then the marker lands, then the consumer post-check → the doc is removed.
-    The reverse order makes no upsert.
+16. `al-search-intent-check-after-write`, for each external target the consumer writes (Typesense, Pinecone, GCS):
+    - Consumer upsert, then the marker lands, then the consumer post-check → the doc is removed. The reverse order makes no upsert.
+    - `…-crash-before-postcheck` (G3.2 crash recovery), in this exact order:
+      1. the consumer takes delivery D (payload: `uid`, `conversation_id`, deterministic external keys) and reads the intent;
+      2. the marker lands;
+      3. the wipe runs through step 14 (the intent document is purged) and step 15 (the uid purge finds nothing yet);
+      4. the consumer upserts external target K;
+      5. the consumer crashes before the post-check, leaving D un-acked;
+      6. the wipe completes and the marker is `completed`;
+      7. D is redelivered → the retry reads the marker, which blocks → it deletes K from the payload keys and acks, without upserting.
+
+      Final state: no Typesense, Pinecone or GCS object for the uid, no intent document, and no upsert by the retry. Variants:
+      redelivery while the marker is still `running` (same outcome); D exhausts its retries and the dead-letter handler runs the
+      same delete. Control: a fixture consumer that derives its targets from the intent document leaves K in place, which shows the
+      payload keys are load-bearing.
 17. `al-cascade-upgrade-mid-run`: a `cascade:false` run begins (captures `run_cascade=false`), Go upgrades the row to `cascade:true`
     before `finish_run(completed)` → `finish_run` returns `False`, the row survives re-armed with `due_at` and without
     `noncascade_due_at`, and the next run erases memories, action items and audio. Without the upgrade, `finish_run(completed)`
@@ -461,11 +539,22 @@ and providers. Each case name is a parity or emulator case; "both" means the Pyt
 
 **Cutover (G1):**
 
-19. Either the evidence of (a) is filed, plus an `apid` startup test that, with `ACCOUNT_CUTOVER_ENFORCEMENT=on`, refuses to
+19. **The serving gate for every tenant-principal auth class.** (a) is selected (`SCA-8321`), so this case is: the evidence of (a)
+    is filed (request items (i) and (ii)), plus an `apid` startup test that, with `ACCOUNT_CUTOVER_ENFORCEMENT=on`, refuses to
     mount a route of **each** tenant-principal auth class (`AuthFirebaseUser`, `AuthDevAPIKey`, `AuthMCPKey`, `AuthMCPOAuth` and
-    every other class except `AuthNone`, `AuthInternalOIDC`, `AuthAdminKey`) and still mounts those three; or, for (b), one parity
-    case per row of the G1 table (HTTP and WS) for each of the Firebase, dev API key, MCP key and MCP OAuth callers, plus
-    `al-cutover-after-deletion-gate` (a deleting account in `migrating` gets the deletion response).
+    every other class except `AuthNone`, `AuthInternalOIDC`, `AuthAdminKey`) and still mounts those three. Only if G1 is reopened
+    for (b): one parity case per row of the G1 table (HTTP and WS) for each of the Firebase, dev API key, MCP key and MCP OAuth
+    callers, plus `al-cutover-after-deletion-gate` (a deleting account in `migrating` gets the deletion response).
+
+**Before Go mounts R12 (Pipeline goal owner, `SCA-8321`):**
+
+20. `al-erasure-held-authoritative-marker`: for each blocking status in case 1, the Python erasure runner (`run_erasure_job`)
+    finishes `held` and erases nothing when the authoritative data-plane marker (`account_deletions/{uid}`, §2 G2) blocks, including
+    when the runner's default Firestore client points elsewhere. Context is private: see `SCA-8351`.
+21. `al-noncascade-scheduler-invariant`: for every schedule writer listed in §3 item 3, applied to a `cascade:false` row, the row
+    afterwards has `noncascade_due_at` and neither `due_at` nor `post_window_due_at`; applied to a cascade row, it has `due_at` and no
+    `noncascade_due_at`. The false→true promotion moves the row from one to the other in a single transaction. Run over the updated
+    L5 runner and C2 dispatcher.
 
 **Ramp.** Not applicable in Wave 4: no destructive route moves. L2/L6, if ported, go through the standard `apid` route ramp with the
 parity cases above, behind the G1 decision.
@@ -475,4 +564,4 @@ parity cases above, behind the G1 decision.
 | File | To | Blocks |
 | --- | --- | --- |
 | [`requests/cutover-fence-evidence.md`](requests/cutover-fence-evidence.md) | `gp-00-captain` | every route whose auth class carries a tenant principal (G1) |
-| [`requests/wipe-covers-go-intents.md`](requests/wipe-covers-go-intents.md) | coordinating thread (Python wipe owner) and the search-index consumer owner | `gp-22` slice 1 routes that write search intents; slice 3 |
+| [`requests/wipe-covers-go-intents.md`](requests/wipe-covers-go-intents.md) | coordinating thread (Python wipe and erasure-runner owner) and the search-index consumer owner | `gp-22` slice 1 routes that write search intents; slice 3 (R12 mount) |

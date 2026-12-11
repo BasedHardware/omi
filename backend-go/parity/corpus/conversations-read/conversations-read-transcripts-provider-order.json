@@ -1,0 +1,300 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversations/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "Synthetic note"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-conversations/conversations/note/deepgram_streaming/a": {
+        "fields": {
+          "end": {
+            "doubleValue": 3.5
+          },
+          "id": {
+            "stringValue": "turn-a"
+          },
+          "is_user": {
+            "booleanValue": false
+          },
+          "person_id": {
+            "nullValue": null
+          },
+          "speaker": {
+            "stringValue": "SPEAKER_00"
+          },
+          "speaker_id": {
+            "integerValue": "0"
+          },
+          "speaker_id_scope": {
+            "nullValue": null
+          },
+          "speaker_identity_status": {
+            "stringValue": "unknown"
+          },
+          "speaker_label_source": {
+            "nullValue": null
+          },
+          "speaker_match_source": {
+            "nullValue": null
+          },
+          "speech_profile_processed": {
+            "booleanValue": true
+          },
+          "start": {
+            "doubleValue": 2.0
+          },
+          "stt_provider": {
+            "nullValue": null
+          },
+          "text": {
+            "stringValue": "First tied turn"
+          },
+          "translations": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      },
+      "users/uid-test-conversations/conversations/note/deepgram_streaming/b": {
+        "fields": {
+          "end": {
+            "doubleValue": 4.0
+          },
+          "id": {
+            "stringValue": "turn-b"
+          },
+          "is_user": {
+            "booleanValue": false
+          },
+          "person_id": {
+            "nullValue": null
+          },
+          "speaker": {
+            "stringValue": "SPEAKER_00"
+          },
+          "speaker_id": {
+            "integerValue": "0"
+          },
+          "speaker_id_scope": {
+            "nullValue": null
+          },
+          "speaker_identity_status": {
+            "stringValue": "unknown"
+          },
+          "speaker_label_source": {
+            "nullValue": null
+          },
+          "speaker_match_source": {
+            "nullValue": null
+          },
+          "speech_profile_processed": {
+            "booleanValue": true
+          },
+          "start": {
+            "doubleValue": 2.0
+          },
+          "stt_provider": {
+            "nullValue": null
+          },
+          "text": {
+            "stringValue": "Second tied turn"
+          },
+          "translations": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      },
+      "users/uid-test-conversations/conversations/note/deepgram_streaming/z": {
+        "fields": {
+          "end": {
+            "doubleValue": 1.5
+          },
+          "id": {
+            "stringValue": "turn-z"
+          },
+          "is_user": {
+            "booleanValue": false
+          },
+          "person_id": {
+            "nullValue": null
+          },
+          "speaker": {
+            "stringValue": "SPEAKER_00"
+          },
+          "speaker_id": {
+            "integerValue": "0"
+          },
+          "speaker_id_scope": {
+            "nullValue": null
+          },
+          "speaker_identity_status": {
+            "stringValue": "unknown"
+          },
+          "speaker_label_source": {
+            "nullValue": null
+          },
+          "speaker_match_source": {
+            "nullValue": null
+          },
+          "speech_profile_processed": {
+            "booleanValue": true
+          },
+          "start": {
+            "doubleValue": 0.25
+          },
+          "stt_provider": {
+            "nullValue": null
+          },
+          "text": {
+            "stringValue": "Earlier turn"
+          },
+          "translations": {
+            "arrayValue": {
+              "values": []
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "conversations-read-transcripts-provider-order",
+  "normalize": [],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "transcripts.storage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deepgram": [
+        {
+          "end": 1.5,
+          "id": "turn-z",
+          "is_user": false,
+          "original_text": "Earlier turn",
+          "person_id": null,
+          "speaker": "SPEAKER_00",
+          "speaker_id": 0,
+          "speaker_id_scope": null,
+          "speaker_identity_status": "unknown",
+          "speaker_label_source": null,
+          "speaker_match_source": null,
+          "speech_profile_processed": true,
+          "start": 0.25,
+          "stt_provider": null,
+          "text": "Earlier turn",
+          "translations": []
+        },
+        {
+          "end": 3.5,
+          "id": "turn-a",
+          "is_user": false,
+          "original_text": "First tied turn",
+          "person_id": null,
+          "speaker": "SPEAKER_00",
+          "speaker_id": 0,
+          "speaker_id_scope": null,
+          "speaker_identity_status": "unknown",
+          "speaker_label_source": null,
+          "speaker_match_source": null,
+          "speech_profile_processed": true,
+          "start": 2.0,
+          "stt_provider": null,
+          "text": "First tied turn",
+          "translations": []
+        },
+        {
+          "end": 4.0,
+          "id": "turn-b",
+          "is_user": false,
+          "original_text": "Second tied turn",
+          "person_id": null,
+          "speaker": "SPEAKER_00",
+          "speaker_id": 0,
+          "speaker_id_scope": null,
+          "speaker_identity_status": "unknown",
+          "speaker_label_source": null,
+          "speaker_match_source": null,
+          "speech_profile_processed": true,
+          "start": 2.0,
+          "stt_provider": null,
+          "text": "Second tied turn",
+          "translations": []
+        }
+      ],
+      "prerecorded": [],
+      "soniox": [],
+      "speechmatics": [],
+      "whisperx": []
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 12,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "conversations-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversations"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/conversations/note/transcripts",
+    "query": []
+  }
+}

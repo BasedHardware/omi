@@ -364,7 +364,6 @@ tests/unit/test_capture_assignment_dedupe.py	3.7
 tests/unit/test_capture_containment.py	5.7
 tests/unit/test_capture_containment_policy.py	6.7
 tests/unit/test_capture_coverage_ledger.py	4.7
-tests/unit/test_capture_coverage_pipeline.py	12.7
 tests/unit/test_capture_evidence_paths.py	11.7
 tests/unit/test_capture_group_meeting_context.py	3.7
 tests/unit/test_capture_group_notes_refresh.py	11.7
@@ -902,7 +901,6 @@ tests/unit/test_fsr_s5_action_items.py	8.7
 tests/unit/test_fsr_s5_candidates.py	7.7
 tests/unit/test_fsr_s5_conversations.py	3.7
 tests/unit/test_fsr_s6_task_reads.py	3.7
-tests/unit/test_fsr_scope_opener.py	11.7
 tests/unit/test_fsr_wq12_batch_privacy.py	3.7
 tests/unit/test_fsr_wq17_resolve_snapshot.py	12.7
 tests/unit/test_fsr_wq1_lease_lua.py	2.7
@@ -1505,7 +1503,6 @@ tests/unit/test_person_name_lookup.py	2.7
 tests/unit/test_persona_delete_route_dispatch.py	9.7
 tests/unit/test_persona_partial_update.py	9.7
 tests/unit/test_persona_update_gate_local_day.py	2.7
-tests/unit/test_phone_batch_process_now.py	3.7
 tests/unit/test_phone_calls.py	3.7
 tests/unit/test_phone_calls_error_sanitization.py	3.7
 tests/unit/test_pinecone_partition_index.py	3.7
@@ -1664,8 +1661,6 @@ tests/unit/test_repair_memory_state_head.py	2.7
 tests/unit/test_repair_recovery_artifact_ratelimit.py	3.7
 tests/unit/test_repair_recovery_dead_letter_untitled.py	7.7
 tests/unit/test_repeat_work_cuts.py	12.7
-tests/unit/test_replay_harness_attestation.py	2.7
-tests/unit/test_replay_harness_port_reservation.py	2.7
 tests/unit/test_replay_llm_gateway_fake_upstream_oracle.py	5.7
 tests/unit/test_replay_prefix_wall_margin.py	13.7
 tests/unit/test_report_missing_message.py	2.7
@@ -1926,7 +1921,6 @@ tests/unit/test_sync_bridge_audio_copy.py	7.7
 tests/unit/test_sync_bridge_lifecycle.py	8.7
 tests/unit/test_sync_bridge_receipt_contention.py	2.7
 tests/unit/test_sync_cap_content.py	2.7
-tests/unit/test_sync_cap_coordinator.py	17.7
 tests/unit/test_sync_cap_hold.py	11.7
 tests/unit/test_sync_cap_hold_recovery.py	12.7
 tests/unit/test_sync_cap_reconciliation_metrics.py	2.7
@@ -1945,19 +1939,16 @@ tests/unit/test_sync_cross_job_assignment.py	5.7
 tests/unit/test_sync_donor_live_dedupe.py	3.7
 tests/unit/test_sync_donor_tombstone_visibility.py	11.7
 tests/unit/test_sync_empty_recovery.py	2.7
-tests/unit/test_sync_empty_recovery_intent.py	2.7
 tests/unit/test_sync_empty_success_guard.py	3.7
 tests/unit/test_sync_enrichment_custody.py	4.7
 tests/unit/test_sync_enrichment_task_probe.py	2.7
 tests/unit/test_sync_failure_reason.py	3.7
-tests/unit/test_sync_fair_use_classifier_background_tasks.py	11.7
 tests/unit/test_sync_fair_use_gate.py	9.7
 tests/unit/test_sync_file_paths_filename_none.py	3.7
 tests/unit/test_sync_final_pass_budget.py	3.7
 tests/unit/test_sync_flatten_multihop_ancestry.py	11.7
 tests/unit/test_sync_fragment_visibility.py	11.7
 tests/unit/test_sync_fresh_conversation_turn.py	2.7
-tests/unit/test_sync_geolocation_enrichment.py	3.7
 tests/unit/test_sync_ingest_archive.py	5.7
 tests/unit/test_sync_input_limits.py	11.7
 tests/unit/test_sync_job_retention.py	12.7
@@ -1973,7 +1964,6 @@ tests/unit/test_sync_lineage_flags_off_parity.py	12.7
 tests/unit/test_sync_lineage_live_fences.py	9.7
 tests/unit/test_sync_lineage_overlap.py	10.7
 tests/unit/test_sync_lineage_s1_tiebreak.py	11.7
-tests/unit/test_sync_lineage_s1_tiebreak_pipeline.py	10.7
 tests/unit/test_sync_live_dedupe_replay_tool.py	8.7
 tests/unit/test_sync_live_overlap.py	4.7
 tests/unit/test_sync_live_speech_dedupe.py	2.7
@@ -2005,7 +1995,6 @@ tests/unit/test_sync_source_detection.py	2.7
 tests/unit/test_sync_speaker_evidence.py	11.7
 tests/unit/test_sync_stack_postgres_hook.py	2.7
 tests/unit/test_sync_stage_isolation.py	3.7
-tests/unit/test_sync_staging_custody.py	3.7
 tests/unit/test_sync_status_read_ownership.py	13.7
 tests/unit/test_sync_terminal_compaction.py	11.7
 tests/unit/test_sync_transcription_prefs.py	8.7
@@ -2161,7 +2150,6 @@ tests/unit/test_wait_external_secret_refresh.py	2.7
 tests/unit/test_wake_word.py	8.7
 tests/unit/test_wake_word_adjudication_failsafe.py	7.7
 tests/unit/test_wal_audio_coverage.py	3.7
-tests/unit/test_wal_audio_coverage_pipeline.py	45.7
 tests/unit/test_wave2_action_items.py	2.7
 tests/unit/test_wave2_call_metadata.py	3.7
 tests/unit/test_wave2_composition.py	8.7

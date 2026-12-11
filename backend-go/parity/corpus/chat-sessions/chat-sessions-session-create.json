@@ -1,0 +1,34 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-session-create",
+  "normalize": [
+    "generated-id"
+  ],
+  "rules": [
+    "sessions.create"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": {
+      "app_id": "app-test",
+      "title": ""
+    },
+    "method": "POST",
+    "path": "/v2/chat-sessions",
+    "query": []
+  }
+}
