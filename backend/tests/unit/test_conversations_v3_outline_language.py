@@ -192,6 +192,7 @@ async def test_the_builder_pass_pins_the_owners_language_into_the_model_call(bui
 async def test_language_fingerprint_miss_reuses_outline_only_for_settled_rows(builder, monkeypatch, unsettled):
     committed, prompts = builder
     raw = source()
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')  # the unpinned rekey lives only on the kill-switch path
     monkeypatch.setattr(owner_language, 'cached_language_preference', lambda uid: 'en')
     monkeypatch.setattr(store, 'load', lambda uid, **kw: ({'r': raw}, {}, []))
     assert await service.reconcile('u') == 'committed'
