@@ -17217,4 +17217,22 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon se segreva, premor';
+
+  @override
+  String get deviceCalendarTitle => 'Koledar naprave';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinhronizirajte koledarje s te naprave za zapiske s sestankov in klepet.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Dostop do koledarja je izklopljen. Vklopite ga v nastavitvah.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Na tej napravi ni koledarjev.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tej napravi';
+
+  @override
+  String get deviceCalendarSynced => 'Koledar je sinhroniziran';
 }

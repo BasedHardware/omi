@@ -181,7 +181,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '1d9b5a48e70979fd12523eaabde6243849adc6fa359c181ebf7ce2df8fb47e8f',
-    'database.conversations_v3.commit_projection': '04db024f991c5083e155dbf473e9b726879d0af531927627e499dbb7f03990bf',
+    'database.conversations_v3.commit_projection': 'f6d332b7068a3c5715a263b0fbee5019682a950dcb152d3f99cdcf24919702df',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -1057,6 +1057,16 @@ _add(
 _add(
     DriverEntry(
         'database.calendar_meetings.get_meetings_in_time_range', base={'uid': UID, 'start_time': T0, 'end_time': T1}
+    )
+)
+_add(
+    DriverEntry(
+        'database.calendar_meetings.mark_device_meetings_removed',
+        base={'uid': UID, 'calendar_source': 'ios_calendar', 'start_date': T0, 'end_date': T1, 'now': T0},
+        neutrals={
+            'live_event_ids': (set(), 'Python-only membership check after the bounded start_time range query'),
+            'scan_limit': _LIMIT,
+        },
     )
 )
 _add(
@@ -3795,7 +3805,8 @@ for entry in (
         'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
         'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
         'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
-        'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read.',
+        'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
+        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

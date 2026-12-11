@@ -506,7 +506,8 @@ def late_copy(rows, rid='b', seconds=5):
     )
 
 
-def test_the_loader_loads_a_set_aside_head_with_a_pending_recording_that_meets_its_time(monkeypatch):
+@pytest.mark.parametrize('reason', [BUDGET, DELETED])
+def test_the_loader_loads_a_set_aside_head_with_a_pending_recording_that_meets_its_time(monkeypatch, reason):
     monkeypatch.setattr(
         store, 'decode_row', lambda uid, snap: {**snap.to_dict(), '_v3_revision': 1} if snap.exists else None
     )
@@ -515,11 +516,13 @@ def test_the_loader_loads_a_set_aside_head_with_a_pending_recording_that_meets_i
     rows = {C + 'a': source('a', finished_at=AT + timedelta(seconds=30), v3_pending_since=AT)}
     late_copy(rows)
     healthy(rows)
-    rows[LEASE] = {**hold('a'), WHY: {'a': BUDGET}}
+    rows[LEASE] = {**hold('a'), WHY: {'a': reason}}
 
     def loaded():
         page = UnlockedPage()
         recordings, _, _ = store.load('u', pending_limit=1, unlocked_page=page, firestore_client=MemoryQuery(rows))
+        if page.fenced:
+            assert recordings['a']['transcript_segments'] == rows[C + 'a']['transcript_segments']
         return page.pending_ids, set(recordings), page.fenced
 
     # Never the copy without the head: the head is loaded with it.
@@ -531,7 +534,7 @@ def test_the_loader_loads_a_set_aside_head_with_a_pending_recording_that_meets_i
     late_copy(rows)
     rows[LEASE][WHY] = {}  # A size quarantine is not a head: its skip is unchanged.
     assert loaded() == (('b',), {'b'}, frozenset())
-    rows[LEASE][WHY] = {'a': BUDGET}
+    rows[LEASE][WHY] = {'a': reason}
     rows[C + 'a']['v3_pending'] = False  # The head landed meanwhile: nothing to load with the copy.
     assert loaded() == (('b',), {'b'}, frozenset())
 

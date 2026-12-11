@@ -62,7 +62,7 @@ from utils.other import storage
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from utils.conversations.v3 import silent_finish
+from utils.conversations.v3 import adoption, silent_finish
 from utils.conversations.v3 import (
     card_trace,
     Conflict,
@@ -570,7 +570,10 @@ def _size_detail(error, recordings, existing, rows):
 
 
 def _size_quarantine(reason, pending_limit, page, commit, oversized):
-    """The pending recordings a one-seed pass's rejected commit pins to its seed (SCA-2918), or ().
+    """The pending recordings a rejected commit sets aside for size (SCA-2918, #27655), or ().
+
+    A pending recording Firestore names is set aside on its own, on any pass. Otherwise only a one-seed pass
+    sets anything aside, through the seed attribution below.
 
     A one-seed park otherwise re-seeds the same oldest recording every backoff and freezes the owner's
     whole backlog behind it. Quarantine needs positive attribution: Firestore must name the oversize
@@ -582,11 +585,16 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     Recordings only loaded alongside (time siblings of unrelated rows) are not set aside. ``commit`` is the
     (recordings, existing rows, planned rows) of the rejected commit.
     """
-    if reason != 'document_too_large' or pending_limit != 1 or page is None or not size_quarantine_enabled():
-        return ()
-    if len(page.pending_ids) != 1 or oversized is None or not commit:
+    if reason != 'document_too_large' or not size_quarantine_enabled() or oversized is None or not commit:
         return ()
     recordings, existing, planned = commit
+    if (recordings.get(oversized) or {}).get('v3_pending'):
+        # Firestore named a pending recording itself: it has no room for the claims any plan of its speech adds,
+        # whichever seed or open window loaded it (#27655). It alone is set aside; while held, a closure that
+        # still loads it plans only its claimed lines (store.freeze_size_held), so it cannot block the pass again.
+        return (oversized,)
+    if pending_limit != 1 or page is None or len(page.pending_ids) != 1:
+        return ()
     (seed,) = page.pending_ids
     reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
     if seed not in recordings or oversized in reached:
@@ -1571,6 +1579,7 @@ async def reconcile(
     smaller_seeds = None
     unlocked_page = None
     unlocked_wake = None
+    adopt_rounds = 0
     try:
         finish_landing.observe_builder_run(finish_landed_at)
         # The reliability experiments below are read on this event loop, which answers from what was last
@@ -1805,17 +1814,12 @@ async def reconcile(
         )
 
         rows = await plan(ownership=ownership)
-        # A planned id that already exists outside the loaded closure is adopted as the prior once,
-        # never overwritten and never retried in a loop (each replan may cost outline work).
+        # A planned id stored outside the loaded closure is adopted as its prior, never overwritten (adoption.py).
         # Backfill never adopts: its rows are stamped backfilled and must not move a live conversation.
-        unseen = [] if derive else [row['id'] for row in rows if row['id'] not in existing]
-        batched = {'batched': True} if lean else {}
-        adopted = await run_blocking(db_executor, store.adoptable, uid, unseen, **batched) if unseen else {}
-        if adopted:
-            metrics.ADOPTED.inc(len(adopted))
-            logger.info('v3 reconcile adopted existing derived rows count=%d', len(adopted))
-            existing.update(adopted)
-            rows = await plan()
+        if not derive:
+            batched = {'batched': True} if lean else {}
+            read = partial(run_blocking, db_executor, store.adoptable, uid, **batched)
+            rows, adopt_rounds = await adoption.adopt(rows, existing, read, plan)
         if not (derive or on_open):
             # Experiment end_open_conversation: an End with live words and no stored speech gets its
             # conversation written by this pass (end_record). Off, nothing is read and nothing is added.
@@ -1970,6 +1974,9 @@ async def reconcile(
         if reason not in BLOCKED:
             metrics.safe_metric(lambda: metrics.RECONCILES.labels('error').inc())
             raise
+        if reason == 'target_exists':
+            # Adoption rounds that adopted a row before the commit refused (adoption.py): a count, never ids.
+            error.detail = ' '.join(filter(None, (getattr(error, 'detail', ''), f'adopt_rounds={adopt_rounds}')))
         smaller_seeds = None if on_open or derive else _smaller_seed_ceiling(error, unlocked_page, _seed_ceiling)
         if smaller_seeds is not None:
             # The locked-closure batch cap fails before any write, and fewer seeds of either kind may fit (Codex

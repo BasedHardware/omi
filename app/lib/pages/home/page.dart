@@ -67,6 +67,7 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
+import 'package:omi/services/integrations/device_calendar_service.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/first_run_launch.dart';
@@ -170,6 +171,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
       // Check actual system permission state — the SharedPreferences flag may
       // be stale (e.g. user granted via Settings > Permissions, or reinstall).
       final notifGranted = await Permission.notification.isGranted;
@@ -433,6 +436,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
 
       // Reload convos
       if (mounted) {

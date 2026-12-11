@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "प्रोसेसिंग की प्रतीक्षा में",
     "heldAudioWaitingStatus": "प्रोसेसिंग की प्रतीक्षा में",
     "heldAudioKeptNotice": "आपके फ़ोन पर सहेजा गया। हमारे सर्वर इसे 60 दिनों तक रखते हैं।",
-    "heldAudioUpgradeToProcess": "अभी प्रोसेस करने के लिए अपग्रेड करें"
+    "heldAudioUpgradeToProcess": "अभी प्रोसेस करने के लिए अपग्रेड करें",
+    "deviceCalendarTitle": "डिवाइस कैलेंडर",
+    "deviceCalendarConnectBody": "मीटिंग नोट्स और चैट के लिए इस डिवाइस के कैलेंडर सिंक करें।",
+    "deviceCalendarAccessOff": "कैलेंडर एक्सेस बंद है। इसे सेटिंग्स में चालू करें।",
+    "deviceCalendarNoCalendars": "इस डिवाइस पर कोई कैलेंडर नहीं है।",
+    "deviceCalendarOnThisDevice": "इस डिवाइस पर",
+    "deviceCalendarSynced": "कैलेंडर सिंक हो गया"
 }

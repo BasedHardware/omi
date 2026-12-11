@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "في انتظار المعالجة",
     "heldAudioWaitingStatus": "في انتظار المعالجة",
     "heldAudioKeptNotice": "محفوظ على هاتفك. تحتفظ به خوادمنا لمدة 60 يومًا.",
-    "heldAudioUpgradeToProcess": "الترقية للمعالجة الآن"
+    "heldAudioUpgradeToProcess": "الترقية للمعالجة الآن",
+    "deviceCalendarTitle": "تقويم الجهاز",
+    "deviceCalendarConnectBody": "مزامنة التقويمات من هذا الجهاز لملاحظات الاجتماعات والمحادثات.",
+    "deviceCalendarAccessOff": "الوصول إلى التقويم متوقف. فعّله من الإعدادات.",
+    "deviceCalendarNoCalendars": "لا توجد تقويمات على هذا الجهاز.",
+    "deviceCalendarOnThisDevice": "على هذا الجهاز",
+    "deviceCalendarSynced": "تمت مزامنة التقويم"
 }

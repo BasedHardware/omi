@@ -16932,4 +16932,22 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '端末が高温のため一時停止中';
+
+  @override
+  String get deviceCalendarTitle => 'デバイスカレンダー';
+
+  @override
+  String get deviceCalendarConnectBody => '会議メモとチャットのために、このデバイスのカレンダーを同期します。';
+
+  @override
+  String get deviceCalendarAccessOff => 'カレンダーへのアクセスがオフです。設定で有効にしてください。';
+
+  @override
+  String get deviceCalendarNoCalendars => 'このデバイスにカレンダーがありません。';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'このデバイス';
+
+  @override
+  String get deviceCalendarSynced => 'カレンダーを同期しました';
 }

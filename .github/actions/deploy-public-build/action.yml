@@ -2,11 +2,11 @@ name: Deploy public build
 description: Build, validate, and promote one browser application through a Cloud Run candidate; existing services use no-traffic and first creates receive initial traffic.
 inputs:
   product_source:
-    description: App-only immutable product commit; carrier identity is recorded separately.
+    description: Immutable product commit; carrier identity is recorded separately.
     required: false
     default: ${{ github.sha }}
   product_context:
-    description: App-only exact source archive used as Docker context.
+    description: Root of the exact product archive containing the declared Docker context and Dockerfile.
     required: false
     default: ''
   target:
@@ -118,13 +118,34 @@ runs:
           # explicit merge strategy below retains their live secret references.
         } >> "$GITHUB_OUTPUT"
 
+    - name: Compute immutable candidate identity
+      id: candidate
+      shell: bash
+      env:
+        PRODUCT_SOURCE: ${{ inputs.product_source }}
+      run: |
+        set -euo pipefail
+        source_sha="$PRODUCT_SOURCE"
+        [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
+        short_sha="${source_sha::7}"
+        revision_suffix="${short_sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        service='${{ steps.contract.outputs.service }}'
+        {
+          echo "sha=${source_sha}"
+          echo "short_sha=${short_sha}"
+          echo "revision_suffix=${revision_suffix}"
+          echo "revision=${service}-${revision_suffix}"
+          echo "tag=public-${{ inputs.target }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "image=gcr.io/${{ inputs.project_id }}/${service}:${short_sha}"
+        } >> "$GITHUB_OUTPUT"
+
     - name: Prepare reviewed public build inputs
       id: public-build
       uses: ./.github/actions/prepare-public-build
       with:
         target: ${{ inputs.target }}
         environment: ${{ inputs.environment }}
-        source_ref: ${{ inputs.target == 'app' && inputs.product_source || github.sha }}
+        source_ref: ${{ steps.candidate.outputs.sha }}
 
     - name: Validate deploy authentication inputs
       shell: bash
@@ -192,30 +213,6 @@ runs:
           exit 1
         fi
 
-    - name: Compute immutable candidate identity
-      id: candidate
-      shell: bash
-      env:
-        APP_PRODUCT_SOURCE: ${{ inputs.product_source }}
-      run: |
-        set -euo pipefail
-        source_sha="$GITHUB_SHA"
-        if [[ '${{ inputs.target }}' == app ]]; then
-          source_sha="$APP_PRODUCT_SOURCE"
-          [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]]
-        fi
-        short_sha="${source_sha::7}"
-        revision_suffix="${short_sha}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-        service='${{ steps.contract.outputs.service }}'
-        {
-          echo "sha=${source_sha}"
-          echo "short_sha=${short_sha}"
-          echo "revision_suffix=${revision_suffix}"
-          echo "revision=${service}-${revision_suffix}"
-          echo "tag=public-${{ inputs.target }}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          echo "image=gcr.io/${{ inputs.project_id }}/${service}:${short_sha}"
-        } >> "$GITHUB_OUTPUT"
-
     - name: Configure Docker authentication
       shell: bash
       run: gcloud auth configure-docker --quiet
@@ -224,14 +221,14 @@ runs:
       id: image-build
       uses: docker/build-push-action@v7
       with:
-        context: ${{ inputs.target == 'app' && inputs.product_context || steps.contract.outputs.build_context }}
-        file: ${{ inputs.target == 'app' && format('{0}/{1}', inputs.product_context, steps.contract.outputs.dockerfile) || steps.contract.outputs.dockerfile }}
+        context: ${{ inputs.product_context != '' && format('{0}/{1}', inputs.product_context, steps.contract.outputs.build_context) || steps.contract.outputs.build_context }}
+        file: ${{ inputs.product_context != '' && format('{0}/{1}', inputs.product_context, steps.contract.outputs.dockerfile) || steps.contract.outputs.dockerfile }}
         push: true
         platforms: ${{ steps.contract.outputs.platforms }}
         tags: ${{ steps.candidate.outputs.image }}
         labels: |
-          ${{ inputs.target == 'app' && format('org.opencontainers.image.revision={0}', steps.candidate.outputs.sha) || '' }}
-          ${{ inputs.target == 'app' && format('me.omi.carrier-source={0}', github.sha) || '' }}
+          ${{ inputs.product_context != '' && format('org.opencontainers.image.revision={0}', steps.candidate.outputs.sha) || '' }}
+          ${{ inputs.product_context != '' && format('me.omi.carrier-source={0}', github.sha) || '' }}
         build-args: |
           ${{ steps.public-build.outputs.build_args }}
           NEXT_PUBLIC_OMI_BUILD_SHA=${{ steps.candidate.outputs.sha }}

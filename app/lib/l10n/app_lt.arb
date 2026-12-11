@@ -5150,5 +5150,11 @@
     "heldAudioWaitingTitle": "Laukiama apdorojimo",
     "heldAudioWaitingStatus": "Laukiama apdorojimo",
     "heldAudioKeptNotice": "Išsaugota jūsų telefone. Mūsų serveriai jį saugo 60 dienų.",
-    "heldAudioUpgradeToProcess": "Atnaujinkite, kad apdorotumėte dabar"
+    "heldAudioUpgradeToProcess": "Atnaujinkite, kad apdorotumėte dabar",
+    "deviceCalendarTitle": "Įrenginio kalendorius",
+    "deviceCalendarConnectBody": "Sinchronizuokite šio įrenginio kalendorius susitikimų užrašams ir pokalbiams.",
+    "deviceCalendarAccessOff": "Prieiga prie kalendoriaus išjungta. Įjunkite ją Nustatymuose.",
+    "deviceCalendarNoCalendars": "Šiame įrenginyje nėra kalendorių.",
+    "deviceCalendarOnThisDevice": "Šiame įrenginyje",
+    "deviceCalendarSynced": "Kalendorius sinchronizuotas"
 }

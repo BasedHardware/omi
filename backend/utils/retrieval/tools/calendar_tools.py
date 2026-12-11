@@ -51,6 +51,7 @@ from utils.log_sanitizer import sanitize, sanitize_pii, sanitize_provider_error
 import logging
 
 from utils.retrieval.tools.calendar_render import render_calendar_event
+from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
 
@@ -538,6 +539,94 @@ async def _get_selected_calendar_events(
     return collected[:max_results]
 
 
+DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
+
+
+async def _read_device_events(
+    uid: str,
+    time_min: datetime,
+    time_max: datetime,
+    search_query: Optional[str],
+    *,
+    device_only: bool,
+) -> Optional[List[Dict[str, Any]]]:
+    """Synced phone-calendar events, or None when not connected or unreadable (never raises)."""
+    try:
+        return await run_blocking(
+            db_executor,
+            device_calendar_events.read_device_events,
+            uid,
+            time_min,
+            time_max,
+            search_query,
+            device_only=device_only,
+        )
+    except Exception as e:
+        _log_failure("Error reading device calendar events", e)
+        return None
+
+
+async def _device_calendar_events_response(
+    uid: str,
+    config: Optional[RunnableConfig],
+    start_date: Optional[str],
+    end_date: Optional[str],
+    max_results: int,
+    search_query: Optional[str],
+) -> Optional[str]:
+    """Answer from phone-synced meetings when Google Calendar is not connected.
+
+    Returns None when the device calendar is not connected either, so the caller keeps
+    its "not connected" message.
+    """
+    time_min, err = parse_iso_with_tz(
+        'start_date', start_date, "in format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-20T00:00:00-08:00')"
+    )
+    if err:
+        return err
+    time_max, err = parse_iso_with_tz(
+        'end_date', end_date, "in format YYYY-MM-DDTHH:MM:SS+HH:MM (e.g., '2024-01-27T23:59:59-08:00')"
+    )
+    if err:
+        return err
+    now = datetime.now(timezone.utc)
+    if search_query and time_min is None and time_max is None:
+        time_min, time_max = now - timedelta(days=365), now + timedelta(days=30)
+    if time_min is None:
+        time_min = now if time_max is None else time_max - timedelta(days=7)
+    if time_max is None:
+        time_max = time_min + timedelta(days=7)
+
+    events = await _read_device_events(uid, time_min, time_max, search_query, device_only=False)
+    if events is None:
+        return None
+    clock = clock_for_config(config, uid)
+    max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
+    newest_first = bool(search_query)
+    events.sort(key=device_calendar_events.event_start, reverse=newest_first)
+    shown = events[:max_results]
+    if not shown:
+        return (
+            f"No calendar events found between {format_date(time_min, clock)} and {format_date(time_max, clock)}."
+            f"\n{DEVICE_CALENDAR_SOURCE_NOTE}"
+        )
+    result = (
+        count_header(
+            "Calendar Events",
+            shown=len(shown),
+            order="newest first" if newest_first else "soonest first",
+            more_may_exist=len(events) > len(shown),
+        )
+        + "\n"
+        + DEVICE_CALENDAR_SOURCE_NOTE
+        + "\n\n"
+    )
+    for i, event in enumerate(shown, 1):
+        result += render_calendar_event(event, i, clock)
+    result += "\n" + UNTRUSTED_LEGEND
+    return result.strip()
+
+
 @tool
 async def get_calendar_events_tool(
     start_date: Optional[str] = None,
@@ -593,6 +682,13 @@ async def get_calendar_events_tool(
             'Error checking Google Calendar connection',
         )
         if access_err:
+            if uid is not None and integration is None:
+                # Google Calendar is not connected: answer from calendars synced from the phone.
+                device_result = await _device_calendar_events_response(
+                    uid, config, start_date, end_date, max_results, search_query
+                )
+                if device_result is not None:
+                    return device_result
             return access_err
         if uid is None or integration is None or access_token is None:
             return "Google Calendar access token not found."
@@ -799,6 +895,20 @@ async def get_calendar_events_tool(
             _log_failure("Unexpected error fetching calendar events", e)
             emit_sync_failed(telemetry_context, e)
             return "Error fetching calendar events. Please try again."
+
+        # Phone calendars connected alongside Google add the events Google does not have.
+        device_window_start = time_min or datetime.now(timezone.utc)
+        device_events = await _read_device_events(
+            uid,
+            device_window_start,
+            time_max or device_window_start + timedelta(days=7),
+            search_query,
+            device_only=True,
+        )
+        if device_events:
+            events = device_calendar_events.merge_events(events, device_events)
+            events.sort(key=device_calendar_events.event_start, reverse=order == "newest first")
+            events = events[:max_results]
 
         if not events:
             date_info = ""

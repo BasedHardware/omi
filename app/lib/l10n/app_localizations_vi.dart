@@ -17192,4 +17192,22 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Điện thoại nóng, tạm dừng';
+
+  @override
+  String get deviceCalendarTitle => 'Lịch trên thiết bị';
+
+  @override
+  String get deviceCalendarConnectBody => 'Đồng bộ lịch từ thiết bị này cho ghi chú cuộc họp và trò chuyện.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Quyền truy cập lịch đang tắt. Bật trong Cài đặt.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Không có lịch trên thiết bị này.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Trên thiết bị này';
+
+  @override
+  String get deviceCalendarSynced => 'Đã đồng bộ lịch';
 }

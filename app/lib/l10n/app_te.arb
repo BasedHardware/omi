@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "ప్రాసెస్ చేయడానికి వేచి ఉంది",
     "heldAudioWaitingStatus": "ప్రాసెస్ చేయడానికి వేచి ఉంది",
     "heldAudioKeptNotice": "మీ ఫోన్‌లో సేవ్ చేయబడింది. మా సర్వర్‌లు దీన్ని 60 రోజులు ఉంచుతాయి.",
-    "heldAudioUpgradeToProcess": "ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి"
+    "heldAudioUpgradeToProcess": "ఇప్పుడే ప్రాసెస్ చేయడానికి అప్‌గ్రేడ్ చేయండి",
+    "deviceCalendarTitle": "డివైస్ క్యాలెండర్",
+    "deviceCalendarConnectBody": "సమావేశ గమనికలు మరియు చాట్ కోసం ఈ డివైస్ నుండి క్యాలెండర్‌లను సమకాలీకరించండి.",
+    "deviceCalendarAccessOff": "క్యాలెండర్ యాక్సెస్ ఆఫ్ చేయబడింది. సెట్టింగ్‌లలో దీన్ని ఆన్ చేయండి.",
+    "deviceCalendarNoCalendars": "ఈ డివైస్‌లో క్యాలెండర్‌లు లేవు.",
+    "deviceCalendarOnThisDevice": "ఈ డివైస్‌లో",
+    "deviceCalendarSynced": "క్యాలెండర్ సమకాలీకరించబడింది"
 }

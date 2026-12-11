@@ -12656,5 +12656,11 @@
     "heldAudioWaitingTitle": "প্রসেস হওয়ার অপেক্ষায়",
     "heldAudioWaitingStatus": "প্রসেস হওয়ার অপেক্ষায়",
     "heldAudioKeptNotice": "আপনার ফোনে সংরক্ষিত। আমাদের সার্ভার এটিকে ৬০ দিন রাখে।",
-    "heldAudioUpgradeToProcess": "এখনই প্রসেস করতে আপগ্রেড করুন"
+    "heldAudioUpgradeToProcess": "এখনই প্রসেস করতে আপগ্রেড করুন",
+    "deviceCalendarTitle": "ডিভাইস ক্যালেন্ডার",
+    "deviceCalendarConnectBody": "মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।",
+    "deviceCalendarAccessOff": "ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।",
+    "deviceCalendarNoCalendars": "এই ডিভাইসে কোনো ক্যালেন্ডার নেই।",
+    "deviceCalendarOnThisDevice": "এই ডিভাইসে",
+    "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে"
 }
