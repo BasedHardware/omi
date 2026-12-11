@@ -109,6 +109,13 @@ spec:
   {{- if and $current (or .Values.autoscaling.enabled (hasKey .instance "fixedReplicas")) (not .instance.pinnedReplicas) }}
   {{- $replicas = dig "spec" "replicas" $replicas $current }}
   {{- end }}
+  {{- /* The fallback uses the primary's database and project below. Check the effective
+         replica count, including a live operator scale-up preserved across upgrades. */}}
+  {{- if and (eq .Values.stage "prod") (eq .instance.name (printf "%s-t4" .Release.Name)) (gt (int $replicas) 0) }}
+  {{- if has (trim (.Values.firestoreDatabaseId | default "")) (list "" "(default)") }}
+  {{- fail "active production T4 requires a named firestoreDatabaseId" }}
+  {{- end }}
+  {{- end }}
   # Keep the live count in Helm's manifest while HPA controls the scale subresource.
   # Omitting replicas defaults the Deployment to one before HPA reconciliation;
   # looking up the live value also prevents later Helm upgrades resetting HPA scale.

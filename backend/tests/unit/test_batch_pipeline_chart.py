@@ -593,6 +593,25 @@ def test_production_workloads_are_on_the_regional_database():
     assert set(firestore_database_by_workload(result).values()) == {'omi-uc1'}
 
 
+@pytest.mark.parametrize('replicas', [0, 1])
+def test_prod_t4_uses_the_primary_firestore_binding_even_while_dormant(replicas):
+    result = render_prod('--set', f't4Fallback.replicas={replicas}')
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
+    assert deployments['synthetic-worker-t4']['spec']['replicas'] == replicas
+    for name in ('synthetic-worker', 'synthetic-worker-t4'):
+        [worker] = [c for c in deployments[name]['spec']['template']['spec']['containers'] if c['name'] == 'worker']
+        for key, value in [('FIRESTORE_DATABASE_ID', 'omi-uc1'), ('OMI_CUSTOMER_DATA_PROJECT', 'based-hardware')]:
+            assert [entry.get('value') for entry in worker['env'] if entry['name'] == key] == [value], name
+
+
+@pytest.mark.parametrize('database', ['', '(default)', '  '])
+def test_active_prod_t4_refuses_default_firestore(database):
+    result = render_prod('--set', 't4Fallback.replicas=1', '--set-string', f'firestoreDatabaseId={database}')
+    assert result.returncode != 0
+    assert 'active production T4 requires a named firestoreDatabaseId' in result.stderr
+
+
 def test_rollback_value_returns_every_workload_to_the_default_database():
     result = render_prod('--set-string', 'firestoreDatabaseId=')
     assert result.returncode == 0, result.stderr
