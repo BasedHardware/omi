@@ -21,7 +21,7 @@ import stripe
 
 from utils.billing_reads import read_billing_db, read_billing_stripe, stripe_read
 from database.firestore_read_scope import request_read_budget
-from utils import screen_vector_entitlements
+from utils import screen_vector_entitlements, stripe_uid_heal
 
 import database.users as users_db
 import database.user_usage as user_usage_db
@@ -1183,8 +1183,24 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return None
+    found = _first_active_paid(uid, subs.data)
+    return found[0] if found else None
 
-    for sub in subs.data:
+
+def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
+    try:
+        subs = stripe_uid_heal.search_active(uid)
+    except Exception as e:
+        if request_read_budget.get() is not None:
+            raise
+        logger.error(f"[find_active_paid_subscription_by_uid] Stripe search failed: {type(e).__name__}")
+        return None
+    return _first_active_paid(uid, subs)
+
+
+def _first_active_paid(uid: str, subs: List[Any]) -> Optional[Tuple[Subscription, Any]]:
+    for sub in subs:
         d: Dict[str, Any] = sub.to_dict()  # type: ignore[reportDeprecated]  # stripe public serialization API
         sub_uid = d.get('metadata', {}).get('uid')
         if sub_uid and sub_uid != uid:
@@ -1199,7 +1215,7 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             continue
         if not is_paid_plan(plan):
             continue
-        return Subscription(
+        subscription = Subscription(
             plan=plan,
             status=SubscriptionStatus.active,
             stripe_subscription_id=d.get('id'),
@@ -1210,6 +1226,7 @@ def _find_active_paid_subscription_for_customer(uid: str, customer_id: str | Non
             prepaid=True if prepaid_code_redeem.prepaid_end(d) is not None else None,
             limits=get_plan_limits(plan),
         )
+        return subscription, d.get('customer')
     return None
 
 
@@ -1945,6 +1962,12 @@ async def reconcile_basic_plan_with_stripe(
         if active:
             await read_billing_db(_persist_reconciled_subscription, uid, active)
             return active
+        # The owner may pay on another Stripe customer; adopt that subscription and its customer (#27876).
+        claimed = await read_billing_db(stripe_uid_heal.claim, uid)
+        elsewhere = await read_billing_stripe(_find_active_paid_subscription_by_uid, uid) if claimed else None
+        if elsewhere:
+            await read_billing_db(_persist_reconciled_subscription, uid, elsewhere[0], elsewhere[1])
+            return elsewhere[0]
 
     except Exception as e:
         if request_read_budget.get() is not None:

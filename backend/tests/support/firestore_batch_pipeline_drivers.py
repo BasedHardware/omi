@@ -20,12 +20,6 @@ def _repair_age_orders(client):
     return patch.object(refactor_modes, 'record_seal_repair_age_order', side_effect=cycle((False, True)))
 
 
-def _direct_live_ready_transaction(client):
-    from utils.batch_pipeline import live_ready
-
-    return patch.object(live_ready, 'transactional', lambda read: read)
-
-
 def entries():
     namespaces = ['batch_pipeline_prod', 'batch_pipeline_dev']
     return (
@@ -202,7 +196,6 @@ def entries():
             'utils.batch_pipeline.live_ready.sample_live_ready',
             domains={'namespace': namespaces},
             neutrals={'now': (2000000000.0, 'fixed sample clock; query cutoffs only')},
-            patchers=(_direct_live_ready_transaction,),
         ),
         CoveredByEntry(
             'database.batch_pipeline_store.FirestoreStore.ready_for_capacity',
@@ -326,7 +319,7 @@ def entries():
             covered_by=('database.batch_pipeline_staging.unsettled',),
             reason='guarded scan (SCA-7909) pages the sole query through unsettled; rows run in transactions',
             expect_observed=False,
-            body_digest='010cc4e8ee09b6c4bb2926ccd3e7e49243ac8b2c05f8ec392da0a6f176582c55',
+            body_digest='4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
         ),
         DriverEntry(
             'database.batch_pipeline_staging.unsettled',
@@ -704,7 +697,7 @@ def entries():
             covered_by=('database.batch_pipeline_store.due_page',),
             reason='guarded promotion (SCA-7909) pages its waiting-state query through due_page; promotion uses document transactions',
             expect_observed=False,
-            body_digest='794f5c429ef476fc53db90cfd0bf0d365fd17f70bad39692c5316ce401264d75',
+            body_digest='6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
         ),
         DriverEntry(
             'database.batch_pipeline_store.due_page',

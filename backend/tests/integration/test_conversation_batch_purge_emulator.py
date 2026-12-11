@@ -569,13 +569,24 @@ def test_hold_before_artifact_unit_resume_erases_segment_only_artifact(monkeypat
             held.append(True)
         return rows
 
+    real_union = batch_pipeline_purge.queries.owner_artifacts
+
+    def union_then_hold(client, namespace, key, uid, *, after=None):
+        rows = real_union(client, namespace, key, uid, after=after)
+        if namespace == 'batch_pipeline_prod' and rows and not held:
+            legal_holds.place_legal_hold(plane.uid, issuer='admin', active=True)
+            held.append(True)
+        return rows
+
     monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_documents', page_then_hold)
+    monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_artifacts', union_then_hold)
     [(job, generation)] = _reconcile(monkeypatch)
     assert _quick(job, generation) == 'held'
     assert artifact.get().exists and objects_deleted == []
     assert [row.to_dict()['segment_id'] for row in _owed(plane, job)] == [segment]
 
     monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_documents', real_page)
+    monkeypatch.setattr(batch_pipeline_purge.queries, 'owner_artifacts', real_union)
     legal_holds.place_legal_hold(plane.uid, issuer='admin', active=False)
     [(job, generation)] = _redrive(monkeypatch, plane, job)
     assert _quick(job, generation) == 'purged'
@@ -944,6 +955,33 @@ def test_post_window_sweep_erases_a_late_commit_and_keeps_unrelated_rows(plane, 
     assert _results_left(plane, 'other-1') == 1
     assert completed._value.get() == before + 1
     assert _quick(job, generation) == 'missing'
+
+
+def test_filtered_execution_scan_pages_past_tied_execute_at_rows(plane, monkeypatch):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
+    now = datetime.now(timezone.utc)
+    execute_at = now - timedelta(minutes=20)
+    intents = plane.client.collection(late_sweeps.COLLECTION)
+    batch = plane.client.batch()
+    for index in range(late_sweeps.RESTRICTED_EXECUTE_SCAN):
+        batch.set(
+            intents.document(f'a-skipped-{index:04d}'),
+            {'uid': plane.uid, 'reason': 'recording_policy', 'execute_at': execute_at},
+        )
+    batch.commit()
+    intents.document('z-admitted').set({'uid': plane.uid, 'reason': 'account_deleted', 'execute_at': execute_at})
+
+    found = list(
+        late_sweeps._execution_candidates(
+            plane.client,
+            now,
+            cap=4,
+            reasons=frozenset({'account_deleted'}),
+        )
+    )
+
+    assert [event.id for event in found] == ['z-admitted']
 
 
 @pytest.mark.parametrize(

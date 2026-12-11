@@ -1199,9 +1199,12 @@ class Scheduler:
                     self.store.due(state, now, size), lambda segment_id: recover_one(segment_id, state, protected_ids)
                 ).read
             return scan.run(
-                lambda after, limit: page(state, now, min(limit, size), after),
+                lambda after, limit: page(state, now, limit, after),
                 lambda row: recover_one(row[0], state, protected_ids),
                 key=lambda row: (row[1], row[0]),
+                # The protected retry share fetches fewer ordinary rows (75 of 100): a full short page is
+                # not the end of the due rows.
+                page_size=min(size, scan.page_size),
             ).read
 
         for state in ('leased', 'retry'):

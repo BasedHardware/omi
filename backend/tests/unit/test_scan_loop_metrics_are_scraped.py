@@ -35,8 +35,8 @@ def _keep_regex(profile):
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
         'cloud_run_gmp_backend_sync.yaml',
-        # backend-integration runs the serving maintenance pass, including artifact cleanup (SCA-8001).
         'cloud_run_gmp_backend_integration.yaml',
+        'cloud_run_gmp_projection_pump.yaml',
     ),
 )
 @pytest.mark.parametrize('name', FAMILIES)

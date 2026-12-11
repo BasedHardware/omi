@@ -2970,7 +2970,7 @@ environments:
       ingress_name: prod-omi-llm-gateway
       env:
         DREAM_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+        LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
         FIRESTORE_DATABASE_ID:
           value: omi-uc1
           category: service_discovery
@@ -3059,7 +3059,7 @@ environments:
           SYNC_RECORD_DECODE_FAILURE_MEMO:
             value: 'true'
             category: ops_kill
-          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
+          FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0}',
             category: rollout}
           FSR_QUEUE_AGE_PUBLISHER: {value: '1', category: rollout}
           FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -4035,7 +4035,7 @@ environments:
             value: ''
           GO_QUEUE_ERASE_REQUIRED:
             source: literal
-            value: 'false'
+            value: 'true'
     region: us-central1
     desktop_backend:
       env:
@@ -4221,6 +4221,9 @@ environments:
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
+            CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+              secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+              version: '2'
             CONVERSATIONS_V3_LIVE_RECAP_COHORT:
               secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
               version: '1'
@@ -4428,7 +4431,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -4599,6 +4602,18 @@ environments:
               category: service_discovery
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
               category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
@@ -4926,7 +4941,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync:
           capabilities:
@@ -4966,6 +4981,9 @@ environments:
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
+            CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+              secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+              version: '2'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -5126,7 +5144,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -5294,6 +5312,18 @@ environments:
               category: service_discovery
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
               category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
@@ -5601,7 +5631,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           flags:
             --timeout: 3600s
           forbidden_env:
@@ -5655,6 +5685,9 @@ environments:
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
+            CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+              secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+              version: '2'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -5806,7 +5839,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":5,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":10,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":0,"usage_month_total":0,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":0,"bpp_owner_memo_enforce":0}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -5957,6 +5990,18 @@ environments:
               category: service_discovery
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
               category: service_auth
             FIRESTORE_DATABASE_ID:
               value: omi-uc1
@@ -6254,7 +6299,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           provisional: true
           forbidden_env:
           - SYNC_LEGACY_FRESH_ENABLED
@@ -6312,6 +6357,9 @@ environments:
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
+            CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+              secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+              version: '2'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -6462,7 +6510,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -6590,6 +6638,18 @@ environments:
             GO_BATCH_WORKERD_AUDIENCE:
               value: https://workerd-intake.internal.omi.me
               category: service_auth
+            GO_QUEUE_ERASE_URL:
+              value: https://workerd-erase.internal.omi.me/internal/v1/tenant-erase
+              category: service_discovery
+            GO_QUEUE_ERASE_AUDIENCE:
+              value: https://workerd-erase.internal.omi.me
+              category: service_auth
+            GO_QUEUE_ERASE_RECOVERY_SCHEMA:
+              value: public
+              category: service_discovery
+            GO_QUEUE_ERASE_RECOVERY_QUEUE_ID:
+              value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda
+              category: service_auth
             OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
             LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
             FIRESTORE_DATABASE_ID:
@@ -6714,6 +6774,21 @@ environments:
               category: config
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_WRITER:
+              value: enabled
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
+              value: open
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
+              value: '120'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
+              value: '0'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
+              value: allowlist_only
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
@@ -6881,7 +6956,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -6921,6 +6996,9 @@ environments:
             CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
               secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
               version: '1'
+            CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+              secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+              version: '2'
             SONIOX_API_KEY:
               secret: SONIOX_API_KEY
               version: latest
@@ -7070,7 +7148,7 @@ environments:
               category: service_discovery
             FIRESTORE_READ_LEDGER:
               value: '1'
-            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
+            FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"bpp_late_erasure_execute":10,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_bookmark":100,"conversation_list_bookmark_shadow":0,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}',
               category: rollout}
             FSR_QUEUE_AGE_PUBLISHER: {value: '0', category: rollout}
             FSR_QUEUE_AGE_LEASE_SECONDS: {value: '120', category: rollout}
@@ -7316,6 +7394,21 @@ environments:
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
               category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_WRITER:
+              value: enabled
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_STATE:
+              value: open
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
+              value: '120'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
+              value: '0'
+              category: config
+            BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
+              value: allowlist_only
+              category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7479,7 +7572,7 @@ environments:
             CONVERSATIONS_V3_BACKFILL_QUEUE:
               value: conversations-v3-backfill
               category: reliability
-            GO_QUEUE_ERASE_REQUIRED: {value: 'false', category: rollout}
+            GO_QUEUE_ERASE_REQUIRED: {value: 'true', category: rollout}
           forbidden_env:
           - SONIOX_ORDERED_FINALIZE
           - BATCH_HELD_POLL_SKIP_ENABLED
@@ -7497,6 +7590,10 @@ environments:
           - HOSTED_DIARIZATION_API_URL
           - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
+          - GO_QUEUE_ERASE_URL
+          - GO_QUEUE_ERASE_AUDIENCE
+          - GO_QUEUE_ERASE_RECOVERY_SCHEMA
+          - GO_QUEUE_ERASE_RECOVERY_QUEUE_ID
           - GO_BATCH_SESSION_EDGE_KEY
           - GO_BATCH_SESSION_UID_ALLOWLIST
           - GO_BATCH_WORKERD_URL
@@ -7801,7 +7898,7 @@ environments:
               category: lifecycle_email
               value: 'true'
             DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
-              value: 'false'
+              value: 'true'
               category: lifecycle_email
             FIRESTORE_DATABASE_ID:
               value: omi-uc1

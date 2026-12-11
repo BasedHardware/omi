@@ -14617,6 +14617,16 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'سالانه: ماهی $monthly در سال اول';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'پرداخت سالانه: $price برای سال اول، سپس سالانه $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'همان طرح، سالی یک بار پرداخت';
 
   @override
@@ -14628,10 +14638,23 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'سال اول';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return 'ماهی $monthly، سالانه $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'قابل پرداخت امروز';
 
   @override
   String get yearlySwitchRenews => 'تمدید';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date با $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'شامل اعتبار باقی‌ماندهٔ این ماه است.';
@@ -15593,6 +15616,13 @@ class AppLocalizationsFa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'سفارش ثبت شد. ایمیل خود را برای تأییدیه بررسی کنید.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'استفاده از کد پیش‌پرداخت';
+
+  @override
+  String get prepaidCodeOnlyDiscountError =>
+      'اینجا فقط کدهایی قابل استفاده هستند که هزینهٔ آن‌ها کامل از قبل پرداخت شده است.';
+
+  @override
   String get prepaidCodeEntry => 'کد دارید؟';
 
   @override
@@ -16022,7 +16052,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get homeLockedSubtitle => 'ایمن نگهداری شده · برای خواندن باز کنید';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'ایمن نگهداری شده تا زمان تمدید سهمیه شما';
+  String get homeLockedSubtitleNoPlans => 'ایمن نگه داشته شده · برای پردازش ارتقا دهید';
 
   @override
   String get homeTakingLonger => 'بیشتر از معمول طول می‌کشد';
@@ -16250,7 +16280,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'در فهرست نیست؟ آن را روشن کنید، نزدیک تلفن نگه دارید و سپس به‌عنوان دستگاهی جدید جفت‌سازی کنید.';
+      'دستگاه‌هایی که قبلاً روی این گوشی راه‌اندازی شده‌اند در فهرست بالا دیده می‌شوند و هنگام جفت‌کردن دستگاه جدید ظاهر نمی‌شوند. در فهرست نیست؟ آن را روشن کنید، نزدیک گوشی خود نگه دارید و سپس آن را جفت کنید.';
 
   @override
   String get voiceSetupTitle => 'به Omi یاد بدهید صداها را تشخیص دهد';
@@ -16424,6 +16454,18 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'در انتظار پردازش';
+
+  @override
+  String get heldAudioWaitingStatus => 'در انتظار پردازش';
+
+  @override
+  String get heldAudioKeptNotice => 'روی گوشی شما ذخیره شده است. سرورهای ما آن را ۶۰ روز نگه می‌دارند.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'برای پردازش فوری ارتقا دهید';
+
+  @override
   String get cloudHeldAudioBody => 'پردازش همین حالا از دقایق این ماه استفاده می‌کند؛ ابتدا جدیدترین‌ها.';
 
   @override
@@ -16446,16 +16488,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'چیزی برای پردازش در انتظار نیست';
 
   @override
-  String get onTheWayCloudHeldTitle => 'در انتظار تمدید دقایق شما';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'پس از تمدید دقایق شما در $date، رایگان پردازش می‌شود';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'پس از $date رایگان پردازش می‌شود';
   }
 
   @override
@@ -17139,4 +17173,34 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'حتماً. جمعه ساعت ۱۰ خالی است. تا چهارشنبه تماس بگیرید تا نگهش داریم.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'دانلود همه';
+
+  @override
+  String get captureCheckSttKey => 'بررسی کلید API';
+
+  @override
+  String get captureSttAudioRefused => 'بخشی از صدا رونویسی نشد';
+
+  @override
+  String get capturePhoneWarm => 'گوشی گرم، توقف موقت';
+
+  @override
+  String get deviceCalendarTitle => 'تقویم دستگاه';
+
+  @override
+  String get deviceCalendarConnectBody => 'تقویم‌های این دستگاه را برای یادداشت‌های جلسات و گفتگو همگام‌سازی کنید.';
+
+  @override
+  String get deviceCalendarAccessOff => 'دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'هیچ تقویمی در این دستگاه وجود ندارد.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'در این دستگاه';
+
+  @override
+  String get deviceCalendarSynced => 'تقویم همگام‌سازی شد';
 }

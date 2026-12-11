@@ -17,4 +17,4 @@ Release drains and reconciles Go-owned work before completing the handback to
 Python and rolling back the private listener. The protected install settings and
 seven-day staging lifecycle prefix are in the rollout handoff.
 
-[Batch session runtime contract](../../../../backend-go/internal/session/CONTRACT.md#runtime-binding) · [Batch worker admission refusals](../../listen_pusher_pipeline.mdx#batch-worker-admission-refusals) · [PR #27754](https://github.com/BasedHardware/omi/pull/27754)
+[Batch session runtime contract](../../../../backend-go/internal/session/CONTRACT.md#runtime-binding) · [Batch worker admission refusals](../batch-pipeline.md#batch-worker-admission-refusals) · [PR #27754](https://github.com/BasedHardware/omi/pull/27754)

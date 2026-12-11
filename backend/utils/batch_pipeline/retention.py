@@ -35,6 +35,7 @@ from database.batch_privacy_attempt import current_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_leader import LeaseGuard, LeaseLost
 from database.batch_pipeline_shadow_hook import mirror_refresh
+from database import guarded_scan
 from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
 
 from utils.batch_pipeline import cleanup_pace
@@ -537,6 +538,8 @@ class _CleanupState:
 
 
 CLEANUP = _CleanupState()
+# Tests that run cleanup against several stores start each one from its own checkpoint (none: the head).
+guarded_scan.on_reset_all(CLEANUP.reset)
 _storage: list[Any] = []
 _storage_lock = threading.Lock()
 

@@ -114,6 +114,22 @@ def test_held_rows_are_offered_first_on_the_next_pass():
     assert rows.fetches[-1] == (0, 'done') and rows.rows == [(1, 'held')]
 
 
+def test_a_held_row_on_the_last_page_is_where_the_next_pass_starts():
+    rows = Rows([*[(n, f'stay-{n:02}') for n in range(15)], (15, 'held'), *[(n, f'tail-{n}') for n in range(16, 20)]])
+    scan = GuardedScan('test_held_last_page', page_size=10, max_pages=2)
+    scan.run(rows.fetch, lambda row: Outcome.HELD if row[1] == 'held' else Outcome.STAYED, key)
+    assert scan.cursor == (14, 'stay-14')  # Read every page, but the held row is past where the pass started.
+
+
+def test_held_rows_that_fill_every_page_from_the_start_are_moved_past():
+    rows = Rows([(n, f'held-{n:02}') for n in range(25)])
+    scan = GuardedScan('test_held_full', page_size=10, max_pages=2)
+    scan.run(rows.fetch, lambda row: Outcome.HELD, key)
+    assert scan.cursor == (19, 'held-19')
+    scan.run(rows.fetch, lambda row: Outcome.HELD, key)
+    assert rows.fetches[-1] == (19, 'held-19') and scan.cursor is None  # Held from its start to the end: wrap.
+
+
 def test_a_stop_ends_the_pass_before_the_next_row_and_resumes_there():
     rows = Rows([(n, f'row-{n}') for n in range(5)])
     handled = []
@@ -179,8 +195,11 @@ def test_progress_metrics_and_timestamps():
         assert guarded_scan.ROWS.labels(loop='test_metrics', outcome=outcome)._value.get() == 1
     assert guarded_scan.LAST_PASS.labels(loop='test_metrics')._value.get() > 0
     assert guarded_scan.LAST_PROGRESS.labels(loop='test_metrics')._value.get() > 0
-    GuardedScan('test_metrics_idle', page_size=10, max_pages=1).run(Rows([(0, 'stay')]).fetch, lambda r: False, key)
-    assert guarded_scan.LAST_PROGRESS.labels(loop='test_metrics_idle')._value.get() == 0
+    idle = GuardedScan('test_metrics_idle', page_size=10, max_pages=1)
+    created = guarded_scan.LAST_PROGRESS.labels(loop='test_metrics_idle')._value.get()
+    assert created > 0  # Panel F4: exported from construction, so the no-progress rule can join on it.
+    idle.run(Rows([(0, 'stay')]).fetch, lambda r: False, key)
+    assert guarded_scan.LAST_PROGRESS.labels(loop='test_metrics_idle')._value.get() == created
 
 
 def test_run_rows_guards_a_hint_list():
@@ -208,3 +227,39 @@ def test_a_pass_that_leaves_due_rows_unread_counts_as_saturated():
     short.run(Rows([(n, f'stay-{n:03}') for n in range(15)]).fetch, lambda row: False, key)
     short.run_rows(['a'], lambda row: False)
     assert saturated('test_unsaturated') == 0
+
+
+def test_a_capped_fetch_that_returns_a_full_page_keeps_paging():
+    """Panel F1: the protected retry share fetches 75 ordinary rows; 75 staying rows are not the end."""
+    rows = Rows([*[(n, f'stay-{n:03d}') for n in range(75)], (100, 'work')])
+    done = []
+
+    def handle(row):
+        if row[1] == 'work':
+            done.append(row)
+            return True
+        return False
+
+    scan = GuardedScan('test_capped_fetch', page_size=100, max_pages=2)
+    result = scan.run(lambda after, limit: rows.fetch(after, limit), handle, key, page_size=75)
+    assert done == [(100, 'work')] and result.pages == 2 and rows.fetches == [None, (74, 'stay-074')]
+
+
+def test_reset_all_cursors_starts_every_scan_at_the_head():
+    rows = Rows([(n, f'stay-{n}') for n in range(4)])
+    scan = GuardedScan('test_reset_all', page_size=2, max_pages=1)
+    scan.run(rows.fetch, lambda row: False, key)
+    assert scan.cursor is not None
+    guarded_scan.reset_all_cursors()
+    assert scan.cursor is None
+
+
+def test_a_pass_can_override_the_page_count_and_progress_budget():
+    """A caller that reads its bounds at pass time (the overflow pump's module knobs) gets exactly them."""
+    rows = Rows([(n, f'go-{n}') for n in range(5)])
+    scan = GuardedScan('test_pass_bounds', page_size=100, max_pages=4, progress_budget=400)
+    result = scan.run(rows.fetch, lambda row: True, key, page_size=2, max_pages=1, progress_budget=2)
+    assert (result.pages, result.read, result.progressed, result.complete) == (1, 2, 2, False)
+    assert scan.cursor == (1, 'go-1')
+    second = scan.run(rows.fetch, lambda row: True, key, page_size=2, max_pages=1, progress_budget=2)
+    assert (second.read, rows.fetches[-1]) == (2, (1, 'go-1'))

@@ -17,11 +17,11 @@ All eight now use `backend/database/guarded_scan.py`:
 | --- | --- | --- |
 | `staging_reaper` | `database/batch_pipeline_staging.py` | 2 x 100 |
 | `artifact_cleanup` | `utils/batch_pipeline/retention.py` | 3 x 100 |
-| `vendor_overflow_pump` | `utils/batch_pipeline/overflow_pump.py` | 4 x 100 (was 8 with no cursor) |
+| `vendor_overflow_pump` | `utils/batch_pipeline/overflow_pump.py` | 4 x 100 (was 8 with no cursor); rows that moved, settled or were privacy-deferred (#27965) do not end the pass early |
 | `batch_retry_recovery`, `batch_lease_recovery` | `utils/batch_pipeline/scheduler.py` | 2 x 100; hints guarded |
 | `record_recovery_promotion` | `database/batch_pipeline_store.py` | 2 x 100 |
 | `record_seal_sweeper` | `utils/batch_pipeline/record_seal_sweeper.py` | 4 x discovery limit per run; cursor kept in `{namespace}_control/record_seal_sweeper_cursor` across runs |
-| `account_deletion_reconcile` | `services/users/account_deletion.py`, `database/users.py` | fair share per status |
+| `account_deletion_reconcile` | `services/users/account_deletion.py`, `database/users.py` | fair share per status; a full lane rotates past the last record it handed out (process-local) |
 | `summary_auto_retry`, `final_pass_retry` | `utils/conversations/` | 4 x 25; 3 x 100 |
 
 Data fixes that are not behind the kill switch:

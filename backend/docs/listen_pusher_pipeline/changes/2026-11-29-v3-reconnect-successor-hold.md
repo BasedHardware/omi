@@ -5,7 +5,7 @@
 The v3 builder keeps the open stretch open while a recording after one of its sources may still carry its
 speech. Before, only a rotation-sealed recording (`v3_rotation_cap_seconds`) did this, rotation is off in prod,
 and the hold applied only when that source spoke last. Contract:
-[Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3),
+[Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3),
 `CONVERSATIONS_V3_CAPTURE_CONTINUITY` (default `on`; `off` restores the old rule).
 
 `database/conversations_v3.py` `_mark_successor_pending`:

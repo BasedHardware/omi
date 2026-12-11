@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,9 +17,22 @@ from testing.listen_pusher_stack import run as stack_runner
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # Unbounded `apt-get` against the hosted-runner Azure mirror can stall with no
-# output until the job ceiling. The hermetic gauntlets must keep Acquire
+# output until the job ceiling, so the hermetic gauntlets keep Acquire
 # retries/timeouts on both update and install, plus a step-level timeout.
-_BOUNDED_APT_GET = 'sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+_APT_ACQUIRE_BOUNDS = '-o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10'
+
+# The install must not read the runner's own apt sources: on ubuntu-26.04 image
+# 20261207.23.1 some AWS runners boot with an empty
+# /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501), which
+# made `apt-get install redis-server` fail with "no installation candidate".
+# Each step therefore generates its source list and passes an apt config that
+# disables /etc/apt/sources.list.d.
+_REDIS_APT_CONFIG = '-c "$RUNNER_TEMP/redis-apt.conf"'
+_REDIS_APT_UPDATE = f'sudo apt-get {_REDIS_APT_CONFIG} {_APT_ACQUIRE_BOUNDS} update'
+_REDIS_APT_INSTALL = (
+    f'sudo env DEBIAN_FRONTEND=noninteractive apt-get {_REDIS_APT_CONFIG} '
+    f'{_APT_ACQUIRE_BOUNDS} install --yes redis-server'
+)
 
 
 @pytest.mark.parametrize('value', ['0', '301', 'nan', 'inf'])
@@ -55,8 +66,9 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
     assert 'for attempt in 1 2 3' in job
     assert 'uses: actions/setup-java@v5' in job
     assert "java-version: '21'" in job
-    assert f'{_BOUNDED_APT_GET} update' in job
-    assert f'{_BOUNDED_APT_GET} install --yes redis-server' in job
+    assert _REDIS_APT_UPDATE in job
+    assert _REDIS_APT_INSTALL in job
+    assert 'Dir::Etc::sourceparts "-"' in job
     assert 'timeout-minutes: 5' in job
     assert 'npm run test:listen-pusher-stack:emulator -- --state-dir "$RUNNER_TEMP/listen-pusher-stack"' in job
     assert 'name: Show listen gauntlet process diagnostics on failure' in job
@@ -201,9 +213,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
-        '\n  replay-harness-phase0a-gauntlet:\n', 1
-    )[0]
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  hermetic-e2e-merge-group:\n', 1)[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
@@ -281,8 +291,9 @@ def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
 def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
 
-    assert workflow.count(f'{_BOUNDED_APT_GET} update') == 3
-    assert workflow.count(f'{_BOUNDED_APT_GET} install --yes redis-server') == 3
+    assert workflow.count(_REDIS_APT_UPDATE) == 2
+    assert workflow.count(_REDIS_APT_INSTALL) == 2
+    assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
 
 
@@ -320,72 +331,10 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
             s.close()
 
 
-@pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
-@pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
-def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
-    """Execute the workflow shell against a depth-one merge, without network."""
-
-    def git(cwd, *args):
-        return subprocess.check_output(['git', '-C', str(cwd), *args], text=True).strip()
-
-    source = tmp_path / 'source'
-    source.mkdir()
-    git(source, 'init', '-b', 'main')
-    identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    # A `.github` tree exists at the base so the scope job's sparse pattern
-    # materializes something to check.
-    (source / '.github' / 'workflows').mkdir(parents=True)
-    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
-    git(source, 'add', '.')
-    git(source, *identity, 'commit', '-m', 'base')
-    base = git(source, 'rev-parse', 'HEAD')
-    git(source, 'checkout', '-b', 'pr-merge')
-    changed = source / changed_path
-    changed.parent.mkdir()
-    changed.write_text('probe\n')
-    git(source, 'add', '.')
-    git(source, *identity, 'commit', '-m', 'change')
-    # Model a PR merge ref whose first parent is main, as actions/checkout sees it.
-    git(source, 'checkout', '-b', 'merge', base)
-    git(source, *identity, 'merge', '--no-ff', 'pr-merge', '-m', 'merge')
-    checkout = tmp_path / 'checkout'
-    subprocess.run(
-        ['git', 'clone', '--no-local', '--depth=1', '--branch=merge', str(source), str(checkout)], check=True
-    )
-    assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
-    expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
-    workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
-    steps = action['runs']['steps']
-    fetch = next(step['run'] for step in steps if step.get('name') == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
-    output = tmp_path / 'output'
-    environment = os.environ | {
-        'EVENT_NAME': event,
-        'PR_BASE_REF': 'main',
-        'MERGE_GROUP_BASE_SHA': base,
-        'FULL_CI': 'true',
-        'NIGHTLY_MAIN_SHA': '',
-        'GITHUB_OUTPUT': str(output),
-    }
-    subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)
-    if event == 'merge_group':
-        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
-    else:
-        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'false'
-    result = subprocess.run(
-        ['bash', '-e', '-c', scope],
-        cwd=checkout,
-        env=environment | {'PR_BASE_REF': 'origin/main'},
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=15,
-    )
-    assert result.stdout.strip() == expected
-    assert f'applies={applies}' in output.read_text().splitlines()
-    assert not git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr-merge')
+# The merge-group scope-fetch fixture lives in
+# .github/scripts/test_detect_changes_scope_fetch.py: it guards the CI workflow
+# shell, and the deterministic manifest runs it in a job that installs only
+# pyyaml, so it cannot be a pytest node here.
 
 
 class _TimingOutFinalizeClient:
@@ -429,11 +378,11 @@ def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
 
 
 def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
-    """The burst budget must cover the retry chain the scenario deliberately creates.
+    """Runner speed must not fail the burst.
 
-    Four parties race one finalization-intent transaction, so a healthy run costs
-    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
-    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    A 15s budget produced intermittent `httpx.ReadTimeout` flakes on shared
+    runners while four parties raced one finalization-intent transaction. The
+    harness now admits them one at a time (listener_app.py); the budget stays wide.
     """
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner
