@@ -1,0 +1,272 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner/frame_requests/frame-expired": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "0"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_state": {
+            "stringValue": "not_required"
+          },
+          "conversation_id": {
+            "stringValue": "test-conversation"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "synthetic-dedupe"
+          },
+          "dedupe_window": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "test-desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-10T00:01:00Z"
+          },
+          "request_id": {
+            "stringValue": "frame-expired"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-screen-owner"
+          }
+        }
+      },
+      "users/uid-test-screen-owner/frame_requests/frame-other": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "0"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_state": {
+            "stringValue": "not_required"
+          },
+          "conversation_id": {
+            "stringValue": "test-conversation"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "synthetic-dedupe"
+          },
+          "dedupe_window": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "second-desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-10T01:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "frame-other"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-screen-owner"
+          }
+        }
+      },
+      "users/uid-test-screen-owner/frame_requests/frame-ready": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "0"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_state": {
+            "stringValue": "not_required"
+          },
+          "conversation_id": {
+            "stringValue": "test-conversation"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "synthetic-dedupe"
+          },
+          "dedupe_window": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "test-desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-10T01:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "frame-ready"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-screen-owner"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-pending-device-scope",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "request-device"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "requests": [
+        {
+          "account_generation": 0,
+          "attached_at": null,
+          "attempt_number": 0,
+          "byte_count": 0,
+          "claimed_at": null,
+          "cleanup_attempts": 0,
+          "cleanup_next_attempt_at": null,
+          "cleanup_state": "not_required",
+          "content_type": null,
+          "conversation_id": "test-conversation",
+          "created_at": "2026-12-10T00:00:00Z",
+          "dedupe_key": "synthetic-dedupe",
+          "dedupe_window": 0,
+          "device_id": "test-desktop",
+          "expires_at": "2026-12-10T01:00:00Z",
+          "request_id": "frame-ready",
+          "screenshot_id": null,
+          "state": "requested",
+          "storage_id": null,
+          "terminal_reason": null,
+          "uid": "uid-test-screen-owner",
+          "uploaded_at": null
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-screen-owner/frame_requests/frame-expired": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "0"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_next_attempt_at": {
+            "timestampValue": "2026-12-10T00:01:00Z"
+          },
+          "cleanup_state": {
+            "stringValue": "not_required"
+          },
+          "conversation_id": {
+            "stringValue": "test-conversation"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "synthetic-dedupe"
+          },
+          "dedupe_window": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "test-desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-10T00:01:00Z"
+          },
+          "request_id": {
+            "stringValue": "frame-expired"
+          },
+          "state": {
+            "stringValue": "pruned"
+          },
+          "terminal_reason": {
+            "stringValue": "retention_expired"
+          },
+          "uid": {
+            "stringValue": "uid-test-screen-owner"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/frame-requests/pending",
+    "query": [
+      [
+        "device_id",
+        "test-desktop"
+      ]
+    ]
+  }
+}

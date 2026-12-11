@@ -1,0 +1,201 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner/frame_requests/frame-ready": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "attempt_number": {
+            "integerValue": "0"
+          },
+          "byte_count": {
+            "integerValue": "0"
+          },
+          "cleanup_attempts": {
+            "integerValue": "0"
+          },
+          "cleanup_state": {
+            "stringValue": "not_required"
+          },
+          "conversation_id": {
+            "stringValue": "test-conversation"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-10T00:00:00Z"
+          },
+          "dedupe_key": {
+            "stringValue": "synthetic-dedupe"
+          },
+          "dedupe_window": {
+            "integerValue": "0"
+          },
+          "device_id": {
+            "stringValue": "test-desktop"
+          },
+          "expires_at": {
+            "timestampValue": "2026-12-10T01:00:00Z"
+          },
+          "request_id": {
+            "stringValue": "frame-ready"
+          },
+          "state": {
+            "stringValue": "requested"
+          },
+          "uid": {
+            "stringValue": "uid-test-screen-owner"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-sync-upsert",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "activity-sync"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "frame_requests": [
+        {
+          "account_generation": 0,
+          "conversation_id": "test-conversation",
+          "device_id": "test-desktop",
+          "expires_at": "2026-12-10T01:00:00+00:00",
+          "request_id": "frame-ready",
+          "state": "requested"
+        }
+      ],
+      "last_id": 9,
+      "synced": 2
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-screen-owner/screen_activity/test-desktop-1": {
+        "fields": {
+          "accountGeneration": {
+            "integerValue": "0"
+          },
+          "appName": {
+            "stringValue": "Browser"
+          },
+          "captureEligible": {
+            "booleanValue": false
+          },
+          "clientDeviceId": {
+            "stringValue": "test-desktop"
+          },
+          "deviceRetentionSeconds": {
+            "integerValue": "60"
+          },
+          "localScreenshotId": {
+            "stringValue": "1"
+          },
+          "ocrText": {
+            "stringValue": ""
+          },
+          "timestamp": {
+            "stringValue": "2026-12-10 00:03:10.000"
+          },
+          "windowTitle": {
+            "stringValue": ""
+          }
+        }
+      },
+      "users/uid-test-screen-owner/screen_activity/test-desktop-9": {
+        "fields": {
+          "accountGeneration": {
+            "integerValue": "0"
+          },
+          "appName": {
+            "stringValue": "Editor"
+          },
+          "captureEligible": {
+            "booleanValue": true
+          },
+          "clientDeviceId": {
+            "stringValue": "test-desktop"
+          },
+          "deviceName": {
+            "stringValue": "Synthetic Mac"
+          },
+          "deviceRetentionSeconds": {
+            "integerValue": "60"
+          },
+          "localScreenshotId": {
+            "stringValue": "9"
+          },
+          "ocrText": {
+            "stringValue": "Synthetic text"
+          },
+          "timestamp": {
+            "stringValue": "2026-12-10 00:03:05.000"
+          },
+          "windowTitle": {
+            "stringValue": "Synthetic file"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "json": {
+      "deviceRetentionSeconds": 60,
+      "rows": [
+        {
+          "appName": "Before",
+          "clientDeviceId": "test-desktop",
+          "id": 9,
+          "timestamp": "2026-12-10T01:03:04.125+01:00"
+        },
+        {
+          "appName": "Editor",
+          "captureEligible": true,
+          "clientDeviceId": "test-desktop",
+          "deviceName": "Synthetic Mac",
+          "id": 9,
+          "ocrText": "Synthetic text",
+          "timestamp": "2026-12-10T00:03:05Z",
+          "windowTitle": "Synthetic file"
+        },
+        {
+          "appName": "Browser",
+          "clientDeviceId": "test-desktop",
+          "id": 1,
+          "timestamp": "2026-12-10T00:03:10Z"
+        }
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/screen-activity/sync",
+    "query": []
+  }
+}

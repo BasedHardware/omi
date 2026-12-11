@@ -1,0 +1,71 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {},
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-upload-missing-file",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "request-device"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": null,
+          "loc": [
+            "body",
+            "file"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/frame-requests/frame-ready/upload",
+    "query": [
+      [
+        "device_id",
+        "test-desktop"
+      ],
+      [
+        "account_generation",
+        "0"
+      ]
+    ]
+  }
+}

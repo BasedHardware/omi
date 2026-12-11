@@ -77,10 +77,15 @@ func (s Store) deleteFrames(tx *docstore.Tx, req deletion) ([]screenframes.Objec
 		return nil, screenframes.StoredSet{}, err
 	}
 	rev, adjudicated, selection := frameState(row, req.bucket)
-	if err := tx.Update(ref, map[string]any{revisionField(req.bucket): rev + 1}); err != nil {
+	if err := updateConversation(tx, req.owner, req.conversation, ref, map[string]any{revisionField(req.bucket): rev + 1}); err != nil {
 		return nil, screenframes.StoredSet{}, err
 	}
-	if !enabled {
+	// Python bumps the revision with a merge that rotates the batch privacy
+	// memo. Preserve the memo invalidation with the owner-fenced update.
+	if err := tx.RotateBatchPrivacyToken(req.owner); err != nil {
+		return nil, screenframes.StoredSet{}, err
+	}
+	if !enabled && req.frame != "" {
 		return objects, screenframes.StoredSet{}, nil
 	}
 	return objects, screenframes.StoredSet{Owner: req.owner, Revision: rev + 1,

@@ -10,13 +10,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
@@ -214,5 +217,63 @@ func TestScreenshotSettingsAndSharedAudienceGateSigning(t *testing.T) {
 	r.want(t, http.MethodDelete, "/v1/conversations/note/screenshots/frame-one", testOwner, "", http.StatusOK)
 	if r.bench.Exists(t, conv+"/screen_frames/frame-one") {
 		t.Fatal("deleted frame remains in Firestore")
+	}
+}
+
+func TestFrameCustodyDoesNotRepeatFirestoreWrites(t *testing.T) {
+	r := makeRig(t)
+	r.seed(t, "users/"+testOwner+"/conversations/note", map[string]any{"id": "note"})
+	row := createFrame(t, r)
+	r.want(t, http.MethodPost, "/v1/frame-requests/"+row.ID+"/state", testOwner,
+		`{"device_id":"desktop","state":"claimed"}`, http.StatusOK)
+
+	// The SDK's implicit emulator connection bypasses the accounting interceptor.
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(r.bench.Raw.Doc("users/"+testOwner).Path, "/")[1]
+	var receiptWrites, conversationWrites atomic.Int64
+	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(string, string, string, int) {},
+		Write: func(collection, op, _ string) {
+			if collection == "other" && op == "set" {
+				receiptWrites.Add(1)
+			}
+			if collection == "users/conversations" && op == "update" {
+				conversationWrites.Add(1)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	adapter := Store{Docs: store, Clock: r.store.Clock}
+	call := apitest.CallForTest(t, testOwner)
+	device := screenframes.Device{ID: "desktop"}
+	const temporary = "temporary-fixture"
+	if err := adapter.ReserveUpload(t.Context(), call, row.ID, device, temporary, 77); err != nil {
+		t.Fatal(err)
+	}
+	if got := receiptWrites.Load(); got != 1 {
+		t.Fatalf("upload reservation committed %d receipt writes, want 1", got)
+	}
+	if _, err := adapter.CommitUpload(t.Context(), call, row.ID, device, temporary, 77); err != nil {
+		t.Fatal(err)
+	}
+	promotion := screenframes.Promotion{Device: device, Conversation: "note"}
+	if _, err := adapter.ReservePromotion(t.Context(), call, row.ID, promotion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := adapter.Attach(t.Context(), call, row.ID, promotion, permanentKey(row.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if got := conversationWrites.Load(); got != 1 {
+		t.Fatalf("promotion committed %d conversation updates, want 1", got)
 	}
 }

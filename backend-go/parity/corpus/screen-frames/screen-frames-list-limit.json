@@ -1,0 +1,102 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T00:01:00Z",
+    "firestore": {
+      "users/uid-test-screen-owner/screen_activity/1": {
+        "fields": {
+          "appName": {
+            "stringValue": "Editor"
+          },
+          "ocrText": {
+            "stringValue": "Synthetic screen text"
+          },
+          "timestamp": {
+            "stringValue": "2026-12-10 23:59:59.999"
+          }
+        }
+      },
+      "users/uid-test-screen-owner/screen_activity/2": {
+        "fields": {
+          "appName": {
+            "stringValue": "Browser"
+          },
+          "ocrText": {
+            "stringValue": "Synthetic screen text"
+          },
+          "timestamp": {
+            "stringValue": "2026-12-11 00:00:00.000"
+          }
+        }
+      }
+    },
+    "id_seed": 42,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "screen-frames-list-limit",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "activity-day"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "le": 5000
+          },
+          "input": "5001",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be less than or equal to 5000",
+          "type": "less_than_equal"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "screen-frames",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-screen-owner"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/screen-activity",
+    "query": [
+      [
+        "date",
+        "2026-12-10"
+      ],
+      [
+        "limit",
+        "5001"
+      ]
+    ]
+  }
+}
