@@ -1,0 +1,72 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          },
+          "summary_covers_through": {
+            "integerValue": "42"
+          },
+          "v3_native_manual_notes_visibility": {
+            "stringValue": "visible"
+          },
+          "v3_notes_written": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "cw-summary-clear-native",
+  "normalize": [],
+  "rules": [],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": {
+      "content": " "
+    },
+    "method": "PATCH",
+    "path": "/v1/conversations/note/summary",
+    "query": []
+  }
+}

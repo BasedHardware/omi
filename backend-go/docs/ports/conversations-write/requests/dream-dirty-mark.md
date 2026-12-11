@@ -28,3 +28,8 @@ transaction:
 
 Go calls `Plan` before its first write and `Stage` after deciding to write. Until the port exists,
 the routes stay on Python.
+
+Slice 1 passes the verified tenant ID and fenced transaction to `Plan`,
+rather than capturing `apix.Call` in the retriable closure. The transaction
+has already checked the call and owner binding. `Plan` returns a prepared
+mark whose `Stage(tx, conversationID)` is called in the write phase.
