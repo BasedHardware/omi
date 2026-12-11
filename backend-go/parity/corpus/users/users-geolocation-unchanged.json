@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {
+      "users:uid-test-users:geolocation": "{\"latitude\":1,\"longitude\":2}"
+    },
+    "redis_observe": [
+      "users:uid-test-users:geolocation"
+    ]
+  },
+  "id": "users-geolocation-unchanged",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "users.geolocation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "message": "Location not changed significantly.",
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_after": {
+      "users:uid-test-users:geolocation": "{\"latitude\":1,\"longitude\":2}"
+    },
+    "status": 200
+  },
+  "unit": "users",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "latitude": 1.00001,
+      "longitude": 2
+    },
+    "method": "PATCH",
+    "path": "/v1/users/geolocation",
+    "query": []
+  }
+}
