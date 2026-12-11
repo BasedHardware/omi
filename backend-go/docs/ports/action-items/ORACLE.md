@@ -1,15 +1,15 @@
 # Action-items oracle
 
 Round 9 integration base `08132ca50cdc4c366d2d6e3e55a9dea72c2f53aa`.
-The 85 Python recordings retain their original outcomes from `455c07b9e7d7`.
+The 85 Round 9 Python recordings keep their original outcomes. Six additional cases were recorded against the same Python sources at `455c07b9e7d7`.
 
 ## Replay
 
 ```text
-PARITY unit=action-items score=0.99 passed=84 total=85 failed=1 errors=0 unexplained=6 cost_over=0 rules_uncovered=0 stale=0 executed=85 comparisons=2321 python=455c07b9e7d7 harness=4dc67ce48a18
+PARITY unit=action-items score=0.99 passed=90 total=91 failed=1 errors=0 unexplained=6 cost_over=0 rules_uncovered=0 stale=0 executed=91 comparisons=2682 python=455c07b9e7d7 harness=4dc67ce48a18
 ```
 
-Both reorder cases carry `D1`. The comparator credits only the transaction's
+The cases that write a reorder carry `D1`. The comparator credits only the transaction's
 metered deletion-marker read. Every other read stays in the comparison.
 
 All 12 vector-routing cases pass. Parityd drains the real Postgres effects
@@ -28,13 +28,34 @@ Write mounts the route. The full mutation gate requires that clean baseline.
 
 ## Verification
 
-The comparator caught all 382 of 382 applied mutations in `make parity-selftest UNIT=action-items`.
-The full source-mutation command generated 20 mutants and refused to replay them
+One `omi-heavy run --wait 5400` at `f3d4aeb261b3` passed the build, vet and
+architecture checks, the API and adapter lint (0 issues), and their race tests with
+local Postgres, Firestore and Redis. Lanecheck reported 0 violations against the
+Round 9 base.
+
+```text
+SELFTEST unit=action-items mutations=11 cases=94 applied=407 detected=407 missed=0
+```
+
+The full source-mutation command generated 20 mutants and stopped before replay
 because the retained conversation DELETE fixture keeps the baseline below 1.00.
+
+
+A temporary archive of the verified head simulated the Captain's transfer by
+excluding only that case from the Action Items manifest. The archive used the
+same frozen harness and the other 90 Python recordings.
+
+```text
+PARITY unit=action-items score=1.00 passed=90 total=90 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=90 comparisons=2672 python=455c07b9e7d7 harness=4dc67ce48a18 mutants_killed=17/20
+```
+
+Zero must-kill mutants survived. The three survivors duplicated queue opening,
+the task link check, or activation. This diagnostic measures the corpus
+sensitivity after transfer. The checked-in full gate still stops at 90/91.
 
 ## Corpus
 
-85 `parity-case/v1` files (floor 40), under `parity/corpus/action-items/`. The
+91 `parity-case/v1` files (floor 40), under `parity/corpus/action-items/`. The
 recorder owns each `then` and the manifest. Requests use synthetic accounts and
 IDs. Fixture IDs on disk have the `action-items-` prefix.
 
@@ -43,14 +64,14 @@ response, Firestore changes, provider effects and metered cost with Python.
 
 | Rule id | Cases | What it covers |
 | --- | --- | --- |
-| `action-items.list`, `.rank`, `.paginate`, `.client` | 13, 1, 1, 1 | default order, each `completed` bucket, conversation, created and due ranges, limit and offset with `has_more`, limit over 500, backwards range, locked description truncated, malformed row skipped, the stale Windows client |
+| `action-items.list`, `.rank`, `.paginate`, `.client` | 17, 4, 1, 1 | cache validators, Unicode ETags, reversed due range, default order, each `completed` bucket, conversation, created and due ranges, limit and offset with `has_more`, limit over 500, backwards range, locked description truncated, malformed row skipped, the stale Windows client |
 | `action-items.get`, `.normalize`, `.project` | 10, 2, 3 | full row, old row with no `completed`, string timestamps, malformed row, missing, soft-deleted, locked, plain and enhanced owners |
 | `action-items.access` | 10 | missing, soft-deleted and locked on get, update, delete and share |
-| `action-items.create`, `.due`, `.source`, `.idempotency` | 12, 3, 2, 2 | minimal, due instant, naive `due_at`, `due` against `due_at`, status against `completed`, source conversation visible and missing, the same title twice with no key, a retried key |
+| `action-items.create`, `.due`, `.source`, `.idempotency` | 12, 4, 2, 2 | minimal, due instant, naive `due_at`, `due` against `due_at`, status against `completed`, source conversation visible and missing, the same title twice with no key, a retried key |
 | `action-items.batch-create` | 3 | two rows, empty, one invalid row |
-| `action-items.update`, `.lifecycle` | 9, 1 | trimmed description, clear due, complete by status, unchanged, null description, no known field, missing, locked |
+| `action-items.update`, `.lifecycle` | 10, 1 | trimmed description, set or clear due, complete by status, unchanged, null description, no known field, missing, locked |
 | `action-items.toggle` | 5 | complete, reopen, already complete keeps its first time, missing query, shared completion |
-| `action-items.reorder`, `.sync` | 4, 3 | basic, missing and no-op ids, indent out of range; mixed, clears due, empty |
+| `action-items.reorder`, `.sync` | 5, 3 | basic, numeric strings, missing and no-op ids, indent out of range; mixed, clears due, empty |
 | `action-items.delete`, `.batch-delete`, `.conversation-delete` | 3, 5, 1 | missing, locked, basic, missing ids reported, locked refused, no ids |
 | `action-items.ids`, `.pending-sync`, `.search` | 2, 1, 2 | census, one bucket; sync rows; search validation |
 | `action-items.conversation-items`, `.gate`, `.conversation-count` | 4, 3, 2 | visible, missing, deleted and locked conversation; counts and empty counts |
@@ -59,7 +80,7 @@ response, Firestore changes, provider effects and metered cost with Python.
 | `action-items.fence` (D1) | 4 | create, update, batch update and batch delete for an owner being deleted |
 | `action-items.effects` (D2), D7 | 3, 1 | the effects after quiesce for create, delete and a shared completion; one embedding per request identity |
 
-A case can carry several rule ids, so the counts add to more than 85.
+A case can carry several rule ids, so the counts add to more than 91.
 
 ## Cost table
 
