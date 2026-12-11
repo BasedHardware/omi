@@ -38,6 +38,7 @@ INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
 BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
+BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
 END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
@@ -59,6 +60,10 @@ GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
+    BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY: (
+        'Bind staged Python results to their object generation and retire the reservation at attach. '
+        'Off, new attachments leave result reservations to the staging reaper.'
+    ),
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
         'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
