@@ -21,3 +21,14 @@ the changes.
 The Python oracle includes Home invalidation on successful edits. Go parity
 requires resolving that contract with the Home owner. The captain owns any `expect_go` entries for approved
 departures.
+
+## Replay
+
+Python source `02637f6a4fba`, harness `199c96a6807e`. Go passed 19 of 52
+cases (0.37), with 33 failures and zero execution errors or cost overruns.
+The comparator self-test detected all 241 injected differences. Go mutation
+testing is gated on parity reaching 1.00.
+
+The remaining differences include the held R1/R2 mounts, Home invalidation,
+intent and fence departures, and the opaque R5 event revision. The frozen
+generated-ID rule accepts hyphenated UUIDs. R5 persists a 32-hex revision.
