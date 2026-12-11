@@ -95,8 +95,11 @@ type unitFactory func(k *Kit) (Mount, error)
 var registered = map[string]unitFactory{
 	"conversations-read":  mountConversationsRead,
 	"conversations-write": mountConversationsWrite,
+	"edge":                mountEdge,
 	"memories":            mountMemories,
 	"pilot":               mountPilot,
+	"telemetry":           mountTelemetry,
+	"updates":             mountUpdates,
 	"users":               mountUsers,
 }
 
