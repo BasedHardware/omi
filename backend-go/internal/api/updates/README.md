@@ -4,9 +4,39 @@ The Go port of `backend/routers/firmware.py` and `backend/routers/updates.py` (2
 departures from Python and the crash and race table: [`docs/ports/updates/DESIGN.md`](../../../docs/ports/updates/DESIGN.md).
 What is verified and how: [`docs/ports/updates/ORACLE.md`](../../../docs/ports/updates/ORACLE.md).
 
-State of this directory: `rules/` is complete and tested. The handlers, routes, ports and
-`unit.go` are not written yet: they import `internal/platform/apix`, which lane `gp-01-apix`
-has not published.
+State of this directory: `rules/` is complete and tested. Twelve of the 21 routes are built on
+`internal/platform/apix`: the three firmware routes, the eight public desktop routes and
+`POST /v2/desktop/clear-cache`. The nine routes that write or read release documents (register,
+get, promote, admission, break-glass, promote-candidate, reserve, preview publish and delist)
+are not built: their rules are in `rules/`, their store needs a non-tenant document API
+(`docs/ports/updates/requests/docstore-global.md`).
+
+`apix` is type stubs on `origin/go-port/integration` today (`Server.Mount` and `apitest.Handler`
+answer "not built yet"), so the tests here call each route's `Handle` with an `apix.Input` and an
+`apix.CallForTest` call: decode, handler and encode run for real; authentication, the body
+bound and the error mapping are the shell's and are not exercised.
+
+## Routes and handlers
+
+`unit.go` is the route table (`Unit(Ports)`), `ports.go` what the unit needs from outside,
+`reasons.go` its closed reasons, `decode.go` the query rules, and `firmware.go`, `desktop.go`,
+`misc.go` the handlers: load facts through a port, call a rule, encode.
+
+| Rule | Test |
+| --- | --- |
+| The three firmware routes answer every recorded request as the Python routes do: status, detail and body. | `TestFirmwareRoutesAnswerAsThePythonRoutesForEveryRecordedRequest` |
+| The appcast, the download pages and the Windows feed answer every recorded request as the Python routes do, byte for byte, with Python's cache headers; the rollback mode reads no pointer. | `TestDesktopRoutesAnswerAsThePythonRoutesForEveryRecordedRequest`, `TestPagesAreServedWithPythonsContentTypes` |
+| When the release list cannot be read, every route that depends on it answers 503 with `Retry-After: 60` and reason `releases_unavailable`; it never answers "nothing" (U1). | `TestWhenTheReleaseListIsUnavailableEveryRouteSaysAskAgainAndNeverNothing` |
+| When GitHub answers and has nothing, the answer is Python's 404 with its own reason (U3). | `TestWhenTheReleaseListIsEmptyTheAnswerIsPythonsNothing` |
+| A channel with a pointer is served while GitHub is down; a channel whose answer would rest on the unreadable list says ask again, never an empty feed. | `TestAChannelServedFromItsPointerIsAnsweredWhileGitHubIsDownAndTheOtherChannelSaysAskAgain` |
+| With a pointer for both channels no release list is read (U6); only macOS reads pointers (U7); one request loads a list at most once. | `TestWhenBothChannelsHaveAPointerTheStableFeedReadsNoReleaseList`, `TestOnlyMacOSReadsPointers`, `TestOneRequestLoadsAReleaseListAtMostOnce` |
+| A request that ended is left to the shell; it is not answered as "unavailable". | `TestARequestThatEndedIsLeftToTheShellNotAnsweredAsUnavailable` |
+| A missing required parameter is a 422 naming each one in order, before anything is read. | `TestARequestMissingARequiredParameterIsRefusedBeforeAnythingIsRead` |
+| A parameter outside its closed set is a 422; a repeated parameter's last value wins; a value with a final newline is outside the set (U11). | `TestAParameterOutsideItsSetIsRefusedAndTheLastValueWins`, `TestAValueWithAFinalNewlineIsOutsideTheSetAndRefused` |
+| A preview route serves Python's landing page with `no-store`; an unknown or malformed name is 404 and a malformed one never reaches the store; a digest matches in any case. | `TestPreviewRoutesServeTheLandingPageOrNotFound` |
+| The update policy answers every recorded document, platform and build as Python; an unreadable policy is the default one, and the maintenance notice overlays macOS only. | `TestUpdatePolicyRouteAnswersAsPythonForEveryRecordedDocumentPlatformAndBuild`, `TestAnUnreadablePolicyIsTheDefaultPolicyAndTheNoticeStillOverlaysIt` |
+| Clearing the cache clears once and reports a failure with its own reason. | `TestClearCacheClearsOnceAndReportsAFailure` |
+| Every route is declared once with a full policy; the newest-firmware check accepts an account or none and reads only the app channel header; reasons are declared once and are not the shell's; the unit does not build without every port. | `TestEveryRouteIsDeclaredOnceWithAFullPolicy`, `TestTheNewestFirmwareCheckAcceptsAnAccountOrNoneAndReadsOnlyTheChannelHeader`, `TestReasonsAreDeclaredOnceAndNeverReuseAShellReason`, `TestTheUnitDoesNotBuildWithoutEveryPortAndAMode` |
 
 ## rules/
 

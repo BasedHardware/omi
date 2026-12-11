@@ -24,11 +24,14 @@ Read this section if you are another lane; the rest is the reasoning.
 
   ```go
   type builder struct {
-      Docs  *docstore.Store // nil when apid only prints (-print-env, -print-routes)
-      Redis *redisx.Client  // nil when apid only prints
-      Queue *queue.Store    // nil in wave 0: see "The queue" below
-      Clock clock.Clock
-      Log   *slog.Logger
+      Docs     *docstore.Store       // nil when apid only prints (-print-env, -print-routes)
+      FlagDocs *docstore.Store       // the flag database; nil when printing or not configured
+      Redis    *redisx.Client        // nil when apid only prints
+      Queue    *queue.Store          // nil in wave 0: see "The queue" below
+      Metrics  prometheus.Registerer // a unit's own series; nil when apid only prints
+      Gatherer prometheus.Gatherer   // every series of the process; nil when apid only prints
+      Clock    clock.Clock
+      Log      *slog.Logger
   }
   // Env is the only way a mount file reads configuration. It records the key against the
   // unit being mounted; -print-env prints the record.
@@ -37,7 +40,8 @@ Read this section if you are another lane; the rest is the reasoning.
 
   A mount function does no I/O, reads every key it needs **before** it validates any (so a
   missing key does not hide the keys after it from `-print-env`), and must not dereference
-  `Docs`, `Redis` or `Queue`: it passes them to adapter constructors, which store them.
+  `Docs`, `FlagDocs`, `Redis`, `Queue`, `Metrics` or `Gatherer`: it passes them to adapter
+  constructors, which store them, and guards a nil before putting one in an interface field.
 - **Never commit `cmd/apid/units_gen.go`.** It is generated here from the mount files present.
 - **Docs.** `internal/api/<dir>` needs `docs/ports/<unit>/DESIGN.md` with headings
   `Implicit state` and `Crash and race table`, where `<unit>` is `<dir>` or `<dir>` with
@@ -115,8 +119,8 @@ the Python baseline. For the branch itself the number is local: merge rounds who
 | State | Why it is safe, or what makes it explicit |
 | --- | --- |
 | **The integration branch.** Who may write it is a convention, not a server rule: GitHub does not protect `go-port/integration` | Explicit record: every commit on it is a commit of `lane/gp-00-captain` (ancestor-or-equal), pushed second. A round begins by fetching it and refusing to continue if `origin/go-port/integration` is not an ancestor of the local lane branch: a foreign commit is then visible, named in the round file, and merged or reported, never overwritten (no force) |
-| **A half-finished round.** A merge is local until pushed | Nothing is pushed until the round's last step. `origin/go-port/integration` therefore only ever moves from one fully checked state to the next. What a dead round leaves is local: an in-progress merge (`MERGE_HEAD`) or unpushed merge commits on the lane branch. The next round starts with `git status` and `git log origin/lane/gp-00-captain..HEAD`; an in-progress merge is aborted, unpushed commits are re-checked before any push |
-| **Each lane's last seen head.** Detecting a rewritten branch needs the previous head | Two records. The remote-tracking ref `refs/remotes/origin/lane/<lane>`, which the round's fetch updates with a non-forcing refspec, so Git itself rejects a non-fast-forward update; and the `seen` column of `docs/ports/README.md`, committed each round, which survives a lost worktree. A lane whose `seen` SHA is not an ancestor of its new head is refused |
+| **A half-finished round.** A merge is local until pushed | Nothing is pushed until every lane of the round has been merged or refused on its checks (build, archcheck, quick tests), so `origin/go-port/integration` only moves between states that passed them; the full `make check` follows the push (see "Merge procedure"). What a dead round leaves is local: an in-progress merge (`MERGE_HEAD`) or unpushed merge commits on the lane branch. The next round starts with `git status` and `git log origin/lane/gp-00-captain..HEAD`; an in-progress merge is aborted, unpushed commits are re-checked before any push |
+| **Each lane's last seen head.** Detecting a rewritten branch needs the previous head | The record is `docs/ports/integration/seen.tsv`, committed each round, which survives a lost worktree: a lane whose seen SHA is not an ancestor of its new head is refused (`ownscheck.sh`). The round's fetch also uses a non-forcing refspec, but that is only a second line: every lane's worktree on this host shares the same remote-tracking refs, and another session's ordinary fetch force-updates them |
 | **`units_gen.go` freshness.** A generated file can lag the mount files | `TestMountListIsFresh` runs `mountgen -check` and fails `make check`; the round regenerates after every merge. Lanes never commit the file, so there is one writer |
 | **`go.sum` drift against `origin/main`.** Another program can add a dependency on `main` | Every round merges `origin/main` first, then `go build ./...`; a dependency this lane adds is one commit with its reason. `go.mod`/`go.sum` are never hand-merged: on conflict take both requirement sets and run `go mod tidy`, then build |
 | **`mount` order.** Units mount in generated order | Sorted by function name; `apix.Server.Mount` refuses duplicate method+pattern, so order cannot change which handler serves a route |
@@ -250,6 +254,23 @@ nothing and exits 1 when the file on disk differs; `TestMountListIsFresh` runs i
   `Store.ScanGlobal(ctx, scan GroupScan) ([]ScanRow, error)`. Both refuse `users` and
   `account_deletions` (and any path under them) with `ErrPath` before any RPC; `ScanGlobal`
   keeps `ScanCollection`'s bounds (limit 1 to 500, projection required). Emulator tests.
+- `docstore/global_read.go` also has `Store.ScanGlobalChildren(ctx, parent Ref, scan)`: one
+  page of a collection directly under a non-tenant document (`trends/{id}/topics`), with the
+  same refusals, asked for by the edge unit; and `Store.CountGlobalChildren(ctx, parent,
+  collection, filters...)`, one aggregation count over such a collection, asked for by the
+  apps-catalog unit.
+- `docstore/global_tx.go`: `Store.Global(ctx, fn func(*GlobalTx) error)` with `Get`, `Create`,
+  `Set`, `Update`, `Delete`. The contracts name only the two reads; four units need a
+  multi-document commit on documents no account owns (release pointers, announcements,
+  telemetry aggregates, an unattributed gateway attempt), and without it their routes answer
+  `503` or do not exist. It reads no deletion marker, so it is held to a **closed allow-list**
+  of root collections (the switch `globalTransactional`, each entry citing its Python writer)
+  and to documents directly in them; anything else is `ErrPath` before any call. The read
+  side refuses two roots; the write side lists twelve, because a write path that skips the
+  fence must not be able to reach a collection nobody examined. Rollback: revert the commit;
+  the four adapters keep their fail-closed stand-ins.
+- `docstore/tx_count.go`: `Tx.CountChildren`, an aggregation count inside a fenced
+  transaction, with `Tx.ScanChildren`'s scope checks. Asked for by the folders unit.
 - `redisx/cmd_keys.go`: `SetEX`, `SetNX`, `GetDel`, `Del`, `Incr`, `Expire`, `TTL` over `Do`,
   each mapping an unexpected reply shape to `CallError{KindRejected, "UNEXPECTED"}` as `Get`
   does.
@@ -257,29 +278,47 @@ nothing and exits 1 when the file on disk differs; `TestMountListIsFresh` runs i
 ### Merge procedure
 
 A round runs when the coordinating thread asks, and once after the shared additions land.
+The mechanical steps are `docs/ports/integration/round.sh`; the numbers are its subcommands.
 
-1. `git status` clean and no merge in progress; `git fetch origin main go-port/integration`;
-   `origin/go-port/integration` must be an ancestor of `HEAD`.
-2. `git fetch origin 'refs/heads/lane/gp-*:refs/remotes/origin/lane/gp-*'` and the same for
-   `lane/wave0-cloud-harness`, without `+`: a rewritten branch is rejected by Git and recorded.
-3. `git merge origin/main` (never a rebase). `git diff --name-only origin/main HEAD` must list
-   only swarm paths (`docs/ports/integration/lanes.tsv` is the list).
-4. For each lane with new commits, in wave-table order: the `seen` SHA must be an ancestor of
-   the new head; ownership check (`go run ./tools/parity lanecheck -base HEAD -head
-   origin/lane/<lane> -unit <unit>` once the harness is merged, `docs/ports/integration/ownscheck.sh
-   <lane>` before that and for lanes with no registry entry); `git merge --no-ff`;
-   `go run ./tools/mountgen ./cmd/apid`; `go build ./...`; `make arch`; the lane's package
-   tests; `make parity UNIT=<unit>` and `make parity-rerecord UNIT=<unit>` once the harness
-   exists, through `omi-heavy`. On any failure: `git merge --abort`, or revert that one merge,
-   write `rounds/<UTC timestamp>.md` saying what the owner must change, and go on. A lane is
-   never fixed here.
-5. Act on new `docs/ports/*/requests/*.md`: make the shared-file change the contracts allow,
-   or answer in `answers/<unit>-<name>.md`.
-6. Rebuild `docs/port-map.yaml` (append each unit's `sources.yaml` under its unit name; the
-   `finalization` and `batch` families stay byte-identical) and `docs/ports/README.md` (one
-   row per unit).
-7. `omi-heavy run -- make check` once; record the outcome in the round file.
-8. Push `lane/gp-00-captain`, then the same commit to `go-port/integration`. Never force.
+1. `round.sh begin`: the worktree is clean and no merge is in progress; fetch `origin/main` and
+   `origin/go-port/integration`, which must be an ancestor of `HEAD`; fetch the lane branches
+   with a non-forcing refspec; `git merge origin/main` (never a rebase); every path that
+   differs from `origin/main` must be inside some lane's Owns (`lanes.tsv`).
+2. `round.sh lane <lane>`, in `lanes.tsv` order (the wave table's). The lane's last seen head
+   (`seen.tsv`) must be an ancestor of its new head, and every path that merging it would
+   change on this branch must be inside its Owns (`ownscheck.sh`; `go run ./tools/parity
+   lanecheck` as well once the harness is merged). Then `git merge --no-ff --no-commit`, regenerate `cmd/apid/units_gen.go` into the
+   same merge, `go build ./...`, archcheck, `go vet` and the quick tests of the lane's packages
+   and of `cmd/apid`. Only then is the merge committed. Any failure aborts the merge, so a
+   refused lane leaves no commit to revert, and the verdict line says what failed.
+3. Read new `docs/ports/*/requests/*.md`: make the shared-file change the contracts allow, or
+   answer in `answers/<unit>-<name>.md`. An answer that does not close its request says
+   `Status: open`.
+4. `round.sh finish`: `seen.tsv`, `docs/ports/README.md` (one row per lane) and
+   `docs/port-map.yaml` (the file as on `origin/main`, then each unit's `sources.yaml` list
+   under its unit name).
+5. Write `rounds/<UTC timestamp>.md`: merged, refused with what the owner must change,
+   requests, notes. A lane is never fixed here.
+6. Push `lane/gp-00-captain`, then the same commit to `go-port/integration`, from a clean
+   worktree checked out at that commit. Never force.
+7. `make -k check` through `omi-heavy` on exactly the pushed commit, in a worktree used for
+   nothing else, and append the outcome to the round file. With the harness merged,
+   `make parity UNIT=<unit>` and `make parity-rerecord UNIT=<unit>` for each merged unit.
+
+Two things about this procedure were decided by the host, not by preference:
+
+- **The push comes before `make check` finishes.** On 2026-12-10 the host's heavy queue held
+  17 to 19 waiting jobs behind four slots; a round that waited for `make check` would have
+  kept the merged shell from every lane for an hour or more. So a round is pushed on the
+  per-lane checks of step 2, and `make check` is the audit that follows. If a test, `go vet`
+  or archcheck fails in a merged lane's package, that lane's merge is reverted in the next
+  push and the round file says so (re-merging that lane later starts by reverting the
+  revert). A failure of the linters alone reverts nothing: the findings are named to their
+  owners in the round file and fixed on the lanes' branches (coordinating thread,
+  2026-12-10, after round 1 found 17 findings in two merged lanes with every test passing).
+- **`make check` on macOS needs `TMPDIR` in its resolved form** (`/private/var/...`):
+  `tools/replay`'s `TestFixtureDirectorySymlinkIsResolved`, unchanged from `origin/main`, fails
+  when `TMPDIR` is the `/var/...` symlink. That is an environment setting, not a skipped test.
 
 ### Corrections to the contracts found while building
 
@@ -325,6 +364,29 @@ exit=1
 
 The same script accepts the eleven lane branches pushed at that time except
 `wave0-cloud-harness`, which carries its own copy of `backend-go/parity/units.json`.
+
+**Changed before round 2: the check measures the merge, not a merge base.** The brief's
+by-hand command diffs a lane's head against `git merge-base HEAD <lane>`. Once a lane has
+merged the integration branch and a round has merged the lane, the two branches have more
+than one merge base, and that diff lists this lane's own files as the other lane's changes:
+before round 2 it refused `gp-13-updates` for `tools/mountgen/main.go` and five more files it
+had only merged. `ownscheck.sh` now takes the trial merge of the lane into `HEAD`
+(`git merge-tree --write-tree`, which writes no ref and touches no file) and checks every
+path where that tree differs from `HEAD`. It is the same question, "what would this lane
+change here", asked of the merge itself; a conflict is reported as a refusal too. The scratch
+commit again, at round 2:
+
+```
+$ backend-go/docs/ports/integration/ownscheck.sh gp-19-folders afb82a8a817f1083d4120b33e147811b3018924d
+REFUSED gp-19-folders: history rewritten: 373f8ec2d98767884b221f7cb17b020160335097 (last seen) is not an ancestor of afb82a8a817f1083d4120b33e147811b3018924d
+REFUSED gp-19-folders: conflicts with HEAD: backend-go/cmd/apid/units_gen.go
+REFUSED gp-19-folders: outside its Owns: backend-go/cmd/apid/units_gen.go
+REFUSED gp-19-folders: outside its Owns: backend-go/go.mod
+exit=1
+```
+
+It runs after `round.sh begin` has merged `origin/main`: a lane that is ahead of this branch
+on `main` would otherwise show `main`'s changes as its own.
 
 ETA: 7 hours of lane time for steps 1 to 5 (archcheck 2.5, mountgen and `cmd/apid` 2.5 once
 `gp-01-apix`'s types are merged, shared additions 1, DESIGN and registry 1), then about 0.75

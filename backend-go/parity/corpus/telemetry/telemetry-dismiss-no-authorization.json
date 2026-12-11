@@ -1,0 +1,29 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {},
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-dismiss-no-authorization",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "announcements-dismiss",
+  "auth"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [],
+  "json": {},
+  "method": "POST",
+  "path": "/v1/announcements/general-1/dismiss",
+  "query": []
+ }
+}

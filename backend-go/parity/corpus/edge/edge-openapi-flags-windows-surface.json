@@ -1,0 +1,45 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-openapi-flags-windows-surface",
+  "normalize": [],
+  "rules": [
+    "edge.flags.unconfigured",
+    "openapi"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ],
+      [
+        "x-app-platform",
+        "android"
+      ],
+      [
+        "x-app-version",
+        "1.0.0"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/flags",
+    "query": [
+      [
+        "surface",
+        "windows"
+      ]
+    ]
+  }
+}

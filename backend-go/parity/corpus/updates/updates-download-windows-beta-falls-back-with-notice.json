@@ -1,0 +1,61 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases"
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v1.3.0-windows/omi-setup.exe",
+                  "name": "omi-setup.exe"
+                },
+                {
+                  "browser_download_url": "https://github.com/BasedHardware/omi/releases/download/v1.3.0-windows/latest.yml",
+                  "name": "latest.yml"
+                }
+              ],
+              "body": "",
+              "draft": false,
+              "prerelease": true,
+              "published_at": "2026-12-05T00:00:00Z",
+              "tag_name": "v1.3.0-windows"
+            }
+          ],
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "updates-download-windows-beta-falls-back-with-notice",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "download-windows"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/desktop/download/windows",
+    "query": [
+      [
+        "channel",
+        "beta"
+      ]
+    ]
+  }
+}

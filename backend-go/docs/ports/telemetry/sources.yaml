@@ -1,0 +1,32 @@
+# Exact repo-relative Python source paths the telemetry unit ports (lane gp-14-telemetry).
+# A change to any of them is a port task for internal/api/telemetry or
+# internal/adapters/telemetrystore. Read at origin/main e9e08bd04a0830f85bf77a0f7e02686989cde551.
+#
+# Shared with other units, listed because a rule or a verbatim copy here depends on it:
+#   backend/database/redis_db.py   the rate reservation Lua script (telemetrystore/limiter.go)
+#   backend/utils/product_metrics.py   sanitize_app_build (rules/feedback.go)
+- backend/config/client_telemetry.py
+- backend/config/fleet_telemetry.py
+- backend/database/announcements.py
+- backend/database/client_telemetry.py
+- backend/database/client_telemetry_ops.py
+- backend/database/csat.py
+- backend/database/device_signals.py
+- backend/database/feedback.py
+- backend/database/redis_db.py
+- backend/models/announcement.py
+- backend/models/feedback.py
+- backend/routers/announcements.py
+- backend/routers/client_telemetry.py
+- backend/routers/csat.py
+- backend/routers/email_preferences.py
+- backend/routers/fleet_telemetry.py
+- backend/routers/mobile_feedback.py
+- backend/telemetry/fleet_registry.json
+- backend/telemetry/fleet_schema.json
+- backend/utils/client_telemetry_metrics.py
+- backend/utils/email/lifecycle.py
+- backend/utils/home_rows_metric.py
+- backend/utils/maintenance_notice.py
+- backend/utils/observability/fleet.py
+- backend/utils/product_metrics.py

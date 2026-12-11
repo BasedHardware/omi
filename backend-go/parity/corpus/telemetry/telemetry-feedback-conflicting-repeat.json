@@ -1,0 +1,125 @@
+{
+ "expect_go": null,
+ "given": {
+  "clock": "2026-12-10T12:00:30Z",
+  "faults": [],
+  "firestore": {
+   "feedback_events/mobile-feedback-ca60ba8809ceac0bc1ae718bf5bd0cb9330a30e19c14d82bcf4237a4f3c8810d": {
+    "fields": {
+     "app_build": {
+      "stringValue": "240"
+     },
+     "app_version": {
+      "stringValue": "1.0.5+240"
+     },
+     "created_at": {
+      "timestampValue": "2026-12-09T08:00:00Z"
+     },
+     "feedback_id": {
+      "stringValue": "fb-1"
+     },
+     "feedback_kind": {
+      "stringValue": "summary_helpfulness"
+     },
+     "id": {
+      "stringValue": "mobile-feedback-ca60ba8809ceac0bc1ae718bf5bd0cb9330a30e19c14d82bcf4237a4f3c8810d"
+     },
+     "model_name": {
+      "stringValue": "model-x"
+     },
+     "platform": {
+      "stringValue": "ios"
+     },
+     "prompt_commit": {
+      "stringValue": "abc123"
+     },
+     "related_conversation_id": {
+      "stringValue": "conv-1"
+     },
+     "surface": {
+      "stringValue": "conversation_summary"
+     },
+     "target_id": {
+      "stringValue": "conv-1"
+     },
+     "target_kind": {
+      "stringValue": "conversation"
+     },
+     "uid": {
+      "stringValue": "uid-test-owner"
+     },
+     "value": {
+      "integerValue": "1"
+     }
+    }
+   },
+   "users/uid-test-owner": {
+    "fields": {
+     "email_preferences": {
+      "mapValue": {
+       "fields": {
+        "digest": {
+         "booleanValue": true
+        }
+       }
+      }
+     },
+     "name": {
+      "stringValue": "Test Owner"
+     }
+    }
+   },
+   "users/uid-test-owner/conversations/conv-1": {
+    "fields": {
+     "id": {
+      "stringValue": "conv-1"
+     },
+     "prompt_commit": {
+      "stringValue": "abc123"
+     },
+     "summary_model": {
+      "stringValue": "model-x"
+     }
+    }
+   }
+  },
+  "id_seed": 7,
+  "objects": {},
+  "providers": [],
+  "redis": {}
+ },
+ "id": "telemetry-feedback-conflicting-repeat",
+ "normalize": [],
+ "python": null,
+ "rules": [
+  "feedback"
+ ],
+ "schema": "parity-case/v1",
+ "then": null,
+ "unit": "telemetry",
+ "when": {
+  "headers": [
+   [
+    "authorization",
+    "Bearer test-admin-key-uid-test-owner"
+   ],
+   [
+    "x-app-platform",
+    "iOS"
+   ],
+   [
+    "x-app-version",
+    "1.0.5+240"
+   ]
+  ],
+  "json": {
+   "feedback_id": "fb-1",
+   "kind": "summary_helpfulness",
+   "target_id": "conv-1",
+   "value": -1
+  },
+  "method": "POST",
+  "path": "/v1/mobile/feedback",
+  "query": []
+ }
+}

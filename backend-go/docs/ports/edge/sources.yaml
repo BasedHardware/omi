@@ -1,0 +1,18 @@
+# Exact repo-relative Python source paths the edge unit ports, for the port-drift hook.
+# A change to any of them is a change this unit must be re-checked against. Not listed:
+# backend/routers/episodes.py (not ported; see DESIGN.md, "Subtract list").
+edge:
+  - backend/config/proactivity_v2.py
+  - backend/database/omi_flags.py
+  - backend/database/trends.py
+  - backend/models/proactivity.py
+  - backend/models/trend.py
+  - backend/routers/metrics.py
+  - backend/routers/omi_flags.py
+  - backend/routers/other.py
+  - backend/routers/proactivity.py
+  - backend/routers/retired_app_client_contracts.py
+  - backend/routers/static_map.py
+  - backend/routers/trends.py
+  - backend/utils/omi_flags.py
+  - backend/utils/static_map.py

@@ -1,0 +1,104 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "phone-calls",
+ "id": "phone-calls-check-claim-without-zone",
+ "rules": [
+  "phone-calls.check",
+  "phone-calls.claim"
+ ],
+ "given": {
+  "clock": "2026-12-10T21:38:49Z",
+  "id_seed": 7,
+  "firestore": {
+   "users/uid-test-1": {
+    "fields": {
+     "subscription": {
+      "mapValue": {
+       "fields": {
+        "plan": {
+         "stringValue": "unlimited"
+        },
+        "status": {
+         "stringValue": "active"
+        },
+        "current_period_end": {
+         "integerValue": "1799530729"
+        }
+       }
+      }
+     }
+    }
+   },
+   "pending_verifications/bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d": {
+    "fields": {
+     "uid": {
+      "stringValue": "uid-test-1"
+     },
+     "phone_number_hash": {
+      "stringValue": "bfb65de6e0f430140757d752965feeb68271d9705b29802200b78e91a420db8d"
+     },
+     "created_at": {
+      "stringValue": "2026-12-10T21:37:49"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [
+   {
+    "lane": "twilio.caller-id.read",
+    "match": {
+     "method": "GET",
+     "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
+     "query_contains": [
+      "PhoneNumber=%2B15550100001"
+     ]
+    },
+    "respond": {
+     "status": 200,
+     "json": {
+      "end": 0,
+      "first_page_uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0",
+      "next_page_uri": null,
+      "outgoing_caller_ids": [
+       {
+        "account_sid": "ACtest00000000000000000000000000",
+        "date_created": "Thu, 10 Dec 2026 21:30:00 +0000",
+        "date_updated": "Thu, 10 Dec 2026 21:30:00 +0000",
+        "friendly_name": "+15550100001",
+        "phone_number": "+15550100001",
+        "sid": "PNtest00000000000000000000000001",
+        "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds/PNtest00000000000000000000000001.json"
+       }
+      ],
+      "page": 0,
+      "page_size": 50,
+      "previous_page_uri": null,
+      "start": 0,
+      "uri": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json?PhoneNumber=%2B15550100001&PageSize=50&Page=0"
+     }
+    }
+   }
+  ],
+  "faults": []
+ },
+ "when": {
+  "method": "POST",
+  "path": "/v1/phone/numbers/verify/check",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "phone_number": "+15550100001"
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

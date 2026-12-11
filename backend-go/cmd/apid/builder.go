@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"sort"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -32,11 +34,22 @@ type mount struct {
 // builder is what a unit's mount function receives: the shared dependencies and the only
 // way to read configuration. It is used on one goroutine, before the server starts.
 //
-// Docs, Redis and Queue are nil when apid only prints (-print-env, -print-routes), so a mount
-// function passes them to adapter constructors and never calls them itself.
+// Docs, FlagDocs, Redis, Queue, Metrics and Gatherer are nil when apid only prints (-print-env,
+// -print-routes), so a mount function passes them to adapter constructors and never calls
+// them itself. A mount function that puts one in an interface field guards the nil first, so
+// the interface stays nil.
 type builder struct {
 	// Docs is the Firestore store every adapter writes tenant data through.
 	Docs *docstore.Store
+	// FlagDocs is the flag database, which is not the tenant database. It is also nil when
+	// OMI_FLAGS_FIRESTORE_PROJECT is unset: the deployment has no flag store.
+	FlagDocs *docstore.Store
+	// Metrics is where a unit registers its own series. They are served with the shell's on
+	// the operations listener and do not count against APID_MAX_SERIES, which bounds the
+	// shell's request series; a unit states its own bound in its DESIGN note.
+	Metrics prometheus.Registerer
+	// Gatherer reads every series of the process, for a unit that serves an exposition.
+	Gatherer prometheus.Gatherer
 	// Redis is the shared Redis client.
 	Redis *redisx.Client
 	// Queue is nil: no mounted unit declares a job kind yet (docs/ports/integration/DESIGN.md).
@@ -55,8 +68,8 @@ type builder struct {
 // envKey is one configuration key a unit read. The value is never kept: it may be a secret.
 type envKey struct{ unit, key string }
 
-func newBuilder(lookup lookupEnv, c clock.Clock, log *slog.Logger) *builder {
-	return &builder{Clock: c, Log: log, lookup: lookup, unit: ownUnit}
+func newBuilder(lookup lookupEnv, log *slog.Logger) *builder {
+	return &builder{Clock: clock.System{}, Log: log, lookup: lookup, unit: ownUnit}
 }
 
 // Env reads one configuration key and records that the unit being mounted read it. It is the

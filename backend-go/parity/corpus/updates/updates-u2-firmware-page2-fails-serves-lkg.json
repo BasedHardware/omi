@@ -1,0 +1,1377 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-10T21:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 1,
+    "objects": {},
+    "providers": [
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases",
+          "query": {
+            "page": "1"
+          }
+        },
+        "respond": {
+          "json": [
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.0"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.1"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.2"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.3"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.4"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.5"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.6"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.7"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.8"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.9"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.10"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.11"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.12"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.13"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.14"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.15"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.16"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.17"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.18"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.19"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.20"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.21"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.22"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.23"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.24"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.25"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.26"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.27"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.28"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.29"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.30"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.31"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.32"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.33"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.34"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.35"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.36"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.37"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.38"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.39"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.40"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.41"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.42"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.43"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.44"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.45"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.46"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.47"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.48"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.49"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.50"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.51"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.52"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.53"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.54"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.55"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.56"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.57"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.58"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.59"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.60"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.61"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.62"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.63"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.64"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.65"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.66"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.67"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.68"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.69"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.70"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.71"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.72"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.73"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.74"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.75"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.76"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.77"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.78"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.79"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.80"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.81"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.82"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.83"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.84"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.85"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.86"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.87"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.88"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.89"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.90"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.91"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.92"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.93"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.94"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.95"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.96"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.97"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.98"
+            },
+            {
+              "assets": [
+                {
+                  "browser_download_url": "https://example.com/Omi_CV1_v3.0.15.zip",
+                  "name": "omi-ota.zip"
+                }
+              ],
+              "body": "notes\n<!-- KEY_VALUE_START\nrelease_firmware_version: 3.0.15\nKEY_VALUE_END -->",
+              "draft": false,
+              "prerelease": false,
+              "published_at": "2026-11-03T00:00:00Z",
+              "tag_name": "Omi_DK2_v1.0.99"
+            }
+          ],
+          "status": 200
+        }
+      },
+      {
+        "lane": "github.releases",
+        "match": {
+          "path": "/repos/BasedHardware/omi/releases",
+          "query": {
+            "page": "2"
+          }
+        },
+        "respond": {
+          "json": {
+            "message": "Bad Gateway"
+          },
+          "status": 502
+        }
+      }
+    ],
+    "redis": {
+      "cache:Z2l0aHViX3JlbGVhc2VzX29taTpsa2c=": "[{\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.15.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.15\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-03T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.15\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.16.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: v3.0.16\\nminimum_firmware_required: 3.0.10\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-10T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.16\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.17.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.17\\nrollout_percent: 50\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-17T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.17\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.18.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.18\\nchannels: beta\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-20T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.18\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.19.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.19\\nallow_uid_sha256: 6a911c666d7f4be322894452b47b514f94f2286f507464f62bd80c255c2ccf87\\nrollout_percent: 0\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-21T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.19\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.20.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.20\\nblocked: true\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-22T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.20\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.21.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.21\\nKEY_VALUE_END -->\", \"draft\": true, \"prerelease\": false, \"published_at\": \"2026-11-23T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.21\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.22.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 3.0.22\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": true, \"published_at\": \"2026-11-24T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.22\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_CV1_v3.0.23.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: garbage\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-25T00:00:00Z\", \"tag_name\": \"Omi_CV1_v3.0.23\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/omi_cv1_V2.9.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 2.9\\nota_update_steps: a,b\\nis_legacy_secure_dfu: false\\nchangelog: one|two\\nminimum_app_version: 1.0.50\\nminimum_app_version_code: 300\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-10-01T00:00:00Z\", \"tag_name\": \"omi_cv1_V2.9\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/Omi_DK2_v2.0.10.zip\", \"name\": \"omi-ota.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 2.0.10\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-01T00:00:00Z\", \"tag_name\": \"Omi_DK2_v2.0.10\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/g.zip\", \"name\": \"fw.zip\"}, {\"browser_download_url\": \"https://example.com/g.bin\", \"name\": \"firmware.bin\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 2.3.2\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-11-02T00:00:00Z\", \"tag_name\": \"OmiGlass_v2.3.2\"}, {\"assets\": [{\"browser_download_url\": \"https://example.com/n.txt\", \"name\": \"notes.txt\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 1.0.4\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-09-01T00:00:00Z\", \"tag_name\": \"Friend_v1.0.4\"}, {\"assets\": [{\"browser_download_url\": \"\", \"name\": \"OTA-package.zip\"}], \"body\": \"notes\\n<!-- KEY_VALUE_START\\nrelease_firmware_version: 1.1\\nKEY_VALUE_END -->\", \"draft\": false, \"prerelease\": false, \"published_at\": \"2026-09-02T00:00:00Z\", \"tag_name\": \"OpenGlass_v1.1\"}, {\"assets\": [], \"body\": \"\", \"published_at\": \"2026-11-30T00:00:00Z\", \"tag_name\": \"v0.11.300+11300-macos\"}]"
+    }
+  },
+  "id": "updates-u2-firmware-page2-fails-serves-lkg",
+  "normalize": [],
+  "python": null,
+  "rules": [
+    "U2",
+    "release-list"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "updates",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v2/firmware/latest",
+    "query": [
+      [
+        "device_model",
+        "Omi CV 1"
+      ],
+      [
+        "firmware_revision",
+        "3.0.10"
+      ],
+      [
+        "hardware_revision",
+        "rev-4"
+      ],
+      [
+        "manufacturer_name",
+        "Omi"
+      ]
+    ]
+  }
+}

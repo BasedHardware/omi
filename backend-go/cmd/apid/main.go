@@ -29,7 +29,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
@@ -55,7 +54,7 @@ func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer,
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("usage: apid [-print-env] [-print-routes]")
 	}
-	b := newBuilder(lookup, clock.System{}, logger)
+	b := newBuilder(lookup, logger)
 	if *printEnv || *printRoutes {
 		return printOnly(b, mounts(), stdout, *printEnv, *printRoutes)
 	}
@@ -128,6 +127,16 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 	}
 	defer func() { err = errors.Join(err, redis.Close()) }()
 	b.Docs, b.Redis = docs, redis
+	if cfg.hasFlagStore {
+		flags, flagErr := docstore.Open(startup, cfg.flagStore)
+		if flagErr != nil {
+			return errors.New("could not open the flag database")
+		}
+		defer func() { err = errors.Join(err, flags.Close()) }()
+		b.FlagDocs = flags
+	}
+	registry := prometheus.NewRegistry()
+	b.Metrics, b.Gatherer = registry, registry
 
 	units, err := b.mountAll(list)
 	if err != nil {
@@ -145,7 +154,7 @@ func serve(ctx context.Context, cfg config, b *builder, list []mount) (err error
 		gate    apix.Gate
 		limiter apix.Limiter
 	)
-	server, err := apix.New(cfg.shell, auth, gate, limiter, prometheus.NewRegistry(), b.Clock, b.Log)
+	server, err := apix.New(cfg.shell, auth, gate, limiter, registry, b.Clock, b.Log)
 	if err != nil {
 		return err
 	}

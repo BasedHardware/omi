@@ -191,16 +191,42 @@ finish() {
 # port_map rebuilds docs/port-map.yaml: the file as it is on origin/main (the finalization and
 # batch families, byte for byte), then each unit's own list from docs/ports/<unit>/sources.yaml
 # under the unit's name, in lanes.tsv order.
+#
+# Lanes wrote sources.yaml in several layouts, and all are read. A list item counts when it is
+# a path (`- backend/x.py`) or a mapping that starts with one (`- python: backend/x.py`), and
+# the nearest key above it that has no value of its own is `sources`, the unit's name or
+# `ported`, or there is no such key (a bare top-level list). Lists under any other key
+# (`shared`, `inventory`, `depends_on`) are what the unit reads, not what it replaces, and are
+# left out. Only exact backend/**/*.py paths are taken, each once; any other counted item is
+# named on stderr and left out, and a unit with no path gets no family, because the
+# port-drift hook refuses an empty one.
 port_map() {
-    local name unit sources
+    local name unit sources paths
     {
         git show origin/main:backend-go/docs/port-map.yaml
         for name in $(lanes); do
             unit=$(field "$name" 2)
             sources=$go_dir/docs/ports/$unit/sources.yaml
             [[ -f $sources ]] || continue
+            paths=$(awk -v unit="$unit" '
+                /^[ \t]*[A-Za-z_][A-Za-z0-9_-]*:[ \t]*(#.*)?$/ { key = $1; sub(/:.*/, "", key); next }
+                /^[ \t]*- / && (key == "" || key == "sources" || key == unit || key == "ported") {
+                    item = $0
+                    sub(/[ \t]*#.*$/, "", item)
+                    sub(/^[ \t]*- (python:[ \t]*)?/, "", item)
+                    gsub(/["\047 \t]/, "", item)
+                    if (item ~ /^backend\/([A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.py$/) {
+                        if (!(item in seen)) { seen[item] = 1; print "  - " item }
+                    } else {
+                        print "port map: " unit ": not an exact backend Python path, left out: " item > "/dev/stderr"
+                    }
+                }' "$sources")
+            if [[ -z $paths ]]; then
+                echo "port map: $unit: sources.yaml lists no path; no family written" >&2
+                continue
+            fi
             echo "$unit:"
-            awk '/^sources:/ { on = 1; next } on && /^  - / { sub(/[ \t]*#.*$/, ""); print; next } on && !/^[ \t]*(#|$)/ { on = 0 }' "$sources"
+            echo "$paths"
         done
     } >"$go_dir/docs/port-map.yaml.tmp"
     mv "$go_dir/docs/port-map.yaml.tmp" "$go_dir/docs/port-map.yaml"

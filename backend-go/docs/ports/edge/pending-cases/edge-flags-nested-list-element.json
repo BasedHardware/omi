@@ -1,0 +1,83 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "config": {
+      "MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD": "100",
+      "OMI_FLAGS_FIRESTORE_PROJECT": "<emulator project>"
+    },
+    "faults": [],
+    "firestore": {
+      "omi_flags/nested": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "allow_uids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "uid": {
+                        "stringValue": "uid-test-edge-1"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          },
+          "surfaces": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "omi_flags_meta/state": {
+        "fields": {
+          "version": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "edge-flags-nested-list-element",
+  "normalize": [],
+  "note": "Departure E6: Python builds the rule with the printed map as an allowed uid; Go fails the refresh and answers version null.",
+  "rules": [
+    "E6"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "edge",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer <test admin key>uid-test-edge-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/flags",
+    "query": [
+      [
+        "surface",
+        "mobile"
+      ]
+    ]
+  }
+}
