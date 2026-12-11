@@ -1392,6 +1392,14 @@
       "review_by": "2027-02-01",
       "registry": "config/feature-flags.yaml"
     },
+    "PENDANT_JOURNAL_ENROLL_PERCENT": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2026-12-31"
+    },
+    "PENDANT_JOURNAL_SHADOW": {
+      "owner": "Goal: Pipeline / SCA-6380",
+      "review_by": "2026-12-31"
+    },
     "SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED": {
       "owner": "Goal: Margin",
       "review_by": "2026-12-24",

@@ -133,6 +133,9 @@ def _register_batch_artifact(
 
     @firestore.transactional
     def register(transaction):
+        from database.pendant_journal_intake import artifact_owner
+
+        journal = artifact_owner(store, transaction, item)
         table = 'shadow_jobs' if getattr(item, 'shadow', False) else 'jobs'
         job = (
             client.collection(f'{namespace}_{table}').document(segment_id).get(transaction=transaction).to_dict() or {}
@@ -290,6 +293,11 @@ def _register_batch_artifact(
         if not job and (item is None or item.owner_id != uid or kind != 'audio' and not source_alias_write):
             raise ValueError('result requires an existing owner job')
         existing = reference.get(transaction=transaction)
+        if journal is not None and kind == 'audio':
+            transaction.set(
+                journal.collection('batch_inputs').document(artifact_id),
+                {'uri': uri, 'generation': item.journal_generation},
+            )
         if not existing.exists:
             transaction.create(
                 reference,
@@ -566,6 +574,9 @@ def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = 
     from utils.batch_pipeline.artifacts import ProtectionContext
 
     def authorize(transaction):
+        from database.pendant_journal_intake import artifact_owner
+
+        artifact_owner(store, transaction, item)
         loaded: dict[str, Any] = {}
         # The ordinary artifact callback returns only ProtectionContext, whose
         # protection level is read live below. Every other caller passes
