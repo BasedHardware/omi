@@ -21,12 +21,12 @@ Auth: **K** = `AuthDevAPIKey` (`get_api_key_auth`, `backend/dependencies.py:275-
 | 5 | GET `/v1/dev/user/memories` | `developer.py:416-488` | K, `memories:read` | `dev:memories_read` 120/h | grant doc, `MemoryService.read` (`utils/memory/developer_memory_list.py:26`), encrypted page cache | gp-23 list authority |
 | 6 | GET `/v1/dev/user/action-items` | `developer.py:880-935` | K, `action_items:read` | `dev:action_items_read` 120/h | `action_items_db.get_action_items` (`database/action_items.py:658`), developer page cache | gp-16 Reader |
 | 7 | GET `/v1/dev/user/daily-summaries` | `developer.py:1268-1309` | K, `conversations:read` | `dev:conversation_reads_total` 60/h, then `dev:conversations_read` 60/h | `read_daily_summary_page` (`utils/daily_summary_validation.py:73`) | none |
-| 8 | GET `/v1/dev/user/daily-summaries/{summary_id}` | `developer.py:1312-1355` | K, `conversations:read` | total, then `dev:conversation_detail_read` 60/h | negative cache, one summary doc | none |
+| 8 | GET `/v1/dev/user/daily-summaries/{summary_id}` | `developer.py:1312-1355` | K, `conversations:read` | total, then `dev:conversation_detail_read` 60/h | not-found cache, one summary doc | none |
 | 9 | GET `/v1/dev/user/folders` | `developer.py:1358-1380` | K, `conversations:read` | total, then `dev:conversations_read` | `folders_db.get_folders` (`database/folders.py:498`); never initializes system folders | gp-19 projection |
 | 10 | GET `/v1/dev/user/conversations` | `developer.py:1504-1684` | K, `conversations:read` | total, then `dev:conversations_read`, plus `dev:conversation_transcript_read` 25/h when `include_transcript=true` | card page (`mcp_server/handlers/conversations.py:72`) or `get_conversations_without_photos`, speaker and folder names, page cache | gp-21 |
-| 11 | GET `/v1/dev/user/conversations/{conversation_id}` | `developer.py:1765-1796` | K, `conversations:read` | total, then `dev:conversation_detail_read`, plus transcript bucket when asked | `read_conversation_item` (`utils/developer_item_reads.py:16`), negative cache | gp-21 |
+| 11 | GET `/v1/dev/user/conversations/{conversation_id}` | `developer.py:1765-1796` | K, `conversations:read` | total, then `dev:conversation_detail_read`, plus transcript bucket when asked | `read_conversation_item` (`utils/developer_item_reads.py:16`), not-found cache | gp-21 |
 | 12 | GET `/v1/dev/user/goals` | `developer.py:2884-2906` | K, `goals:read` | `dev:goals_read` 120/h | `list_developer_goals` (`utils/goals_response.py:111`) | gp-25 |
-| 13 | GET `/v1/dev/user/goals/{goal_id}` | `developer.py:2909-2939` | K, `goals:read` | `dev:goals_read` | point read with negative cache, or a full `get_all_goals` scan when the cache is off (`database/goals.py:382,439`) | gp-25 |
+| 13 | GET `/v1/dev/user/goals/{goal_id}` | `developer.py:2909-2939` | K, `goals:read` | `dev:goals_read` | point read with not-found cache, or a full `get_all_goals` scan when the cache is off (`database/goals.py:382,439`) | gp-25 |
 | 14 | GET `/v1/dev/user/goals/{goal_id}/history` | `developer.py:3040-3058` | K, `goals:read` | `dev:goals_read` | `get_goal_history` (`database/goals.py:687`), at most 365 days | gp-25 |
 | 15 | GET `/v1/dev/user/people` | `developer_read.py:144-149` | K, `people:read` (opt-in) | `dev:conversations_read` only, not the total | `mcp_server/handlers/other.py:134` | none |
 | 16 | GET `/v1/dev/user/profile` | `developer_read.py:152-163` | K, `profile:read` (opt-in) | `dev:conversations_read` only | `users_db.get_ai_user_profile` (`mcp_server/handlers/profile.py:9`) | none |
@@ -38,7 +38,7 @@ Order inside Slice 1: route 1 first, because it proves the authenticator with no
 
 | # | Method and path | Python | Auth, scope | Buckets | Writes | Waits on |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | POST `/v1/dev/keys` (mint) | `api_key_management.py:107-145`, `database/dev_api_key.py:70-121` | F | none | `dev_api_keys/{uuid4}`, then a merge on the grant doc; drops the in-process developer-status cache | apix item 5; a fenced batch (crash row) |
+| 1 | POST `/v1/dev/keys` (mint) | `api_key_management.py:107-145`, `database/dev_api_key.py:70-121` | F | see SCA-8351 | `dev_api_keys/{uuid4}`, then a merge on the grant doc; drops the in-process developer-status cache | apix item 5; a fenced batch (crash row) |
 | 2 | DELETE `/v1/dev/keys/{key_id}` (revoke) | `api_key_management.py:148-162`, `database/dev_api_key.py:167-189` | F | none | Redis deny marker, cache purge, key delete, grant field delete | Redis port |
 | 3 | POST `/v1/mcp/keys` | `api_key_management.py:52-75`, `database/mcp_api_key.py:201-259` | F | none | `mcp_api_keys/{uuid4}`, MCP grant seed, telemetry | apix item 5 |
 | 4 | DELETE `/v1/mcp/keys/{key_id}` | `api_key_management.py:78-91`, `database/mcp_api_key.py:307-335` | F | none | MCP marker, cache purge, key delete, grant update | Redis port |
@@ -100,6 +100,8 @@ Totals: 17 Slice 1, 16 Slice 2 and 9 subtract, which is 42.
 - Mint stores `READ_ONLY_SCOPES` when `scopes` is omitted. An unknown scope is refused with 400 `Invalid scopes. Available: [...]`, which is Python list repr. `[]` is stored as `[]`.
 - `GET /v1/dev/key` reports `READ_ONLY_SCOPES` for a `None` scopes field.
 
+**Slice 1 test requirement: nil versus empty scopes.** The Go decoder must keep the two cases apart. A missing `scopes` field, a Firestore `null` and a cache JSON `null` decode to a `nil` slice, which means read-only. `[]` decodes to a non-nil empty slice, which denies every scope. Parity cases must cover a missing field, `null`, `[]`, a non-list value (which becomes `[]`), and a list with unknown and duplicate scopes (known ones kept, deduplicated, in `AVAILABLE_SCOPES` order), each read from both Firestore and the positive cache.
+
 Memory routes map `memories:read` to `memories.read` and `memories:write` to `memories.write` (`dependencies.py:626-636`). They also require a live grant at `users/{uid}/memory_control/app_key_memory_grants` → `grants.developer_api.apps.developer_api.keys.{key_id}` (`utils/memory/product_authorization.py:234-265,405-431`).
 
 **Principal.** `{Class: dev_api_key, Tenant: user_id, Scopes: normalized (nil = legacy read-only), RateKey: "dev:{uid}:developer_api:{key_id}"}`. `app_id` is always `developer_api`, so the per-key bucket is the effective subject.
@@ -124,7 +126,7 @@ There is no BYOK fence (G3) on API-key routes. The four F routes run steps 1-4 w
 
 | Path | Firestore reads | Firestore writes | Redis | Other |
 | --- | --- | --- | --- | --- |
-| Auth, cache hit | 0 | 0 | 3 GET (marker, cache, marker) | none |
+| Auth, cache hit | 0 | 0 | 4 GET (entry marker, marker, cache, marker; `read_context` reads the marker again, `database/api_key_cache.py:87`) | none |
 | Auth, cache miss | 1 query | 1 update | 3-4 GET and 1 Lua fill | none |
 | Auth with Redis down | 1 query | 1 update | failed GETs | then 503 at the fail-closed limiter, after the write |
 | Deletion gate | 0-1 (Redis first, Firestore authority) | 0 | 0-1 | none |
@@ -135,7 +137,7 @@ There is no BYOK fence (G3) on API-key routes. The four F routes run steps 1-4 w
 | Revoke | 1 key and 1 grant | key delete and grant field delete | marker SET and DEL | none |
 | Slice 1 data reads | as the owning lane's read, plus 1 grant doc for memories | 0 | page-cache GET and SET | no LLM |
 
-The list caches are AES-GCM per uid and keyed by uid, key id and a credential hash (`utils/external_list_reads.py:217-270`). No token or id appears in a Redis key name. Compare `omi_api_request_seconds` and Firestore reads per route in the recorder before cutover.
+The list caches are AES-GCM per uid and keyed by uid, key id and a credential hash (`utils/external_list_reads.py:217-270`). No token or id appears in a Redis key name. Compare `omi_api_request_seconds` and Firestore reads per route in the recorder before cutover. The recorder's Redis baseline for an auth cache hit is 4 GETs; Go must match it.
 
 ## Implicit state
 
@@ -144,7 +146,7 @@ The list caches are AES-GCM per uid and keyed by uid, key id and a credential ha
 - **`last_used_at`** advances only on a cache miss, so at most about once an hour per key. GET `/v1/dev/keys` shows it.
 - **Memory grant document.** Mint merges it and revoke deletes the key's field. Developer auth never repairs it, unlike MCP auth (`database/mcp_api_key.py:111-156`).
 - **Developer-status cache** is an in-process `TTLCache` of 300 s (`utils/dev_cache.py:17-38`), dropped on mint and revoke and read by the proactive-notification cap. A Go mint or revoke cannot drop Python's copy, so the exemption can be stale for at most 300 s ([request](requests/integration.md) item 5).
-- **Negative caches** `external-missing:v1:*` last 10 s for daily-summary and goal 404s (`utils/external_polling_cache.py:107-127`). Rate buckets live at `rl:{policy}:{key}` and are shared with Python while both serve.
+- **Not-found caches** `external-missing:v1:*` last 10 s for daily-summary and goal 404s (`utils/external_polling_cache.py:107-127`). Rate buckets live at `rl:{policy}:{key}` and are shared with Python while both serve.
 - **Route precedence.** GET `/conversations/search` must reach Python before Go's GET `/{conversation_id}`. POST `/conversations/from-segments` must reach Python, not a Go 405 from the DELETE and PATCH pattern on the same path.
 
 ## Crash and race table
@@ -155,7 +157,7 @@ The list caches are AES-GCM per uid and keyed by uid, key id and a credential ha
 | Marker SET fails or is unconfirmed | 503 `API key revocation temporarily unavailable`; Firestore untouched; a retry is safe. |
 | Marker set, then purge or delete crashes | The marker denies forever. The document and grant remain until a retry, which is idempotent. |
 | Key deleted, grant removal crashes | An orphan grant remains under a dead uuid4 `key_id`. It is unreachable, because ids are never reused. |
-| Mint times out after the key `set` | Python has no idempotency: the retry mints a second key, and the first secret is never shown. Go keeps that. An `Idempotency-Key` would be a new contract. |
+| Mint times out after the key `set` | A retry mints a separate key. Go matches Python. |
 | Mint crashes between the key `set` and the grant merge | The key works but memory routes refuse it with `missing_app_key_scope_grant`, and Python never repairs it. Go should write the key and grant in one fenced batch: same success output, one fewer failure state. That departure needs the captain's acceptance. |
 | Mint vs account deletion | Python: a mint admitted before the marker and committed after `delete_account_credentials` lists keys (`services/users/account_deletion.py:112-117`) leaves a key, which the gate then blocks. Go fences the mint batch on the deletion marker. |
 | Concurrent revokes of one key, or revoke of another user's or a missing key | 204 every time, nothing changes, and there is no ownership oracle. |
@@ -167,10 +169,10 @@ The list caches are AES-GCM per uid and keyed by uid, key id and a credential ha
 
 ## Departures and integration
 
-- An unknown or malformed key costs nothing before the shape check. A well-formed unknown key costs one Firestore query, with no negative cache, as in Python.
+- Lookup cost parity: see SCA-8351.
 - Proposed departure: commit the mint key and grant in one batch (crash table). Every other refusal string and order matches Python, and the recorder must confirm that.
 - Requests: [apix](requests/apix-devapikey.md), [integration](requests/integration.md), [consumer ports](requests/consumer-ports.md).
 
 ETA: Slice 1 routes 1-4 and 12-17, with the authenticator and parity cases, take 10-14 hours after apix items 1-4 land. Routes 5-11 add 8-12 hours once gp-16, gp-19, gp-21 and gp-23 expose their read ports. Slice 2 key lifecycle takes 6-8 hours plus Opus review. Slice 2 data writes follow their owning lanes' write ports.
 
-SECURITY-FINDING: count=2 (redacted — see private tracker SCA-8351)
+SECURITY-FINDING: count=3 (redacted — see private tracker SCA-8351)

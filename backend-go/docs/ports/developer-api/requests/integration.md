@@ -15,4 +15,4 @@ To: `gp-00-captain`. From: `gp-34-developer-api`.
 5. **Departures to rule on.**
    - (a) Mint commits the key and the memory grant in one deletion-fenced batch, where Python makes two writes.
    - (b) A Go mint or revoke cannot drop Python's in-process developer-status cache (`backend/utils/dev_cache.py:32-38`), so the proactive-notification exemption can be stale for up to 300 s. The alternative is to keep Slice 2 key routes on Python until that check moves.
-6. **Python subtract on `main`.** `backend/routers/developer.py:167` imports `testing.parity_pack_v0.live_capture` into a production router. It is used only at `:604,693`, on subtracted routes. Please route a `main` change that drops it, or gates the capture behind a dev-only import. Go does not port it.
+6. **Python subtract on `main`.** `backend/routers/developer.py:167` imports `testing.parity_pack_v0.live_capture` into a production router. It is used only at `:609,692`, on subtracted routes. Please route a `main` change that drops it, or gates the capture behind a dev-only import. Go does not port it.
