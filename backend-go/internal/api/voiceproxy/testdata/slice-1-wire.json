@@ -1,0 +1,361 @@
+{
+  "voice-proxy-voices": {
+    "status": 200,
+    "body": "{\"voices\":[{\"id\":\"Zephyr\",\"name\":\"Zephyr\"},{\"id\":\"Puck\",\"name\":\"Puck\"},{\"id\":\"Charon\",\"name\":\"Charon\"},{\"id\":\"Kore\",\"name\":\"Kore\"},{\"id\":\"Fenrir\",\"name\":\"Fenrir\"},{\"id\":\"Leda\",\"name\":\"Leda\"},{\"id\":\"Orus\",\"name\":\"Orus\"},{\"id\":\"Aoede\",\"name\":\"Aoede\"},{\"id\":\"Callirrhoe\",\"name\":\"Callirrhoe\"},{\"id\":\"Autonoe\",\"name\":\"Autonoe\"},{\"id\":\"Enceladus\",\"name\":\"Enceladus\"},{\"id\":\"Iapetus\",\"name\":\"Iapetus\"},{\"id\":\"Umbriel\",\"name\":\"Umbriel\"},{\"id\":\"Algieba\",\"name\":\"Algieba\"},{\"id\":\"Despina\",\"name\":\"Despina\"},{\"id\":\"Erinome\",\"name\":\"Erinome\"},{\"id\":\"Algenib\",\"name\":\"Algenib\"},{\"id\":\"Rasalgethi\",\"name\":\"Rasalgethi\"},{\"id\":\"Laomedeia\",\"name\":\"Laomedeia\"},{\"id\":\"Achernar\",\"name\":\"Achernar\"},{\"id\":\"Alnilam\",\"name\":\"Alnilam\"},{\"id\":\"Schedar\",\"name\":\"Schedar\"},{\"id\":\"Gacrux\",\"name\":\"Gacrux\"},{\"id\":\"Pulcherrima\",\"name\":\"Pulcherrima\"},{\"id\":\"Achird\",\"name\":\"Achird\"},{\"id\":\"Zubenelgenubi\",\"name\":\"Zubenelgenubi\"},{\"id\":\"Vindemiatrix\",\"name\":\"Vindemiatrix\"},{\"id\":\"Sadachbia\",\"name\":\"Sadachbia\"},{\"id\":\"Sadaltager\",\"name\":\"Sadaltager\"},{\"id\":\"Sulafat\",\"name\":\"Sulafat\"}],\"default_voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-voices-no-auth": {
+    "status": 401,
+    "body": "{\"detail\":\"Authorization header not found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-voice-get-no-auth": {
+    "status": 401,
+    "body": "{\"detail\":\"Authorization header not found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-voice-set-no-auth": {
+    "status": 401,
+    "body": "{\"detail\":\"Authorization header not found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-modelpick-no-auth": {
+    "status": 401,
+    "body": "{\"detail\":\"Authorization header not found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 0
+  },
+  "voice-proxy-missing-user": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-missing-voice": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-unknown-voice": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-null-voice": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-stored-non-string": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-stored-voice": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Kore\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-write-valid": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Puck\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Puck"
+    }
+  },
+  "voice-proxy-write-unknown": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Charon"
+    }
+  },
+  "voice-proxy-write-empty": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Charon\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Charon"
+    }
+  },
+  "voice-proxy-write-creates-user": {
+    "status": 200,
+    "body": "{\"voice_id\":\"Leda\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "assistant_voice_id": "Leda"
+    }
+  },
+  "voice-proxy-write-non-string": {
+    "status": 422,
+    "body": "{\"detail\":[{\"type\":\"string_type\",\"loc\":[\"body\",\"voice_id\"],\"msg\":\"Input should be a valid string\",\"input\":17}]}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Kore"
+    }
+  },
+  "voice-proxy-write-null": {
+    "status": 422,
+    "body": "{\"detail\":[{\"type\":\"string_type\",\"loc\":[\"body\",\"voice_id\"],\"msg\":\"Input should be a valid string\",\"input\":null}]}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Kore"
+    }
+  },
+  "voice-proxy-write-missing-field": {
+    "status": 422,
+    "body": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\",\"voice_id\"],\"msg\":\"Field required\",\"input\":{}}]}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Kore"
+    }
+  },
+  "voice-proxy-write-non-object": {
+    "status": 422,
+    "body": "{\"detail\":[{\"type\":\"model_attributes_type\",\"loc\":[\"body\"],\"msg\":\"Input should be a valid dictionary or object to extract fields from\",\"input\":[\"Puck\"]}]}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Kore"
+    }
+  },
+  "voice-proxy-write-missing-body": {
+    "status": 422,
+    "body": "{\"detail\":[{\"type\":\"missing\",\"loc\":[\"body\"],\"msg\":\"Field required\",\"input\":null}]}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "user_after": {
+      "full_name": "Guest",
+      "assistant_voice_id": "Kore"
+    }
+  },
+  "voice-proxy-model-no-key": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"reason\":\"no ARTIFICIALANALYSIS_API_KEY; default to Gemini\"},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-model-ordered-tie": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"scores\":{\"geminiFlashLive\":0.5,\"gptRealtime2\":0.5}},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-model-no-match": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"reason\":\"no matching AA models\",\"scores\":{}},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-model-nonnumeric": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"reason\":\"no matching AA models\",\"scores\":{}},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-model-best-clamped": {
+    "status": 200,
+    "body": "{\"provider\":\"gptRealtime2\",\"updated_at\":1767323045.125,\"detail\":{\"scores\":{\"geminiFlashLive\":0.0,\"gptRealtime2\":1.0}},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-model-cold-5xx": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"reason\":\"model scoring fetch failed; default to Gemini\"},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-model-unmatched-stub": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"reason\":\"model scoring fetch failed; default to Gemini\"},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-model-invalid-catalogue": {
+    "status": 200,
+    "body": "{\"provider\":\"geminiFlashLive\",\"updated_at\":1767323045.125,\"detail\":{\"reason\":\"model scoring fetch failed; default to Gemini\"},\"attribution\":\"https://artificialanalysis.ai/\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "model_key": true,
+    "vendor_calls": 1
+  },
+  "voice-proxy-appcast-empty": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-appcast-channels": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 1.54</title>\n      <sparkle:version>54</sparkle:version>\n      <sparkle:shortVersionString>1.54</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/54/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n      <sparkle:channel>staging</sparkle:channel>\n    </item>\n    <item>\n      <title>Omi 1.53</title>\n      <sparkle:version>53</sparkle:version>\n      <sparkle:shortVersionString>1.53</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/53/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n      <sparkle:channel>beta</sparkle:channel>\n    </item>\n    <item>\n      <title>Omi 1.52</title>\n      <sparkle:version>52</sparkle:version>\n      <sparkle:shortVersionString>1.52</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/52/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n    </item>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-appcast-null-and-unknown": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 1.54</title>\n      <sparkle:version>54</sparkle:version>\n      <sparkle:shortVersionString>1.54</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/54/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n      <sparkle:channel>staging</sparkle:channel>\n    </item>\n    <item>\n      <title>Omi 1.52</title>\n      <sparkle:version>52</sparkle:version>\n      <sparkle:shortVersionString>1.52</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/52/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n      <sparkle:channel>nightly</sparkle:channel>\n    </item>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-appcast-invalid-and-critical": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 1.54</title>\n      <sparkle:version>54</sparkle:version>\n      <sparkle:shortVersionString>1.54</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/54/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n      <sparkle:criticalUpdate />\n    </item>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-appcast-escapes": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 1&quot;&#x27; &amp;&lt;&gt;</title>\n      <sparkle:version>56</sparkle:version>\n      <sparkle:shortVersionString>1&quot;&#x27; &amp;&lt;&gt;</sparkle:shortVersionString>\n      <description><![CDATA[<ul><li>a ]]&gt; b</li><li>A &amp; &lt;B&gt;</li></ul>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/a?x=1&amp;y=2\" type=\"application/octet-stream\" sparkle:os=\"macos&lt;&amp;&quot;&#x27;\" sparkle:edSignature=\"&amp;&lt;&quot;&#x27;\" />\n      <sparkle:channel>be&lt;ta</sparkle:channel>\n    </item>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-appcast-empty-platform": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi 1.56</title>\n      <sparkle:version>56</sparkle:version>\n      <sparkle:shortVersionString>1.56</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/56/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"\" sparkle:edSignature=\"fixture-sig\" />\n    </item>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-appcast-id-tie": {
+    "status": 200,
+    "body": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\" xmlns:sparkle=\"http://www.andymatuschak.org/xml-namespaces/sparkle\">\n  <channel>\n    <title>Omi Desktop Updates</title>\n    <description>Omi AI Desktop Application</description>\n    <language>en</language>\n    <item>\n      <title>Omi last</title>\n      <sparkle:version>56</sparkle:version>\n      <sparkle:shortVersionString>last</sparkle:shortVersionString>\n      <description><![CDATA[<p>Bug fixes and improvements.</p>]]></description>\n      <pubDate>2026-01-01T00:00:00Z</pubDate>\n      <enclosure url=\"https://downloads.example.test/56/Omi.zip\" type=\"application/octet-stream\" sparkle:os=\"macos\" sparkle:edSignature=\"fixture-sig\" />\n    </item>\n  </channel>\n</rss>\n",
+    "headers": {
+      "Content-Type": "application/xml",
+      "Cache-Control": "max-age=300"
+    }
+  },
+  "voice-proxy-latest-live": {
+    "status": 200,
+    "body": "{\"version\":\"1.56\",\"build_number\":56,\"download_url\":\"https://downloads.example.test/56/Omi.zip\",\"is_critical\":true}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-latest-empty": {
+    "status": 404,
+    "body": "{\"detail\":\"No live releases found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-latest-null-is-staging": {
+    "status": 404,
+    "body": "{\"detail\":\"No live releases found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-download-no-stable": {
+    "status": 404,
+    "body": "{\"detail\":\"No live releases found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-download-null-is-staging": {
+    "status": 404,
+    "body": "{\"detail\":\"No live releases found\"}",
+    "headers": {
+      "Content-Type": "application/json"
+    }
+  },
+  "voice-proxy-download-manual": {
+    "status": 307,
+    "body": "",
+    "headers": {
+      "Location": "https://downloads.example.test/manual%20%C3%BC.dmg"
+    }
+  },
+  "voice-proxy-download-zip": {
+    "status": 307,
+    "body": "",
+    "headers": {
+      "Location": "https://downloads.example.test/56/Omi.dmg"
+    }
+  },
+  "voice-proxy-download-keep-url": {
+    "status": 307,
+    "body": "",
+    "headers": {
+      "Location": "https://downloads.example.test/other.zip?x=1&y=2"
+    }
+  }
+}

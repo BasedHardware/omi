@@ -1,0 +1,48 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "voice-proxy",
+  "id": "voice-proxy-latest-null-is-staging",
+  "rules": [
+    "vp-latest"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "id_seed": 1,
+    "firestore": {
+      "desktop_releases/release": {
+        "fields": {
+          "version": {
+            "stringValue": "1.56"
+          },
+          "build_number": {
+            "integerValue": "56"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/56/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "nullValue": null
+          }
+        }
+      }
+    },
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/updates/latest",
+    "headers": []
+  },
+  "normalize": [],
+  "then": null
+}
