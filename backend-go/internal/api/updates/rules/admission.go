@@ -1,6 +1,11 @@
 package rules
 
-import "time"
+import (
+	"math"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // Control is the single beta admission document: whether promotion is enabled and which
 // candidate is reserved. Promotion of a candidate is fenced by ControlGeneration, which
@@ -32,14 +37,12 @@ func betaTag(tag string) (version [3]int64, build int64, ok bool) {
 	if !valid {
 		return version, 0, false
 	}
-	part, index := int64(0), 0
-	for i := 0; i <= len(text); i++ {
-		if i < len(text) && text[i] != '.' {
-			part = part*10 + int64(text[i]-'0')
-			continue
+	for i, text := range strings.Split(text, ".") {
+		part, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return version, 0, false
 		}
-		version[index] = part
-		part, index = 0, index+1
+		version[i] = part
 	}
 	return version, build, true
 }
@@ -128,6 +131,9 @@ func Reserve(current *Control, tag string, now time.Time) (next Control, changed
 			return Control{}, false, refuse(RefusalState, "reservation_must_roll_forward")
 		}
 	}
+	if current.ControlGeneration == math.MaxInt64 {
+		return Control{}, false, refuse(RefusalGeneration, "generation_exhausted")
+	}
 	next = *current
 	next.ReservedTag, next.ReservedBuild = tag, build
 	next.ControlGeneration++
@@ -149,6 +155,9 @@ func SetAdmission(current *Control, enabled bool, now time.Time) (next Control, 
 	}
 	if enabled && current.ReservedTag == "" {
 		return Control{}, false, refuse(RefusalState, "resume_without_reservation")
+	}
+	if current.ControlGeneration == math.MaxInt64 {
+		return Control{}, false, refuse(RefusalGeneration, "generation_exhausted")
 	}
 	next = *current
 	next.PromotionEnabled = enabled

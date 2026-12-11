@@ -103,7 +103,7 @@ Per request, cold caches unless stated. "GH" is one GitHub API call.
 | desktop macOS, pointers cold | 2 GET, 4 Firestore reads, 4 SET | the same |
 | desktop windows or linux | 4 GET that cannot hit (pointer live and LKG for two channels) plus the legacy list | the legacy list only |
 | update-policy | 1 Firestore read per process per 60 s | 1 Firestore read per replica per 60 s |
-| admin write | 2 to 4 Firestore reads, 1 to 4 writes in one transaction, 1 to 2 Redis DEL | the same reads and writes, plus 2 Redis SET (write-through, see U5) |
+| admin write | 2 to 4 Firestore reads, 1 to 4 writes in one transaction, 1 to 2 Redis DEL | the same reads and writes, plus one Redis transaction for both copies (U5) |
 | promote-candidate | 1 Firestore read, 4 to 5 GH, 2 asset downloads, then the transaction | the same |
 
 No paid call. GitHub's authenticated limit is 5 000 calls an hour for the token; the list fetch is the only call on a public path and it is behind the 300 s cache.
@@ -220,14 +220,28 @@ Types: a `rules.Release` is the subset of a GitHub release the rules read (tag, 
 
 Ports that this lane cannot back with code on `origin/main`, each filed as a request and coded behind the interface until the captain answers: global (non-tenant) Firestore reads and transactions; raw-body HTTP responses for XML and HTML; static shared-secret authentication for the preview key and the beta promotion token read from the `secret-key` and `Authorization` headers; a byte-exact GitHub asset download with an allow-listed redirect; the flag-store notice.
 
-### As built (2026-12-10, on the `apix` type stubs of `origin/go-port/integration` `911abdbeb42`)
+### As built on Round 11
 
-The layout above was the plan. What exists differs in these ways, none of which changes a decision:
-
-- Files: `unit.go` holds `Unit(Ports)` and the route table (there is no separate `routes.go`); the handlers are `firmware.go`, `desktop.go` and `misc.go`, each with its wire structs beside its encode function (no `wire.go`); `decode.go` holds the query rules. The landing pages and the appcast XML are in `rules/` (`landing.go`, `appcast.go`), not in a `render.go`.
-- Twelve routes are built: the three firmware routes, the eight public desktop routes and `clear-cache`. The nine routes over release documents are not; their rules are (`rules/manifest.go`, `pointer.go`, `admission.go`, `breakglass.go`, `preview.go`), and `rules/evidence.go` was not written.
-- Ports as built: `Releases`, `Pointers`, `Previews`, `Policies`, `Notices`. Firmware latest uses `AuthNone` with `OptionalFirebaseAudience`. When `rules.NeedsUID` is true, `AudienceUID()` verifies the optional credential for release selection. Missing, invalid and unavailable credentials select the anonymous audience. The request principal stays anonymous.
-- XML and HTML are sent through `apix.Output.Stream` with their `Content-Type`; the admin key is the shell's `admin_key` class.
-- A served request carries the shell's reason `ok`, so the labels `appcast_empty`, `lkg_age_unknown`, `release_list_capped` and `policy_store_unavailable` named above are events counted by the adapter (`updatesstore.Event`), not request reasons. `cache_invalidate_failed` is the request reason `cache_clear_failed`.
+- All 21 routes mount through `apix` in parityd. `unit.go` holds the policies; public
+  handlers remain in `firmware.go`, `desktop.go` and `misc.go`. `registry.go` handles
+  global registry operations over bounded, authenticated requests.
+- `updatesstore.Registry` commits global manifest, pointer, preview and admission
+  changes via `docstore.Store.Global`. No route stores account data. The normal Beta
+  path verifies evidence between the reservation reads. Break-glass commits its
+  audit, admission pause and pointer together.
+- Redis write-through compares both cached generations and updates both copies
+  atomically. An older Go writer cannot replace a newer pointer. Python still writes
+  these keys directly during mixed serving. A Go process rejects any cached generation
+  below the one it already observed.
+- `githubreleases.Evidence` verifies immutable release and commit identity and asset
+  digests. Asset downloads allow one HTTPS redirect to
+  `release-assets.githubusercontent.com`, clear forwarded headers, and dial only
+  public IPs outside the loopback fixture. Smoke data is capped at 1 MiB. Emergency
+  installer hashes stream with a 512 MiB limit per asset.
+- Firmware latest has `OptionalFirebaseAudience` and calls `AudienceUID()` only for
+  a release that needs a UID. Missing, invalid and unavailable credentials select the
+  anonymous audience. The principal stays anonymous.
+- The [wiring request](requests/round11-wiring-and-evidence.md) tracks the shared
+  maintenance notice reader, serving registration, and the recorder's asset fixtures.
 
 ETA: 14 hours of lane time for rules, both adapters' `origin/main`-only halves, the corpus `given`/`when` halves and vectors; handlers, the mount file and recorded parity follow within 4 hours of `gp-01-apix` and the harness reaching `origin/go-port/integration`. WAIT: `gp-01-apix`, `wave0-cloud-harness`, captain (`docstore` global files).

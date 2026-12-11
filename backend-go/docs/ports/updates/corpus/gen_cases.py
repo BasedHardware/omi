@@ -733,6 +733,94 @@ case(
     body={"expected_generation": 1},
 )
 
+PREVIEW_KEY = [("secret-key", "apitest-preview-publish-key-0123456789abcdef")]
+BETA_KEY = [("authorization", "Bearer apitest-beta-promotion-token-0123456789abcdef")]
+CANDIDATE = POINTERS["beta"]["release_id"]
+CONTROL_PATH = "desktop_beta_admission/control"
+PREVIEW_PATH = "/v2/desktop/previews/" + PREVIEW["slug"]
+PREVIEW_POINTER = "desktop_preview_pointers/" + PREVIEW["slug"]
+PREVIEW_ARTIFACT = "desktop_preview_manifests/" + PREVIEW["slug"] + ":" + PREVIEW["source_sha"]
+TIMESTAMP = {"timestampValue": "2026-12-09T18:30:00Z"}
+CONTROL = {
+    "schema_version": 1,
+    "promotion_enabled": True,
+    "latest_reserved_tag": CANDIDATE,
+    "latest_reserved_build_number": POINTERS["beta"]["build_number"],
+    "control_generation": 4,
+    "latest_reserved_at": TIMESTAMP,
+    "admission_updated_at": TIMESTAMP,
+}
+PREVIEW_DOCS = {
+    PREVIEW_ARTIFACT: document(dict(PREVIEW, created_at=TIMESTAMP)),
+    PREVIEW_POINTER: document(
+        {"slug": PREVIEW["slug"], "source_sha": PREVIEW["source_sha"], "generation": 1, "updated_at": TIMESTAMP}
+    ),
+}
+
+for slug, fields, seed in (
+    ("preview-publish-creates", PREVIEW, {}),
+    ("preview-publish-stale", dict(PREVIEW, expected_generation=0), PREVIEW_DOCS),
+    ("preview-publish-exact-retry", dict(PREVIEW, expected_generation=1), PREVIEW_DOCS),
+    ("preview-publish-immutable-conflict", dict(PREVIEW, notes="Changed"), PREVIEW_DOCS),
+):
+    case(
+        slug, ["preview-key", "preview"], "POST", "/v2/desktop/previews/publish",
+        headers=PREVIEW_KEY, body=fields, firestore=seed,
+    )
+
+for slug, generation, seed in (
+    ("preview-delist-retains-artifact", 1, PREVIEW_DOCS),
+    ("preview-delist-stale", 0, PREVIEW_DOCS),
+    ("preview-delist-missing", 1, {PREVIEW_ARTIFACT: PREVIEW_DOCS[PREVIEW_ARTIFACT]}),
+):
+    case(
+        slug, ["preview-key", "preview"], "DELETE", PREVIEW_PATH,
+        headers=PREVIEW_KEY, body={"expected_generation": generation}, firestore=seed,
+    )
+
+for slug, tag, seed in (
+    ("reserve-candidate-creates", CANDIDATE, {}),
+    ("reserve-candidate-exact-retry", CANDIDATE, {CONTROL_PATH: document(CONTROL)}),
+    ("reserve-candidate-cannot-go-backward", MANIFEST["release_id"], {CONTROL_PATH: document(CONTROL)}),
+):
+    case(
+        slug, ["beta-token", "admission"], "POST", "/v2/desktop/beta/candidates/reserve",
+        headers=BETA_KEY, body={"tag": tag}, firestore=seed,
+    )
+
+case(
+    "beta-admission-resumes-reserved", ["admin-key", "admission"], "PUT", "/v2/desktop/beta/admission",
+    headers=ADMIN, body={"promotion_enabled": True},
+    firestore={CONTROL_PATH: document(dict(CONTROL, promotion_enabled=False))},
+)
+case(
+    "promote-candidate-paused", ["beta-token", "admission"], "POST", "/v2/desktop/beta/promote-candidate",
+    headers=BETA_KEY, body={"tag": CANDIDATE},
+    firestore={CONTROL_PATH: document(dict(CONTROL, promotion_enabled=False))},
+)
+case(
+    "promote-candidate-wrong-reservation", ["beta-token", "admission"], "POST", "/v2/desktop/beta/promote-candidate",
+    headers=BETA_KEY, body={"tag": MANIFEST["release_id"]},
+    firestore={CONTROL_PATH: document(CONTROL)},
+)
+case(
+    "breakglass-rollback-pauses-admission", ["admin-key", "breakglass", "U5"], "POST", "/v2/desktop/beta/breakglass",
+    headers=ADMIN, body=breakglass, firestore={**pointer_docs(["stable", "beta"]), CONTROL_PATH: document(CONTROL)},
+)
+case(
+    "stable-repoint-can-go-backward", ["admin-key", "pointer-transition"], "POST", "/v2/desktop/channels/promote",
+    headers=ADMIN,
+    body=dict(promote, operation="repoint", expected_generation=3, expected_current_release_id=CANDIDATE),
+    firestore={
+        **pointer_docs(["stable", "beta"]),
+        "desktop_update_channels/macos-stable": document({
+            "platform": "macos", "channel": "stable", "release_id": CANDIDATE,
+            "version": POINTERS["beta"]["version"], "build_number": POINTERS["beta"]["build_number"],
+            "generation": 3, "updated_at": TIMESTAMP,
+        }),
+    },
+)
+
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
