@@ -1,8 +1,8 @@
 # updates: what is verified, and by what
 
-Parity activation is based on `origin/go-port/integration` at `ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The selected Python route and registry sources match `origin/main` at `decc2bd6a7542adc69d1123900840e8931dd338f`.
+Parity activation is based on `origin/go-port/integration` at `cb8d679e2d48`. The selected Python route and registry sources match `origin/main` at `decc2bd6a7542adc69d1123900840e8931dd338f`.
 
-The parity factory wires the 12 implemented routes to `apitest.Handler` with the GitHub provider stub, real Redis and Firestore emulator. The shell rejects the firmware latest route’s optional-account policy on this base, preventing the full unit from mounting. Policy, preview and channel-pointer reads use `updatesstore.Documents`. The maintenance-notice flag is off in these fixtures. The other nine routes still need their Go handlers and adapters. Captain registration is in `requests/parityd-registration.md`.
+The parity factory wires the 12 implemented routes to `apitest.Handler` with the GitHub provider stub, real Redis and Firestore emulator. Firmware latest mounts with the shell’s optional Firebase audience policy. The mounted route verifies only when the candidate releases need a UID and treats absent, invalid and unavailable credentials as anonymous. Policy, preview and channel-pointer reads use `updatesstore.Documents`. The maintenance-notice flag is off in these fixtures. The other nine routes still need their Go handlers and adapters. The factory is registered in `cmd/parityd/main.go`.
 
 ## Layers
 
@@ -14,24 +14,35 @@ The parity factory wires the 12 implemented routes to `apitest.Handler` with the
 | GitHub client on a recorded page | pagination, failure classes, breaker | `internal/adapters/githubreleases/client_test.go` | pass: 8 tests, `-race` |
 | Parity harness | Go against recorded Python responses, documents, effects and cost | `parity/corpus/updates/` | see the activation run below |
 
-## Activation run
+## Round 8 replay (2026-12-11)
 
-`make parity-record UNIT=updates` recorded 76 cases with zero failures from Python source revision `4fa9fbde6652`.
-`make parity-selftest UNIT=updates` detected 305 of 305 comparator mutations.
-The full replay used only the temporary factory registration and hit the shell mount refusal.
-
-```text
-PARITY unit=updates score=0.00 passed=0 total=76 failed=76 errors=0 unexplained=565 cost_over=0 rules_uncovered=0 stale=0 executed=76 comparisons=871 python=4fa9fbde6652 harness=324991fd5eb6
-```
-
-A local diagnostic made the firmware latest route anonymous so the shell would mount it.
-The appcast invalid platform, trailing newline and policy negative build cases passed after Go added the missing FastAPI validation context.
-The diagnostic still fails on 16 cases for missing Go routes, five cases for documented departures on implemented routes, and one case that requires the authenticated firmware audience.
-Because the baseline fails, `make parity-mutate UNIT=updates` refused to score any mutant.
+`make parity UNIT=updates` replayed all 76 cases. The authenticated firmware case now
+passes. The earlier recording used Python source `4fa9fbde6652`.
 
 ```text
-PARITY unit=updates score=0.71 passed=54 total=76 failed=22 errors=0 unexplained=118 cost_over=1 rules_uncovered=0 stale=0 executed=76 comparisons=791 python=4fa9fbde6652 harness=324991fd5eb6
+PARITY unit=updates score=0.72 passed=55 total=76 failed=21 errors=0 unexplained=107 cost_over=1 rules_uncovered=0 stale=0 executed=76 comparisons=789 python=4fa9fbde6652 harness=72628dd696db
 ```
+
+Build, vet, architecture checks, lint (zero issues), and the focused race tests with
+Postgres, Firestore and Redis passed. The shared mandatory-auth outage control passed.
+`make parity-selftest UNIT=updates` detected all 305 comparator mutations.
+`make parity-mutate UNIT=updates` requires a passing baseline.
+
+Five cases on implemented routes exercise deliberate Go behavior from [DESIGN.md](DESIGN.md).
+They need Captain-approved expectations under [the lane guide](../../port-lane.md).
+
+| Case | Recorded Python | Go |
+| --- | --- | --- |
+| `updates-u1-appcast-upstream-down-no-lkg` | 404 | 503 with `Retry-After: 60` |
+| `updates-u1-firmware-latest-upstream-down-no-lkg` | 404 | 503 with `Retry-After: 60` |
+| `updates-u2-firmware-non-list-page-not-cached` | 404 | 503 with `Retry-After: 60` |
+| `updates-u4-clear-cache-missing-header` | 422 | 403 at authentication |
+| `updates-u10-appcast-pointer-without-published-at` | 500 after two Firestore reads | 200 XML using `created_at`; four reads to resolve both channels |
+
+The 16 cases for the nine missing routes still fail. They cover release registration
+and lookup, channel promotion, beta reservation, promotion, admission and break-glass,
+and preview publish and delist. They need implementations to pass. Keep their Python
+observations and leave `expect_go` null.
 
 ## Vector parity
 
@@ -114,5 +125,5 @@ Sixteen of the cases exercise the nine routes that are not built in Go; they are
 ## What would change these claims
 
 - A change to any path in `sources.yaml`: regenerate the vectors and rerun the rule and route tests.
-- Captain registration makes the parity factory available without a local change to `cmd/parityd/main.go`.
+- Captain-approved `expect_go` entries for the five intentional departures, and Go implementations for the nine remaining routes, are required to reach 1.00.
 - Re-run `make parity UNIT=updates`, `make parity-selftest UNIT=updates` and `make parity-mutate UNIT=updates` after changes.
