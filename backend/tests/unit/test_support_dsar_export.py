@@ -400,24 +400,29 @@ def test_unresolvable_data_plane_refuses_before_any_read(seams):
         (dsar_export.PROD_REDIS_DB_HOST, "6379"),
     ],
 )
-def test_export_refuses_nonproduction_redis_target(seams, monkeypatch, host, port):
+@pytest.mark.parametrize("apply", [False, True])
+def test_export_refuses_nonproduction_redis_target(seams, monkeypatch, host, port, apply):
+    # Regression (SCA-8468 F3): a dev/default Redis would silently export an empty plugin section.
     monkeypatch.setenv("REDIS_DB_HOST", host)
     monkeypatch.setenv("REDIS_DB_PORT", port)
-    with patch.object(dsar_export, "_export_chunks") as export_chunks, pytest.raises(
-        dsar_export.DsarExportError, match="production plugins Redis"
-    ):
-        dsar_export.export(_args(audio=False), _ctx(False), ActionRecord(action_id="a"))
+    with patch.object(dsar_export, "_export_chunks") as export_chunks, patch.object(
+        dsar_export, "_storage_client"
+    ) as storage_client, pytest.raises(dsar_export.DsarExportError, match="production plugins Redis"):
+        dsar_export.export(_args(audio=False), _ctx(apply), ActionRecord(action_id="a"))
     export_chunks.assert_not_called()
+    storage_client.assert_not_called()
     assert seams.created == []
 
 
-def test_export_refuses_missing_redis_password(seams, monkeypatch):
+@pytest.mark.parametrize("apply", [False, True])
+def test_export_refuses_missing_redis_password(seams, monkeypatch, apply):
     monkeypatch.delenv("REDIS_DB_PASSWORD")
-    with patch.object(dsar_export, "_export_chunks") as export_chunks, pytest.raises(
-        dsar_export.DsarExportError, match="REDIS_DB_PASSWORD must be set"
-    ):
-        dsar_export.export(_args(audio=False), _ctx(False), ActionRecord(action_id="a"))
+    with patch.object(dsar_export, "_export_chunks") as export_chunks, patch.object(
+        dsar_export, "_storage_client"
+    ) as storage_client, pytest.raises(dsar_export.DsarExportError, match="REDIS_DB_PASSWORD must be set"):
+        dsar_export.export(_args(audio=False), _ctx(apply), ActionRecord(action_id="a"))
     export_chunks.assert_not_called()
+    storage_client.assert_not_called()
     assert seams.created == []
 
 
