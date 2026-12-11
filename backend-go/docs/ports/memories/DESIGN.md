@@ -11,7 +11,7 @@ The first candidate is review-detail, after the canonical review-source decoder 
 | POST /v1/memories/extract | `backend/routers/memories.py:441` | Generated compute and LLM extraction. Frozen pending traffic evidence. |
 | POST /v3/memories | `backend/routers/memories.py:480` | `create_external_memory` owns canonical intake and ledger apply. |
 | POST /v3/memories/batch | `backend/routers/memories.py:545` | `create_external_memory_batch` owns canonical batch intake. |
-| POST /v3/memories/imports/batch | `backend/routers/memories.py:653` | `ingest_memory_import_batch` owns import admission and receipts. |
+| POST /v3/memory-imports/batch | `backend/routers/memories.py:653` | `ingest_memory_import_batch` owns import admission and receipts. |
 | GET /v3/memories | `backend/routers/memories.py:713` | `read_page` / `read` merge canonical and historical views with suppression, exposure policy and signed continuation. |
 | GET /v3/memories/ledger-history | `backend/routers/memories.py:894` | `read_ledger_history_page` reads an authoritative history projection and uses its own signed cursor. |
 | GET /v3/memories/review-queue | `backend/routers/memories.py:966` | `list_review_conflicts` reprojects candidates against source items, repairs stale queue rows and advances a legacy scan cursor. |
