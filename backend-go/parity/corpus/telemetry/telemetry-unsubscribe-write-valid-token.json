@@ -34,7 +34,8 @@
   },
   "rules": [
     "unsubscribe-write",
-    "signed-token"
+    "signed-token",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

@@ -62,13 +62,13 @@ func verifyUnsubscribeToken(key []byte, token string) (string, bool) {
 // not say whether the token was wrong or the write failed.
 func unsubscribeRefused(reason apix.Reason) *apix.Error {
 	return &apix.Error{
-		Status: 400, Reason: reason, Detail: unsubscribeErrorPage,
+		Status: 400, Reason: reason, Raw: []byte(unsubscribeErrorPage),
 		Header: map[string]string{"Content-Type": htmlContentType},
 	}
 }
 
 func htmlPage(page string) apix.Output {
-	return apix.Output{Status: 200, Body: page, Header: map[string]string{"Content-Type": htmlContentType}}
+	return apix.Output{Status: 200, Raw: []byte(page), Reason: ReasonUnsubscribeServed, Header: map[string]string{"Content-Type": htmlContentType}}
 }
 
 func queryToken(in apix.Input) string {

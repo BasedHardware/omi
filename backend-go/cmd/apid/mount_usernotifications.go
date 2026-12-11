@@ -8,5 +8,6 @@ import (
 
 func mountUserNotifications(b *builder) (apix.Unit, error) {
 	store := usernotificationstore.New(b.Docs)
-	return usernotifications.Unit(store, store), nil
+	activity := usernotificationstore.NewActivity(store, b.Redis, b.Clock, b.Log)
+	return usernotifications.Unit(store, store, activity), nil
 }

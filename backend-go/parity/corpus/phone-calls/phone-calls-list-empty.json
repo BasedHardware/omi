@@ -36,7 +36,8 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
-    "phone-calls.list"
+    "phone-calls.list",
+    "D1"
   ],
   "schema": "parity-case/v1",
   "then": {

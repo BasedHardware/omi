@@ -60,6 +60,7 @@ func findSites(name string, src []byte) ([]site, error) {
 	}
 	f := &finder{fset: fset, src: src, packages: map[string]bool{}, tx: map[string]bool{}, skip: map[ast.Node]bool{}}
 	f.scan(file)
+	f.skipUnobservable(file)
 	ast.Inspect(file, f.visit)
 	sort.SliceStable(f.sites, func(i, j int) bool { return f.sites[i].start < f.sites[j].start })
 	return f.sites, nil
@@ -132,8 +133,7 @@ func identName(e ast.Expr) string {
 	return ""
 }
 
-// wording reports a call whose string arguments are messages for a person, not behaviour:
-// an error constructor, a panic, a log line. Changing one changes nothing a case observes.
+// wording identifies the existing exclusions for error and panic messages.
 func wording(call *ast.CallExpr) bool {
 	if identName(call.Fun) == "panic" {
 		return true
@@ -143,10 +143,7 @@ func wording(call *ast.CallExpr) bool {
 		return false
 	}
 	pkg, name := identName(fn.X), fn.Sel.Name
-	if pkg == "errors" && name == "New" || pkg == "fmt" && name == "Errorf" {
-		return true
-	}
-	return name == "Debug" || name == "Info" || name == "Warn" || name == "Error" || name == "Log"
+	return pkg == "errors" && name == "New" || pkg == "fmt" && name == "Errorf"
 }
 
 func (f *finder) offset(p token.Pos) int { return f.fset.Position(p).Offset }

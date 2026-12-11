@@ -3,14 +3,15 @@
 // A unit contributes a Unit value: routes, each with a full Policy, and the reasons it can
 // emit. Server.Mount validates all of it and builds one handler per route that runs a fixed
 // order: request id, panic recovery, body bound, deadline, authentication, the
-// account-deletion gate, the rate limit, the unit's handler, error mapping, one metric
-// observation and one log line. A unit never sees net/http: Input, Output and Call are the
+// account-deletion gate, request fences, the rate limit, the unit's handler, error mapping,
+// one metric observation and one log line. A unit never sees net/http: Input, Output and Call are the
 // boundary. The reasons, the Python lines each response reproduces and the crash and race
 // table are in docs/ports/apix/DESIGN.md.
 package apix
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
@@ -52,6 +53,14 @@ type Principal struct {
 	// RateKey is the limiter subject an API-key authenticator computed, in Python's form.
 	// The shell uses it when the route's RateLimit.Subject is SubjectAPIKey or SubjectAppKey.
 	RateKey string
+	// Keys are the sorted provider names a request fence validated. Nil means none.
+	Keys []string
+}
+
+// sameIdentity compares every Principal field except Keys, which belongs to request fences.
+func (p Principal) sameIdentity(other Principal) bool {
+	return p.Class == other.Class && p.Tenant == other.Tenant && p.RateKey == other.RateKey &&
+		(p.Scopes == nil) == (other.Scopes == nil) && slices.Equal(p.Scopes, other.Scopes)
 }
 
 // Route is one HTTP route. Method and Pattern are the Python route's, byte for byte
@@ -63,9 +72,9 @@ type Route struct {
 	Policy Policy
 	// Handle is produced by Typed.
 	Handle HandlerFunc
-	// Verify authenticates a signed link or token with the unit's own pure rule. It is
-	// required exactly when Policy.Auth contains AuthSignedToken. The Input it receives has
-	// every header and no body.
+	// Verify checks a signed request with the unit's own pure rule. It is required exactly
+	// when Policy.Auth contains AuthSignedToken. It receives all headers and the bounded
+	// request body.
 	Verify SignedVerifier
 }
 
@@ -100,12 +109,12 @@ type Input struct {
 	// Query returns every value of a query parameter.
 	Query func(name string) []string
 	// Header returns a request header. A handler sees only the headers its Policy.Headers
-	// lists; an Authenticator sees all of them.
+	// lists. Authenticators and fences see all of them.
 	Header func(name string) string
 	// HeaderValues returns all values of an allowed request header, in receipt order.
 	HeaderValues func(name string) []string
-	// Body is the request body, already bounded by Policy.MaxBodyBytes. It is nil for an
-	// Authenticator.
+	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
+	// for an Authenticator, a fence or a BodyNone route.
 	Body []byte
 }
 

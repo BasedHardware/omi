@@ -1,6 +1,14 @@
 {
   "cases": [
     {
+      "id": "apps-catalog-a1-redis-down-approved",
+      "sha256": "f7d81edcd400b518b61dd612d72e4ca50c6925b8db9901f0ed2087524fa886a3"
+    },
+    {
+      "id": "apps-catalog-a1-redis-down-v2",
+      "sha256": "a59bac7a244aada3c3f72c4fd9be0205f134da2dd650cd76190f0c76be301313"
+    },
+    {
       "id": "apps-catalog-approved-apps-basic",
       "sha256": "f89cb659bb0ec9b7975fa6ea3ad9f1f1399b501d4305a207b1ddca3a52478562"
     },
@@ -25,20 +33,80 @@
       "sha256": "32b68a9914cfaa512abe7801a2270f421572a74bc7f86bbc01a1cd6e20fff73c"
     },
     {
+      "id": "apps-catalog-detail-approved-private-as-other-not-found",
+      "sha256": "dc3054953bd68f77bfeef8e4c197938d8f4adb625ce7548d05e6e0d1c2c83f8c"
+    },
+    {
       "id": "apps-catalog-detail-approved-private-as-tester-forbidden",
       "sha256": "1dbd791effe0c0ab155946842a383934ba8f772ad9c53d22e30ec1448fd39b17"
+    },
+    {
+      "id": "apps-catalog-detail-creator-deleting-not-found",
+      "sha256": "dba07a691f07409f46874f89fa8f9869ffc49820b3e3b9a591f7828b82fe8153"
     },
     {
       "id": "apps-catalog-detail-granted-pending-as-tester-not-found",
       "sha256": "0bec01e3da956a5af9f79cafb98efc1d707d638e3ca28319b15aa8a339b76111"
     },
     {
+      "id": "apps-catalog-detail-malformed-not-found",
+      "sha256": "c8ea5d0eb626fd36c64fe11721145de986d0d9e67b0d27f57859b78265f7a980"
+    },
+    {
       "id": "apps-catalog-detail-mcp-private-as-tester-not-found",
       "sha256": "833010a87c607e37e81b3f7c2b0141c2def7fb796a4c11b0786885bab69e9555"
     },
     {
+      "id": "apps-catalog-detail-paid-link-carries-the-viewer",
+      "sha256": "55afba87f890d9694ea7c71167e653fef13f253da33f901faa63e7dcf685d42c"
+    },
+    {
+      "id": "apps-catalog-detail-pending-as-other-not-found",
+      "sha256": "5a2badc36139452541588f619570fcfdb6fb614131467edef9c45b988e19cca2"
+    },
+    {
+      "id": "apps-catalog-detail-pending-as-owner",
+      "sha256": "937fd834c01fbeef5ba51d06a8868d1dd70a868137ac180c796e7a2ec03c46cc"
+    },
+    {
+      "id": "apps-catalog-detail-private-as-other-not-found",
+      "sha256": "8f58dd02e96fc9b6e2fdb61d3651dabdd063c798fd4ee49c7ed390dba721bd45"
+    },
+    {
+      "id": "apps-catalog-detail-private-as-owner",
+      "sha256": "efc2ebfd40203f0b74e86edfd173187c92c11aff1f0cd9649e1918c571605ec2"
+    },
+    {
+      "id": "apps-catalog-detail-public-as-other",
+      "sha256": "55edfc15d64162b8091b83c03f57e80280333ad799614421368c145f5c14f6fe"
+    },
+    {
+      "id": "apps-catalog-detail-public-as-owner",
+      "sha256": "0340b407ad3e4c616c104de624d06ab47766a7fdaadf384629f510b2def14255"
+    },
+    {
+      "id": "apps-catalog-detail-refills-usage",
+      "sha256": "bb748bd309ca675c8b2cc226ba99ce6899b5eace8de48a866101c4b9b22297f5"
+    },
+    {
+      "id": "apps-catalog-detail-unknown-id",
+      "sha256": "024e7394386a6f4b1bcd46320141a561503405f462f988ef38caa7798ac44720"
+    },
+    {
+      "id": "apps-catalog-detail-usage-not-cached",
+      "sha256": "b6509781b89acf4863175326b3de047f44c57ca9b2ac345ee02c2e14fe9f2048"
+    },
+    {
+      "id": "apps-catalog-enabled-ids",
+      "sha256": "f952e7064a10be6f9155f05e0c93e2355cf56581cec1c6ad5dbbf64de9743596"
+    },
+    {
       "id": "apps-catalog-enabled-none",
       "sha256": "2b0e4a76f2cc2d59309ae8024f3b7f37b53c1f50c927106560a7b5793a912bc0"
+    },
+    {
+      "id": "apps-catalog-gate-user-list-while-viewer-deleting",
+      "sha256": "cafd6013c24ee89bd08885abfa5c8c16ec3b4101f37de41291a64f7070e9ba1b"
     },
     {
       "id": "apps-catalog-grouped-chat",
@@ -65,6 +133,10 @@
       "sha256": "52d73342f303b26dd8beceb5151d27e81c02badc3053a629843c9816a8a4cf3b"
     },
     {
+      "id": "apps-catalog-popular-basic",
+      "sha256": "0e7f34801f6913a3245576469477e910ba8414039facb9475815700ab1ae8fc9"
+    },
+    {
       "id": "apps-catalog-reviews-none",
       "sha256": "158b14bc0b3c6d000041ab4e6916d0bad128aa498c23387e9ff509ea1c0945c0"
     },
@@ -77,8 +149,84 @@
       "sha256": "9594a3455e5964ba3314f572296433b4c65d4c7fbee129321363b4047f1d7fd3"
     },
     {
+      "id": "apps-catalog-search-category-and-capability",
+      "sha256": "dfeea48ac4e99b0cfe6f0b29ec54271c76e1c08b4dd266110ce94d541f8db729"
+    },
+    {
+      "id": "apps-catalog-search-default-by-name",
+      "sha256": "7307afe5a07268733559bf02fcaffccb880c851e78cf739a66629c3a5f461967"
+    },
+    {
       "id": "apps-catalog-search-installed-nothing-enabled",
       "sha256": "cdcf28af0ff819b94c888e60916f45555093412c6ce7ac0d861cc6a3b569dcac"
+    },
+    {
+      "id": "apps-catalog-search-installed-owner",
+      "sha256": "ef7b148e188bda6d3af9fcbfa5160a69604dbbf97024ddf961134e0a4499e574"
+    },
+    {
+      "id": "apps-catalog-search-installed",
+      "sha256": "ff3c2b89e48667b36abc3523802b611483f916d250715d3b7d05f718ee375922"
+    },
+    {
+      "id": "apps-catalog-search-minimum-rating",
+      "sha256": "cfe4affa98d2a9c6a1126407b19df712a909750fa453286488742f5c38648fdf"
+    },
+    {
+      "id": "apps-catalog-search-my-apps-not-a-bool",
+      "sha256": "07799413348bf18a1ccf4889c797aa92468a1ca84a66c92ad97486cad24f1511"
+    },
+    {
+      "id": "apps-catalog-search-my-apps-other-has-private",
+      "sha256": "5e807db7739bb296b5c4feae987da829b3470501ee55f97823a92397bcd339a2"
+    },
+    {
+      "id": "apps-catalog-search-my-apps",
+      "sha256": "fb08d9792b3cf585a79ba8df7c2f24c8b2e133d2166a595c35414bbd8e1b375d"
+    },
+    {
+      "id": "apps-catalog-search-page",
+      "sha256": "ae2eb39f55eecbdc540cd555c526455e0f0c4b065729ca313e2cd8f6f075aa7d"
+    },
+    {
+      "id": "apps-catalog-search-query-blank",
+      "sha256": "cb40e96d135d8b8b55327a0de5304c9020c84783cf5e6863e81dbb29dd65280d"
+    },
+    {
+      "id": "apps-catalog-search-query-description-only",
+      "sha256": "cac98321618c8128c7485996db4ebd7a171817f3ad2aa0f427785a2d5fa47648"
+    },
+    {
+      "id": "apps-catalog-search-query-no-match",
+      "sha256": "a6da9198eb5c310ff53ce3e2a17e3ef3481d797d0a3775654318425036de4a0e"
+    },
+    {
+      "id": "apps-catalog-search-query-ranks-name-matches",
+      "sha256": "975f6ee51aa6c08c3cadf8e6bc81f6c710418564b8453bb7d36ecde29967d08d"
+    },
+    {
+      "id": "apps-catalog-search-rating-out-of-range",
+      "sha256": "95fd4f50665b41f23b3e565386c66abce407f81935a341c4dbe23ce773b93242"
+    },
+    {
+      "id": "apps-catalog-search-sort-installs-desc",
+      "sha256": "1661fe9c37acef509fe083368c2d9cb7c4c416677d3b3e37f2a9e122b1ce1c10"
+    },
+    {
+      "id": "apps-catalog-search-sort-name-desc",
+      "sha256": "08eb2c5654b0484801aedfbe7faf8976960b1067db3dcc585495b4c829dc994f"
+    },
+    {
+      "id": "apps-catalog-search-sort-rating-desc",
+      "sha256": "4616112c762d78f28576b80508bdb91c6e173abae8563406e9a809e044c9b66d"
+    },
+    {
+      "id": "apps-catalog-search-sort-unknown-is-default",
+      "sha256": "dc90d9715992a916593a013d239fa767636e24eb0a97fea64e2dcba38679071c"
+    },
+    {
+      "id": "apps-catalog-tester-check-false",
+      "sha256": "2753f9962ef6bcc37ec2ba6834f208a7f4e2334ca62ac137d6ca8af721ac68bb"
     },
     {
       "id": "apps-catalog-tester-check-true",
@@ -89,12 +237,24 @@
       "sha256": "2d2f3a344e4dee5fbb36e3f90eab9a02e9c61e30fceead483eac199a8f636e9e"
     },
     {
+      "id": "apps-catalog-user-list-other-sees-only-public",
+      "sha256": "a4dd2e84380c1879a695c1e21cc6369874929f510d80beda8bf6134f4155b7a9"
+    },
+    {
+      "id": "apps-catalog-user-list-owner-sees-own-private-and-pending",
+      "sha256": "9de968c32a44506d9140e6dc0adcf8c602893b4748650de2f9ef27e2f8616f64"
+    },
+    {
       "id": "apps-catalog-user-list-tester-sees-granted-pending",
       "sha256": "d0d144269f83b78182a67695c04e1c1151bfd9fad75cbcb47628a6cf9ff090fe"
     },
     {
       "id": "apps-catalog-user-list-without-credentials",
       "sha256": "ea49b8083e7490e2e753f9b199d0b764f95b33490b0e884074ccc5d25aa72d5b"
+    },
+    {
+      "id": "apps-catalog-user-list-without-reviews",
+      "sha256": "a1bf5dbd2958206b566c258f905178d6abcac6ea81cbfeb4f02f2eb8bd1351a5"
     },
     {
       "id": "apps-catalog-v2-capability-chat",

@@ -85,7 +85,7 @@ func aggregateScores(ctx context.Context, tx *docstore.Tx, parent docstore.Ref, 
 		return nil, err
 	}
 	week := start.AddDate(0, 0, -6)
-	out := goals.Document{}
+	out := goals.Document{"date": start.Format(time.DateOnly)}
 	tallies := make(map[string]tally, 3)
 	for _, window := range []scoreWindow{{"daily", "due_at", start}, {"weekly", "created_at", week}, {"overall", "", time.Time{}}} {
 		counts, countErr := countWindow(ctx, tx, parent, deleted, window, end)
