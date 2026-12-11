@@ -293,6 +293,35 @@ def pusher_image_only_checkout_is_bound(text: str) -> bool:
     )
 
 
+def pusher_weighted_rehearsal_checkout_is_bound(text: str) -> bool:
+    """Recognize one immutable source checkout in the development-only job."""
+    job_name = "pusher-weighted-rehearsal"
+    job = yaml.load(text, Loader=yaml.BaseLoader)["jobs"].get(job_name, {})
+    if job.get("environment") != "development":
+        return False
+    steps = [step for step in workflow_steps(text) if step["job"] == job_name]
+    controls = [step for step in steps if step.get("uses") in CHECKOUT_ACTIONS]
+    if len(controls) != 1 or controls[0].get("index") != 1 or "if" in controls[0]:
+        return False
+    gate, checkout = steps[:2]
+    return (
+        gate.get("name") == "Validate development-only rehearsal dispatch"
+        and gate.get("env", {}).get("TARGET_ENV") == "${{ inputs.environment }}"
+        and all(
+            fragment in gate.get("run", "")
+            for fragment in (
+                '"$GITHUB_SHA" != "$GITHUB_WORKFLOW_SHA"',
+                '"$GITHUB_REF" != refs/heads/main',
+                '"$TARGET_ENV" != development',
+            )
+        )
+        and checkout.get("with") == {
+            "ref": "${{ github.workflow_sha }}",
+            "persist-credentials": "false",
+        }
+    )
+
+
 def pusher_verify_checkout_is_bound(text: str) -> bool:
     steps = [step for step in workflow_steps(text) if step["job"] == "pusher-verify-only"]
     jobs = yaml.load(text, Loader=yaml.BaseLoader)["jobs"]
@@ -303,7 +332,7 @@ def pusher_verify_checkout_is_bound(text: str) -> bool:
         jobs["pusher-verify-only"].get("if") == "inputs.pusher_verify_helm_revision != ''"
         and all(
             jobs[job].get("if", "").startswith("inputs.pusher_verify_helm_revision == '' &&")
-            for job in ("deploy", "pusher-image-only")
+            for job in ("deploy", "pusher-image-only", "pusher-weighted-rehearsal")
         )
         and guard.get("name") == "Validate verify-only dispatch"
         and '"$GITHUB_REF" != refs/heads/main' in guard.get("run", "")
@@ -418,17 +447,17 @@ def validate(root: Path) -> list[str]:
             commands_bound = evidence_commands_bound(text) if relative == LISTEN_WORKFLOW else True
             canary_controls = relative == LISTEN_WORKFLOW and listen_canary_checkout_is_bound(text)
             image_only_controls = relative == PUSHER_WORKFLOW and pusher_image_only_checkout_is_bound(text)
+            weighted_dev_controls = relative == PUSHER_WORKFLOW and pusher_weighted_rehearsal_checkout_is_bound(text)
             verify_controls = relative == PUSHER_WORKFLOW and pusher_verify_checkout_is_bound(text)
         except (ValueError, KeyError, TypeError, yaml.YAMLError):
             errors.append(f"{relative} must have unambiguous real workflow steps")
             checkout_count, unknown_checkout = -100, True
             firestore_controls = evidence_controls = 0
             commands_bound = False
-            image_only_controls = verify_controls = False
-            canary_controls = False
+            canary_controls = image_only_controls = weighted_dev_controls = verify_controls = False
         if unknown_checkout:
             errors.append(f"{relative} has an unapproved checkout action or version")
-        source_checkouts = checkout_count - firestore_controls - int(image_only_controls) - int(verify_controls)
+        source_checkouts = checkout_count - firestore_controls - int(image_only_controls) - int(weighted_dev_controls) - int(verify_controls)
         if relative == LISTEN_WORKFLOW:
             # A separate immutable control checkout is not an application source.
             # Recognize only the exact path/ref/nonpersistent-credentials contract.

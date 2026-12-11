@@ -1861,13 +1861,13 @@
       "budget_p50_minutes": 9,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 1,
-      "if": "inputs.pusher_verify_helm_revision == '' && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')",
+      "expected_runs_per_day": 0.9,
+      "if": "inputs.pusher_verify_helm_revision == '' && (inputs.pusher_weighted_rehearsal == '' || inputs.pusher_weighted_rehearsal == 'disabled') && (inputs.pusher_image_only == '' || inputs.pusher_image_only == 'disabled')",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Manual prod/dev deploy, about one dispatch a day. SCA-4763 adds a one-replica canary inverse server dry-run (read-only admission probe) after canary readiness, one more minute. The canary_only input stops before shared-config apply and Helm, so that branch costs less than the budget; no PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled.",
+      "rationale": "Manual prod/dev deploy, about one dispatch a day. SCA-4763 adds a one-replica canary inverse server dry-run (read-only admission probe) after canary readiness, one more minute. The canary_only input stops before shared-config apply and Helm, so that branch costs less than the budget; no PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled. SCA-5671 partitions some manual Pusher dispatches into a separate rehearsal job, so forecast 0.9 daily legacy runs during rollout.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1879,13 +1879,13 @@
       "budget_p50_minutes": 23,
       "display_name": "pusher-image-only",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 1,
-      "if": "inputs.pusher_verify_helm_revision == '' && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'",
+      "expected_runs_per_day": 0.9,
+      "if": "inputs.pusher_verify_helm_revision == '' && (inputs.pusher_weighted_rehearsal == '' || inputs.pusher_weighted_rehearsal == 'disabled') && inputs.pusher_image_only != '' && inputs.pusher_image_only != 'disabled'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "Omi Release",
-      "rationale": "Manual protected production Pusher only. SCA-4763 replaces the isolated rehearsal with live server dry-runs and GitHub API verification of the non-secret evidence input; preview and canary verification stay read-only. The forecast covers one guarded rollout wait per run (forward, the single reverse after a failed post-move gate, or rollback); the 220-minute job ceiling is that one 160-minute wait plus checks, receipts and paging. No PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled.",
+      "rationale": "Manual protected production Pusher only. SCA-4763 replaces the isolated rehearsal with live server dry-runs and GitHub API verification of the non-secret evidence input; preview and canary verification stay read-only. The forecast covers one guarded rollout wait per run (forward, the single reverse after a failed post-move gate, or rollback); the 220-minute job ceiling is that one 160-minute wait plus checks, receipts and paging. No PR or scheduled runs. The SCA-6392 verify-only dispatch skips this job, and the manual-lane budget carries a one-minute forecast margin until the split is sampled. SCA-5671 partitions some manual Pusher dispatches into a separate rehearsal job, so forecast 0.9 daily legacy runs during rollout.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -1894,7 +1894,7 @@
       "runs_on": "ubuntu-latest"
     },
     "gcp_backend_pusher.yml/pusher-verify-only": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 6,
       "display_name": "pusher-verify-only",
       "expected_runs_class": "non-pr",
       "expected_runs_per_day": 1,
@@ -1903,7 +1903,25 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "Omi Release",
-      "rationale": "Manual Release evidence reads only. Budget covers checkout, WIF, GKE reads, and local ConfigMap rendering. No PR or scheduled runs.",
+      "rationale": "Manual Release evidence reads only. Budget covers checkout, WIF, GKE reads, and local ConfigMap rendering. Carries a one-minute forecast margin while the updated manual dispatch split is sampled. No PR or scheduled runs.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_backend_pusher.yml/pusher-weighted-rehearsal": {
+      "budget_p50_minutes": 250,
+      "display_name": "pusher-weighted-rehearsal",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0.1,
+      "if": "inputs.pusher_verify_helm_revision == '' && inputs.pusher_weighted_rehearsal != '' && inputs.pusher_weighted_rehearsal != 'disabled'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Omi Release",
+      "rationale": "SCA-5671 protected development only. Estimate 180 minutes fixed plus 70 minutes at off-peak Pusher volume, with 150 minutes of maximum extra wait. Forecast 0.1 daily rehearsals after setup. The permissions-only dispatch stops before the bake.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6085,7 +6103,7 @@
     "gcp_backend_pusher.yml": {
       "name": "Deploy Backend Pusher to GKE",
       "owner": "CI maintainers",
-      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs.",
+      "rationale": "SCA-4763 adds the non-secret pusher_image_only_evidence dispatch input and the pusher_canary_only stop under the existing manual trigger and prod-train lock. SCA-6392 adds the mutually exclusive Helm evidence dispatch under the existing production environment. No PR or scheduled runs. SCA-5671 adds an explicit development rehearsal dispatch to the existing manual workflow.",
       "triggers": {
         "workflow_dispatch": {
           "inputs": {
@@ -6163,6 +6181,18 @@
               "default": "",
               "description": "Verify-only on prod Pusher. Enter the stored Helm revision (not the Deployment revision).",
               "required": "false"
+            },
+            "pusher_weighted_rehearsal": {
+              "default": "disabled",
+              "description": "Protected development Pusher weighted rehearsal operation",
+              "options": [
+                "disabled",
+                "permissions",
+                "run",
+                "trip"
+              ],
+              "required": "false",
+              "type": "choice"
             },
             "release_version": {
               "default": "",

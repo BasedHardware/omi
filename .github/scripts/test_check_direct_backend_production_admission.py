@@ -30,6 +30,22 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 mutated = image_only.replace("ref: ${{ github.workflow_sha }}", f"ref: {ref}", 1)
                 self.assertFalse(CHECKER.pusher_image_only_checkout_is_bound(legacy + separator + mutated))
 
+    def test_weighted_rehearsal_checkout_is_immutable_and_development_only(self):
+        text = (ROOT / CHECKER.PUSHER_WORKFLOW).read_text()
+        prefix, separator, rest = text.partition("\n  pusher-weighted-rehearsal:\n")
+        rehearsal, deploy, tail = rest.partition("\n  deploy:\n")
+        self.assertTrue(CHECKER.pusher_weighted_rehearsal_checkout_is_bound(text))
+        for old, new in (
+            ("environment: development", "environment: prod"),
+            ("ref: ${{ github.workflow_sha }}", "ref: ${{ inputs.branch }}"),
+            ('"$TARGET_ENV" != development', "false"),
+        ):
+            with self.subTest(new=new):
+                mutated = rehearsal.replace(old, new, 1)
+                self.assertFalse(CHECKER.pusher_weighted_rehearsal_checkout_is_bound(
+                    prefix + separator + mutated + deploy + tail
+                ))
+
     def test_pusher_verify_only_cannot_use_mutable_controls_or_run_with_deploy(self):
         text = (ROOT / CHECKER.PUSHER_WORKFLOW).read_text()
         legacy, separator, verify = text.partition("\n  pusher-verify-only:\n")
@@ -38,9 +54,11 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
             with self.subTest(ref=ref):
                 mutated = verify.replace("ref: ${{ github.workflow_sha }}", f"ref: {ref}", 1)
                 self.assertFalse(CHECKER.pusher_verify_checkout_is_bound(legacy + separator + mutated))
-        self.assertFalse(
-            CHECKER.pusher_verify_checkout_is_bound(text.replace("inputs.pusher_verify_helm_revision == '' && ", "", 1))
-        )
+        for job in ("deploy", "pusher-image-only", "pusher-weighted-rehearsal"):
+            with self.subTest(job=job):
+                prefix = f"\n  {job}:\n    if: "
+                mutated = text.replace(prefix + "inputs.pusher_verify_helm_revision == '' && ", prefix, 1)
+                self.assertFalse(CHECKER.pusher_verify_checkout_is_bound(mutated))
 
     def test_listen_exporter_job_checks_out_exact_admitted_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
