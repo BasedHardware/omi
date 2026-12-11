@@ -113,7 +113,7 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, m *mounted) 
 	}
 	x := &exchange{s: s, m: m, w: w, r: r, requestID: newRequestID(), start: s.clock.Now()}
 	s.metrics.inflight.WithLabelValues(m.unit).Inc()
-	defer x.finish()
+	defer x.finish(r.Context())
 	defer x.recovered()
 	x.run()
 }
@@ -305,7 +305,7 @@ func (x *exchange) recovered() {
 }
 
 // finish makes the one metric observation and the one log line.
-func (x *exchange) finish() {
+func (x *exchange) finish(ctx context.Context) {
 	x.s.metrics.inflight.WithLabelValues(x.m.unit).Dec()
 	facts := rules.LogFacts{
 		RequestID: x.requestID, Unit: x.m.unit, Route: x.m.route.Pattern, Method: x.m.route.Method,
@@ -315,7 +315,7 @@ func (x *exchange) finish() {
 		facts.Auth = x.principal.Class.String()
 		facts.TenantHash = x.s.tenantHash(x.principal.Tenant)
 	}
-	x.s.record(x.r.Context(), facts, x.start)
+	x.s.record(ctx, facts, x.start)
 }
 
 // record observes one finished request and writes its line.

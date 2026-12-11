@@ -14,6 +14,7 @@ package apigate
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -26,19 +27,30 @@ const statusField = "wipe_status"
 const readinessTenant = "apix-readiness-probe"
 
 // Gate implements apix.Gate.
-type Gate struct{ store *docstore.Store }
+type Gate struct {
+	store   *docstore.Store
+	timeout time.Duration
+}
 
-// New returns the gate over an open store.
-func New(store *docstore.Store) (*Gate, error) {
+// New returns the gate over an open store. readTimeout bounds one marker read and must be
+// positive: the Firestore client retries an unreachable backend until its context ends, so
+// without this bound a request would wait out its whole route deadline and answer 504,
+// where Python answers the retryable 503.
+func New(store *docstore.Store, readTimeout time.Duration) (*Gate, error) {
 	if store == nil {
 		return nil, errors.New("apigate: a store is required")
 	}
-	return &Gate{store: store}, nil
+	if readTimeout <= 0 {
+		return nil, errors.New("apigate: a positive read timeout is required")
+	}
+	return &Gate{store: store, timeout: readTimeout}, nil
 }
 
 // Status reads the tenant's deletion marker. A marker document with no fields exists: the
 // shell treats it as a malformed marker, which blocks.
 func (g *Gate) Status(ctx context.Context, tenant string) (apix.Marker, error) {
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
 	fields, err := g.store.ReadDeletionMarker(ctx, tenant)
 	if err != nil {
 		return apix.Marker{}, err
@@ -51,6 +63,8 @@ func (g *Gate) Status(ctx context.Context, tenant string) (apix.Marker, error) {
 
 // Ready reports whether the marker collection can be read, for Server.AddReadiness.
 func (g *Gate) Ready(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
 	_, err := g.store.ReadDeletionMarker(ctx, readinessTenant)
 	return err
 }

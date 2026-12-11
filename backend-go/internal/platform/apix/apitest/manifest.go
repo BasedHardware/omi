@@ -65,34 +65,41 @@ func loadManifest(root string) (map[string]manifestPolicy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", manifestPath, err)
 	}
-	top, _ := doc.(map[string]any)
-	routes, isList := top["routes"].([]any)
+	routes, isList := mapping(doc)["routes"].([]any)
 	if !isList {
 		return nil, errors.New(manifestPath + ": no routes list")
 	}
 	entries := make(map[string]manifestPolicy, len(routes))
 	for _, raw := range routes {
-		route, _ := raw.(map[string]any)
+		route := mapping(raw)
 		if text(route["route_type"]) != "http" {
 			continue
 		}
-		policy, _ := route["policy"].(map[string]any)
-		auth, _ := policy["auth"].(map[string]any)
-		rate, _ := policy["rate_limit"].(map[string]any)
-		deprecation, _ := policy["deprecation"].(map[string]any)
+		policy := mapping(route["policy"])
+		auth, rate, deprecation := mapping(policy["auth"]), mapping(policy["rate_limit"]), mapping(policy["deprecation"])
 		entry := manifestPolicy{
 			rateName: text(rate["policy_name"]), rateSubject: text(rate["key_subject"]),
 			enforcement: text(rate["enforcement"]), timeout: text(policy["timeout_class"]),
 			surface: text(policy["surface"]), dataDomain: text(policy["data_domain"]),
 			deprecation: text(deprecation["state"]),
 		}
-		mechanisms, _ := auth["mechanisms"].([]any)
-		for _, mechanism := range mechanisms {
-			entry.mechanisms = append(entry.mechanisms, text(mechanism))
+		if mechanisms, isList := auth["mechanisms"].([]any); isList {
+			for _, mechanism := range mechanisms {
+				entry.mechanisms = append(entry.mechanisms, text(mechanism))
+			}
 		}
 		entries[text(route["method"])+" "+text(route["path"])] = entry
 	}
 	return entries, nil
+}
+
+// mapping returns value as a mapping, or an empty one: a missing or misshapen field then
+// reads as "no claim", which CheckPolicies reports as nothing to compare.
+func mapping(value any) map[string]any {
+	if m, isMap := value.(map[string]any); isMap {
+		return m
+	}
+	return nil
 }
 
 func text(value any) string {

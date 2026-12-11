@@ -7,7 +7,7 @@ with a note that the adapters are not on the branch yet. They are on `lane/gp-01
 `cmd/apid` is not this lane's, so this is the wiring as a request.
 
 ```go
-gate, err := apigate.New(docs)            // *docstore.Store
+gate, err := apigate.New(docs, cfg.gateReadTimeout) // *docstore.Store; a positive bound, 5 s suggested
 if err != nil {
     return err
 }
@@ -25,8 +25,12 @@ if err := server.AddReadiness("firestore", gate.Ready); err != nil { return err 
 if err := server.AddReadiness("redis", limiter.Ready); err != nil { return err }
 ```
 
-Three things to decide there, none of them the shell's:
+Four things to decide there, none of them the shell's:
 
+0. **The gate's read timeout.** The Firestore client retries an unreachable backend until its
+   context ends. Without the adapter's own bound a request waits out its whole route deadline
+   (two minutes by default) and answers 504; with it the answer is the retryable 503 Python
+   gives. `apigate.New` refuses zero.
 1. **The three limiter knobs are new keys for `config.go`.** Python reads them at import
    (`backend/utils/rate_limit_config.py:47-48,85`). The boost-exempt default is a list in that
    file (`_BOOST_EXEMPT_DEFAULT`); Go needs the same list or the same environment value.

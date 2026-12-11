@@ -52,7 +52,7 @@ func loadRecorded(t *testing.T) recorded {
 func open(t *testing.T) (docstoretest.Bench, *apigate.Gate) {
 	t.Helper()
 	bench := docstoretest.Open(t)
-	gate, err := apigate.New(bench.Store)
+	gate, err := apigate.New(bench.Store, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,10 @@ func TestStatusOfAMarkerWithNoFieldsExistsAndBlocks(t *testing.T) {
 // An unreadable marker is an error, never "no marker" (_account_deletion_status,
 // backend/utils/other/endpoints.py:103-118, answers 503 for it).
 func TestStatusReturnsAnErrorWhenTheMarkerCannotBeRead(t *testing.T) {
-	t.Parallel()
+	// Not parallel: the Firestore client library reads FIRESTORE_EMULATOR_HOST itself and
+	// prefers it to the configured endpoint, so the variable must name the dead address
+	// too. Parallel tests open their stores after this test has restored it.
+	t.Setenv(docstoretest.HostEnv, "127.0.0.1:1")
 	// A Firestore nothing listens on.
 	store, err := docstore.Open(t.Context(), docstore.Config{Project: "demo-unreachable", Emulator: "127.0.0.1:1"})
 	if err != nil {
@@ -123,22 +126,20 @@ func TestStatusReturnsAnErrorWhenTheMarkerCannotBeRead(t *testing.T) {
 			t.Error(closeErr)
 		}
 	})
-	gate, err := apigate.New(store)
+	// The read is bounded by the gate's own timeout, not by the caller's context.
+	gate, err := apigate.New(store, 300*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	if marker, err := gate.Status(ctx, "uid-test-1"); err == nil {
+	if marker, statusErr := gate.Status(t.Context(), "uid-test-1"); statusErr == nil {
 		t.Fatalf("an unreachable Firestore read as %+v with no error", marker)
 	}
-	ctx, cancel = context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	if err := gate.Ready(ctx); err == nil {
+	if gate.Ready(t.Context()) == nil {
 		t.Fatal("Ready reported an unreachable Firestore as ready")
 	}
 
-	// Through the shell that is the retryable 503, and the handler does not run.
+	// Through the shell that is the retryable 503, well inside the route's deadline, and
+	// the handler does not run.
 	ran := false
 	kit := apitest.Open(t, thingsUnit(func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
 		ran = true
@@ -153,12 +154,15 @@ func TestStatusReturnsAnErrorWhenTheMarkerCannotBeRead(t *testing.T) {
 
 func TestReadyReadsTheMarkerCollection(t *testing.T) {
 	t.Parallel()
-	_, gate := open(t)
+	bench, gate := open(t)
 	if err := gate.Ready(t.Context()); err != nil {
 		t.Fatalf("Ready on a reachable Firestore: %v", err)
 	}
-	if _, err := apigate.New(nil); err == nil {
+	if _, err := apigate.New(nil, time.Second); err == nil {
 		t.Fatal("New accepted a nil store")
+	}
+	if _, err := apigate.New(bench.Store, 0); err == nil {
+		t.Fatal("New accepted no read timeout: an unreachable Firestore would hold a request for its whole deadline")
 	}
 }
 
