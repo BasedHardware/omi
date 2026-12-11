@@ -352,6 +352,14 @@ async function immutableSource(github, repo, path, ref) {
 
 const touchesApprovalGate = files => files.some(file =>
   APPROVAL_GATE_FILES.has(file.filename) || APPROVAL_GATE_FILES.has(file.previous_filename));
+// For a range GitHub could not list: the gate files' immutable sources at both ends.
+async function approvalGateUnchanged(github, repo, fromSha, toSha) {
+  for (const path of APPROVAL_GATE_FILES) {
+    const [before, after] = await Promise.all([fromSha, toSha].map(ref => immutableSource(github, repo, path, ref)));
+    if (before !== after) return false;
+  }
+  return true;
+}
 
 // Range shape (status and commit counts), and whether GitHub listed every file:
 // a well-formed list at the 300-file cap is truncated (listed false). Missing or
@@ -367,11 +375,13 @@ async function carryApproval(github, repo, baseSha, headSha, candidate) {
     // Carry reads no commits in this range, only its shape and, when GitHub lists
     // them all, its files. A merge from main usually lists more than the 300-file
     // cap (#27994: 609 commits). Such a range takes no shortcut: it carries only
-    // through the PR-own-change proof below.
+    // through the PR-own-change proof below, and only when the gate files' sources
+    // match at both heads, since its list cannot show a gate edit from main.
     const range = await compareRange(github, repo, `${candidate.sha}...${headSha}`);
     const {status, ahead_by: ahead, behind_by: behind, total_commits: total} = range;
     if (!Number.isSafeInteger(ahead) || ahead < 0 || ahead !== total
-        || !Number.isSafeInteger(behind) || behind < 0 || (range.listed && touchesApprovalGate(range.files))) return null;
+        || !Number.isSafeInteger(behind) || behind < 0 || touchesApprovalGate(range.files)) return null;
+    if (!range.listed && !await approvalGateUnchanged(github, repo, candidate.sha, headSha)) return null;
 
     // Only an ancestor comparison gives the net tree change from the approved head.
     const forward = behind === 0 && ((status === 'ahead' && ahead > 0) || (status === 'identical' && ahead === 0));
@@ -386,7 +396,7 @@ async function carryApproval(github, repo, baseSha, headSha, candidate) {
       // compare catches a gate edit present only on the approved side.
       const reverse = await compareRange(github, repo, `${headSha}...${candidate.sha}`);
       if (reverse.status !== 'diverged' || reverse.ahead_by !== behind || reverse.behind_by !== ahead
-          || reverse.total_commits !== behind || (reverse.listed && touchesApprovalGate(reverse.files))) return null;
+          || reverse.total_commits !== behind || touchesApprovalGate(reverse.files)) return null;
     }
 
     // A true rebase or main-side UI changes need a separate proof that the PR's

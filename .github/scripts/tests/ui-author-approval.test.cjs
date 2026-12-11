@@ -891,7 +891,17 @@ test('unsafe or malformed Compare evidence cannot fall through to PR-owned UI eq
 test('a merge from main too large to list carries only through the PR-owned UI proof', async () => {
   const truncated = Array.from({length:300},(_, i) => ({filename:`backend/${i}.py`}));
   const mainMerge = {status:'ahead',ahead_by:609,behind_by:0,total_commits:609,files:truncated};
+  // Gate sources by ref; an unlisted range carries only when they match at both heads.
+  const gateSource = (f, changedAt = null) => {
+    f.github.rest.repos.getContent = async ({path, ref}) => {
+      assert.match(path,/ui-author-approval\.(cjs|yml)$/);
+      const text = ref === changedAt ? `${path} v2` : `${path} v1`;
+      return {data:{encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')}};
+    };
+    return f;
+  };
   const withRange = (f, range) => {
+    gateSource(f);
     const compare = f.github.rest.repos.compareCommitsWithBasehead;
     f.github.rest.repos.compareCommitsWithBasehead = async args => {
       if (args.basehead !== `${f.approved}...${B}`) return compare(args);
@@ -918,9 +928,20 @@ test('a merge from main too large to list carries only through the PR-owned UI p
   await run(gated);
   assert.equal(gated.statuses.at(-1).state,'failure');
 
+  // A gate edit brought in from main refuses too: unseen in the capped list, seen in the sources.
+  const fromMain = gateSource(withRange(contentFixture({approvedFiles:same,headFiles:same}), mainMerge), B);
+  await run(fromMain);
+  assert.equal(fromMain.statuses.at(-1).state,'failure');
+  // And a gate path the capped list does show refuses without reading sources.
+  const shown = withRange(contentFixture({approvedFiles:same,headFiles:same}),
+    {...mainMerge, files:[...truncated.slice(1), {filename:'.github/workflows/ui-author-approval.yml'}]});
+  shown.github.rest.repos.getContent = async () => assert.fail('a listed gate edit refuses first');
+  await run(shown);
+  assert.equal(shown.statuses.at(-1).state,'failure');
+
   // A rebase whose ranges both sides exceed the cap follows the same rule.
   const rebase = {status:'diverged',ahead_by:609,behind_by:3,total_commits:609,files:truncated};
-  const rebased = contentFixture({approvedFiles:same,headFiles:same});
+  const rebased = gateSource(contentFixture({approvedFiles:same,headFiles:same}));
   const compare = rebased.github.rest.repos.compareCommitsWithBasehead;
   rebased.github.rest.repos.compareCommitsWithBasehead = async args => {
     if (args.basehead === `${rebased.approved}...${B}`) return {data:rebase};
