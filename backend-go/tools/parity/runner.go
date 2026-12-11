@@ -168,6 +168,7 @@ func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func
 	}
 	s.stub.arm(one.Given.Providers)
 	reset := map[string]any{
+		"unit":  one.Unit,
 		"clock": one.Given.Clock, "id_seed": one.Given.IDSeed, "project": s.store.project,
 		"redis": one.Given.Redis, "faults": one.Given.Faults,
 	}

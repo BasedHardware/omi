@@ -1,7 +1,7 @@
 // Command parityd is a KIT BINARY and must never become a production server.
 //
 // It exists so the parity runner (tools/parity) can drive the Go draft of a port unit from
-// outside: it mounts each registered unit's real routes over stub wiring, on loopback only,
+// outside: it mounts the case unit's real routes over stub wiring, on loopback only,
 // next to unscoped test routes that reset the clock, the id seed and the store, read the
 // Firestore operation meter, and wait for background work. It accepts a synthetic bearer
 // instead of verifying a token. Nothing here is safe to expose: production gets its own
@@ -241,6 +241,7 @@ type routeInfo struct {
 }
 
 type resetRequest struct {
+	Unit    string            `json:"unit"`
 	Clock   string            `json:"clock"`
 	IDSeed  int64             `json:"id_seed"`
 	Project string            `json:"project"`
@@ -313,7 +314,15 @@ func (s *server) reset(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "reset body: " + err.Error()})
 		return
 	}
-	next, err := s.wire(r.Context(), req)
+	ids := unitIDs()
+	if req.Unit != "" {
+		if _, ok := registered[req.Unit]; !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown unit: " + req.Unit})
+			return
+		}
+		ids = []string{req.Unit}
+	}
+	next, err := s.wire(r.Context(), req, ids)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -323,11 +332,11 @@ func (s *server) reset(w http.ResponseWriter, r *http.Request) {
 	s.current = next
 	s.mu.Unlock()
 	previous.close(s.log)
-	writeJSON(w, http.StatusOK, map[string]any{"units": len(registered), "routes": next.routes})
+	writeJSON(w, http.StatusOK, map[string]any{"units": len(ids), "routes": next.routes})
 }
 
-// wire builds the kit and every registered unit for one case.
-func (s *server) wire(ctx context.Context, req resetRequest) (*wiring, error) {
+// wire builds the kit and mounts the selected units for one case.
+func (s *server) wire(ctx context.Context, req resetRequest, ids []string) (*wiring, error) {
 	at, err := time.Parse(time.RFC3339, req.Clock)
 	if err != nil {
 		return nil, fmt.Errorf("reset clock: %w", err)
@@ -351,7 +360,7 @@ func (s *server) wire(ctx context.Context, req resetRequest) (*wiring, error) {
 			return nil, err
 		}
 	}
-	for _, id := range unitIDs() {
+	for _, id := range ids {
 		mount, err := registered[id](next.kit)
 		if err != nil {
 			next.close(s.log)
