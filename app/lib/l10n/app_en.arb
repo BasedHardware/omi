@@ -20085,9 +20085,9 @@
     "@pairingPairNewDevice": {
         "description": "Button: open Apple's accessory picker for a device not set up yet"
     },
-    "pairingNewDeviceHint": "Not listed? Turn it on, hold it close to your phone, then pair it as a new device.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "@pairingNewDeviceHint": {
-        "description": "Connect page: hint under the Pair a New Device button"
+        "description": "Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired."
     },
     "voiceSetupTitle": "Teach Omi to recognize voices",
     "@voiceSetupTitle": {

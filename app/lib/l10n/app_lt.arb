@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Pašalinti iš Omi",
     "pairingRemoveDeviceFailed": "Nepavyko pašalinti šio įrenginio. Bandykite dar kartą arba pašalinkite jį skiltyje Nustatymai > Omi > Priedai.",
     "pairingPairNewDevice": "Susieti naują įrenginį",
-    "pairingNewDeviceHint": "Nerandate sąraše? Įjunkite įrenginį, laikykite jį šalia telefono ir susiekite kaip naują įrenginį.",
+    "pairingNewDeviceHint": "Šiame telefone jau nustatyti įrenginiai yra aukščiau pateiktame sąraše ir neatsiras, kai susiesite naują įrenginį. Jo sąraše nėra? Įjunkite jį, laikykite arti savo telefono ir tada susiekite.",
     "voiceSetupTitle": "Išmokykite Omi atpažinti balsus",
     "voiceSetupProgress": "{done}/{total} atlikta",
     "voiceSetupReadyTitle": "Balso atpažinimas įjungtas",
