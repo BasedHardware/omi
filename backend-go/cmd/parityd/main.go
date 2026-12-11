@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -206,13 +207,13 @@ func (cfg config) endpoints() map[string]string {
 // returns nothing, plus skipped offset rows; one write or delete per committed write. The
 // Python recorder counts the same way (_Cost in backend/testing/port_goldens/app.py).
 type meter struct {
-	reads, writes, deletes atomic.Int64
+	reads, gateReads, fenceReads, writes, deletes atomic.Int64
 }
 
 func (m *meter) accounting() docstore.Accounting {
 	return docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },
-		Read:    func(_, _, _ string, count int) { m.reads.Add(int64(count)) },
+		Read:    m.read,
 		Write: func(_, operation, _ string) {
 			if operation == "delete" {
 				m.deletes.Add(1)
@@ -220,6 +221,35 @@ func (m *meter) accounting() docstore.Accounting {
 			}
 			m.writes.Add(1)
 		},
+	}
+}
+
+func (m *meter) read(collection, kind, _ string, count int) {
+	m.reads.Add(int64(count))
+	if collection != docstore.MarkerCollection || (kind != "lookup" && kind != "not_found") {
+		return
+	}
+	// The accounting callback runs inline in the SDK's receive path. Only a Get
+	// directly from the fence callback qualifies, including on transaction retries.
+	const store = "github.com/BasedHardware/omi/backend-go/internal/platform/docstore."
+	var pcs [64]uintptr
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
+	for {
+		frame, more := frames.Next()
+		switch frame.Function {
+		case store + "(*Store).ReadDeletionMarker", store + "(*Reader).ReadDeletionMarker":
+			m.gateReads.Add(int64(count))
+			return
+		case store + "(*Tx).Get":
+			caller, _ := frames.Next()
+			if caller.Function == store+"(*Store).fenced.func1" {
+				m.fenceReads.Add(int64(count))
+			}
+			return
+		}
+		if !more {
+			return
+		}
 	}
 }
 
@@ -235,6 +265,7 @@ type server struct {
 type wiring struct {
 	kit    *Kit
 	meter  *meter
+	redis  *redisx.Client
 	mux    *http.ServeMux
 	routes []routeInfo
 }
@@ -245,12 +276,14 @@ type routeInfo struct {
 }
 
 type resetRequest struct {
-	Unit    string            `json:"unit"`
-	Clock   string            `json:"clock"`
-	IDSeed  int64             `json:"id_seed"`
-	Project string            `json:"project"`
-	Redis   map[string]string `json:"redis"`
-	Faults  []kit.Fault       `json:"faults"`
+	Unit      string              `json:"unit"`
+	Clock     string              `json:"clock"`
+	IDSeed    int64               `json:"id_seed"`
+	Project   string              `json:"project"`
+	Redis     map[string]string   `json:"redis"`
+	RedisSets map[string][]string `json:"redis_sets"`
+	RedisDown bool                `json:"redis_down"`
+	Faults    []kit.Fault         `json:"faults"`
 }
 
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -275,7 +308,8 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"firestore_reads": current.meter.reads.Load(), "firestore_writes": current.meter.writes.Load(),
 			"firestore_deletes": current.meter.deletes.Load(), "port_calls": current.kit.Faults.Calls(),
-			"redis_after": redisAfter,
+			"redis_after":          redisAfter,
+			"firestore_gate_reads": current.meter.gateReads.Load(), "firestore_fence_reads": current.meter.fenceReads.Load(),
 		})
 	case "/parity/v1/routes":
 		writeJSON(w, http.StatusOK, current.routes)
@@ -292,11 +326,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (w *wiring) observeRedis(ctx context.Context, keys []string) (map[string]any, error) {
 	values := make(map[string]any, len(keys))
-	if len(keys) > 0 && w.kit.Redis == nil {
+	if len(keys) > 0 && w.redis == nil {
 		return nil, errors.New("redis observation requires Redis")
 	}
 	for _, key := range keys {
-		value, found, err := w.kit.Redis.Get(ctx, key)
+		value, found, err := w.redis.Get(ctx, key)
 		if err != nil {
 			return nil, fmt.Errorf("observe Redis: %w", err)
 		}
@@ -359,7 +393,7 @@ func (s *server) wire(ctx context.Context, req resetRequest, ids []string) (*wir
 		Faults: kit.NewFaults(req.Faults), Background: &sync.WaitGroup{}, Log: s.log,
 	}
 	if s.cfg.redisAddr != "" {
-		if err := next.seedRedis(ctx, s.cfg, req.Redis); err != nil {
+		if err := next.seedRedis(ctx, s.cfg, req); err != nil {
 			next.close(s.log)
 			return nil, err
 		}
@@ -379,19 +413,36 @@ func (s *server) wire(ctx context.Context, req resetRequest, ids []string) (*wir
 }
 
 // seedRedis empties the Redis database the runner handed over and writes given.redis.
-func (w *wiring) seedRedis(ctx context.Context, cfg config, seed map[string]string) error {
+func (w *wiring) seedRedis(ctx context.Context, cfg config, req resetRequest) error {
 	client, err := redisx.New(redisx.Config{Addr: cfg.redisAddr, Password: cfg.redisPass})
 	if err != nil {
 		return fmt.Errorf("redis: %w", err)
 	}
-	w.kit.Redis = client
+	w.redis, w.kit.Redis = client, client
 	if _, err := client.Do(ctx, "FLUSHDB"); err != nil {
 		return fmt.Errorf("redis flush: %w", err)
 	}
-	for key, value := range seed {
+	for key, value := range req.Redis {
 		if _, err := client.Do(ctx, "SET", key, value); err != nil {
 			return fmt.Errorf("redis seed: %w", err)
 		}
+	}
+	for key, members := range req.RedisSets {
+		if len(members) == 0 {
+			continue
+		}
+		if _, err := client.Do(ctx, append([]string{"SADD", key}, members...)...); err != nil {
+			return fmt.Errorf("redis set seed: %w", err)
+		}
+	}
+	if req.RedisDown {
+		// Port zero cannot have a listening Redis server. Keep the healthy client
+		// for fixture observation while handlers see a connection refusal.
+		unavailable, err := redisx.New(redisx.Config{Addr: "127.0.0.1:0"})
+		if err != nil {
+			return err
+		}
+		w.kit.Redis = unavailable
 	}
 	return nil
 }
@@ -403,6 +454,11 @@ func (w *wiring) close(log *slog.Logger) {
 	if w.kit.Docs != nil {
 		if err := w.kit.Docs.Close(); err != nil {
 			log.Warn("close docstore", "error", err.Error())
+		}
+	}
+	if w.redis != nil && w.redis != w.kit.Redis {
+		if err := w.redis.Close(); err != nil {
+			log.Warn("close fixture redis", "error", err.Error())
 		}
 	}
 	if w.kit.Redis != nil {

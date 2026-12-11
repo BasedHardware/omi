@@ -13,6 +13,8 @@ func comparatorMutations() []comparatorMutation {
 		{ID: "duplicate-paid-effect", Expect: kindEffectDuplicated}, {ID: "reorder-effects", Expect: kindEffectOrder},
 		{ID: "change-status", Expect: kindStatus}, {ID: "missing-to-null", Expect: kindExtra},
 		{ID: "double-read-count", Expect: kindCostReads}, {ID: "remove-fence-refusal", Expect: kindStatus},
+		{ID: "drop-set-member", Expect: kindMissing}, {ID: "change-go-only-header", Expect: kindValue},
+		{ID: "malform-generated-id", Expect: kindValue},
 	}
 }
 
@@ -35,8 +37,8 @@ func TestSelftestReportsAMutationTheComparatorWouldMiss(t *testing.T) {
 	// the selftest must say so instead of counting it as detected.
 	wrong := []comparatorMutation{{ID: "change-status", Expect: kindCostReads}}
 	counts, missed := selftest(syntheticCases(), wrong)
-	if len(missed) != 2 || counts["change-status"].detected != 0 {
-		t.Fatalf("missed=%v detected=%d, want both cases missed", missed, counts["change-status"].detected)
+	if len(missed) != len(syntheticCases()) || counts["change-status"].detected != 0 {
+		t.Fatalf("missed=%v detected=%d, want every case missed", missed, counts["change-status"].detected)
 	}
 }
 

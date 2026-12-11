@@ -19,16 +19,18 @@ const (
 
 // caseFile is one parity-case/v1 file. `then` is written only by the Python recorder.
 type caseFile struct {
-	Schema    string     `json:"schema"`
-	Unit      string     `json:"unit"`
-	ID        string     `json:"id"`
-	Rules     []string   `json:"rules"`
-	Given     given      `json:"given"`
-	When      when       `json:"when"`
-	Then      *outcome   `json:"then"`
-	Normalize []string   `json:"normalize"`
-	ExpectGo  *outcome   `json:"expect_go"`
-	Python    *pythonRef `json:"python"`
+	Schema        string            `json:"schema"`
+	Unit          string            `json:"unit"`
+	ID            string            `json:"id"`
+	Rules         []string          `json:"rules"`
+	Given         given             `json:"given"`
+	When          when              `json:"when"`
+	Then          *outcome          `json:"then"`
+	Normalize     []string          `json:"normalize"`
+	SetOrderPaths []string          `json:"set_order_paths"`
+	GoOnlyHeaders map[string]string `json:"go_only_headers"`
+	ExpectGo      *outcome          `json:"expect_go"`
+	Python        *pythonRef        `json:"python"`
 
 	sha string
 }
@@ -38,6 +40,8 @@ type given struct {
 	IDSeed       int64                     `json:"id_seed"`
 	Firestore    map[string]map[string]any `json:"firestore"`
 	Redis        map[string]string         `json:"redis"`
+	RedisSets    map[string][]string       `json:"redis_sets"`
+	RedisDown    bool                      `json:"redis_down"`
 	RedisObserve []string                  `json:"redis_observe"`
 	Providers    []providerRow             `json:"providers"`
 	Faults       []fault                   `json:"faults"`
@@ -52,10 +56,11 @@ type fault struct {
 type providerRow struct {
 	Lane  string `json:"lane"`
 	Match struct {
-		Method       string            `json:"method"`
-		Path         string            `json:"path"`
-		Query        map[string]string `json:"query"`
-		BodyContains []string          `json:"body_contains"`
+		Method        string            `json:"method"`
+		Path          string            `json:"path"`
+		Query         map[string]string `json:"query"`
+		QueryContains map[string]string `json:"query_contains"`
+		BodyContains  []string          `json:"body_contains"`
 	} `json:"match"`
 	Respond struct {
 		Status int `json:"status"`
@@ -69,6 +74,8 @@ type when struct {
 	Query   [][2]string     `json:"query"`
 	Headers [][2]string     `json:"headers"`
 	JSON    json.RawMessage `json:"json"`
+	Text    *string         `json:"text"`
+	Body    *string         `json:"body"`
 }
 
 // outcome is what one side did: the response, the documents it changed, the calls it made
@@ -91,6 +98,8 @@ type effect struct {
 }
 
 type cost struct {
+	GateReads      int64            `json:"firestore_gate_reads,omitempty"`
+	FenceReads     int64            `json:"firestore_fence_reads,omitempty"`
 	Reads          int64            `json:"firestore_reads"`
 	Writes         int64            `json:"firestore_writes"`
 	Deletes        int64            `json:"firestore_deletes"`

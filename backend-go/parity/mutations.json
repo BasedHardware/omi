@@ -8,7 +8,10 @@
     {"id": "change-status", "expect": "status", "what": "Answer with another HTTP status."},
     {"id": "missing-to-null", "expect": "extra", "what": "Write null where Python writes no field at all. Absent and null are different values."},
     {"id": "double-read-count", "expect": "cost_reads", "what": "Double the Firestore reads: a draft that reads every document twice."},
-    {"id": "remove-fence-refusal", "expect": "status", "what": "Turn a refusal that wrote nothing into a success that wrote: a draft that lost its deletion fence. Applies to cases whose rule ids name a fence."}
+    {"id": "remove-fence-refusal", "expect": "status", "what": "Turn a refusal that wrote nothing into a success that wrote: a draft that lost its deletion fence. Applies to cases whose rule ids name a fence."},
+    {"id": "drop-set-member", "expect": "missing", "what": "Drop an element from an unordered array."},
+    {"id": "change-go-only-header", "expect": "value", "what": "Change the value of a declared Go-only header."},
+    {"id": "malform-generated-id", "expect": "value", "what": "Replace a generated ID with a malformed token."}
   ],
   "code": {
     "note": "tools/mutate finds sites from syntax alone (it imports nothing from the module), so a must-kill class is recognised by the two markers below. Messages for people (errors.New, fmt.Errorf, panic, log calls), struct tags and imports are never mutated. A mutant whose package no longer compiles is discarded.",

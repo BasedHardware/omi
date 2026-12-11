@@ -10,7 +10,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 from .snapshot import compact, sha256_hex
 
@@ -47,6 +47,21 @@ def redirect_github_api(stub_url: str) -> None:
 
     httpx.HTTPTransport.handle_request = handle_request
     httpx.AsyncHTTPTransport.handle_async_request = handle_async_request
+
+
+def redirect_twilio_api(stub_url: str) -> None:
+    from twilio.http.http_client import TwilioHttpClient
+
+    target = urlsplit(stub_url)
+    send = TwilioHttpClient.request
+
+    def request(self, method, url, *args, **kwargs):
+        source = urlsplit(url)
+        if source.hostname == 'api.twilio.com':
+            url = urlunsplit((target.scheme, target.netloc, source.path, source.query, ''))
+        return send(self, method, url, *args, **kwargs)
+
+    TwilioHttpClient.request = request
 
 
 def body_digest(raw: bytes) -> str:
@@ -113,13 +128,17 @@ class ProviderStub:
         with self._lock:
             for row in self.rows:
                 match = row.get('match', {})
-                if match.get('path') not in (None, path):
+                if match.get('path') not in (None, '', path):
                     continue
-                if match.get('method') not in (None, method):
+                if match.get('method') not in (None, '', method):
                     continue
                 if not all(needle in text for needle in match.get('body_contains', [])):
                     continue
-                if not all((name, value) in query for name, value in (match.get('query') or {}).items()):
+                if not all(
+                    (name, value) in query
+                    for field in ('query', 'query_contains')
+                    for name, value in (match.get(field) or {}).items()
+                ):
                     continue
                 lane = row['lane']
                 self.calls.append({'lane': lane, 'method': method, 'path': path, 'body_sha256': body_digest(raw)})

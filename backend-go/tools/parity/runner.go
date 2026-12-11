@@ -121,16 +121,11 @@ func (s *session) run(ctx context.Context, one *caseFile) caseResult {
 		result.Error = err.Error()
 		return result
 	}
-	want := one.Then
-	if one.ExpectGo != nil {
-		want = one.ExpectGo
-	}
-	want, normalized, err := one.normalize(want, got, goWindow)
+	compared, err := one.compare(got, goWindow)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
-	compared := compareOutcome(want, normalized)
 	if s.schema != nil {
 		s.schema.check(compared, one.When, got)
 	}
@@ -170,7 +165,7 @@ func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func
 	reset := map[string]any{
 		"unit":  one.Unit,
 		"clock": one.Given.Clock, "id_seed": one.Given.IDSeed, "project": s.store.project,
-		"redis": one.Given.Redis, "faults": one.Given.Faults,
+		"redis": one.Given.Redis, "redis_sets": one.Given.RedisSets, "redis_down": one.Given.RedisDown, "faults": one.Given.Faults,
 	}
 	if err = s.daemon.control(ctx, "POST", "/parity/v1/reset", reset, nil); err != nil {
 		return nil, none, err
@@ -198,6 +193,8 @@ func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func
 		return nil, none, err
 	}
 	var meter struct {
+		GateReads  int64          `json:"firestore_gate_reads"`
+		FenceReads int64          `json:"firestore_fence_reads"`
 		Reads      int64          `json:"firestore_reads"`
 		Writes     int64          `json:"firestore_writes"`
 		Deletes    int64          `json:"firestore_deletes"`
@@ -228,6 +225,6 @@ func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func
 	}
 	return &outcome{
 		Status: status, Headers: headers, Body: body, FirestoreAfter: changed, RedisAfter: meter.RedisAfter, Effects: calls,
-		Cost: cost{Reads: meter.Reads, Writes: meter.Writes, Deletes: meter.Deletes, LLMCalls: llm, LLMPromptBytes: prompt},
+		Cost: cost{Reads: meter.Reads, GateReads: meter.GateReads, FenceReads: meter.FenceReads, Writes: meter.Writes, Deletes: meter.Deletes, LLMCalls: llm, LLMPromptBytes: prompt},
 	}, window{from: started, to: finished}, nil
 }

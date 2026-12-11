@@ -159,19 +159,19 @@ func (d *daemon) send(ctx context.Context, w when) (status int, headers map[stri
 		}
 		target += "?" + strings.Join(pairs, "&")
 	}
-	var payload io.Reader
-	if len(w.JSON) > 0 && string(w.JSON) != "null" {
-		payload = bytes.NewReader(w.JSON)
+	payload, isJSON, err := w.payload()
+	if err != nil {
+		return 0, nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, w.Method, target, payload)
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	for _, pair := range w.Headers {
 		req.Header.Add(pair[0], pair[1])
+	}
+	if isJSON && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
@@ -215,4 +215,20 @@ func queryEscape(text string) string {
 		}
 	}
 	return b.String()
+}
+
+func (w when) payload() (io.Reader, bool, error) {
+	hasJSON := len(w.JSON) > 0 && string(w.JSON) != "null"
+	switch {
+	case w.Text != nil && (hasJSON || w.Body != nil), w.Body != nil && hasJSON:
+		return nil, false, fmt.Errorf("when.text, when.body and when.json are mutually exclusive")
+	case w.Text != nil:
+		return strings.NewReader(*w.Text), false, nil
+	case w.Body != nil:
+		return strings.NewReader(*w.Body), false, nil
+	case hasJSON:
+		return bytes.NewReader(w.JSON), true, nil
+	default:
+		return nil, false, nil
+	}
 }

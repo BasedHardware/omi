@@ -19,10 +19,13 @@ import threading
 import time
 import uuid as _uuid
 from collections import Counter
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
-from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api
+from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api, redirect_twilio_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -54,12 +57,7 @@ def parse_instant(text: str) -> _dt.datetime:
 
 
 def freeze_clock(instant: _dt.datetime) -> None:
-    """Make `datetime.now()` and friends return one instant, before the app is imported.
-
-    Only `datetime.datetime` is replaced. `time.time()` and the monotonic clocks stay real:
-    retry deadlines, executors and the event loop wait on them. A value the app derives from
-    `time.time()` is therefore not frozen; the recorder reports it instead of recording it.
-    """
+    """Freeze datetime before the app imports it."""
     epoch = instant.timestamp()
 
     class _Meta(type):
@@ -208,7 +206,7 @@ def _count_query_shape(cost: _Cost) -> None:
     FirestoreClient.run_query = run_query
 
 
-def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked):
+def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str):
     """Import the real app the way the hermetic e2e harness does, minus its Firestore fake."""
     for path in (str(BACKEND_DIR), str(E2E_DIR)):
         if path not in sys.path:
@@ -233,6 +231,20 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked):
     )
     os.environ.pop('GITHUB_TOKEN', None)
     redirect_github_api(stub.url)
+    if unit == 'phone-calls':
+        os.environ.update(
+            TWILIO_ACCOUNT_SID='ACtest00000000000000000000000000',
+            TWILIO_AUTH_TOKEN='test-auth-token-0000000000000000',
+            TWILIO_API_KEY_SID='SKtest00000000000000000000000000',
+            TWILIO_API_KEY_SECRET='test-api-key-secret-000000000000',
+            TWILIO_TWIML_APP_SID='APtest00000000000000000000000000',
+            BASE_API_URL='https://api.example.test',
+        )
+        redirect_twilio_api(stub.url)
+    if unit == 'apps-catalog':
+        for name in ('MARKETPLACE_APP_REVIEWERS', 'ANDROID_BILLING', 'OMI_PLUGIN_TRANSPORT_JSON'):
+            os.environ.pop(name, None)
+        os.environ['BUCKET_APP_THUMBNAILS'] = 'app-thumbnails'
 
     import google.auth
     import google.auth.credentials
@@ -263,6 +275,11 @@ def _seed_side_stores(given: dict, fake_redis) -> None:
         if not isinstance(value, str):
             raise ValueError(f'given.redis[{key!r}] must be a string value')
         fake_redis.set(key, value)
+    for key, members in (given.get('redis_sets') or {}).items():
+        if not isinstance(members, list) or any(not isinstance(member, str) for member in members):
+            raise ValueError(f'given.redis_sets[{key!r}] must be a list of strings')
+        if members:
+            fake_redis.sadd(key, *members)
     if given.get('objects'):
         from fakes.storage import FakeStorageClient
 
@@ -352,9 +369,59 @@ def _response_body(response) -> Any:
     return {'$text': response.text}
 
 
+def _request_args(when: dict) -> dict:
+    request: dict[str, Any] = {
+        'params': [tuple(pair) for pair in when.get('query') or []],
+        'headers': [tuple(pair) for pair in when.get('headers') or []],
+    }
+    bodies = [field for field in ('text', 'body', 'json') if when.get(field) is not None]
+    if len(bodies) > 1:
+        raise ValueError('when.text, when.body and when.json are mutually exclusive')
+    if bodies:
+        field = bodies[0]
+        if field == 'json':
+            request['json'] = when[field]
+        else:
+            request['content'] = when[field].encode('utf-8')
+    return request
+
+
+@contextmanager
+def _redis_outage(fake_redis):
+    pool = fake_redis.connection_pool
+    connection = pool.get_connection('PING')
+    server = connection._server
+    pool.release(connection)
+    connected = server.connected
+    server.connected = False
+    try:
+        yield
+    finally:
+        server.connected = connected
+
+
+@contextmanager
+def _request_clock(instant: _dt.datetime):
+    from grpc import _channel, _common, _utilities
+
+    # gRPC compares Python's absolute deadlines with the native wall clock.
+    real_time = SimpleNamespace(**vars(time))
+    with ExitStack() as stack:
+        for module in (_channel, _common, _utilities):
+            stack.enter_context(patch.object(module, 'time', real_time))
+        stack.enter_context(patch.object(time, 'time', instant.timestamp))
+        yield
+
+
+def _csat_clock(module, instant: _dt.datetime):
+    return patch.object(module, 'time', SimpleNamespace(time=instant.timestamp))
+
+
 def run_case(case: dict, project: str, emulator_host: str) -> dict:
     """Record one case. Returns {'then': ..., 'errors': [...]}; errors means not admitted."""
     given, when = case['given'], case['when']
+    unit = case['unit']
+    request = _request_args(when)
     clock = parse_instant(given.get('clock') or DEFAULT_CLOCK)
     if abs(clock.timestamp() - time.time()) < 86400:
         return {
@@ -367,38 +434,41 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     emulator = Emulator(emulator_host, project)
     stub = ProviderStub(given.get('providers') or [])
     blocked, cost = _Blocked(), _Cost()
+    try:
+        from testing.firestore_operation_meter import install_firestore_meter, measure
 
-    from testing.firestore_operation_meter import install_firestore_meter, measure
+        install_firestore_meter()
+        _count_query_shape(cost)
+        app, fake_redis = _hermetic_app(project, stub, blocked, unit)
 
-    install_firestore_meter()
-    _count_query_shape(cost)
-    app, fake_redis = _hermetic_app(project, stub, blocked)
+        emulator.clear()
+        emulator.seed(given.get('firestore') or {})
+        _seed_side_stores(given, fake_redis)
+        before = emulator.dump()
 
-    emulator.clear()
-    emulator.seed(given.get('firestore') or {})
-    _seed_side_stores(given, fake_redis)
-    before = emulator.dump()
+        import logging
 
-    import logging
+        from fastapi.testclient import TestClient
 
-    from fastapi.testclient import TestClient
+        logging.disable(logging.CRITICAL)
+        client = TestClient(app, raise_server_exceptions=False)
+        baseline = set(threading.enumerate())
+        started = time.time()
+        with ExitStack() as stack:
+            if unit == 'telemetry':
+                from database import csat
 
-    logging.disable(logging.CRITICAL)
-    client = TestClient(app, raise_server_exceptions=False)
-    request: dict[str, Any] = {
-        'params': [tuple(pair) for pair in when.get('query') or []],
-        'headers': [tuple(pair) for pair in when.get('headers') or []],
-    }
-    if 'json' in when and when['json'] is not None:
-        request['json'] = when['json']
-    baseline = set(threading.enumerate())
-    started = time.time()
-    with measure(cost):
-        response = client.request(when['method'], when['path'], **request)
-        quiet = _quiesce(cost, baseline)
-    finished = time.time()
-    after = emulator.dump()
-    stub.close()
+                stack.enter_context(_csat_clock(csat, clock))
+            if given.get('clock'):
+                stack.enter_context(_request_clock(clock))
+            stack.enter_context(_redis_outage(fake_redis) if given.get('redis_down') else nullcontext())
+            stack.enter_context(measure(cost))
+            response = client.request(when['method'], when['path'], **request)
+            quiet = _quiesce(cost, baseline)
+        finished = time.time()
+        after = emulator.dump()
+    finally:
+        stub.close()
 
     errors: list[str] = []
     if not quiet:
