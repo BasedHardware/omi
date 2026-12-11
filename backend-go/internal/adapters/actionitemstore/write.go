@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
@@ -41,7 +40,8 @@ func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, ap
 	if changed {
 		s.bumpListVersion(ctx, owner)
 	}
-	return s.settleEffects(ctx, owner, admitted, changed)
+	refreshDescription := plan.mutation == rules.MutationUpdate && len(plan.vectorIDs) > 0
+	return s.settleEffects(ctx, owner, admitted, changed || refreshDescription)
 }
 
 // CreateOrder is the unit's create request.
@@ -69,7 +69,7 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 		ids[i] = id
 	}
 	var created Created
-	plan := effectsPlan{mutation: order.Mutation, ids: ids}
+	plan := effectsPlan{mutation: order.Mutation, ids: ids, deduplicate: order.IdempotencyKey != ""}
 	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 		generation, err := accountGeneration(tx, owner)
 		if err != nil {
@@ -93,7 +93,17 @@ func (s *Store) Create(ctx context.Context, call apix.Call, order CreateOrder) (
 		created = Created{Rows: rows}
 		return len(rows) > 0, err
 	})
-	return created, err
+	if err != nil || !created.Reused {
+		return created, err
+	}
+	// Reuse the original item's job key. An imported or pre-port item may have
+	// no job; a normal retry leaves the original vector operation in custody.
+	plan.ids = []string{created.Rows[0].ID}
+	admitted, err := s.admitEffects(ctx, call, plan)
+	if err != nil {
+		return created, err
+	}
+	return created, s.settleEffects(ctx, owner, admitted, true)
 }
 
 // stage sets one new document per id and returns the rows as written.
@@ -199,10 +209,10 @@ func removalPending(tx *docstore.Tx, owner, conversationID string) (bool, error)
 // Mutate applies one decision per id, all in one transaction: every row is read, every
 // decision is made against the state it would overwrite, and either all writes commit or
 // none do. It returns the decisions in id order.
-func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, marker *time.Time, decide Decide) ([]rules.Write, error) {
+func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutation, ids []string, options actionitems.MutationOptions, decide Decide) ([]rules.Write, error) {
 	owner := call.Tenant()
 	writes := make([]rules.Write, len(ids))
-	plan := effectsPlan{mutation: mutation, ids: ids, marker: marker}
+	plan := effectsPlan{mutation: mutation, ids: ids, marker: options.CompletionMarker, vectorIDs: options.VectorIDs}
 	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 		// Firestore requires every read of a transaction before its first write.
 		current := make([]rules.Fields, len(ids))
@@ -290,24 +300,6 @@ func deleteRows(tx *docstore.Tx, owner string, ids []string, screen Screen) (boo
 		changed = true
 	}
 	return changed, nil
-}
-
-// ConversationItemIDs returns the id of every action item of a conversation, soft-deleted
-// rows included: deleting a conversation's items removes those too.
-func (s *Store) ConversationItemIDs(ctx context.Context, call apix.Call, conversationID string) ([]string, error) {
-	var ids []string
-	err := s.read(ctx, call, func(tx *docstore.Tx, owner string) error {
-		rows, err := scanItems(tx, owner, itemScan{
-			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
-			fields:  []string{rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
-		})
-		ids = ids[:0]
-		for _, row := range rows {
-			ids = append(ids, row.ID)
-		}
-		return err
-	})
-	return ids, err
 }
 
 // IsRefusal reports whether err is one of the store's refusals a handler maps to a

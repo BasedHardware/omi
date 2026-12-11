@@ -1,49 +1,29 @@
 # Action-items oracle
 
-Round 8 integration base `cb8d679e2d48898016d15ca0f98250a8a696b72d`. The parity factory
-mounts the unit through the shared HTTP shell and uses Firestore, Redis, and the
-Postgres queue for admission. The effects worker remains a separate wiring request.
-The captain owns the [registry entry](requests/parityd-registration.md).
+Round 9 integration base `08132ca50cdc4c366d2d6e3e55a9dea72c2f53aa`.
+The 85 Python recordings retain their original outcomes from `455c07b9e7d7`.
 
-## Verification
-
-| Layer | Result |
-| --- | --- |
-| Compile and structure | `go build ./...`, `go vet ./...`, `make arch`, and `make lint` passed with the Round 8 registration. Lint reported 0 issues. |
-| Race and emulator tests | Passed across the API, rules, and adapter with Postgres, Firestore and Redis required. |
-| Lane scope | `tools/parity lanecheck` reported 0 violations against Round 8. |
-| Contract vectors | The rules tests ran `contracts/parity/wire_action_item.json` and `contracts/parity/task_due_buckets.json` unchanged. |
-
-## Live Python comparison
-
-`make parity-record UNIT=action-items` recorded 84 cases. The final case recorded
-with a loopback Firebase Auth emulator and `CASE=action-items-d2-toggle-shared-completion-notifies-once`.
-All 85 outcomes are in the manifest. The recorder used Python sources at
-`455c07b9e7d7`.
+## Replay
 
 ```text
-PARITY unit=action-items score=0.82 passed=70 total=85 failed=15 errors=0 unexplained=19 cost_over=3 rules_uncovered=0 stale=0 executed=85 comparisons=2215 python=455c07b9e7d7 harness=72628dd696db
-SELFTEST unit=action-items mutations=8 cases=87 applied=376 detected=376 missed=0
+PARITY unit=action-items score=0.99 passed=84 total=85 failed=1 errors=0 unexplained=6 cost_over=0 rules_uncovered=0 stale=0 executed=85 comparisons=2321 python=455c07b9e7d7 harness=4dc67ce48a18
 ```
 
-Replay used `./scripts/with-postgres.sh make parity UNIT=action-items` with the captain’s
-registration and only the action-items factory mounted. Seeded document IDs
-and the single-delete response header match. The harness's `validation-message` rule
-compares validation locations and types while allowing framework wording and
-input echoes to differ.
+Both reorder cases carry `D1`. The comparator credits only the transaction's
+metered deletion-marker read. Every other read stays in the comparison.
 
-| Remaining cases | Difference |
-| --- | --- |
-| 12 write cases | Python changes vector routing state. The Go adapter admits an effects job and the worker needs [wiring](requests/effects-job-family.md). |
-| `action-items-conversation-delete` | The mounted Python route contract and the lane handler differ. Python dispatches to the conversations router’s description-based delete and rejects a missing body. Go dispatches to the action-items bulk delete. The Captain needs to resolve route ownership. |
-| `action-items-reorder-basic`, `action-items-reorder-missing-and-noop` | Go reads four documents in each fixture, down from five in the mixed case. Python reads three. Fieldless entries require no lookup. The remaining reads screen the writes and enforce the transaction fence. |
+All 12 vector-routing cases pass. Parityd drains the real Postgres effects
+worker before reading Firestore. Vector reconciliation uses each job's stable
+operation identity and the recorder's synthetic index. The emulator records
+route admission and settlement, including the operation journal. The
+production provider and remaining effect adapters are tracked in
+[the effects request](requests/effects-job-family.md).
 
-The malformed-row GET now matches Python’s plain-text 500 via the shell’s stream output.
-The shell attributes streamed output to the handler’s normal response reason.
-
-Round 8 contains no approved departures for the remaining cases. The Captain owns
-`expect_go` changes. Source mutation requires a clean replay, so it remains pending.
-The earlier targeted Go mutation results remain below.
+`action-items-conversation-delete` is the sole difference. Python recorded a
+missing-body 422 from the description-based route. Round 9 assigns that route
+to Conversations Write, so the action-items mount now returns 405. The Captain
+must transfer the recording and update both manifests when Conversations
+Write mounts the route. The full mutation gate requires that clean baseline.
 
 ## Corpus
 
@@ -51,8 +31,7 @@ The earlier targeted Go mutation results remain below.
 recorder owns each `then` and the manifest. Requests use synthetic accounts and
 IDs. Fixture IDs on disk have the `action-items-` prefix.
 
-The separate Go corpus test seeds the same fixtures on the emulator and checks
-the handler status against its own table. The live replay compares the HTTP
+The Go corpus test uses the same emulator fixtures to check the owned handlers and the removed DELETE mount. The live replay compares the HTTP
 response, Firestore changes, provider effects and metered cost with Python.
 
 | Rule id | Cases | What it covers |

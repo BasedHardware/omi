@@ -246,7 +246,7 @@
     },
     {
       "id": "action-items-reorder-basic",
-      "sha256": "381b73d3ea67a84bfcd0c9a596cb146d75d6a8b6fdc6d8c0a28f4f7fe6efecd8"
+      "sha256": "b3ff18e55d961e5b15fe993752d8d3d089611d460444e31cabb714e080ca3d33"
     },
     {
       "id": "action-items-reorder-indent-out-of-range",
@@ -254,7 +254,7 @@
     },
     {
       "id": "action-items-reorder-missing-and-noop",
-      "sha256": "98cb135807308a0aeb25b96dfd8a5e88125e52328611c27f4a2fde6750f048ba"
+      "sha256": "29c97fb53d875a2e53c6479e2a3d5a292ff8780245d1e5e38193f023ff783666"
     },
     {
       "id": "action-items-search-limit-too-large",
