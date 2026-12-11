@@ -212,7 +212,7 @@ void main() {
 
   group('paired devices on account deletion', () {
     Future<List<String>> run(
-      Future<void> Function() forget, {
+      Future<void> Function(bool Function() isCancelled) forget, {
       Duration timeout = deletedAccountPairingCleanupTimeout,
     }) async {
       SharedPreferences.setMockInitialValues({'uid': 'user-1'});
@@ -228,9 +228,9 @@ void main() {
         clearWal: () async => order.add('wal'),
         clearPreferences: () async => order.add('preferences'),
         rememberDeletedAccount: () async => order.add('remember'),
-        forgetPairedDevices: () async {
+        forgetPairedDevices: (isCancelled) async {
           order.add('forget');
-          await forget();
+          await forget(isCancelled);
         },
         pairingCleanupTimeout: timeout,
       );
@@ -238,20 +238,45 @@ void main() {
     }
 
     test('are given up before the preferences that list them are wiped', () async {
-      expect(await run(() async {}), ['providers', 'wal', 'forget', 'preferences', 'remember']);
+      expect(await run((_) async {}), ['providers', 'wal', 'forget', 'preferences', 'remember']);
     });
 
     test('a failing cleanup never blocks or fails the deletion', () async {
-      expect(await run(() async => throw StateError('native gone')),
+      expect(await run((_) async => throw StateError('native gone')),
           ['providers', 'wal', 'forget', 'preferences', 'remember']);
     });
 
-    test('a cleanup that never answers is abandoned after its bound', () async {
+    test('a cleanup that never answers is abandoned after its bound and cancelled against late sweeps', () async {
       final hung = Completer<void>();
-      final order =
-          await run(() => hung.future, timeout: const Duration(milliseconds: 20)).timeout(const Duration(seconds: 5));
+      var removeAllCalls = 0;
+      final order = await run(
+        (isCancelled) => forgetPairedDevicesForDeletedAccount(
+          savedDeviceIds: ['A'],
+          forgetDevice: (_) => hung.future,
+          removeAllAccessories: () async => ++removeAllCalls,
+          isCancelled: isCancelled,
+          forgetTimeout: const Duration(seconds: 5),
+        ),
+        timeout: const Duration(milliseconds: 20),
+      ).timeout(const Duration(seconds: 5));
       expect(order, ['providers', 'wal', 'forget', 'preferences', 'remember']);
       expect(deletedAccountPairingCleanupTimeout, const Duration(seconds: 5));
+      // Even if the hung forgetDevice resolves after another account signs in, removeAll must not run.
+      hung.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(removeAllCalls, 0);
+    });
+
+    test('a hung forgetDevice does not prevent the native sweep from running within its sub-timeout', () async {
+      final hung = Completer<void>();
+      var removeAllCalls = 0;
+      await forgetPairedDevicesForDeletedAccount(
+        savedDeviceIds: ['HUNG', 'OK'],
+        forgetDevice: (id) => id == 'HUNG' ? hung.future : Future<void>.value(),
+        removeAllAccessories: () async => ++removeAllCalls,
+        forgetTimeout: const Duration(milliseconds: 20),
+      ).timeout(const Duration(seconds: 5));
+      expect(removeAllCalls, 1);
     });
 
     test('forgets every saved Bluetooth device, then sweeps the rest of the native state', () async {
@@ -267,7 +292,8 @@ void main() {
           return 2;
         },
       );
-      expect(calls, ['forget:A', 'forget:B', 'removeAll']);
+      expect(calls, containsAll(['forget:A', 'forget:B']));
+      expect(calls.last, 'removeAll');
     });
 
     test('the saved ids are the current and previous Bluetooth devices, not Watch or Ray-Ban', () async {

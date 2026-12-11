@@ -13,7 +13,7 @@ Future<void> clearDeletedAccountSession({
   required Future<void> Function() clearPreferences,
   Future<void> Function()? purgeAccountAudio,
   Future<void> Function()? rememberDeletedAccount,
-  Future<void> Function()? forgetPairedDevices,
+  Future<void> Function(bool Function() isCancelled)? forgetPairedDevices,
   Duration pairingCleanupTimeout = deletedAccountPairingCleanupTimeout,
 }) async {
   // The deleted account's local recordings go first, while the WAL session
@@ -41,10 +41,16 @@ Future<void> clearDeletedAccountSession({
     // the preferences wipe, which holds the saved device ids; bounded, so a slow or missing native
     // side never holds up or fails a deletion the server already accepted.
     if (forgetPairedDevices != null) {
+      var cancelled = false;
       try {
-        await forgetPairedDevices().timeout(pairingCleanupTimeout);
+        await forgetPairedDevices(() => cancelled).timeout(
+          pairingCleanupTimeout,
+          onTimeout: () {
+            cancelled = true;
+          },
+        );
       } catch (_) {
-        // Best effort.
+        cancelled = true;
       }
     }
     try {
