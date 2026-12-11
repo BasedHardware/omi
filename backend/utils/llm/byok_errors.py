@@ -31,9 +31,12 @@ except ImportError:
 
 from utils.byok import get_byok_key, get_byok_uid
 from utils.executors import storage_executor, submit_with_context
+from utils.llm.gateway_error_contract import is_gemini_byok_invalid_key_error
 from utils.log_sanitizer import sanitize
 
 logger = logging.getLogger(__name__)
+
+CONVERSATION_TOPIC_TAG = 'conversation_topic'
 
 _PERMANENT_FAILURE_CODES = frozenset({'UNREGISTERED', 'INVALID_REGISTRATION_TOKEN', 'NOT_FOUND'})
 _QUOTA_ERROR_NAMES = frozenset({'RateLimitError'})
@@ -90,6 +93,8 @@ def handle_llm_error(
     feature: Optional[str] = None,
     model: Optional[str] = None,
     operation: str = 'chat',
+    *,
+    tags: tuple[str, ...] | list[str] = (),
 ) -> None:
     """Log LLM failures with source context."""
     source = get_llm_error_source(provider)
@@ -101,6 +106,12 @@ def handle_llm_error(
     if feature == 'conv_app_result':
         if source == 'byok' and uid and provider and reason:
             _send_byok_llm_error_notification(uid, provider, reason, redact_logs=True)
+        return
+
+    # The topic helper owns the warning for this Gemini account state.
+    if CONVERSATION_TOPIC_TAG in tags and provider == 'gemini' and reason and is_gemini_byok_invalid_key_error(error):
+        if uid:
+            _send_byok_llm_error_notification(uid, provider, reason)
         return
 
     if source == 'byok' and reason:

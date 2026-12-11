@@ -109,6 +109,20 @@ const useGooglePlayCode = 'use_google_play';
 String? paymentRefusalMessage(Map<String, dynamic>? result) =>
     result != null && result['error'] == true && result['code'] is String ? result['detail'] as String? : null;
 
+/// Tells the backend which Superwall transaction a finished checkout was, so the revenue events
+/// it sends Superwall can name it. Fire and forget: every failure (the route missing included) is
+/// ignored and nothing waits on the answer.
+Future<void> reportSuperwallTransaction(String customTransactionId) async {
+  try {
+    await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/superwall-transaction',
+      headers: {},
+      method: 'POST',
+      body: jsonEncode({'custom_transaction_id': customTransactionId}),
+    );
+  } catch (_) {} // omi-ux-allow: silent-catch -- attribution only; the purchase is already complete
+}
+
 Future<bool> cancelSubscription({String? reason, String? reasonDetails}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/subscription',
@@ -148,6 +162,32 @@ Future<NewOwnerOffer?> getNewOwnerOffer() => _newOwnerOffer('GET', 'v1/payments/
 /// Opens the new-owner window as the offer is shown (idempotent: the same date every time); null
 /// when it cannot be read, and then the offer is not shown.
 Future<NewOwnerOffer?> startNewOwnerOffer() => _newOwnerOffer('POST', 'v1/payments/new-owner-offer/start');
+
+/// This reader's onboarding paywall test arms (`backend/utils/onboarding_paywall_tests.py`). [assign]
+/// enrolls an eligible reader when an active rule says so (onboarding only); false reads a stored arm.
+/// An older backend without this route has no experiments. Null means the read failed.
+Future<wire.GeneratedOnboardingPaywallTestsResponse?> getOnboardingPaywallTests({required bool assign}) async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/onboarding-paywall-tests?assign=$assign',
+      headers: {},
+      method: 'POST',
+      body: '',
+    );
+    if (response == null) return null;
+    return onboardingPaywallTestsFromResponse(response.statusCode, response.body);
+  } catch (_) {
+    return null;
+  }
+}
+
+wire.GeneratedOnboardingPaywallTestsResponse? onboardingPaywallTestsFromResponse(int status, String body) {
+  if (status != 200 && status != 404) return null;
+  final decoded = jsonDecode(body);
+  if (decoded is! Map<String, dynamic>) return null;
+  if (status == 200) return wire.GeneratedOnboardingPaywallTestsResponse.fromJson(decoded);
+  return decoded['detail'] == 'Not Found' ? const wire.GeneratedOnboardingPaywallTestsResponse() : null;
+}
 
 /// The decline-moment arm for this reader, asked once they are back from the yearly checkout without
 /// buying. The server assigns it (and opens the new-owner window for the first-year arm); null when it
@@ -189,6 +229,41 @@ Future<bool> acceptRetentionOffer() async {
     body: '',
   );
   return response != null && response.statusCode == 200;
+}
+
+/// The cancel-flow test for this reader and the reason they chose (`backend/utils/cancel_flow_offer.py`). The
+/// server assigns the arm; null when it cannot be read, and then the last step is unchanged.
+Future<wire.GeneratedCancelFlowOfferResponse?> getCancelFlowOffer(String? reason) async {
+  try {
+    final url = reason == null
+        ? '${Env.apiBaseUrl}v1/payments/cancel-flow-offer'
+        : '${Env.apiBaseUrl}v1/payments/cancel-flow-offer?reason=${Uri.encodeQueryComponent(reason)}';
+    final response = await makeApiCall(
+      url: url,
+      headers: {},
+      method: 'GET',
+      body: '',
+    );
+    if (response == null || response.statusCode != 200) return null;
+    return wire.GeneratedCancelFlowOfferResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Takes the offer the GET showed; the server re-decides and applies it. True when it applied.
+Future<bool> acceptCancelFlowOffer(String? reason) async {
+  try {
+    final response = await makeApiCall(
+      url: '${Env.apiBaseUrl}v1/payments/cancel-flow-offer',
+      headers: {},
+      method: 'POST',
+      body: jsonEncode({'reason': reason}),
+    );
+    return response != null && response.statusCode == 200;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// The monthly-to-yearly switch for this reader; with [preview], Stripe's charge today and renewal

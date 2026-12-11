@@ -239,3 +239,50 @@ def test_changed_revision_retries_within_same_cap_without_counting_success(ready
         result = retry.consume(key, token)
     assert result['outcome'] == 'skipped_retry_exhausted'
     assert sum(batch_outcome_counts().values()) - sum(before.values()) == 1
+
+
+def test_rows_that_raise_at_the_head_never_stop_the_repair_sweep(retry_state, monkeypatch):
+    """SCA-7909: a malformed row plus a full page of rows that stay due at the head; the row behind is re-armed."""
+    from database.guarded_scan import LEGACY_ENV, GuardedScan
+
+    monkeypatch.delenv(LEGACY_ENV, raising=False)
+    monkeypatch.setattr(retry, 'REPAIR_SCAN', GuardedScan('final_pass_retry', page_size=3, max_pages=3))
+
+    def obligation(repair_after):
+        return dict(
+            uid=UID,
+            conversation_id='c',
+            scope_key='s',
+            dispatch=None,
+            due_at=repair_after - 120,
+            repair_after=repair_after,
+            attempts=1,
+            token=f'token-{repair_after}',
+            lease_until=0,
+            lease=None,
+            outcome=None,
+        )
+
+    rows = retry_state.rows
+    rows['a-malformed'] = {'repair_after': 1.0}  # No token: the sweep's own read of the row raises.
+    for i in range(3):  # A full page whose wake lookups fail: they stay due.
+        rows[f'b{i}'] = obligation(2.0 + i)
+    rows['c-behind'] = obligation(10.0)
+
+    def exists(key, row):
+        if key.startswith('b'):
+            raise ConnectionError('PRIVATE task queue unavailable')
+        return False
+
+    monkeypatch.setattr(retry, '_exists', exists)
+    before = deepcopy(rows)
+    assert retry.sweep(now=1000.0) == 1
+    assert [key for key, _row in retry_state.wakes] == ['c-behind']
+    assert rows['c-behind']['token'] != before['c-behind']['token']
+    assert all(rows[key] == before[key] for key in ('a-malformed', 'b0', 'b1', 'b2'))
+
+    # Kill switch: one page from the head and no cursor, still guarded per row.
+    monkeypatch.setenv(LEGACY_ENV, 'final_pass_retry')
+    rows['c-behind'] = before['c-behind']
+    retry_state.wakes.clear()
+    assert retry.sweep(now=1000.0) == 0 and retry_state.wakes == []

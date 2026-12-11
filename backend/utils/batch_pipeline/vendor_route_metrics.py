@@ -88,7 +88,7 @@ SHORT_SPEECH_SKIPPED_AUDIO = Counter(
     ['provider'],
 )
 OVERFLOW_DIVERTED = Counter(
-    contracts.METRIC_OVERFLOW_DIVERTED,
+    'omi_batch_pipeline_vendor_overflow_diverted_total',
     'GPU-ring units moved to a vendor slot after waiting past the overflow threshold',
     ['provider', 'priority'],
 )
@@ -145,6 +145,13 @@ def _route(value: object) -> str:
 
 def _vendor(value: object) -> str:
     return value if isinstance(value, str) and value in contracts.VENDOR_SERVICES else 'unknown'
+
+
+# Zero children from import, so increase() sees a new instance's first move: the overflow-pump stall
+# alarm (omi-batch-overflow-pump-stalled, SCA-7910) reads "no move in 5 minutes" from this counter.
+for _service in sorted(contracts.VENDOR_SERVICES):
+    for _priority in VENDOR_PRIORITIES:
+        OVERFLOW_DIVERTED.labels(provider=_vendor(_service), priority=Priority(_priority).name.lower())
 
 
 def _late_outcome(value: object) -> str:

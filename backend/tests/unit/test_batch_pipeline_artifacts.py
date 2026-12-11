@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from cryptography.exceptions import InvalidTag
 from google.api_core.exceptions import NotFound, PreconditionFailed
+from requests.exceptions import ReadTimeout
 import pytest
 
 from utils.batch_pipeline.artifacts import (
@@ -332,6 +333,21 @@ def test_invocation_read_budget_refuses_before_object_download(limit):
     with pytest.raises(ArtifactReadLimit):
         store.fetch_audio(staged, read_budget=budget)
     assert client.downloads == 0
+
+
+def test_gcs_read_timeout_at_the_budget_deadline_is_a_typed_read_limit():
+    store, client, _ = setup()
+    original = item()
+    staged = replace(original, audio_uri=store.stage_audio(original, b'audio'))
+    budget = ArtifactReadBudget(time.monotonic() + 0.02, 1024, 2)
+
+    def timeout_after_deadline():
+        time.sleep(0.03)
+        raise ReadTimeout('synthetic GCS read timeout')
+
+    client.before_download = timeout_after_deadline
+    with pytest.raises(ArtifactReadLimit, match='deadline'):
+        store.fetch_audio(staged, read_budget=budget)
 
 
 def test_result_and_audio_share_one_download_budget():

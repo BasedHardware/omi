@@ -250,7 +250,7 @@ Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` (or `off`) on every serv
 v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`) to disable
 the own-word floor. Validated manual finishes remain visible at every setting.
 `CONVERSATIONS_V3_HOME_LIST_SHORT` (default `off`; `on` in prod for `backend`, `backend-sync`,
-`backend-sync-backfill`, `backend-integration` and `backend-projection-pump`) keeps a finished automatic
+`backend-sync-backfill` and `backend-integration`) keeps a finished automatic
 conversation under either word minimum listed on Home when it stands alone. With the default-on
 `CONVERSATIONS_V3_HOME_FRAGMENT_FILTER`, an uncertain-background fragment under 20 own words stays hidden, and a
 completed full card can hide an already-loaded neighbouring short. Turn that switch off to restore the prior rules
@@ -401,13 +401,20 @@ guard.
 
 The cap budgets `transcript_segments` only. A finished row that predates it, a source recording
 already at 1 MiB, or recording aliases can still fill a document. `CONVERSATIONS_V3_SIZE_QUARANTINE`
-defaults to on. When a live pass that seeded exactly one pending recording parks on `document_too_large`,
+defaults to on. When a live pass parks on `document_too_large`,
 it may set work aside in `v3_size_quarantine` on the builder lease (all or nothing, at most 64 ids):
-- **Attribution.** Firestore's error must name the oversize document. It must be the seed, a row the seed
+- **Attribution.** Firestore's error must name the oversize document. A pending recording it names is set
+  aside on its own, on any pass, whichever seed or open window loaded it (#27655): its own document has no room
+  for another claim. Otherwise, on a one-seed pass, it must be the seed, a row the seed
   claims or feeds, or a source the commit writes for those rows. It must also lie outside everything the
   lease's open window and any unlocked seed reach through claims, time neighbours and sources: those load
   on every pass. An unnamed or unattributable rejection parks with the usual backoff.
-- **The set** is the seed plus the pending sources the rejected commit writes for the seed's rows. Time
+- **Held recordings in a closure.** A held recording that a closure still loads (the open window's source, a
+  co-source of a claimed row), on any builder pass including on-open, is planned from the lines its claims
+  already own (`event=v3_size_held_frozen recordings= owed_lines=`). Its other speech stays in the recording,
+  unwritten and owed. The commit changes only its claims, as the rows it already feeds change: never
+  `v3_pending`, `v3_pending_since` or `v3_audio_purge_pending`. A held recording no claim owns is not planned.
+- **The set.** Otherwise, on a one-seed pass, the set is the seed plus the pending sources the rejected commit writes for the seed's rows. Time
   siblings of unrelated rows are not set aside. The early attempt is re-armed, so the next seed runs on the
   following wake.
 - **Skipping.** Seeding is the only thing that skips quarantined ids: closures still load them, so claims
@@ -438,6 +445,54 @@ it may set work aside in `v3_size_quarantine` on the builder lease (all or nothi
 
 See the [size quarantine](../listen_pusher_pipeline/changes/2026-11-26-v3-size-quarantine.md)
 change note.
+
+`CONVERSATIONS_V3_HEAD_SET_ASIDE` defaults to off. When on (and the size quarantine is filtering), the same
+list also takes a pending recording whose own closure keeps tripping a closure budget (`v3_derived_budget` or
+`v3_source_closure_budget`) at the head of an owner's backlog:
+- **Attribution.** The pass's lane with that one pending seed overflowed the budget while it held nothing
+  but the seed's closure, and the same pass's lane without a pending seed loaded nothing at all: no open
+  window, no unlocked row. Beside an open window no head is named and the owner parks as before. Owners on
+  the locked-closure allowlist are never set aside. No extra load is made.
+- **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
+  is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
+  ladder up to the one-hour ceiling. Another head or another reason starts a new run; parks that name no
+  head leave it as it is. A run from before the recording last became pending is dropped.
+- **Alone in time.** Checked only on a due park. Not while another pending recording's time is within
+  10 seconds of the head's own (the widest window the outline matches two recordings over): the park
+  then counts `outcome="overlap"` and the owner stays parked. A head whose time cannot be checked (still
+  recording, unreadable, more than 32 other pending recordings from 12 hours before it to its end, a
+  failed read) counts `outcome="unproven"`.
+- **Fence while held.** A load that reads any recording within 10 seconds of a held head's time, as a
+  seed or through a closure, placed or owed, loads the head too. If that load overflows, the park names no
+  head, ends the head's hold and counts `outcome="pulled_back"`. `v3_set_aside_reason` then reads
+  `pulled_back` for that head: it is seeded first again, the owner parks on it as before the change, and
+  it is not set aside again while it stays owed. The time check cannot see a placed neighbour, so without
+  this the head would be set aside and pulled back once a day. Its entry in `v3_size_quarantine_at` is
+  then the pull time, not a hold. It leaves the list on the next park after it lands, or after it became
+  pending again later than the pull (a new obligation). A marked head keeps a place on the list of 64
+  but takes none of the 32 head places.
+- **Hold.** The head joins `v3_size_quarantine` with a 24 hour hold and `v3_set_aside_reason` records why.
+  It stays `v3_pending`. After the hold it is seeded again and stays listed, unheld; if it overflows the
+  same way it is set aside on that attempt. Heads take at most 32 of the 64 slots. The skips and the
+  pruning are the size quarantine's.
+- **Deleted target.** A `target_deleted` park is set aside the same way when its commit names the head:
+  every tombstoned id in the plan is a new window and one pending recording alone feeds them. The head
+  stays `v3_pending` and unplanned while held, so nothing is created under another id. The allowlist does
+  not apply. A held head that feeds a deleted id again after a load pulled it back in is released as
+  `pulled_back`. A set-aside clears the backoff so the next seed runs on the post-park wake.
+- **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
+  (a stored row, a patched neighbour, or a window fed by more than one recording).
+- **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
+  `unproven` or `pulled_back`, one count per park) and
+  `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a
+  `pulled_back` soon after is a release that held. An owner still parked on a budget whose
+  `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
+  whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
+  `overlap` or `unproven`.
+- **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
+  at once and leave the list on the next size park. Size quarantine ids are unaffected.
+
+See the [head set-aside](../listen_pusher_pipeline/changes/2026-12-07-v3-head-set-aside.md) change note.
 
 `CONVERSATIONS_V3_MAX_WINDOW_SECONDS` defaults to 10800 (three hours).
 The first transcript line whose recorded start reaches the limit starts a new

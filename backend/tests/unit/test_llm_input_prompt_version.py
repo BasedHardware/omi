@@ -100,7 +100,10 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-15 adds the voice-work task rule and the "Follow-ups mentioned" section (followups_section.py).
         'notes-15': '91c5330abb9f170896c8b053906807dd473ae246b615da52142c0389dff21aa1',
         # notes-16 adds the single-subject title rule to OUTPUT_RULES in utils/llm/notes_output_contract.py.
-        'notes-16': 'd42b69d21d2e63d8db971264ab3e80cb9e83685270a51dd3892b41027af6c265',
+        # Re-pinned in place (SCA-5512): the notes turn now reroutes once off a provider route the account's
+        # data policy excludes (utils/llm/conversation_processing.py). That only replaces a call that previously
+        # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
+        'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

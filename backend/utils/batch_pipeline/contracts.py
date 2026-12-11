@@ -109,6 +109,7 @@ class WorkItem:
     source_conversation_ids: tuple[str, ...] = ()
     receipt_clock_group: str | None = None  # Relative Home placement within a single estimated-time upload.
     live_receipt_overlap_samples: tuple[int, ...] = ()  # Flat [start, end) pairs, on the original sample clock.
+    journal_generation: int | None = None
 
     @classmethod
     def from_dict(cls, value: dict) -> 'WorkItem':
@@ -122,6 +123,8 @@ class WorkItem:
         value = asdict(self)
         if not include_nulls and self.language_receipt_enabled is None:
             value.pop('language_receipt_enabled')
+        if self.journal_generation is None:
+            value.pop('journal_generation')
         if self.capture_time_trust is None:
             value.pop('capture_time_trust')
         if self.capture_source_conversation_id is None:

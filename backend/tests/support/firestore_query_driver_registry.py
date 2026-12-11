@@ -143,6 +143,18 @@ def _redis_noop(dotted: str):
     return patcher
 
 
+def _memory_cache_passthrough(dotted: str):
+    """Return a patcher replacing a ``get_memory_cache`` binding with one that always fetches."""
+    cache = SimpleNamespace(get_or_fetch=lambda _key, fetch, ttl=None: fetch(), delete=lambda _key: None)
+
+    def patcher(client):
+        module_name, attr = dotted.rsplit('.', 1)
+        module = importlib.import_module(module_name)
+        return unittest.mock.patch.object(module, attr, lambda: cache)
+
+    return patcher
+
+
 def _stub(dotted: str, result: Any):
     """Return a patcher replacing ``dotted`` with a callable returning ``result``."""
 
@@ -179,7 +191,9 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'ed90d930da0af91723c70f0e641568735e99c26a46ffda32f6915f8fb905131e',
+    'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
+    'database.conversations_v3.record_blocked': '1d9b5a48e70979fd12523eaabde6243849adc6fa359c181ebf7ce2df8fb47e8f',
+    'database.conversations_v3.commit_projection': 'f6d332b7068a3c5715a263b0fbee5019682a950dcb152d3f99cdcf24919702df',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -201,7 +215,7 @@ BODY_DIGEST = {
     'database.conversation_batch_purge_jobs._drop_segment_records': '2db3123e6e11d177d434326668969249a7fd4e0aade9788d045056fbdefe8c9d',
     'database.conversation_batch_purge_jobs._owes_segments': '5945da3db3e539efafe6dbc95560280683ea863b77a8e7e720ee3c2902b59c68',
     'database.conversation_batch_purge_jobs.run_job': '9dacbd7acb165dee4c34f88b06979add2ec784a458aa75a75a81b979e8b71f81',
-    'database.batch_pipeline_store.promote_record_recoveries': 'ce853ebe262f00a49241f670f28e23dfa0951d37cda42e1da34a966899c1ecd1',
+    'database.batch_pipeline_store.promote_record_recoveries': '6ee33d7de94284779c1779f46bc38025c11c25c45de70ed1e1a7b0bcafcdb02d',
     'database.record_custody_receipts.prune': 'a01ec56fc4132450ccd96a0eb11f59bfbdfdb8e7760e8c8d565f11ccd3af8e23',
     'database.action_items.FirestoreActionItems.iter_all': '1bc86d38c0b932c87e130090fde9d1105a6ca0df82c636b7dca0e2fd24c9d6d3',
     'database.action_items.FirestoreActionItems.list_ids': '3948d1bcd948a5e6a36d39aef7d4a69bf19562b5fab40edf1e6775aa1165f7d7',
@@ -246,10 +260,11 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.control_candidates': 'c1ce9e8170a7fde0e6a82c44a2db0c0c18909cba723e9cefd402cfe1f7993df9',
     'database.batch_pipeline_store.FirestoreStore.control_candidate': 'd82ee8b1c03be61b104e25304d6a0a732a9b59453fd302f4e7794a75622d65ad',
     'database.batch_pipeline_store.FirestoreStore.oldest_retry': '8d77904364b37100b5816f0252831ef6cf8807930dba8671cdc56bf603340315',
-    'database.batch_pipeline_staging.reap': '39b0e41ad13a7bc50bb8f987b6f78d11253663fd15baf39ca6663fb9f1fde377',
+    'database.batch_pipeline_staging.reap': '4e0f971336b1da80524d191807d6f22a7f3f26139ae8cf53e50022689bd6dbed',
     'database.batch_pipeline_store.FirestoreStore.projection_pending': '4f0082bd3a8c3ca62b45d3695d6459a60a9ebe22f076ac95d42867d22ad9f761',
     'database.batch_pipeline_store.FirestoreStore.oldest': 'ce672d79f4c8c453f5096d0ff9a6a074277caff55c0ae5cb80900698125f0327',
     'database.batch_pipeline_store.FirestoreStore.due': '6082abc15cee6736e23fa3554fbaa74ce65f751082a884e67416eda0757bc5ea',
+    'database.batch_pipeline_store.FirestoreStore.due_page': '9062788cf933f10d83e1782a608f90c7b65c9cceb9232b3d9cbbb238879fba83',
     'database.batch_pipeline_store.FirestoreTransaction.first_pending': '48a4a9544add4433487df790e5884203eec835b9f8b16ed977c4743b88b596ea',
     'database.batch_pipeline_store.FirestoreTransaction.pending_page': '3db149e26c3623c3c53e21d91df9cd241926dc225f270e7cfb417be615a4ce00',
     'database.batch_pipeline_store.FirestoreTransaction.fresh_first_pending': '3eda52b96735afad17b1471efc6e912998c1d9720a02fff4ce80260099bd7f59',
@@ -270,11 +285,13 @@ BODY_DIGEST = {
     'database.action_items._apply_action_item_date_filters': 'b69dc9810414753e0b0715560b872121566b965f36bdefc5b91869587037336f',
     'database.action_items._harvest_legacy_docs': 'f4b8069a91feae96d257470687bc383bb0652b002a009e79979815be58814f9a',
     'database.action_items._probe_legacy_completion_rows': '57a375ed6e56cdd9c6156ef4cee5944dbfb089a2477844c5b9c52de9a3214a30',
+    'database.apps._fetch_public_approved_apps': 'dc2bc8f17ce102a65e8ab8a5f70e52914019e6bbd5528329c6a879aa85776ffd',
     # Re-reviewed: quiet admission uses the shared speech clock; query/read shapes are unchanged.
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': 'ce2ced5966285c84d98dba77dbe9e0973869288f452eabb6d213073687c1989e',
+    # Re-reviewed 2026-12-10: adds a Redis delete of the compressed app catalog; queries unchanged.
+    'database.user_data_deletion.purge_user_subtree': 'cc25b24e1b76bf5f74315814787c214da35962c5efcb470938acb46316ccd36a',
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '32e9d1df9a003088ca0cd292b25195c2225223b515627ab40d5e637ba2c11257',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
@@ -1012,16 +1029,16 @@ _add(
 _add(DriverEntry('database.apps.get_personas_by_username_db', base={'persona_id': 'persona-1'}))
 _add(DriverEntry('database.apps.get_popular_apps_db'))
 _add(DriverEntry('database.apps.get_private_apps_db', base={'uid': UID}))
+_add(DriverEntry('database.apps.get_public_approved_apps_db'))
 _add(
-    DriverEntry(
-        'database.apps.get_public_approved_apps_cached_db',
-        patchers=(
-            _redis_noop('database.apps.get_generic_cache'),
-            _redis_noop('database.apps.set_generic_cache'),
-        ),
+    CoveredByEntry(
+        'database.apps._fetch_public_approved_apps',
+        covered_by=('database.apps.get_public_approved_apps_db',),
+        reason='the catalog cache fill delegates its only stream to get_public_approved_apps_db',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.apps._fetch_public_approved_apps'],
     )
 )
-_add(DriverEntry('database.apps.get_public_approved_apps_db'))
 _add(DriverEntry('database.apps.get_public_unapproved_apps_db', base={'uid': UID}))
 _add(DriverEntry('database.apps.get_unapproved_public_apps_db'))
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))
@@ -1039,8 +1056,9 @@ _add(
             'enabled_app_ids': [None, ['app-1'], ['app-1', 'app-2'], [f'app-{i}' for i in range(31)]],
         },
         patchers=(
-            _redis_noop('database.apps.get_generic_cache'),
-            _redis_noop('database.apps.set_generic_cache'),
+            _memory_cache_passthrough('database.apps.get_memory_cache'),
+            _redis_noop('database.apps.get_public_approved_apps_cache'),
+            _redis_noop('database.apps.set_public_approved_apps_cache'),
         ),
     )
 )
@@ -1055,6 +1073,16 @@ _add(
 _add(
     DriverEntry(
         'database.calendar_meetings.get_meetings_in_time_range', base={'uid': UID, 'start_time': T0, 'end_time': T1}
+    )
+)
+_add(
+    DriverEntry(
+        'database.calendar_meetings.mark_device_meetings_removed',
+        base={'uid': UID, 'calendar_source': 'ios_calendar', 'start_date': T0, 'end_date': T1, 'now': T0},
+        neutrals={
+            'live_event_ids': (set(), 'Python-only membership check after the bounded start_time range query'),
+            'scan_limit': _LIMIT,
+        },
     )
 )
 _add(
@@ -3477,6 +3505,16 @@ _add(DriverEntry('database.user_usage.get_yearly_usage_stats', base={'uid': UID,
 _add(DriverEntry('database.users.count_people', base={'uid': UID}))
 _add(DriverEntry('database.users.get_all_ratings', domains={'rating_type': ['memory_summary', 'other']}))
 _add(
+    CoveredByEntry(
+        'database.users._StatusPage.stream',
+        covered_by=('database.users.get_pending_deletion_wipes',),
+        reason=(
+            'the reconciler\'s bounded per-status page (SCA-7909): equality on wipe_status ordered by document id, '
+            'limit max(limit, 200); a later pass adds start_after on the same order, served by the same index'
+        ),
+    )
+)
+_add(
     DriverEntry(
         'database.users.get_pending_deletion_wipes',
         neutrals={
@@ -3720,6 +3758,25 @@ for entry in (
         body_digest=BODY_DIGEST['database.conversations_v3._oldest_pending'],
     ),
     CoveredByEntry(
+        'database.conversations_v3._pending_started_between',
+        covered_by=('database.conversations_v3._head_check',),
+        reason='Builds the indexed page of pending recordings that started in a time window; _head_check executes it.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations_v3._pending_started_between'],
+    ),
+    CoveredByEntry(
+        'database.conversations_v3.record_blocked',
+        covered_by=('database.conversations_v3._head_check',),
+        reason='The park itself is a fenced point transaction on the builder lease plus field-masked point reads '
+        'of the listed ids. Its one query is the alone-in-time check (#27655), run by _head_check before the '
+        'transaction and only for an attributed closure-budget park that could set its head aside, with '
+        'CONVERSATIONS_V3_HEAD_SET_ASIDE on. Re-reviewed 2026-12-09 (#27655): a target_deleted park whose commit '
+        'named its head takes the same run and the same check; a set-aside for it clears the backoff in the same '
+        'lease update. No new read.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations_v3.record_blocked'],
+    ),
+    CoveredByEntry(
         'database.conversations_v3.commit_projection',
         covered_by=(
             'database.conversations_v3.merge_donors_have_tasks',
@@ -3772,7 +3829,10 @@ for entry in (
         'Re-reviewed 2026-12-09 (#27655): a source claim update is size-guarded against the source snapshot the '
         'commit fence already read, and the tombstone lookup keeps the ids it found for the park log; the same '
         'transactional point reads and point updates, no new query. The new-id existence read also keeps what it '
-        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first.',
+        'found for the target_exists park log; on that refusal it reads every new id instead of stopping at the first. '
+        'A target_deleted refusal also names, from the plan and the tombstone reads it already made, the recordings '
+        'that feed the deleted ids (Conflict.feeders, Conflict.head). No new read. '
+        'Re-reviewed 2026-12-11 (#27655/#28074): SIZE_HELD recordings patch claims only and keep pending/purge fields; no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
@@ -4529,12 +4589,48 @@ _add(
         'database.summary_auto_retry.due_page',
         base={'now': T0},
         neutrals={'limit': _LIMIT},
+        # SCA-7909 resume cursor: the implicit (due_at, __name__) order, so no new index.
+        domains={'after': [None, (T0, 'users/synthetic/summary_auto_retry/c1')]},
     )
 )
 _add(
     DriverEntry(
         'database.cap_hold_redrive.fleet_snapshot',
         neutrals={'timeout': (60.0, 'per-RPC budget; does not change the query shape')},
+    )
+)
+
+
+_add(
+    DriverEntry(
+        'database.pendant_journal_queries.due_rows',
+        base={'now': 123.0},
+        domains={
+            'collection': [
+                ref_collection('pendant_journal_dispatch_dev'),
+                ref_collection('pendant_journal_dispatch_prod'),
+                ref_collection('pendant_journal_erasures_dev'),
+                ref_collection('pendant_journal_erasures_prod'),
+            ]
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+_add(
+    DriverEntry(
+        'database.pendant_journal_queries.child_rows',
+        domains={
+            'parent': [ref_document('pendant_journal_dev/owner'), ref_document('pendant_journal_prod/owner')],
+            'name': [
+                'intents',
+                'pendant_journal_work',
+                'pages',
+                'epochs',
+                'quota',
+                'batch_inputs',
+                'pendant_journal_prior_attempts',
+            ],
+        },
     )
 )
 
@@ -4694,6 +4790,8 @@ _add(
         'database.batch_final_pass_retry.FinalPassRetries.due',
         base={'self': FinalPassRetries()},
         neutrals={'now': (T0.timestamp(), 'due-time range operand only'), 'limit': _LIMIT},
+        # SCA-7909 resume cursor: the implicit (repair_after, __name__) order, so no new index.
+        domains={'after': [None, (T0.timestamp(), 'synthetic-obligation')]},
         patchers=(_stub('utils.sync.stage.current_stage', 'prod'),),
     )
 )

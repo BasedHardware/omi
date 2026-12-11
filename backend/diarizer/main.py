@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 
 from diarization import diarization_endpoint, initialize_diarization
 from embedding import embedding_endpoint, embedding_endpoint_v2, initialize_embeddings
+from request_metrics import RequestMetricsMiddleware
 import logging
 
 # Vendor imports may install handlers; reapply the process policy afterward.
@@ -32,6 +33,7 @@ async def lifespan(_app):
 
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(TraceContextMiddleware)
+app.add_middleware(RequestMetricsMiddleware)
 
 
 @app.post('/v1/diarization')

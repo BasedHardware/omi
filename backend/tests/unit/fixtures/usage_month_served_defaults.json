@@ -208,19 +208,6 @@
       "usage_month_cache": 100,
       "usage_month_total": 100
     },
-    "/environments/prod/cloud_run/services/backend-projection-pump/env": {
-      "all_levers_sha256": "a8a57fb0c7d22dac318b78aec9cdbe091fdf92212d25e6be8a9d2b30db3f5d32",
-      "usage_month_cache": 100,
-      "usage_month_total": 100,
-      "FSR_USAGE_MONTH_TOTAL_EPOCH": {
-        "value": "c2fs_20261026_r1",
-        "category": "rollout"
-      },
-      "FSR_USAGE_MONTH_TTL_SECONDS": {
-        "value": "60",
-        "category": "rollout"
-      }
-    },
     "/environments/prod/cloud_run/services/backend-sync-backfill/env": {
       "FSR_USAGE_MONTH_TOTAL_EPOCH": {
         "category": "rollout",

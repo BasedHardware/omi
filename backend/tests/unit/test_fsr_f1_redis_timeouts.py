@@ -79,7 +79,9 @@ def test_s4_blackhole_fill_preserves_firestore_result(blackhole, monkeypatch):
             return ['v', '', int(time.time() * 1000)]
         return client.eval(script, *args)
 
-    monkeypatch.setattr(s4_read_cache, '_redis', lambda: SimpleNamespace(eval=eval))
+    by_sha = {sha: script for script, sha in s4_read_cache._SHAS.items()}
+    double = SimpleNamespace(eval=eval, evalsha=lambda sha, *args: eval(by_sha[sha], *args))
+    monkeypatch.setattr(s4_read_cache, '_redis', lambda: double)
     firestore = Mock(return_value={'plan': 'basic'})
     assert bounded(lambda: s4_read_cache.cached_read('subscription_cache', 'u', '', firestore)) == {'plan': 'basic'}
     assert calls == [s4_read_cache._READ, s4_read_cache._PUBLISH]

@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.unit.fixtures.gemini_errors import gemini_permission_denied
+
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
 os.environ.setdefault('ANTHROPIC_API_KEY', 'ant-test-fake-for-unit-tests')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -133,6 +135,29 @@ def test_handle_llm_error_logs_byok_source(mock_send_notification, mock_get_key,
     assert warn_args[2] == 'openai'
     assert warn_args[3] == 'memories'
     mock_send_notification.assert_called_once_with('user-1', 'openai', 'quota')
+
+
+def test_topic_gemini_billing_callback_defers_warning_but_not_notification(monkeypatch, caplog):
+    from utils.byok import set_byok_uid, set_validated_byok_keys
+    from utils.llm import byok_errors
+    from utils.llm.clients import _LLMErrorCallback
+
+    notify = MagicMock()
+    monkeypatch.setattr(byok_errors, '_send_byok_llm_error_notification', notify)
+    callback = _LLMErrorCallback('gemini', feature='conv_structure')
+    error = gemini_permission_denied()
+    set_validated_byok_keys({'gemini': 'test-gemini-key'}, 'user-1')
+    try:
+        callback.on_llm_error(error, tags=[byok_errors.CONVERSATION_TOPIC_TAG])
+        assert not caplog.records
+        notify.assert_called_once_with('user-1', 'gemini', 'permission')
+
+        callback.on_llm_error(error)
+        assert len(caplog.records) == 1
+        assert 'failure_class=byok_invalid_key' in caplog.text
+    finally:
+        set_validated_byok_keys({}, 'user-1')
+        set_byok_uid(None)
 
 
 @patch('utils.llm.byok_errors.get_byok_uid', return_value='user-1')

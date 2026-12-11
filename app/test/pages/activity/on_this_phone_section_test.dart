@@ -22,6 +22,9 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   @override
   List<LocalRecording> get recordings => _recordings;
 
+  @override
+  bool get hasOwnerUnknownAudio => false;
+
   set recordings(List<LocalRecording> value) {
     _recordings = value;
     notifyListeners();

@@ -463,6 +463,11 @@ def apply_inverse(uid, payload):
         elif kind == 'task':
             action_items.bump_action_items_list_version(uid)
             restored = action_items.get_action_item(uid, object_id) or {}
+            # The edit's own write ticked the conversation's copy of this task; its undo unticks it.
+            if payload['before']['_snapshot'].get('completed') != payload['after']['_snapshot'].get('completed'):
+                action_items.mirror_completion_to_conversation(
+                    uid, object_id, bool(restored.get('completed')), restored
+                )
             sync_action_item_reminder(
                 uid,
                 object_id,
