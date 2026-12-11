@@ -24,6 +24,7 @@ from database import summary_auto_retry as queue
 from database import summary_auto_retry_arm as arm
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.conversations_v3_processing import processing_hash
+from database.guarded_scan import GuardedScan, Outcome, ScanPass
 from models.finalization_owner import python_owns_finalization
 from utils.async_tasks import gather_safe
 from utils.conversations import transcribing_hold
@@ -40,6 +41,11 @@ logger = logging.getLogger(__name__)
 PAGE_SIZE = 25
 PER_PASS = 6
 CONCURRENCY = 3
+# A claim that raises leaves its row due. A pass reads past such rows (SCA-7909): while a page was full,
+# fewer than PAGE_SIZE rows left the queue and fewer than PER_PASS were claimed, it reads the next page,
+# up to MAX_PAGES. A pass whose rows settle reads one page, as before.
+MAX_PAGES = 4
+CLAIM_SCAN: GuardedScan[Any] = GuardedScan('summary_auto_retry', page_size=PAGE_SIZE, max_pages=MAX_PAGES)
 
 OUTCOMES = frozenset(outcome.value for outcome in SummaryAutoRetryOutcome)
 SUMMARY_AUTO_RETRY_TOTAL = Counter(
@@ -86,9 +92,8 @@ def attempt_key(product: dict[str, Any]) -> str:
     return attention.generation(product) + '|' + processing_hash(product)
 
 
-def _due_candidates(now: datetime) -> list[Any] | None:
-    """The kill switch is read per pass; off reads nothing."""
-    return queue.due_page(now, PAGE_SIZE) if arm.enabled() else None
+def _scan_key(snapshot: Any) -> tuple[Any, str]:
+    return (snapshot.to_dict() or {}).get(arm.DUE), snapshot.reference.path
 
 
 def _claim_one(uid: str, conversation_id: str) -> tuple[str, dict[str, Any] | None, str | None]:
@@ -136,27 +141,43 @@ def _record_tokens(meter: list) -> None:
         SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL.labels(model=label, kind='output').inc(max(0, output_tokens))
 
 
-async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, int]:
-    """One bounded sweep pass; returns closed outcome counts (no user data)."""
-    now = now or datetime.now(timezone.utc)
-    candidates = await run_blocking(db_executor, _due_candidates, now)
-    if candidates is None:
-        return {'disabled': 1}
-    tally: Tally[str] = Tally()
-    tally['candidates'] = len(candidates)
-    claimed: list[tuple[str, str | None, dict[str, Any]]] = []
-    for snapshot in candidates:
-        uid = snapshot.reference.parent.parent.id
+def _claim_pass(now: datetime, tally: Tally[str], claimed: list) -> ScanPass | None:
+    """Claim serially through the guarded scan; the kill switch is read per pass and off reads nothing."""
+    if not arm.enabled():
+        return None
+
+    def handle(snapshot: Any) -> Outcome:
         try:
-            outcome, operation, item_id = await run_blocking(db_executor, _claim_one, uid, snapshot.id)
-        except Exception as error:
+            uid = snapshot.reference.parent.parent.id
+            outcome, operation, item_id = _claim_one(uid, snapshot.id)
+        except Exception as error:  # Counted here and by the scan, which moves on to the next row.
             logger.warning('event=summary_auto_retry_claim outcome=error exception_type=%s', type(error).__name__)
-            outcome, operation, item_id = 'error', None, None
+            tally['error'] += 1
+            raise
         tally[outcome] += 1
         if outcome == 'claimed' and operation is not None:
             claimed.append((uid, item_id, operation))
-        if outcome == 'capped_global' or len(claimed) >= PER_PASS:
-            break
+        # Every other outcome clears or moves the due clock, or found it already moved. A globally capped
+        # row stays due and is offered first next pass; the cap also stops this one.
+        return Outcome.HELD if outcome == 'capped_global' else Outcome.PROGRESSED
+
+    return CLAIM_SCAN.run(
+        lambda after, size: queue.due_page(now, size, after=after),
+        handle,
+        _scan_key,
+        stop=lambda: tally['capped_global'] > 0 or len(claimed) >= PER_PASS,
+    )
+
+
+async def run_pass(runner: Runner, *, now: datetime | None = None) -> dict[str, int]:
+    """One bounded sweep pass; returns closed outcome counts (no user data)."""
+    now = now or datetime.now(timezone.utc)
+    tally: Tally[str] = Tally()
+    claimed: list[tuple[str, str | None, dict[str, Any]]] = []
+    scan = await run_blocking(db_executor, _claim_pass, now, tally, claimed)
+    if scan is None:
+        return {'disabled': 1}
+    tally['candidates'] = scan.read
     results = await gather_safe(
         *(run_blocking(postprocess_executor, _run_one, uid, item_id, op, runner) for uid, item_id, op in claimed),
         label='summary_auto_retry',

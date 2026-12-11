@@ -16297,7 +16297,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'فہرست میں نہیں؟ ڈیوائس آن کریں، اسے فون کے قریب رکھیں، پھر نئی ڈیوائس کے طور پر جوڑیں۔';
+      'اس فون پر پہلے سے سیٹ اپ کیے گئے ڈیوائس اوپر فہرست میں ہوتے ہیں اور نیا ڈیوائس جوڑتے وقت نظر نہیں آتے۔ فہرست میں نہیں ہے؟ اسے آن کریں، اپنے فون کے قریب رکھیں، پھر اسے جوڑیں۔';
 
   @override
   String get voiceSetupTitle => 'Omi کو آوازیں پہچاننا سکھائیں';

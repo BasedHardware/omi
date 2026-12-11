@@ -49,12 +49,14 @@ def check_definitions(desired: dict) -> None:
             raise ValueError(f'{uid}: definition differs from the reviewed #27016 definition')
 
 
-def source_definitions(path: Path) -> dict:
+def source_definitions(path: Path) -> tuple[dict[str, dict], dict[str, dict]]:
     export = load_rules(path)
     split = index_rules(json.loads((path.parent / 'alerts' / 'batch-idle-backlog.json').read_text()))
     if set(split) != set(UIDS):
         raise ValueError('batch-idle-backlog.json must contain exactly the two reviewed idle-backlog rules')
-    return {uid: definition(export[uid]) for uid in UIDS}
+    desired = {uid: definition(export[uid]) for uid in UIDS}
+    canaries = {uid: export[uid] for uid in CANARY_UIDS if uid in export}
+    return desired, canaries
 
 
 def snapshot_identity(source_sha: str, run_id: str) -> dict:
@@ -116,15 +118,13 @@ def check_dependencies(api: Grafana, desired: dict) -> None:
             raise ValueError(f'reviewed mute timing {name} is missing')
 
 
-def check_datasource_canaries(api: Grafana, live: dict[str, dict]) -> None:
-    # Use the dispatch checkout's canaries even when the target rules come from an older pinned SHA.
-    source_rules = load_rules(RULES)
-    canaries = {}
+def check_datasource_canaries(api: Grafana, live: dict[str, dict], canaries: dict[str, dict]) -> None:
     for uid in CANARY_UIDS:
-        canary = source_rules.get(uid)
+        canary = canaries.get(uid)
+        if canary is None:
+            raise ValueError(f'{uid}: datasource canary is missing from the pinned rules export')
         if (
-            not canary
-            or canary.get('isPaused') is not False
+            canary.get('isPaused') is not False
             or canary.get('execErrState') != 'Alerting'
             or canary.get('noDataState') != 'Alerting'
             or uid not in live
@@ -133,12 +133,11 @@ def check_datasource_canaries(api: Grafana, live: dict[str, dict]) -> None:
             raise ValueError(
                 f'{uid}: expected an active, source-matching datasource canary that alerts on errors and no data'
             )
-        canaries[uid] = canary
     if failures := probe_datasources(api, canaries):
         raise ValueError('\n'.join(failures))
 
 
-def prepare(api: Grafana, desired: dict, path: Path, identity: dict) -> None:
+def prepare(api: Grafana, desired: dict, path: Path, identity: dict, *, canaries: dict[str, dict]) -> None:
     check_definitions(desired)
     live = live_rules(api)
     previous = {uid: live.get(uid) for uid in UIDS}
@@ -147,7 +146,7 @@ def prepare(api: Grafana, desired: dict, path: Path, identity: dict) -> None:
     check_preimages(previous, provenance, desired)
     check_dependencies(api, desired)
     if any(rule.get('execErrState') == 'KeepLast' for rule in desired.values()):
-        check_datasource_canaries(api, live)
+        check_datasource_canaries(api, live, canaries)
 
     preview = {}
     for uid in UIDS:
@@ -262,11 +261,11 @@ def main() -> int:
 
     try:
         if args.operation != 'restore':
-            desired = source_definitions(args.rules_file)
+            desired, canaries = source_definitions(args.rules_file)
             check_definitions(desired)
         if args.operation == 'dry-run':
             if args.dispatch_rules_file:
-                dispatch = source_definitions(args.dispatch_rules_file)
+                dispatch, _ = source_definitions(args.dispatch_rules_file)
                 for uid in UIDS:
                     if dispatch[uid] != desired[uid]:
                         raise ValueError(f'{uid}: pinned definition differs from the dispatch commit definition')
@@ -284,7 +283,7 @@ def main() -> int:
             raise ValueError('MONITOR_GRAFANA_TOKEN is empty')
         api = Grafana('https://monitor.omi.me', token)
         if args.operation == 'prepare':
-            prepare(api, desired, args.backup_file, identity)
+            prepare(api, desired, args.backup_file, identity, canaries=canaries)
         else:
             change_rules(api, snapshot, restore=args.operation == 'restore')
     except (KeyError, OSError, ValueError) as exc:

@@ -101,6 +101,7 @@ class ListenRequest:
     # it accepts a server session with no cloud streaming STT. Telemetry/capability
     # handshake only: the server never verifies the engine from here.
     local_preview: bool = False
+    listen_edge: bool = False
 
 
 @dataclass

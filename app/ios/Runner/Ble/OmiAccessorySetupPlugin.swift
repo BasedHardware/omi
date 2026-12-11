@@ -127,6 +127,13 @@ enum OmiAccessoryMigrationStore {
         try? SafeDefaults.store(.int(value), forKey: declinesKey, in: UserDefaults.standard)
     }
 
+    /// Account deletion: the next account on this phone starts with no known peripherals and a fresh
+    /// migration-decline count.
+    static func reset() {
+        setKnown([])
+        setDeclines(0)
+    }
+
     /// Saved BLE devices with a catalog descriptor, deduplicated by identifier.
     static func savedPeripherals(defaults: UserDefaults = .standard) -> [OmiSavedPeripheral] {
         var encoded: [String] = []
@@ -305,6 +312,27 @@ final class OmiAccessorySession: NSObject {
         }
         #endif
         completion(["removed": false, "found": false])
+    }
+
+    /// Account deletion: clears the migration store and the native saved-reconnect targets
+    /// synchronously (so a slow accessory-removal callback cannot wipe state created by a subsequent
+    /// sign-in), then removes every accessory the session holds for this app (iOS 18+).
+    func removeAll(completion: @escaping ([String: Any]) -> Void) {
+        OmiAccessoryMigrationStore.reset()
+        let reconnectTargets = OmiBleManager.shared.clearAllSavedReconnects()
+        let finish: ([String: Any]) -> Void = { removal in
+            var result = removal
+            result["reconnectTargets"] = reconnectTargets
+            Self.trace("remove_all found=\(result["found"] ?? 0) removed=\(result["removed"] ?? 0) failed=\(result["failed"] ?? 0) reconnect_targets=\(reconnectTargets)")
+            completion(result)
+        }
+        #if canImport(AccessorySetupKit)
+        if #available(iOS 18.0, *), let core = core as? OmiAccessorySessionCore {
+            core.removeAll(completion: finish)
+            return
+        }
+        #endif
+        finish(["found": 0, "removed": 0, "failed": 0])
     }
 }
 
@@ -920,6 +948,35 @@ private final class OmiAccessorySessionCore {
         }
     }
 
+    /// Removes every accessory the session holds; completes on the main queue once each removal ends.
+    func removeAll(completion: @escaping ([String: Any]) -> Void) {
+        let accessories = session.accessories
+        guard !accessories.isEmpty else {
+            completion(["found": 0, "removed": 0, "failed": 0])
+            return
+        }
+        var removed = 0
+        var failed = 0
+        let group = DispatchGroup()
+        for accessory in accessories {
+            group.enter()
+            session.removeAccessory(accessory) { error in
+                DispatchQueue.main.async {
+                    if let error {
+                        NSLog("[OmiAccessorySetup] removeAccessory (all) failed: \((error as NSError).domain):\((error as NSError).code)")
+                        failed += 1
+                    } else {
+                        removed += 1
+                    }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            completion(["found": accessories.count, "removed": removed, "failed": failed])
+        }
+    }
+
     // MARK: Helpers
 
     private static func descriptor(for entry: OmiAccessoryCatalog.Entry) -> ASDiscoveryDescriptor {
@@ -1018,6 +1075,8 @@ private final class OmiAccessorySessionCore {
 /// - `status` → `{supported, active, centralAllowed, accessories: [{bluetoothId, name, state, serviceUuid?, companyId?}]}`
 /// - `pick {preferKnownExcluding?: [id]}` → `{outcome: picked|cancelled|failed|unavailable, bluetoothId?, name?, serviceUuid?, companyId?, known?, error?, stage?, invalidated?, appState?, sessionLaunch?, retry?, nativeDomain?, nativeCode?, central?, bluetooth?, refusal?}`
 /// - `remove {bluetoothId}` → `{removed, found, error?}`
+/// - `removeAll` (account deletion) → `{found, removed, failed, reconnectTargets}`; also clears the
+///   migration store and the native saved-reconnect targets
 /// - `nearby {ids: [id], seconds}` → `{id: rssi}` for those near the phone (0 = already linked to it)
 /// - native → Dart `onEvent {event: accessoryAdded|accessoryChanged|accessoryRemoved|migrationFinished|migrationTelemetry, …}`
 final class OmiAccessorySetupPlugin: NSObject {
@@ -1061,6 +1120,8 @@ final class OmiAccessorySetupPlugin: NSObject {
                 return
             }
             session.remove(bluetoothId: id) { result($0) }
+        case "removeAll":
+            session.removeAll { result($0) }
         default:
             result(FlutterMethodNotImplemented)
         }
