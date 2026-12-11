@@ -246,6 +246,78 @@ static void test_button_fsm(void)
     assert(omi_button_fsm_step(&fsm, false, 14100) == OMI_BTN_EV_RELEASE);
 }
 
+/* Steps a held level every 40 ms (the button.c sample rate) over [from, to). */
+static void assert_held_quiet(struct omi_button_fsm *fsm, bool pressed, int64_t from, int64_t to)
+{
+    for (int64_t t = from; t < to; t += 40) {
+        assert(omi_button_fsm_step(fsm, pressed, t) == OMI_BTN_EV_NONE);
+    }
+}
+
+static void test_button_fsm_boot_held(void)
+{
+    struct omi_button_fsm fsm;
+    struct omi_button_fsm_config cfg = {
+        .tap_max_ms = 300,
+        .double_tap_window_ms = 600,
+        .long_press_ms = 3000,
+    };
+
+    /* Not held at init: ignore_until_release is never called, a press counts. */
+    omi_button_fsm_init(&fsm, cfg);
+    assert(fsm.state == OMI_BTN_IDLE);
+    assert_held_quiet(&fsm, true, 0, 3000);
+    assert(omi_button_fsm_step(&fsm, true, 3000) == OMI_BTN_EV_LONG_PRESS);
+
+    /* Held at init for 12+ s: no LONG_PRESS (no power-off), and its release
+     * emits nothing either (no RELEASE, no tap). */
+    omi_button_fsm_init(&fsm, cfg);
+    omi_button_fsm_ignore_until_release(&fsm);
+    assert(fsm.state == OMI_BTN_WAIT_RELEASE);
+    assert_held_quiet(&fsm, true, 0, 12500);
+    assert(omi_button_fsm_step(&fsm, false, 12500) == OMI_BTN_EV_NONE);
+    assert(fsm.state == OMI_BTN_IDLE);
+    assert_held_quiet(&fsm, false, 12540, 14000);
+
+    /* A short boot hold (under tap_max) released at once is not a tap either. */
+    omi_button_fsm_init(&fsm, cfg);
+    omi_button_fsm_ignore_until_release(&fsm);
+    assert(omi_button_fsm_step(&fsm, true, 40) == OMI_BTN_EV_NONE);
+    assert(omi_button_fsm_step(&fsm, false, 80) == OMI_BTN_EV_NONE);
+    assert_held_quiet(&fsm, false, 120, 2000);
+
+    /* After the boot hold is released, every gesture works as usual. Start
+     * from a 12 s boot hold again. */
+    omi_button_fsm_init(&fsm, cfg);
+    omi_button_fsm_ignore_until_release(&fsm);
+    assert_held_quiet(&fsm, true, 0, 12000);
+    assert(omi_button_fsm_step(&fsm, false, 12000) == OMI_BTN_EV_NONE);
+
+    /* Single tap (80 ms press) -> SINGLE_TAP once the 600 ms window ends. */
+    assert(omi_button_fsm_step(&fsm, true, 13000) == OMI_BTN_EV_NONE);
+    assert(omi_button_fsm_step(&fsm, false, 13080) == OMI_BTN_EV_NONE);
+    assert_held_quiet(&fsm, false, 13120, 13680);
+    assert(omi_button_fsm_step(&fsm, false, 13680) == OMI_BTN_EV_SINGLE_TAP);
+
+    /* Double tap -> DOUBLE_TAP. */
+    assert(omi_button_fsm_step(&fsm, true, 15000) == OMI_BTN_EV_NONE);
+    assert(omi_button_fsm_step(&fsm, false, 15100) == OMI_BTN_EV_NONE);
+    assert(omi_button_fsm_step(&fsm, true, 15550) == OMI_BTN_EV_NONE);
+    assert(omi_button_fsm_step(&fsm, false, 15650) == OMI_BTN_EV_DOUBLE_TAP);
+
+    /* Hold >= 300 ms -> RELEASE (app value 5) on release. */
+    assert(omi_button_fsm_step(&fsm, true, 17000) == OMI_BTN_EV_NONE);
+    assert_held_quiet(&fsm, true, 17040, 17400);
+    assert(omi_button_fsm_step(&fsm, false, 17400) == OMI_BTN_EV_RELEASE);
+
+    /* 3 s long press -> LONG_PRESS exactly once, RELEASE on release. */
+    assert(omi_button_fsm_step(&fsm, true, 20000) == OMI_BTN_EV_NONE);
+    assert_held_quiet(&fsm, true, 20040, 23000);
+    assert(omi_button_fsm_step(&fsm, true, 23000) == OMI_BTN_EV_LONG_PRESS);
+    assert_held_quiet(&fsm, true, 23040, 24000);
+    assert(omi_button_fsm_step(&fsm, false, 24000) == OMI_BTN_EV_RELEASE);
+}
+
 static void test_watchdog_supervisor(void)
 {
     struct omi_wdog_supervisor sup;
@@ -288,7 +360,8 @@ int main(void)
     test_sd_power_fsm();
     test_mic_aad_fsm();
     test_button_fsm();
+    test_button_fsm_boot_held();
     test_watchdog_supervisor();
-    puts("state machines: link_tx, sd_power, mic_aad, button, watchdog_supervisor passed");
+    puts("state machines: link_tx, sd_power, mic_aad, button, button_boot_held, watchdog_supervisor passed");
     return 0;
 }

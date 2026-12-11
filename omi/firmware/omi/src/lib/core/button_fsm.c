@@ -10,6 +10,14 @@ void omi_button_fsm_init(struct omi_button_fsm *fsm, struct omi_button_fsm_confi
     fsm->state_entered_ms = 0;
 }
 
+void omi_button_fsm_ignore_until_release(struct omi_button_fsm *fsm)
+{
+    if (!fsm) {
+        return;
+    }
+    fsm->state = OMI_BTN_WAIT_RELEASE;
+}
+
 enum omi_button_fsm_event omi_button_fsm_step(struct omi_button_fsm *fsm, bool pressed, int64_t now_ms)
 {
     if (!fsm) {
@@ -80,6 +88,13 @@ enum omi_button_fsm_event omi_button_fsm_step(struct omi_button_fsm *fsm, bool p
             fsm->state = OMI_BTN_IDLE;
             fsm->state_entered_ms = now_ms;
             return OMI_BTN_EV_RELEASE;
+        }
+        return OMI_BTN_EV_NONE;
+
+    case OMI_BTN_WAIT_RELEASE:
+        if (!pressed) {
+            fsm->state = OMI_BTN_IDLE;
+            fsm->state_entered_ms = now_ms;
         }
         return OMI_BTN_EV_NONE;
     }

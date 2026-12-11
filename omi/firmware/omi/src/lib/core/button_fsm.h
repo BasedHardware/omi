@@ -22,6 +22,9 @@ enum omi_button_fsm_state {
     OMI_BTN_WAIT_SECOND_TAP = 2,
     OMI_BTN_PRESSED_SECOND = 3,
     OMI_BTN_LONG_HELD = 4,
+    /* A press already under way when sampling began (e.g. the power-on or
+     * wake press): ignored, with no event, until its first release. */
+    OMI_BTN_WAIT_RELEASE = 5,
 };
 
 enum omi_button_fsm_event {
@@ -45,6 +48,11 @@ struct omi_button_fsm {
 };
 
 void omi_button_fsm_init(struct omi_button_fsm *fsm, struct omi_button_fsm_config cfg);
+
+/* Ignore the current press until it is released. Call after init when the
+ * button already reads pressed, so a press held across boot never becomes a
+ * gesture (a 3 s boot hold must not power the pendant straight back off). */
+void omi_button_fsm_ignore_until_release(struct omi_button_fsm *fsm);
 
 /* Advance the state machine on a sampled button level at monotonic time now_ms. */
 enum omi_button_fsm_event omi_button_fsm_step(struct omi_button_fsm *fsm, bool pressed, int64_t now_ms);

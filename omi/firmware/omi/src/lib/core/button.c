@@ -419,6 +419,14 @@ int button_init()
         return ret;
     }
 
+    /* A press already held at init (the power-on or wake press) is not a
+     * gesture: ignore it until released, as main's edge-only flag did, so a
+     * 3 s power-on hold cannot long-press the pendant straight back off. */
+    if (gpio_pin_get_dt(&usr_btn) == 1) {
+        omi_button_fsm_ignore_until_release(&button_gesture_fsm);
+        LOG_INF("Button held at init: ignored until released");
+    }
+
     return 0;
 }
 
