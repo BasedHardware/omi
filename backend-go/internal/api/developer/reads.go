@@ -2,6 +2,7 @@ package developer
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer/rules"
@@ -184,10 +185,35 @@ func conversationDetail(p Ports) func(context.Context, apix.Call, conversationQu
 		row, err := p.Conversations.Conversation(ctx, call, q.id, q.includeText)
 		out := conversation(row, q.includeText)
 		if err == nil && out == nil {
-			return apix.Output{}, &apix.Error{Status: 404, Reason: ReasonMissing, Detail: "Conversation ID not found or unknown conversation sub-route"}
+			return apix.Output{}, conversationMissing()
 		}
 		return fromRead(out, err)
 	}
+}
+
+// MapStagedConversationMissing maps the sibling adapter's missing-row error to
+// the Developer detail contract at the mount boundary.
+func MapStagedConversationMissing(unit apix.Unit, missing error) apix.Unit {
+	for i := range unit.Routes {
+		route := &unit.Routes[i]
+		if route.Pattern != userPath+"conversations/{conversation_id}" {
+			continue
+		}
+		read := route.Handle
+		route.Handle = func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
+			out, err := read(ctx, call, in)
+			if errors.Is(err, missing) {
+				return apix.Output{}, conversationMissing()
+			}
+			return out, err
+		}
+		break
+	}
+	return unit
+}
+
+func conversationMissing() *apix.Error {
+	return &apix.Error{Status: 404, Reason: ReasonMissing, Detail: "Conversation ID not found or unknown conversation sub-route"}
 }
 
 func badRequest(detail string) *apix.Error {
