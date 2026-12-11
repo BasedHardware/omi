@@ -286,3 +286,41 @@ func TestBatchComputeMapsSemanticReportFailureTo422(t *testing.T) {
 		t.Fatalf("status=%d, want 422", got.Code)
 	}
 }
+
+type failureRecorder struct {
+	testBatchComputePort
+	reports []batch.Settlement
+}
+
+func (p *failureRecorder) Settle(_ context.Context, report batch.Settlement) (batch.SettlementReceipt, error) {
+	p.reports = append(p.reports, report)
+	return batch.SettlementReceipt{Disposition: rules.ComputeRetry, Changed: true}, nil
+}
+
+func TestBatchFailureEvidenceBeforeSettlement(t *testing.T) {
+	t.Parallel()
+	port := &failureRecorder{}
+	e := batchComputeEndpoint{compute: port, caller: func(context.Context, string) int { return http.StatusOK }}
+	job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: "owner", Epoch: 1, SegmentID: "unit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := batchFailWire{batchHeartbeatWire: batchHeartbeatWire{batchWireVersion{1}, batchIdentityWire{"owner", 1, "unit", job.Key, "1"}}}
+	for _, raw := range []string{`{}`, `{"stage":"fetch_decode","reason":"invalid"}`} {
+		body.Failure = json.RawMessage(raw)
+		if got := computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token"); got.Code != http.StatusUnprocessableEntity || len(port.reports) != 0 {
+			t.Errorf("invalid failure reached settlement, status %d", got.Code)
+		}
+	}
+	port.reports = nil
+	body.Failure = json.RawMessage("null")
+	got := computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token")
+	if got.Code != http.StatusOK || len(port.reports) != 1 || port.reports[0].Evidence.WorkerFailure != nil {
+		t.Fatal("null worker failure must reach settlement as absent")
+	}
+	body.Failure = json.RawMessage(`{"stage":"fetch_decode","reason":"staged_audio_invalid"}`)
+	got = computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token")
+	if got.Code != http.StatusOK || len(port.reports) != 2 || string(port.reports[1].Evidence.WorkerFailure) != string(body.Failure) {
+		t.Fatal("valid worker failure must reach settlement unchanged")
+	}
+}

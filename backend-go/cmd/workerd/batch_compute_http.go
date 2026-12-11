@@ -427,10 +427,19 @@ func (e batchComputeEndpoint) complete(w http.ResponseWriter, r *http.Request, b
 }
 
 func (e batchComputeEndpoint) fail(w http.ResponseWriter, r *http.Request, body *batchFailWire) {
-	e.settleReport(w, r, body.batchIdentityWire, batch.Settlement{Action: rules.ComputeFail, Evidence: rules.ComputeEvidence{
+	evidence := rules.ComputeEvidence{
 		Quarantine: body.Quarantine, PaddedRetry: body.Padded, WorkerFailure: body.Failure,
 		SpeechSeconds: body.Speech, VAD: (*rules.VADReceipt)(body.VAD),
-	}})
+	}
+	// RawMessage retains JSON null, which would otherwise force quarantine.
+	if string(evidence.WorkerFailure) == "null" {
+		evidence.WorkerFailure = nil
+	}
+	if !rules.ValidFailureEvidence(evidence) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	e.settleReport(w, r, body.batchIdentityWire, batch.Settlement{Action: rules.ComputeFail, Evidence: evidence})
 }
 
 func (e batchComputeEndpoint) deferWork(w http.ResponseWriter, r *http.Request, body *batchDeferWire) {
