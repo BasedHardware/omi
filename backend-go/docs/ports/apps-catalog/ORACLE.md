@@ -5,6 +5,23 @@ The parity factory serves the fifteen routes through the HTTP shell and appsstor
 on local Firestore and Redis. Fixtures seed enabled IDs through `given.redis_sets`
 and simulate outages with `given.redis_down`.
 
+## Verification
+
+The combined `omi-heavy` run at implementation commit `4a36db3e28c7`
+passed build, vet, architecture, lint (zero issues), emulator race tests and
+lanecheck (zero violations).
+
+| Check | Result |
+| --- | --- |
+| Python → Go replay | 80/80 (1.00), zero read-budget overruns |
+| Comparator self-test | 345/345 (100%) |
+| Live code mutation, default seed | 12/20 (60%), zero must-kill survivors. The 80% gate failed. |
+
+All 39 pending cases were recorded. The original 40 recordings are unchanged.
+The usage refill fixture adds coverage of the money-cache write and fractional
+price encoding. See the [mutation observability request](requests/parity-mutation-observability.md)
+for the remaining survivors.
+
 ## Corpus
 
 The corpus has 80 `parity-case/v1` files in `parity/corpus/apps-catalog/`
