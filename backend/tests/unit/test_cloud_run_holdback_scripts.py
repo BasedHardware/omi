@@ -524,6 +524,61 @@ def test_backend_stage_rejects_sustained_throttling_but_not_one_burst(monkeypatc
         guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
 
 
+@pytest.mark.parametrize(
+    'full_traffic_429, promoted',
+    [
+        ([10] * 5, True),
+        ([490, 10, 10, 10, 10], True),  # one burst, as production has with no release in flight
+        ([400] * 5, False),  # 4% of every full-traffic minute
+    ],
+)
+def test_executor_scores_five_full_traffic_minutes_before_the_receipt(monkeypatch, full_traffic_429, promoted):
+    inverse = canary.decode_plan('backend', PLAN)['inverse']
+    transport = FakeTransport(inverse)
+    stage = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', inverse)
+    receipts = []
+    clock = [NOW]
+    full_minutes = iter(full_traffic_429)
+    edge = guard_eval.Population(10000, 30, 0)
+
+    def read(revisions, start, end):
+        minutes = int((end - start).total_seconds()) // 60
+        if revisions == ('backend-old',):
+            return [({'backend-old': (10000, 9100, 27)}, 16, {'backend-old'}, edge, 10)] * minutes
+        assert minutes == 1 and end + timedelta(seconds=canary.STAGE_SETTLE_SECONDS) <= clock[0]
+        share = transport.state.observed['backend-new']
+        if share == 100:
+            return [({'backend-new': (10000, 9100, 27)}, 17, {'backend-new'}, edge, next(full_minutes))]
+        new, old = 100 * share, 100 * (100 - share)
+        arms = {'backend-new': (new, new * 91 // 100, new // 400), 'backend-old': (old, old * 91 // 100, old // 400)}
+        return [(arms, 17, set(arms), edge, 10)]
+
+    monkeypatch.setattr(stage, 'read', read)
+
+    def promote():
+        return canary.promote(
+            'backend',
+            PLAN,
+            'backend-new',
+            transport,
+            lambda *_: 'PASS',
+            floor_check=lambda _: True,
+            backend_stage=stage,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + timedelta(seconds=max(seconds, 0))),
+            now=lambda: clock[0],
+            on_promoted=receipts.append,
+        )
+
+    if promoted:
+        assert promote() == {'backend-new': 100}
+        assert len(receipts) == 1 and next(full_minutes, None) is None
+    else:
+        with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+            promote()
+        assert receipts == [] and transport.state.requested == inverse
+        assert transport.moves[-2:] == [{'backend-new': 100}, inverse]
+
+
 def test_backend_stage_baseline_pools_thirty_proved_minutes(monkeypatch):
     guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
     minute = ({'backend-old': (5000, 4550, 13)}, 16, {'backend-old'}, guard_eval.Population(5000, 20, 0), 6)
