@@ -116,6 +116,7 @@ from utils.overage import (
 from utils.executors import db_executor, stripe_executor, run_blocking
 from utils.log_sanitizer import sanitize
 from utils import monthly_switch, yearly_switch, yearly_switch_price_test
+from utils import superwall_revenue
 import os
 import logging
 
@@ -167,6 +168,8 @@ class CreateCheckoutRequest(BaseModel):
     trial_days: Optional[int] = Field(None, ge=1, le=30)
     # The currency the app displayed for this price. Checkout refuses a different one.
     currency: Optional[str] = Field(None, pattern=r'^[A-Za-z]{3}$')
+    # True: the app started this checkout from a Superwall paywall. False: from its own. Absent: older build.
+    superwall_paywall: Optional[bool] = None
 
 
 class UpgradeSubscriptionRequest(BaseModel):
@@ -1044,6 +1047,10 @@ def create_checkout_session_endpoint(
             checkout_options['coupon_id'] = new_owner_coupon_id
         if checkout_currency is not None:
             checkout_options['local_currency_code'] = checkout_currency
+        # Metadata only: a checkout that no Superwall paywall sold gets today's call unchanged.
+        superwall_metadata = superwall_revenue.checkout_metadata(uid, x_app_platform, request.superwall_paywall)
+        if superwall_metadata:
+            checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(
             uid,
             request.price_id,
@@ -1776,6 +1783,10 @@ async def stripe_webhook(
         background_tasks.tasks.insert(0, BackgroundTask(observe_verified_event, event))
     else:
         await observe_verified_event(event)
+    # Last, after the response and every other background task: tells Superwall about a
+    # subscription its paywall sold. Reads no entitlement state and cannot fail the webhook.
+    if background_tasks is not None and superwall_revenue.wants(event):
+        background_tasks.add_task(superwall_revenue.report_stripe_event, event)
     return result
 
 
