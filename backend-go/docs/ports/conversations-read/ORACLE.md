@@ -1,5 +1,36 @@
 # Conversation read oracle
 
+## Pass 4
+
+Round 6 base `ca5edc7eeac4`. List and folder pages use the projected
+fields and update time from the same fenced scan. A one-document
+tombstone probe covers multi-row pages when the collection is empty.
+Otherwise the page checks each candidate's marker in the same snapshot.
+The emulator test covers a concurrent update, a tombstone without an
+`id` field, and a protected candidate.
+
+Owner detail keeps the note metadata and returns an empty transcript
+for the recorded malformed legacy enhanced string. Other protected
+forms still require their own decoder and projection coverage.
+
+| Check | Result |
+| --- | --- |
+| Build, vet, architecture, lint | Passed, 0 lint issues |
+| Conversation API and adapter race tests | Passed with local Postgres, Firestore and Redis |
+| Lanecheck | 0 violations against Round 6 |
+| Go replay | 49/51, score 0.96, all 51 executed, 0 response or effect differences |
+| Comparator self-test | 213 detected, 0 missed |
+| Mutation run | Baseline below 1.00 |
+
+All ten list read-budget overruns cleared. Two cost gates remain:
+
+| Case | Python reads | Go reads | Promotion gate |
+| --- | ---: | ---: | --- |
+| `conversations-read-count-archive` | 4 | 8 | Keep count on Python pending a visibility-safe aggregate that excludes separately stored tombstones. |
+| `conversations-read-shared-private` | 1 | 3 | Keep shared reads on Python. The Go draft already uses one fenced snapshot. Batching the document fetches would reduce RPCs while the three document reads would still exceed the budget. |
+
+The recorded corpus and budgets are unchanged.
+
 ## Pass 3
 
 Round 5 base `3f7f2769fede`. Legacy owner detail now renders stored
