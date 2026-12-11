@@ -94,7 +94,10 @@ func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, t
 }
 
 func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
-	if outboxParked(old) || old["dormant"] == true {
+	// Only a different session can reopen a dormant obligation and clear its TTL.
+	previous := field[string](old, "go_session_summary")
+	keepDormant := previous == "" || previous == row.ID || old["finalization_owner_parked"] == true
+	if outboxParked(old) || (old["dormant"] == true && keepDormant) {
 		return document{}, nil
 	}
 	if old["go_session_summary"] == row.ID {
