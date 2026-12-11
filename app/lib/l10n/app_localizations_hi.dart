@@ -17162,6 +17162,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ठीक है। शुक्रवार 10 बजे खाली है। बुधवार तक कॉल करें, हम इसे रख लेंगे।';
 
   @override
+  String get phoneOnlyDownloadAll => 'Download all';
+
+  @override
   String get captureCheckSttKey => 'API कुंजी जांचें';
 
   @override
