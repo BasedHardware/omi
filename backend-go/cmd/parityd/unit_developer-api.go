@@ -17,7 +17,7 @@ import (
 )
 
 func mountDeveloper(k *Kit) (Mount, error) {
-	unit, err := staging.Developer(k.Docs, k.Redis, k.Clock, "test-encryption-secret-for-e2e-testing-32chars!", "demo-developer-cursor-for-parityd-only")
+	unit, err := staging.Developer(k.Docs, k.Redis, k.Clock, "test-encryption-secret-for-e2e-testing-32chars!", "")
 	if err != nil {
 		return Mount{}, err
 	}

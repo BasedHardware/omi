@@ -136,7 +136,7 @@ func TestSliceOneGetsReachTheirReadPorts(t *testing.T) {
 		"/v1/dev/key": "key", "/v1/dev/keys": "keys", "/v1/mcp/keys": "mcp keys", "/v1/mcp/keys/scopes": "g2",
 		"/v1/dev/user/memories?categories=work": "memories", "/v1/dev/user/action-items?completed=false": "tasks",
 		"/v1/dev/user/daily-summaries": "summaries", "/v1/dev/user/daily-summaries/s1": "summary",
-		"/v1/dev/user/folders": "folders", "/v1/dev/user/conversations": "conversations", "/v1/dev/user/conversations/c1": "conversation",
+		"/v1/dev/user/folders": "folders", "/v1/dev/user/conversations?limit=201": "conversations", "/v1/dev/user/conversations/c1": "conversation",
 		"/v1/dev/user/goals": "goals", "/v1/dev/user/goals/g1": "goal", "/v1/dev/user/goals/g1/history?days=365": "history",
 		"/v1/dev/user/people": "people", "/v1/dev/user/profile": "profile", "/v1/dev/user/screen-activity?limit=1000": "screen",
 	}
@@ -148,6 +148,9 @@ func TestSliceOneGetsReachTheirReadPorts(t *testing.T) {
 			resp := request(t, s.handler(t), "GET", path)
 			if resp.Code != 200 || len(s.events) == 0 || s.events[len(s.events)-1] != terminal {
 				t.Fatalf("%s: %d effects=%v body=%s", path, resp.Code, s.events, resp.Body)
+			}
+			if terminal == "conversations" && resp.Header().Get("X-Omi-Effective-Limit") != "200" {
+				t.Fatalf("expected the clamped conversation limit, got %v", resp.Header())
 			}
 			if (path == "/v1/dev/user/action-items?completed=false" || path == "/v1/dev/user/conversations/c1") &&
 				strings.Contains(resp.Body.String(), "internal_field") {

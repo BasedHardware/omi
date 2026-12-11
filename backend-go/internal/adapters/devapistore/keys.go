@@ -17,13 +17,12 @@ const mcpCollection = "mcp_api_keys"
 
 // Store reads Developer API metadata and content.
 type Store struct {
-	docs      *docstore.Store
-	cursorKey []byte
+	docs *docstore.Store
 }
 
-// New builds the read adapter. Screen activity requires a dedicated cursor signing key.
-func New(docs *docstore.Store, cursorKey []byte) *Store {
-	return &Store{docs: docs, cursorKey: slices.Clone(cursorKey)}
+// New builds the read adapter. The second argument preserves the shared staging signature.
+func New(docs *docstore.Store, _ []byte) *Store {
+	return &Store{docs: docs}
 }
 
 // CallingKey reads metadata for the authenticated credential alone.

@@ -30,7 +30,7 @@ Auth: **K** = `AuthDevAPIKey` (`get_api_key_auth`, `backend/dependencies.py:275-
 | 14 | GET `/v1/dev/user/goals/{goal_id}/history` | `developer.py:3040-3058` | K, `goals:read` | `dev:goals_read` | `get_goal_history` (`database/goals.py:687`), at most 365 days | gp-25 |
 | 15 | GET `/v1/dev/user/people` | `developer_read.py:144-149` | K, `people:read` (opt-in) | `dev:conversations_read` only, not the total | `mcp_server/handlers/other.py:134` | none |
 | 16 | GET `/v1/dev/user/profile` | `developer_read.py:152-163` | K, `profile:read` (opt-in) | `dev:conversations_read` only | `users_db.get_ai_user_profile` (`mcp_server/handlers/profile.py:9`) | none |
-| 17 | GET `/v1/dev/user/screen-activity` | `developer_read.py:166-208` | K, `screen_activity:read` (opt-in) | `dev:conversations_read` only | `screen_activity_core` (`mcp_server/handlers/other.py:340`), signed cursor `developer_screen_activity` | cursor key |
+| 17 | GET `/v1/dev/user/screen-activity` | `developer_read.py:166-208` | K, `screen_activity:read` (opt-in) | `dev:conversations_read` only | `screen_activity_core` (`mcp_server/handlers/other.py:340`), released `developer_screen_activity` cursor | — |
 
 Order inside Slice 1: route 1 first, because it proves the authenticator with no content. Then routes 12-17 and 7-8, which need no other lane. Then 9, 6 and 5. Routes 10-11 come last.
 

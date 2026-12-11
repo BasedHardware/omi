@@ -2,11 +2,6 @@ package devapistore
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/json"
-	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -15,16 +10,8 @@ import (
 
 const screenCollection = "screen_activity"
 
-type screenPosition struct {
-	Time string `json:"ts"`
-	ID   string `json:"id"`
-}
-
 // Screen reads a bounded screen activity page and binds its continuation to the same owner and filters.
 func (s *Store) Screen(ctx context.Context, call apix.Call, q developer.ScreenQuery) ([]developer.Document, *string, error) {
-	if len(s.cursorKey) < 32 {
-		return nil, nil, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Screen activity is temporarily unavailable"}
-	}
 	const stampLayout = "2006-01-02 15:04:05.000"
 	var start, end string
 	if q.Start != nil {
@@ -41,12 +28,12 @@ func (s *Store) Screen(ctx context.Context, call apix.Call, q developer.ScreenQu
 	if q.App != nil && *q.App != "" {
 		scan.Filters = append(scan.Filters, docstore.Filter{Field: "appName", Operator: "==", Value: *q.App})
 	}
-	binding, err := json.Marshal([]any{"developer_screen_activity", call.Tenant(), start, end, q.App})
+	fingerprint, err := screenFingerprint(q)
 	if err != nil {
 		return nil, nil, err
 	}
 	if q.Cursor != nil {
-		position, valid := s.decodeScreenCursor(*q.Cursor, binding)
+		position, valid := decodeScreenCursor(*q.Cursor, call.Tenant(), fingerprint)
 		if !valid {
 			return nil, nil, &apix.Error{Status: 400, Reason: apix.ReasonInvalidRequest, Detail: "Invalid cursor"}
 		}
@@ -61,7 +48,10 @@ func (s *Store) Screen(ctx context.Context, call apix.Call, q developer.ScreenQu
 	if len(rows) > q.Limit {
 		rows = rows[:q.Limit]
 		last := rows[len(rows)-1]
-		cursor, err := s.encodeScreenCursor(screenPosition{Time: textField(last.Fields, "timestamp"), ID: rowID(last.Path)}, binding)
+		position := screenPosition{
+			Time: textField(last.Fields, "timestamp"), ID: rowID(last.Path), App: last.Fields["appName"],
+		}
+		cursor, err := encodeScreenCursor(call.Tenant(), fingerprint, position)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -102,37 +92,4 @@ func screenProjection(rows []docstore.ScanRow) []developer.Document {
 		})
 	}
 	return result
-}
-
-func (s *Store) encodeScreenCursor(position screenPosition, binding []byte) (string, error) {
-	payload, err := json.Marshal(position)
-	if err != nil {
-		return "", err
-	}
-	encoding := base64.RawURLEncoding
-	return encoding.EncodeToString(payload) + "." + encoding.EncodeToString(s.signCursor(payload, binding)), nil
-}
-
-func (s *Store) decodeScreenCursor(cursor string, binding []byte) (screenPosition, bool) {
-	var position screenPosition
-	payload, signature, ok := strings.Cut(cursor, ".")
-	if !ok || len(cursor) > 4096 {
-		return position, false
-	}
-	encoding := base64.RawURLEncoding.Strict()
-	body, bodyErr := encoding.DecodeString(payload)
-	mac, macErr := encoding.DecodeString(signature)
-	if bodyErr != nil || macErr != nil || !hmac.Equal(mac, s.signCursor(body, binding)) || json.Unmarshal(body, &position) != nil {
-		return position, false
-	}
-	_, err := docstore.Doc(screenCollection, position.ID)
-	return position, err == nil && position.Time != ""
-}
-
-func (s *Store) signCursor(payload, binding []byte) []byte {
-	mac := hmac.New(sha256.New, s.cursorKey)
-	_, _ = mac.Write(binding)
-	_, _ = mac.Write([]byte{0})
-	_, _ = mac.Write(payload)
-	return mac.Sum(nil)
 }

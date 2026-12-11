@@ -10,6 +10,6 @@
 | Missing credentials cannot be recreated by the authentication update. | `TestDisappearingCredentialCannotCompleteLookup` |
 | Key inventory never reveals stored secrets or another owner's credentials. | `TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners` |
 | Firebase refusal shapes match the inventory dependency. | `TestFirebaseInventoryBearerRefusals` |
-| Screen cursors preserve keyset order and bind the owner and filters. | `TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak` |
+| Screen cursors match Python, preserve keyset order and bind the owner and filters. | `TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak` |
 | Memory grants require the matching Developer key. | `TestMemoryGrantIsPerKeyAndRequiresDefaultRead` |
 | Recaps page over readable rows, and people reads hide dismissed entries and audio links. | `TestRecapPagingUsesReadableRowsAndPeopleDropsDismissedProfiles` |

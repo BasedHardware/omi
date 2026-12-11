@@ -3,6 +3,7 @@ package devapistore_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
@@ -46,20 +47,27 @@ func TestCredentialMetadataDoesNotDiscloseSecretsOrOtherOwners(t *testing.T) {
 func TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak(t *testing.T) {
 	t.Parallel()
 	fs := docstoretest.Open(t)
-	s := devapistore.New(fs.Store, []byte(strings.Repeat("s", 32)))
+	s := devapistore.New(fs.Store, nil)
+	app := "Éditor <🙂>"
 	for _, id := range []string{"a", "b"} {
 		seed(t, fs, "users/uid-test-owner/screen_activity/"+id, developer.Document{
-			"timestamp": "2026-12-11 11:00:00.000", "appName": "Editor", "ocrText": "fixture", "deviceName": "private",
+			"timestamp": "2026-12-11 11:00:00.000", "appName": app, "ocrText": "fixture", "deviceName": "private",
 		})
 	}
 	call := testCall(t, "uid-test-owner")
-	app := "Editor"
-	q := developer.ScreenQuery{Limit: 1, App: &app}
+	start := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24*time.Hour - time.Microsecond)
+	q := developer.ScreenQuery{Limit: 1, App: &app, Start: &start, End: &end}
 	rows, next, err := s.Screen(t.Context(), call, q)
 	if err != nil || len(rows) != 1 || rows[0]["id"] != "a" || next == nil || rows[0]["deviceName"] != nil {
 		t.Fatalf("first page %v, cursor %v, error %v", rows, next, err)
 	}
-	q.Cursor = next
+	// Recorded with the released Python encoder for these date and app filters.
+	pythonCursor := "eyJ2IjoxLCJrIjoiZGV2ZWxvcGVyX3NjcmVlbl9hY3Rpdml0eSIsInUiOiJ1aWQtdGVzdC1vd25lciIsInAiOnsidHMiOiIyMDI2LTEyLTExIDExOjAwOjAwLjAwMCIsImlkIjoiYSIsImFwcCI6Ilx1MDBjOWRpdG9yIDxcdWQ4M2RcdWRlNDI-In0sImYiOiIzNzgwNjJkMzU5OTYwOTU4In0"
+	if *next != pythonCursor {
+		t.Fatalf("Go cursor %q differs from Python cursor %q", *next, pythonCursor)
+	}
+	q.Cursor = &pythonCursor
 	rows, next, err = s.Screen(t.Context(), call, q)
 	if err != nil || len(rows) != 1 || rows[0]["id"] != "b" || next != nil {
 		t.Fatalf("next page %v, cursor %v, error %v", rows, next, err)
@@ -67,14 +75,11 @@ func TestScreenCursorBindsOwnerAndFilterAndKeepsTheTieBreak(t *testing.T) {
 	if _, _, err := s.Screen(t.Context(), testCall(t, "uid-test-other"), q); err == nil {
 		t.Fatal("another account accepted the cursor")
 	}
-	tampered := "x" + (*q.Cursor)[1:]
-	if tampered == *q.Cursor {
-		tampered = "y" + (*q.Cursor)[1:]
-	}
+	tampered := "!" + pythonCursor[1:]
 	changed := q
 	changed.Cursor = &tampered
 	if _, _, err := s.Screen(t.Context(), call, changed); err == nil {
-		t.Fatal("tampered cursor accepted")
+		t.Fatal("malformed cursor accepted")
 	}
 	q.App = nil
 	if _, _, err := s.Screen(t.Context(), call, q); err == nil {

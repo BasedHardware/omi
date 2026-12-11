@@ -3,7 +3,9 @@ package developer
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -158,9 +160,16 @@ func conversationPage(p Ports) func(context.Context, apix.Call, PageQuery) (apix
 		if q.Cursor != nil && *q.Cursor != "" && (q.IncludeText || q.FolderID != "" || q.Starred != nil) {
 			return apix.Output{}, badRequest("cursor requires include_transcript=false and no folder/starred filter")
 		}
-		return pageReader(p.Conversations.ConversationPage, func(row Document) Document {
+		out, err := pageReader(p.Conversations.ConversationPage, func(row Document) Document {
 			return conversation(row, q.IncludeText)
 		})(ctx, call, q)
+		if err != nil {
+			return apix.Output{}, err
+		}
+		headers := map[string]string{"X-Omi-Effective-Limit": strconv.Itoa(q.Limit)}
+		maps.Copy(headers, out.Header)
+		out.Header = headers
+		return out, nil
 	}
 }
 
