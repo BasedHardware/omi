@@ -1239,11 +1239,11 @@ HISTORICAL_SEARCH_WINDOW = 32
 
 
 @prepare_for_read(decrypt_func=cast(_DecryptFunc, _prepare_memory_for_read))
-def recent_search_memories(uid: str, *, budget: ListReadBudget, firestore_client: Any = None) -> list[dict]:
+def recent_search_memories(uid: str, *, budget: Optional[ListReadBudget], firestore_client: Any = None) -> list[dict]:
     collection = _get_db(firestore_client).collection(users_collection).document(uid).collection(memories_collection)
     query = collection.order_by('created_at', direction=firestore.Query.DESCENDING).limit(HISTORICAL_SEARCH_WINDOW)
     rows = budgeted_stream_list(query, budget)
-    if not rows and not budget.strict_documents:
+    if not rows and budget is not None and not budget.strict_documents:
         budget.charge(1)
     return [{**_typed_doc(row), 'id': row.id} for row in rows]
 
