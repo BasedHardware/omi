@@ -1,0 +1,73 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-list-limit-too-large",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.list",
+    "action-items.validation"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "le": 500
+          },
+          "input": "501",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be less than or equal to 500",
+          "type": "less_than_equal"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/action-items",
+    "query": [
+      [
+        "limit",
+        "501"
+      ]
+    ]
+  }
+}

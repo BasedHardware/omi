@@ -1,50 +1,55 @@
-# action-items: oracle
+# Action-items oracle
 
-Status when this was written (2026-12-11, lane `gp-16-actionitems`): **the corpus is unrecorded.**
-This branch has merged `origin/go-port/integration` at `f4964a99740` (merge round
-2026-12-10T2352Z). That commit holds `parity/units.json` and `cmd/apid`; it holds no harness (`make parity`, `parity-record`,
-`parity-selftest` and `parity-mutate` are not Makefile targets, `docs/port-lane.md` and
-`cmd/parityd` do not exist). So no case here has a `then`, no `PARITY` line exists for this
-unit, `cmd/parityd/unit_action-items.go` is not written, and nothing below claims a
-comparison with Python.
+Integration base `ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The parity factory
+mounts the unit through the shared HTTP shell and uses Firestore, Redis, and the
+Postgres queue for admission. The effects worker remains a separate wiring request.
+The captain owns the [registry entry](requests/parityd-registration.md).
 
-## What was verified, by layer
+## Verification
 
-| Layer | What | Result |
-| --- | --- | --- |
-| Compiled | `go build ./...`; `go build -o /dev/null ./cmd/apid`; `go vet` on the family, the adapter and `cmd/apid` | clean |
-| Mounted | `apid -print-routes` and `-print-env` with a locally generated `cmd/apid/units_gen.go` (not committed: the integration lane owns it) | 19 routes and 7 environment keys listed |
-| Structure | `make arch` | clean: 0 problems |
-| Lint | `make lint` (whole module, through `omi-heavy`) | 33 findings module-wide at `840469ec250`. In this lane's paths: 15 `unused` in `cmd/apid/mount_actionitems.go`, which stay until integration regenerates `units_gen.go` and something calls `mountActionitems`; and one `govet` shadow in `actionitemstore/write.go`, renamed afterwards (the linter on the two packages alone then reports 0 issues). The other 17 are in files this lane does not own: `internal/api/edge/rules` (8), `internal/platform/apix` and its `rules` and `apitest` (9) |
-| Unit | `internal/api/actionitems/rules` (38 tests, including the two contract vector files below), `internal/api/actionitems` (12 tests on scripted ports) | pass, `-race` |
-| Emulator | `internal/adapters/actionitemstore` (48 tests on the Firestore emulator, real Postgres and real Redis, `-race`): the store, the effects protocol, the races, and all 19 routes driven through `actionitems.Unit` over the real adapter | pass: `ok … 19.955s` at `840469ec250`, 2026-12-11T00:45Z. Two things came after that run and were compiled, vetted and unit-tested but not run again on the emulator: the variable rename above, and the merge of integration at `f4964a99740`, which under `internal/platform` and `internal/queue` adds only four new `docstore` files (`global_read*.go`, `global_tx*.go`) that this unit does not call |
-| Oracle | none | not run: no harness |
+| Layer | Result |
+| --- | --- |
+| Compile and structure | `go build ./...`, `go vet ./...`, `make arch`, and `make lint` passed with the local registration. Lint reported 0 issues. |
+| Race and emulator tests | 98 tests passed across the API, rules, and adapter with Postgres, Firestore and Redis required. |
+| Contract vectors | The rules tests ran `contracts/parity/wire_action_item.json` and `contracts/parity/task_due_buckets.json` unchanged. |
 
-Commands, from `backend-go/`:
+## Live Python comparison
 
-```
-go test -race -count=1 ./internal/api/actionitems/...
-~/workspace/omi/bin/omi-heavy run -- ./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 ./internal/adapters/actionitemstore/...
+`make parity-record UNIT=action-items` recorded 84 cases. The final case recorded
+with a loopback Firebase Auth emulator and `CASE=action-items-d2-toggle-shared-completion-notifies-once`.
+All 85 outcomes are in the manifest. The recorder used Python sources at
+`455c07b9e7d7`.
+
+```text
+PARITY unit=action-items score=0.81 passed=69 total=85 failed=16 errors=0 unexplained=22 cost_over=3 rules_uncovered=0 stale=0 executed=85 comparisons=2216 python=455c07b9e7d7 harness=c65d7f4eedbb
+SELFTEST unit=action-items mutations=8 cases=87 applied=376 detected=376 missed=0
 ```
 
-Vector parity: `TestWireVectorsDecodeAsTheBackendContractSays` reads `contracts/parity/wire_action_item.json`
-and `TestDueBucketVectorsHoldForBothModels` reads `contracts/parity/task_due_buckets.json`, both
-unchanged from the repository root (`rules/read_test.go`).
+Replay used `./scripts/with-postgres.sh make parity UNIT=action-items` with local
+registration and only the action-items factory mounted. Seeded document IDs and
+the single-delete response header match. The harness's `validation-message` rule
+compares validation locations and types while allowing framework wording and
+input echoes to differ.
+
+| Remaining cases | Difference |
+| --- | --- |
+| 12 write cases | Python changes vector routing state. The Go adapter admits an effects job and the worker needs [wiring](requests/effects-job-family.md). |
+| `action-items-conversation-delete` | The mounted Python route contract and the lane handler differ. The route ownership needs reconciliation on integration. |
+| `action-items-get-malformed-row` | Python returns a plain-text 500. The Go shell emits its structured 500. |
+| `action-items-reorder-basic`, `action-items-reorder-missing-and-noop` | Go reads four and five documents respectively. Python reads three in each fixture. |
+
+Harness source mutation requires a clean baseline. The earlier targeted Go
+mutation results remain below.
 
 ## Corpus
 
-85 `parity-case/v1` files in `parity/corpus/action-items/` (floor: 40), each a `given` and a
-`when` with `"then": null`, `"expect_go": null` and `"python": null`. Accounts and ids are
-synthetic (`uid-test-1`, `uid-test-2`, `ai-*`, `conv-*`). Two Go tests stand in for the
-harness until it lands:
+85 `parity-case/v1` files (floor 40), under `parity/corpus/action-items/`. The
+recorder owns each `then` and the manifest. Requests use synthetic accounts and
+IDs. Fixture IDs on disk have the `action-items-` prefix.
 
-- `TestTheCorpusIsWellFormedUnrecordedAndUsesOnlySyntheticAccounts` reads every file: schema,
-  unit, a rule list, a null `then`, a parseable clock, every stored path under a `uid-test-`
-  account, and exactly one expected Go status per case.
-- `TestTheGoHalfOfEveryCorpusCaseAnswersWithItsExpectedStatus` seeds each case's `given` into
-  the emulator, sends its `when` through the unit's handlers and compares the HTTP status with
-  a table in the test (`goStatus`). That table is Go's own expectation, typed by this lane; it
-  is **not** a recorded Python answer and no body is compared.
+The separate Go corpus test seeds the same fixtures on the emulator and checks
+the handler status against its own table. The live replay compares the HTTP
+response, Firestore changes, provider effects and metered cost with Python.
 
 | Rule id | Cases | What it covers |
 | --- | --- | --- |
@@ -66,39 +71,10 @@ harness until it lands:
 
 A case can carry several rule ids, so the counts add to more than 85.
 
-Open points the first recording will settle:
-
-- The test principal is written `Bearer <test admin key>uid-test-1`, copied from the merged
-  `parity/corpus/folders/`; the harness guide may want another placeholder.
-- A body that is not JSON: Go answers the shell's `bad_json` 422 with offset 0 (integration's
-  answer); Python's `loc` carries the byte offset.
-- 422 locations inside `due` and `provenance`: Go reports the field (`["body","due"]`); pydantic
-  reports the nested path and one entry per failed union member. No case sends a malformed
-  nested value yet; add them once the recorder shows the exact shape.
-- Datetime query parameters: Go accepts RFC 3339 with or without an offset and a date alone.
-  Pydantic also accepts a Unix number. Not covered by a case.
-- A batch create of more than 400 rows: Go answers 422 `too_long` before any write
-  (`rules.MaxCreateBatch`); the Python route has no length rule and fails inside its
-  400-write transaction. Not covered by a case (the body would be the fixture).
-- A row the response contract cannot hold (`get-malformed-row`, `list-skips-malformed-row`):
-  Go answers 404 for the single read and leaves it out of a list. What Python answers for the
-  same seed is for the recorder to say.
-- `shared-unknown-token`, `accept-unknown-token`: Go lower-cases and trims nothing; the token
-  is used as sent.
-- Timestamps: Go serves UTC with a `Z` suffix and six fractional digits only when the
-  microseconds are not zero (`wire.go: stamp`), the form the response model gives a Firestore
-  timestamp. A recorded body will confirm it for every field.
-- Routes 18 and 19 (`GET /v1/action-items/shared/{token}` with a real share, and accept) answer
-  503 `share_read_unavailable` in Go until `requests/share-grant-read.md` is met; the two
-  unknown-token cases are the only share-read cases whose Go answer can match Python today.
-- A task that names a goal or workstream answers 503 `links_unavailable` until a `Links` adapter
-  exists (`requests/links-in-transaction.md`); no corpus case names one.
-
 ## Cost table
 
-Measured against Python: none (no harness, so no `cost_over`). Designed costs are in
-`DESIGN.md` "Cost per unit". Measured on the emulator by this lane's own tests, in billed
-documents as `ListResult.Documents` reports them:
+Designed costs are in `DESIGN.md` under “Cost per unit.” The adapter tests measure
+billed documents as `ListResult.Documents` reports them:
 
 | Read | Seed | Billed |
 | --- | --- | --- |
@@ -151,12 +127,7 @@ corpus test. Result: **killed.**
   and with the fence off nothing ever does. The run kept only result lines, so the timeout
   panic itself is not in the log.
 
-**2. Skip the in-transaction access check** (2026-12-11). In `mutateOne`
-(`internal/api/actionitems/write.go`) the decision inside the transaction was reduced to
-"the document exists", which is the shape of the Python route: validity is judged on the read
-before the write. Run: `TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem`. Result:
+**2. Skip the in-transaction access check** (2026-12-11). The Go mutant accepted any
+existing document in the transaction. Run: `TestAnUpdateRacingARetirementNeverWritesOntoTheRetiredItem`. Result:
 **killed.** All 24 rows failed with `description "renamed", but it was retired as "original":
 an update landed on a retired row`.
-
-
-`make parity-mutate UNIT=action-items` was not run: the target does not exist.
