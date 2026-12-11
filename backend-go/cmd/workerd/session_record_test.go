@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -59,8 +61,9 @@ func TestNativeRecordGateIsClosedValuedInConfigAndPreflight(t *testing.T) {
 
 // memoryObjects stages admitted audio in memory for intake tests.
 type memoryObjects struct {
-	mu      sync.Mutex
-	objects map[session.IdempotencyKey][]byte
+	mu               sync.Mutex
+	objects          map[session.IdempotencyKey][]byte
+	creates, deletes int
 }
 
 func (m *memoryObjects) Stage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, audio []byte) (session.ObjectRef, error) {
@@ -72,7 +75,10 @@ func (m *memoryObjects) Stage(_ context.Context, a queue.Admitting, key session.
 	if m.objects == nil {
 		m.objects = map[session.IdempotencyKey][]byte{}
 	}
-	m.objects[key] = bytes.Clone(audio)
+	if _, exists := m.objects[key]; !exists {
+		m.creates++
+		m.objects[key] = bytes.Clone(audio)
+	}
 	return session.ObjectRef{URI: "gs://memory/" + string(key), Generation: 1}, nil
 }
 
@@ -85,6 +91,7 @@ func (m *memoryObjects) Open(_ context.Context, _ queue.Admitting, key session.I
 func (m *memoryObjects) Delete(_ context.Context, _ queue.Admitting, key session.IdempotencyKey, _ session.ObjectRef) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.deletes++
 	delete(m.objects, key)
 	return nil
 }
@@ -214,5 +221,53 @@ func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *te
 	}
 	if n := on.count(`SELECT count(*) FROM session_chunks`); n != 0 {
 		t.Fatalf("malformed record admissions wrote %d chunks", n)
+	}
+}
+
+func TestRecordManifestRefusedBeforeStaging(t *testing.T) {
+	b := openRecordBench(t, true)
+	objects := &memoryObjects{}
+	b.edge.intake.Objects = objects
+	audio := speechSessionWAV(1)
+	key := session.Key("owner", recordCapture, sha256.Sum256(audio))
+	wire := recordAdmission(audio, sessionRecordWire{Kind: session.NativeRecord,
+		RecordRanges: []session.RecordRange{{Start: recordCapture, End: recordCapture + 60, Revision: 1}},
+		Finish:       &session.Finish{JobID: "job", Revision: 1, UploadRevision: 1, SealedAt: recordCapture + 60}})
+	wire.Keys = []session.IdempotencyKey{key, session.Key("owner", recordCapture+1, sha256.Sum256(audio))}
+	for _, id := range []string{"", string(key)} {
+		wire.ContentID = id
+		if code := b.post("owner", wire); code != http.StatusUnprocessableEntity {
+			t.Fatalf("record manifest returned %d", code)
+		}
+	}
+	if objects.creates != 0 || b.count("SELECT count(*) FROM session_external_parts") != 0 {
+		t.Fatal("refused record manifest staged data")
+	}
+}
+
+func TestCrashAfterStagePreservesSharedGeneration(t *testing.T) {
+	b := openRecordBench(t, true)
+	ctx := t.Context()
+	objects := &memoryObjects{}
+	intake := session.Intake{Queue: b.queue, Store: b.store, Objects: objects}
+	input := []session.Audio{{Bytes: speechSessionWAV(1), CaptureStart: recordCapture, Duration: 1, Route: session.GPU}}
+	details := session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1}
+	// A sealed epoch forces a transaction failure after the create-only write.
+	if _, err := b.store.SealEpoch(ctx, "owner", 1); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := intake.AdmitUpload(ctx, "owner", input, details); !errors.Is(err, queue.ErrState) {
+			t.Fatalf("expected failure after stage: %v", err)
+		}
+		if objects.creates != 1 || objects.deletes != 0 || b.count("SELECT count(*) FROM session_chunks") != 0 {
+			t.Fatal("failed admission changed shared generation or committed custody")
+		}
+	}
+	details.EngineEpoch++
+	receipt, err := intake.AdmitUpload(ctx, "owner", input, details)
+	if err != nil || !receipt.Inserted || len(receipt.Chunks) != 1 || receipt.Chunks[0].Object.Generation != 1 ||
+		objects.creates != 1 || objects.deletes != 0 {
+		t.Fatalf("retry failed to reuse generation: %+v %v", receipt, err)
 	}
 }
