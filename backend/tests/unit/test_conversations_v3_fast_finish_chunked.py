@@ -2248,3 +2248,54 @@ def test_cloud_run_sync_scrapes_the_chunk_metrics():
     ):
         samples = [s for family in metric.collect() for s in family.samples]
         assert samples and all(re.fullmatch(rule['regex'], s.name) for s in samples)
+
+
+def test_idle_integration_revisions_expose_long_finish_telemetry(monkeypatch):
+    from prometheus_client import generate_latest
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    for revision in ('backend-integration-old', 'backend-integration-new'):
+        monkeypatch.setenv('K_REVISION', revision)
+        fast_finish.register_metrics()
+        scrape = generate_latest().decode()
+        assert f'omi_conversations_v3_fast_finish_scrape_ready{{app_revision="{revision}"}} 1.0' in scrape
+        assert 'provider_audio_seconds_total{attempt="fallback",billing="billable",provider="soniox"}' in scrape
+        assert 'fast_finish_seconds_count{stage="provider"}' in scrape
+
+
+def test_long_chunk_attempt_and_soniox_fallback_scopes(monkeypatch):
+    from utils.stt import long_finish_metrics, soniox_batch
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    initial = long_finish_metrics.AUDIO.labels('soniox', 'initial', 'unknown')
+    retry = long_finish_metrics.AUDIO.labels('modulate', 'retry', 'billable')
+    fallback = long_finish_metrics.AUDIO.labels('modulate', 'fallback', 'billable')
+    before = initial._value.get(), retry._value.get(), fallback._value.get()
+    sent, stop = fast_finish._Sent(None), threading.Event()
+
+    def soniox(*args, **kwargs):
+        long_finish_metrics.observe('soniox', 1, 'unknown')
+        raise soniox_batch.SonioxBatchError('timeout', submitted=True)
+
+    def default(*args):
+        long_finish_metrics.observe('modulate', 1, 'billable')
+        return []
+
+    def run(call):
+        now = time.monotonic()
+        return fast_finish._chunk_job(call, [b'\0\0' * RATE], 'en', lambda: True, now + 30, now, 'long', sent, stop)
+
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    assert run(fast_finish_soniox.first_then(default, MODULATE_ROUTE, time.monotonic() + 30, 16000)) == []
+
+    calls = []
+
+    def same_provider(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError('retry')
+        return default(*args)
+
+    assert run(same_provider) == []
+    deltas = tuple(counter._value.get() - start for counter, start in zip((initial, retry, fallback), before))
+    assert deltas == (1, 1, 1)
