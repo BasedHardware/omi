@@ -1,0 +1,155 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "get-full-row",
+ "rules": [
+  "action-items.get",
+  "action-items.project"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {
+   "users/uid-test-1/action_items/ai-full": {
+    "fields": {
+     "description": {
+      "stringValue": "Buy oat milk"
+     },
+     "completed": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "active"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": [
+        {
+         "mapValue": {
+          "fields": {
+           "kind": {
+            "stringValue": "conversation"
+           },
+           "id": {
+            "stringValue": "conv-1"
+           },
+           "scope": {
+            "stringValue": "canonical"
+           },
+           "start_seconds": {
+            "doubleValue": 0.0
+           },
+           "end_seconds": {
+            "doubleValue": 12.5
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": false
+     },
+     "exported": {
+      "booleanValue": true
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     },
+     "due_at": {
+      "timestampValue": "2026-12-24T08:00:00Z"
+     },
+     "priority": {
+      "stringValue": "high"
+     },
+     "goal_id": {
+      "stringValue": "goal-1"
+     },
+     "due_confidence": {
+      "doubleValue": 1.0
+     },
+     "recurrence_rule": {
+      "stringValue": "FREQ=DAILY"
+     },
+     "conversation_id": {
+      "stringValue": "conv-1"
+     },
+     "due": {
+      "mapValue": {
+       "fields": {
+        "kind": {
+         "stringValue": "instant"
+        },
+        "date": {
+         "nullValue": null
+        },
+        "timezone": {
+         "stringValue": "Europe/Berlin"
+        },
+        "instant": {
+         "timestampValue": "2026-12-24T08:00:00Z"
+        },
+        "expression": {
+         "stringValue": "Christmas Eve 9am"
+        },
+        "year_basis": {
+         "stringValue": "spoken"
+        },
+        "reason": {
+         "nullValue": null
+        }
+       }
+      }
+     },
+     "export_platform": {
+      "stringValue": "apple_reminders"
+     },
+     "apple_reminder_id": {
+      "stringValue": "r-1"
+     },
+     "export_date": {
+      "timestampValue": "2026-12-05T10:00:00Z"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "GET",
+  "path": "/v1/action-items/ai-full",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ]
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

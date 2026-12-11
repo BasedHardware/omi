@@ -1,0 +1,35 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "sync-batch-empty",
+ "rules": [
+  "action-items.sync"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {},
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "PATCH",
+  "path": "/v1/action-items/sync-batch",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "items": []
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}

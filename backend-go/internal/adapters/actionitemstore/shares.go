@@ -1,0 +1,90 @@
+package actionitemstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+// shareTTL is how long a task share link and its acceptance set live.
+const shareTTL = 30 * 24 * time.Hour
+
+// Share is the unit's task share.
+type Share = actionitems.Share
+
+// storedShare is the Redis form of a share, the one Python reads and writes.
+type storedShare struct {
+	UID         string   `json:"uid"`
+	DisplayName string   `json:"display_name"`
+	TaskIDs     []string `json:"task_ids"`
+}
+
+func shareKey(token string) string { return "task_share:" + token }
+
+// PutShare stores a new share under a fresh random token and returns the token.
+func (s *Store) PutShare(ctx context.Context, call apix.Call, displayName string, taskIDs []string) (string, error) {
+	token := randomHex()
+	data, err := json.Marshal(storedShare{UID: call.Tenant(), DisplayName: displayName, TaskIDs: taskIDs})
+	if err != nil {
+		return "", err
+	}
+	if err := s.redis.SetEX(ctx, shareKey(token), string(data), shareTTL); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// GetShare reads a share by token. found is false when the link expired, never existed, or
+// Redis could not answer: the caller reports all three as "expired or not found", as the
+// Python route does.
+func (s *Store) GetShare(ctx context.Context, _ apix.Call, token string) (share Share, found bool) {
+	raw, ok, err := s.redis.Get(ctx, shareKey(token))
+	if err != nil || !ok {
+		return Share{}, false
+	}
+	var stored storedShare
+	if json.Unmarshal([]byte(raw), &stored) != nil || stored.UID == "" {
+		return Share{}, false
+	}
+	return Share(stored), true
+}
+
+// AcceptShare records that the caller accepted the share. first is true only for the
+// caller's first acceptance of this token; the check and the mark are one Redis command, so
+// two concurrent accepts cannot both be first.
+func (s *Store) AcceptShare(ctx context.Context, call apix.Call, token string) (first bool, err error) {
+	key := shareKey(token) + ":accepted"
+	reply, err := s.redis.Do(ctx, "SADD", key, call.Tenant())
+	if err != nil {
+		return false, errors.Join(ErrShareUnavailable, err)
+	}
+	if reply.Int != 1 {
+		return false, nil
+	}
+	if _, err := s.redis.Expire(ctx, key, shareTTL); err != nil {
+		return true, errors.Join(ErrShareUnavailable, err)
+	}
+	return true, nil
+}
+
+// UndoAcceptShare removes the caller's acceptance mark, so the caller can retry an accept
+// that copied nothing. It runs on its own deadline: the request may already be cancelled.
+func (s *Store) UndoAcceptShare(ctx context.Context, call apix.Call, token string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseLimit)
+	defer cancel()
+	_, err := s.redis.Do(cleanup, "SREM", shareKey(token)+":accepted", call.Tenant())
+	return err
+}
+
+// ReadGranted reads the shared tasks of another tenant, the sharer, on the authority of a
+// share record. docstore refuses any owner that is not the caller, so this returns
+// ErrGrantReadUnavailable until the store offers a grant-scoped read (request
+// share-grant-read); the two share routes that need it answer 503 until then.
+func (s *Store) ReadGranted(_ context.Context, _ apix.Call, share Share) ([]rules.Fields, error) {
+	return make([]rules.Fields, 0, len(share.TaskIDs)), ErrGrantReadUnavailable
+}

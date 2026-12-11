@@ -1,0 +1,239 @@
+{
+ "schema": "parity-case/v1",
+ "unit": "action-items",
+ "id": "update-complete-via-status",
+ "rules": [
+  "action-items.update",
+  "action-items.lifecycle"
+ ],
+ "given": {
+  "clock": "2026-12-10T22:00:00Z",
+  "id_seed": 16,
+  "firestore": {
+   "users/uid-test-1/action_items/ai-open-due": {
+    "fields": {
+     "description": {
+      "stringValue": "Buy oat milk"
+     },
+     "completed": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "active"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": false
+     },
+     "exported": {
+      "booleanValue": false
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     },
+     "due_at": {
+      "timestampValue": "2026-12-24T08:00:00Z"
+     }
+    }
+   },
+   "users/uid-test-1/action_items/ai-open-undated": {
+    "fields": {
+     "description": {
+      "stringValue": "Call Sam"
+     },
+     "completed": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "active"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": false
+     },
+     "exported": {
+      "booleanValue": false
+     },
+     "created_at": {
+      "timestampValue": "2026-12-03T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     }
+    }
+   },
+   "users/uid-test-1/action_items/ai-done": {
+    "fields": {
+     "description": {
+      "stringValue": "Send invoice"
+     },
+     "completed": {
+      "booleanValue": true
+     },
+     "status": {
+      "stringValue": "completed"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": false
+     },
+     "exported": {
+      "booleanValue": false
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     },
+     "completed_at": {
+      "timestampValue": "2026-12-02T09:00:00Z"
+     },
+     "conversation_id": {
+      "stringValue": "conv-1"
+     }
+    }
+   },
+   "users/uid-test-1/action_items/ai-removed": {
+    "fields": {
+     "description": {
+      "stringValue": "Old task"
+     },
+     "completed": {
+      "booleanValue": false
+     },
+     "status": {
+      "stringValue": "active"
+     },
+     "owner": {
+      "stringValue": "user"
+     },
+     "source": {
+      "stringValue": "manual"
+     },
+     "provenance": {
+      "arrayValue": {
+       "values": []
+      }
+     },
+     "sort_order": {
+      "integerValue": "0"
+     },
+     "indent_level": {
+      "integerValue": "0"
+     },
+     "is_locked": {
+      "booleanValue": false
+     },
+     "exported": {
+      "booleanValue": false
+     },
+     "created_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "updated_at": {
+      "timestampValue": "2026-12-01T10:00:00Z"
+     },
+     "account_generation": {
+      "integerValue": "0"
+     },
+     "deleted": {
+      "booleanValue": true
+     }
+    }
+   },
+   "users/uid-test-1/action_items/ai-legacy": {
+    "fields": {
+     "description": {
+      "stringValue": "From before the completed field"
+     },
+     "created_at": {
+      "timestampValue": "2026-11-01T10:00:00Z"
+     }
+    }
+   }
+  },
+  "redis": {},
+  "objects": {},
+  "providers": [],
+  "faults": []
+ },
+ "when": {
+  "method": "PATCH",
+  "path": "/v1/action-items/ai-open-due",
+  "query": [],
+  "headers": [
+   [
+    "authorization",
+    "Bearer <test admin key>uid-test-1"
+   ]
+  ],
+  "json": {
+   "status": "completed"
+  }
+ },
+ "then": null,
+ "normalize": [],
+ "expect_go": null,
+ "python": null
+}
