@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationwritestore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversationwrites"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -41,7 +42,13 @@ func mountConversationsWrite(k *Kit) (Mount, error) {
 		hints = conversationwritestore.Hints{Redis: k.Redis, Log: k.Log}
 	}
 	unit := conversationwrites.Unit(conversationwrites.Ports{
-		Store: store, Heal: fixture, Hints: hints, IndexedEdits: store.IndexedEditsReady(),
+		Store: store, Heal: fixture, Hints: hints, View: renderConversationWrite, IndexedEdits: store.IndexedEditsReady(),
 	})
 	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
+}
+
+func renderConversationWrite(_ context.Context, _ apix.Call, row conversationwrites.Committed, kind conversationwrites.Kind) (map[string]any, error) {
+	return conversationviews.RenderCommitted(row.Fields, conversationviews.RenderOptions{
+		Version: row.Version, ApplyHold: kind == conversationwrites.Starred,
+	})
 }
