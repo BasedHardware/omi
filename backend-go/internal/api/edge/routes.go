@@ -16,7 +16,9 @@ const outcomeBodyLimit = 64 << 10
 func routes(h handlers) []apix.Route {
 	health := apix.Typed(decodeNothing, h.health, encodeHealth)
 	retired := apix.Typed(decodeNothing, h.retired, encodeNothing)
-	deprecated, active := true, false
+	deprecated := true
+	staticMap := user(apix.DomainConversations, false, staticMapLimit())
+	staticMap.Effect = apix.EffectReadWithCache
 	return []apix.Route{
 		// routers/other.py:8: one Python decorator, two methods.
 		{Method: "GET", Pattern: "/v1/health", Policy: public(apix.SurfaceMonitoring, apix.DomainMetrics), Handle: health},
@@ -24,7 +26,7 @@ func routes(h handlers) []apix.Route {
 		// routers/static_map.py:31.
 		{
 			Method: "GET", Pattern: "/v1/static-map",
-			Policy: user(apix.DomainConversations, active, staticMapLimit()),
+			Policy: staticMap,
 			Handle: apix.Typed(decodeMap, h.staticMap, encodeMap),
 		},
 		// routers/metrics.py:12: the bearer secret is the route's own verifier.
@@ -98,6 +100,7 @@ func routes(h handlers) []apix.Route {
 // account-deletion gate, the default deadline and no request body.
 func user(domain apix.DataDomain, deprecated bool, limit apix.RateLimit) apix.Policy {
 	return apix.Policy{
+		Effect:       apix.EffectPureRead,
 		Auth:         []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion:     apix.GateEnforced,
 		RateLimit:    limit,
@@ -113,6 +116,7 @@ func user(domain apix.DataDomain, deprecated bool, limit apix.RateLimit) apix.Po
 // no deletion gate. Python declares no limit on these routes.
 func public(surface apix.Surface, domain apix.DataDomain) apix.Policy {
 	return apix.Policy{
+		Effect:       apix.EffectPureRead,
 		Auth:         []apix.AuthClass{apix.AuthNone},
 		Deletion:     apix.GateNone,
 		RateLimit:    apix.NoRateLimit(),

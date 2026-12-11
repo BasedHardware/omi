@@ -21,16 +21,19 @@ func Unit(p Ports) (apix.Unit, error) {
 }
 
 // public is the policy of a route anyone may call.
-func public(domain apix.DataDomain, surface apix.Surface) apix.Policy {
+func public(domain apix.DataDomain, surface apix.Surface, effect apix.Effect) apix.Policy {
 	return apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone, RateLimit: apix.NoRateLimit(),
+		Effect: effect,
+		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone, RateLimit: apix.NoRateLimit(),
 		Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone, Surface: surface, DataDomain: domain,
 	}
 }
 
 func (u unit) routes() []apix.Route {
-	desktop := public(apix.DomainDesktopUpdates, apix.SurfaceDesktopUpdate)
-	firmware := public(apix.DomainFirmware, apix.SurfaceFirstPartyApp)
+	desktop := public(apix.DomainDesktopUpdates, apix.SurfaceDesktopUpdate, apix.EffectPureRead)
+	live := desktop
+	live.Effect = apix.EffectReadWithCache
+	firmware := public(apix.DomainFirmware, apix.SurfaceFirstPartyApp, apix.EffectReadWithCache)
 	latest := firmware
 	latest.OptionalFirebaseAudience = true
 	latest.Headers = []string{appChannelHeader}
@@ -43,11 +46,11 @@ func (u unit) routes() []apix.Route {
 		get("/v2/firmware/latest", latest, apix.Typed(decodeFirmware(firmwareLatest), u.firmware, encodeFirmware)),
 		get("/v2/firmware/stable", firmware, apix.Typed(decodeFirmware(firmwareStable), u.firmware, encodeFirmware)),
 		get("/v2/firmware/version", firmware, apix.Typed(decodeFirmware(firmwareVersion), u.firmware, encodeFirmware)),
-		get("/v2/desktop/appcast.xml", desktop, apix.Typed(decodeAppcast, u.appcast, encodePage)),
-		get("/v2/desktop/download/latest", desktop, apix.Typed(decodeDownloadLatest, u.download, encodePage)),
-		get("/v2/desktop/download/beta", desktop, apix.Typed(decodeDownloadBeta, u.download, encodePage)),
-		get("/v2/desktop/update-feed/windows", desktop, apix.Typed(decodeWindows, u.windowsFeed, encodeFeed)),
-		get("/v2/desktop/download/windows", desktop, apix.Typed(decodeWindows, u.downloadWindows, encodePage)),
+		get("/v2/desktop/appcast.xml", live, apix.Typed(decodeAppcast, u.appcast, encodePage)),
+		get("/v2/desktop/download/latest", live, apix.Typed(decodeDownloadLatest, u.download, encodePage)),
+		get("/v2/desktop/download/beta", live, apix.Typed(decodeDownloadBeta, u.download, encodePage)),
+		get("/v2/desktop/update-feed/windows", live, apix.Typed(decodeWindows, u.windowsFeed, encodeFeed)),
+		get("/v2/desktop/download/windows", live, apix.Typed(decodeWindows, u.downloadWindows, encodePage)),
 		get("/v2/desktop/previews/{slug}", desktop, apix.Typed(decodePreview(false), u.preview, encodePage)),
 		get("/v2/desktop/previews/{slug}/{source_sha}", desktop, apix.Typed(decodePreview(true), u.preview, encodePage)),
 		get("/v2/desktop/update-policy", desktop, apix.Typed(decodePolicy, u.policy, encodePolicy)),

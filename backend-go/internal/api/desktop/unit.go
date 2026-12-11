@@ -58,7 +58,8 @@ func New(cfg Config, probe RedisReadiness, hasEnv func(string) bool) (apix.Unit,
 
 func public(surface apix.Surface, domain apix.DataDomain) apix.Policy {
 	return apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
+		Effect: apix.EffectPureRead,
+		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: apix.BodyNone, Surface: surface, DataDomain: domain,
 	}
