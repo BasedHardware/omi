@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2025-12-31T01:02:03Z",
     "firestore": {
@@ -59,11 +60,35 @@
   },
   "id": "insights-advice-delete",
   "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
-    "insights.advice_delete"
+    "insights.advice_delete",
+    "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-insights/advice/item": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "insights",
   "when": {
     "headers": [

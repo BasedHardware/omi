@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2025-12-31T01:02:03Z",
     "firestore": {},
@@ -8,11 +9,34 @@
   },
   "id": "insights-graph-canonical-missing",
   "normalize": [],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
-    "insights.graph_canonical"
+    "insights.graph_canonical",
+    "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "canonical_graph_unavailable"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json",
+      "x-omi-knowledge-graph-state": "unestablished"
+    },
+    "status": 503
+  },
   "unit": "insights",
   "when": {
     "headers": [

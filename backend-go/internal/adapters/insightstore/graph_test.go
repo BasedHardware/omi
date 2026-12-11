@@ -45,7 +45,7 @@ func TestStoredGraphAssertions(t *testing.T) {
 		args                  record
 	}{
 		{"v1", assertionV1, "c8bd11c9910dddf08477533ccc48367f49b3c92cce234cfc78f1b2d18c9f7981", record{"place": "Café"}},
-		{"v2", assertionV2, "39ee9f1dcd19955f7b5af899fab6339e1575b2e2547d05fb4d13b1478ace5fb1", record{"strength": 1.0}},
+		{"v2", assertionV2, "15a8c9ad753abbb6c00ebb3256126c9fe0e42847804ac72077837899444fa18f", record{strings.Repeat("x", 64): 1.0}},
 	} {
 		item := record{
 			"uid": testOwner, "memory_id": tc.id, "account_generation": 1, "status": "active",

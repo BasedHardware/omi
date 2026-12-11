@@ -1,0 +1,175 @@
+{
+  "cases": [
+    {
+      "id": "insights-advice-bad-limit",
+      "sha256": "b93628e0e2b631428b867db360c55ecf357383b9073fdb1855bd6d43c27af101"
+    },
+    {
+      "id": "insights-advice-create-blank",
+      "sha256": "0a4b27cc795c26b0e18315e2ba4c5088cd8bcae7db552ca08ee81294fb24988a"
+    },
+    {
+      "id": "insights-advice-create-custom",
+      "sha256": "fe26f87c7cde07783e955b38c56ea055892ab3d50fbecc2247bcea1c8f6e3c1f"
+    },
+    {
+      "id": "insights-advice-create-deletion-fence",
+      "sha256": "3498961409bbbfa0893725d11ee80d1aba6edca2fd0ddbe554664ee2100e5f9e"
+    },
+    {
+      "id": "insights-advice-create-invalid-fields",
+      "sha256": "5ef856a5bd9cfe26135d8f70a504f8bb64eeaf099b041b726e4be89315591b4d"
+    },
+    {
+      "id": "insights-advice-create",
+      "sha256": "1ae9b4e4184bf25f70a60a8060516d22959d69e29d3b006ee1ce8c8e062d3f64"
+    },
+    {
+      "id": "insights-advice-delete-other-owner",
+      "sha256": "efdb6b60edc3565e9c113afe3dd312e1669e3b5eeb16ec916017aa435a4bd7d4"
+    },
+    {
+      "id": "insights-advice-delete",
+      "sha256": "99f17b09f724a618a3e7eab107cebd3d58fba5b7a51c3a13d3479513f4d35a9d"
+    },
+    {
+      "id": "insights-advice-list",
+      "sha256": "da53353195218b47583de2346153789a2ed9f975f41b2670febe98600032f24e"
+    },
+    {
+      "id": "insights-advice-mark-read-empty",
+      "sha256": "e94dcdef13930d1cd8a82b35a5eb95e995de02c78f696a90a7deb04bcd716383"
+    },
+    {
+      "id": "insights-advice-mark-read",
+      "sha256": "3fa9aa5d3abc7e30afe7e860de92356608ab586c529d33025545bccf562a4621"
+    },
+    {
+      "id": "insights-advice-page-malformed",
+      "sha256": "db303eb8ac180c1fc5326423975023d56bf34ffef59ed43888c9b48f6159d338"
+    },
+    {
+      "id": "insights-advice-page-offset",
+      "sha256": "1dfa9083a9bf4f769636fc247e7e4d28d6c89335167e7094063340530c6b354f"
+    },
+    {
+      "id": "insights-advice-patch-both",
+      "sha256": "04c72f54b1bc0b9f815552d6e9063eaf90ee7e82ae11fe4216fda0fb33fedf4a"
+    },
+    {
+      "id": "insights-advice-patch-malformed-row",
+      "sha256": "212a6a4b2cbf9d3d09cb2348569ff30356b4010744c6edbf224ced82dbdf2c47"
+    },
+    {
+      "id": "insights-advice-patch-no-flags",
+      "sha256": "2350ed727b817debde35ce55c055bd7c6b5b132a7728b596be52db74ba14d0a2"
+    },
+    {
+      "id": "insights-advice-patch",
+      "sha256": "78f60dd6c87072bdabcec36601959c68cd5c1d725998d45403f4c1c012d929a6"
+    },
+    {
+      "id": "insights-advice-unauthenticated",
+      "sha256": "ee2205cba7b419a88fa73f91707eb6521d9f55c4f8b29c1f1c6ca96f612ae108"
+    },
+    {
+      "id": "insights-graph-canonical-catalog-next",
+      "sha256": "ffb10d8d72f956d7d5f5bacc9539da0a9d596cf9e5481ea635df9aae987a7c93"
+    },
+    {
+      "id": "insights-graph-canonical-catalog-page",
+      "sha256": "8021bfc977147bab520e32fdfbccd00e6e7525b5fae65e0fa3310b7332d0e619"
+    },
+    {
+      "id": "insights-graph-canonical-catalog",
+      "sha256": "9854bcb807ab36014188ee4acb33acc306fe74c5253a765ab0dea9634d781848"
+    },
+    {
+      "id": "insights-graph-canonical-corrupt-head",
+      "sha256": "fb2c6e5584a62459d1919713041e678505d56b0125eb4b24c0b064aa281a76d6"
+    },
+    {
+      "id": "insights-graph-canonical-empty",
+      "sha256": "ed05783fdb660aa55ced1740bc84e8ce87b78b6f8da9a353478095dc7fc891b1"
+    },
+    {
+      "id": "insights-graph-canonical-invalid-cursor",
+      "sha256": "e9a392e0bb3d0a1e6fdec787e5061d6afe01107195e57c11a1ee9b47c9f2eb8c"
+    },
+    {
+      "id": "insights-graph-canonical-missing",
+      "sha256": "3ff030a04f452c9a2b5b4e3ef6536d64901ace5aad0f04390fc7e3a74924933a"
+    },
+    {
+      "id": "insights-graph-canonical-preferred",
+      "sha256": "78ce531621e534a10b8e7f23f1085bf76198757ec6fd4c912fbcfedcc1621459"
+    },
+    {
+      "id": "insights-graph-delete-asserted",
+      "sha256": "2db27d3fcc883b1694ea60becc93384411b552d69940db6297ac409cbbd7c850"
+    },
+    {
+      "id": "insights-graph-delete-conflict",
+      "sha256": "c440edd6477a2ad6b8682bfb7ed775e4a8b4af3ae9a39e6f82559aa66f7143db"
+    },
+    {
+      "id": "insights-graph-delete-empty",
+      "sha256": "0171bd4de7856992a4630b58d7f13148ad2b0892b172333b1a1a84ed521be9eb"
+    },
+    {
+      "id": "insights-graph-delete-unverified",
+      "sha256": "b0b22da7417dcf61dd1e810987121509e1f35c2755ff95df547d2078146982cf"
+    },
+    {
+      "id": "insights-graph-legacy-citation-fenced",
+      "sha256": "c158b42c1d333b1720dfe999d86407d3db050e4e44aa9767db393012789ecc6d"
+    },
+    {
+      "id": "insights-graph-legacy-delete",
+      "sha256": "5cbdbe8d5f9515d4b715ab81e68c63e1a3b4e0f8a3e82611f696ce73e5c27144"
+    },
+    {
+      "id": "insights-graph-legacy-extra-field",
+      "sha256": "dfe2fdbbd8c1b4fd2d6f86f5e77256ee90d7013513c56561334ada5b4d350486"
+    },
+    {
+      "id": "insights-graph-legacy-read",
+      "sha256": "733212f2d1634366d5d70c16c37d0156134a3050fb6649a1383f7f8ce1e6ca75"
+    },
+    {
+      "id": "insights-wrapped-bad-year",
+      "sha256": "1a26a52afa4308e40c92efee94cb0e05da200515c08fa3b782061eb2f5109196"
+    },
+    {
+      "id": "insights-wrapped-error",
+      "sha256": "10e975d1b5ec40d6cfd1485a7cb90d1c4de5a7cbda832deefe179c85db068f28"
+    },
+    {
+      "id": "insights-wrapped-missing",
+      "sha256": "12e1883163a9554664c0776db2503c086e12adcfb671d11eef652874bf51c614"
+    },
+    {
+      "id": "insights-wrapped-processing",
+      "sha256": "865fc7897bf14b01ce3ddb1565a31e67f24d4a92fc93f589367968092fa09991"
+    },
+    {
+      "id": "insights-wrapped-read-deletion-fence",
+      "sha256": "27739da13968b28bf09ed3a0f6fd7333e1b8553f58e8623722d893bfbb2b84f5"
+    }
+  ],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/advice.py": "0ca0db9717104d99ada0e6994eb8588cf50c8fa8e4e5ea7f739d3032a75cb459",
+    "backend/database/knowledge_graph.py": "8159c4704a4b6f4a632d1cb22d816d8e8f4a6b79b6f01862067e81e71445aace",
+    "backend/database/wrapped.py": "a2e981bc025fbd0690312a0499691a95a950a0bd58b3a2afe1f5cefb95c570fa",
+    "backend/routers/advice.py": "5552b4122912de600a3428df6d55011f48dee285ced60b3c3f2aa8f1692b1009",
+    "backend/routers/knowledge_graph.py": "d458b88e9a3f2aafbd732c0948a657aa3fb7b1bc718f3c57a36f3e189df33d0c",
+    "backend/routers/wrapped.py": "1aeb63f785789ecd2790850899c42166b5937bf8875763e4bcbaafc7f87c8538",
+    "backend/utils/memory/canonical_graph.py": "f5618580a46fe189fc615f5f6172b30cf72e4074d2252e91f2297ca9435ffb16"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "insights"
+}

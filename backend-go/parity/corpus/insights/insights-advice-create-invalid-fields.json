@@ -1,0 +1,103 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-31T01:02:03Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "insights-advice-create-invalid-fields",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "insights.advice_create",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "min_length": 1
+          },
+          "input": "",
+          "loc": [
+            "body",
+            "content"
+          ],
+          "msg": "String should have at least 1 character",
+          "type": "string_too_short"
+        },
+        {
+          "input": 7,
+          "loc": [
+            "body",
+            "category"
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        },
+        {
+          "input": "unavailable",
+          "loc": [
+            "body",
+            "confidence"
+          ],
+          "msg": "Input should be a valid number, unable to parse string as a number",
+          "type": "float_parsing"
+        },
+        {
+          "input": false,
+          "loc": [
+            "body",
+            "current_activity"
+          ],
+          "msg": "Input should be a valid string",
+          "type": "string_type"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "insights",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-insights"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "category": 7,
+      "confidence": "unavailable",
+      "content": "",
+      "current_activity": false
+    },
+    "method": "POST",
+    "path": "/v1/advice",
+    "query": []
+  }
+}

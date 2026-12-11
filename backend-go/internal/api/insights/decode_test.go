@@ -25,6 +25,10 @@ func TestAdviceInput(t *testing.T) {
 			t.Fatalf("expected status %d, got %v", tc.status, got)
 		}
 	}
+	_, badJSON := decodeDraft(apix.Input{Body: []byte(`{"content":`)})
+	if badJSON == nil || badJSON.Status != 422 || badJSON.Reason != apix.ReasonBadJSON {
+		t.Fatalf("malformed JSON = %v", badJSON)
+	}
 	patch, err := decodePatch(apix.Input{Path: func(string) string { return " a1 " }, Body: []byte(`{"is_read":"false"}`)})
 	if err != nil || patch.ID != "a1" || patch.IsRead == nil || *patch.IsRead {
 		t.Fatalf("patch = %+v, %v", patch, err)

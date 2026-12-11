@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2025-12-31T01:02:03Z",
     "firestore": {},
@@ -10,11 +11,85 @@
   "normalize": [
     "generated-id"
   ],
+  "python": {
+    "commit": "8d0a2f9dfca241a52f229abce80ab4c127ff588a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
-    "insights.advice_create"
+    "insights.advice_create",
+    "D1"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "category": "other",
+      "confidence": 0.5,
+      "content": "Take a walk.",
+      "context_summary": null,
+      "created_at": "2025-12-31T01:02:03Z",
+      "current_activity": null,
+      "id": "9e25de38-cfad-471e-92be-e68708bbe876",
+      "is_dismissed": false,
+      "is_read": false,
+      "reasoning": null,
+      "source_app": null,
+      "updated_at": "2025-12-31T01:02:03Z"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-insights/advice/9e25de38-cfad-471e-92be-e68708bbe876": {
+        "fields": {
+          "category": {
+            "stringValue": "other"
+          },
+          "confidence": {
+            "doubleValue": 0.5
+          },
+          "content": {
+            "stringValue": "Take a walk."
+          },
+          "context_summary": {
+            "nullValue": null
+          },
+          "created_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          },
+          "current_activity": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "9e25de38-cfad-471e-92be-e68708bbe876"
+          },
+          "is_dismissed": {
+            "booleanValue": false
+          },
+          "is_read": {
+            "booleanValue": false
+          },
+          "reasoning": {
+            "nullValue": null
+          },
+          "source_app": {
+            "nullValue": null
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-31T01:02:03Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "insights",
   "when": {
     "headers": [

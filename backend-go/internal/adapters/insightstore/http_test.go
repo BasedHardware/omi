@@ -158,12 +158,15 @@ func TestCanonicalGraphHTTP(t *testing.T) {
 		t.Fatalf("absent head header = %q", got)
 	}
 	f.put(t, "memory_state/head", head(1))
-	for _, id := range []string{"a", "b", "c"} {
+	for _, id := range []string{"a", "b", "c", "d"} {
 		item := record{"uid": testOwner, "memory_id": id, "account_generation": 1, "status": "active",
 			"tier": "long_term", "processing_state": "processed", "source_state": "active",
 			"updated_at": f.now, "promotion": record{}, "content": "Synthetic  " + id, "sensitivity_labels": []string{}}
-		if id == "c" {
+		switch id {
+		case "c":
 			item["sensitivity_labels"] = []string{"credential"}
+		case "d":
+			item["sensitivity_labels"] = []string{"minor"}
 		}
 		f.put(t, "memory_items/"+id, item)
 	}
@@ -219,6 +222,32 @@ func TestLegacyGraphAndDelete(t *testing.T) {
 	}
 	assertBody(t, f.request(t, testOwner, http.MethodDelete, path, "", 200), `"status":"deleted"`)
 	assertBody(t, f.request(t, testOwner, http.MethodGet, path, "", 200), `"node_count":0`)
+}
+
+func TestLegacyGraphDeleteBatchesNodesAndEdges(t *testing.T) {
+	t.Parallel()
+	f := fixture(t)
+	const root = "users/" + testOwner
+	for first := 0; first < batchSize+1; first += 250 {
+		bulk := f.b.Raw.BulkWriter(t.Context())
+		for i := first; i < min(batchSize+1, first+250); i++ {
+			path := fmt.Sprintf("%s/knowledge_nodes/node-%03d", root, i)
+			if _, err := bulk.Set(f.b.Raw.Doc(path), record{"label": "Synthetic"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bulk.End()
+	}
+	f.put(t, "knowledge_edges/edge", record{"source_id": "node-000", "target_id": "node-500"})
+
+	result := f.request(t, testOwner, http.MethodDelete, "/v1/knowledge-graph", "", 200)
+	assertBody(t, result, `"status":"deleted"`)
+	for _, collection := range []string{"knowledge_nodes", "knowledge_edges"} {
+		rows, err := f.b.Raw.Doc(root).Collection(collection).Limit(1).Documents(t.Context()).GetAll()
+		if err != nil || len(rows) > 0 {
+			t.Fatalf("%s after delete: %d row(s), %v", collection, len(rows), err)
+		}
+	}
 }
 
 func TestStoreDeletionFence(t *testing.T) {
