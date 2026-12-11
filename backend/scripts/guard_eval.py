@@ -647,7 +647,8 @@ def backend_points(telemetry, metric, resource, labels, start, end, *, delta=Tru
                 if not start < minute <= end or minute % 60 or key in seen_points:
                     raise ValueError("unexpected_backend_stage_point")
                 seen_points.add(key)
-                if delta and parse_time(interval["startTime"]) != minute - 60:
+                # Monitoring starts a delta point just after the previous one ends (21:13:00.001Z).
+                if delta and not minute - 60 <= parse_time(interval["startTime"]) < minute - 59:
                     raise ValueError("unexpected_backend_stage_interval")
                 yield minute, resource_labels, metric_labels, point["value"]
         token = response.get("nextPageToken")
@@ -663,8 +664,9 @@ def backend_points(telemetry, metric, resource, labels, start, end, *, delta=Tru
 def latency_buckets(distribution):
     """Count only buckets whose upper bound proves every request took under 5s."""
     options = distribution["bucketOptions"]
-    counts = [int(value) for value in distribution["bucketCounts"]]
-    total = int(distribution["count"])
+    # Monitoring omits zero-valued fields: a minute with no samples has neither key.
+    counts = [int(value) for value in distribution.get("bucketCounts", [])]
+    total = int(distribution.get("count", 0))
     if "explicitBuckets" in options:
         bounds = options["explicitBuckets"]["bounds"]
     elif "exponentialBuckets" in options:
@@ -801,7 +803,15 @@ class BackendStageGuard:
                 not set(traffic) <= observed
                 or not 0 < active < BACKEND_ACTIVE_LIMIT
                 or total < self.policy["minimum_requests"]
-                or fast * 100 < total * 99
+                # A tenth of healthy production requests run past 5s (streams), so
+                # the candidate is held to its comparator, not to an absolute share.
+                or compare(
+                    Population(total, total - fast, 0),
+                    Population(other_total, other_total - other_fast, 0),
+                    self.policy,
+                    self.policy["alpha"],
+                )["verdict"]
+                != "PASS"
                 or compare(
                     Population(total, errors, 0),
                     Population(other_total, other_errors, 0),

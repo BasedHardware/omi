@@ -445,14 +445,119 @@ def test_backend_stage_rejects_cold_latency_and_requires_each_minute(monkeypatch
     guard = guard_eval.BackendStageGuard(lambda: None, 'backend-new', 'backend-old', {'backend-old': 100})
     healthy_edge = guard_eval.Population(5000, 0, 0)
     coverage = {'backend-old', 'backend-new'}
-    guard.baseline = (5000, 5000, 0), 20, healthy_edge
-    healthy = ({'backend-new': (500, 495, 0), 'backend-old': (4500, 4499, 0)}, 25, coverage, healthy_edge)
-    cold = ({'backend-new': (500, 494, 0), 'backend-old': (4500, 4499, 0)}, 25, coverage, healthy_edge)
+    guard.baseline = (5000, 4550, 0), 20, healthy_edge
+    # Production keeps about 9% of requests past 5s (streams); the donor sets the bar.
+    healthy = ({'backend-new': (500, 455, 0), 'backend-old': (4500, 4095, 0)}, 25, coverage, healthy_edge)
+    cold = ({'backend-new': (500, 400, 0), 'backend-old': (4500, 4095, 0)}, 25, coverage, healthy_edge)
     monkeypatch.setattr(guard, 'read', lambda *_: [healthy])
     guard.score({'backend-new': 10, 'backend-old': 90}, NOW, NOW + timedelta(minutes=1))
     monkeypatch.setattr(guard, 'read', lambda *_: [healthy, cold])
     with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
         guard.score({'backend-new': 10, 'backend-old': 90}, NOW, NOW + timedelta(minutes=2))
+    # Without the donor in traffic the saved baseline is the comparator.
+    monkeypatch.setattr(
+        guard, 'read', lambda *_: [({'backend-new': (5000, 4550, 0)}, 25, {'backend-new'}, healthy_edge)]
+    )
+    guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+    monkeypatch.setattr(
+        guard, 'read', lambda *_: [({'backend-new': (5000, 4000, 0)}, 25, {'backend-new'}, healthy_edge)]
+    )
+    with pytest.raises(RuntimeError, match='backend_stage_gate_failed'):
+        guard.score({'backend-new': 100}, NOW, NOW + timedelta(minutes=1))
+
+
+STAGE_MINUTE = int(datetime(2026, 12, 11, 21, 14, tzinfo=timezone.utc).timestamp())
+
+
+class MonitoringPages:
+    """Monitoring v3 timeSeries.list answers in the shape production returns."""
+
+    project, region = 'based-hardware', 'us-central1'
+
+    def __init__(self, series):
+        self.series = series
+        self.monitoring_pages_left = 8
+
+    def request(self, url, params):
+        metric = params['filter'].split('"')[1]
+        revision = params['filter'].partition('revision_name = "')[2].partition('"')[0]
+        return {
+            'timeSeries': [
+                row
+                for row in self.series
+                if row['metric']['type'] == metric
+                and (not revision or row['resource']['labels'].get('revision_name') == revision)
+            ]
+        }
+
+
+def monitoring_series(metric, resource, resource_labels, metric_labels, value, *, start='2026-12-11T21:13:00.001Z'):
+    resource_labels = dict(resource_labels, project_id='based-hardware')
+    interval = {'startTime': start, 'endTime': '2026-12-11T21:14:00Z'}
+    return {
+        'metric': {'type': metric, 'labels': metric_labels},
+        'resource': {'type': resource, 'labels': resource_labels},
+        'points': [{'interval': interval, 'value': value}],
+    }
+
+
+def backend_stage_series(**overrides):
+    revision = {'location': 'us-central1', 'service_name': 'backend', 'revision_name': 'backend-old'}
+    buckets = {'exponentialBuckets': {'numFiniteBuckets': 168, 'growthFactor': 1.1, 'scale': 10}}
+    counts = ['0'] * 60 + ['90'] + ['0'] * 20 + ['10']  # 90 near 3s, 10 near 22s.
+
+    def latency(code, value):
+        return monitoring_series(
+            guard_eval.BACKEND_LATENCY, 'cloud_run_revision', revision, {'response_code': code}, value, **overrides
+        )
+
+    return [
+        latency('200', {'distributionValue': {'count': '100', 'bucketOptions': buckets, 'bucketCounts': counts}}),
+        # A code with no samples in the minute: Monitoring omits count and bucketCounts.
+        latency('201', {'distributionValue': {'bucketOptions': buckets}}),
+        latency('503', {'distributionValue': {'count': '2', 'bucketOptions': buckets, 'bucketCounts': ['2']}}),
+        monitoring_series(
+            guard_eval.ACTIVE_INSTANCES,
+            'cloud_run_revision',
+            revision,
+            {'state': 'active'},
+            {'int64Value': '16'},
+            start='2026-12-11T21:14:00Z',
+        ),
+        monitoring_series(
+            'loadbalancing.googleapis.com/https/request_count',
+            'https_lb_rule',
+            {'backend_target_name': guard_eval.BACKEND_EDGE},
+            {'response_code': '200'},
+            {'int64Value': '101'},
+            **overrides,
+        ),
+        monitoring_series(
+            'loadbalancing.googleapis.com/https/request_count',
+            'https_lb_rule',
+            {'backend_target_name': guard_eval.BACKEND_EDGE},
+            {'response_code': '429'},
+            {'int64Value': '3'},
+            **overrides,
+        ),
+    ]
+
+
+def test_backend_stage_reads_the_monitoring_answer_production_returns():
+    ((arms, active, observed, edge),) = guard_eval.backend_stage_metrics(
+        MonitoringPages(backend_stage_series()), ('backend-old',), STAGE_MINUTE - 60, STAGE_MINUTE
+    )
+    assert arms == {'backend-old': (102, 92, 2)}
+    assert (active, observed) == (16, {'backend-old'})
+    assert (edge.requests, edge.errors) == (104, 3)
+
+
+@pytest.mark.parametrize('start', ['2026-12-11T21:12:59.999Z', '2026-12-11T21:13:01Z', '2026-12-11T21:12:00.001Z'])
+def test_backend_stage_rejects_a_delta_point_that_is_not_one_minute(start):
+    with pytest.raises(ValueError, match='unexpected_backend_stage_interval'):
+        guard_eval.backend_stage_metrics(
+            MonitoringPages(backend_stage_series(start=start)), ('backend-old',), STAGE_MINUTE - 60, STAGE_MINUTE
+        )
 
 
 def test_backend_latency_does_not_count_a_bucket_crossing_five_seconds():
