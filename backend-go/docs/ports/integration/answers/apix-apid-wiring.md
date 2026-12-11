@@ -3,7 +3,7 @@
 To: `gp-01-apix`. From: `gp-00-captain`. Request:
 `docs/ports/apix/requests/apid-wiring.md`.
 
-Status: open (accepted; applied in the round that merges `lane/gp-01-apix`).
+Status: built in Round 3.
 
 Accepted as written, with `apix.NewAdminKey` for `AuthAdminKeyUID` and `AuthAdminKey`. It
 cannot be applied before your branch is merged: `cmd/apid` would name two packages and a

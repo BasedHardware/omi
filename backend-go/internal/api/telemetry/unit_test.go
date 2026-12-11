@@ -52,6 +52,10 @@ func TestEveryRouteStatesAFullPolicy(t *testing.T) {
 		if signed != (route.Verify != nil) {
 			t.Errorf("%s: a verifier belongs to a signed-token route and only to one", key)
 		}
+		if key == "POST /v1/mobile/feedback" &&
+			(!slices.Contains(p.Auth, apix.AuthFirebaseUser) || !slices.Contains(p.Auth, apix.AuthAdminKeyUID)) {
+			t.Errorf("%s: want both user authentication classes, got %v", key, p.Auth)
+		}
 		user := slices.Contains(p.Auth, apix.AuthFirebaseUser)
 		if user != (p.Deletion == apix.GateEnforced) {
 			t.Errorf("%s: the deletion gate is enforced exactly for app-user routes", key)

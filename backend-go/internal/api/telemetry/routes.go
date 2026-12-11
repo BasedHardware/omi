@@ -100,7 +100,6 @@ func (u *unit) clientRoutes() []apix.Route {
 // userRoutes are routes 8 to 12: feedback, CSAT and the unsubscribe link.
 func (u *unit) userRoutes() []apix.Route {
 	feedback := userPolicy(apix.DomainConversations, smallBody, "X-App-Platform", "X-App-Version", "X-App-Build")
-	feedback.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	feedback.RateLimit = apix.RateLimit{
 		Name: "memories:modify", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
 	}
