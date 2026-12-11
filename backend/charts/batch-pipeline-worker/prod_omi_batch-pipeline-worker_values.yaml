@@ -15,6 +15,9 @@ dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"
 stage: prod
+podMonitoring:
+  # GMP only. Local Prometheus keeps all buckets and the worker_flight HPA input.
+  dropMetrics: 'omi_batch_pipeline_(stage_seconds_bucket|inter_upload_gap_seconds(_(bucket|sum|count|created))?)'
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
 # Floor 12 (2026-12-01, superseding floor 6 of 2026-11-20): the weekday peak

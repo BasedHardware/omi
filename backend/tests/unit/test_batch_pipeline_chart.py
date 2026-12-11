@@ -4,6 +4,7 @@ from pathlib import Path
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -484,6 +485,26 @@ def render_prod(*extra):
 
 def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
+
+
+def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    monitors = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'PodMonitoring')
+    for name in ('synthetic-worker', 'synthetic-worker-t4', 'synthetic-worker-borrow'):
+        (endpoint,) = monitors[name]['spec']['endpoints']
+        assert endpoint['interval'] == '15s'
+        (rule,) = endpoint['metricRelabeling']
+        assert rule['action'] == 'drop' and rule['sourceLabels'] == ['__name__']
+        drops = re.compile(rule['regex']).fullmatch
+        assert drops('omi_batch_pipeline_stage_seconds_bucket')
+        for suffix in ('sum', 'count'):
+            assert not drops('omi_batch_pipeline_stage_seconds_' + suffix)
+        for suffix in ('bucket', 'sum', 'count'):
+            assert drops('omi_batch_pipeline_inter_upload_gap_seconds_' + suffix)
+            assert not drops('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
+        assert not drops('omi_batch_pipeline_sampler_observed_at_seconds')
+        assert not drops('omi_batch_pipeline_metrics_refreshed_at_seconds')
 
 
 def test_production_cutover_preserves_single_od_hpa_min12_max24():
