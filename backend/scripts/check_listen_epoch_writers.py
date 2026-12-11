@@ -563,6 +563,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Writes repair cursors and prunes custody receipts. 'deleted' is a progress-dict key (:1158). Discovery filters status=='completed' (:300).",
     ),
+    'backend/utils/batch_pipeline/retention.py::_cleanup_one': _writer(
+        NOT_LIVE,
+        "Writes or deletes only the batch-pipeline artifact receipt (artifact.reference in {namespace}_artifacts). 'deleted' is a key of the pass tally Counter, not a document field (SCA-7909).",
+    ),
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',

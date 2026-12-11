@@ -12407,7 +12407,7 @@
     "pairingRemoveDevice": "Alisin sa Omi",
     "pairingRemoveDeviceFailed": "Hindi maalis ang device na ito. Subukan ulit, o alisin ito sa Mga Setting > Omi > Mga Accessory.",
     "pairingPairNewDevice": "Magpares ng Bagong Device",
-    "pairingNewDeviceHint": "Wala sa listahan? I-on ito, ilapit sa iyong phone, at ipares bilang bagong device.",
+    "pairingNewDeviceHint": "Ang mga device na naka-set up na sa teleponong ito ay nakalista sa itaas at hindi lalabas kapag magpa-pair ka ng bago. Wala sa listahan? I-on ito, hawakan nang malapit sa iyong telepono, tapos i-pair.",
     "voiceSetupTitle": "Turuan si Omi na kumilala ng mga boses",
     "voiceSetupProgress": "{done}/{total} tapos na",
     "voiceSetupReadyTitle": "Naka-on ang pagkilala sa boses",

@@ -1,0 +1,96 @@
+{{- $labels := dict "app.kubernetes.io/name" "listend" "app.kubernetes.io/instance" .Release.Name }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  {{- if or (not .Values.autoscaling.enabled) (eq (int .Values.replicaCount) 0) }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ toYaml $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: listend
+          image: {{ .Values.image | quote }}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+          env:
+            - {name: LISTEND_UPSTREAM, value: {{ .Values.upstream | quote }}}
+            - {name: LISTEND_EDGE_PERCENT, value: {{ .Values.edgePercent | quote }}}
+            - {name: LISTEND_FIREBASE_PROJECT, value: {{ .Values.firebaseProject | quote }}}
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  {{- if .Values.negName }}
+  annotations:
+    cloud.google.com/neg: {{ dict "exposed_ports" (dict "8080" (dict "name" .Values.negName)) | toJson | quote }}
+  {{- end }}
+spec:
+  selector: {{ toYaml $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+{{- if gt (int .Values.replicaCount) 0 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+{{- if .Values.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}
+  minReplicas: {{ .Values.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.cpuUtilization }}
+{{- end }}
+{{- end }}
+{{- if .Values.podMonitoring }}
+---
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  endpoints:
+    - {port: http, path: /metrics, interval: 15s}
+{{- end }}
