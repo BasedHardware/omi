@@ -1,0 +1,145 @@
+package speakerstore
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/speakers"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+)
+
+// Objects reads only metadata and issues signed GET URLs for one speech-profiles bucket.
+type Objects interface {
+	Exists(context.Context, string) (bool, error)
+	List(context.Context, string) ([]string, error)
+	SignGET(context.Context, string, time.Duration) (string, error)
+}
+
+// Profile reads the profile metadata with the shared Python Redis keys.
+type Profile struct {
+	objects Objects
+	cache   *redisx.Client
+}
+
+// NewProfile creates the S4 adapter. Nil objects denotes an unconfigured bucket.
+func NewProfile(objects Objects, cache *redisx.Client) *Profile {
+	return &Profile{objects: objects, cache: cache}
+}
+
+const signatureTTL = time.Hour
+
+// Status checks existence, reads the duration, signs each sample, then gets the profile URL.
+func (p *Profile) Status(ctx context.Context, call apix.Call) (speakers.SpeechStatus, error) {
+	var result speakers.SpeechStatus
+	if p.objects == nil {
+		return result, nil
+	}
+	if p.cache == nil {
+		return result, errors.New("speakerstore: profile cache unavailable")
+	}
+	if err := call.Err(); err != nil {
+		return result, err
+	}
+	owner := call.Tenant()
+	path := owner + "/speech_profile.wav"
+	hasProfile, err := p.objects.Exists(ctx, path)
+	if err != nil {
+		return result, err
+	}
+	result.HasProfile = hasProfile
+	if hasProfile {
+		result.DurationSeconds = p.duration(ctx, owner)
+	}
+	samples, err := p.signedSamples(ctx, call, owner)
+	if err != nil {
+		return result, err
+	}
+	result.SampleCount = len(samples)
+	existsForURL, err := p.objects.Exists(ctx, path)
+	if err != nil || !existsForURL {
+		return result, err
+	}
+	url, err := p.signed(ctx, call, path)
+	result.URL = &url
+	return result, err
+}
+
+func (p *Profile) duration(ctx context.Context, owner string) float64 {
+	value, err := p.cache.Do(ctx, "GET", "users:"+owner+":speech_profile_duration")
+	if err != nil {
+		return 0
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(value.Str), 64)
+	if err != nil {
+		return 0
+	}
+	return seconds
+}
+
+func (p *Profile) signedSamples(ctx context.Context, call apix.Call, owner string) ([]string, error) {
+	paths, err := p.objects.List(ctx, owner+"/additional_profile_recordings/")
+	if err != nil {
+		return nil, err
+	}
+	urls := make([]string, 0, len(paths))
+	for _, path := range paths {
+		signed, err := p.signed(ctx, call, path)
+		if err != nil {
+			return nil, err
+		}
+		urls = append(urls, signed)
+	}
+	return urls, nil
+}
+
+func (p *Profile) signed(ctx context.Context, call apix.Call, path string) (string, error) {
+	if err := call.Err(); err != nil {
+		return "", err
+	}
+	key := "urls:" + path
+	value, err := p.cache.Do(ctx, "GET", key)
+	if err != nil {
+		return "", err
+	}
+	if value.Str != "" {
+		if !utf8.ValidString(value.Str) {
+			return "", errors.New("speakerstore: invalid cached URL encoding")
+		}
+		return value.Str, nil
+	}
+	signed, err := p.objects.SignGET(ctx, path, signatureTTL)
+	if err != nil {
+		return "", err
+	}
+	if err := call.Err(); err != nil {
+		return "", err
+	}
+	// The cache expires one second before the URL. Python ignores capacity,
+	// authentication and connectivity failures, but propagates other rejections.
+	_, cacheErr := p.cache.Do(ctx, "SET", key, signed, "EX", strconv.FormatInt(int64(signatureTTL/time.Second)-1, 10))
+	if cacheErr != nil && !cacheWriteFailOpen(cacheErr) {
+		return "", cacheErr
+	}
+	return signed, nil
+}
+
+func cacheWriteFailOpen(err error) bool {
+	failure, ok := errors.AsType[*redisx.CallError](err)
+	if !ok {
+		return false
+	}
+	if failure.Kind == redisx.KindTransient {
+		return true
+	}
+	switch failure.Code {
+	case "OOM", "NOAUTH", "WRONGPASS", "LOADING":
+		return true
+	default:
+		return false
+	}
+}

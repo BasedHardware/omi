@@ -1,0 +1,32 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-shown-existing",
+  "rules": [
+    "sp.shown"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-speakers/speaker_tag_prompts/state": {"fields": {"first_shown_at": {"timestampValue": "2026-01-02T01:00:00Z"}, "shown_sets": {"integerValue": "1"}}}
+    },
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/speaker-tag-prompts/shown",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ],
+    "json": {}
+  },
+  "normalize": [],
+  "then": null
+}

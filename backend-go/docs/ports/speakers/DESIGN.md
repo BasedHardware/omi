@@ -267,7 +267,7 @@ Recommendation: Wave 4 serves Slice 1 only. Slice 2 is re-scoped once S2-G2 and 
 | in-process embedding cache | memory | embedding client | same pod | 1800 s, 2048 entries (`utils/speakers/embedding_cache.py:16-17`) |
 | STT circuit state | memory, per pod | the streaming client | S2 | process lifetime |
 
-### Crash, race and partial-failure table (Go rules)
+### Crash and race table
 
 | Point | Durable | Finisher | Required result |
 | --- | --- | --- | --- |
