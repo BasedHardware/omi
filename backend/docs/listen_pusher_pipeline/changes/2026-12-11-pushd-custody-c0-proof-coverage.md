@@ -10,3 +10,9 @@ Everything ships dark: the coverage key stays `pusher` (today's exact query), th
 `PRODUCER_PROOF_FLOOR_REQUIRED` is `"0"`, and pushd refuses live custody until the key names pushd. Contract and
 activation order: [producer engines and proof coverage](../record-admission.md). Design: SCA-8598 custody rev 5;
 implementation SCA-8610.
+
+SCA-8631: the production provenance job now runs the deploy job's full input validation, from one shared
+`.github/scripts/validate_deploy_inputs.sh` checked out at the workflow SHA, before its first registry write. A
+dispatch the deploy job rejects (for example a preserve-live rollback with a baseline and a rollback receipt but no
+explicit prior digest) therefore never pushes or attests an image. `backend/tests/unit/test_deploy_input_validation.py`
+pins both the rejected dispatch and the validator-before-push ordering.
