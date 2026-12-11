@@ -214,6 +214,11 @@ internal/adapters/apiratelimit/  Limiter over redisx (EVAL of Python's script)
 
 Per-request order (contracts §2, with two clarifications recorded in the delta file): CORS (a preflight has no route); route and method match; request id; panic recovery; clock-skew check; deadline armed; body read under the bound; authentication; deletion gate; rate limit; handler; error mapping; one metric observation and one log line.
 
+`Route.Verify` receives the original body bytes for `AuthSignedToken` before the deletion
+gate. The route decoder receives the same bytes after admission. Other authenticators
+receive headers, path, and query. `BodyNone` skips the read, and a body over
+`Policy.MaxBodyBytes` returns 413 before verification.
+
 Ports `apix` declares for the binary to fill: `Authenticator` (per class), `Gate` (`Status(ctx, tenant) (Marker, error)`), `Limiter` (`Take(ctx, limit, key) (Count, error)`). `apix` imports `clock`, `docstore` (for `ErrOwnerDeleting` and `Live`), Prometheus and `idtoken`, and nothing else from the module.
 
 ETA: 12 hours of lane work from this commit (stubs 1 h, rules 2 h, shell 4 h, adapters 1.5 h, `apitest` 2.5 h, departure tests and report 1 h).

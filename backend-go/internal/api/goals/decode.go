@@ -56,14 +56,23 @@ func decodeRead(in apix.Input, op Query) (Read, *apix.Error) {
 		return r, err
 	case DailyScore, Scores:
 		if v, ok := query(in, "date"); ok {
-			if _, err := time.Parse(time.DateOnly, v); err != nil || strings.HasPrefix(v, "0000") {
-				return r, issue("value_error", "query", "date", v)
-			}
 			r.Date = v
+			return r, validateScoreDate(v)
 		}
 	case Current, Detail:
 	}
 	return r, nil
+}
+
+func validateScoreDate(value string) *apix.Error {
+	matched, err := regexp.MatchString(`^\d{4}-\d{2}-\d{2}$`, value)
+	if err != nil || !matched {
+		return issue("string_pattern_mismatch", "query", "date", value)
+	}
+	if _, err := time.Parse(time.DateOnly, value); err != nil || strings.HasPrefix(value, "0000") {
+		return Refuse(422, Validation, "Invalid date: expected a real YYYY-MM-DD date")
+	}
+	return nil
 }
 
 func parseEnded(in apix.Input) (bool, *apix.Error) {

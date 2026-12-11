@@ -99,7 +99,6 @@ const (
 	MutationUpdate
 	MutationToggle
 	MutationDelete
-	MutationDeleteConversation
 	MutationReorder
 	MutationSync
 	MutationAcceptShare
@@ -109,7 +108,7 @@ const (
 func Mutations() []Mutation {
 	return []Mutation{
 		MutationCreate, MutationCreateBatch, MutationUpdate, MutationToggle, MutationDelete,
-		MutationDeleteConversation, MutationReorder, MutationSync, MutationAcceptShare,
+		MutationReorder, MutationSync, MutationAcceptShare,
 	}
 }
 
@@ -128,8 +127,6 @@ func EffectsOf(m Mutation) []Effect {
 		return []Effect{EffectReminder, EffectFollowup, EffectDream, EffectShareCompletion}
 	case MutationDelete:
 		return []Effect{EffectVector, EffectReminder, EffectProactivity}
-	case MutationDeleteConversation:
-		return []Effect{EffectVector, EffectProactivity}
 	case MutationReorder:
 		return nil
 	default:

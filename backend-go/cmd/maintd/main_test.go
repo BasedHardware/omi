@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -203,12 +202,18 @@ func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T)
 	r.seed(t, "channel_link_proofs/proof-test-live", map[string]any{"uid": "uid-test-a", "expires_at": future})
 	r.seed(t, "users/uid-test-a/channel_waitlist/imessage", map[string]any{"expires_at": past})
 	r.seed(t, "users/uid-test-b/channel_waitlist/imessage", map[string]any{"expires_at": future})
+	stale := past.Add(-40 * 24 * time.Hour)
+	r.seed(t, "channel_identities/identity-test-silent", map[string]any{"active": false, "last_inbound_at": stale})
+	r.seed(t, "channel_identities/identity-test-silent/inbox/row-test-pending", map[string]any{"status": "pending"})
+	r.seed(t, "channel_identities/identity-test-current", map[string]any{"active": true, "uid": "uid-test-a"})
+	r.seed(t, "channel_identities/identity-test-current/inbox/row-test-done", map[string]any{"status": "done", "done_at": stale})
+	r.seed(t, "users/uid-test-a/inbox/row-test-foreign", map[string]any{"status": "done", "done_at": stale})
 
 	code, logs := r.run(t)
 	if code != exitOK {
 		t.Fatalf("exit %d, logs %s", code, logs)
 	}
-	for _, want := range []string{`"outcome":"success"`, `"proofs_removed":1`, `"waitlist_removed":1`, `"identities_examined":0`, `"retention_days":30`} {
+	for _, want := range []string{`"outcome":"success"`, `"proofs_removed":1`, `"waitlist_removed":1`, `"identities_removed":1`, `"inbox_removed":1`, `"retention_days":30`} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log line lacks %s: %s", want, logs)
 		}
@@ -220,6 +225,9 @@ func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T)
 		"channel_link_proofs/proof-test-old": false, "users/uid-test-a/channel_link_proofs/proof-test-old": false,
 		"channel_link_proofs/proof-test-live": true, "users/uid-test-a/channel_waitlist/imessage": false,
 		"users/uid-test-b/channel_waitlist/imessage": true,
+		"channel_identities/identity-test-silent":    false, "channel_identities/identity-test-silent/inbox/row-test-pending": false,
+		"channel_identities/identity-test-current": true, "channel_identities/identity-test-current/inbox/row-test-done": false,
+		"users/uid-test-a/inbox/row-test-foreign": true,
 	} {
 		if got := r.bench.Exists(t, path); got != want {
 			t.Errorf("%s exists = %v, want %v", path, got, want)
@@ -244,49 +252,6 @@ func TestMessagingCleanupSweepsItsTickOnceAndASecondRunAddsNothing(t *testing.T)
 	if !r.bench.Exists(t, "users/uid-test-c/channel_waitlist/imessage") {
 		t.Fatal("a second run of the same tick swept again")
 	}
-}
-
-func TestMessagingCleanupFailsClosedOnARowItCannotYetDeleteSafely(t *testing.T) {
-	t.Parallel()
-	r := openRig(t, true)
-	long := time.Now().Add(-40 * 24 * time.Hour)
-	r.seed(t, "channel_identities/identity-test-1", map[string]any{"active": false, "last_inbound_at": long})
-	r.seed(t, "channel_identities/identity-test-1/inbox/row-test-1", map[string]any{"status": "pending"})
-	r.seed(t, "channel_link_proofs/proof-test-old", map[string]any{"uid": "uid-test-a", "expires_at": long})
-	r.seed(t, "users/uid-test-a/channel_waitlist/imessage", map[string]any{"expires_at": long})
-
-	code, logs := r.run(t)
-	if code != exitFailed {
-		t.Fatalf("exit %d, want %d; logs %s", code, exitFailed, logs)
-	}
-	for _, want := range []string{`"outcome":"failure"`, `"cause":"messaging_cleanup_rejected"`, `"step":"identities"`, `"proofs_removed":1`, `"reason":"job_failed"`} {
-		if !strings.Contains(logs, want) {
-			t.Errorf("log lacks %s: %s", want, logs)
-		}
-	}
-	for path, want := range map[string]bool{
-		"channel_identities/identity-test-1": true, "channel_identities/identity-test-1/inbox/row-test-1": true,
-		"channel_link_proofs/proof-test-old": false, "users/uid-test-a/channel_waitlist/imessage": true,
-	} {
-		if got := r.bench.Exists(t, path); got != want {
-			t.Errorf("%s exists = %v, want %v", path, got, want)
-		}
-	}
-	snapshot, err := r.bench.Raw.Doc("channel_identities/identity-test-1").Get(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(mapKeys(snapshot.Data()), "cleanup_pending") {
-		t.Fatal("the identity was marked without the means to finish the purge")
-	}
-}
-
-func mapKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	return keys
 }
 
 func TestMessagingCleanupRefusesAQueueItWouldHaveToMigrate(t *testing.T) {

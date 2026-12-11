@@ -59,6 +59,10 @@ type GroupScan struct {
 	Offset int
 	// DocumentIDDescending reverses the document-path tie break.
 	DocumentIDDescending bool
+	// FullDocument opts a child scan out of field projection.
+	FullDocument bool
+	// StartPath bounds an ascending document-key child scan inclusively.
+	StartPath string
 }
 
 func (s GroupScan) validPage() bool {
@@ -92,7 +96,7 @@ func (s *Store) ScanCollection(ctx context.Context, scan GroupScan) ([]ScanRow, 
 }
 
 func (s *Store) scanProjected(ctx context.Context, scan GroupScan, group bool) ([]ScanRow, error) {
-	if !scan.validPage() || scan.Collection == "" || strings.Contains(scan.Collection, "/") || len(scan.Fields) == 0 {
+	if scan.FullDocument || scan.StartPath != "" || !scan.validPage() || scan.Collection == "" || strings.Contains(scan.Collection, "/") || len(scan.Fields) == 0 {
 		return nil, ErrPath
 	}
 	q := s.client.Collection(scan.Collection).Select(scan.Fields...)

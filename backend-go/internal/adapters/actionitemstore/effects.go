@@ -43,6 +43,9 @@ type EffectsMeta struct {
 	IDs []string `json:"ids"`
 	// Effects are the derived stores to reconcile, from rules.EffectsOf.
 	Effects []string `json:"effects"`
+	// VectorIDs restricts description edits to the rows named by the request.
+	// A missing list means every ID for jobs carrying the vector effect.
+	VectorIDs []string `json:"vector_ids,omitempty"`
 	// AdmittedAt is when the request was admitted. A worker that claims the job while it
 	// is still initializing yields until AdmittedAt plus EffectsSettleAfter.
 	AdmittedAt time.Time `json:"admitted_at"`
@@ -53,9 +56,11 @@ type EffectsMeta struct {
 
 // effectsPlan is what one write tells the effects protocol.
 type effectsPlan struct {
-	mutation rules.Mutation
-	ids      []string
-	marker   *time.Time
+	mutation    rules.Mutation
+	ids         []string
+	vectorIDs   []string
+	deduplicate bool
+	marker      *time.Time
 	// part distinguishes the jobs of one request that writes in several transactions.
 	part int
 }
@@ -81,10 +86,13 @@ func (s *Store) admitEffects(ctx context.Context, call apix.Call, plan effectsPl
 	}
 	names := make([]string, 0, len(effects))
 	for _, effect := range effects {
+		if effect == rules.EffectVector && (plan.mutation == rules.MutationUpdate || plan.mutation == rules.MutationSync) && len(plan.vectorIDs) == 0 {
+			continue
+		}
 		names = append(names, string(effect))
 	}
 	meta, err := json.Marshal(EffectsMeta{
-		IDs: plan.ids, Effects: names, AdmittedAt: s.clock.Now().UTC(), CompletionMarker: plan.marker,
+		IDs: plan.ids, Effects: names, VectorIDs: plan.vectorIDs, AdmittedAt: s.clock.Now().UTC(), CompletionMarker: plan.marker,
 	})
 	if err != nil {
 		return admission{}, fmt.Errorf("encode effects job: %w", err)
@@ -96,7 +104,7 @@ func (s *Store) admitEffects(ctx context.Context, call apix.Call, plan effectsPl
 	}
 	var admitted admission
 	err = s.queue.Tenant(ctx, tenant, func(scope *queue.Scope) error {
-		key, mine, recordErr := s.recordEffects(ctx, scope, job)
+		key, mine, recordErr := s.recordEffects(ctx, scope, job, plan.deduplicate)
 		admitted = admission{key: key, mine: mine}
 		return recordErr
 	})
@@ -145,10 +153,10 @@ func EffectsKey(call apix.Call, ids []string, part int) string {
 // the key's job already left admission, an earlier request with the same Idempotency-Key
 // finished; this request may still write something different, so it records a job of its
 // own under a fresh key.
-func (s *Store) recordEffects(ctx context.Context, scope *queue.Scope, job queue.NewJob) (key string, mine bool, err error) {
+func (s *Store) recordEffects(ctx context.Context, scope *queue.Scope, job queue.NewJob, deduplicate bool) (key string, mine bool, err error) {
 	job.Subject = job.Key
 	existing, inserted, err := scope.Enqueue(ctx, job)
-	if err != nil || inserted || existing.Initializing {
+	if err != nil || inserted || existing.Initializing || deduplicate {
 		return job.Key, inserted, err
 	}
 	suffix, err := s.cfg.NewID()

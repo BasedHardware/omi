@@ -1,0 +1,295 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "goals-canonical-create-bounded-metric",
+  "normalize": [],
+  "python": {
+    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "goals.create",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advice": null,
+      "created_at": "2026-01-02T03:04:05Z",
+      "current_value": 5.0,
+      "desired_outcome": "Read five books",
+      "ended_at": null,
+      "focus_rank": null,
+      "goal_id": "goal_9e448daaee19",
+      "goal_type": "GoalType.numeric",
+      "horizon_at": "2027-03-01T12:30:15.123456Z",
+      "id": "goal_9e448daaee19",
+      "is_active": true,
+      "latest_progress_sequence": 0,
+      "max_value": 5.0,
+      "metric": {
+        "current": 5.0,
+        "max": 5.0,
+        "min": 5.0,
+        "target": 5.0,
+        "type": "numeric",
+        "unit": "books"
+      },
+      "min_value": 5.0,
+      "source": "user",
+      "status": "background",
+      "success_criteria": [],
+      "target_value": 5.0,
+      "title": "Read five books",
+      "unit": "books",
+      "updated_at": "2026-01-02T03:04:05Z",
+      "why_it_matters": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-goals/goals/goal_9e448daaee19": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "current_value": {
+            "doubleValue": 5.0
+          },
+          "desired_outcome": {
+            "stringValue": "Read five books"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "goal_id": {
+            "stringValue": "goal_9e448daaee19"
+          },
+          "goal_type": {
+            "stringValue": "numeric"
+          },
+          "horizon_at": {
+            "timestampValue": "2027-03-01T12:30:15.123456Z"
+          },
+          "id": {
+            "stringValue": "goal_9e448daaee19"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "latest_progress_sequence": {
+            "integerValue": "0"
+          },
+          "max_value": {
+            "doubleValue": 5.0
+          },
+          "metric": {
+            "mapValue": {
+              "fields": {
+                "current": {
+                  "doubleValue": 5.0
+                },
+                "max": {
+                  "doubleValue": 5.0
+                },
+                "min": {
+                  "doubleValue": 5.0
+                },
+                "target": {
+                  "doubleValue": 5.0
+                },
+                "type": {
+                  "stringValue": "numeric"
+                },
+                "unit": {
+                  "stringValue": "books"
+                }
+              }
+            }
+          },
+          "min_value": {
+            "doubleValue": 5.0
+          },
+          "source": {
+            "stringValue": "user"
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "success_criteria": {
+            "arrayValue": {}
+          },
+          "target_value": {
+            "doubleValue": 5.0
+          },
+          "title": {
+            "stringValue": "Read five books"
+          },
+          "unit": {
+            "stringValue": "books"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "why_it_matters": {
+            "nullValue": null
+          }
+        }
+      },
+      "users/uid-test-goals/workflow_mutation_receipts/mutation_9e448daaee19872b4198d164b7bcb4f1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "request_hash": {
+            "stringValue": "eea7fd6963df98e5d858decbbe21322f2117ece9b7385eac363b9baacdccd1db"
+          },
+          "result": {
+            "mapValue": {
+              "fields": {
+                "account_generation": {
+                  "integerValue": "0"
+                },
+                "created_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "current_value": {
+                  "doubleValue": 5.0
+                },
+                "desired_outcome": {
+                  "stringValue": "Read five books"
+                },
+                "focus_rank": {
+                  "nullValue": null
+                },
+                "goal_id": {
+                  "stringValue": "goal_9e448daaee19"
+                },
+                "goal_type": {
+                  "stringValue": "numeric"
+                },
+                "horizon_at": {
+                  "timestampValue": "2027-03-01T12:30:15.123456Z"
+                },
+                "id": {
+                  "stringValue": "goal_9e448daaee19"
+                },
+                "is_active": {
+                  "booleanValue": true
+                },
+                "latest_progress_sequence": {
+                  "integerValue": "0"
+                },
+                "max_value": {
+                  "doubleValue": 5.0
+                },
+                "metric": {
+                  "mapValue": {
+                    "fields": {
+                      "current": {
+                        "doubleValue": 5.0
+                      },
+                      "max": {
+                        "doubleValue": 5.0
+                      },
+                      "min": {
+                        "doubleValue": 5.0
+                      },
+                      "target": {
+                        "doubleValue": 5.0
+                      },
+                      "type": {
+                        "stringValue": "numeric"
+                      },
+                      "unit": {
+                        "stringValue": "books"
+                      }
+                    }
+                  }
+                },
+                "min_value": {
+                  "doubleValue": 5.0
+                },
+                "source": {
+                  "stringValue": "user"
+                },
+                "status": {
+                  "stringValue": "background"
+                },
+                "success_criteria": {
+                  "arrayValue": {}
+                },
+                "target_value": {
+                  "doubleValue": 5.0
+                },
+                "title": {
+                  "stringValue": "Read five books"
+                },
+                "unit": {
+                  "stringValue": "books"
+                },
+                "updated_at": {
+                  "timestampValue": "2026-01-02T03:04:05Z"
+                },
+                "why_it_matters": {
+                  "nullValue": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ],
+      [
+        "Idempotency-Key",
+        "fixture-key"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "horizon_at": "2027-03-01T12:30:15.123456Z",
+      "metric": {
+        "current": 5,
+        "max": 5,
+        "min": 5,
+        "target": 5,
+        "type": "numeric",
+        "unit": "books"
+      },
+      "title": "Read five books"
+    },
+    "method": "POST",
+    "path": "/v1/goals/canonical",
+    "query": []
+  }
+}

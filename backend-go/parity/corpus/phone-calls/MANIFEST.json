@@ -2,43 +2,71 @@
   "cases": [
     {
       "id": "phone-calls-check-already-stored-protected",
-      "sha256": "4e0141c6556913bd31b053d11569ed3bf4669b304216f8dc45d59662a0d671f8"
+      "sha256": "b7a5a479523e229bf355242d9468911b525f19eee0c8ecc971fec0560c1e8e15"
     },
     {
       "id": "phone-calls-check-already-stored",
-      "sha256": "ca57e719696876b6179d3a9464f351284ee72ad3b5e5f3036e962ba61d97931c"
+      "sha256": "e2e51b7323f5e898889b992d6163a1d4f13663b9fdaeb17a344ca5a7c57f9460"
     },
     {
       "id": "phone-calls-check-body-missing-number",
-      "sha256": "37940fbf7f51df5ece94f369f7219cac70bd03145b2ff21137c314796fad8bc1"
+      "sha256": "4fdc07df07c1b35b87b30e89c7f89901fde64b9bf899bd167b19e512ffe7190d"
+    },
+    {
+      "id": "phone-calls-check-claim-at-the-limit",
+      "sha256": "2fd5abe1f53a5fb9f9af8ccb5ad5401e60539dacb9b530f41c1fa4b5e648f0a1"
     },
     {
       "id": "phone-calls-check-claim-expired",
-      "sha256": "5161554fd726d004cad3c6bd5d434185b2a53e8a4e0b53bc56b6643c8beeda4e"
+      "sha256": "461fa1b1faac29f2deb086755539fbdf63202f171436871aff4eabd805b346de"
     },
     {
       "id": "phone-calls-check-claim-undated",
-      "sha256": "24e7a7a846b5074a7960d831591cbe5c245499efe0b73a549f664ccf2d4df1ec"
+      "sha256": "073a1fa4269d8a125daa0b1322ae191588cf9fa76c9f40ff9ac4e53666e32c07"
+    },
+    {
+      "id": "phone-calls-check-claim-without-zone",
+      "sha256": "f149e83daef0b8f0084dccb9d2ef53db16865b8ea185be3a50f5a3358328321c"
     },
     {
       "id": "phone-calls-check-free-plan-refused",
-      "sha256": "01ec273e6ba3df490ae806e79f866276a5474bc24a000cf3d3243471af0b410c"
+      "sha256": "11bdba04b7988c8435b1550f347e1d536a681b671a1e9b7f1b4d4a9265136abc"
     },
     {
       "id": "phone-calls-check-no-claim",
-      "sha256": "c4fb331dc36107e076ea4980f539c90332f4f6de3ed231cae6a2347160f43119"
+      "sha256": "3a1a476b77be53298df213646bdce66e07efa5dde6961dfd16f6282480bd0e76"
+    },
+    {
+      "id": "phone-calls-check-not-yet-entered",
+      "sha256": "1b479eb824f9835f200f89b50b32c0a6a48fd1c1d0c853ce6e308b6590a9ac8d"
     },
     {
       "id": "phone-calls-check-other-users-claim",
-      "sha256": "358c150767b19fe71680509002d2f9dd4c0d806c2b68c44ad13990f43fda93f7"
+      "sha256": "a95ee779334fe8d54738547c952bc6c33c2b5a7e3b9fe38fbb5a488adb93cd68"
+    },
+    {
+      "id": "phone-calls-check-second-number-is-not-primary",
+      "sha256": "c279ffd05d6773c8664bf375d9bb1c71964646eb39cecf6453e6d3e2e834e4be"
+    },
+    {
+      "id": "phone-calls-check-twilio-unavailable",
+      "sha256": "d8482e93bf1cdc5a615d3a16b80a10ce48ba6cb71c3772cea7a7dd51d2818336"
+    },
+    {
+      "id": "phone-calls-check-verified-standard",
+      "sha256": "4506f8066e698a943d0404723aaed1bee0be198197a7abd6db8f93b6724365a6"
     },
     {
       "id": "phone-calls-d1-check-while-deleting",
-      "sha256": "f59cf73e1b390149c8ba8cf5aad971a24ebd272305567b316de0c68243ce14c3"
+      "sha256": "0e4a5a0e062dd47159cc039cf797358f5a15c76964030e70813cd664d046fb13"
     },
     {
       "id": "phone-calls-d1-remove-while-deleting",
       "sha256": "61cb861d7f42061d0fbd7f29cbd932ae00521cf708c83a544e84fcc02af5339d"
+    },
+    {
+      "id": "phone-calls-d1-twiml-while-deleting",
+      "sha256": "170af03a880f6611891c316a821e4fde51552f1ba21a56221ba9ab536fda4898"
     },
     {
       "id": "phone-calls-d1-verify-while-deleting",
@@ -46,19 +74,31 @@
     },
     {
       "id": "phone-calls-d5-list-unreadable",
-      "sha256": "5d03539e293246e650986c3e9eeaf572a564d20bebe60999ba4aa8256275e848"
+      "sha256": "745041d13251a505cf39f3b9f413e1bb6edb03623e3fa1d94612f7842375d492"
+    },
+    {
+      "id": "phone-calls-d5-twiml-unreadable",
+      "sha256": "7cea4c8bc379303f6b2885a46047ed0cdd0df111a3699015a9ce0c333601f3ae"
+    },
+    {
+      "id": "phone-calls-d7-verify-retry-no-result",
+      "sha256": "b30691771d15e282beb5a5ab39074e7ae20cc400ff5b380aecca09a120038392"
+    },
+    {
+      "id": "phone-calls-d7-verify-retry-same-key",
+      "sha256": "5315eda8ac7e321a063ae6f5218a30061844c7505904bb2946107b699a546f26"
     },
     {
       "id": "phone-calls-list-empty",
-      "sha256": "000b636002f55ac0a808984c0c21d90283c0a285b80dd444758757b96da63c6f"
+      "sha256": "bce165ab7399f10bd0db0784fcb8077ffc946f1a8fb74d97fef8f0ed5d52e41b"
     },
     {
       "id": "phone-calls-list-free-plan-refused",
-      "sha256": "75f7b3d3941f5f81051f8d0b288307d7c72141d9b7e0abdcbf6185992eabfe15"
+      "sha256": "c06211e60b1a37d0e93429c062080ae9917184d631d9fd28731a53c687646afd"
     },
     {
       "id": "phone-calls-list-free-with-quota",
-      "sha256": "f38227d2e55fb67b4582df5ac6eaf1e2b46f8e8f5b7b1d954a94692fd80aa81b"
+      "sha256": "dddabcc4720c1ddd1056499d51ca091f2fc6d2c47ef14949b0421050d267ef8f"
     },
     {
       "id": "phone-calls-list-no-credentials",
@@ -66,71 +106,211 @@
     },
     {
       "id": "phone-calls-list-other-owners-numbers-unseen",
-      "sha256": "ddc1775398a0d2f2bf5800cc2e169a249143eb6a583163077dae27fe13345d81"
+      "sha256": "cddf8322f425272c09eac3b5a6239f37df60b7bac673142757c6e767bfa76698"
     },
     {
       "id": "phone-calls-list-protected",
-      "sha256": "d77827b2387d77df8bfa63ff0d68ea34ad750e37a4e3c86dfa975f469bce34c0"
+      "sha256": "60326121fda006e5c03f7617cf260c5bed31f0fd58e4b09f54c0d7f3e749ef55"
     },
     {
       "id": "phone-calls-list-two-standard",
-      "sha256": "2ef766adfda8da9e616e7d616f9663a14554b90e2cbde2178ec57d30c9999040"
+      "sha256": "86a540ce1508498175342fe110a0f2ad6930c81de7f2e4deeb5f680648cce0b9"
+    },
+    {
+      "id": "phone-calls-p2-verify-other-claim-live",
+      "sha256": "2368efa2aef7beab837e6b4687b9946d4c0e018c7d1190a0235350e3eb4f1e6c"
+    },
+    {
+      "id": "phone-calls-p3-twiml-repeated-callsid",
+      "sha256": "2ae7bc1264740758eb09ccf45b82e99d7d0f6c1ec468de800cd5b6ad7e270706"
+    },
+    {
+      "id": "phone-calls-p4-check-enhanced-friendly-name",
+      "sha256": "2f04b64148bfa2907564a00e55540e8e71b6dd4495dcc537c4e6fda5c735d3d0"
+    },
+    {
+      "id": "phone-calls-remove-basic",
+      "sha256": "a89f5ff81fdd8ae89b288cd2d4b00b08e42d6ae71aed222e2bff3d26669ad8c7"
     },
     {
       "id": "phone-calls-remove-missing",
-      "sha256": "5a07a5715b90bca0a4d23d160f0495abf9b14c9710a24a5473b51382e23f9c56"
+      "sha256": "d877b79697fba1dbfeccc821771cb6f4b13291e3c0b94b10aa628e26f5f87031"
     },
     {
       "id": "phone-calls-remove-other-owners-number",
-      "sha256": "51cdfe4ea1690cadadf7d0b205395da04db51fbb6613d53fea09d66bd8406694"
+      "sha256": "c9b4a9ac23705f44c6c68435532b92d1a16e44d0590ba7f712c5b3c31d7b9a63"
+    },
+    {
+      "id": "phone-calls-remove-twilio-already-gone",
+      "sha256": "ea4689f54d861d1401e21748b063a08079142816828252a025c75b1a61ec9bfd"
+    },
+    {
+      "id": "phone-calls-remove-twilio-refuses",
+      "sha256": "ec31ebd072e52f20901afefe8438b90286c38117fe1ca9723d3daa5d2c905d78"
     },
     {
       "id": "phone-calls-remove-without-twilio-id",
-      "sha256": "10a27a2716ff5771d8dc3c4505794f7856fe3a8e2a78f3fd79115d1b29849a01"
+      "sha256": "310e292e3b430791089293be07491a683669729fe8e385b2dc6e5771d957bf31"
     },
     {
       "id": "phone-calls-token-free-plan-refused",
-      "sha256": "08e56436186f2e63f7334b90925295c1a0984a5764676d57f07063b6ec7883ac"
+      "sha256": "2a1fd69c24d3d3da85d45cf0d1e8ece4c5fa101bead252563357bfe1a711bfd5"
     },
     {
       "id": "phone-calls-token-no-number",
-      "sha256": "f90e088c9e1a35fcd51456cada82dd446a0a6901cdfe25a4ce8f0d6faa78aefa"
+      "sha256": "3c2b80fce6e658580b909e2d5257a573cc7644615bf953c90c1fa203a336d357"
+    },
+    {
+      "id": "phone-calls-twiml-caller-id-gone-at-twilio",
+      "sha256": "cc34c85678b17b1c61eb709afc7aee3673b854219998d3c340601626cf3e065d"
+    },
+    {
+      "id": "phone-calls-twiml-destination-not-e164",
+      "sha256": "0affa18322f74fc3824e842ca43c108f563a573b2cc77c1324ee293e237904ac"
+    },
+    {
+      "id": "phone-calls-twiml-destination-with-punctuation",
+      "sha256": "21cd95ea9c1da91bb4ab8794e7b6bd09671a79b6da7d6931f2d2ae7c2a7c75da"
+    },
+    {
+      "id": "phone-calls-twiml-free-destination-allowed",
+      "sha256": "7f4a7e3c4d8492c1e6bb76604c5cc1a0d8732c06c0a4743216e1f09d937995d0"
+    },
+    {
+      "id": "phone-calls-twiml-free-destination-not-allowed",
+      "sha256": "5058f2230e86bd10da6fa830193829f79b025da72fc8da8aba1e3bf8044d5e6c"
+    },
+    {
+      "id": "phone-calls-twiml-free-dial-is-counted",
+      "sha256": "f80c2c222eedae7f9e23b3bba849eb99d5e6b92744945d1660edecd8544ce28d"
+    },
+    {
+      "id": "phone-calls-twiml-free-first-call-of-the-month",
+      "sha256": "00e70c179e64e54fb8bcd539c23319dbcc82e4e68ab10f3c8132edddf89ed067"
+    },
+    {
+      "id": "phone-calls-twiml-free-limit-reached",
+      "sha256": "18a73f46bd91e8d4d57636bd78857b6db2a73bf7fbb6ac3e079e8f968c50a6a4"
+    },
+    {
+      "id": "phone-calls-twiml-free-no-time-limit",
+      "sha256": "902f327c0533fc34ff48f861c8b1c1c69ce949101ec27f3c6d9ec7bdae2e8034"
+    },
+    {
+      "id": "phone-calls-twiml-free-plan-off",
+      "sha256": "6a28599925d768f8667ad0c15428b7109bfdd9e682f426a9b46ac6f1feda9cff"
+    },
+    {
+      "id": "phone-calls-twiml-identity-without-prefix",
+      "sha256": "a893445803875bddcbd83804cbe4acfbbcb13e6a146122e0996e615440a74891"
+    },
+    {
+      "id": "phone-calls-twiml-multipart-refused",
+      "sha256": "3397f5c94f27ad2c6ea49a80f7729126be84e424f3b102561c94b7b5e2df6452"
+    },
+    {
+      "id": "phone-calls-twiml-no-caller-id",
+      "sha256": "15abc0ef065ea023f86b4492295f4133260cc2d3b8191d59cefe6060a0dbbac8"
+    },
+    {
+      "id": "phone-calls-twiml-no-destination",
+      "sha256": "2fd98d64c120e03652f0549047d74eb0b68ecf232b22347d22fc166a5fe6b439"
+    },
+    {
+      "id": "phone-calls-twiml-paid-dial",
+      "sha256": "76ef9b5cf0f814d810b3f513811bbce166fe3ef4ec903fc03535d340fbf366e5"
+    },
+    {
+      "id": "phone-calls-twiml-primary-among-two",
+      "sha256": "c45bf4b1bb282b8e7455f6193723b91031be227b7b5f59e67a32a5add9d4a541"
+    },
+    {
+      "id": "phone-calls-twiml-protected-owner",
+      "sha256": "6fdc7c447788260e0221154990a2c4aed57239825d0c734299d7b59687d21629"
+    },
+    {
+      "id": "phone-calls-twiml-signature-missing",
+      "sha256": "4ebb7def236dd2b6bc1a8962f88b33aa0ee44490ae7493691027c8e92685808e"
+    },
+    {
+      "id": "phone-calls-twiml-signature-of-other-fields",
+      "sha256": "97e8893506f519be3f8e4c7044f371313e3b0fad465ea8e70fbab18c93d25a14"
+    },
+    {
+      "id": "phone-calls-twiml-signature-of-other-token",
+      "sha256": "c436a3876a58435642d241fad7254613e63d978787e85b7b8ac3143318a6c892"
+    },
+    {
+      "id": "phone-calls-twiml-signature-wrong",
+      "sha256": "f2cacc64427f9fad720d7e95443f58c1153b8c2c15ce6c5123b0861a00dd6dcc"
     },
     {
       "id": "phone-calls-verify-already-verified-protected",
-      "sha256": "fe52b789fafd367adabec399e683eef6d45a675ba0d312132f87fda7e00dbce2"
+      "sha256": "def78e97069ce596437de4cd77dfd3b942b5ceafe6d6640af86748eab92b22c6"
     },
     {
       "id": "phone-calls-verify-already-verified-standard",
-      "sha256": "5ece8d3f3f98223fa84ac1e7e3c896f16254179c34274c21d28d5e66a2d83b21"
+      "sha256": "a75a83484bc077ff3371d3c935617ff42355185be3cfc18617a95cf1f9874701"
+    },
+    {
+      "id": "phone-calls-verify-basic",
+      "sha256": "7fb39f61718e6efc92de05071cb97ab0cdf6e958642fd22f64ed8b0d0e6ccd03"
     },
     {
       "id": "phone-calls-verify-body-missing-number",
-      "sha256": "0cb92bab5760343f985eee2cb0ae654cf6e69098bd74595787dbae4dce569381"
+      "sha256": "d2a24794274b487fd3bd0cc12b11330500d1e928e45c1d4b9128b8ef61aabb04"
     },
     {
       "id": "phone-calls-verify-free-plan-refused",
-      "sha256": "e3e9c1309a31e4a7405ff9e8517e670977dada03916bf8c6066ca558fd0a4249"
+      "sha256": "cd22be7b53e54ec68ace4827b8ca57e92eff54f0c947e015c6b5734bec7dfc5a"
     },
     {
       "id": "phone-calls-verify-free-quota-used-up",
-      "sha256": "6e6dbb23decb4d3525dd22af4161c07c93c9d80f12296d68eebe8646b4c21706"
+      "sha256": "46e883d5b6c6172449a8ad09c97e32028f03cddb5c8d554097edaeaa4224fb26"
+    },
+    {
+      "id": "phone-calls-verify-free-with-quota",
+      "sha256": "3e1f15886d5e1b53f2d7003630e5d497a7c3dc9e0b1c927a599ff26424af4523"
     },
     {
       "id": "phone-calls-verify-not-e164",
-      "sha256": "cd4c92d87c97e06ac0fd840e56ff69325f0abc79b36c59212ce696bc1fd743d4"
+      "sha256": "b06492d1822544a8c4f4e930614c563945e118e36a59badb1bf91f9722815e76"
     },
     {
       "id": "phone-calls-verify-number-not-a-string",
-      "sha256": "e03d378e5c2b77d7d87b7964ac995f305923c0280bd9ec1a176b3e44d61306ec"
+      "sha256": "76a584b5ff452e5566341a9c3131f43ae7b4f82ed3321ba965676df817c13452"
     },
     {
       "id": "phone-calls-verify-number-too-long",
-      "sha256": "6dc190d3072b9177534c160afede4a8b6fe28b03774b17e86423d5973c9d5697"
+      "sha256": "5ba503b0b79cdea6e54f9c525f7c70e8fb60aac8bc3fc3483be3556dffc0d657"
+    },
+    {
+      "id": "phone-calls-verify-other-claim-expired",
+      "sha256": "bc82ad83f508bbbb34a5c61d4e8f2bca0d441a1e4f86947c854ae33c35cc4b9b"
+    },
+    {
+      "id": "phone-calls-verify-own-claim-expired",
+      "sha256": "146a688ad2953a6bb797507fed5f2628acb995e95c0c1d00374b639b7d4c7e0c"
+    },
+    {
+      "id": "phone-calls-verify-padded-number",
+      "sha256": "76bd5772d0dd3be7f7445d9704160048b5a76e01632e0a8be6e0114d706ee551"
     },
     {
       "id": "phone-calls-verify-paid-period-ended",
-      "sha256": "03301052a19e324035936178f34a00d98ca00bb1ccc17326b7f8edf9563a842a"
+      "sha256": "9e653bb3d71f74b0744ba2c1269c2b5121bfa76d1c9847bc4e1f4bab0d06bd72"
+    },
+    {
+      "id": "phone-calls-verify-twilio-fails",
+      "sha256": "1a1b31c879efacbee9c4de490dbede7bdaf37f875d5fef29b028cb811d8ae447"
+    },
+    {
+      "id": "phone-calls-verify-twilio-holds-the-number",
+      "sha256": "cc3ad9d4c92b55f9fa06d9b7d75ff116a436656d1c89bb8496b2870ac0cc9963"
+    },
+    {
+      "id": "phone-calls-verify-twilio-validation-in-progress",
+      "sha256": "4ff06f2f6f33432469bb8021fc6adfa2ee2131e74bc1bf600aad6a9a6fa570be"
     }
   ],
   "python": {

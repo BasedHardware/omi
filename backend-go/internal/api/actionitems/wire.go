@@ -239,11 +239,6 @@ type deletedWire struct {
 	DeletedIDs   []string `json:"deleted_ids"`
 }
 
-type deletedCountWire struct {
-	Status       string `json:"status"`
-	DeletedCount int    `json:"deleted_count"`
-}
-
 type createdBatchWire struct {
 	ActionItems  []itemWire `json:"action_items"`
 	CreatedCount int        `json:"created_count"`

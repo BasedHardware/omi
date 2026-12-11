@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -132,8 +133,10 @@ func TestAPrintRunNeedsNoEnvironmentAndOpensNothing(t *testing.T) {
 	if err := run(t.Context(), []string{"-print-env", "-print-routes"}, envOf(nil), &out, quiet()); err != nil {
 		t.Fatalf("print run: %v\n%s", err, out.String())
 	}
-	if !strings.Contains(out.String(), "apid\tFIRESTORE_PROJECT\n") {
-		t.Fatalf("the process's own keys are missing:\n%s", out.String())
+	for _, key := range []string{"FIRESTORE_PROJECT", "ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"} {
+		if !strings.Contains(out.String(), "apid\t"+key+"\n") {
+			t.Errorf("the process key %s is missing:\n%s", key, out.String())
+		}
 	}
 	b := newBuilder(envOf(nil), quiet())
 	if err := printOnly(b, []mount{{name: "invoices", build: invoicesMount}}, io.Discard, true, true); err != nil {
@@ -303,5 +306,95 @@ func TestTheFlagDatabaseIsOptionalAndNeverTheProductionDefault(t *testing.T) {
 	prod["OMI_FLAGS_FIRESTORE_DATABASE"] = "omi-flags"
 	if cfg, err = readConfig(envOf(prod)); err != nil || cfg.flagStore.Database != "omi-flags" {
 		t.Fatalf("production with a named flag database: %+v %v", cfg.flagStore, err)
+	}
+}
+
+func TestUnfencedStartupFlags(t *testing.T) {
+	t.Parallel()
+	const cutover = "ACCOUNT_CUTOVER_ENFORCEMENT"
+	const directory = "DIRECTORY_ROUTING_MODE"
+	route := apix.Route{Method: "GET", Pattern: "/test", Policy: apix.Policy{Auth: []apix.AuthClass{apix.AuthFirebaseUser}}}
+	units := []mounted{{unit: apix.Unit{Routes: []apix.Route{route}}}}
+	for _, test := range []struct {
+		key, value string
+		refuse     bool
+	}{
+		{},
+		{cutover, "", false},
+		{cutover, "off", false},
+		{cutover, "0", false},
+		{cutover, "false", false},
+		{cutover, "no", false},
+		{cutover, "on", true},
+		{cutover, "unexpected", true},
+		{directory, "off", false},
+		{directory, "", true},
+		{directory, "OFF", true},
+		{directory, "shadow", true},
+		{directory, "unexpected", true},
+	} {
+		env := validEnv()
+		if test.key != "" {
+			env[test.key] = test.value
+		}
+		cfg, err := readConfig(envOf(env))
+		if err != nil {
+			t.Fatalf("readConfig: %v", err)
+		}
+		err = refuseUnfencedCutover(cfg, units)
+		if test.refuse && (err == nil || !strings.Contains(err.Error(), test.key)) {
+			t.Errorf("%s=%q: expected startup refusal, got %v", test.key, test.value, err)
+		}
+		if !test.refuse && err != nil {
+			t.Errorf("%s=%q: startup refused: %v", test.key, test.value, err)
+		}
+	}
+}
+
+func TestCutoverEnforcementRefusesEachTenantCapableAuthClass(t *testing.T) {
+	t.Parallel()
+	for _, class := range apix.AuthClasses() {
+		route := apix.Route{Method: "GET", Pattern: "/test", Policy: apix.Policy{Auth: []apix.AuthClass{class}}}
+		err := refuseUnfencedCutover(config{cutoverEnforced: true}, []mounted{{unit: apix.Unit{Routes: []apix.Route{route}}}})
+		switch class {
+		case apix.AuthNone, apix.AuthInternalOIDC, apix.AuthAdminKey:
+			if err != nil {
+				t.Errorf("%s refused: %v", class, err)
+			}
+		case apix.AuthFirebaseUser, apix.AuthAdminKeyUID, apix.AuthDevAPIKey, apix.AuthMCPKey,
+			apix.AuthMCPOAuth, apix.AuthSupportCaller, apix.AuthSignedToken:
+			if err == nil {
+				t.Errorf("%s allowed during cutover", class)
+			}
+		}
+	}
+}
+
+func TestRoundTenUnitsMountTogether(t *testing.T) {
+	t.Parallel()
+	b := newBuilder(envOf(nil), quiet())
+	var list []mount
+	for _, m := range mounts() {
+		if oneOf(m.name, "entitlements", "phonecalls", "review", "stagedtasks", "usercontent", "workstreams") {
+			list = append(list, m)
+		}
+	}
+	units, err := b.mountAll(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(units) != 6 {
+		t.Fatalf("mounted %d Round 10 units, want 6", len(units))
+	}
+	kit, err := apitest.Mount(units[0].unit, apitest.Deps{
+		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}, MaxSeries: defaultMaxSeries,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range units[1:] {
+		if err := kit.Server.Mount(m.unit); err != nil {
+			t.Error(err)
+		}
 	}
 }

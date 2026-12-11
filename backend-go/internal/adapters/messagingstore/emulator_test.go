@@ -2,69 +2,36 @@ package messagingstore_test
 
 import (
 	"context"
-	"fmt"
-	"maps"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/messagingstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
 
-// emulatorTree is a test-only messagingstore.Unowned on the emulator's raw client. docstore
-// does not have unowned writes yet (see unowned.go), so until it does this is what lets the
-// identities and inbox passes run against real Firestore documents in tests.
-//
-// What it proves and what it does not: every read, query and delete is a real emulator call
-// on the real paths, so path handling, filters, paging, the mark and the purge order are
-// tested. It is NOT a transaction: each call commits on its own. The claims that rest on
-// one atomic step (an enqueue racing the mark) are not proven here.
-type emulatorTree struct {
-	bench docstoretest.Bench
-	// calls counts InTree calls; before, when set, runs ahead of call number n (from 1).
-	calls  *atomic.Int32
-	before func(n int32)
+// treeProbe injects failures and interleavings at actual Firestore transactions.
+type treeProbe struct {
+	*docstore.Store
+	before func() error
+	finish func() error
 }
 
-func newEmulatorTree(b docstoretest.Bench) emulatorTree {
-	return emulatorTree{bench: b, calls: &atomic.Int32{}}
-}
-
-func (e emulatorTree) InTree(ctx context.Context, root docstore.Ref, fn func(messagingstore.Tree) error) error {
-	n := e.calls.Add(1)
-	if e.before != nil {
-		e.before(n)
+func (p treeProbe) InTree(ctx context.Context, root docstore.Ref, fn func(*docstore.Tree) error) error {
+	if p.before != nil {
+		if err := p.before(); err != nil {
+			return err
+		}
 	}
-	return fn(rawTree{read: func() context.Context { return ctx }, bench: e.bench, root: pathOf(root)})
-}
-
-// pathOf recovers a reference's path. docstore.Ref keeps it unexported; its printed form is
-// the path in braces.
-func pathOf(ref docstore.Ref) string {
-	return strings.Trim(fmt.Sprint(ref), "{}")
-}
-
-type rawTree struct {
-	read  func() context.Context
-	bench docstoretest.Bench
-	root  string
-}
-
-func (t rawTree) Root(dst any) (bool, error) {
-	snapshot, err := t.bench.Raw.Doc(t.root).Get(t.read())
-	if status.Code(err) == codes.NotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, snapshot.DataTo(dst)
+	return p.Store.InTree(ctx, root, func(tree *docstore.Tree) error {
+		if err := fn(tree); err != nil || p.finish == nil {
+			return err
+		}
+		return p.finish()
+	})
 }
 
 // exists reports whether a document is there, as opposed to being a path that only has
@@ -75,55 +42,6 @@ func exists(ctx context.Context, b docstoretest.Bench, path string) (bool, error
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func (t rawTree) HasChildMatching(collection string, filters ...docstore.Filter) (bool, error) {
-	query := t.bench.Raw.Doc(t.root).Collection(collection).Query
-	for _, filter := range filters {
-		query = query.Where(filter.Field, filter.Operator, filter.Value)
-	}
-	found, err := query.Limit(1).Documents(t.read()).GetAll()
-	return len(found) > 0, err
-}
-
-func (t rawTree) Descendants(limit int) ([]docstore.Ref, error) {
-	paths, err := below(t.read(), t.bench, t.root)
-	if err != nil {
-		return nil, err
-	}
-	refs := make([]docstore.Ref, 0, min(limit, len(paths)))
-	for _, path := range paths[:min(limit, len(paths))] {
-		parts := strings.Split(path, "/")
-		ref, refErr := docstore.Doc(parts[0], parts[1], parts[2:]...)
-		if refErr != nil {
-			return nil, refErr
-		}
-		refs = append(refs, ref)
-	}
-	return refs, nil
-}
-
-func (t rawTree) Update(fields map[string]any) error {
-	var current map[string]any
-	exists, err := t.Root(&current)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return docstore.ErrMissing
-	}
-	maps.Copy(current, fields)
-	_, err = t.bench.Raw.Doc(t.root).Set(t.read(), current)
-	return err
-}
-
-func (t rawTree) Delete(ref docstore.Ref) error {
-	path := pathOf(ref)
-	if path != t.root && !strings.HasPrefix(path, t.root+"/") {
-		return docstore.ErrPath
-	}
-	_, err := t.bench.Raw.Doc(path).Delete(t.read())
-	return err
 }
 
 // below lists the existing documents under a document path, deepest first.
