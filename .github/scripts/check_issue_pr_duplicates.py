@@ -76,7 +76,10 @@ def main():
         with open(args.open_prs_file, encoding="utf-8") as handle:
             others = json.load(handle)
     else:
-        others = open_prs(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"])
+        repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]
+        # A re-run replays the original event payload; read the PR as it is now, so a body edit counts.
+        pr = get_page(f"https://api.github.com/repos/{repo}/pulls/{pr['number']}", token)
+        others = open_prs(repo, token)
     found = conflicts(pr, others)
     if not found:
         print(f"OK: no older open PR shares an issue key with #{pr['number']}")
