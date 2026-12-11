@@ -30,6 +30,17 @@ type PageQuery struct {
 type Page struct {
 	Rows    []Document
 	Headers map[string]string
+	// Progress is nil when the conversation reader cannot establish continuation.
+	Progress  *PageProgress
+	Truncated bool
+}
+
+// PageProgress describes the scan before filtering locked or malformed rows.
+// Consumed excludes the lookahead row. A card cursor takes precedence over offset.
+type PageProgress struct {
+	Consumed   int
+	HasMore    bool
+	NextCursor string
 }
 
 // SummaryQuery is the inclusive date window of a stored recap list.
@@ -68,7 +79,9 @@ type ConversationReads interface {
 	Conversation(context.Context, apix.Call, string, bool) (Document, error)
 }
 
-// MemoryReads connects the gp-23 default-visible memory list.
+// MemoryReads connects the gp-23 default-visible memory list. Limit includes
+// the bounded lookahead. Return validated category matches in order and set
+// Truncated when the read budget expires, even on an empty page.
 type MemoryReads interface {
 	MemoryPage(context.Context, apix.Call, PageQuery) (Page, error)
 }
@@ -103,6 +116,8 @@ type RateBucket func(context.Context, apix.Call, apix.RateLimit, string) (apix.C
 
 // Ports is the complete read-only set of dependencies for the staged unit.
 type Ports struct {
+	// QueryNames enumerates decoded names once the shared shell exposes them.
+	QueryNames    func(apix.Input) []string
 	Keys          Keys
 	Content       Content
 	Conversations ConversationReads

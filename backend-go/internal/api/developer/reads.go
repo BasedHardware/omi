@@ -128,10 +128,28 @@ func memoryReader(p Ports) func(context.Context, apix.Call, PageQuery) (apix.Out
 				"archive_capability": false, "app_id": "developer_api", "key_id": KeyID(call.Principal()),
 			}}
 		}
-		if q.Offset > 5000-q.Limit {
+		const window = 5000
+		if q.Offset > window-q.Limit {
 			return apix.Output{}, &apix.Error{Status: 413, Reason: apix.ReasonInvalidRequest, Detail: "Memory pagination window exceeded"}
 		}
-		return pageReader(p.Memories.MemoryPage, memory)(ctx, call, q)
+		probe := q
+		probe.Limit = min(q.Limit+1, window-q.Offset)
+		page, err := p.Memories.MemoryPage(ctx, call, probe)
+		if err != nil {
+			return apix.Output{}, err
+		}
+		rows := projected(page.Rows, memory)
+		n := min(len(rows), q.Limit)
+		if q.Offset+n == window {
+			page.Truncated = true
+		}
+		consumed := n
+		// Python suppresses continuation if even the probe reaches the cap.
+		if q.Offset+len(rows) >= window {
+			consumed = 0
+		}
+		page.Progress = &PageProgress{HasMore: len(rows) > q.Limit, Consumed: consumed}
+		return apix.Output{Body: rows[:n], Header: pagination(q, page)}, nil
 	}
 }
 
@@ -160,17 +178,34 @@ func conversationPage(p Ports) func(context.Context, apix.Call, PageQuery) (apix
 		if q.Cursor != nil && *q.Cursor != "" && (q.IncludeText || q.FolderID != "" || q.Starred != nil) {
 			return apix.Output{}, badRequest("cursor requires include_transcript=false and no folder/starred filter")
 		}
-		out, err := pageReader(p.Conversations.ConversationPage, func(row Document) Document {
-			return conversation(row, q.IncludeText)
-		})(ctx, call, q)
+		page, err := p.Conversations.ConversationPage(ctx, call, q)
 		if err != nil {
 			return apix.Output{}, err
 		}
-		headers := map[string]string{"X-Omi-Effective-Limit": strconv.Itoa(q.Limit)}
-		maps.Copy(headers, out.Header)
-		out.Header = headers
-		return out, nil
+		rows := projected(page.Rows, func(row Document) Document { return conversation(row, q.IncludeText) })
+		return apix.Output{Body: rows, Header: pagination(q, page)}, nil
 	}
+}
+
+func pagination(q PageQuery, page Page) map[string]string {
+	headers := make(map[string]string)
+	maps.Copy(headers, page.Headers)
+	headers["X-Omi-Effective-Limit"] = strconv.Itoa(q.Limit)
+	progress := page.Progress
+	if progress == nil {
+		return headers
+	}
+	more := progress.HasMore || progress.NextCursor != "" || page.Truncated
+	headers["X-Omi-Has-More"] = strconv.FormatBool(more)
+	if page.Truncated {
+		headers["X-Omi-List-Truncated"] = "true"
+	}
+	if progress.NextCursor != "" {
+		headers["X-Omi-Next-Cursor"] = progress.NextCursor
+	} else if more && progress.Consumed > 0 {
+		headers["X-Omi-Next-Offset"] = strconv.Itoa(q.Offset + progress.Consumed)
+	}
+	return headers
 }
 
 type conversationQuery struct {

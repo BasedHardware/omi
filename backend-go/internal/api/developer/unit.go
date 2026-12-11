@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strconv"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer/rules"
@@ -72,9 +73,19 @@ func readRoute[T any](p Ports, path string, policy routePolicy, decode func(apix
 			if refused != nil {
 				return apix.Output{}, withHeaders(refused, headers)
 			}
+			var ignored int
+			if p.QueryNames != nil {
+				ignored, refused = checkQueryNames(path, p.QueryNames(in))
+				if refused != nil {
+					return apix.Output{}, withHeaders(refused, headers)
+				}
+			}
 			out, err := handler(ctx, call, in)
 			if err != nil {
 				return apix.Output{}, withHeaders(err, headers)
+			}
+			if ignored > 0 {
+				headers["X-Omi-Ignored-Query-Params"] = strconv.Itoa(ignored)
 			}
 			maps.Copy(headers, out.Header)
 			out.Header = headers

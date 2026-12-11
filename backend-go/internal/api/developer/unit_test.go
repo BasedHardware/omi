@@ -15,6 +15,9 @@ import (
 )
 
 type scenario struct {
+	names   []string
+	page    *developer.Page
+	window  developer.PageQuery
 	events  []string
 	scopes  []string
 	deleted bool
@@ -60,7 +63,7 @@ func (s *scenario) handler(t *testing.T) http.Handler {
 	t.Helper()
 	data := reads{s}
 	unit, err := developer.Unit(developer.Ports{
-		Keys: data, Content: data, Conversations: data, Memories: data, ActionItems: data, Folders: data, Goals: data,
+		QueryNames: func(apix.Input) []string { return s.names }, Keys: data, Content: data, Conversations: data, Memories: data, ActionItems: data, Folders: data, Goals: data,
 		Fences: developer.Fences{Cutover: s.fence("g1"), Directory: s.fence("g2"), DailyCap: s.fence("ladder")},
 		Limits: func(ctx context.Context, _ apix.Call, policy apix.RateLimit, key string) (apix.Count, error) {
 			return s.Take(ctx, policy, key)
@@ -254,13 +257,22 @@ func (r reads) MemoryGrant(context.Context, apix.Call) (string, error) {
 	return "", nil
 }
 func (r reads) ConversationPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
-	return developer.Page{Rows: []developer.Document{r.record("conversations")}}, nil
+	row := r.record("conversations")
+	if r.s.page != nil {
+		return *r.s.page, nil
+	}
+	return developer.Page{Rows: []developer.Document{row}}, nil
 }
 func (r reads) Conversation(context.Context, apix.Call, string, bool) (developer.Document, error) {
 	return r.record("conversation"), nil
 }
-func (r reads) MemoryPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
-	return developer.Page{Rows: []developer.Document{r.record("memories")}}, nil
+func (r reads) MemoryPage(_ context.Context, _ apix.Call, q developer.PageQuery) (developer.Page, error) {
+	r.s.window = q
+	row := r.record("memories")
+	if r.s.page != nil {
+		return *r.s.page, nil
+	}
+	return developer.Page{Rows: []developer.Document{row}}, nil
 }
 func (r reads) ActionItemPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
 	return developer.Page{Rows: []developer.Document{r.record("tasks")}}, nil
@@ -276,4 +288,87 @@ func (r reads) Goal(context.Context, apix.Call, string) (developer.Document, err
 }
 func (r reads) GoalHistory(context.Context, apix.Call, string, int) ([]developer.Document, error) {
 	return []developer.Document{r.record("history")}, nil
+}
+
+func TestDeveloperQueryNames(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path, scope string
+		names       []string
+		status      int
+		ignored     string
+	}{
+		{"profile?unexpected=value", "profile:read", []string{"unexpected"}, 400, ""},
+		{"people?extra", "people:read", []string{"extra"}, 400, ""},
+		{"screen-activity?app=Notes&extra=x", "screen_activity:read", []string{"app", "extra"}, 400, ""},
+		{"profile?_=a&Cache-Buster=b&time_stamp=c", "profile:read", []string{"_", "Cache-Buster", "time_stamp"}, 200, ""},
+		{"conversations?limit=2&order=a&order=b&cb=x&statuses=y", "conversations:read", []string{"limit", "order", "order", "cb", "statuses"}, 200, "2"},
+		{"conversations/c1?include_transcript=false&extra", "conversations:read", []string{"include_transcript", "extra"}, 200, "1"},
+		{"memories?categories=work&extra", "memories:read", []string{"categories", "extra"}, 200, "1"},
+		{"memories?query=x", "memories:read", []string{"query"}, 400, ""},
+		{"profile?extra", "people:read", []string{"extra"}, 403, ""},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			t.Parallel()
+			s := scenario{scopes: []string{tc.scope}, names: tc.names}
+			resp := request(t, s.handler(t), "GET", "/v1/dev/user/"+tc.path)
+			if resp.Code != tc.status || resp.Header().Get("X-Omi-Ignored-Query-Params") != tc.ignored {
+				t.Fatalf("status %d headers %v effects %v", resp.Code, resp.Header(), s.events)
+			}
+			if tc.status == 400 && !strings.Contains(tc.path, "query=") {
+				if !strings.HasPrefix(s.events[len(s.events)-1], "dev:conversations_read ") || strings.TrimSpace(resp.Body.String()) != `{"detail":"Unknown query parameter. Check the documented parameters."}` {
+					t.Fatalf("effects %v body %s", s.events, resp.Body)
+				}
+			}
+		})
+	}
+}
+
+func TestConversationScanProgress(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		progress             *developer.PageProgress
+		truncated            bool
+		more, offset, cursor string
+	}{
+		{nil, false, "", "", ""},
+		{&developer.PageProgress{}, false, "false", "", ""},
+		{&developer.PageProgress{Consumed: 2, HasMore: true}, false, "true", "9", ""},
+		{&developer.PageProgress{Consumed: 2, NextCursor: "resume"}, false, "true", "", "resume"},
+		{&developer.PageProgress{Consumed: 1}, true, "true", "8", ""},
+	} {
+		s := scenario{page: &developer.Page{Progress: tc.progress, Truncated: tc.truncated, Rows: []developer.Document{{"is_locked": true}, {}}}}
+		resp := request(t, s.handler(t), "GET", "/v1/dev/user/conversations?offset=7&limit=2")
+		h := resp.Header()
+		if resp.Code != 200 || strings.TrimSpace(resp.Body.String()) != "[]" || h.Get("X-Omi-Has-More") != tc.more || h.Get("X-Omi-Next-Offset") != tc.offset || h.Get("X-Omi-Next-Cursor") != tc.cursor || (h.Get("X-Omi-List-Truncated") == "true") != tc.truncated {
+			t.Errorf("progress %+v headers %v body %s", tc.progress, h, resp.Body)
+		}
+	}
+}
+
+func TestMemoryLookaheadWindow(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		offset          string
+		readLimit, rows int
+		truncated       bool
+		more, next, cut string
+	}{
+		{"0", 2, 0, false, "false", "", ""},
+		{"5", 2, 2, false, "true", "6", ""},
+		{"5", 2, 1, true, "true", "6", "true"},
+		{"4998", 2, 2, false, "true", "", ""},
+		{"4999", 1, 1, false, "true", "", "true"},
+	} {
+		page := developer.Page{Truncated: tc.truncated}
+		for i := range tc.rows {
+			page.Rows = append(page.Rows, developer.Document{"id": []string{"first", "probe"}[i]})
+		}
+		s := scenario{page: &page}
+		resp := request(t, s.handler(t), "GET", "/v1/dev/user/memories?limit=1&categories=work&offset="+tc.offset)
+		h := resp.Header()
+		if resp.Code != 200 || s.window.Limit != tc.readLimit || !slices.Equal(s.window.Categories, []string{"work"}) || strings.Contains(resp.Body.String(), "probe") || h.Get("X-Omi-Effective-Limit") != "1" || h.Get("X-Omi-Has-More") != tc.more || h.Get("X-Omi-Next-Offset") != tc.next || h.Get("X-Omi-List-Truncated") != tc.cut {
+			t.Errorf("window %+v headers %v body %s", s.window, h, resp.Body)
+		}
+	}
 }
