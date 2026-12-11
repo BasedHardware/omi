@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Γεια σας, από το οδοντιατρείο. Πρέπει να μεταφέρουμε τον καθαρισμό σας της Πέμπτης.",
     "homeSampleConversationLine2": "Η Παρασκευή ίσως μου κάνει. Θα το δω και θα σας πάρω.",
     "homeSampleConversationLine3": "Εντάξει. Παρασκευή στις 10 είναι ελεύθερο. Πάρτε μας έως την Τετάρτη και θα το κρατήσουμε.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Λήψη όλων",
     "captureCheckSttKey": "Έλεγχος κλειδιού API",
     "captureSttAudioRefused": "Μέρος του ήχου δεν απομαγνητοφωνήθηκε",
     "capturePhoneWarm": "Τηλέφωνο ζεστό, παύση",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "Χρέωση {amount} στις {date}",
     "cancelOfferConfirmBody": "Δηλαδή {price}/μήνα για έναν χρόνο, μετά {renewal} τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.",
     "cancelOfferConfirmSwitchBody": "Το πρόγραμμά σας αλλάζει σε ετήσιο. Δηλαδή {price}/μήνα για έναν χρόνο, μετά {renewal} τον χρόνο. Σήμερα δεν χρεώνεται τίποτα.",
-    "cancelOfferConfirmKeep": "Διατήρηση του προγράμματός μου"
+    "cancelOfferConfirmKeep": "Διατήρηση του προγράμματός μου",
+    "deviceCalendarTitle": "Ημερολόγιο συσκευής",
+    "deviceCalendarConnectBody": "Συγχρονίστε ημερολόγια από αυτήν τη συσκευή για σημειώσεις συσκέψεων και συνομιλία.",
+    "deviceCalendarAccessOff": "Η πρόσβαση στο ημερολόγιο είναι απενεργοποιημένη. Ενεργοποιήστε τη στις Ρυθμίσεις.",
+    "deviceCalendarNoCalendars": "Δεν υπάρχουν ημερολόγια σε αυτήν τη συσκευή.",
+    "deviceCalendarOnThisDevice": "Σε αυτήν τη συσκευή",
+    "deviceCalendarSynced": "Το ημερολόγιο συγχρονίστηκε"
 }

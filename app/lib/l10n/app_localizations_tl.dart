@@ -17327,7 +17327,7 @@ class AppLocalizationsTl extends AppLocalizations {
       'Sige po. Bakante ang Biyernes ng 10. Tumawag po kayo bago mag-Miyerkules at itatabi namin.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'I-download lahat';
 
   @override
   String get captureCheckSttKey => 'Suriin ang API key';
@@ -17400,4 +17400,23 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Panatilihin ang Plan Ko';
+
+  @override
+  String get deviceCalendarTitle => 'Calendar sa Device';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'I-sync ang mga calendar mula sa device na ito para sa meeting notes at chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Naka-off ang access sa calendar. I-on ito sa Mga Setting.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Walang mga calendar sa device na ito.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Sa device na ito';
+
+  @override
+  String get deviceCalendarSynced => 'Na-sync na ang calendar';
 }

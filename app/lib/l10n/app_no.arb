@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Hei, det er fra tannlegen. Vi må flytte tannrensen din på torsdag.",
     "homeSampleConversationLine2": "Fredag kan passe. Jeg sjekker og ringer tilbake.",
     "homeSampleConversationLine3": "Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Last ned alle",
     "captureCheckSttKey": "Sjekk API-nøkkelen",
     "captureSttAudioRefused": "Noe lyd er ikke transkribert",
     "capturePhoneWarm": "Telefonen er varm, pauser",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} belastes den {date}",
     "cancelOfferConfirmBody": "Det tilsvarer {price}/mnd. i et år, deretter {renewal} i året. Ingenting belastes i dag.",
     "cancelOfferConfirmSwitchBody": "Abonnementet ditt endres til årlig. Det tilsvarer {price}/mnd. i et år, deretter {renewal} i året. Ingenting belastes i dag.",
-    "cancelOfferConfirmKeep": "Behold abonnementet mitt"
+    "cancelOfferConfirmKeep": "Behold abonnementet mitt",
+    "deviceCalendarTitle": "Enhetskalender",
+    "deviceCalendarConnectBody": "Synkroniser kalendere fra denne enheten for møtenotater og chat.",
+    "deviceCalendarAccessOff": "Kalendertilgang er slått av. Slå den på i Innstillinger.",
+    "deviceCalendarNoCalendars": "Ingen kalendere på denne enheten.",
+    "deviceCalendarOnThisDevice": "På denne enheten",
+    "deviceCalendarSynced": "Kalenderen er synkronisert"
 }

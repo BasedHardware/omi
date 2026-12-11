@@ -17203,7 +17203,7 @@ class AppLocalizationsId extends AppLocalizations {
       'Baik. Jumat pukul 10 masih kosong. Telepon kami sebelum Rabu dan kami tahan.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Unduh semua';
 
   @override
   String get captureCheckSttKey => 'Periksa kunci API';
@@ -17276,4 +17276,22 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Pertahankan paket saya';
+
+  @override
+  String get deviceCalendarTitle => 'Kalender Perangkat';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinkronkan kalender dari perangkat ini untuk catatan rapat dan chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalender nonaktif. Aktifkan di Pengaturan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tidak ada kalender di perangkat ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Di perangkat ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender tersinkronisasi';
 }

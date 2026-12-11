@@ -17176,7 +17176,7 @@ class AppLocalizationsEt extends AppLocalizations {
       'Selge. Reedel kell 10 on vaba. Helistage kolmapäevaks ja hoiame selle teile.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Laadi kõik alla';
 
   @override
   String get captureCheckSttKey => 'Kontrolli API-võtit';
@@ -17249,4 +17249,22 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => 'Säilita minu plaan';
+
+  @override
+  String get deviceCalendarTitle => 'Seadme kalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sünkroonige selle seadme kalendrid koosolekumärkmete ja vestluste jaoks.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendri juurdepääs on välja lülitatud. Lülitage see seadetes sisse.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Selles seadmes pole kalendreid.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Selles seadmes';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender sünkronitud';
 }

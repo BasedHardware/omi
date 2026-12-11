@@ -16932,7 +16932,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => '모두 다운로드';
 
   @override
   String get captureCheckSttKey => 'API 키 확인';
@@ -17005,4 +17005,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get cancelOfferConfirmKeep => '플랜 유지하기';
+
+  @override
+  String get deviceCalendarTitle => '기기 캘린더';
+
+  @override
+  String get deviceCalendarConnectBody => '회의 노트와 채팅을 위해 이 기기의 캘린더를 동기화합니다.';
+
+  @override
+  String get deviceCalendarAccessOff => '캘린더 접근이 꺼져 있습니다. 설정에서 켜 주세요.';
+
+  @override
+  String get deviceCalendarNoCalendars => '이 기기에 캘린더가 없습니다.';
+
+  @override
+  String get deviceCalendarOnThisDevice => '이 기기';
+
+  @override
+  String get deviceCalendarSynced => '캘린더 동기화 완료';
 }

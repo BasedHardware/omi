@@ -12649,7 +12649,7 @@
     "homeSampleConversationLine1": "Добар дан, овде стоматолошка ординација. Морамо да померимо ваше чишћење у четвртак.",
     "homeSampleConversationLine2": "Петак би могао да одговара. Проверићу и позвати вас.",
     "homeSampleConversationLine3": "Може. Петак у 10 је слободан. Позовите до среде и задржаћемо га.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Преузми све",
     "captureCheckSttKey": "Проверите API кључ",
     "captureSttAudioRefused": "Део звука није преписан",
     "capturePhoneWarm": "Телефон се загрејао, пауза",
@@ -12669,5 +12669,11 @@
     "cancelOfferConfirmTitle": "{amount} биће наплаћено {date}",
     "cancelOfferConfirmBody": "То је {price}/мес. током године, затим {renewal} годишње. Данас се ништа не наплаћује.",
     "cancelOfferConfirmSwitchBody": "Ваш план прелази на годишњи. То је {price}/мес. током године, затим {renewal} годишње. Данас се ништа не наплаћује.",
-    "cancelOfferConfirmKeep": "Задржи мој план"
+    "cancelOfferConfirmKeep": "Задржи мој план",
+    "deviceCalendarTitle": "Календар уређаја",
+    "deviceCalendarConnectBody": "Синхронизуј календаре са овог уређаја за белешке са састанака и ћаскање.",
+    "deviceCalendarAccessOff": "Приступ календару је искључен. Укључи га у подешавањима.",
+    "deviceCalendarNoCalendars": "Нема календара на овом уређају.",
+    "deviceCalendarOnThisDevice": "На овом уређају",
+    "deviceCalendarSynced": "Календар је синхронизован"
 }

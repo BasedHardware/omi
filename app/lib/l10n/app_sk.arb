@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Dobrý deň, tu zubná ambulancia. Musíme presunúť vaše čistenie zubov vo štvrtok.",
     "homeSampleConversationLine2": "Piatok by mohol ísť. Pozriem sa a zavolám vám späť.",
     "homeSampleConversationLine3": "Dobre. Piatok o 10 je voľný. Zavolajte do stredy a podržíme ho.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Stiahnuť všetko",
     "captureCheckSttKey": "Skontrolujte kľúč API",
     "captureSttAudioRefused": "Časť zvuku nebola prepísaná",
     "capturePhoneWarm": "Telefón sa zahrieva, pauza",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} bude zaúčtované {date}",
     "cancelOfferConfirmBody": "To je {price}/mes. počas roka, potom {renewal} ročne. Dnes sa nič neúčtuje.",
     "cancelOfferConfirmSwitchBody": "Váš plán sa mení na ročný. To je {price}/mes. počas roka, potom {renewal} ročne. Dnes sa nič neúčtuje.",
-    "cancelOfferConfirmKeep": "Ponechať môj plán"
+    "cancelOfferConfirmKeep": "Ponechať môj plán",
+    "deviceCalendarTitle": "Kalendár zariadenia",
+    "deviceCalendarConnectBody": "Synchronizujte kalendáre z tohto zariadenia pre poznámky z porád a chat.",
+    "deviceCalendarAccessOff": "Prístup ku kalendáru je vypnutý. Zapnite ho v Nastaveniach.",
+    "deviceCalendarNoCalendars": "Na tomto zariadení nie sú žiadne kalendáre.",
+    "deviceCalendarOnThisDevice": "Na tomto zariadení",
+    "deviceCalendarSynced": "Kalendár bol synchronizovaný"
 }

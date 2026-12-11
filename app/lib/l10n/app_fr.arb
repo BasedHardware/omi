@@ -5178,7 +5178,7 @@
     "homeSampleConversationLine1": "Bonjour, c'est le cabinet dentaire. Nous devons déplacer votre détartrage de jeudi.",
     "homeSampleConversationLine2": "Vendredi pourrait aller. Je vérifie et je vous rappelle.",
     "homeSampleConversationLine3": "D'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Tout télécharger",
     "captureCheckSttKey": "Vérifier la clé API",
     "captureSttAudioRefused": "Partie de l'audio non transcrite",
     "capturePhoneWarm": "Téléphone chaud, en pause",
@@ -5198,5 +5198,11 @@
     "cancelOfferConfirmTitle": "{amount} facturés le {date}",
     "cancelOfferConfirmBody": "Soit {price}/mois pendant un an, puis {renewal} par an. Rien n’est facturé aujourd’hui.",
     "cancelOfferConfirmSwitchBody": "Votre forfait passe à l’annuel. Soit {price}/mois pendant un an, puis {renewal} par an. Rien n’est facturé aujourd’hui.",
-    "cancelOfferConfirmKeep": "Garder mon forfait"
+    "cancelOfferConfirmKeep": "Garder mon forfait",
+    "deviceCalendarTitle": "Calendrier de l'appareil",
+    "deviceCalendarConnectBody": "Synchronisez les calendriers de cet appareil pour les notes de réunion et le chat.",
+    "deviceCalendarAccessOff": "L'accès au calendrier est désactivé. Activez-le dans les paramètres.",
+    "deviceCalendarNoCalendars": "Aucun calendrier sur cet appareil.",
+    "deviceCalendarOnThisDevice": "Sur cet appareil",
+    "deviceCalendarSynced": "Calendrier synchronisé"
 }

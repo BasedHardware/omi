@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Добрий день, це стоматологія. Нам потрібно перенести вашу чистку в четвер.",
     "homeSampleConversationLine2": "Пʼятниця може підійти. Я перевірю й передзвоню.",
     "homeSampleConversationLine3": "Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Завантажити все",
     "captureCheckSttKey": "Перевірте API-ключ",
     "captureSttAudioRefused": "Частину аудіо не транскрибовано",
     "capturePhoneWarm": "Телефон нагрівається, пауза",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} буде списано {date}",
     "cancelOfferConfirmBody": "Це {price}/міс. протягом року, потім {renewal} на рік. Сьогодні нічого не списується.",
     "cancelOfferConfirmSwitchBody": "Ваш план переходить на річну оплату. Це {price}/міс. протягом року, потім {renewal} на рік. Сьогодні нічого не списується.",
-    "cancelOfferConfirmKeep": "Зберегти мій план"
+    "cancelOfferConfirmKeep": "Зберегти мій план",
+    "deviceCalendarTitle": "Календар пристрою",
+    "deviceCalendarConnectBody": "Синхронізуйте календарі з цього пристрою для нотаток із зустрічей та чату.",
+    "deviceCalendarAccessOff": "Доступ до календаря вимкнено. Увімкніть його в Налаштуваннях.",
+    "deviceCalendarNoCalendars": "На цьому пристрої немає календарів.",
+    "deviceCalendarOnThisDevice": "На цьому пристрої",
+    "deviceCalendarSynced": "Календар синхронізовано"
 }

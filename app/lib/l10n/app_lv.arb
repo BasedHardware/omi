@@ -5143,7 +5143,7 @@
     "homeSampleConversationLine1": "Labdien, zvanām no zobārstniecības. Mums jāpārceļ jūsu ceturtdienas zobu tīrīšana.",
     "homeSampleConversationLine2": "Piektdiena varētu derēt. Pārbaudīšu un atzvanīšu.",
     "homeSampleConversationLine3": "Labi. Piektdien plkst. 10 ir brīvs. Piezvaniet līdz trešdienai, un mēs to paturēsim.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Lejupielādēt visu",
     "captureCheckSttKey": "Pārbaudiet API atslēgu",
     "captureSttAudioRefused": "Daļa audio netranskribēta",
     "capturePhoneWarm": "Tālrunis sakarsts, pauzē",
@@ -5163,5 +5163,11 @@
     "cancelOfferConfirmTitle": "{amount} tiks iekasēts {date}",
     "cancelOfferConfirmBody": "Tas ir {price}/mēn. gada laikā, pēc tam {renewal} gadā. Šodien nekas netiek iekasēts.",
     "cancelOfferConfirmSwitchBody": "Jūsu plāns tiek mainīts uz gada plānu. Tas ir {price}/mēn. gada laikā, pēc tam {renewal} gadā. Šodien nekas netiek iekasēts.",
-    "cancelOfferConfirmKeep": "Paturēt manu plānu"
+    "cancelOfferConfirmKeep": "Paturēt manu plānu",
+    "deviceCalendarTitle": "Ierīces kalendārs",
+    "deviceCalendarConnectBody": "Sinhronizējiet šīs ierīces kalendārus sanāksmju piezīmēm un tērzēšanai.",
+    "deviceCalendarAccessOff": "Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.",
+    "deviceCalendarNoCalendars": "Šajā ierīcē nav kalendāru.",
+    "deviceCalendarOnThisDevice": "Šajā ierīcē",
+    "deviceCalendarSynced": "Kalendārs sinhronizēts"
 }
