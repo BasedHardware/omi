@@ -1,0 +1,42 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "chat-sessions",
+  "id": "session-get-legacy",
+  "rules": [
+    "sessions.get"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "message_count": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v2/chat-sessions/s1",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}
