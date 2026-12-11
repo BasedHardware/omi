@@ -226,6 +226,9 @@ jobs:
     permissions:
       contents: 'read'
       id-token: 'write'
+      # Build provenance for prod batch-pipeline-worker digests (custody C0, SCA-8610): the
+      # producer-proof admission step verifies it before any image moves. No cloud access.
+      attestations: 'write'
 
     runs-on: ubuntu-latest
     # Healthy runs take ~14 min (build ~12, verify ~4) on 50% rolls; a prod worker
@@ -415,6 +418,23 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: /.github/scripts/worker_image_only.py
 
+      # Custody C0 (SCA-8598 rev 5, SCA-8610): producer-proof admission runs only these files, from
+      # the reviewed workflow commit, so an old deploy source can neither hide the floor nor bring
+      # an old checker. The floor file is added later, after C0's SERVING receipt and readback.
+      - name: Checkout immutable producer-proof admission
+        if: github.event.inputs.environment == 'prod' && env.SERVICE == 'batch-pipeline-worker'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .github/proof-workflow
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /backend/charts/batch-pipeline-worker/producer-proof-floor.json
+            /.github/scripts/admit_producer_proof.py
+            /.github/scripts/producer_proof_contract_probe.py
+
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
@@ -551,6 +571,16 @@ jobs:
             fi
           fi
 
+      # Sigstore-signed provenance for the pushed digest, so admission can bind a digest to this
+      # workflow on main. A label cannot forge it and a dev-branch run cannot produce it.
+      - name: Attest batch worker build provenance
+        if: github.event.inputs.environment == 'prod' && env.SERVICE == 'batch-pipeline-worker' && steps.build.outputs.image_digest != ''
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ steps.target.outputs.image_repository }}
+          subject-digest: ${{ steps.build.outputs.image_digest }}
+          push-to-registry: false
+
       - name: Verify promoted worker digest
         id: promote
         if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest != ''
@@ -576,6 +606,62 @@ jobs:
           python3 backend/scripts/check_release_tree.py image \
             --labels-json "$RUNNER_TEMP/worker-labels.json" --sha "$(git rev-parse HEAD)"
           echo "image_digest=$IMAGE_DIGEST" >> "$GITHUB_OUTPUT"
+
+      # Every image-moving path (Helm rebuild or digest promotion, an independent repair pin in the
+      # source values, preserve-live forward/rollback/dry-run) admits each distinct digest by
+      # provenance plus the in-image release/hold probe while the trusted floor exists. Each write
+      # step below requires this step's success. Depth and env modes never change an image.
+      # PRODUCER_PROOF_FLOOR_REQUIRED stays "0" until the floor PR (after C0 SERVING and its 24 h
+      # readback) adds the floor file and sets it to "1"; from then on a missing or lowered floor
+      # refuses (floor_missing). Lowering it needs a reviewed edit of this workflow.
+      - name: Admit producer-proof contract
+        id: proof
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
+        timeout-minutes: 45
+        env:
+          PRODUCER_PROOF_FLOOR_REQUIRED: "0"
+          # gh attestation verify reads the attestation API with the job's read-only token.
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
+          TARGET_CHART: ${{ steps.target.outputs.chart }}
+          TARGET_VALUES: ${{ steps.target.outputs.values_file }}
+          TARGET_RELEASE: ${{ steps.target.outputs.release_name }}
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          if [[ "$DEPLOY_ENVIRONMENT" != prod || "$SERVICE" != batch-pipeline-worker ]]; then
+            echo "Producer-proof admission applies to prod batch-pipeline-worker only"
+            exit 0
+          fi
+          if [[ "$WORKFLOW_REF" != "BasedHardware/omi/.github/workflows/gcp_diarizer.yml@refs/heads/main" ]]; then
+            echo "::error::Producer-proof admission requires the workflow from main" >&2
+            exit 1
+          fi
+          proof=.github/proof-workflow
+          target=()
+          if [[ "$PRESERVE_LIVE" == true ]]; then
+            target=(--image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}")
+          else
+            # Exactly the Helm deploy's arguments, so a repair or projection pin in the source
+            # values is admitted like any other rendered image.
+            helm template "$TARGET_RELEASE" "./$TARGET_CHART" -n "$DEPLOY_NAMESPACE" \
+              -f "./$TARGET_VALUES" --set-string "image.digest=${IMAGE_DIGEST}" > "$RUNNER_TEMP/proof-rendered.yaml"
+            target=(--rendered "$RUNNER_TEMP/proof-rendered.yaml")
+          fi
+          python3 "$proof/.github/scripts/admit_producer_proof.py" admit \
+            --floor "$proof/backend/charts/batch-pipeline-worker/producer-proof-floor.json" \
+            --probe "$proof/.github/scripts/producer_proof_contract_probe.py" \
+            "${target[@]}" | tee "$RUNNER_TEMP/proof-admission.jsonl"
+          {
+            echo '### Producer-proof admission'
+            echo '```json'
+            cat "$RUNNER_TEMP/proof-admission.jsonl"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Get GKE credentials
         if: inputs.mode != 'publish-only'
@@ -646,7 +732,7 @@ jobs:
         run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
 
       - name: Deploy Diarizer to GKE cluster using Helm
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true && steps.proof.outcome == 'success'
         timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -687,7 +773,7 @@ jobs:
       # Uses workflow-owned controls even when the runtime source predates this mode.
       # Default success() is intentional: never write after a failed source/index/image gate.
       - name: Dry-run worker image preserving live runtime
-        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true && steps.proof.outcome == 'success'
         env:
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
@@ -717,7 +803,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy worker image preserving live runtime
-        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true && steps.proof.outcome == 'success'
         env:
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}
