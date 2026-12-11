@@ -309,6 +309,22 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                     original = f"ledger_extra = {{'hold_ids': list({holds})}}"
                     assert baseline.count(original) == 1
                     baseline = baseline.replace(original, original[:-1] + ", 'raw_capture_paths': raw_capture_paths}")
+                # The never-launched referral campaign was deleted; the fair-use plan read keeps
+                # its prod branch (campaign_enabled() was always False in prod).
+                campaign_branch = (
+                    '        from config.referral_campaign import campaign_enabled\n'
+                    '\n'
+                    '        fair_use_sub = (\n'
+                    '            await run_blocking(db_executor, users_db.get_user_valid_subscription, uid, provision=False)\n'
+                    '            if campaign_enabled()\n'
+                    '            else await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)\n'
+                    '        )\n'
+                )
+                assert baseline.count(campaign_branch) == 1
+                baseline = baseline.replace(
+                    campaign_branch,
+                    '        fair_use_sub = await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)\n',
+                )
         assert actual == baseline, path
 
 
