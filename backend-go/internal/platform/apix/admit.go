@@ -149,7 +149,7 @@ func (x *exchange) stream(request context.Context, out Output, status int, reaso
 	writer := streamWriter{w: x.w, flush: controller.Flush}
 	var err error
 	if out.StreamWithCall != nil {
-		call := newCall(ctx, x.s.stoppedErr, x.principal, x.m.identity, x.r.Header.Get("Idempotency-Key"), x.requestID)
+		call := x.requestCall(ctx)
 		err = out.StreamWithCall(ctx, call, writer)
 	} else {
 		err = out.Stream(ctx, writer)

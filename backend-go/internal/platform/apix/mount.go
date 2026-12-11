@@ -175,7 +175,8 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 	p := r.Policy
 	f := rules.RouteFacts{
 		Method: r.Method, Pattern: r.Pattern, HasHandler: r.Handle != nil, HasVerifier: r.Verify != nil,
-		Gate: string(p.Deletion), GateKnown: slices.Contains(DeletionGates(), p.Deletion),
+		OptionalFirebaseAudience: p.OptionalFirebaseAudience,
+		Gate:                     string(p.Deletion), GateKnown: slices.Contains(DeletionGates(), p.Deletion),
 		RateName: p.RateLimit.Name, RateSubject: string(p.RateLimit.Subject), RateOutage: string(p.RateLimit.Outage),
 		RateSubjectKnown: slices.Contains(RateSubjects(), p.RateLimit.Subject),
 		RateOutageKnown:  slices.Contains(RateOutages(), p.RateLimit.Outage),

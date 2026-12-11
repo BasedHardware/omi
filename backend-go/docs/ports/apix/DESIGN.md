@@ -217,3 +217,13 @@ Per-request order (contracts §2, with two clarifications recorded in the delta 
 Ports `apix` declares for the binary to fill: `Authenticator` (per class), `Gate` (`Status(ctx, tenant) (Marker, error)`), `Limiter` (`Take(ctx, limit, key) (Count, error)`). `apix` imports `clock`, `docstore` (for `ErrOwnerDeleting` and `Live`), Prometheus and `idtoken`, and nothing else from the module.
 
 ETA: 12 hours of lane work from this commit (stubs 1 h, rules 2 h, shell 4 h, adapters 1.5 h, `apitest` 2.5 h, departure tests and report 1 h).
+
+### Optional Firebase audience
+
+Set `OptionalFirebaseAudience: true` on the firmware latest route with
+`Auth: []apix.AuthClass{apix.AuthNone}` and `Deletion: apix.GateNone`. When candidate releases
+need an account, call `call.AudienceUID()`. It verifies the bearer once per
+call using the Firebase authenticator. Missing, invalid, and unverifiable
+credentials select the anonymous audience. The verified UID is available only
+for audience selection. Tenant authorization still requires a tenant-bearing
+policy and the usual deletion fence.

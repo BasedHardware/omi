@@ -16,6 +16,7 @@ type Authenticator interface {
 
 // Authenticators maps each class to its verifier. The binary fills it in; Mount refuses a
 // route whose class has none. AuthNone and AuthSignedToken need no entry.
+// Policy.OptionalFirebaseAudience uses the AuthFirebaseUser verifier when available.
 type Authenticators map[AuthClass]Authenticator
 
 // SignedVerifier is a unit's pure rule for a signed link or token (AuthSignedToken).
