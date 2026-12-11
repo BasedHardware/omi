@@ -67,9 +67,8 @@ from utils.llms.memory import get_prompt_memories
 from database.vector_db import query_vectors_by_metadata
 import database.conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.app_integration_ownership import AppIntegrationAccountBlocked, AppIntegrationOwnershipLost
 from database.pushd_app_integration_claims import (
-    AppIntegrationAccountBlocked,
-    AppIntegrationOwnershipLost,
     guarded_incr,
     guarded_set,
     publish_proactive_message,

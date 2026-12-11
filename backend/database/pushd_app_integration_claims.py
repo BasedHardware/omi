@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from database import redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from utils.app_integration_ownership import AppIntegrationAccountBlocked, AppIntegrationOwnershipLost
 
 LEASE_SECONDS = 90
 RETENTION_SECONDS = 24 * 60 * 60
@@ -118,14 +119,6 @@ redis.call('HSET', KEYS[1], field, 'done')
 redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[5]))
 return count
 """
-
-
-class AppIntegrationOwnershipLost(RuntimeError):
-    """The request token no longer owns the live lease."""
-
-
-class AppIntegrationAccountBlocked(RuntimeError):
-    """Deletion is present or its authority could not be checked."""
 
 
 @dataclass(frozen=True)
