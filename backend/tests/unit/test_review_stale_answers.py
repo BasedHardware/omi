@@ -106,6 +106,36 @@ def proposal(item_id):
     return store.user(UID).collection('review_proposals').document(store.safe_id(item_id))
 
 
+@pytest.mark.parametrize(
+    'dream_origin, dream_allowed, exhausted',
+    [(True, False, False), (True, True, True), (True, True, False), (False, False, False)],
+)
+def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, dream_origin, dream_allowed, exhausted):
+    client, db = harness
+    item = question()
+    source = {'synthetic_evidence': 'preserve me'}
+    store.enqueue_review_proposal(UID, item, evidence_version='v1', source=source)
+    proposal(item.item_id).set({'dream_origin': dream_origin}, merge=True)
+    monkeypatch.setattr(review, 'dream_visible', lambda uid: dream_allowed)
+    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid: [])
+    monkeypatch.setattr(entity_pages, '_facts', lambda *args: ([], [], set()))
+    monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: {})
+    if exhausted:
+        day = datetime.now(timezone.utc).date().isoformat()
+        store.user(UID).collection('review_attention').document(day).set({'used': store.DAILY_BUDGET})
+
+    response = client.get('/v1/entities/person:a/page')
+    assert response.status_code == 200, response.text
+    pending = response.json()['pending_question']
+    offer_path = ('users', UID, 'review_answers', store.safe_id(item.item_id))
+    if (dream_allowed or not dream_origin) and not exhausted:
+        assert pending['item_id'] == item.item_id
+        assert store.require_doc(UID, db.rows[offer_path])['source'] == source
+    else:
+        assert pending is None
+        assert offer_path not in db.rows
+
+
 def test_yes_after_redirects_converge_resolves_without_second_merge(harness):
     client, _ = harness
     item_id = offer(client)
