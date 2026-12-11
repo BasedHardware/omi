@@ -25,6 +25,12 @@ from utils.conversations.v3 import policy, service
 AT = datetime(2026, 11, 16, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def no_first_open_stamp(monkeypatch):
+    """An explicit open is counted off the request path (first_open.py); keep that out of these tests."""
+    monkeypatch.setattr(routes.v3_first_open, 'note', lambda uid, row: None)
+
+
 @pytest.fixture
 def outline_gateway(monkeypatch, stall):
     import asyncio

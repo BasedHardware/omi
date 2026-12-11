@@ -171,8 +171,17 @@ def grown():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('experiment, again', [('', 'other'), ('outline_context_on_demand', 'lines')])
-async def test_a_builder_pass_counts_each_outline_call_once(passes, monkeypatch, experiment, again):
+@pytest.mark.parametrize(
+    'policy, experiment, again',
+    [
+        ('off', '', 'other'),
+        ('off', 'outline_context_on_demand', 'lines'),
+        ('key', '', 'lines'),
+        ('key_np', '', 'lines'),
+    ],
+)
+async def test_a_builder_pass_counts_each_outline_call_once(passes, monkeypatch, policy, experiment, again):
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', policy)
     monkeypatch.setenv(reliability_experiments.ENV, experiment)
     run, calls = passes
 
