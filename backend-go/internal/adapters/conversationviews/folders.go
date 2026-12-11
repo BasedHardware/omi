@@ -87,8 +87,12 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 		result = conversations.Page{
 			Rows: make([]Detail, 0, scanned), Scanned: scanned, More: len(candidates) == limit,
 		}
+		checkTombstones, probeErr := pageNeedsTombstoneChecks(tx, parent, scanned)
+		if probeErr != nil {
+			return probeErr
+		}
 		for _, candidate := range candidates[:scanned] {
-			detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome)
+			detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome, checkTombstones)
 			if errors.Is(rowErr, ErrMissing) || errors.Is(rowErr, ErrUnsupported) || errors.Is(rowErr, crypt.ErrUnreadable) {
 				continue
 			}
@@ -102,14 +106,28 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 	return result, err
 }
 
-func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.ScanRow, includeDiscarded, hideHome bool) (Detail, error) {
-	id := path.Base(candidate.Path)
-	deleted, err := hasTombstone(tx, owner, id)
-	if err != nil {
-		return Detail{}, err
+// An empty tombstone collection in this snapshot rules out every marker on the page.
+// Limit the probe to one document so an owner with tombstones adds at most one read.
+func pageNeedsTombstoneChecks(tx *docstore.Tx, parent docstore.Ref, scanned int) (bool, error) {
+	if scanned < 2 {
+		return true, nil
 	}
-	if deleted {
-		return Detail{}, ErrMissing
+	rows, err := tx.ScanChildren(parent, docstore.GroupScan{
+		Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1,
+	})
+	return len(rows) != 0, err
+}
+
+func (s *Store) listCandidate(tx *docstore.Tx, owner string, candidate docstore.ScanRow, includeDiscarded, hideHome, checkTombstones bool) (Detail, error) {
+	id := path.Base(candidate.Path)
+	if checkTombstones {
+		deleted, err := hasTombstone(tx, owner, id)
+		if err != nil {
+			return Detail{}, err
+		}
+		if deleted {
+			return Detail{}, ErrMissing
+		}
 	}
 	row, err := listProjection(candidate.Fields)
 	if err != nil {

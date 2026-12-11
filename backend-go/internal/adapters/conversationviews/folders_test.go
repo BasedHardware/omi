@@ -66,7 +66,7 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 		}
 		seedDetail(t, b, "visible", map[string]any{"user_title": "New title"})
 		for _, row := range rows {
-			detail, listErr := store.listCandidate(tx, ownerID, row, true, false)
+			detail, listErr := store.listCandidate(tx, ownerID, row, true, false, true)
 			switch path.Base(row.Path) {
 			case "visible":
 				if listErr != nil || detail.Title != "Old title" || !detail.UpdatedAt.Equal(old.UpdateTime) {
