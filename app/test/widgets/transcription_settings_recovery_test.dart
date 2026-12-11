@@ -186,9 +186,6 @@ void main() {
     expect(capture.changes, 1);
     expect(find.text('Review recordings'), findsOneWidget);
     expect(find.text('Send to cloud'), findsNothing);
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
-    await captureRenderFrame(tester, 'cloud-after-switch', boundaryKey: _boundary);
   });
 
   testWidgets('edited Deepgram key reaches the effective saved request', (tester) async {
@@ -252,12 +249,19 @@ void main() {
   testWidgets('switching back from a pinned phone choice releases the pin', (tester) async {
     const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, language: 'en', sendRawAudioToOmi: false);
     SharedPreferencesUtil().paywallOnDeviceSttConfigId = phone.sttConfigId;
-    await open(tester, phone);
+    final sync = _Sync();
+    addTearDown(sync.dispose);
+    final previousPalette = OmiColors.active;
+    OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+    addTearDown(() => OmiColors.active = previousPalette);
+    await open(tester, phone, sync: sync);
     expect(find.text('Save'), findsNothing, reason: 'This phone applies when picked');
     await select(tester, TranscriptionMode.omi);
     await applied(tester);
     expect(SharedPreferencesUtil().customSttConfig.provider, SttProvider.omi);
     expect(SharedPreferencesUtil().paywallOnDeviceSttConfigId, isEmpty);
+    expect(find.text('Review recordings'), findsOneWidget);
+    await captureRenderFrame(tester, 'cloud-after-switch', boundaryKey: _boundary);
   });
 
   testWidgets('the cloud provider keeps its Save bar', (tester) async {

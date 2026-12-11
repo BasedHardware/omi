@@ -60,6 +60,18 @@ extension WalProcessingPolicy on Wal {
     }
   }
 
+  /// A completed or in-flight job can cover several chunks in a session.
+  /// Polling may clear the active job while its last receipt remains.
+  bool get hasTranscriptionEvidence =>
+      conversationId != null ||
+      onDeviceConversation != null ||
+      onDevicePreparedUpload != null ||
+      jobId != null ||
+      lastDiagnosticReceipt != null ||
+      uploadedAt > 0 ||
+      jobPendingConfirmedAt > 0 ||
+      syncedAt > 0;
+
   /// A known live transcript link is ambiguous even when its exact coverage
   /// could not be proved. Only unclaimed, unsubmitted phone originals may be
   /// offered for a new cloud transcription. Never infer consent from a miss.
@@ -79,15 +91,11 @@ extension WalProcessingPolicy on Wal {
       retryCount == 0 &&
       !isSyncing &&
       syncedFrameOffset == 0 &&
-      syncedAt == 0 &&
-      jobId == null &&
-      uploadedAt == 0 &&
-      jobPendingConfirmedAt == 0 &&
+      !hasTranscriptionEvidence &&
       onDeviceUploadFailure == null &&
       uploadRejectionReason == null &&
       mobileBatchHold == null &&
-      allowanceHeldUntil == 0 &&
-      lastDiagnosticReceipt == null;
+      allowanceHeldUntil == 0;
 
   /// Upload permission is distinct from whether a refusal is due for retry.
   bool get canAttemptCloudUpload =>

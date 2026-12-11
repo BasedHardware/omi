@@ -138,6 +138,25 @@ void main() {
     });
   }
 
+  test('a sibling receipt fences the whole reviewed session, even after the job id clears', () async {
+    row.recordingSessionId = 'one-session';
+    final review = sync.reviewPhoneRecordings()!;
+    final sibling = recording(2)
+      ..recordingSessionId = row.recordingSessionId
+      ..jobId = 'accepted'
+      ..jobId = null;
+    final unrelated = recording(3)..recordingSessionId = 'another-session';
+    sync.testWals.addAll([sibling, unrelated]);
+    expect(await sync.confirmPhoneRecordings(review), isFalse);
+    expect(row.onDeviceOnly, isTrue);
+    final next = sync.reviewPhoneRecordings()!;
+    expect(next.count, 1);
+    expect(await sync.confirmPhoneRecordings(next), isTrue);
+    expect(unrelated.onDeviceOnly, isFalse);
+    expect(row.onDeviceOnly, isTrue);
+    expect(sibling.onDeviceOnly, isTrue);
+  });
+
   test('a return to cloud does not revive the previous approval or a pendant drain window', () async {
     const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper);
     final review = sync.reviewPhoneRecordings()!;

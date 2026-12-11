@@ -46,10 +46,7 @@ extension PhoneRecordingRecovery on LocalWalSyncImpl {
       ]) {
         if (!seen.add(key)) collisions.add(key);
       }
-      if (w.recordingSessionId != null &&
-          (w.conversationId != null || w.onDeviceConversation != null || w.jobId != null || w.syncedAt > 0)) {
-        linkedSessions.add(w.recordingSessionId!);
-      }
+      if (w.recordingSessionId != null && w.hasTranscriptionEvidence) linkedSessions.add(w.recordingSessionId!);
     }
     for (final w in _wals) {
       if (w.timerStart <= now - serverSyncLookbackSeconds ||
