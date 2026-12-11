@@ -19,20 +19,42 @@ rule compares the 32-hex Home and event revisions.
 
 ## Replay
 
-Python source `02637f6a4fba`, harness `4dc67ce48a18`. Go passed 37 of 52
-cases (0.71) with zero execution errors. The comparator detected all 247
-injected differences. Go mutation testing requires 1.00 parity.
+Measured on `m1-mac-studio` on 2026-12-11 at 08:14 UTC with Python source
+`02637f6a4fba`, harness `150508ba082e`, and integration base `f310f4d4638f`.
+`make parity UNIT=conversations-write` passed 53 of 53 cases (1.00).
+All cases executed with zero errors, unexplained differences, cost overruns,
+uncovered rules, or stale sources.
+`make parity-rerecord UNIT=conversations-write` reproduced all 53 Python
+cases and the manifest byte for byte in reverse order.
+`make parity-selftest UNIT=conversations-write` detected all 247 injected
+differences.
 
-The ten CW-5 misses are `discarded-events`, `discarded-summary`,
-`discarded-title`, `events-out-of-range`, `ok-events`, `ok-summary`,
-`ok-title`, `summary-clear-native`, `title-empty`, and `title-index-intent`.
-The five CW-2 misses cover title, starred, visibility, summary and events.
-Captain-owned expectations for these departures are pending. The Python
-recordings remain the comparison baseline.
+Captain Round 11 pinned the ten CW-5 search intents and five CW-2 tombstone
+refusals. The Python recordings remain the comparison baseline.
 
-There were zero timestamp-related misses. R1 and R2 obtain the Firestore
-version from a fenced re-read and normalize it within the case execution
-window. A later edit can rotate the source version before the read, in which
-case the original projection has a null `updated_at`. The
-[docstore request](requests/docstore-commit-time.md) describes how to obtain
-the committing transaction's timestamp directly and remove the extra read.
+R1 and R2 render the row staged by the successful transaction with its
+server commit time as the version. A later edit cannot change that version.
+The emulator test compares every Slice 1 edit's returned version with the
+stored document's Firestore update time. [Commit-time request](requests/docstore-commit-time.md)
+
+The Python recording `conversations-write-cw-starred-clear-short-false`
+starts with a starred conversation. `PATCH /v1/conversations/note/starred?starred=n`
+returns HTTP 200 and clears the flag in both the response and Firestore.
+The case caught the mutant that removed the `n` alias.
+
+## Go mutation gate
+
+`make parity-mutate UNIT=conversations-write` killed 16 of 20 mutants (80%)
+with seed 1. All three must-kill mutants failed replay. They removed the
+conversation write, the Home feed control write, and the search intent write.
+
+The four survivors cover the apid-only render wiring, the `status=recording`
+fallback, duplicate Redis visibility hints with the same final keys, and
+duplicate warning logs.
+
+## Build and emulator checks
+
+`go build ./...`, `go vet ./...`, `make arch`, and `make lint` passed.
+Lint reported 0 issues. Firestore emulator tests passed under
+`go test -race -count=1` for `conversationwritestore`, `conversationwrites/...`,
+and `docstore`. Lanecheck against `f310f4d4638f` reported 0 violations.
