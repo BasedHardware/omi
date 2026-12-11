@@ -14,9 +14,10 @@ import (
 // may name only these. Every rule checks evidence on the side it excuses before it changes
 // anything, and none treats null and absent as equal.
 const (
-	ruleServerTime        = "server-timestamp-in-window"
-	ruleGeneratedID       = "generated-id"
-	ruleValidationMessage = "validation-message"
+	ruleServerTime         = "server-timestamp-in-window"
+	ruleGeneratedID        = "generated-id"
+	ruleValidationMessage  = "validation-message"
+	rulePrivacyMemoVersion = "privacy-memo-version"
 )
 
 type ruleFile struct {
@@ -35,7 +36,7 @@ func checkRules(t tree) error {
 	if err = json.Unmarshal(data, &file); err != nil {
 		return fmt.Errorf("parity/normalize.json: %w", err)
 	}
-	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleValidationMessage: true}
+	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true}
 	for name := range file.Rules {
 		if !known[name] {
 			return fmt.Errorf("parity/normalize.json names rule %q, which tools/parity does not implement", name)
@@ -58,9 +59,9 @@ func (w window) holds(at time.Time) bool {
 
 // normalize applies a case's named rules to Go's observation (and, for rules that drop
 // wording from both sides, to a copy of Python's). It returns the outcomes to compare.
-func normalize(names []string, want, got *outcome, goWindow window) (*outcome, *outcome, error) {
+func (c *caseFile) normalize(want, got *outcome, goWindow window) (*outcome, *outcome, error) {
 	want, got = cloneOutcome(want), cloneOutcome(got)
-	for _, name := range names {
+	for _, name := range c.Normalize {
 		switch name {
 		case ruleServerTime:
 			got.Body = maskServerTime(got.Body, goWindow)
@@ -73,6 +74,10 @@ func normalize(names []string, want, got *outcome, goWindow window) (*outcome, *
 			}
 		case ruleGeneratedID:
 			alignGeneratedIDs(want, got)
+		case rulePrivacyMemoVersion:
+			if err := c.alignPrivacyMemoVersion(want, got); err != nil {
+				return nil, nil, err
+			}
 		default:
 			return nil, nil, fmt.Errorf("normalize names %q, which is not a rule in parity/normalize.json", name)
 		}

@@ -9,7 +9,7 @@ import (
 func TestNormalizeRefusesARuleThatIsNotInTheList(t *testing.T) {
 	t.Parallel()
 	o := &outcome{Status: 200}
-	if _, _, err := normalize([]string{"ignore-everything"}, o, o, window{}); err == nil {
+	if _, _, err := (&caseFile{Normalize: []string{"ignore-everything"}}).normalize(o, o, window{}); err == nil {
 		t.Error("an unknown rule was accepted")
 	}
 }
@@ -23,7 +23,7 @@ func TestServerTimeIsMaskedOnlyInsideTheRunWindow(t *testing.T) {
 	got := outcomeOf(t, `{"status": 200, "body": {"updated_at": "`+inside+`", "created_at": "`+fixed+`", "note": "at `+inside+`"},
 	  "firestore_after": {"users/uid-test-1": {"fields": {
 	    "last_seen": {"timestampValue": "`+inside+`"}, "created": {"timestampValue": "`+fixed+`"}}}}}`)
-	_, masked, err := normalize([]string{ruleServerTime}, got, got, w)
+	_, masked, err := (&caseFile{Normalize: []string{ruleServerTime}}).normalize(got, got, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestServerTimeIsMaskedOnlyInsideTheRunWindow(t *testing.T) {
 		t.Errorf("document stamps = %v", stamps)
 	}
 	// Without the rule nothing is masked, and the caller's outcome is never changed.
-	_, plain, err := normalize(nil, got, got, w)
+	_, plain, err := (&caseFile{}).normalize(got, got, w)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestValidationWordingIsDroppedOnlyWhenBothSidesRefuseWith422(t *testing.T) 
 	t.Parallel()
 	python := outcomeOf(t, `{"status": 422, "body": {"detail": [{"loc": ["body", "content"], "type": "missing", "msg": "Field required", "input": {}}]}}`)
 	draft := outcomeOf(t, `{"status": 422, "body": {"detail": [{"loc": ["body", "content"], "type": "missing", "msg": "content is required"}]}}`)
-	want, got, err := normalize([]string{ruleValidationMessage}, python, draft, window{})
+	want, got, err := (&caseFile{Normalize: []string{ruleValidationMessage}}).normalize(python, draft, window{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestValidationWordingIsDroppedOnlyWhenBothSidesRefuseWith422(t *testing.T) 
 		t.Errorf("wording alone still differs: %+v", diff)
 	}
 	wrongField := outcomeOf(t, `{"status": 422, "body": {"detail": [{"loc": ["body", "title"], "type": "missing", "msg": "x"}]}}`)
-	want, got, err = normalize([]string{ruleValidationMessage}, python, wrongField, window{})
+	want, got, err = (&caseFile{Normalize: []string{ruleValidationMessage}}).normalize(python, wrongField, window{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestValidationWordingIsDroppedOnlyWhenBothSidesRefuseWith422(t *testing.T) 
 		t.Error("a refusal for another field passed")
 	}
 	accepted := outcomeOf(t, `{"status": 200, "body": {"detail": [{"loc": ["body", "content"], "type": "missing", "msg": "y"}]}}`)
-	want, got, err = normalize([]string{ruleValidationMessage}, python, accepted, window{})
+	want, got, err = (&caseFile{Normalize: []string{ruleValidationMessage}}).normalize(python, accepted, window{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestGeneratedIDsAlignOneToOneAndOnlyWherePlacesAgree(t *testing.T) {
 	fill := func(text, one, two string) *outcome {
 		return outcomeOf(t, strings.NewReplacer("ID1", one, "ID2", two).Replace(text))
 	}
-	want, got, err := normalize([]string{ruleGeneratedID}, fill(shape, py1, py2), fill(shape, go1, go2), window{})
+	want, got, err := (&caseFile{Normalize: []string{ruleGeneratedID}}).normalize(fill(shape, py1, py2), fill(shape, go1, go2), window{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestGeneratedIDsAlignOneToOneAndOnlyWherePlacesAgree(t *testing.T) {
 	}
 	// One Go id where Python has two different ids: the binding is one to one, so the
 	// second place stays different.
-	want, got, err = normalize([]string{ruleGeneratedID}, fill(shape, py1, py2), fill(shape, go1, go1), window{})
+	want, got, err = (&caseFile{Normalize: []string{ruleGeneratedID}}).normalize(fill(shape, py1, py2), fill(shape, go1, go1), window{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestGeneratedIDsAlignOneToOneAndOnlyWherePlacesAgree(t *testing.T) {
 		t.Error("one Go id was accepted in place of two Python ids")
 	}
 	// Without the rule, different ids are different values.
-	want, got, err = normalize(nil, fill(shape, py1, py2), fill(shape, go1, go2), window{})
+	want, got, err = (&caseFile{}).normalize(fill(shape, py1, py2), fill(shape, go1, go2), window{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestGeneratedIDsAlignOneToOneAndOnlyWherePlacesAgree(t *testing.T) {
 	}
 	// A fixed (non-generated) value is never rewritten.
 	other := strings.Replace(shape, `"memory": {"stringValue": "ID1"}`, `"memory": {"stringValue": "seeded"}`, 1)
-	want, got, err = normalize([]string{ruleGeneratedID}, fill(shape, py1, py2), fill(other, go1, go2), window{})
+	want, got, err = (&caseFile{Normalize: []string{ruleGeneratedID}}).normalize(fill(shape, py1, py2), fill(other, go1, go2), window{})
 	if err != nil {
 		t.Fatal(err)
 	}

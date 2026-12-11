@@ -214,7 +214,7 @@ func (s *session) faultCases(ctx context.Context, t tree, opts faultOptions, cas
 		if err != nil {
 			return fmt.Errorf("case %s under %s: %w", one.ID, f, err)
 		}
-		want, normalized, err := normalize(one.Normalize, one.Then, got, window{})
+		want, normalized, err := one.normalize(one.Then, got, window{})
 		if err != nil {
 			return err
 		}
