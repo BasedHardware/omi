@@ -51,8 +51,8 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Raw.Doc("users/"+ownerID+"/deleted_conversations/tombstoned").Set(t.Context(), map[string]any{"reason": "fixture"}); err != nil {
-		t.Fatal(err)
+	if _, setErr := b.Raw.Doc("users/"+ownerID+"/deleted_conversations/tombstoned").Set(t.Context(), map[string]any{"reason": "fixture"}); setErr != nil {
+		t.Fatal(setErr)
 	}
 
 	parent, err := docstore.Doc("users", ownerID)

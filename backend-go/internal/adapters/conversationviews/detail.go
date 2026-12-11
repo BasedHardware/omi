@@ -4,6 +4,7 @@ package conversationviews
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -131,17 +132,7 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 			}
 			row.Transcript, row.Compressed = parts, false
 		}
-		// Python owner detail renders stored note metadata when a legacy
-		// enhanced transcript string cannot contain an encrypted payload.
-		protection := row.Protection
-		legacyPending := row.canProjectLegacyPending()
-		if row.hasMalformedEnhancedTranscript() {
-			row.Transcript, row.Compressed, row.Protection = nil, false, ""
-		}
-		detail, err = s.decodeDetail(owner, row, version, includeDiscarded, legacyPending)
-		if err == nil {
-			detail.Protection = protection
-		}
+		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
 		return err
 	})
 	if err != nil {
@@ -150,9 +141,23 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, id string, inclu
 	return detail, nil
 }
 
+func (s *Store) decodeOwnerDetail(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
+	if !row.hasMalformedEnhancedTranscript() {
+		return s.decodeDetail(owner, row, version, includeDiscarded, row.canProjectLegacyPending())
+	}
+	// Python owner detail keeps note metadata when legacy enhanced transcript decoding fails.
+	row.Transcript, row.Compressed, row.Protection = nil, false, ""
+	detail, err := s.decodeDetail(owner, row, version, includeDiscarded, false)
+	if err != nil {
+		return Detail{}, err
+	}
+	detail.Protection = "enhanced"
+	return detail, nil
+}
+
 func (row storedDetail) hasMalformedEnhancedTranscript() bool {
 	raw, ok := row.Transcript.(string)
-	if row.Protection != "enhanced" || !ok || row.Compressed {
+	if row.Protection != "enhanced" || !ok || row.Compressed || json.Valid([]byte(raw)) {
 		return false
 	}
 	decoded, err := base64.StdEncoding.DecodeString(raw)
