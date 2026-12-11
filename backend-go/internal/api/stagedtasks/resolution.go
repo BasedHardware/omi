@@ -70,7 +70,7 @@ func WithResolution(unit apix.Unit, store ResolutionStore) (apix.Unit, error) {
 }
 
 func resolutionRoute(store ResolutionStore, action string, status TerminalStatus) apix.Route {
-	resolution := route("POST", "/v1/candidates/{candidate_id}/"+action, 1<<20,
+	resolution := route(apix.EffectMutation, "POST", "/v1/candidates/{candidate_id}/"+action, 1<<20,
 		func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
 			return resolveRequest(ctx, call, in, store, status)
 		})

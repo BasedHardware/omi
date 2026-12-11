@@ -135,26 +135,27 @@ func Unit(sessionsStore SessionStore, messageStore MessageStore) apix.Unit {
 	const messages = "/v2/desktop/messages"
 	return apix.Unit{Name: "chat-sessions", Reasons: Reasons(),
 		Routes: []apix.Route{
-			route("POST", sessions, true, decodeCreate, sessionsStore.Create),
-			route("GET", sessions, false, decodeSessionList, sessionsStore.List),
-			route("GET", session, false, decodeID, sessionsStore.Get),
-			route("PATCH", session, true, decodePatch, sessionsStore.Patch),
-			route("DELETE", session, false, decodeID, sessionsStore.Delete),
-			route("GET", messages, false, decodeMessages, messageStore.Messages),
-			route("GET", messages+"/reconcile", false, decodeReconcile, messageStore.Reconcile),
-			route("DELETE", messages, false, func(in apix.Input) (MessageScope, *apix.Error) {
+			route(apix.EffectMutation, "POST", sessions, true, decodeCreate, sessionsStore.Create),
+			route(apix.EffectPureRead, "GET", sessions, false, decodeSessionList, sessionsStore.List),
+			route(apix.EffectPureRead, "GET", session, false, decodeID, sessionsStore.Get),
+			route(apix.EffectMutation, "PATCH", session, true, decodePatch, sessionsStore.Patch),
+			route(apix.EffectMutation, "DELETE", session, false, decodeID, sessionsStore.Delete),
+			route(apix.EffectPureRead, "GET", messages, false, decodeMessages, messageStore.Messages),
+			route(apix.EffectPureRead, "GET", messages+"/reconcile", false, decodeReconcile, messageStore.Reconcile),
+			route(apix.EffectMutation, "DELETE", messages, false, func(in apix.Input) (MessageScope, *apix.Error) {
 				return messageScope(in), nil
 			}, messageStore.Clear),
-			route("GET", "/v1/users/stats/chat-messages", false, func(apix.Input) (struct{}, *apix.Error) {
+			route(apix.EffectPureRead, "GET", "/v1/users/stats/chat-messages", false, func(apix.Input) (struct{}, *apix.Error) {
 				return struct{}{}, nil
 			}, messageStore.Count),
 		}}
 }
 
-func route[Req, Resp any](method, path string, body bool, decode func(apix.Input) (Req, *apix.Error),
+func route[Req, Resp any](effect apix.Effect, method, path string, body bool, decode func(apix.Input) (Req, *apix.Error),
 	handle func(context.Context, apix.Call, Req) (Resp, error)) apix.Route {
 	p := apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
+		Effect: effect,
+		Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainChat,
 	}

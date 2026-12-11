@@ -161,7 +161,8 @@ func ChangesUnit(changes ChangesReader, spaces SpacesReader, reviewOn, spacesOn 
 
 func feedPolicy(bucket string, maximum int, window time.Duration) apix.Policy {
 	return apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
+		Effect: apix.EffectPureRead,
+		Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.RateLimit{Name: bucket, Subject: apix.SubjectUID, Max: maximum, Window: window, Outage: apix.OutageAllow},
 		Timeout:   apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainConversations,

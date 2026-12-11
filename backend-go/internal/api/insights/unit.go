@@ -131,34 +131,35 @@ func Refuse(status int, reason apix.Reason, detail string) *apix.Error {
 func Unit(store Store) apix.Unit {
 	const advice, graph = "/v1/advice", "/v1/knowledge-graph"
 	item := advice + "/{advice_id}"
-	wrapped := route("GET", "/v1/wrapped/{year}", apix.BodyNone, decodeYear, store.Wrapped)
+	wrapped := route(apix.EffectPureRead, "GET", "/v1/wrapped/{year}", apix.BodyNone, decodeYear, store.Wrapped)
 	wrapped.Policy.DataDomain = apix.DomainUserProfile
-	canonical := route("GET", graph+"/canonical", apix.BodyNone, decodeGraph, store.CanonicalGraph)
+	canonical := route(apix.EffectPureRead, "GET", graph+"/canonical", apix.BodyNone, decodeGraph, store.CanonicalGraph)
 	canonical.Policy.RateLimit = apix.RateLimit{
 		Name: "knowledge_graph:canonical", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow,
 	}
 	return apix.Unit{
 		Name: "insights", Reasons: Reasons(),
 		Routes: []apix.Route{
-			route("POST", advice, 1<<20, decodeDraft, store.CreateAdvice),
-			route("GET", advice, apix.BodyNone, decodeAdviceQuery, store.ListAdvice),
-			route("PATCH", item, 1<<20, decodePatch, store.PatchAdvice),
-			route("DELETE", item, apix.BodyNone, decodeAdviceID, store.DeleteAdvice),
-			route("POST", advice+"/mark-all-read", apix.BodyNone, noInput, store.MarkAdviceRead),
+			route(apix.EffectMutation, "POST", advice, 1<<20, decodeDraft, store.CreateAdvice),
+			route(apix.EffectPureRead, "GET", advice, apix.BodyNone, decodeAdviceQuery, store.ListAdvice),
+			route(apix.EffectMutation, "PATCH", item, 1<<20, decodePatch, store.PatchAdvice),
+			route(apix.EffectMutation, "DELETE", item, apix.BodyNone, decodeAdviceID, store.DeleteAdvice),
+			route(apix.EffectMutation, "POST", advice+"/mark-all-read", apix.BodyNone, noInput, store.MarkAdviceRead),
 			wrapped, canonical,
-			route("GET", graph, apix.BodyNone, noInput, store.Graph),
-			route("DELETE", graph, apix.BodyNone, noInput, store.DeleteGraph),
+			route(apix.EffectPureRead, "GET", graph, apix.BodyNone, noInput, store.Graph),
+			route(apix.EffectMutation, "DELETE", graph, apix.BodyNone, noInput, store.DeleteGraph),
 		},
 	}
 }
 
-func route[Req, Resp any](method, path string, body int64, decode func(apix.Input) (Req, *apix.Error),
+func route[Req, Resp any](effect apix.Effect, method, path string, body int64, decode func(apix.Input) (Req, *apix.Error),
 	serve func(context.Context, apix.Call, Req) (Resp, error),
 ) apix.Route {
 	return apix.Route{
 		Method: method, Pattern: path,
 		Policy: apix.Policy{
-			Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
+			Effect: effect,
+			Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 			RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: body,
 			Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainMemories,
 		},

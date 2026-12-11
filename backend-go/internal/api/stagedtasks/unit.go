@@ -14,16 +14,17 @@ func Unit(reader Reader, clk clock.Clock) (apix.Unit, error) {
 	if reader == nil || clk == nil {
 		return apix.Unit{}, errors.New("staged tasks require a reader and clock")
 	}
+	// The retired POSTs return fixed receipts and migrate-staged only inventories IDs.
 	u := unit{reader: reader, clock: clk}
 	return apix.Unit{Name: "staged-tasks", Reasons: []apix.Reason{"candidate_missing"}, Routes: []apix.Route{
-		route("GET", "/v1/staged-tasks", apix.BodyNone, u.staged),
-		route("POST", "/v1/staged-tasks/migrate", apix.BodyNone, retiredMigration),
-		route("POST", "/v1/staged-tasks/migrate-conversation-items", apix.BodyNone, retiredConversationMigration),
-		route("POST", "/v1/action-items/restore-legacy-conversation-items", apix.BodyNone, retiredConversations),
-		route("GET", "/v1/candidates", apix.BodyNone, u.candidates),
-		route("GET", "/v1/candidates/control", apix.BodyNone, u.control),
-		route("GET", "/v1/candidates/{candidate_id}", apix.BodyNone, u.candidate),
-		route("POST", "/v1/candidates/migrate-staged", 1<<20, u.inventory),
+		route(apix.EffectPureRead, "GET", "/v1/staged-tasks", apix.BodyNone, u.staged),
+		route(apix.EffectPureRead, "POST", "/v1/staged-tasks/migrate", apix.BodyNone, retiredMigration),
+		route(apix.EffectPureRead, "POST", "/v1/staged-tasks/migrate-conversation-items", apix.BodyNone, retiredConversationMigration),
+		route(apix.EffectPureRead, "POST", "/v1/action-items/restore-legacy-conversation-items", apix.BodyNone, retiredConversations),
+		route(apix.EffectPureRead, "GET", "/v1/candidates", apix.BodyNone, u.candidates),
+		route(apix.EffectPureRead, "GET", "/v1/candidates/control", apix.BodyNone, u.control),
+		route(apix.EffectPureRead, "GET", "/v1/candidates/{candidate_id}", apix.BodyNone, u.candidate),
+		route(apix.EffectPureRead, "POST", "/v1/candidates/migrate-staged", 1<<20, u.inventory),
 	}}, nil
 }
 
@@ -32,9 +33,10 @@ type unit struct {
 	clock  clock.Clock
 }
 
-func route(method, pattern string, bytes int64, handler apix.HandlerFunc) apix.Route {
+func route(effect apix.Effect, method, pattern string, bytes int64, handler apix.HandlerFunc) apix.Route {
 	return apix.Route{Method: method, Pattern: pattern, Handle: handler, Policy: apix.Policy{
-		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
+		Effect: effect,
+		Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: bytes,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
 	}}
