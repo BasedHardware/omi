@@ -23,6 +23,10 @@ func (p EnrichmentPolicy) updateOutbox(old document, uid, language, cid, rowID, 
 	}
 	row["document_id"], row["uid"], row["conversation_id"] = rowID, uid, cid
 	row["dormant"], row["effects_only"], row["summary_repair"] = false, false, false
+	// Reopened work must not inherit the previous obligation's Firestore TTL.
+	if _, ok := row["expires_at"]; ok {
+		row["expires_at"] = nil
+	}
 	if row["summary_lane"] == nil {
 		row["summary_lane"] = "batch"
 	}

@@ -34,3 +34,29 @@ func TestSessionSummaryEnqueuesOnce(t *testing.T) {
 		t.Fatalf("outbox entry: %v", data)
 	}
 }
+
+func TestReopenedSummaryClearsExpiry(t *testing.T) {
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	row := session.Session{ID: "next", UID: "owner", ConversationID: "conversation"}
+	now := time.Unix(900, 0).UTC()
+	if _, err := db.Raw.Collection("users").Doc(row.UID).Collection("conversations").Doc(row.ConversationID).Set(ctx, document{"language": "en"}); err != nil {
+		t.Fatal(err)
+	}
+	ref := db.Raw.Collection(outboxCollection).Doc(digest(row.UID + "\x00" + row.ConversationID))
+	if _, err := ref.Set(ctx, document{"dormant": true, "expires_at": now.Add(time.Minute), "go_session_summary": "previous"}); err != nil {
+		t.Fatal(err)
+	}
+	outbox := SessionOutbox{Docs: db.Store}
+	if err := outbox.EnqueueSession(ctx, queue.AdmittingForTest(t, row.UID), row, now); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := snap.Data()
+	if data["go_session_summary"] != row.ID || data["dormant"] != false || data["expires_at"] != nil {
+		t.Fatalf("reopened summary still dormant or expiring: %v", data)
+	}
+}
