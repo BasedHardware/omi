@@ -3,10 +3,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/backend_url_override.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/providers/base_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -49,21 +52,34 @@ class DeveloperModeProvider extends BaseProvider {
   };
 
   /// Reads a webhook URL, null when the read failed. Injectable for tests.
-  final Future<String?> Function({required String type}) _fetchWebhookUrl;
+  final Future<String?> Function({required String type})? _fetchWebhookUrl;
 
   /// Saves a webhook URL; an empty URL turns the webhook off. Injectable for tests.
-  final Future<bool> Function({required String type, required String url}) _saveWebhookUrl;
+  final Future<bool> Function({required String type, required String url})? _saveWebhookUrl;
+
+  final AuthService _auth;
+  final ApiExecutionSeams? _execution;
+  late final AuthSessionSnapshot? _session;
 
   DeveloperModeProvider({
     Future<String?> Function({required String type})? fetchWebhookUrl,
     Future<bool> Function({required String type, required String url})? saveWebhookUrl,
-  })  : _fetchWebhookUrl = fetchWebhookUrl ?? getUserWebhookUrl,
-        _saveWebhookUrl = saveWebhookUrl ?? setUserWebhookUrl {
+    AuthService? authService,
+    ApiExecutionSeams? execution,
+  })  : _fetchWebhookUrl = fetchWebhookUrl,
+        _saveWebhookUrl = saveWebhookUrl,
+        _auth = execution?.auth ?? authService ?? AuthService.instance,
+        _execution = execution {
+    // This page's fields belong to the session that opened it. A new login,
+    // including the same UID, needs a fresh provider rather than these old edits.
+    _session = _auth.captureSessionSnapshot();
     for (final controller in _webhookControllers) {
       controller.addListener(_onWebhookTextChanged);
     }
     customBackendUrl.addListener(_onWebhookTextChanged);
   }
+
+  bool _isCurrentSession() => !_disposed && _session != null && _auth.isSessionSnapshotCurrent(_session!);
 
   List<TextEditingController> get _webhookControllers => [
         webhookOnConversationCreated,
@@ -121,12 +137,14 @@ class DeveloperModeProvider extends BaseProvider {
   /// If the server does not confirm it, the webhook did not change, so the switch goes back and an
   /// error is shown.
   Future<void> _switchWebhook(String type, bool enabled, void Function(bool enabled) showSwitch) async {
-    if (!_switchingWebhooks.add(type)) return;
+    if (!_isCurrentSession() || !_switchingWebhooks.add(type)) return;
     showSwitch(enabled);
     notifyListeners();
     try {
-      final saved = enabled ? await enableWebhook(type: type) : await disableWebhook(type: type);
-      if (saved) return;
+      final saved = enabled
+          ? await enableWebhook(type: type, canSend: _isCurrentSession, execution: _execution)
+          : await disableWebhook(type: type, canSend: _isCurrentSession, execution: _execution);
+      if (!_isCurrentSession() || saved) return;
     } finally {
       _switchingWebhooks.remove(type);
     }
@@ -139,10 +157,11 @@ class DeveloperModeProvider extends BaseProvider {
   }
 
   Future getWebhooksStatus() async {
-    var res = await webhooksStatus();
+    if (!_isCurrentSession()) return;
+    var res = await webhooksStatus(canSend: _isCurrentSession, execution: _execution);
     // A failed read is not "all four are off": keep the last known values instead of
     // reporting the webhooks as disabled and caching that over the good ones.
-    if (res == null) return;
+    if (!_isCurrentSession() || res == null) return;
     conversationEventsToggled = res['memory_created'];
     transcriptsToggled = res['realtime_transcript'];
     audioBytesToggled = res['audio_bytes'];
@@ -155,6 +174,7 @@ class DeveloperModeProvider extends BaseProvider {
   }
 
   Future initialize() async {
+    if (!_isCurrentSession()) return;
     setIsLoading(true);
     webhookOnConversationCreated.text = SharedPreferencesUtil().webhookOnConversationCreated;
     webhookOnTranscriptReceived.text = SharedPreferencesUtil().webhookOnTranscriptReceived;
@@ -197,6 +217,10 @@ class DeveloperModeProvider extends BaseProvider {
         SharedPreferencesUtil().webhookDaySummary = url;
       }),
     ]);
+    if (!_isCurrentSession()) {
+      savingSettingsLoading = false;
+      return;
+    }
     // getUserWebhookUrl(type: 'audio_bytes_websocket').then((url) => webhookWsAudioBytes.text = url);
     _markWebhooksSaved();
     _lastDirty = false;
@@ -207,8 +231,10 @@ class DeveloperModeProvider extends BaseProvider {
   /// Hands the [type] webhook's URL to [apply]. A failed read is not an empty URL: the fields keep
   /// their cached text and the cache is left alone.
   Future<void> _loadWebhookUrl(String type, void Function(String url) apply) async {
-    final url = await _fetchWebhookUrl(type: type);
-    if (url != null) apply(url);
+    if (!_isCurrentSession()) return;
+    final url = await (_fetchWebhookUrl?.call(type: type) ??
+        getUserWebhookUrl(type: type, canSend: _isCurrentSession, execution: _execution));
+    if (_isCurrentSession() && url != null) apply(url);
   }
 
   /// Only edited fields are written: stale or invalid hidden URLs must not block unrelated saves.
@@ -221,7 +247,7 @@ class DeveloperModeProvider extends BaseProvider {
   /// Saves webhook URLs and, outside release builds, the custom backend URL. Resolves whether
   /// they were saved.
   Future<bool> saveSettings() async {
-    if (savingSettingsLoading) return false;
+    if (!_isCurrentSession() || savingSettingsLoading) return false;
     setIsLoading(true);
     final prefs = SharedPreferencesUtil();
     // Decided before the audio interval default below, which is not an edit.
@@ -291,8 +317,10 @@ class DeveloperModeProvider extends BaseProvider {
     //   return;
     // }
     Future<bool> saveWebhook(String type, String url) async {
+      if (!_isCurrentSession()) return false;
       if (!webhooksToSave.contains(type)) return true;
-      return _saveWebhookUrl(type: type, url: url);
+      return _saveWebhookUrl?.call(type: type, url: url) ??
+          setUserWebhookUrl(type: type, url: url, canSend: _isCurrentSession, execution: _execution);
     }
 
     // Fields remain editable while the requests run. Only their submitted values can be
@@ -306,6 +334,10 @@ class DeveloperModeProvider extends BaseProvider {
     var webhooksSaved = false;
     try {
       webhooksSaved = !(await Future.wait([w1, w2, w3, w4])).contains(false);
+      if (!_isCurrentSession()) {
+        savingSettingsLoading = false;
+        return false;
+      }
       if (webhooksSaved) {
         _savedWebhookText = {
           ..._savedWebhookText,
@@ -321,6 +353,10 @@ class DeveloperModeProvider extends BaseProvider {
       }
     } catch (e) {
       Logger.error('Error occurred while updating endpoints: $e');
+    }
+    if (!_isCurrentSession()) {
+      savingSettingsLoading = false;
+      return false;
     }
     PlatformManager.instance.analytics.settingsSaved(
       hasWebhookConversationCreated: conversationEventsToggled,

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
+import '../helpers/developer_webhook_auth_fixture.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import '../test_helpers/loopback_http_overrides_scope.dart';
 
@@ -66,7 +67,7 @@ void main() {
   });
 
   test('a webhook switch the server confirmed stays where it was flipped', () async {
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(authService: DeveloperWebhookAuthFixture().service);
     addTearDown(provider.dispose);
     provider.transcriptsToggled = true;
     provider.daySummaryToggled = true;
@@ -90,10 +91,12 @@ void main() {
 
   test('a webhook switched off after its URL was edited stays off on Save', () async {
     // The URL write needs a signed-in user, so it is recorded in place of the request.
-    final provider = DeveloperModeProvider(saveWebhookUrl: ({required String type, required String url}) async {
-      requests.add('save $type');
-      return true;
-    });
+    final provider = DeveloperModeProvider(
+        authService: DeveloperWebhookAuthFixture().service,
+        saveWebhookUrl: ({required String type, required String url}) async {
+          requests.add('save $type');
+          return true;
+        });
     addTearDown(provider.dispose);
     provider.transcriptsToggled = true;
 
@@ -113,7 +116,7 @@ void main() {
   test('a second tap while that webhook is still switching is ignored', () async {
     final release = Completer<void>();
     answer = release.future;
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(authService: DeveloperWebhookAuthFixture().service);
     addTearDown(provider.dispose);
 
     final turningOn = provider.onConversationEventsToggled(true);
@@ -126,7 +129,7 @@ void main() {
     expect(requests, ['POST /v1/users/developer/webhook/memory_created/enable']);
   });
   test('real URL save uses only PUT and cannot re-enable a disabled webhook', () async {
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(authService: DeveloperWebhookAuthFixture().service);
     addTearDown(provider.dispose);
     provider.webhookOnTranscriptReceived.text = 'https://example.com/transcript';
     provider.customBackendUrl.text = 'http://127.0.0.1:${server.port}/';
@@ -136,7 +139,7 @@ void main() {
 
   test('an older backend rejecting PUT is a visible save failure, never a POST fallback', () async {
     responseStatus = 405;
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(authService: DeveloperWebhookAuthFixture().service);
     addTearDown(provider.dispose);
     provider.webhookOnTranscriptReceived.text = 'https://example.com/transcript';
     provider.customBackendUrl.text = 'http://127.0.0.1:${server.port}/';

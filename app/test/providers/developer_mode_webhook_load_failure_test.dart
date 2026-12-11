@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
+import '../helpers/developer_webhook_auth_fixture.dart';
 
 class _UnreachableApiEnv implements EnvFields {
   @override
@@ -18,7 +19,8 @@ class _UnreachableApiEnv implements EnvFields {
 /// Skips the webhook on/off read, which these tests do not cover, so the injected URL read and
 /// write are the only API calls.
 class _NoStatusReadProvider extends DeveloperModeProvider {
-  _NoStatusReadProvider({super.fetchWebhookUrl, super.saveWebhookUrl});
+  _NoStatusReadProvider({super.fetchWebhookUrl, super.saveWebhookUrl})
+      : super(authService: DeveloperWebhookAuthFixture().service);
 
   @override
   Future getWebhooksStatus() async {}
@@ -40,10 +42,10 @@ void main() {
     SharedPreferencesUtil().webhookOnTranscriptReceived = 'https://example.com/transcript';
     SharedPreferencesUtil().webhookOnConversationCreated = 'https://example.com/conversation';
     SharedPreferencesUtil().webhookDaySummary = 'https://example.com/day-summary';
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(execution: DeveloperWebhookAuthFixture().unavailableExecution);
     addTearDown(provider.dispose);
 
-    // The API is unreachable, so every webhook URL read fails.
+    // The API returns 503, so every webhook URL read fails.
     await provider.initialize();
 
     expect(provider.webhookAudioBytes.text, 'https://example.com/audio');

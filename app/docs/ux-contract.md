@@ -305,6 +305,10 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
 - A setting applies when it changes. A page with a Save button is an editor (§2): it guards unsaved
   edits. Developer webhook saves acknowledge only the values submitted; newer edits made during
   the request remain unsaved and retain the Save/discard guard.
+- Developer webhook loads, toggles and saves belong to the login session that opened the editor.
+  Account changes (including signing back into the same account) or page disposal stop new sends
+  and 401 replays; late responses cannot update cached fields, saved baselines or show a toast.
+  Verify this boundary with `test/providers/developer_mode_webhook_session_test.dart`.
 - Language is chosen in one place.
 
 ## 13. Page states

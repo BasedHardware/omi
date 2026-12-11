@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
+import '../helpers/developer_webhook_auth_fixture.dart';
 
 class _UnreachableApiEnv implements EnvFields {
   @override
@@ -26,7 +27,7 @@ void main() {
     SharedPreferencesUtil().transcriptsToggled = true;
     SharedPreferencesUtil().audioBytesToggled = true;
     SharedPreferencesUtil().daySummaryToggled = true;
-    final provider = DeveloperModeProvider();
+    final provider = DeveloperModeProvider(execution: DeveloperWebhookAuthFixture().unavailableExecution);
     addTearDown(provider.dispose);
     provider.conversationEventsToggled = true;
     provider.transcriptsToggled = true;
