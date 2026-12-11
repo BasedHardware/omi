@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "faults": [],
@@ -21,11 +22,44 @@
   },
   "id": "user-notifications-preferences-patch",
   "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "user-notifications.notification-settings"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "enabled": false,
+      "frequency": 0
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-user-notifications": {
+        "fields": {
+          "notification_frequency": {
+            "integerValue": "0"
+          },
+          "notifications_enabled": {
+            "booleanValue": false
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "user-notifications",
   "when": {
     "headers": [

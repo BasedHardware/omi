@@ -21,7 +21,7 @@ func TestRoutes(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
 	store := usernotificationstore.New(bench.Store)
-	server := apitest.Open(t, usernotifications.Unit(store, store), apitest.Deps{
+	server := apitest.Open(t, usernotifications.Unit(store, store, nil), apitest.Deps{
 		Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{},
 	}).Handler()
 	for _, check := range []struct {

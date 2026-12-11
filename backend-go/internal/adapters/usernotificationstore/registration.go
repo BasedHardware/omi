@@ -37,24 +37,54 @@ func (s *Store) Register(ctx context.Context, call apix.Call, registration usern
 	return err == nil && accepted, err
 }
 
-func applyRegistration(tx *docstore.Tx, user, device, fallback docstore.Ref, uid string, registration usernotifications.Registration) (bool, error) {
-	if registration.Order != nil {
-		var previous map[string]any
-		if _, err := tx.Get(device, &previous); err != nil {
-			return false, err
-		}
-		if order, ok := previous[orderField].(int64); ok && *registration.Order <= order {
-			return *registration.Order == order && previous[tokenField] == registration.Token && previous[zoneField] == registration.Zone, nil
-		}
+type orderDecision uint8
+
+const (
+	acceptRegistration orderDecision = iota
+	retryRegistration
+	rejectRegistration
+)
+
+func checkOrder(tx *docstore.Tx, device docstore.Ref, registration usernotifications.Registration) (orderDecision, error) {
+	if registration.Order == nil {
+		return acceptRegistration, nil
 	}
+	var previous map[string]any
+	if _, err := tx.Get(device, &previous); err != nil {
+		return rejectRegistration, err
+	}
+	order, ordered := previous[orderField].(int64)
+	if !ordered || *registration.Order > order {
+		return acceptRegistration, nil
+	}
+	if *registration.Order == order && previous[tokenField] == registration.Token && previous[zoneField] == registration.Zone {
+		return retryRegistration, nil
+	}
+	return rejectRegistration, nil
+}
+
+func applyRegistration(tx *docstore.Tx, user, device, fallback docstore.Ref, uid string, registration usernotifications.Registration) (bool, error) {
+	decision, err := checkOrder(tx, device, registration)
+	if err != nil || decision == rejectRegistration {
+		return false, err
+	}
+	retry := decision == retryRegistration
 
 	var owner map[string]any
 	exists, err := tx.Get(user, &owner)
 	if err != nil {
 		return false, err
 	}
-	if err := reconcileLegacy(tx, user, fallback, uid, registration, owner); err != nil {
+	if err := reconcileLegacy(tx, user, fallback, uid, registration, owner, retry); err != nil {
 		return false, err
+	}
+
+	legacy := legacyToken(owner)
+	if retry {
+		if legacy != "" {
+			return true, tx.Update(user, map[string]any{legacyField: docstore.DeleteField})
+		}
+		return true, nil
 	}
 
 	token := tokenPatch(registration.Token, registration.Zone)
@@ -67,28 +97,35 @@ func applyRegistration(tx *docstore.Tx, user, device, fallback docstore.Ref, uid
 
 	fields := scheduleDefaults(owner)
 	fields[zoneField] = registration.Zone
-	if legacy, ok := owner[legacyField].(string); ok && legacy != "" {
+	if legacy != "" {
 		fields[legacyField] = docstore.DeleteField
 	}
-	if exists {
-		return true, tx.Update(user, fields)
+	if registration.Order != nil {
+		if legacy == "" {
+			return true, tx.Merge(user, fields)
+		}
+		// An ordered registration's owner upsert rotates the privacy memo.
+		// Preserve that rotation when the same transaction deletes a legacy field.
+		if err := tx.RotateBatchPrivacyToken(uid); err != nil {
+			return false, err
+		}
 	}
-	return true, tx.Create(user, fields)
+	return true, writeSchedule(tx, user, uid, exists, fields)
 }
 
-func reconcileLegacy(tx *docstore.Tx, user, fallback docstore.Ref, uid string, registration usernotifications.Registration, owner map[string]any) error {
+func reconcileLegacy(tx *docstore.Tx, user, fallback docstore.Ref, uid string, registration usernotifications.Registration, owner map[string]any, retry bool) error {
 	if registration.Device == fallbackDevice {
 		return nil
 	}
-	legacy, hasLegacy := owner[legacyField].(string)
-	if hasLegacy && legacy != "" && legacy != registration.Token {
-		migrate, err := migrateLegacy(tx, user, uid, registration.Device, legacy)
+	legacy := legacyToken(owner)
+	if legacy != "" && legacy != registration.Token {
+		migrate, err := migrateLegacy(tx, user, uid, registration, legacy)
 		if err != nil {
 			return err
 		}
 		if migrate {
 			zone := owner[zoneField]
-			if registration.Order != nil {
+			if registration.Order != nil && !retry {
 				zone = registration.Zone
 			}
 			return tx.Merge(fallback, tokenPatch(legacy, zone))
@@ -105,12 +142,20 @@ func reconcileLegacy(tx *docstore.Tx, user, fallback docstore.Ref, uid string, r
 	return nil
 }
 
+func legacyToken(owner map[string]any) string {
+	if token, ok := owner[legacyField].(string); ok {
+		return token
+	}
+	return ""
+}
+
 func tokenPatch(token string, zone any) map[string]any {
 	return map[string]any{tokenField: token, zoneField: zone, "created_at": docstore.ServerTimestamp}
 }
 
-func migrateLegacy(tx *docstore.Tx, user docstore.Ref, uid, device, legacy string) (bool, error) {
-	// Only the target row can stop matching after this transaction.
+func migrateLegacy(tx *docstore.Tx, user docstore.Ref, uid string, registration usernotifications.Registration, legacy string) (bool, error) {
+	// Python scans after writing an ordered target, but before writing an unversioned target.
+	// In the ordered case, only the target's prior row can stop matching.
 	rows, err := tx.ScanChildren(user, docstore.GroupScan{
 		Collection: deviceCollection, Fields: []string{tokenField}, Limit: 2,
 		Filters: []docstore.Filter{{Field: tokenField, Operator: "==", Value: legacy}},
@@ -118,9 +163,9 @@ func migrateLegacy(tx *docstore.Tx, user docstore.Ref, uid, device, legacy strin
 	if err != nil {
 		return false, err
 	}
-	target := "users/" + uid + "/" + deviceCollection + "/" + device
+	target := "users/" + uid + "/" + deviceCollection + "/" + registration.Device
 	for _, row := range rows {
-		if row.Path != target {
+		if registration.Order == nil || row.Path != target {
 			return false, nil
 		}
 	}
