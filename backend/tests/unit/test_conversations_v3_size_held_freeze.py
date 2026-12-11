@@ -38,15 +38,14 @@ def segment(start, seconds=10, text='speech for a synthetic plan'):
 
 def held_source(cid='o', at=AT, **updates):
     """A pending recording whose first 10 s one window claims and whose last 10 s nothing claims yet."""
-    return source(
-        cid,
-        started_at=at,
-        finished_at=at + timedelta(seconds=TAIL + 10),
-        transcript_segments=[segment(0), segment(TAIL, text='speech nobody has placed yet')],
-        claims=[claim('d' + cid, at, 10)],
-        v3_pending_since=at,
-        **updates,
-    )
+    fields = {
+        'started_at': at,
+        'finished_at': at + timedelta(seconds=TAIL + 10),
+        'transcript_segments': [segment(0), segment(TAIL, text='speech nobody has placed yet')],
+        'claims': [claim('d' + cid, at, 10)],
+        'v3_pending_since': at,
+    }
+    return source(cid, **{**fields, **updates})
 
 
 def test_freezing_keeps_exactly_the_lines_a_claim_owns():
@@ -82,7 +81,13 @@ def test_a_held_recording_with_nothing_claimed_is_not_planned():
 def _open_window_rows(**lease):
     """The lease's open window ``do`` and its pending source ``o`` (the 10 owners' shape), plus an older seed."""
     rows = {
-        C + 'a': source('a', started_at=AT - timedelta(hours=6), v3_pending_since=AT - timedelta(hours=6)),
+        C
+        + 'a': source(
+            'a',
+            started_at=AT - timedelta(hours=6),
+            finished_at=AT - timedelta(hours=6) + timedelta(seconds=10),
+            v3_pending_since=AT - timedelta(hours=6),
+        ),
         C + 'o': held_source(),
         C + 'do': derived('do', AT, 10, ['o'], status='in_progress'),
         LEASE: {'open_id': 'do', **lease},
@@ -244,7 +249,14 @@ async def test_an_open_windows_full_source_is_set_aside_and_the_backlog_behind_i
     # Pass 2: the open window still loads it, frozen to its claimed line, so no new window takes its speech.
     assert await service.reconcile('u') == 'committed'
     assert calls[-1]['held'] and calls[-1]['lines'] == 1 and calls[-1]['grows'] == []
-    assert 'a' in calls[-1]['recordings'] and rows[C + 'a']['v3_pending'] is False
+    first = len(calls)
+    # Every pending recording behind it drains in the passes that follow, none of them growing it.
+    for _ in range(4):
+        if not any(rows[C + rid]['v3_pending'] for rid in ('a', 'b', 'c')):
+            break
+        assert await service.reconcile('u') != 'blocked'
+    assert not any(rows[C + rid]['v3_pending'] for rid in ('a', 'b', 'c')), calls
+    assert not any(call['grows'] for call in calls[first - 1 :]), calls
 
     # Nothing was deleted or rewritten on the held recording, and its rest is still owed.
     assert rows[C + 'o'] == stored and rows[C + 'o']['v3_pending'] is True
@@ -267,7 +279,9 @@ async def test_successive_full_recordings_are_each_set_aside(owner, monkeypatch)
             path = f'projects/p/databases/omi-uc1/documents/users/u/conversations/{full[0]}'
             conflict = Conflict('document_too_large')
             conflict.size_commit = (recordings, existing, planned)
-            raise conflict from InvalidArgument(f"Document '{path}' cannot be written because its size exceeds")
+            raise conflict from InvalidArgument(
+                f"Document '{path}' cannot be written because its size exceeds the maximum allowed size"
+            )
         rows[LEASE].update(v3_blocked_count=0, v3_backoff_until=None, v3_blocked_reason=None)
         return set()
 
