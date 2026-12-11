@@ -125,6 +125,18 @@ def size_quarantine_filters() -> bool:
     return size_quarantine_enabled() and bounded_pending_enabled()
 
 
+def head_set_aside_enabled() -> bool:
+    """Default off. A pending recording whose own closure keeps overflowing a closure budget, alone in its pass and
+    in time, is set aside like a size-quarantined one so the recordings behind it are placed. The same for one
+    that alone keeps planning a new conversation under a deleted id (target_deleted)."""
+    return default_off('CONVERSATIONS_V3_HEAD_SET_ASIDE')
+
+
+def head_set_aside_filters() -> bool:
+    """Whether such heads are set aside and skipped: the size quarantine's list and skips carry them."""
+    return head_set_aside_enabled() and size_quarantine_filters()
+
+
 def finish_no_pointer_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_FINISH_NO_POINTER', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 
