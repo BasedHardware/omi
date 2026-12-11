@@ -2,8 +2,11 @@ package telemetrystore
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry"
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -172,17 +175,63 @@ func (s *Store) Get(ctx context.Context, _ apix.Call, id string) (rules.Announce
 	return item, ok, nil
 }
 
-// Create needs a transaction for a document with no tenant.
-func (s *Store) Create(context.Context, apix.Call, rules.Announcement) error {
-	return ErrNeedsGlobalWrites
+// Create only commits if the announcement ID is unused.
+func (s *Store) Create(ctx context.Context, _ apix.Call, announcement rules.Announcement) error {
+	ref, err := docstore.Doc(announcements, announcement.ID)
+	if err != nil {
+		return fault(err)
+	}
+	fields := storable(rules.AnnouncementStored(announcement))
+	err = s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
+		return tx.Create(ref, fields)
+	})
+	if errors.Is(err, docstore.ErrExists) {
+		return telemetry.ErrExists
+	}
+	return fault(err)
 }
 
-// Update needs a transaction for a document with no tenant.
-func (s *Store) Update(context.Context, apix.Call, string, map[string]any) (rules.Announcement, bool, error) {
-	return rules.Announcement{}, false, ErrNeedsGlobalWrites
+// Update applies the requested fields and returns the resulting announcement.
+func (s *Store) Update(ctx context.Context, _ apix.Call, id string, fields map[string]any) (rules.Announcement, bool, error) {
+	ref, refErr := docstore.Doc(announcements, id)
+	if refErr != nil {
+		return rules.Announcement{}, false, fault(refErr)
+	}
+	update := as[map[string]any](storable(fields))
+	var result rules.Announcement
+	var found bool
+	err := s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
+		fieldsBefore := map[string]any{}
+		exists, err := tx.Get(ref, &fieldsBefore)
+		found = exists
+		if err != nil || !found {
+			return err
+		}
+		maps.Copy(fieldsBefore, update)
+		result, found = rules.AnnouncementFromDoc(fieldsBefore, id)
+		return tx.Update(ref, update)
+	})
+	return result, found, fault(err)
 }
 
-// Delete needs a transaction for a document with no tenant.
-func (s *Store) Delete(context.Context, apix.Call, string, bool) (bool, error) {
-	return false, ErrNeedsGlobalWrites
+// Delete deactivates or removes an existing announcement.
+func (s *Store) Delete(ctx context.Context, _ apix.Call, id string, soft bool) (bool, error) {
+	ref, refErr := docstore.Doc(announcements, id)
+	if refErr != nil {
+		return false, fault(refErr)
+	}
+	var found bool
+	err := s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
+		var fields map[string]any
+		exists, err := tx.Get(ref, &fields)
+		found = exists
+		if err != nil || !found {
+			return err
+		}
+		if soft {
+			return tx.Update(ref, map[string]any{"active": false})
+		}
+		return tx.Delete(ref)
+	})
+	return found, fault(err)
 }

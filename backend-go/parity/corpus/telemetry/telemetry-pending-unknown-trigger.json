@@ -1,45 +1,65 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-pending-unknown-trigger",
- "normalize": [],
- "python": null,
- "rules": [
-  "announcements-pending"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "telemetry-pending-unknown-trigger",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "announcements-pending"
   ],
-  "method": "GET",
-  "path": "/v1/announcements/pending",
-  "query": [
-   [
-    "app_version",
-    "1.0.6"
-   ],
-   [
-    "platform",
-    "ios"
-   ],
-   [
-    "trigger",
-    "soon"
-   ]
-  ]
- }
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Trigger must be 'app_launch', 'version_upgrade', or 'firmware_upgrade'"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/announcements/pending",
+    "query": [
+      [
+        "app_version",
+        "1.0.6"
+      ],
+      [
+        "platform",
+        "ios"
+      ],
+      [
+        "trigger",
+        "soon"
+      ]
+    ]
+  }
 }

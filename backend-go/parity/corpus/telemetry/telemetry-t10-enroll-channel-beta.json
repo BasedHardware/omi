@@ -1,37 +1,71 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-t10-enroll-channel-beta",
- "normalize": [],
- "python": null,
- "rules": [
-  "enroll-channel",
-  "T10"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "x-admin-key",
-    "test-admin-key-"
-   ]
-  ],
-  "json": {
-   "channel": "beta",
-   "owner": "uid-test-a"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/ops/enroll-channel",
-  "query": []
- }
+  "id": "telemetry-t10-enroll-channel-beta",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "enroll-channel",
+    "T10"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "Internal Server Error"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_channel_roster/uid-test-a": {
+        "fields": {
+          "channel": {
+            "stringValue": "beta"
+          },
+          "owner": {
+            "stringValue": "uid-test-a"
+          },
+          "updated_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "status": 500
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "channel": "beta",
+      "owner": "uid-test-a"
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/enroll-channel",
+    "query": []
+  }
 }

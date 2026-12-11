@@ -1,56 +1,78 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-fleet-accepted",
- "normalize": [],
- "python": null,
- "rules": [
-  "fleet"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ],
-   [
-    "x-app-build",
-    "240"
-   ],
-   [
-    "x-app-version",
-    "1.0.522+240"
-   ]
-  ],
-  "json": {
-   "app_version": "1.0.522+240",
-   "build_channel": "stable",
-   "counters": [
-    {
-     "count": 3,
-     "event": "Suggestion Assistant Gate Outcome",
-     "outcome": "observed"
-    }
-   ],
-   "histograms": [],
-   "platform": "ios",
-   "schema_version": 1,
-   "window_end": "2026-12-10T12:00:00Z",
-   "window_start": "2026-12-10T11:00:00Z"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/telemetry/fleet",
-  "query": []
- }
+  "id": "telemetry-fleet-accepted",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "fleet"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted": true,
+      "clamped": false,
+      "schema_version": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ],
+      [
+        "x-app-build",
+        "240"
+      ],
+      [
+        "x-app-version",
+        "1.0.522+240"
+      ]
+    ],
+    "json": {
+      "app_version": "1.0.522+240",
+      "build_channel": "stable",
+      "counters": [
+        {
+          "count": 3,
+          "event": "Suggestion Assistant Gate Outcome",
+          "outcome": "observed"
+        }
+      ],
+      "histograms": [],
+      "platform": "ios",
+      "schema_version": 1,
+      "window_end": "2025-12-10T12:00:00Z",
+      "window_start": "2025-12-10T11:00:00Z"
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/fleet",
+    "query": []
+  }
 }

@@ -112,12 +112,13 @@ func TestUnitServesFromTheRealStore(t *testing.T) {
 	}
 	_, body, err = m.handle(t, "GET", "/v1/telemetry/client/aggregates", admin, map[string]string{"days": "1", "channel": "all"}, nil)
 	var aggregates struct {
-		Rows []struct {
+		Stale json.RawMessage `json:"stale"`
+		Rows  []struct {
 			Family   string           `json:"family"`
 			Counters map[string]int64 `json:"counters"`
 		} `json:"rows"`
 	}
-	if err != nil || json.Unmarshal([]byte(body), &aggregates) != nil || len(aggregates.Rows) != 1 ||
+	if err != nil || json.Unmarshal([]byte(body), &aggregates) != nil || aggregates.Stale != nil || len(aggregates.Rows) != 1 ||
 		aggregates.Rows[0].Family != "conversation_processing" || aggregates.Rows[0].Counters["observations_total"] != 1 {
 		t.Fatalf("aggregates: %s %v", body, err)
 	}
@@ -126,7 +127,11 @@ func TestUnitServesFromTheRealStore(t *testing.T) {
 	feedback := []byte(`{"feedback_id":"fb-e2e","kind":"summary_helpfulness","target_id":"conv-1","value":1}`)
 	status, body, err = m.handle(t, "POST", "/v1/mobile/feedback", user, nil, feedback)
 	eventID := rules.FeedbackEventID(owner, "fb-e2e", telemetry.Digest)
-	if err != nil || status != 201 || !m.Exists(t, "feedback_events/"+eventID) {
+	var feedbackReceipt struct {
+		Persisted bool `json:"persisted"`
+	}
+	if err != nil || status != 201 || json.Unmarshal([]byte(body), &feedbackReceipt) != nil ||
+		!feedbackReceipt.Persisted || !m.Exists(t, "feedback_events/"+eventID) {
 		t.Fatalf("feedback: %d %s %v", status, body, err)
 	}
 	token := telemetry.MintUnsubscribeToken([]byte(signingKey), owner)
@@ -141,16 +146,15 @@ func TestUnitServesFromTheRealStore(t *testing.T) {
 	if err == nil || status != 400 {
 		t.Fatalf("tampered token: status %d, %v, want a refusal with 400", status, err)
 	}
-	for pattern, request := range map[string]struct{ method, body string }{
-		"/v1/telemetry/client/ops/seal-day":       {"POST", `{"day":"2026-12-01"}`},
-		"/v1/telemetry/client/ops/purge-expired":  {"POST", ``},
-		"/v1/telemetry/client/ops/enroll-channel": {"POST", `{"owner":"uid-test-a","channel":"beta"}`},
-		"/v1/announcements":                       {"POST", `{"id":"a-1","type":"announcement","content":{"title":"t","body":"b"}}`},
+	for pattern, request := range map[string]string{
+		"/v1/telemetry/client/ops/seal-day":       `{"day":"2026-12-01"}`,
+		"/v1/telemetry/client/ops/purge-expired":  "",
+		"/v1/telemetry/client/ops/enroll-channel": `{"owner":"uid-test-a","channel":"beta"}`,
+		"/v1/announcements":                       `{"id":"a-1","type":"announcement","content":{"title":"t","body":"b"}}`,
 	} {
-		_, _, err := m.handle(t, request.method, pattern, admin, nil, []byte(request.body))
-		var refused *apix.Error
-		if !errors.As(err, &refused) || refused.Status != 503 {
-			t.Errorf("%s: got %v, want a declared 503", pattern, err)
+		status, _, err := m.handle(t, "POST", pattern, admin, nil, []byte(request))
+		if err != nil || status != 200 {
+			t.Errorf("%s: got status %d and error %v, want 200", pattern, status, err)
 		}
 	}
 }

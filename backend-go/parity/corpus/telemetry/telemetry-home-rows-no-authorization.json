@@ -1,31 +1,51 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-home-rows-no-authorization",
- "normalize": [],
- "python": null,
- "rules": [
-  "home-rows",
-  "auth"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [],
-  "json": {
-   "row_count": 12
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/telemetry/home-rows",
-  "query": []
- }
+  "id": "telemetry-home-rows-no-authorization",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "home-rows",
+    "auth"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Authorization header not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [],
+    "json": {
+      "row_count": 12
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/home-rows",
+    "query": []
+  }
 }

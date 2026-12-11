@@ -52,6 +52,7 @@ type feedbackBody struct {
 	FeedbackID    string `json:"feedback_id"`
 	EventID       string `json:"event_id"`
 	Created       bool   `json:"created"`
+	Persisted     bool   `json:"persisted"`
 }
 
 type csatConfigBody struct {

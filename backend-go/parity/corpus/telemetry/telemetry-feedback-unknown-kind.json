@@ -1,46 +1,126 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-feedback-unknown-kind",
- "normalize": [],
- "python": null,
- "rules": [
-  "feedback"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ],
-   [
-    "x-app-platform",
-    "iOS"
-   ],
-   [
-    "x-app-version",
-    "1.0.5+240"
-   ]
-  ],
-  "json": {
-   "feedback_id": "fb-1",
-   "kind": "vibes",
-   "target_id": "conv-1",
-   "value": 1
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/mobile/feedback",
-  "query": []
- }
+  "id": "telemetry-feedback-unknown-kind",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "feedback"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "expected": "'summary_helpfulness' or 'recording_quality'"
+          },
+          "input": "vibes",
+          "loc": [
+            "body",
+            "kind"
+          ],
+          "msg": "Input should be 'summary_helpfulness' or 'recording_quality'",
+          "type": "enum"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-owner": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          },
+          "last_active_os": {
+            "stringValue": "ios"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ],
+      [
+        "x-app-platform",
+        "iOS"
+      ],
+      [
+        "x-app-version",
+        "1.0.5+240"
+      ]
+    ],
+    "json": {
+      "feedback_id": "fb-1",
+      "kind": "vibes",
+      "target_id": "conv-1",
+      "value": 1
+    },
+    "method": "POST",
+    "path": "/v1/mobile/feedback",
+    "query": []
+  }
 }

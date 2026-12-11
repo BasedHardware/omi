@@ -1,64 +1,88 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {
-   "client_telemetry_rate/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
-    "fields": {
-     "count": {
-      "integerValue": "10"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "window": {
-      "integerValue": "29948400"
-     }
-    }
-   }
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "client_telemetry_rate/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
+        "fields": {
+          "count": {
+            "integerValue": "10"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "window": {
+            "integerValue": "29422800"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-batch-rate-limited",
- "normalize": [],
- "python": null,
- "rules": [
-  "batches"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
+  "id": "telemetry-batch-rate-limited",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "batches"
   ],
-  "json": {
-   "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
-   "observations": [
-    {
-     "attributes": {
-      "latency_ms": 1200,
-      "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
-      "outcome": "completed"
-     },
-     "channel": "production",
-     "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
-     "family": "conversation_processing",
-     "occurred_at": "2026-12-10T12:00:00Z",
-     "platform": "ios"
-    }
-   ],
-   "schema_version": 1
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "telemetry_rate_limited",
+        "message": "per-owner batch rate limit exceeded"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json",
+      "retry-after": "30"
+    },
+    "status": 429
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/batches",
-  "query": []
- }
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+      "observations": [
+        {
+          "attributes": {
+            "latency_ms": 1200,
+            "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
+            "outcome": "completed"
+          },
+          "channel": "production",
+          "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
+          "family": "conversation_processing",
+          "occurred_at": "2025-12-10T12:00:00Z",
+          "platform": "ios"
+        }
+      ],
+      "schema_version": 1
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/batches",
+    "query": []
+  }
 }

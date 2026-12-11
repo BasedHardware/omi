@@ -276,26 +276,65 @@ func TestAnnouncementsAreListedDismissedAndReadFromTheStore(t *testing.T) {
 	}
 }
 
-// TestWritesWithNoTenantAreRefusedUntilTheStoreHasThem states the gap: the six operations
-// that write a document belonging to no tenant answer as a store that is unavailable.
-func TestWritesWithNoTenantAreRefusedUntilTheStoreHasThem(t *testing.T) {
+func TestGlobalMaintenanceCommitsTheSealPurgeAndEnrollment(t *testing.T) {
 	t.Parallel()
 	b := open(t)
+	ctx := t.Context()
 	admin := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthAdminKey}})
-	_, sealErr := b.store.SealDay(t.Context(), admin, "2026-12-01", testNow())
-	_, purgeErr := b.store.PurgeExpired(t.Context(), admin, testNow())
-	enrollErr := b.store.Enroll(t.Context(), admin, rules.Enrollment{Owner: "uid-test-a", Channel: "beta"}, testNow())
-	createErr := b.store.Create(t.Context(), admin, rules.Announcement{ID: "a-1"})
-	_, _, updateErr := b.store.Update(t.Context(), admin, "a-1", map[string]any{"active": false})
-	_, deleteErr := b.store.Delete(t.Context(), admin, "a-1", true)
-	for name, err := range map[string]error{
-		"seal": sealErr, "purge": purgeErr, "enroll": enrollErr, "create": createErr, "update": updateErr, "delete": deleteErr,
-	} {
-		if !errors.Is(err, telemetry.ErrUnavailable) {
-			t.Errorf("%s: got %v, want the unavailable-store error", name, err)
+	now := testNow()
+	const day = "2026-12-01"
+	path := "client_telemetry_days/" + day
+	b.seed(t, path, map[string]any{"day": day, "accepted_batches": int64(3), "future_field": true})
+	sealed, err := b.store.SealDay(ctx, admin, day, now)
+	if err != nil || !sealed.RollupSealed || sealed.AcceptedBatches != 3 {
+		t.Fatalf("seal: %+v, %v", sealed, err)
+	}
+	if doc := b.read(t, path); doc["future_field"] != true || doc["sealed_at"] != rules.IsoZ(now) {
+		t.Fatalf("sealed document: %v", doc)
+	}
+
+	const dedup = "client_telemetry_dedup/"
+	b.seed(t, dedup+"expired", map[string]any{"expires_at": rules.IsoZ(now)})
+	b.seed(t, dedup+"fresh", map[string]any{"expires_at": rules.IsoZ(now.Add(time.Microsecond))})
+	purged, err := b.store.PurgeExpired(ctx, admin, now)
+	if err != nil || purged.Dedup != 1 || b.Exists(t, dedup+"expired") || !b.Exists(t, dedup+"fresh") {
+		t.Fatalf("purge: %+v, %v", purged, err)
+	}
+
+	if err := b.store.Enroll(ctx, admin, rules.Enrollment{Owner: owner, Channel: "beta"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if doc := b.read(t, "client_telemetry_channel_roster/"+owner); doc["channel"] != "beta" {
+		t.Fatalf("enrollment: %v", doc)
+	}
+}
+
+func TestAnnouncementAdminWritesCreateUpdateAndDelete(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	admin := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthAdminKey}})
+	announcement := rules.Announcement{ID: "a-1", Type: rules.AnnouncementGeneral, CreatedAt: testNow(), Active: true}
+	if err := b.store.Create(ctx, admin, announcement); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.store.Create(ctx, admin, announcement); !errors.Is(err, telemetry.ErrExists) {
+		t.Fatalf("duplicate create: %v", err)
+	}
+	updated, found, err := b.store.Update(ctx, admin, announcement.ID, map[string]any{"content": map[string]any{"title": "Updated"}})
+	if err != nil || !found || updated.Content["title"] != "Updated" {
+		t.Fatalf("update: %+v, %v, %v", updated, found, err)
+	}
+	for _, soft := range []bool{true, false} {
+		found, err := b.store.Delete(ctx, admin, announcement.ID, soft)
+		if err != nil || !found {
+			t.Fatalf("delete soft=%t: %t, %v", soft, found, err)
+		}
+		if soft && b.read(t, "announcements/a-1")["active"] != false {
+			t.Fatal("soft deletion left announcement active")
 		}
 	}
-	if b.Exists(t, "announcements/a-1") || b.Exists(t, "client_telemetry_channel_roster/uid-test-a") {
-		t.Error("a document with no tenant was written")
+	if b.Exists(t, "announcements/a-1") {
+		t.Fatal("hard deletion left the announcement")
 	}
 }

@@ -4,24 +4,25 @@ Lane `gp-14-telemetry`, 2026-12-10. Unit `telemetry`, 22 routes.
 
 ## State
 
-**The corpus is unrecorded.** The harness (`tools/parity`, `cmd/parityd`, the recorder
-`backend/testing/port_goldens`, `parity/units.json`) was not on
-`origin/go-port/integration` when this lane reached the oracle step, and was still absent
-at the final check (integration head `1f4649edd50`, whose round file says the harness branch
-was refused in round 1). So:
+The Python recorder and Go parity daemon are available at integration base
+`ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`. The telemetry factory mounts the 22
+routes through the shared HTTP shell. The Captain owns the
+[daemon registration](requests/parityd-registration.md).
 
-- `backend-go/parity/corpus/telemetry/` holds 127 `parity-case/v1` files with `given` and
-  `when` written and `"then": null`, `"expect_go": null`, `"python": null`. No `then` was
-  typed by hand. No `MANIFEST.json`: the recorder writes it.
-- There is no `PARITY` line. `make parity`, `parity-selftest` and `parity-mutate` do not
-  exist to run.
-- `cmd/parityd/unit_telemetry.go` is not written: it registers through `apitest.Handler`,
-  which is a stub on the integration branch.
+Record on the local Firestore emulator with the synthetic unsubscribe key:
 
-What stands in for the oracle until it is recorded is parity with Python by generated
-vectors, which is a different and narrower claim (below).
+```bash
+LIFECYCLE_EMAIL_SIGNING_SECRET=test-signing-key make parity-record UNIT=telemetry
+```
 
-## What is compared with Python today
+With the registration temporarily present, the public corpus produced:
+
+```text
+PARITY unit=telemetry score=0.70 passed=88 total=125 failed=37 errors=0 unexplained=87 cost_over=3 rules_uncovered=0 stale=0 executed=125 comparisons=3712 python=7fda5858eb81 harness=6b9ddd129506
+SELFTEST unit=telemetry mutations=8 cases=127 applied=502 detected=502 missed=0
+```
+
+## Python vectors
 
 Four generators under `internal/api/telemetry/rules/gen/` run the serving Python offline
 (no store, no network, synthetic keys) and write vectors that Go tests replay:
@@ -43,7 +44,7 @@ is what the corpus is for.
 
 ## The cases
 
-127 files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
+125 public files, one per case, id `telemetry-<slug>`. Generated once from a script kept out of
 the tree; the files are the source from here on. Seeds that are client-telemetry documents
 are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), not typed.
 
@@ -58,13 +59,13 @@ are the documents Python's `plan_batch` wrote (taken from `batch_plans.json`), n
 | `fleet` | 7 | 7 |
 | `feedback` | 8 | 13 |
 | `csat-config`, `csat-rating` | 9, 10 | 3, 8 |
-| `unsubscribe-page`, `unsubscribe-write` | 11, 12 | 3, 9 |
+| `unsubscribe-page`, `unsubscribe-write` | 11, 12 | 3, 7 |
 | `announcements-public` | 13, 14, 15 | 11 |
 | `announcements-pending`, `announcements-dismiss` | 16, 17 | 6, 6 |
 | `announcements-admin` | 18 to 22 | 20 |
 
 Cross-cutting ids on the same cases: `auth` (19: every route's missing or wrong
-credential), `signed-token` (9), and the departures `D1` (5), `T1`, `T2`, `T3`, `T10`,
+credential), `signed-token` (9), and the departures `D1` (5), `T3`, `T10`,
 `T11` (2), `T12`, `T14` (with T3). Every route has a success case; every write has a case
 whose recorded `firestore_after` will show it.
 
@@ -75,11 +76,10 @@ the same token with the clock ten years on to record that. Tokens are minted wit
 `test-signing-key` for `uid-test-owner` by `mint_unsubscribe_token`
 (`TestUnsubscribeTokenIsThePythonToken` checks Go mints the same bytes).
 
-**What the cases assume of the harness**, to be adjusted mechanically if it differs:
+**Harness fixtures**
 
-- the test principal `Authorization: Bearer test-admin-key-uid-test-owner` (contracts §9),
-  so `ADMIN_KEY=test-admin-key-`; the operator headers `x-admin-key` and `secret-key` carry
-  the same key;
+- the test principal `Authorization: Bearer apitest-admin-key-0123456789abcdefuid-test-owner`;
+  operator headers use the same synthetic key without the uid suffix;
 - `LIFECYCLE_EMAIL_SIGNING_SECRET=test-signing-key` on both sides;
 - `when.query` is a list of `[name, value]` pairs, like `headers`;
 - `given.redis` is a map of key to string value (one case: `telemetry-fleet-rate-limited`);
@@ -90,16 +90,6 @@ JSON cannot be a case: the malformed-body responses of the routes that read a bo
 NaN literal of departure T9 are asserted by the vectors in `testdata/http.json` and by
 `TestBatchBodyWithANonJSONLiteralIsNotJSON` instead. If the harness gains a raw-body field
 they become cases.
-
-**Expected to fail against Go when recorded**, and why (none is hidden by `expect_go`):
-
-| Cases | Why |
-| --- | --- |
-| the five `d1-…`, `t1-…`, `t2-…`, `t10-…`, the two `t11-…`, `t12-…`, `t3-…` | departures named in the DESIGN note; the captain decides each `expect_go` |
-| `seal-day-settled`, `seal-day-recent-acceptance`, `seal-day-no-such-day`, `purge-expired-deletes-only-expired`, `purge-expired-nothing-to-do`, `t10-enroll-channel-beta`, `admin-create`, `announcements-create-duplicate`, `t12-admin-create-blank-id` aside, the `admin-update…` and `admin-delete-…` cases with a valid key | Go answers `503` until `requests/docstore-global.md` lands. Not a departure: a gap. T10's `200` is designed, not served yet |
-| every `feedback-…` case | only if the feedback route keeps `AuthFirebaseUser` alone (`requests/apix-shapes.md` row 7) |
-| operator and admin `…-missing-key`, `…-wrong-key` | body shape is the shell's (`requests/apix-shapes.md` rows 2, 3) |
-| `pending-…` with a live notice | none seeded; the notice rule is off in both (`requests/omi-flags-port.md`) |
 
 ## Cost table
 
@@ -123,31 +113,28 @@ write. `n` events, `u` upload attempts, `d` days, `s` shards, `h` signal hours.
 | 19 get | R 1 | R 1 |
 | 7 fleet | 1 Redis script | 1 Redis script |
 | 2, 11 | 0 | 0 |
-| 4, 5, 6, 20, 21, 22 | see DESIGN | not built (503) |
+| 4, 5, 6, 20, 21, 22 | see DESIGN | seal, purge, enrollment and announcement writes use the global transaction |
 
 The systematic increase is the marker read of each fenced transaction (departure D1). Under
 the harness's 5% allowance that one read will show as `cost_over` on single-document
 routes; it is the price of D1 and is for the captain to rule on with D1.
 
-## Mutation run
+## Replay blockers
 
-Run by hand on 2026-12-10, through `go test -overlay`, so the tree was never changed.
+- Shared admin refusal shapes and raw HTML delivery are tracked in
+  [apix-shapes.md](requests/apix-shapes.md).
+- CSAT rating timestamps use Python wall-clock seconds. The
+  [recorder clock request](requests/parity-recorder-csat-clock.md) tracks deterministic
+  recording for the three affected cases.
+- Feedback still differs in shared account metadata writes. The Go feedback receipt
+  includes `persisted`, and the aggregates response keeps the stale marker in metrics.
+- Roster classification, enrollment, authentication order, and blank announcement IDs
+  still have the documented departures. The [acceptance request](requests/parity-acceptance.md)
+  also covers the measured read-budget differences.
 
-- **Mutant:** in `internal/api/telemetry/token.go`, `verifyUnsubscribeToken` no longer
-  returns on the result of the whole-token `hmac.Equal`; any token whose first half decodes
-  to a uid is accepted. This is the brief's "accept a tampered token".
-- **Command:** `go test -count=1 -overlay <overlay.json> ./internal/api/telemetry/`
-- **Result: killed.** Two tests fail:
-  - `TestUnsubscribeRefusesEveryTokenThatIsNotTheMintedOne`: five token classes accepted
-    that must be refused (minted with another key, tampered signature, another uid,
-    signature of another uid, padding added), each also shown writing an opt-out.
-  - `TestHandlersAnswerAsTheFastAPIRoutersDo`: four recorded FastAPI responses differ
-    (`200` where Python answers `400`).
-- **Unmutated:** the same command without the overlay passes.
+SECURITY-FINDING: count=1 (redacted — see private tracker SCA-8351)
 
-Once recorded, the corpus kills the same mutant through
-`telemetry-unsubscribe-write-tampered-signature`,
-`telemetry-unsubscribe-write-signature-of-another-uid` and
-`telemetry-unsubscribe-page-tampered-signature`.
+## Mutation coverage
 
-No other mutant was run. `make parity-mutate` is the harness's.
+The focused Go verifier tests cover invalid unsubscribe signatures. The shared mutation
+runner skipped mutant scoring because the baseline had failing cases.

@@ -145,7 +145,9 @@ func (u *unit) aggregates(ctx context.Context, call apix.Call, req aggregatesReq
 }
 
 func encodeAggregates(out rules.Aggregates) apix.Output {
-	return apix.Output{Body: rules.AggregatesDoc(out)}
+	body := rules.AggregatesDoc(out)
+	delete(body, "stale")
+	return apix.Output{Body: body}
 }
 
 type sealRequest struct {

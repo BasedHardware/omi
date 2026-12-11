@@ -1,50 +1,73 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-batch-wrong-schema-version",
- "normalize": [],
- "python": null,
- "rules": [
-  "batches"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
-  ],
-  "json": {
-   "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
-   "observations": [
-    {
-     "attributes": {
-      "latency_ms": 1200,
-      "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
-      "outcome": "completed"
-     },
-     "channel": "production",
-     "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
-     "family": "conversation_processing",
-     "occurred_at": "2026-12-10T12:00:00Z",
-     "platform": "ios"
-    }
-   ],
-   "schema_version": 2
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/batches",
-  "query": []
- }
+  "id": "telemetry-batch-wrong-schema-version",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "batches"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "telemetry_invalid",
+        "message": "schema_version must be 1"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+      "observations": [
+        {
+          "attributes": {
+            "latency_ms": 1200,
+            "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
+            "outcome": "completed"
+          },
+          "channel": "production",
+          "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
+          "family": "conversation_processing",
+          "occurred_at": "2025-12-10T12:00:00Z",
+          "platform": "ios"
+        }
+      ],
+      "schema_version": 2
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/batches",
+    "query": []
+  }
 }

@@ -1,50 +1,98 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-admin-create-unknown-type",
- "normalize": [],
- "python": null,
- "rules": [
-  "announcements-admin"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "secret-key",
-    "test-admin-key-"
-   ]
-  ],
-  "json": {
-   "content": {
-    "body": "text",
-    "title": "New"
-   },
-   "display": {
-    "priority": 3
-   },
-   "expires_at": "2027-01-01T00:00:00Z",
-   "id": "new-1",
-   "targeting": {
-    "platforms": [
-     "ios"
-    ],
-    "trigger": "app_launch"
-   },
-   "type": "rumour"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/announcements",
-  "query": []
- }
+  "id": "telemetry-admin-create-unknown-type",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "announcements-admin"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "expected": "'changelog', 'feature' or 'announcement'"
+          },
+          "input": "rumour",
+          "loc": [
+            "body",
+            "type"
+          ],
+          "msg": "Input should be 'changelog', 'feature' or 'announcement'",
+          "type": "enum"
+        },
+        {
+          "ctx": {
+            "expected": "'immediate', 'version_upgrade' or 'firmware_upgrade'"
+          },
+          "input": "app_launch",
+          "loc": [
+            "body",
+            "targeting",
+            "trigger"
+          ],
+          "msg": "Input should be 'immediate', 'version_upgrade' or 'firmware_upgrade'",
+          "type": "enum"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "content": {
+        "body": "text",
+        "title": "New"
+      },
+      "display": {
+        "priority": 3
+      },
+      "expires_at": "2026-01-01T00:00:00Z",
+      "id": "new-1",
+      "targeting": {
+        "platforms": [
+          "ios"
+        ],
+        "trigger": "app_launch"
+      },
+      "type": "rumour"
+    },
+    "method": "POST",
+    "path": "/v1/announcements",
+    "query": []
+  }
 }

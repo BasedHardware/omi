@@ -1,125 +1,192 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {
-   "feedback_events/mobile-feedback-ca60ba8809ceac0bc1ae718bf5bd0cb9330a30e19c14d82bcf4237a4f3c8810d": {
-    "fields": {
-     "app_build": {
-      "stringValue": "240"
-     },
-     "app_version": {
-      "stringValue": "1.0.5+240"
-     },
-     "created_at": {
-      "timestampValue": "2026-12-09T08:00:00Z"
-     },
-     "feedback_id": {
-      "stringValue": "fb-1"
-     },
-     "feedback_kind": {
-      "stringValue": "summary_helpfulness"
-     },
-     "id": {
-      "stringValue": "mobile-feedback-ca60ba8809ceac0bc1ae718bf5bd0cb9330a30e19c14d82bcf4237a4f3c8810d"
-     },
-     "model_name": {
-      "stringValue": "model-x"
-     },
-     "platform": {
-      "stringValue": "ios"
-     },
-     "prompt_commit": {
-      "stringValue": "abc123"
-     },
-     "related_conversation_id": {
-      "stringValue": "conv-1"
-     },
-     "surface": {
-      "stringValue": "conversation_summary"
-     },
-     "target_id": {
-      "stringValue": "conv-1"
-     },
-     "target_kind": {
-      "stringValue": "conversation"
-     },
-     "uid": {
-      "stringValue": "uid-test-owner"
-     },
-     "value": {
-      "integerValue": "1"
-     }
-    }
-   },
-   "users/uid-test-owner": {
-    "fields": {
-     "email_preferences": {
-      "mapValue": {
-       "fields": {
-        "digest": {
-         "booleanValue": true
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "feedback_events/mobile-feedback-ca60ba8809ceac0bc1ae718bf5bd0cb9330a30e19c14d82bcf4237a4f3c8810d": {
+        "fields": {
+          "app_build": {
+            "stringValue": "240"
+          },
+          "app_version": {
+            "stringValue": "1.0.5+240"
+          },
+          "created_at": {
+            "timestampValue": "2025-12-09T08:00:00Z"
+          },
+          "feedback_id": {
+            "stringValue": "fb-1"
+          },
+          "feedback_kind": {
+            "stringValue": "summary_helpfulness"
+          },
+          "id": {
+            "stringValue": "mobile-feedback-ca60ba8809ceac0bc1ae718bf5bd0cb9330a30e19c14d82bcf4237a4f3c8810d"
+          },
+          "model_name": {
+            "stringValue": "model-x"
+          },
+          "platform": {
+            "stringValue": "ios"
+          },
+          "prompt_commit": {
+            "stringValue": "abc123"
+          },
+          "related_conversation_id": {
+            "stringValue": "conv-1"
+          },
+          "surface": {
+            "stringValue": "conversation_summary"
+          },
+          "target_id": {
+            "stringValue": "conv-1"
+          },
+          "target_kind": {
+            "stringValue": "conversation"
+          },
+          "uid": {
+            "stringValue": "uid-test-owner"
+          },
+          "value": {
+            "integerValue": "1"
+          }
         }
-       }
+      },
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "digest": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          }
+        }
+      },
+      "users/uid-test-owner/conversations/conv-1": {
+        "fields": {
+          "id": {
+            "stringValue": "conv-1"
+          },
+          "prompt_commit": {
+            "stringValue": "abc123"
+          },
+          "summary_model": {
+            "stringValue": "model-x"
+          }
+        }
       }
-     },
-     "name": {
-      "stringValue": "Test Owner"
-     }
-    }
-   },
-   "users/uid-test-owner/conversations/conv-1": {
-    "fields": {
-     "id": {
-      "stringValue": "conv-1"
-     },
-     "prompt_commit": {
-      "stringValue": "abc123"
-     },
-     "summary_model": {
-      "stringValue": "model-x"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-feedback-conflicting-repeat",
- "normalize": [],
- "python": null,
- "rules": [
-  "feedback"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ],
-   [
-    "x-app-platform",
-    "iOS"
-   ],
-   [
-    "x-app-version",
-    "1.0.5+240"
-   ]
+  "id": "telemetry-feedback-conflicting-repeat",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "feedback"
   ],
-  "json": {
-   "feedback_id": "fb-1",
-   "kind": "summary_helpfulness",
-   "target_id": "conv-1",
-   "value": -1
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "feedback_id was already used for a different event"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "digest": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "last_active_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          },
+          "last_active_os": {
+            "stringValue": "ios"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "ios"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
   },
-  "method": "POST",
-  "path": "/v1/mobile/feedback",
-  "query": []
- }
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ],
+      [
+        "x-app-platform",
+        "iOS"
+      ],
+      [
+        "x-app-version",
+        "1.0.5+240"
+      ]
+    ],
+    "json": {
+      "feedback_id": "fb-1",
+      "kind": "summary_helpfulness",
+      "target_id": "conv-1",
+      "value": -1
+    },
+    "method": "POST",
+    "path": "/v1/mobile/feedback",
+    "query": []
+  }
 }

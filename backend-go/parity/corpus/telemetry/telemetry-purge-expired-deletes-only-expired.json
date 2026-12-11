@@ -1,172 +1,199 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {
-   "client_telemetry_dedup/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "content_hash": {
-      "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000002"
-     },
-     "expires_at": {
-      "stringValue": "2026-12-12T12:00:30.250000Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     }
-    }
-   },
-   "client_telemetry_dedup/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "content_hash": {
-      "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000001"
-     },
-     "expires_at": {
-      "stringValue": "2026-12-01T00:00:00.000000Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     }
-    }
-   },
-   "client_telemetry_observations/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "attributes": {
-      "mapValue": {
-       "fields": {
-        "attempt_id": {
-         "stringValue": "00000000-0000-4000-8000-000000000060"
-        },
-        "http_status": {
-         "integerValue": "202"
-        },
-        "latency_ms": {
-         "integerValue": "800"
-        },
-        "operation_id": {
-         "stringValue": "00000000-0000-4000-8000-000000000061"
-        },
-        "phase": {
-         "stringValue": "accepted"
-        },
-        "source": {
-         "stringValue": "pendant"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "client_telemetry_dedup/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "content_hash": {
+            "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000002"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-12T12:00:30.250000Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          }
         }
-       }
-      }
-     },
-     "channel": {
-      "stringValue": "production"
-     },
-     "content_hash": {
-      "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000002"
-     },
-     "expires_at": {
-      "stringValue": "2027-01-09T12:00:30.250000Z"
-     },
-     "family": {
-      "stringValue": "upload"
-     },
-     "occurred_at": {
-      "stringValue": "2026-12-10T11:59:00Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "platform": {
-      "stringValue": "ios"
-     }
-    }
-   },
-   "client_telemetry_observations/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "attributes": {
-      "mapValue": {
-       "fields": {
-        "attempt_id": {
-         "stringValue": "00000000-0000-4000-8000-000000000060"
-        },
-        "phase": {
-         "stringValue": "started"
-        },
-        "source": {
-         "stringValue": "pendant"
+      },
+      "client_telemetry_dedup/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "content_hash": {
+            "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000001"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-01T00:00:00.000000Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          }
         }
-       }
+      },
+      "client_telemetry_observations/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "attempt_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000060"
+                },
+                "http_status": {
+                  "integerValue": "202"
+                },
+                "latency_ms": {
+                  "integerValue": "800"
+                },
+                "operation_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000061"
+                },
+                "phase": {
+                  "stringValue": "accepted"
+                },
+                "source": {
+                  "stringValue": "pendant"
+                }
+              }
+            }
+          },
+          "channel": {
+            "stringValue": "production"
+          },
+          "content_hash": {
+            "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000002"
+          },
+          "expires_at": {
+            "stringValue": "2026-01-09T12:00:30.250000Z"
+          },
+          "family": {
+            "stringValue": "upload"
+          },
+          "occurred_at": {
+            "stringValue": "2025-12-10T11:59:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      },
+      "client_telemetry_observations/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "attempt_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000060"
+                },
+                "phase": {
+                  "stringValue": "started"
+                },
+                "source": {
+                  "stringValue": "pendant"
+                }
+              }
+            }
+          },
+          "channel": {
+            "stringValue": "production"
+          },
+          "content_hash": {
+            "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000001"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-01T00:00:00.000000Z"
+          },
+          "family": {
+            "stringValue": "upload"
+          },
+          "occurred_at": {
+            "stringValue": "2025-12-10T11:59:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
       }
-     },
-     "channel": {
-      "stringValue": "production"
-     },
-     "content_hash": {
-      "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000001"
-     },
-     "expires_at": {
-      "stringValue": "2026-12-01T00:00:00.000000Z"
-     },
-     "family": {
-      "stringValue": "upload"
-     },
-     "occurred_at": {
-      "stringValue": "2026-12-10T11:59:00Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "platform": {
-      "stringValue": "ios"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-purge-expired-deletes-only-expired",
- "normalize": [],
- "python": null,
- "rules": [
-  "purge-expired"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "x-admin-key",
-    "test-admin-key-"
-   ]
+  "id": "telemetry-purge-expired-deletes-only-expired",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "purge-expired"
   ],
-  "method": "POST",
-  "path": "/v1/telemetry/client/ops/purge-expired",
-  "query": []
- }
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "purged": {
+        "client_telemetry_attempts": 0,
+        "client_telemetry_dedup": 1,
+        "client_telemetry_observations": 1
+      }
+    },
+    "cost": {
+      "firestore_deletes": 2,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_dedup/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": null,
+      "client_telemetry_observations/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/purge-expired",
+    "query": []
+  }
 }

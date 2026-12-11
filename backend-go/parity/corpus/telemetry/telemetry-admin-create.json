@@ -1,50 +1,198 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-admin-create",
- "normalize": [],
- "python": null,
- "rules": [
-  "announcements-admin"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "secret-key",
-    "test-admin-key-"
-   ]
-  ],
-  "json": {
-   "content": {
-    "body": "text",
-    "title": "New"
-   },
-   "display": {
-    "priority": 3
-   },
-   "expires_at": "2027-01-01T00:00:00Z",
-   "id": "new-1",
-   "targeting": {
-    "platforms": [
-     "ios"
-    ],
-    "trigger": "app_launch"
-   },
-   "type": "announcement"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/announcements",
-  "query": []
- }
+  "id": "telemetry-admin-create",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "announcements-admin"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "active": true,
+      "app_version": null,
+      "content": {
+        "body": "text",
+        "title": "New"
+      },
+      "created_at": "2025-12-10T12:00:30Z",
+      "device_models": null,
+      "display": {
+        "dismissible": true,
+        "expires_at": null,
+        "priority": 3,
+        "show_once": true,
+        "start_at": null
+      },
+      "expires_at": "2026-01-01T00:00:00Z",
+      "firmware_version": null,
+      "id": "new-1",
+      "targeting": {
+        "app_version_max": null,
+        "app_version_min": null,
+        "device_models": null,
+        "firmware_version_max": null,
+        "firmware_version_min": null,
+        "platforms": [
+          "ios"
+        ],
+        "test_uids": null,
+        "trigger": "immediate"
+      },
+      "type": "announcement"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "announcements/new-1": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "app_version": {
+            "nullValue": null
+          },
+          "content": {
+            "mapValue": {
+              "fields": {
+                "body": {
+                  "stringValue": "text"
+                },
+                "title": {
+                  "stringValue": "New"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2025-12-10T12:00:30Z"
+          },
+          "device_models": {
+            "nullValue": null
+          },
+          "display": {
+            "mapValue": {
+              "fields": {
+                "dismissible": {
+                  "booleanValue": true
+                },
+                "expires_at": {
+                  "nullValue": null
+                },
+                "priority": {
+                  "integerValue": "3"
+                },
+                "show_once": {
+                  "booleanValue": true
+                },
+                "start_at": {
+                  "nullValue": null
+                }
+              }
+            }
+          },
+          "expires_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          },
+          "firmware_version": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "new-1"
+          },
+          "targeting": {
+            "mapValue": {
+              "fields": {
+                "app_version_max": {
+                  "nullValue": null
+                },
+                "app_version_min": {
+                  "nullValue": null
+                },
+                "device_models": {
+                  "nullValue": null
+                },
+                "firmware_version_max": {
+                  "nullValue": null
+                },
+                "firmware_version_min": {
+                  "nullValue": null
+                },
+                "platforms": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "stringValue": "ios"
+                      }
+                    ]
+                  }
+                },
+                "test_uids": {
+                  "nullValue": null
+                },
+                "trigger": {
+                  "stringValue": "immediate"
+                }
+              }
+            }
+          },
+          "type": {
+            "stringValue": "announcement"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "secret-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "content": {
+        "body": "text",
+        "title": "New"
+      },
+      "display": {
+        "priority": 3
+      },
+      "expires_at": "2026-01-01T00:00:00Z",
+      "id": "new-1",
+      "targeting": {
+        "platforms": [
+          "ios"
+        ],
+        "trigger": "immediate"
+      },
+      "type": "announcement"
+    },
+    "method": "POST",
+    "path": "/v1/announcements",
+    "query": []
+  }
 }

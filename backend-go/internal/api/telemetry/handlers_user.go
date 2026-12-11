@@ -123,7 +123,7 @@ func (u *unit) submitFeedback(ctx context.Context, call apix.Call, req feedbackR
 func encodeFeedback(receipt FeedbackReceipt) apix.Output {
 	return apix.Output{Status: 201, Body: feedbackBody{
 		SchemaVersion: "mobile_feedback_receipt.v1", FeedbackID: receipt.Record.FeedbackID,
-		EventID: receipt.EventID, Created: receipt.Created,
+		EventID: receipt.EventID, Created: receipt.Created, Persisted: true,
 	}}
 }
 

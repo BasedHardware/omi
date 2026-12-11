@@ -1,50 +1,334 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-batch-accepted",
- "normalize": [],
- "python": null,
- "rules": [
-  "batches"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
-  ],
-  "json": {
-   "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
-   "observations": [
-    {
-     "attributes": {
-      "latency_ms": 1200,
-      "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
-      "outcome": "completed"
-     },
-     "channel": "production",
-     "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
-     "family": "conversation_processing",
-     "occurred_at": "2026-12-10T12:00:00Z",
-     "platform": "ios"
-    }
-   ],
-   "schema_version": 1
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/batches",
-  "query": []
- }
+  "id": "telemetry-batch-accepted",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "batches"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted_count": 1,
+      "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+      "duplicate_count": 0,
+      "schema_version": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 7,
+      "firestore_writes": 5,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_day_shards/2025-12-10#s1": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "completed_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "outcome": {
+                              "stringValue": "completed"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "1200"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "conversation_processing"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s1"
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_days/2025-12-10": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "1"
+          },
+          "accepted_observations": {
+            "integerValue": "1"
+          },
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "last_accepted_at": {
+            "stringValue": "2025-12-10T12:00:30Z"
+          },
+          "rollup_sealed": {
+            "booleanValue": false
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "nullValue": null
+          },
+          "series": {
+            "mapValue": {}
+          },
+          "series_counts": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "shards": {
+            "mapValue": {
+              "fields": {
+                "2025-12-10#s1": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_dedup/b3d086c5c6837e805692cbbefdffc508a4b5d5838eee065abaae34da61cc0ecc": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30Z"
+          },
+          "content_hash": {
+            "stringValue": "53d615d817a0a59aed8e27763042645015b9fec20d474862b2fa0b725e077add"
+          },
+          "event_id": {
+            "stringValue": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-12T12:00:30Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      },
+      "client_telemetry_observations/b3d086c5c6837e805692cbbefdffc508a4b5d5838eee065abaae34da61cc0ecc": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "latency_ms": {
+                  "integerValue": "1200"
+                },
+                "operation_id": {
+                  "stringValue": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03"
+                },
+                "outcome": {
+                  "stringValue": "completed"
+                }
+              }
+            }
+          },
+          "channel": {
+            "stringValue": "production"
+          },
+          "content_hash": {
+            "stringValue": "53d615d817a0a59aed8e27763042645015b9fec20d474862b2fa0b725e077add"
+          },
+          "event_id": {
+            "stringValue": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02"
+          },
+          "expires_at": {
+            "stringValue": "2026-01-09T12:00:30Z"
+          },
+          "family": {
+            "stringValue": "conversation_processing"
+          },
+          "occurred_at": {
+            "stringValue": "2025-12-10T12:00:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      },
+      "client_telemetry_rate/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
+        "fields": {
+          "count": {
+            "integerValue": "1"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "window": {
+            "integerValue": "29422800"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "batch_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c01",
+      "observations": [
+        {
+          "attributes": {
+            "latency_ms": 1200,
+            "operation_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c03",
+            "outcome": "completed"
+          },
+          "channel": "production",
+          "event_id": "6f1e3f0a-58f4-4f5d-9a3f-2f4d3a1b7c02",
+          "family": "conversation_processing",
+          "occurred_at": "2025-12-10T12:00:00Z",
+          "platform": "ios"
+        }
+      ],
+      "schema_version": 1
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/batches",
+    "query": []
+  }
 }
