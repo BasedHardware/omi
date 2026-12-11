@@ -82,6 +82,16 @@ type unit struct {
 	schema   rules.FleetSchema
 }
 
+// ReadOnly binds reporting, announcement lookups and unsubscribe confirmation.
+// Fleet ingestion, activity recording and delivery are absent.
+func ReadOnly(aggregates Aggregates, announcements Announcements, admin AnnouncementAdmin, metrics Metrics, cfg Config, c clock.Clock) (apix.Unit, error) {
+	if aggregates == nil || announcements == nil || admin == nil || metrics == nil || c == nil {
+		return apix.Unit{}, errors.New("telemetry: missing read port or clock")
+	}
+	u := unit{ports: Ports{Aggregates: aggregates, Announcements: announcements, AnnouncementAdmin: admin, Metrics: metrics}, key: cfg.UnsubscribeKey, clock: c}
+	return apix.Unit{Name: "telemetry", Routes: u.routes(), Reasons: Reasons()}.PureReads(), nil
+}
+
 // Unit builds the unit's routes. It does no I/O; it fails only when a port is missing or
 // the compiled-in fleet contract does not parse.
 func Unit(p Ports, cfg Config, c clock.Clock) (apix.Unit, error) {

@@ -21,6 +21,20 @@ func (e Effect) valid() bool {
 	return false
 }
 
+// PureReads returns an independent route slice for a mixed declaration.
+// Callers must still bind only read dependencies and use MountReadOnly,
+// which validates the whole projection and never filters it implicitly.
+func (u Unit) PureReads() Unit {
+	var reads []Route
+	for _, r := range u.Routes {
+		if r.Policy.Effect == EffectPureRead {
+			reads = append(reads, r)
+		}
+	}
+	u.Routes = reads
+	return u
+}
+
 // MountReadOnly admits the whole unit only if every route is a pure read or
 // a cache read approved by method and pattern. A nil approval allows pure reads only.
 func (s *Server) MountReadOnly(u Unit, approveCache func(method, pattern string) bool) error {

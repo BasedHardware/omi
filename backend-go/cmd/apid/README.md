@@ -30,3 +30,22 @@ unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
 The bound address is printed on stdout and JSON logs go to stderr. An unavailable
 emulator returns 503 on readiness while health stays live. SIGTERM and SIGINT
 allow up to ten seconds for HTTP requests to drain.
+
+## D4 read-only composition proof
+
+Run `go test -count=1 ./cmd/apid -run 'Test(RegisteredDeclarations|ReadOnlyInventory)$'`.
+The registry uses the API handlers with immutable local read fixtures. It has no
+listener, external stores, credentials, or production routing. The Candidate
+binary above remains the only serving path.
+
+The full test inventory includes the optional review, user-content, workstream
+and candidate routes. Its 23 units declare 258 method and pattern pairs. Only
+125 pure reads from 20 units mount. Auth session, pilot and user notifications
+have no pure reads. The other 133 routes include 116 mutations and 17 cache
+fills. The probe checks the selected pattern for every request, including
+retired POSTs and GETs that record activity.
+
+The command applies manifest authentication, domain and limiter declarations
+to the selected reads. Two retired routes share the same `memories:modify`
+counter and explicitly opt into different outage responses. Every other
+counter retains the default requirement for identical outage behavior.

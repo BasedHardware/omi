@@ -9,7 +9,20 @@ import (
 const registrySeriesBudget = 10_000
 
 func TestRegisteredDeclarations(t *testing.T) {
-	checkRegistry(t, registeredUnits())
+	reg := registeredUnits()
+	checkRegistry(t, reg)
+	routes := 0
+	for _, d := range reg {
+		routes += len(d.Declaration.Routes)
+		for _, r := range d.Declaration.Routes {
+			if r.Handle != nil || r.Verify != nil {
+				t.Errorf("%s %s retained a binding before selection", r.Method, r.Pattern)
+			}
+		}
+	}
+	if len(reg) != 20 || routes != 125 {
+		t.Fatalf("got %d read-only units and %d routes", len(reg), routes)
+	}
 }
 
 func checkRegistry(t *testing.T, reg registry) {

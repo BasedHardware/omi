@@ -151,6 +151,10 @@ type RateLimit struct {
 	Window time.Duration
 	// Outage says what happens when the limiter cannot be reached.
 	Outage RateOutage
+	// RouteLocalOutage allows routes sharing a counter to specify different
+	// outage responses. Every participant must opt in. The key, maximum and
+	// window still have to match.
+	RouteLocalOutage bool
 }
 
 // NoRateLimit is the RateLimit of a route with no limit. It is explicit: the zero

@@ -5,12 +5,26 @@
 // Design, Python citations, departures: docs/ports/updates/DESIGN.md.
 package updates
 
-import "github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+import (
+	"errors"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+)
 
 // Name is the unit's name: its directory under internal/api.
 const Name = "updates"
 
 type unit struct{ ports Ports }
+
+// ReadOnly omits the release feeds and pointers that can populate caches.
+func ReadOnly(registry Registry, previews Previews, policies Policies, notices Notices, c clock.Clock) (apix.Unit, error) {
+	if registry == nil || previews == nil || policies == nil || notices == nil || c == nil {
+		return apix.Unit{}, errors.New("updates: missing read port or clock")
+	}
+	u := unit{ports: Ports{Registry: registry, Previews: previews, Policies: policies, Notices: notices, Clock: c}}
+	return apix.Unit{Name: Name, Routes: u.routes(), Reasons: Reasons()}.PureReads(), nil
+}
 
 // Unit returns the unit's routes. Building it does no I/O. It fails when a port is missing.
 func Unit(p Ports) (apix.Unit, error) {

@@ -57,6 +57,7 @@ type RouteFacts struct {
 	GateKnown                 bool
 	RateName                  string
 	RateSubject, RateOutage   string
+	RouteLocalOutage          bool
 	RateSubjectKnown          bool
 	RateOutageKnown           bool
 	RateMax                   int
@@ -185,7 +186,7 @@ func validateRate(f RouteFacts) []string {
 		return []string{"Policy.RateLimit has a subject or outage outside the closed sets"}
 	}
 	if f.RateName == NoLimitName {
-		if f.RateSubject != SubjectNone || f.RateOutage != OutageNone || f.RateMax != 0 || f.RateWindow != 0 {
+		if f.RouteLocalOutage || f.RateSubject != SubjectNone || f.RateOutage != OutageNone || f.RateMax != 0 || f.RateWindow != 0 {
 			return []string{"a route with no rate limit must use NoRateLimit() unchanged"}
 		}
 		return nil
@@ -289,8 +290,11 @@ func Series(routes, unitReasons, shellReasons int) int {
 }
 
 // SameLimit reports whether two declarations of one rate policy agree. They share one
-// counter, so they must state the same numbers, subject and outage behaviour.
+// counter. Outage responses belong to individual routes only when the
+// entire group opts in, so agreement is independent of registration order.
 func SameLimit(a, b RouteFacts) bool {
-	return a.RateSubject == b.RateSubject && a.RateOutage == b.RateOutage &&
+	return a.RouteLocalOutage == b.RouteLocalOutage &&
+		(a.RouteLocalOutage || a.RateOutage == b.RateOutage) &&
+		a.RateSubject == b.RateSubject &&
 		a.RateMax == b.RateMax && a.RateWindow == b.RateWindow
 }

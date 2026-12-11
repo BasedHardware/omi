@@ -164,3 +164,24 @@ func TestSeriesUnitNameAndSameLimit(t *testing.T) {
 		t.Fatal("two declarations of one policy with different windows agree")
 	}
 }
+
+func TestRouteLocalOutageRequiresAgreement(t *testing.T) {
+	a, b := goodRoute(), goodRoute()
+	a.RateOutage = "fail_open"
+	b.RateOutage = "fail_closed"
+	if rules.SameLimit(a, b) {
+		t.Fatal("inconsistent outage accepted by default")
+	}
+	a.RouteLocalOutage = true
+	if rules.SameLimit(a, b) {
+		t.Fatal("one-sided opt-in accepted")
+	}
+	b.RouteLocalOutage = true
+	if !rules.SameLimit(a, b) {
+		t.Fatal("different responses for one counter refused")
+	}
+	b.RateMax++
+	if rules.SameLimit(a, b) {
+		t.Fatal("opt-in allowed different counter limits")
+	}
+}

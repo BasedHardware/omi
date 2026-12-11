@@ -16,8 +16,13 @@ import (
 
 func selectionServer(t *testing.T) *apix.Server {
 	t.Helper()
+	return selectionServerWithAuth(t, nil)
+}
+
+func selectionServerWithAuth(t *testing.T, auth apix.Authenticators) *apix.Server {
+	t.Helper()
 	cfg := apix.Config{MaxSeries: registrySeriesBudget, LogSalt: []byte("selection-test-salt"), Timeouts: apix.DefaultTimeouts()}
-	s, err := apix.New(cfg, nil, apitest.OpenGate{}, apitest.Unlimited{}, prometheus.NewRegistry(), clock.System{}, slog.New(slog.DiscardHandler))
+	s, err := apix.New(cfg, auth, apitest.OpenGate{}, apitest.Unlimited{}, prometheus.NewRegistry(), clock.System{}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,6 +61,17 @@ type unit struct {
 	cfg Config
 }
 
+// ReadOnly binds item, conversation and shared-link lookups without opening
+// the page cache, client throttle or writer.
+func ReadOnly(reader Reader, conversations Conversations, shares Shares, search Search, c clock.Clock) (apix.Unit, error) {
+	if reader == nil || conversations == nil || shares == nil || search == nil || c == nil {
+		return apix.Unit{}, errors.New("action items: missing read port or clock")
+	}
+	u := unit{p: Ports{Reader: reader, Conversations: conversations, Shares: shares, Search: search},
+		cfg: Config{Clock: c, ListBudget: DefaultListBudget, ListMaxDocuments: DefaultListMaxDocuments}}
+	return apix.Unit{Name: "action-items", Routes: u.routes(), Reasons: Reasons()}.PureReads(), nil
+}
+
 // Unit returns the action-items unit. It does no I/O.
 func Unit(p Ports, cfg Config) (apix.Unit, error) {
 	if p.Reader == nil || p.Conversations == nil || p.Writer == nil || p.Cache == nil || p.Shares == nil ||

@@ -209,6 +209,7 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 		OptionalFirebaseAudience: p.OptionalFirebaseAudience,
 		Gate:                     string(p.Deletion), GateKnown: slices.Contains(DeletionGates(), p.Deletion),
 		RateName: p.RateLimit.Name, RateSubject: string(p.RateLimit.Subject), RateOutage: string(p.RateLimit.Outage),
+		RouteLocalOutage: p.RateLimit.RouteLocalOutage,
 		RateSubjectKnown: slices.Contains(RateSubjects(), p.RateLimit.Subject),
 		RateOutageKnown:  slices.Contains(RateOutages(), p.RateLimit.Outage),
 		RateMax:          p.RateLimit.Max, RateWindow: p.RateLimit.Window,

@@ -40,10 +40,6 @@ type UnitDescriptor struct {
 
 type registry []UnitDescriptor
 
-// registeredUnits is the single D4 inventory. The local Candidate proof uses
-// its own exact-path handler and is not a deployable apix unit.
-func registeredUnits() registry { return nil }
-
 // mount resolves the entire positive allowlist before invoking any constructor.
 // Call on a fresh server before listening and discard it on any error.
 func (reg registry) mount(ctx context.Context, server *apix.Server, mode SelectionMode, names []string) error {
