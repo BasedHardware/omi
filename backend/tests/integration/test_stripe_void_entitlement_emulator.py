@@ -35,15 +35,13 @@ def owner(monkeypatch):
     client.close()
 
 
-@pytest.mark.parametrize('campaign_enabled', [False, True])
 @pytest.mark.parametrize('first_week_enabled', [False, True])
 @pytest.mark.parametrize('interleaving', ['description', 'replacement', 'same_id_new_term', 'deletion'])
 @pytest.mark.parametrize('event_type', ['invoice.voided', 'invoice.marked_uncollectible'])
 async def test_invoice_grace_end_checks_the_subscription_and_deletion_at_commit(
-    owner, monkeypatch, campaign_enabled, first_week_enabled, interleaving, event_type
+    owner, monkeypatch, first_week_enabled, interleaving, event_type
 ):
     uid, ref, marker = owner
-    monkeypatch.setenv('OMI_REFERRAL_CAMPAIGN_ENABLED', str(campaign_enabled).lower())
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', str(first_week_enabled).lower())
     grace = Subscription(
         plan=PlanType.plus,

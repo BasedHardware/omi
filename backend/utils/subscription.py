@@ -1389,13 +1389,7 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
     Returns:
         tuple: (can_pay: bool, reason: str)
     """
-    from config.referral_campaign import campaign_enabled
-
-    subscription = (
-        users_db.get_user_valid_subscription(uid, provision=False, include_promotions=False)
-        if campaign_enabled()
-        else users_db.get_user_valid_subscription(uid)
-    )
+    subscription = users_db.get_user_valid_subscription(uid)
     # A live Google Play subscription is managed in Play; never start a second (Stripe) one.
     if subscription is not None and subscription.provider == 'play' and is_paid_plan(subscription.plan):
         return False, "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."

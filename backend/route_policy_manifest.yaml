@@ -721,7 +721,7 @@ routes:
       visibility: public_undocumented
       data_domain: user_profile
       deprecation:
-        state: active
+        state: deprecated
       owner: backend
   - route_type: http
     method: GET
@@ -964,30 +964,6 @@ routes:
       owner: backend
   - route_type: http
     method: GET
-    path: /v1/users/me/referral
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: user_profile
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: GET
     path: /v2/desktop/prompts
     policy:
       review_status: reviewed
@@ -1037,30 +1013,6 @@ routes:
   - route_type: http
     method: POST
     path: /v1/csat/ratings
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - firebase_id_token
-          - admin_key_uid_prefix
-        placement: dependency
-        scopes: []
-      byok: validated_when_headers_present
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: first_party_app
-      visibility: first_party
-      data_domain: user_profile
-      deprecation:
-        state: active
-      owner: backend
-  - route_type: http
-    method: POST
-    path: /v1/users/me/referral/claim
     policy:
       review_status: reviewed
       auth:
@@ -4930,10 +4882,6 @@ routes:
   - {"route_type":"http","method":"GET","path":"/v1/conversations/{conversation_id}/recording-speakers","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"conversations","deprecation":{"state":"active"},"owner":"backend"}}
   - {"route_type":"http","method":"PATCH","path":"/v1/conversations/{conversation_id}/recording-speakers","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"conversations","deprecation":{"state":"active"},"owner":"backend"}}
   - {"route_type":"http","method":"PATCH","path":"/v1/episodes/{episode_id}/assign-speaker","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"conversations","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"GET","path":"/v2/users/me/referral/campaign","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"POST","path":"/v2/users/me/referral/campaign/claim","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"POST","path":"/v2/users/me/referral/campaign/attribution","policy":{"review_status":"reviewed","auth":{"mechanisms":["firebase_id_token","admin_key_uid_prefix"],"placement":"dependency","scopes":[]},"byok":"validated_when_headers_present","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"first_party_app","visibility":"first_party","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
-  - {"route_type":"http","method":"POST","path":"/v2/referrals/shopify/webhook","policy":{"review_status":"reviewed","auth":{"mechanisms":["webhook_signature"],"placement":"handler","scopes":[]},"byok":"not_applicable","rate_limit":{"policy_name":"none","key_subject":"none","enforcement":"none","placement":"none"},"timeout_class":"default_method","surface":"webhook","visibility":"internal","data_domain":"user_profile","deprecation":{"state":"active"},"owner":"backend"}}
   - route_type: http
     method: GET
     path: /v1/spaces/{sid}/changes

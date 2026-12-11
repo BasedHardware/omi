@@ -2164,20 +2164,6 @@ def update_user_subscription(
     guard = check_stripe_grace if expected_stripe_grace is not None else None
     invalidate_subscription(uid)
     try:
-        from config.referral_campaign import campaign_enabled
-
-        if campaign_enabled():
-            from database.referral_campaign import write_commercial_subscription
-
-            outcome = write_commercial_subscription(
-                uid,
-                subscription_data_to_store,
-                client=client,
-                paid_since_context=paid_since_input,
-                guard=guard,
-            )
-            return outcome if guard is not None else None
-
         if not feature_enabled and guard is None:
             user_ref.update({'subscription': subscription_data_to_store})
             return None
@@ -2749,7 +2735,7 @@ def set_user_training_data_opt_in(uid: str, status: str):
 
 
 def get_user_valid_subscription(
-    uid: str, *, firestore_client: Any | None = None, provision: bool = True, include_promotions: bool = True
+    uid: str, *, firestore_client: Any | None = None, provision: bool = True
 ) -> Optional[Subscription]:
     """
     Gets the user's subscription if it is currently valid for use.
@@ -2778,19 +2764,6 @@ def get_user_valid_subscription(
         if subscription is None:
             subscription = get_default_basic_subscription()
 
-    # Promotional access is separate authority; billing readers above keep the
-    # commercial subscription/price/version untouched. Expiry is checked on
-    # every admission, outside the commercial subscription cache.
-    from utils.referral_campaign import GRANT_FIELD, campaign_enabled, effective_subscription_payload
-
-    if include_promotions and campaign_enabled():
-        grant_doc = user_snapshot(uid, firestore_client or db, [GRANT_FIELD])
-        grant = (grant_doc.to_dict() or {}).get(GRANT_FIELD)
-        original = subscription.model_dump()
-        projected = effective_subscription_payload(original, grant)
-        if projected != original:
-            subscription = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
-
     # Basic (free) plans are only valid if their status is active.
     if subscription.plan == PlanType.basic:
         return subscription if subscription.status == SubscriptionStatus.active else None
@@ -2808,9 +2781,8 @@ def get_user_valid_subscription(
 def first_week_stamp_for(uid: str, created_at: Any, *, interval_from: tuple[Any, Any] | None = None) -> dict | None:
     """The first-week window for a conversation this owner created inside a paid start.
 
-    Reads the commercial subscription through the existing 60 s cache — never the
-    promotion projection, so a referral grant cannot stamp a paid start — and
-    never inside a conversation write codec. A missing epoch or unavailable
+    Reads the commercial subscription through the existing 60 s cache, never
+    inside a conversation write codec. A missing epoch or unavailable
     eligibility read returns None and preserves today's behavior (SCA-4790).
     """
     from config.summary_guarantee import first_week_enabled, first_week_interval, first_week_stamp

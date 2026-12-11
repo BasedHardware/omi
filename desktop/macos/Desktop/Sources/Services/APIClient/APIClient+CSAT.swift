@@ -8,7 +8,6 @@ struct CsatConfig: Codable, Equatable {
   let title: String
   let body: String
   let thankYouText: String
-  let referCtaText: String
   let questionThreshold: Int
   let commentMaxScore: Int
   let revision: Int
@@ -16,7 +15,6 @@ struct CsatConfig: Codable, Equatable {
   enum CodingKeys: String, CodingKey {
     case enabled, title, body, revision
     case thankYouText = "thank_you_text"
-    case referCtaText = "refer_cta_text"
     case questionThreshold = "question_threshold"
     case commentMaxScore = "comment_max_score"
   }
@@ -29,7 +27,6 @@ struct CsatConfig: Codable, Equatable {
     title: "How would you rate Omi Desktop?",
     body: "",
     thankYouText: "Thank you!",
-    referCtaText: "Enjoying Omi? Give a friend a free month.",
     questionThreshold: 3,
     commentMaxScore: 3,
     revision: 0

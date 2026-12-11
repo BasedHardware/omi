@@ -64,10 +64,6 @@ KNOWN_RAW = {
         1,
         'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
     ),
-    ('database/referrals.py', 'claim_referral_trial.apply', 'users', 'set'): (
-        1,
-        'Referral transaction may provision a profile. Preserve credit and entitlement preconditions.',
-    ),
     ('database/speaker_auto_enroll.py', 'publish.commit', 'users', 'update'): (
         1,
         'Exists-only speaker evidence, index or retraction metadata.',

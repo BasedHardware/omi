@@ -1647,7 +1647,6 @@ tests/unit/test_redis_oom_cache_writes.py	6.7
 tests/unit/test_redis_pointer_writes_fail_open.py	2.7
 tests/unit/test_refactor_glm_review.py	3.7
 tests/unit/test_refactor_modes.py	2.7
-tests/unit/test_referrals.py	3.7
 tests/unit/test_regional_chunk_route.py	3.7
 tests/unit/test_rejected_memory_feedback.py	2.7
 tests/unit/test_release_probe_discard_gate.py	4.7

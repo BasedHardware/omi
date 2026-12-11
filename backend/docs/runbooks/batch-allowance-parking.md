@@ -40,14 +40,12 @@ no more often than five minutes when caught up. Under a large owner population,
 the bounded due queue adds latency (about 55 minutes for 2,202 continuously
 held owners with one leader at this rate). There is no per-recording poll.
 
-The generation reads both the commercial subscription and
-`referral_campaign_grant`. It hashes commercial authority/validity, campaign
-enablement, the grant fields admission consumes, the shared effective plan
-projection, and the UTC usage month. Grant claims/extensions and starts, expiry
-or paid-coverage time boundaries therefore change discovery even without a
-commercial write. Other usage counters and profile fields do not. This uses
-`effective_subscription_payload`, the same promotion composition as admission;
-it does not introduce an entitlement rule or require writers to send a wake. Funded allowance is evaluated once per changed generation, with
+The generation reads the commercial subscription and the support credit. It
+hashes commercial authority/validity and the UTC usage month (plus the credit
+when present); expiry therefore changes discovery even without a commercial
+write. Other usage counters and profile fields do not. The hash keeps three
+constant slots from the retired referral campaign so stored generations stay
+valid. It does not introduce an entitlement rule or require writers to send a wake. Funded allowance is evaluated once per changed generation, with
 unavailability and invalid usage retried rather than recorded as a denial. A successful change
 releases existing rows in `(capture_at, segment_id)` order in pages of 100;
 each transaction appends through the existing scheduler and still requires
@@ -291,8 +289,8 @@ David, 2026-12-01: over-allowance audio stays parked until the owner chooses
 to process it. `BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED` (on unless `off`,
 backend controller) makes a generation change whose period-free `authority`
 digest is unchanged, i.e. only the UTC usage month rolled over, an
-acknowledgement without a release pass. Plan, grant, paid-coverage and
-support-credit changes alter `authority` and still release. The generation
+acknowledgement without a release pass. Plan and support-credit changes
+alter `authority` and still release. The generation
 digest itself is unchanged, so deploying this causes no re-offer wave.
 
 An owner row acknowledged before `authority` was stored is matched by its
@@ -304,13 +302,13 @@ A miss is ambiguous. It is decided by the owner's current record, not by how
 old the row is:
 
 - **Plain free** (`plain_free`): the stored plan is `basic` or `free`, and
-  there is no grant or support-credit field at all. The owner stays held and
+  there is no support-credit field at all. The owner stays held and
   is counted as `legacy_free_held`. For such an owner, a changed generation can
   only fund the monthly free allowance, which the 2026-12-01 policy does not
   spend on held audio.
-- **Anything else** (a paid plan, or any grant or credit field, even an expired
+- **Anything else** (a paid plan, or any credit field, even an expired
   or disabled one): the owner keeps the legacy release and is counted as
-  `legacy_generation_unmatched`. Paid, grant and credit releases are never
+  `legacy_generation_unmatched`. Paid and credit releases are never
   withheld.
 
 Rows with no stored generation at all (an owner parked for the first time) are
@@ -340,7 +338,7 @@ Post-activation readback, for the first rollover after the switch is on:
   - `rollover_held` should roughly equal the active owner count.
   - `rollover_reoffered` must be 0.
   - `legacy_free_held` counts plain free legacy rows held.
-  - `legacy_generation_unmatched` counts paid, grant or credit legacy rows
+  - `legacy_generation_unmatched` counts paid or credit legacy rows
     released; it should be small.
   - `first_check` counts owners whose first acknowledged check fell after
     00:00Z. These keep the existing release rule, because a first check
@@ -360,8 +358,8 @@ David Zhang authorized 60-day server retention on 2026-12-08 for unclaimed
 free-tier `allowance_held` audio still parked after rollover
 (`event:ev-b0911b15627430e5ea3f`, SCA-6157 comment
 `01a2571b-6843-7416-bbdf-ac6c5b921941`). A plain usage-month rollover does not
-release the hold. An authority change (plan, grant, paid coverage, or support
-credit) still does. At day 59 the job enters `dead/input_expiring`. Under David
+release the hold. An authority change (plan or support credit) still
+does. At day 59 the job enters `dead/input_expiring`. Under David
 Zhang's 2026-12-09 ruling (`event:ev-aaef4ec48f9f24cb584b`), the prod GCS
 staging bucket replaces the whole-bucket day-60 Delete with day-60
 `SetStorageClass: COLDLINE` (`STANDARD`/`REGIONAL`, `sizeAboveBytes: 131072`,
