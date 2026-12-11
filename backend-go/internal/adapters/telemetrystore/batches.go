@@ -363,17 +363,99 @@ func (s *Store) Roster(ctx context.Context, _ apix.Call, actors []string) (rules
 	return roster, nil
 }
 
-// SealDay needs a transaction for a document with no tenant.
-func (s *Store) SealDay(context.Context, apix.Call, string, time.Time) (*rules.Day, error) {
-	return nil, ErrNeedsGlobalWrites
+// SealDay checks freshness and records the seal in the same transaction.
+func (s *Store) SealDay(ctx context.Context, _ apix.Call, day string, now time.Time) (*rules.Day, error) {
+	if refusal := rules.SealCheck(day, now, nil); refusal != nil {
+		return nil, refusal
+	}
+	ref, refErr := docstore.Doc(dayCollection, day)
+	if refErr != nil {
+		return nil, fault(refErr)
+	}
+	var sealed *rules.Day
+	err := s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
+		var fields map[string]any
+		found, err := tx.Get(ref, &fields)
+		if err != nil {
+			return err
+		}
+		var current *rules.Day
+		if len(fields) > 0 {
+			current = rules.DayFromDoc(fields)
+		}
+		if refusal := rules.SealCheck(day, now, current); refusal != nil {
+			return refusal
+		}
+		sealed = rules.Seal(day, now, current)
+		if !found || len(fields) == 0 {
+			return tx.Set(ref, rules.DayDoc(sealed))
+		}
+		return tx.Update(ref, map[string]any{"rollup_sealed": true, "sealed_at": sealed.SealedAt})
+	})
+	return sealed, fault(err)
 }
 
-// PurgeExpired needs deletes of documents with no tenant.
-func (s *Store) PurgeExpired(context.Context, apix.Call, time.Time) (telemetry.Purged, error) {
-	return telemetry.Purged{}, ErrNeedsGlobalWrites
+// PurgeExpired rechecks a bounded set of candidates before deleting them.
+func (s *Store) PurgeExpired(ctx context.Context, _ apix.Call, now time.Time) (telemetry.Purged, error) {
+	dedup, err := s.purgeCollection(ctx, dedupCollection, now)
+	if err != nil {
+		return telemetry.Purged{}, fault(err)
+	}
+	observations, err := s.purgeCollection(ctx, observationCollection, now)
+	return telemetry.Purged{Dedup: dedup, Observations: observations}, fault(err)
 }
 
-// Enroll needs a write of a document with no tenant.
-func (s *Store) Enroll(context.Context, apix.Call, rules.Enrollment, time.Time) error {
-	return ErrNeedsGlobalWrites
+func (s *Store) purgeCollection(ctx context.Context, collection string, now time.Time) (int, error) {
+	// Expiry is written as a UTC string with optional microseconds. Include the whole
+	// cutoff second in the index scan, then compare the exact instants in the transaction.
+	upper := now.UTC().Truncate(time.Second).Add(time.Second).Format("2006-01-02T15:04:05")
+	rows, scanErr := s.collection(ctx, docstore.GroupScan{
+		Collection: collection, Fields: []string{"expires_at"},
+		Filters: []docstore.Filter{{Field: "expires_at", Operator: "<", Value: upper}},
+		Orders:  []docstore.ScanOrder{{Field: "expires_at"}}, Limit: 300,
+	})
+	if scanErr != nil || len(rows) == 0 {
+		return 0, scanErr
+	}
+	deleted := 0
+	err := s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
+		deleted = 0
+		var expired []docstore.Ref
+		for _, row := range rows {
+			ref, err := docstore.Doc(collection, lastSegment(row.Path))
+			if err != nil {
+				return err
+			}
+			var fields map[string]any
+			found, err := tx.Get(ref, &fields)
+			if err != nil {
+				return err
+			}
+			if found && rules.Expired(fields["expires_at"], now) {
+				expired = append(expired, ref)
+			}
+		}
+		for _, ref := range expired {
+			if err := tx.Delete(ref); err != nil {
+				return err
+			}
+		}
+		deleted = len(expired)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+// Enroll stores the operator's channel roster entry.
+func (s *Store) Enroll(ctx context.Context, _ apix.Call, entry rules.Enrollment, now time.Time) error {
+	ref, err := docstore.Doc(rosterCollection, entry.Owner)
+	if err != nil {
+		return fault(err)
+	}
+	return fault(s.globalWrite(ctx, func(tx *docstore.GlobalTx) error {
+		return tx.Set(ref, map[string]any{"owner": entry.Owner, "channel": entry.Channel, "updated_at": now.UTC()})
+	}))
 }

@@ -21,7 +21,7 @@ put a JDK on `PATH` or the Firestore tests skip.
 | One CSAT rating per uid and platform, created and never overwritten; the stored configuration's threshold decides whether a comment is kept | `database/csat.py`, `routers/csat.py` | `TestRateStoresOneRatingPerPlatformAndAppliesTheConfiguredThreshold` |
 | The opt-out updates only a user document that exists (DESIGN T1) | `utils/email/lifecycle.py:149-159` | `TestOptOutWritesOnlyToAUserDocumentThatExists` |
 | Announcement lists are equality scans of the global collection (`docstore.ScanGlobal`); one announcement is read by its document id, whatever its id field says; a dismissal needs an existing announcement unless the id is a notice id; dismissed ids are read under the fence | `database/announcements.py` | `TestAnnouncementsAreListedDismissedAndReadFromTheStore` |
-| The six operations that write a document with no tenant (seal, purge, enroll; announcement create, update, delete) return `ErrNeedsGlobalWrites` until `docstore` has such a transaction (`docs/ports/telemetry/requests/docstore-global.md`) | — | `TestWritesWithNoTenantAreRefusedUntilTheStoreHasThem` |
+| Operator changes use global transactions. The seal and purge recheck current state, and announcement create refuses an existing id. | `database/client_telemetry_ops.py`, `database/announcements.py` | `TestGlobalMaintenanceCommitsTheSealPurgeAndEnrollment`, `TestAnnouncementAdminWritesCreateUpdateAndDelete` |
 | The fleet limiter runs Python's reservation script on Python's key: twelve an hour per owner, a refusal does not count | `database/redis_db.py` (`_RATE_LIMIT_RESERVE_LUA`), `routers/fleet_telemetry.py:33` | `TestFleetLimiterAdmitsTwelveBeaconsAnHour` |
 | Redis down is an unavailable-store error, never an admission | `routers/fleet_telemetry.py` | `TestFleetLimiterReportsRedisDownAsUnavailable` |
 | Fleet series carry registry labels only; the process exposes exactly the registry's bound, which is under Python's `max_series` | `config/fleet_telemetry.py:53`, `utils/observability/fleet.py` | `TestFleetSeriesStayWithinTheRegistryBound`, `TestFleetBeaconAddsItsDeltasUnderRegistryLabels` |
@@ -40,7 +40,6 @@ stored structs with `firestore` tags.
 
 ## Not here yet
 
-- A transaction on documents that belong to no tenant: `requests/docstore-global.md`.
 - The process metrics registry from apid's builder: `requests/builder-dependencies.md`.
   `cmd/apid/mount_telemetry.go` registers on a registry of its own until then.
 - The PostHog sender for `ProductEvents`: `NewProductEvents(nil, …)` counts

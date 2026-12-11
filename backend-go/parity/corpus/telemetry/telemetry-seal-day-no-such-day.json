@@ -1,35 +1,95 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-seal-day-no-such-day",
- "normalize": [],
- "python": null,
- "rules": [
-  "seal-day"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "x-admin-key",
-    "test-admin-key-"
-   ]
-  ],
-  "json": {
-   "day": "2026-12-01"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/ops/seal-day",
-  "query": []
- }
+  "id": "telemetry-seal-day-no-such-day",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "seal-day"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted_batches": 0,
+      "accepted_observations": 0,
+      "day": "2025-12-01",
+      "last_accepted_at": null,
+      "rollup_sealed": true,
+      "schema_version": 1,
+      "sealed_at": "2025-12-10T12:00:30Z",
+      "series": {},
+      "voice": {}
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_days/2025-12-01": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "0"
+          },
+          "accepted_observations": {
+            "integerValue": "0"
+          },
+          "day": {
+            "stringValue": "2025-12-01"
+          },
+          "last_accepted_at": {
+            "nullValue": null
+          },
+          "rollup_sealed": {
+            "booleanValue": true
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "stringValue": "2025-12-10T12:00:30Z"
+          },
+          "series": {
+            "mapValue": {}
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "day": "2025-12-01"
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/seal-day",
+    "query": []
+  }
 }

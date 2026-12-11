@@ -1,2126 +1,2318 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-12T06:00:00Z",
-  "faults": [],
-  "firestore": {
-   "client_telemetry_day_shards/2026-12-10#s0": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"locked\",\"outcome\":\"excluded\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "terminal_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "intent": {
-               "stringValue": "locked"
-              },
-              "outcome": {
-               "stringValue": "excluded"
-              },
-              "phase": {
-               "stringValue": "terminal"
-              },
-              "population": {
-               "stringValue": "floating_voice"
-              },
-              "reason": {
-               "stringValue": "too_short"
-              },
-              "route": {
-               "stringValue": "unknown"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "voice_turn"
-           },
-           "platform": {
-            "stringValue": "macos"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s0"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {
-        "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_terminal\",\"intent\":\"locked\",\"outcome\":\"excluded\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"}": {
-         "mapValue": {
-          "fields": {
-           "actor_id": {
-            "stringValue": "uid-test-owner"
-           },
-           "channel": {
-            "stringValue": "production"
-           },
-           "count": {
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-12T06:00:00Z",
+    "faults": [],
+    "firestore": {
+      "client_telemetry_day_shards/2025-12-10#s0": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
             "integerValue": "1"
-           },
-           "day": {
-            "stringValue": "2026-12-10"
-           },
-           "duration_ms": {
-            "integerValue": "0"
-           },
-           "health_event": {
-            "stringValue": "voice_turn_terminal"
-           },
-           "intent": {
-            "stringValue": "locked"
-           },
-           "latency_count": {
-            "integerValue": "0"
-           },
-           "outcome": {
-            "stringValue": "excluded"
-           },
-           "population": {
-            "stringValue": "floating_voice"
-           },
-           "reason": {
-            "stringValue": "too_short"
-           },
-           "route": {
-            "stringValue": "unknown"
-           }
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"locked\",\"outcome\":\"excluded\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "terminal_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "intent": {
+                              "stringValue": "locked"
+                            },
+                            "outcome": {
+                              "stringValue": "excluded"
+                            },
+                            "phase": {
+                              "stringValue": "terminal"
+                            },
+                            "population": {
+                              "stringValue": "floating_voice"
+                            },
+                            "reason": {
+                              "stringValue": "too_short"
+                            },
+                            "route": {
+                              "stringValue": "unknown"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "voice_turn"
+                      },
+                      "platform": {
+                        "stringValue": "macos"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s0"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {
+                "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_terminal\",\"intent\":\"locked\",\"outcome\":\"excluded\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "actor_id": {
+                        "stringValue": "uid-test-owner"
+                      },
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "count": {
+                        "integerValue": "1"
+                      },
+                      "day": {
+                        "stringValue": "2025-12-10"
+                      },
+                      "duration_ms": {
+                        "integerValue": "0"
+                      },
+                      "health_event": {
+                        "stringValue": "voice_turn_terminal"
+                      },
+                      "intent": {
+                        "stringValue": "locked"
+                      },
+                      "latency_count": {
+                        "integerValue": "0"
+                      },
+                      "outcome": {
+                        "stringValue": "excluded"
+                      },
+                      "population": {
+                        "stringValue": "floating_voice"
+                      },
+                      "reason": {
+                        "stringValue": "too_short"
+                      },
+                      "route": {
+                        "stringValue": "unknown"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
-         }
         }
-       }
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s1": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"audit_sample\":\"false\",\"client_bypass\":\"false\",\"error_class\":\"none\",\"extractor\":\"gemini_3_8\",\"fallback_reason\":\"none\",\"feature_enabled_at_start\":\"true\",\"gate_outcome\":\"passed\",\"outcome\":\"completed\",\"pipeline\":\"screen_task_v2\"},\"family\":\"screen_task\",\"platform\":\"macos\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "coalesced_total": {
-               "integerValue": "0"
-              },
-              "eligible_frames_total": {
-               "integerValue": "1"
-              },
-              "extraction_attempts_total": {
-               "integerValue": "1"
-              },
-              "failed_total": {
-               "integerValue": "0"
-              },
-              "gate_attempts_total": {
-               "integerValue": "1"
-              },
-              "invalid_items_total": {
-               "integerValue": "0"
-              },
-              "legacy_attempts_total": {
-               "integerValue": "0"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "outbox_saved_total": {
-               "integerValue": "2"
-              },
-              "pending_delivered_total": {
-               "integerValue": "1"
-              },
-              "policy_rejected_total": {
-               "integerValue": "0"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "audit_sample": {
-               "stringValue": "false"
-              },
-              "client_bypass": {
-               "stringValue": "false"
-              },
-              "error_class": {
-               "stringValue": "none"
-              },
-              "extractor": {
-               "stringValue": "gemini_3_8"
-              },
-              "fallback_reason": {
-               "stringValue": "none"
-              },
-              "feature_enabled_at_start": {
-               "stringValue": "true"
-              },
-              "gate_outcome": {
-               "stringValue": "passed"
-              },
-              "outcome": {
-               "stringValue": "completed"
-              },
-              "pipeline": {
-               "stringValue": "screen_task_v2"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "capture_to_terminal_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "4500"
-                 }
-                }
-               }
-              },
-              "ocr_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "120"
-                 }
-                }
-               }
-              }
-             }
-            }
-           },
-           "family": {
-            "stringValue": "screen_task"
-           },
-           "platform": {
-            "stringValue": "macos"
-           }
-          }
-         }
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"action_required\",\"reason\":\"no_audio\",\"reconnect_spent\":\"true\",\"recovery_outcome\":\"attempted\",\"recovery_spent\":\"false\",\"subscription_confirmed\":\"true\"},\"family\":\"capture_ingress\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "action_required_total": {
-               "integerValue": "1"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "phase": {
-               "stringValue": "action_required"
-              },
-              "reason": {
-               "stringValue": "no_audio"
-              },
-              "reconnect_spent": {
-               "stringValue": "true"
-              },
-              "recovery_outcome": {
-               "stringValue": "attempted"
-              },
-              "recovery_spent": {
-               "stringValue": "false"
-              },
-              "subscription_confirmed": {
-               "stringValue": "true"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "unverified_duration_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "1500"
-                 }
-                }
-               }
-              }
-             }
-            }
-           },
-           "family": {
-            "stringValue": "capture_ingress"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s1"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s11": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"success\",\"phase\":\"terminal\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "terminal_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "intent": {
-               "stringValue": "hold"
-              },
-              "outcome": {
-               "stringValue": "success"
-              },
-              "phase": {
-               "stringValue": "terminal"
-              },
-              "population": {
-               "stringValue": "physical_shortcut"
-              },
-              "reason": {
-               "stringValue": "success"
-              },
-              "route": {
-               "stringValue": "hub"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "latency_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "1234"
-                 }
-                }
-               }
-              }
-             }
-            }
-           },
-           "family": {
-            "stringValue": "voice_turn"
-           },
-           "platform": {
-            "stringValue": "macos"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s11"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {
-        "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_terminal\",\"intent\":\"hold\",\"outcome\":\"success\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"}": {
-         "mapValue": {
-          "fields": {
-           "actor_id": {
-            "stringValue": "uid-test-owner"
-           },
-           "channel": {
-            "stringValue": "production"
-           },
-           "count": {
+      },
+      "client_telemetry_day_shards/2025-12-10#s1": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
             "integerValue": "1"
-           },
-           "day": {
-            "stringValue": "2026-12-10"
-           },
-           "duration_ms": {
-            "integerValue": "1234"
-           },
-           "health_event": {
-            "stringValue": "voice_turn_terminal"
-           },
-           "intent": {
-            "stringValue": "hold"
-           },
-           "latency_count": {
-            "integerValue": "1"
-           },
-           "outcome": {
-            "stringValue": "success"
-           },
-           "population": {
-            "stringValue": "physical_shortcut"
-           },
-           "reason": {
-            "stringValue": "success"
-           },
-           "route": {
-            "stringValue": "hub"
-           }
-          }
-         }
-        }
-       }
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s12": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"count_cap\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
+          },
+          "series": {
             "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "block_reason": {
-               "stringValue": "count_cap"
-              },
-              "event": {
-               "stringValue": "capture_wedge_detected"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "device_signal"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"event\":\"heartbeat\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "event": {
-               "stringValue": "heartbeat"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "device_signal"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s12"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s13": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"area\":\"other\",\"from\":\"hub\",\"outcome\":\"recovered\",\"reason\":\"timeout\",\"to\":\"unknown\"},\"family\":\"fallback\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "recovered_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "area": {
-               "stringValue": "other"
-              },
-              "from": {
-               "stringValue": "hub"
-              },
-              "outcome": {
-               "stringValue": "recovered"
-              },
-              "reason": {
-               "stringValue": "timeout"
-              },
-              "to": {
-               "stringValue": "unknown"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "latency_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"audit_sample\":\"false\",\"client_bypass\":\"false\",\"error_class\":\"none\",\"extractor\":\"gemini_3_8\",\"fallback_reason\":\"none\",\"feature_enabled_at_start\":\"true\",\"gate_outcome\":\"passed\",\"outcome\":\"completed\",\"pipeline\":\"screen_task_v2\"},\"family\":\"screen_task\",\"platform\":\"macos\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "coalesced_total": {
+                              "integerValue": "0"
+                            },
+                            "eligible_frames_total": {
+                              "integerValue": "1"
+                            },
+                            "extraction_attempts_total": {
+                              "integerValue": "1"
+                            },
+                            "failed_total": {
+                              "integerValue": "0"
+                            },
+                            "gate_attempts_total": {
+                              "integerValue": "1"
+                            },
+                            "invalid_items_total": {
+                              "integerValue": "0"
+                            },
+                            "legacy_attempts_total": {
+                              "integerValue": "0"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "outbox_saved_total": {
+                              "integerValue": "2"
+                            },
+                            "pending_delivered_total": {
+                              "integerValue": "1"
+                            },
+                            "policy_rejected_total": {
+                              "integerValue": "0"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "audit_sample": {
+                              "stringValue": "false"
+                            },
+                            "client_bypass": {
+                              "stringValue": "false"
+                            },
+                            "error_class": {
+                              "stringValue": "none"
+                            },
+                            "extractor": {
+                              "stringValue": "gemini_3_8"
+                            },
+                            "fallback_reason": {
+                              "stringValue": "none"
+                            },
+                            "feature_enabled_at_start": {
+                              "stringValue": "true"
+                            },
+                            "gate_outcome": {
+                              "stringValue": "passed"
+                            },
+                            "outcome": {
+                              "stringValue": "completed"
+                            },
+                            "pipeline": {
+                              "stringValue": "screen_task_v2"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "capture_to_terminal_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "4500"
+                                  }
+                                }
+                              }
+                            },
+                            "ocr_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "120"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "screen_task"
+                      },
+                      "platform": {
+                        "stringValue": "macos"
+                      }
                     }
-                   ]
                   }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "10"
-                 }
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"action_required\",\"reason\":\"no_audio\",\"reconnect_spent\":\"true\",\"recovery_outcome\":\"attempted\",\"recovery_spent\":\"false\",\"subscription_confirmed\":\"true\"},\"family\":\"capture_ingress\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "action_required_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "action_required"
+                            },
+                            "reason": {
+                              "stringValue": "no_audio"
+                            },
+                            "reconnect_spent": {
+                              "stringValue": "true"
+                            },
+                            "recovery_outcome": {
+                              "stringValue": "attempted"
+                            },
+                            "recovery_spent": {
+                              "stringValue": "false"
+                            },
+                            "subscription_confirmed": {
+                              "stringValue": "true"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "unverified_duration_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "1500"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "capture_ingress"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
                 }
-               }
               }
-             }
             }
-           },
-           "family": {
-            "stringValue": "fallback"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s1"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
           }
-         }
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"disconnect_class\":\"link_loss\",\"intentional\":\"false\",\"recovery_outcome\":\"recovered\",\"vendor\":\"omi\"},\"family\":\"device_session\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s11": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
             "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "disconnect_class": {
-               "stringValue": "link_loss"
-              },
-              "intentional": {
-               "stringValue": "false"
-              },
-              "recovery_outcome": {
-               "stringValue": "recovered"
-              },
-              "vendor": {
-               "stringValue": "omi"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "duration_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"success\",\"phase\":\"terminal\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "terminal_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "intent": {
+                              "stringValue": "hold"
+                            },
+                            "outcome": {
+                              "stringValue": "success"
+                            },
+                            "phase": {
+                              "stringValue": "terminal"
+                            },
+                            "population": {
+                              "stringValue": "physical_shortcut"
+                            },
+                            "reason": {
+                              "stringValue": "success"
+                            },
+                            "route": {
+                              "stringValue": "hub"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "1234"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "voice_turn"
+                      },
+                      "platform": {
+                        "stringValue": "macos"
+                      }
                     }
-                   ]
                   }
-                 },
-                 "count": {
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s11"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {
+                "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_terminal\",\"intent\":\"hold\",\"outcome\":\"success\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "actor_id": {
+                        "stringValue": "uid-test-owner"
+                      },
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "count": {
+                        "integerValue": "1"
+                      },
+                      "day": {
+                        "stringValue": "2025-12-10"
+                      },
+                      "duration_ms": {
+                        "integerValue": "1234"
+                      },
+                      "health_event": {
+                        "stringValue": "voice_turn_terminal"
+                      },
+                      "intent": {
+                        "stringValue": "hold"
+                      },
+                      "latency_count": {
+                        "integerValue": "1"
+                      },
+                      "outcome": {
+                        "stringValue": "success"
+                      },
+                      "population": {
+                        "stringValue": "physical_shortcut"
+                      },
+                      "reason": {
+                        "stringValue": "success"
+                      },
+                      "route": {
+                        "stringValue": "hub"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s12": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"count_cap\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "block_reason": {
+                              "stringValue": "count_cap"
+                            },
+                            "event": {
+                              "stringValue": "capture_wedge_detected"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "device_signal"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"event\":\"heartbeat\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "event": {
+                              "stringValue": "heartbeat"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "device_signal"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s12"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s13": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"area\":\"other\",\"from\":\"hub\",\"outcome\":\"recovered\",\"reason\":\"timeout\",\"to\":\"unknown\"},\"family\":\"fallback\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "recovered_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "area": {
+                              "stringValue": "other"
+                            },
+                            "from": {
+                              "stringValue": "hub"
+                            },
+                            "outcome": {
+                              "stringValue": "recovered"
+                            },
+                            "reason": {
+                              "stringValue": "timeout"
+                            },
+                            "to": {
+                              "stringValue": "unknown"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "10"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "fallback"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"disconnect_class\":\"link_loss\",\"intentional\":\"false\",\"recovery_outcome\":\"recovered\",\"vendor\":\"omi\"},\"family\":\"device_session\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "disconnect_class": {
+                              "stringValue": "link_loss"
+                            },
+                            "intentional": {
+                              "stringValue": "false"
+                            },
+                            "recovery_outcome": {
+                              "stringValue": "recovered"
+                            },
+                            "vendor": {
+                              "stringValue": "omi"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "duration_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": true
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "604800000"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "device_session"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s13"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s15": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"event\":\"local_wal_stuck\",\"over_age\":\"true\",\"over_count\":\"false\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "event": {
+                              "stringValue": "local_wal_stuck"
+                            },
+                            "over_age": {
+                              "stringValue": "true"
+                            },
+                            "over_count": {
+                              "stringValue": "false"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "device_signal"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s15"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s2": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"missing\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "block_reason": {
+                              "stringValue": "missing"
+                            },
+                            "event": {
+                              "stringValue": "capture_wedge_detected"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "device_signal"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s2"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s3": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"unknown\",\"phase\":\"started\",\"population\":\"physical_shortcut\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "started_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "intent": {
+                              "stringValue": "hold"
+                            },
+                            "outcome": {
+                              "stringValue": "unknown"
+                            },
+                            "phase": {
+                              "stringValue": "started"
+                            },
+                            "population": {
+                              "stringValue": "physical_shortcut"
+                            },
+                            "route": {
+                              "stringValue": "hub"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "voice_turn"
+                      },
+                      "platform": {
+                        "stringValue": "macos"
+                      }
+                    }
+                  }
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"unknown\",\"outcome\":\"unknown\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "terminal_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "intent": {
+                              "stringValue": "unknown"
+                            },
+                            "outcome": {
+                              "stringValue": "unknown"
+                            },
+                            "phase": {
+                              "stringValue": "terminal"
+                            },
+                            "population": {
+                              "stringValue": "floating_voice"
+                            },
+                            "reason": {
+                              "stringValue": "unknown"
+                            },
+                            "route": {
+                              "stringValue": "none"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "voice_turn"
+                      },
+                      "platform": {
+                        "stringValue": "macos"
+                      }
+                    }
+                  }
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "accepted_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "pending_accepted_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "accepted"
+                            },
+                            "source": {
+                              "stringValue": "pendant"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "800"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s3"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {
+                "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_started\",\"intent\":\"hold\",\"outcome\":\"unknown\",\"population\":\"physical_shortcut\",\"reason\":\"unknown\",\"route\":\"hub\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "actor_id": {
+                        "stringValue": "uid-test-owner"
+                      },
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "count": {
+                        "integerValue": "1"
+                      },
+                      "day": {
+                        "stringValue": "2025-12-10"
+                      },
+                      "duration_ms": {
+                        "integerValue": "0"
+                      },
+                      "health_event": {
+                        "stringValue": "voice_turn_started"
+                      },
+                      "intent": {
+                        "stringValue": "hold"
+                      },
+                      "latency_count": {
+                        "integerValue": "0"
+                      },
+                      "outcome": {
+                        "stringValue": "unknown"
+                      },
+                      "population": {
+                        "stringValue": "physical_shortcut"
+                      },
+                      "reason": {
+                        "stringValue": "unknown"
+                      },
+                      "route": {
+                        "stringValue": "hub"
+                      }
+                    }
+                  }
+                },
+                "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_terminal\",\"intent\":\"unknown\",\"outcome\":\"unknown\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "actor_id": {
+                        "stringValue": "uid-test-owner"
+                      },
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "count": {
+                        "integerValue": "1"
+                      },
+                      "day": {
+                        "stringValue": "2025-12-10"
+                      },
+                      "duration_ms": {
+                        "integerValue": "0"
+                      },
+                      "health_event": {
+                        "stringValue": "voice_turn_terminal"
+                      },
+                      "intent": {
+                        "stringValue": "unknown"
+                      },
+                      "latency_count": {
+                        "integerValue": "0"
+                      },
+                      "outcome": {
+                        "stringValue": "unknown"
+                      },
+                      "population": {
+                        "stringValue": "floating_voice"
+                      },
+                      "reason": {
+                        "stringValue": "unknown"
+                      },
+                      "route": {
+                        "stringValue": "none"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s4": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"failure_class\":\"timeout\",\"phase\":\"failed\",\"source\":\"phone\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "failed_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "failure_class": {
+                              "stringValue": "timeout"
+                            },
+                            "phase": {
+                              "stringValue": "failed"
+                            },
+                            "source": {
+                              "stringValue": "phone"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s4"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s5": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "started_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "started"
+                            },
+                            "source": {
+                              "stringValue": "pendant"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s5"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s6": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"latency_basis\":\"request_started\",\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "completed_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_basis": {
+                              "stringValue": "request_started"
+                            },
+                            "outcome": {
+                              "stringValue": "completed"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "60000"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "conversation_processing"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s6"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s9": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"pending\",\"phase\":\"detected\",\"trigger\":\"rapid_reconnect\"},\"family\":\"capture_wedge\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "detected_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "pending_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "outcome": {
+                              "stringValue": "pending"
+                            },
+                            "phase": {
+                              "stringValue": "detected"
+                            },
+                            "trigger": {
+                              "stringValue": "rapid_reconnect"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "0"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "capture_wedge"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s9"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_days/2025-12-10": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "1"
+          },
+          "accepted_observations": {
+            "integerValue": "17"
+          },
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "last_accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "rollup_sealed": {
+            "booleanValue": false
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "nullValue": null
+          },
+          "series": {
+            "mapValue": {
+              "fields": {}
+            }
+          },
+          "series_counts": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"area\":\"other\",\"from\":\"hub\",\"outcome\":\"recovered\",\"reason\":\"timeout\",\"to\":\"unknown\"},\"family\":\"fallback\",\"platform\":\"ios\"}": {
                   "integerValue": "1"
-                 },
-                 "session": {
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"audit_sample\":\"false\",\"client_bypass\":\"false\",\"error_class\":\"none\",\"extractor\":\"gemini_3_8\",\"fallback_reason\":\"none\",\"feature_enabled_at_start\":\"true\",\"gate_outcome\":\"passed\",\"outcome\":\"completed\",\"pipeline\":\"screen_task_v2\"},\"family\":\"screen_task\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"count_cap\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"missing\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"disconnect_class\":\"link_loss\",\"intentional\":\"false\",\"recovery_outcome\":\"recovered\",\"vendor\":\"omi\"},\"family\":\"device_session\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"event\":\"heartbeat\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"event\":\"local_wal_stuck\",\"over_age\":\"true\",\"over_count\":\"false\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"failure_class\":\"timeout\",\"phase\":\"failed\",\"source\":\"phone\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"success\",\"phase\":\"terminal\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"unknown\",\"phase\":\"started\",\"population\":\"physical_shortcut\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"locked\",\"outcome\":\"excluded\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"unknown\",\"outcome\":\"unknown\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"latency_basis\":\"request_started\",\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"pending\",\"phase\":\"detected\",\"trigger\":\"rapid_reconnect\"},\"family\":\"capture_wedge\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"action_required\",\"reason\":\"no_audio\",\"reconnect_spent\":\"true\",\"recovery_outcome\":\"attempted\",\"recovery_spent\":\"false\",\"subscription_confirmed\":\"true\"},\"family\":\"capture_ingress\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "shards": {
+            "mapValue": {
+              "fields": {
+                "2025-12-10#s0": {
                   "booleanValue": true
-                 },
-                 "sum_ms": {
-                  "integerValue": "604800000"
-                 }
+                },
+                "2025-12-10#s1": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s11": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s12": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s13": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s15": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s2": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s3": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s4": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s5": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s6": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s9": {
+                  "booleanValue": true
                 }
-               }
               }
-             }
             }
-           },
-           "family": {
-            "stringValue": "device_session"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
           }
-         }
         }
-       }
       }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s13"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s15": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"event\":\"local_wal_stuck\",\"over_age\":\"true\",\"over_count\":\"false\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "event": {
-               "stringValue": "local_wal_stuck"
-              },
-              "over_age": {
-               "stringValue": "true"
-              },
-              "over_count": {
-               "stringValue": "false"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "device_signal"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s15"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s2": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"missing\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "block_reason": {
-               "stringValue": "missing"
-              },
-              "event": {
-               "stringValue": "capture_wedge_detected"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "device_signal"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s2"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s3": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"unknown\",\"phase\":\"started\",\"population\":\"physical_shortcut\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "started_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "intent": {
-               "stringValue": "hold"
-              },
-              "outcome": {
-               "stringValue": "unknown"
-              },
-              "phase": {
-               "stringValue": "started"
-              },
-              "population": {
-               "stringValue": "physical_shortcut"
-              },
-              "route": {
-               "stringValue": "hub"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "voice_turn"
-           },
-           "platform": {
-            "stringValue": "macos"
-           }
-          }
-         }
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"unknown\",\"outcome\":\"unknown\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "terminal_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "intent": {
-               "stringValue": "unknown"
-              },
-              "outcome": {
-               "stringValue": "unknown"
-              },
-              "phase": {
-               "stringValue": "terminal"
-              },
-              "population": {
-               "stringValue": "floating_voice"
-              },
-              "reason": {
-               "stringValue": "unknown"
-              },
-              "route": {
-               "stringValue": "none"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "voice_turn"
-           },
-           "platform": {
-            "stringValue": "macos"
-           }
-          }
-         }
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "accepted_total": {
-               "integerValue": "1"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "pending_accepted_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "phase": {
-               "stringValue": "accepted"
-              },
-              "source": {
-               "stringValue": "pendant"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "latency_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "800"
-                 }
-                }
-               }
-              }
-             }
-            }
-           },
-           "family": {
-            "stringValue": "upload"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s3"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {
-        "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_started\",\"intent\":\"hold\",\"outcome\":\"unknown\",\"population\":\"physical_shortcut\",\"reason\":\"unknown\",\"route\":\"hub\"}": {
-         "mapValue": {
-          "fields": {
-           "actor_id": {
-            "stringValue": "uid-test-owner"
-           },
-           "channel": {
-            "stringValue": "production"
-           },
-           "count": {
-            "integerValue": "1"
-           },
-           "day": {
-            "stringValue": "2026-12-10"
-           },
-           "duration_ms": {
-            "integerValue": "0"
-           },
-           "health_event": {
-            "stringValue": "voice_turn_started"
-           },
-           "intent": {
-            "stringValue": "hold"
-           },
-           "latency_count": {
-            "integerValue": "0"
-           },
-           "outcome": {
-            "stringValue": "unknown"
-           },
-           "population": {
-            "stringValue": "physical_shortcut"
-           },
-           "reason": {
-            "stringValue": "unknown"
-           },
-           "route": {
-            "stringValue": "hub"
-           }
-          }
-         }
-        },
-        "{\"actor_id\":\"uid-test-owner\",\"channel\":\"production\",\"health_event\":\"voice_turn_terminal\",\"intent\":\"unknown\",\"outcome\":\"unknown\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"}": {
-         "mapValue": {
-          "fields": {
-           "actor_id": {
-            "stringValue": "uid-test-owner"
-           },
-           "channel": {
-            "stringValue": "production"
-           },
-           "count": {
-            "integerValue": "1"
-           },
-           "day": {
-            "stringValue": "2026-12-10"
-           },
-           "duration_ms": {
-            "integerValue": "0"
-           },
-           "health_event": {
-            "stringValue": "voice_turn_terminal"
-           },
-           "intent": {
-            "stringValue": "unknown"
-           },
-           "latency_count": {
-            "integerValue": "0"
-           },
-           "outcome": {
-            "stringValue": "unknown"
-           },
-           "population": {
-            "stringValue": "floating_voice"
-           },
-           "reason": {
-            "stringValue": "unknown"
-           },
-           "route": {
-            "stringValue": "none"
-           }
-          }
-         }
-        }
-       }
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s4": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"failure_class\":\"timeout\",\"phase\":\"failed\",\"source\":\"phone\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "failed_total": {
-               "integerValue": "1"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "failure_class": {
-               "stringValue": "timeout"
-              },
-              "phase": {
-               "stringValue": "failed"
-              },
-              "source": {
-               "stringValue": "phone"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "upload"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s4"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s5": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "started_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "phase": {
-               "stringValue": "started"
-              },
-              "source": {
-               "stringValue": "pendant"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
-            "stringValue": "upload"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s5"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s6": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"latency_basis\":\"request_started\",\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "completed_total": {
-               "integerValue": "1"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "latency_basis": {
-               "stringValue": "request_started"
-              },
-              "outcome": {
-               "stringValue": "completed"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "latency_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "60000"
-                 }
-                }
-               }
-              }
-             }
-            }
-           },
-           "family": {
-            "stringValue": "conversation_processing"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s6"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s9": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"pending\",\"phase\":\"detected\",\"trigger\":\"rapid_reconnect\"},\"family\":\"capture_wedge\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "detected_total": {
-               "integerValue": "1"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "pending_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "outcome": {
-               "stringValue": "pending"
-              },
-              "phase": {
-               "stringValue": "detected"
-              },
-              "trigger": {
-               "stringValue": "rapid_reconnect"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "latency_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    }
-                   ]
-                  }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "0"
-                 }
-                }
-               }
-              }
-             }
-            }
-           },
-           "family": {
-            "stringValue": "capture_wedge"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
-          }
-         }
-        }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s9"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_days/2026-12-10": {
-    "fields": {
-     "accepted_batches": {
-      "integerValue": "1"
-     },
-     "accepted_observations": {
-      "integerValue": "17"
-     },
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "last_accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "rollup_sealed": {
-      "booleanValue": false
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "sealed_at": {
-      "nullValue": null
-     },
-     "series": {
-      "mapValue": {
-       "fields": {}
-      }
-     },
-     "series_counts": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"area\":\"other\",\"from\":\"hub\",\"outcome\":\"recovered\",\"reason\":\"timeout\",\"to\":\"unknown\"},\"family\":\"fallback\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"audit_sample\":\"false\",\"client_bypass\":\"false\",\"error_class\":\"none\",\"extractor\":\"gemini_3_8\",\"fallback_reason\":\"none\",\"feature_enabled_at_start\":\"true\",\"gate_outcome\":\"passed\",\"outcome\":\"completed\",\"pipeline\":\"screen_task_v2\"},\"family\":\"screen_task\",\"platform\":\"macos\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"count_cap\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"missing\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"disconnect_class\":\"link_loss\",\"intentional\":\"false\",\"recovery_outcome\":\"recovered\",\"vendor\":\"omi\"},\"family\":\"device_session\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"event\":\"heartbeat\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"event\":\"local_wal_stuck\",\"over_age\":\"true\",\"over_count\":\"false\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"failure_class\":\"timeout\",\"phase\":\"failed\",\"source\":\"phone\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"success\",\"phase\":\"terminal\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"unknown\",\"phase\":\"started\",\"population\":\"physical_shortcut\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"locked\",\"outcome\":\"excluded\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"unknown\",\"outcome\":\"unknown\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"latency_basis\":\"request_started\",\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"pending\",\"phase\":\"detected\",\"trigger\":\"rapid_reconnect\"},\"family\":\"capture_wedge\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"action_required\",\"reason\":\"no_audio\",\"reconnect_spent\":\"true\",\"recovery_outcome\":\"attempted\",\"recovery_spent\":\"false\",\"subscription_confirmed\":\"true\"},\"family\":\"capture_ingress\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        }
-       }
-      }
-     },
-     "shards": {
-      "mapValue": {
-       "fields": {
-        "2026-12-10#s0": {
-         "booleanValue": true
-        },
-        "2026-12-10#s1": {
-         "booleanValue": true
-        },
-        "2026-12-10#s11": {
-         "booleanValue": true
-        },
-        "2026-12-10#s12": {
-         "booleanValue": true
-        },
-        "2026-12-10#s13": {
-         "booleanValue": true
-        },
-        "2026-12-10#s15": {
-         "booleanValue": true
-        },
-        "2026-12-10#s2": {
-         "booleanValue": true
-        },
-        "2026-12-10#s3": {
-         "booleanValue": true
-        },
-        "2026-12-10#s4": {
-         "booleanValue": true
-        },
-        "2026-12-10#s5": {
-         "booleanValue": true
-        },
-        "2026-12-10#s6": {
-         "booleanValue": true
-        },
-        "2026-12-10#s9": {
-         "booleanValue": true
-        }
-       }
-      }
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-seal-day-settled",
- "normalize": [],
- "python": null,
- "rules": [
-  "seal-day"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "x-admin-key",
-    "test-admin-key-"
-   ]
+  "id": "telemetry-seal-day-settled",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "seal-day"
   ],
-  "json": {
-   "day": "2026-12-10"
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted_batches": 1,
+      "accepted_observations": 17,
+      "day": "2025-12-10",
+      "last_accepted_at": "2025-12-10T12:00:30.250000Z",
+      "rollup_sealed": true,
+      "schema_version": 1,
+      "sealed_at": "2025-12-12T06:00:00Z",
+      "series": {},
+      "series_counts": {
+        "{\"channel\":\"production\",\"dimensions\":{\"area\":\"other\",\"from\":\"hub\",\"outcome\":\"recovered\",\"reason\":\"timeout\",\"to\":\"unknown\"},\"family\":\"fallback\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"audit_sample\":\"false\",\"client_bypass\":\"false\",\"error_class\":\"none\",\"extractor\":\"gemini_3_8\",\"fallback_reason\":\"none\",\"feature_enabled_at_start\":\"true\",\"gate_outcome\":\"passed\",\"outcome\":\"completed\",\"pipeline\":\"screen_task_v2\"},\"family\":\"screen_task\",\"platform\":\"macos\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"count_cap\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"missing\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"disconnect_class\":\"link_loss\",\"intentional\":\"false\",\"recovery_outcome\":\"recovered\",\"vendor\":\"omi\"},\"family\":\"device_session\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"event\":\"heartbeat\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"event\":\"local_wal_stuck\",\"over_age\":\"true\",\"over_count\":\"false\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"failure_class\":\"timeout\",\"phase\":\"failed\",\"source\":\"phone\"},\"family\":\"upload\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"success\",\"phase\":\"terminal\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"unknown\",\"phase\":\"started\",\"population\":\"physical_shortcut\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"locked\",\"outcome\":\"excluded\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"unknown\",\"outcome\":\"unknown\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"latency_basis\":\"request_started\",\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"pending\",\"phase\":\"detected\",\"trigger\":\"rapid_reconnect\"},\"family\":\"capture_wedge\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"action_required\",\"reason\":\"no_audio\",\"reconnect_spent\":\"true\",\"recovery_outcome\":\"attempted\",\"recovery_spent\":\"false\",\"subscription_confirmed\":\"true\"},\"family\":\"capture_ingress\",\"platform\":\"ios\"}": 1,
+        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": 1
+      },
+      "shards": {
+        "2025-12-10#s0": true,
+        "2025-12-10#s1": true,
+        "2025-12-10#s11": true,
+        "2025-12-10#s12": true,
+        "2025-12-10#s13": true,
+        "2025-12-10#s15": true,
+        "2025-12-10#s2": true,
+        "2025-12-10#s3": true,
+        "2025-12-10#s4": true,
+        "2025-12-10#s5": true,
+        "2025-12-10#s6": true,
+        "2025-12-10#s9": true
+      },
+      "voice": {}
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_days/2025-12-10": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "1"
+          },
+          "accepted_observations": {
+            "integerValue": "17"
+          },
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "last_accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "rollup_sealed": {
+            "booleanValue": true
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "stringValue": "2025-12-12T06:00:00Z"
+          },
+          "series": {
+            "mapValue": {}
+          },
+          "series_counts": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"area\":\"other\",\"from\":\"hub\",\"outcome\":\"recovered\",\"reason\":\"timeout\",\"to\":\"unknown\"},\"family\":\"fallback\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"audit_sample\":\"false\",\"client_bypass\":\"false\",\"error_class\":\"none\",\"extractor\":\"gemini_3_8\",\"fallback_reason\":\"none\",\"feature_enabled_at_start\":\"true\",\"gate_outcome\":\"passed\",\"outcome\":\"completed\",\"pipeline\":\"screen_task_v2\"},\"family\":\"screen_task\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"count_cap\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"block_reason\":\"missing\",\"event\":\"capture_wedge_detected\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"disconnect_class\":\"link_loss\",\"intentional\":\"false\",\"recovery_outcome\":\"recovered\",\"vendor\":\"omi\"},\"family\":\"device_session\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"event\":\"heartbeat\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"event\":\"local_wal_stuck\",\"over_age\":\"true\",\"over_count\":\"false\"},\"family\":\"device_signal\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"failure_class\":\"timeout\",\"phase\":\"failed\",\"source\":\"phone\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"success\",\"phase\":\"terminal\",\"population\":\"physical_shortcut\",\"reason\":\"success\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"hold\",\"outcome\":\"unknown\",\"phase\":\"started\",\"population\":\"physical_shortcut\",\"route\":\"hub\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"locked\",\"outcome\":\"excluded\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"too_short\",\"route\":\"unknown\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"intent\":\"unknown\",\"outcome\":\"unknown\",\"phase\":\"terminal\",\"population\":\"floating_voice\",\"reason\":\"unknown\",\"route\":\"none\"},\"family\":\"voice_turn\",\"platform\":\"macos\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"latency_basis\":\"request_started\",\"outcome\":\"completed\"},\"family\":\"conversation_processing\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"outcome\":\"pending\",\"phase\":\"detected\",\"trigger\":\"rapid_reconnect\"},\"family\":\"capture_wedge\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"action_required\",\"reason\":\"no_audio\",\"reconnect_spent\":\"true\",\"recovery_outcome\":\"attempted\",\"recovery_spent\":\"false\",\"subscription_confirmed\":\"true\"},\"family\":\"capture_ingress\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "shards": {
+            "mapValue": {
+              "fields": {
+                "2025-12-10#s0": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s1": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s11": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s12": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s13": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s15": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s2": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s3": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s4": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s5": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s6": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s9": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/ops/seal-day",
-  "query": []
- }
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "json": {
+      "day": "2025-12-10"
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/seal-day",
+    "query": []
+  }
 }

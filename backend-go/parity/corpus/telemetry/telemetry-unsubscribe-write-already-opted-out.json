@@ -1,52 +1,102 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {
-   "users/uid-test-owner": {
-    "fields": {
-     "email_preferences": {
-      "mapValue": {
-       "fields": {
-        "lifecycle_opted_out": {
-         "booleanValue": true
-        },
-        "lifecycle_opted_out_at": {
-         "timestampValue": "2026-11-01T00:00:00Z"
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "lifecycle_opted_out": {
+                  "booleanValue": true
+                },
+                "lifecycle_opted_out_at": {
+                  "timestampValue": "2025-11-01T00:00:00Z"
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          }
         }
-       }
       }
-     },
-     "name": {
-      "stringValue": "Test Owner"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-unsubscribe-write-already-opted-out",
- "normalize": [],
- "python": null,
- "rules": [
-  "unsubscribe-write"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [],
-  "method": "POST",
-  "path": "/email/unsubscribe",
-  "query": [
-   [
-    "token",
-    "dWlkLXRlc3Qtb3duZXI.ZVo6zwFzKdEW7n5dDxaODUuDKQCJMFKxpBz0zPPwAHg"
-   ]
-  ]
- }
+  "id": "telemetry-unsubscribe-write-already-opted-out",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "unsubscribe-write"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "<html><body><h1>You have been unsubscribed.</h1><p>You will no longer receive this kind of email from Omi.</p></body></html>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          }
+        }
+      },
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "lifecycle_opted_out": {
+                  "booleanValue": true
+                },
+                "lifecycle_opted_out_at": {
+                  "timestampValue": "2025-12-10T12:00:30Z"
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [],
+    "method": "POST",
+    "path": "/email/unsubscribe",
+    "query": [
+      [
+        "token",
+        "dWlkLXRlc3Qtb3duZXI.ZVo6zwFzKdEW7n5dDxaODUuDKQCJMFKxpBz0zPPwAHg"
+      ]
+    ]
+  }
 }

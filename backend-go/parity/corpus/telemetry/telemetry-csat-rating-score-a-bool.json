@@ -1,36 +1,83 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-csat-rating-score-a-bool",
- "normalize": [],
- "python": null,
- "rules": [
-  "csat-rating"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
-  ],
-  "json": {
-   "platform": "macos",
-   "score": true
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "method": "POST",
-  "path": "/v1/csat/ratings",
-  "query": []
- }
+  "id": "telemetry-csat-rating-score-a-bool",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "csat-rating"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created": true,
+      "id": "macos_uid-test-owner"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "csat_ratings/macos_uid-test-owner": {
+        "fields": {
+          "app_version": {
+            "stringValue": ""
+          },
+          "comment": {
+            "stringValue": ""
+          },
+          "created_at": {
+            "integerValue": "1796962476"
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "revision": {
+            "integerValue": "0"
+          },
+          "score": {
+            "integerValue": "1"
+          },
+          "uid": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 201
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "platform": "macos",
+      "score": true
+    },
+    "method": "POST",
+    "path": "/v1/csat/ratings",
+    "query": []
+  }
 }

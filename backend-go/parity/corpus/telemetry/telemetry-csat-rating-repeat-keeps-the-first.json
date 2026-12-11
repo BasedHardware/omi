@@ -1,81 +1,102 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {
-   "csat_ratings/macos_uid-test-owner": {
-    "fields": {
-     "app_version": {
-      "stringValue": "1.0.4"
-     },
-     "comment": {
-      "stringValue": ""
-     },
-     "created_at": {
-      "integerValue": "1796800000"
-     },
-     "platform": {
-      "stringValue": "macos"
-     },
-     "revision": {
-      "integerValue": "1"
-     },
-     "score": {
-      "integerValue": "5"
-     },
-     "uid": {
-      "stringValue": "uid-test-owner"
-     }
-    }
-   },
-   "users/uid-test-owner": {
-    "fields": {
-     "email_preferences": {
-      "mapValue": {
-       "fields": {
-        "digest": {
-         "booleanValue": true
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "csat_ratings/macos_uid-test-owner": {
+        "fields": {
+          "app_version": {
+            "stringValue": "1.0.4"
+          },
+          "comment": {
+            "stringValue": ""
+          },
+          "created_at": {
+            "integerValue": "1765264000"
+          },
+          "platform": {
+            "stringValue": "macos"
+          },
+          "revision": {
+            "integerValue": "1"
+          },
+          "score": {
+            "integerValue": "5"
+          },
+          "uid": {
+            "stringValue": "uid-test-owner"
+          }
         }
-       }
+      },
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "digest": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          }
+        }
       }
-     },
-     "name": {
-      "stringValue": "Test Owner"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-csat-rating-repeat-keeps-the-first",
- "normalize": [],
- "python": null,
- "rules": [
-  "csat-rating"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
+  "id": "telemetry-csat-rating-repeat-keeps-the-first",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "csat-rating"
   ],
-  "json": {
-   "app_version": " 1.0.5 ",
-   "comment": "too slow",
-   "platform": "macos",
-   "revision": 3,
-   "score": 1
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "created": false,
+      "id": "macos_uid-test-owner"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
   },
-  "method": "POST",
-  "path": "/v1/csat/ratings",
-  "query": []
- }
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "app_version": " 1.0.5 ",
+      "comment": "too slow",
+      "platform": "macos",
+      "revision": 3,
+      "score": 1
+    },
+    "method": "POST",
+    "path": "/v1/csat/ratings",
+    "query": []
+  }
 }

@@ -1,494 +1,963 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:32.250000Z",
-  "faults": [],
-  "firestore": {
-   "client_telemetry_attempts/7347cc4257bf373b1bbaf340c518d6a5278b131b0d26d60cc84b294385695010": {
-    "fields": {
-     "accepted_day": {
-      "stringValue": "2026-12-10"
-     },
-     "accepted_series_key": {
-      "stringValue": "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}"
-     },
-     "attempt_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000060"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "pending": {
-      "booleanValue": true
-     },
-     "request_terminal": {
-      "stringValue": "accepted"
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s3": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
-            "stringValue": "production"
-           },
-           "counters": {
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:32.250000Z",
+    "faults": [],
+    "firestore": {
+      "client_telemetry_attempts/7347cc4257bf373b1bbaf340c518d6a5278b131b0d26d60cc84b294385695010": {
+        "fields": {
+          "accepted_day": {
+            "stringValue": "2025-12-10"
+          },
+          "accepted_series_key": {
+            "stringValue": "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}"
+          },
+          "attempt_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000060"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "pending": {
+            "booleanValue": true
+          },
+          "request_terminal": {
+            "stringValue": "accepted"
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s3": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
             "mapValue": {
-             "fields": {
-              "accepted_total": {
-               "integerValue": "1"
-              },
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "pending_accepted_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "phase": {
-               "stringValue": "accepted"
-              },
-              "source": {
-               "stringValue": "pendant"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {
-              "latency_ms": {
-               "mapValue": {
-                "fields": {
-                 "buckets": {
-                  "arrayValue": {
-                   "values": [
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "0"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
-                    },
-                    {
-                     "integerValue": "1"
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "accepted_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "pending_accepted_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "accepted"
+                            },
+                            "source": {
+                              "stringValue": "pendant"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "800"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
                     }
-                   ]
                   }
-                 },
-                 "count": {
-                  "integerValue": "1"
-                 },
-                 "session": {
-                  "booleanValue": false
-                 },
-                 "sum_ms": {
-                  "integerValue": "800"
-                 }
                 }
-               }
               }
-             }
             }
-           },
-           "family": {
-            "stringValue": "upload"
-           },
-           "platform": {
-            "stringValue": "ios"
-           }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s3"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
           }
-         }
         }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s3"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_day_shards/2026-12-10#s5": {
-    "fields": {
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "series": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "mapValue": {
-          "fields": {
-           "channel": {
+      },
+      "client_telemetry_day_shards/2025-12-10#s5": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "started_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "started"
+                            },
+                            "source": {
+                              "stringValue": "pendant"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {}
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s5"
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_days/2025-12-10": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "1"
+          },
+          "accepted_observations": {
+            "integerValue": "2"
+          },
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "last_accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "rollup_sealed": {
+            "booleanValue": false
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "nullValue": null
+          },
+          "series": {
+            "mapValue": {
+              "fields": {}
+            }
+          },
+          "series_counts": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "shards": {
+            "mapValue": {
+              "fields": {
+                "2025-12-10#s3": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s5": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "voice": {
+            "mapValue": {
+              "fields": {}
+            }
+          }
+        }
+      },
+      "client_telemetry_dedup/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "content_hash": {
+            "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000002"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-12T12:00:30.250000Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      },
+      "client_telemetry_dedup/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "content_hash": {
+            "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000001"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-12T12:00:30.250000Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      },
+      "client_telemetry_observations/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "attempt_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000060"
+                },
+                "http_status": {
+                  "integerValue": "202"
+                },
+                "latency_ms": {
+                  "integerValue": "800"
+                },
+                "operation_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000061"
+                },
+                "phase": {
+                  "stringValue": "accepted"
+                },
+                "source": {
+                  "stringValue": "pendant"
+                }
+              }
+            }
+          },
+          "channel": {
             "stringValue": "production"
-           },
-           "counters": {
-            "mapValue": {
-             "fields": {
-              "observations_total": {
-               "integerValue": "1"
-              },
-              "started_total": {
-               "integerValue": "1"
-              }
-             }
-            }
-           },
-           "dimensions": {
-            "mapValue": {
-             "fields": {
-              "phase": {
-               "stringValue": "started"
-              },
-              "source": {
-               "stringValue": "pendant"
-              }
-             }
-            }
-           },
-           "durations": {
-            "mapValue": {
-             "fields": {}
-            }
-           },
-           "family": {
+          },
+          "content_hash": {
+            "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000002"
+          },
+          "expires_at": {
+            "stringValue": "2026-01-09T12:00:30.250000Z"
+          },
+          "family": {
             "stringValue": "upload"
-           },
-           "platform": {
+          },
+          "occurred_at": {
+            "stringValue": "2025-12-10T11:59:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "platform": {
             "stringValue": "ios"
-           }
           }
-         }
         }
-       }
-      }
-     },
-     "shard_id": {
-      "stringValue": "2026-12-10#s5"
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_days/2026-12-10": {
-    "fields": {
-     "accepted_batches": {
-      "integerValue": "1"
-     },
-     "accepted_observations": {
-      "integerValue": "2"
-     },
-     "day": {
-      "stringValue": "2026-12-10"
-     },
-     "last_accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "rollup_sealed": {
-      "booleanValue": false
-     },
-     "schema_version": {
-      "integerValue": "1"
-     },
-     "sealed_at": {
-      "nullValue": null
-     },
-     "series": {
-      "mapValue": {
-       "fields": {}
-      }
-     },
-     "series_counts": {
-      "mapValue": {
-       "fields": {
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
-        },
-        "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
-         "integerValue": "1"
+      },
+      "client_telemetry_observations/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:30.250000Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "attempt_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000060"
+                },
+                "phase": {
+                  "stringValue": "started"
+                },
+                "source": {
+                  "stringValue": "pendant"
+                }
+              }
+            }
+          },
+          "channel": {
+            "stringValue": "production"
+          },
+          "content_hash": {
+            "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000001"
+          },
+          "expires_at": {
+            "stringValue": "2026-01-09T12:00:30.250000Z"
+          },
+          "family": {
+            "stringValue": "upload"
+          },
+          "occurred_at": {
+            "stringValue": "2025-12-10T11:59:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
         }
-       }
-      }
-     },
-     "shards": {
-      "mapValue": {
-       "fields": {
-        "2026-12-10#s3": {
-         "booleanValue": true
-        },
-        "2026-12-10#s5": {
-         "booleanValue": true
+      },
+      "client_telemetry_rate/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
+        "fields": {
+          "count": {
+            "integerValue": "1"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "window": {
+            "integerValue": "29422800"
+          }
         }
-       }
       }
-     },
-     "voice": {
-      "mapValue": {
-       "fields": {}
-      }
-     }
-    }
-   },
-   "client_telemetry_dedup/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "content_hash": {
-      "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000002"
-     },
-     "expires_at": {
-      "stringValue": "2026-12-12T12:00:30.250000Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     }
-    }
-   },
-   "client_telemetry_dedup/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "content_hash": {
-      "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000001"
-     },
-     "expires_at": {
-      "stringValue": "2026-12-12T12:00:30.250000Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     }
-    }
-   },
-   "client_telemetry_observations/783dcddd95036dd90f3b848e8ff2c960d7126cc164733e09843551d5a54d185e": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "attributes": {
-      "mapValue": {
-       "fields": {
-        "attempt_id": {
-         "stringValue": "00000000-0000-4000-8000-000000000060"
-        },
-        "http_status": {
-         "integerValue": "202"
-        },
-        "latency_ms": {
-         "integerValue": "800"
-        },
-        "operation_id": {
-         "stringValue": "00000000-0000-4000-8000-000000000061"
-        },
-        "phase": {
-         "stringValue": "accepted"
-        },
-        "source": {
-         "stringValue": "pendant"
-        }
-       }
-      }
-     },
-     "channel": {
-      "stringValue": "production"
-     },
-     "content_hash": {
-      "stringValue": "696a7a8540ed547472a84ca56bc14148a7ca6d1d55d2352c09b61b13ac9f1293"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000002"
-     },
-     "expires_at": {
-      "stringValue": "2027-01-09T12:00:30.250000Z"
-     },
-     "family": {
-      "stringValue": "upload"
-     },
-     "occurred_at": {
-      "stringValue": "2026-12-10T11:59:00Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "platform": {
-      "stringValue": "ios"
-     }
-    }
-   },
-   "client_telemetry_observations/a5c5049d5d4634feb174d9bc59b9f61be7bed018bb96a820cc4a25345294b514": {
-    "fields": {
-     "accepted_at": {
-      "stringValue": "2026-12-10T12:00:30.250000Z"
-     },
-     "attributes": {
-      "mapValue": {
-       "fields": {
-        "attempt_id": {
-         "stringValue": "00000000-0000-4000-8000-000000000060"
-        },
-        "phase": {
-         "stringValue": "started"
-        },
-        "source": {
-         "stringValue": "pendant"
-        }
-       }
-      }
-     },
-     "channel": {
-      "stringValue": "production"
-     },
-     "content_hash": {
-      "stringValue": "afdc2b4677853b376121c2ae32cc32d40b5acb31faae26717954988644944123"
-     },
-     "event_id": {
-      "stringValue": "00000000-0000-4000-8000-000000000001"
-     },
-     "expires_at": {
-      "stringValue": "2027-01-09T12:00:30.250000Z"
-     },
-     "family": {
-      "stringValue": "upload"
-     },
-     "occurred_at": {
-      "stringValue": "2026-12-10T11:59:00Z"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "platform": {
-      "stringValue": "ios"
-     }
-    }
-   },
-   "client_telemetry_rate/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
-    "fields": {
-     "count": {
-      "integerValue": "1"
-     },
-     "owner": {
-      "stringValue": "uid-test-owner"
-     },
-     "window": {
-      "integerValue": "29948400"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-batch-upload-completed-in-later-batch",
- "normalize": [],
- "python": null,
- "rules": [
-  "batches"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "authorization",
-    "Bearer test-admin-key-uid-test-owner"
-   ]
+  "id": "telemetry-batch-upload-completed-in-later-batch",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "batches"
   ],
-  "json": {
-   "batch_id": "00000000-0000-4000-8000-000000000900",
-   "observations": [
-    {
-     "attributes": {
-      "attempt_id": "00000000-0000-4000-8000-000000000060",
-      "latency_ms": 2500,
-      "phase": "completed",
-      "source": "pendant"
-     },
-     "channel": "production",
-     "event_id": "00000000-0000-4000-8000-000000000030",
-     "family": "upload",
-     "occurred_at": "2026-12-10T11:59:00Z",
-     "platform": "ios"
-    }
-   ],
-   "schema_version": 1
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "accepted_count": 1,
+      "batch_id": "00000000-0000-4000-8000-000000000900",
+      "duplicate_count": 0,
+      "schema_version": 1
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 9,
+      "firestore_writes": 7,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "client_telemetry_attempts/7347cc4257bf373b1bbaf340c518d6a5278b131b0d26d60cc84b294385695010": {
+        "fields": {
+          "accepted_completed": {
+            "booleanValue": true
+          },
+          "accepted_day": {
+            "stringValue": "2025-12-10"
+          },
+          "accepted_series_key": {
+            "stringValue": "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}"
+          },
+          "attempt_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000060"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "pending": {
+            "booleanValue": false
+          },
+          "request_terminal": {
+            "stringValue": "accepted"
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s12": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"completed\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "accepted_completed_total": {
+                              "integerValue": "1"
+                            },
+                            "completed_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "completed"
+                            },
+                            "source": {
+                              "stringValue": "pendant"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "2500"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s12"
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_day_shards/2025-12-10#s3": {
+        "fields": {
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "series": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "mapValue": {
+                    "fields": {
+                      "channel": {
+                        "stringValue": "production"
+                      },
+                      "counters": {
+                        "mapValue": {
+                          "fields": {
+                            "accepted_total": {
+                              "integerValue": "1"
+                            },
+                            "observations_total": {
+                              "integerValue": "1"
+                            },
+                            "pending_accepted_total": {
+                              "integerValue": "0"
+                            }
+                          }
+                        }
+                      },
+                      "dimensions": {
+                        "mapValue": {
+                          "fields": {
+                            "phase": {
+                              "stringValue": "accepted"
+                            },
+                            "source": {
+                              "stringValue": "pendant"
+                            }
+                          }
+                        }
+                      },
+                      "durations": {
+                        "mapValue": {
+                          "fields": {
+                            "latency_ms": {
+                              "mapValue": {
+                                "fields": {
+                                  "buckets": {
+                                    "arrayValue": {
+                                      "values": [
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "0"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        },
+                                        {
+                                          "integerValue": "1"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "count": {
+                                    "integerValue": "1"
+                                  },
+                                  "session": {
+                                    "booleanValue": false
+                                  },
+                                  "sum_ms": {
+                                    "integerValue": "800"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "family": {
+                        "stringValue": "upload"
+                      },
+                      "platform": {
+                        "stringValue": "ios"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "shard_id": {
+            "stringValue": "2025-12-10#s3"
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_days/2025-12-10": {
+        "fields": {
+          "accepted_batches": {
+            "integerValue": "2"
+          },
+          "accepted_observations": {
+            "integerValue": "3"
+          },
+          "day": {
+            "stringValue": "2025-12-10"
+          },
+          "last_accepted_at": {
+            "stringValue": "2025-12-10T12:00:32.250000Z"
+          },
+          "rollup_sealed": {
+            "booleanValue": false
+          },
+          "schema_version": {
+            "integerValue": "1"
+          },
+          "sealed_at": {
+            "nullValue": null
+          },
+          "series": {
+            "mapValue": {}
+          },
+          "series_counts": {
+            "mapValue": {
+              "fields": {
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"accepted\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"completed\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                },
+                "{\"channel\":\"production\",\"dimensions\":{\"phase\":\"started\",\"source\":\"pendant\"},\"family\":\"upload\",\"platform\":\"ios\"}": {
+                  "integerValue": "1"
+                }
+              }
+            }
+          },
+          "shards": {
+            "mapValue": {
+              "fields": {
+                "2025-12-10#s12": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s3": {
+                  "booleanValue": true
+                },
+                "2025-12-10#s5": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "voice": {
+            "mapValue": {}
+          }
+        }
+      },
+      "client_telemetry_dedup/966facf396d51404945ca8349f39050d0fd78eb00f771c381683d097654c5717": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:32.250000Z"
+          },
+          "content_hash": {
+            "stringValue": "d5e3b7e5f6cdf7ff2d4b8606c34013485c561915c26607a70b3b25e1ad383e0d"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000030"
+          },
+          "expires_at": {
+            "stringValue": "2025-12-12T12:00:32.250000Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      },
+      "client_telemetry_observations/966facf396d51404945ca8349f39050d0fd78eb00f771c381683d097654c5717": {
+        "fields": {
+          "accepted_at": {
+            "stringValue": "2025-12-10T12:00:32.250000Z"
+          },
+          "attributes": {
+            "mapValue": {
+              "fields": {
+                "attempt_id": {
+                  "stringValue": "00000000-0000-4000-8000-000000000060"
+                },
+                "latency_ms": {
+                  "integerValue": "2500"
+                },
+                "phase": {
+                  "stringValue": "completed"
+                },
+                "source": {
+                  "stringValue": "pendant"
+                }
+              }
+            }
+          },
+          "channel": {
+            "stringValue": "production"
+          },
+          "content_hash": {
+            "stringValue": "d5e3b7e5f6cdf7ff2d4b8606c34013485c561915c26607a70b3b25e1ad383e0d"
+          },
+          "event_id": {
+            "stringValue": "00000000-0000-4000-8000-000000000030"
+          },
+          "expires_at": {
+            "stringValue": "2026-01-09T12:00:32.250000Z"
+          },
+          "family": {
+            "stringValue": "upload"
+          },
+          "occurred_at": {
+            "stringValue": "2025-12-10T11:59:00Z"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "platform": {
+            "stringValue": "ios"
+          }
+        }
+      },
+      "client_telemetry_rate/fd022008e88f1932a51cca15dbc7fefbb1194a4fed7bc4171eea4adc154df649": {
+        "fields": {
+          "count": {
+            "integerValue": "2"
+          },
+          "owner": {
+            "stringValue": "uid-test-owner"
+          },
+          "window": {
+            "integerValue": "29422800"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
   },
-  "method": "POST",
-  "path": "/v1/telemetry/client/batches",
-  "query": []
- }
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-owner"
+      ]
+    ],
+    "json": {
+      "batch_id": "00000000-0000-4000-8000-000000000900",
+      "observations": [
+        {
+          "attributes": {
+            "attempt_id": "00000000-0000-4000-8000-000000000060",
+            "latency_ms": 2500,
+            "phase": "completed",
+            "source": "pendant"
+          },
+          "channel": "production",
+          "event_id": "00000000-0000-4000-8000-000000000030",
+          "family": "upload",
+          "occurred_at": "2025-12-10T11:59:00Z",
+          "platform": "ios"
+        }
+      ],
+      "schema_version": 1
+    },
+    "method": "POST",
+    "path": "/v1/telemetry/client/batches",
+    "query": []
+  }
 }

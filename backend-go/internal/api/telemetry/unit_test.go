@@ -310,7 +310,7 @@ func TestFeedbackAndCSATOutcomesMapToPythonResponses(t *testing.T) {
 	}
 	receipt := FeedbackReceipt{EventID: "mobile-feedback-x", Created: true, Record: rules.FeedbackRecord{FeedbackID: "fb-1"}}
 	created := &recorder{receipt: receipt}
-	want := `{"created":true,"event_id":"mobile-feedback-x","feedback_id":"fb-1","schema_version":"mobile_feedback_receipt.v1"}`
+	want := `{"created":true,"event_id":"mobile-feedback-x","feedback_id":"fb-1","persisted":true,"schema_version":"mobile_feedback_receipt.v1"}`
 	if got := feedback(created); got.status != 201 || created.events != 1 || plainJSON(t, got.body) != want {
 		t.Errorf("created: status %d, events %d, body %s", got.status, created.events, plainJSON(t, got.body))
 	}

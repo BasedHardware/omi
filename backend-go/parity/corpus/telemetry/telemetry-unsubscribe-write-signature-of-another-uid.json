@@ -1,57 +1,77 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {
-   "users/uid-test-other": {
-    "fields": {
-     "name": {
-      "stringValue": "Other"
-     }
-    }
-   },
-   "users/uid-test-owner": {
-    "fields": {
-     "email_preferences": {
-      "mapValue": {
-       "fields": {
-        "digest": {
-         "booleanValue": true
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-other": {
+        "fields": {
+          "name": {
+            "stringValue": "Other"
+          }
         }
-       }
+      },
+      "users/uid-test-owner": {
+        "fields": {
+          "email_preferences": {
+            "mapValue": {
+              "fields": {
+                "digest": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "name": {
+            "stringValue": "Test Owner"
+          }
+        }
       }
-     },
-     "name": {
-      "stringValue": "Test Owner"
-     }
-    }
-   }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
   },
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-unsubscribe-write-signature-of-another-uid",
- "normalize": [],
- "python": null,
- "rules": [
-  "unsubscribe-write",
-  "signed-token"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [],
-  "method": "POST",
-  "path": "/email/unsubscribe",
-  "query": [
-   [
-    "token",
-    "dWlkLXRlc3Qtb3RoZXI.ZVo6zwFzKdEW7n5dDxaODUuDKQCJMFKxpBz0zPPwAHg"
-   ]
-  ]
- }
+  "id": "telemetry-unsubscribe-write-signature-of-another-uid",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "unsubscribe-write",
+    "signed-token"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "<html><body><h1>This unsubscribe link is invalid or has expired.</h1><p>If you followed a link from an email, please make sure you copied the whole address.</p></body></html>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 400
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [],
+    "method": "POST",
+    "path": "/email/unsubscribe",
+    "query": [
+      [
+        "token",
+        "dWlkLXRlc3Qtb3RoZXI.ZVo6zwFzKdEW7n5dDxaODUuDKQCJMFKxpBz0zPPwAHg"
+      ]
+    ]
+  }
 }

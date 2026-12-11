@@ -88,10 +88,12 @@ func (s *Store) collection(ctx context.Context, scan docstore.GroupScan) ([]docs
 	return s.docs.ScanGlobal(ctx, scan)
 }
 
-// ErrNeedsGlobalWrites is returned by the six operations that write documents belonging to
-// no tenant. docstore has no transaction for those yet; the request is
-// docs/ports/telemetry/requests/docstore-global.md.
-var ErrNeedsGlobalWrites = fmt.Errorf("%w: needs a docstore transaction for documents with no tenant", telemetry.ErrUnavailable)
+func (s *Store) globalWrite(ctx context.Context, fn func(*docstore.GlobalTx) error) error {
+	if s.docs == nil {
+		return errNotOpened
+	}
+	return s.docs.Global(ctx, fn)
+}
 
 // fault classifies what a store call returned. An owner being deleted, a caller that is
 // gone and the unit's own named outcomes pass through; anything else is a store fault.

@@ -1,0 +1,524 @@
+{
+  "cases": [
+    {
+      "id": "telemetry-admin-create-unknown-type",
+      "sha256": "7bd64590c06ec72434378f24e8b56080d0830c766b3159569a94ae5b9eac3a16"
+    },
+    {
+      "id": "telemetry-admin-create-wrong-key",
+      "sha256": "5be20dd8a7af9b5589d5bb315f3f423fea8ace51a7e73117d592836db3839397"
+    },
+    {
+      "id": "telemetry-admin-create",
+      "sha256": "63e46826e63e8f7806f543519498728befdb3de6e1e1ef3aafa87a64815d1ea8"
+    },
+    {
+      "id": "telemetry-admin-delete-hard",
+      "sha256": "47f911a9ddf1a2a2dba4344b93355f3fcb779ff087101006d1c3e2223ce4dcc3"
+    },
+    {
+      "id": "telemetry-admin-delete-missing",
+      "sha256": "b016be565f2b08534db47fef4907286faff7ab12640978b74d035349fca063d0"
+    },
+    {
+      "id": "telemetry-admin-delete-soft",
+      "sha256": "67e7bdbea7469242027908f40db1afdf82cab0f35a4faa07ddb91313009ecdec"
+    },
+    {
+      "id": "telemetry-admin-delete-wrong-key",
+      "sha256": "99325f736c02a4ee8c5232923d762ea13495005f6243a6da82084f2be3362b01"
+    },
+    {
+      "id": "telemetry-admin-get-missing",
+      "sha256": "614b6977f0b9db82bb2c2815cfb19608debaffdb5807e862402313ebb954df64"
+    },
+    {
+      "id": "telemetry-admin-get",
+      "sha256": "1a9b2a0b8872aac49725eaa52c4d97fff6146d85cd8454a6deef839f4e11897b"
+    },
+    {
+      "id": "telemetry-admin-list-active-changelogs",
+      "sha256": "a67a64173b68f638a6c63d1f96be6434576a7c4de7a78b02c18d48da89c406f5"
+    },
+    {
+      "id": "telemetry-admin-list-all",
+      "sha256": "5fb52011b42412f4e3dded3afac8c00434bc4edb87ea4a1787bae0f2c82c0b11"
+    },
+    {
+      "id": "telemetry-admin-list-missing-key-header",
+      "sha256": "171adb5dbe441232f2e80abfcaf2727f34298f3f9d86d550bb5e95e02ef61c6e"
+    },
+    {
+      "id": "telemetry-admin-list-wrong-key",
+      "sha256": "2384fefbc4543ade9313a386d8788ac2d78ea582d456a54a76f33ccf62658095"
+    },
+    {
+      "id": "telemetry-admin-update-missing-and-no-fields",
+      "sha256": "8d9131c3a1acf0dfab6a2cb2a1e79e333f909d0cfb0031212a8cca43f21a585d"
+    },
+    {
+      "id": "telemetry-admin-update-missing",
+      "sha256": "0c99909ff6bf3fdaeda6caa4b49bd39e1964d9ec69294b5a6c2b5175de5a3e22"
+    },
+    {
+      "id": "telemetry-admin-update-no-fields",
+      "sha256": "e72dbf4cb0fc785aa45462b5d1ed5722c0c205ab6ad6b0d6833c2ab3d9c11d76"
+    },
+    {
+      "id": "telemetry-admin-update",
+      "sha256": "3bb29d9023f01d4a2e2ffbbc24f1321621c299bde0f42a793ce48b95da194d9f"
+    },
+    {
+      "id": "telemetry-aggregates-days-ninety-one",
+      "sha256": "4c370dda429bc2593489c4431a002bf725d9d1ef403fbc80334906a9f951df1c"
+    },
+    {
+      "id": "telemetry-aggregates-empty-store",
+      "sha256": "16f6de83a2faf1d2ff8a53f04ad23590c39b5fa88eb4f3f6e5802066158d36f8"
+    },
+    {
+      "id": "telemetry-aggregates-missing-key",
+      "sha256": "4725ad60f01d8b383ad4df8b6654bd7f06e89810847802262d5bb4ecde9ed419"
+    },
+    {
+      "id": "telemetry-aggregates-one-day",
+      "sha256": "c548ad48c7f316daaee449c72b8681c38acaa9a6283f16d551dfb46c01085d9f"
+    },
+    {
+      "id": "telemetry-aggregates-production-channel",
+      "sha256": "33a7cac80d302a06d601525f542ea108820f0d278a813c35abbdfe97c5984e84"
+    },
+    {
+      "id": "telemetry-aggregates-unknown-channel",
+      "sha256": "04786fba61ce404a0979edf3e9eccd0f70174b20224e27333fd869ab3d4feacf"
+    },
+    {
+      "id": "telemetry-aggregates-wrong-key",
+      "sha256": "833767e7168d9a97525714f28a1fcbe733261ba26fe5e0760f351b679b9b1e01"
+    },
+    {
+      "id": "telemetry-announcements-create-duplicate",
+      "sha256": "4de1d7dda6623b6dc5137ae6eb6d5f2a19e197a7ddb1405f605fe1402fc3c6a9"
+    },
+    {
+      "id": "telemetry-batch-accepted",
+      "sha256": "c33935c76c2a36aff55fe9ed13b962722c22089062266e7b3b627df8369dc5ed"
+    },
+    {
+      "id": "telemetry-batch-empty-observations",
+      "sha256": "e9f77faef312f657363b7ad5491ae772a49b442e09a68650b8714a011cd61e33"
+    },
+    {
+      "id": "telemetry-batch-every-family",
+      "sha256": "ac21e6fa39ee96d00050465836d45bb37c1a098b1151f63edd8944688408700b"
+    },
+    {
+      "id": "telemetry-batch-exact-retry-is-all-duplicates",
+      "sha256": "6e056c518b58592b1e59074fe3d328cee07c589eb38f98254c3ae1da3130b88d"
+    },
+    {
+      "id": "telemetry-batch-expired-dedup-claim",
+      "sha256": "a6fd10020cd99dbf114cde2a1db47afc7595caebaed31cf5809bf0fb2fcb0695"
+    },
+    {
+      "id": "telemetry-batch-no-authorization",
+      "sha256": "482acd47c3c1021ae81f292e20e8896f165426e7cf27408aed62cb9f2cd3432a"
+    },
+    {
+      "id": "telemetry-batch-occurred-at-too-old",
+      "sha256": "bea61692bd6da7b1e401559f34e9a51137c2a6356be7691a7df558b89caebbec"
+    },
+    {
+      "id": "telemetry-batch-over-128-kib",
+      "sha256": "72df9410c10fb7cf22fdf87ea17bd34e1360661fda6072d9f9ae72fe7258e355"
+    },
+    {
+      "id": "telemetry-batch-rate-limited",
+      "sha256": "6b427d3bd2958af1e868dedd9240a8d513147b8618ad8153924c80c2fe81be93"
+    },
+    {
+      "id": "telemetry-batch-repeated-event-in-batch",
+      "sha256": "c924234e70251dfef5cdd1fbfa0eb1e86f8e513e8847eb0560235a264ba8c5c8"
+    },
+    {
+      "id": "telemetry-batch-stored-payload-conflict",
+      "sha256": "f51d64decbfb96ca8ff1fde38fedb1a485176c5095493474835a674e7acf0276"
+    },
+    {
+      "id": "telemetry-batch-unknown-attribute",
+      "sha256": "8adef2645b63538b05e2ab109e38615d6a34a5b2f5e5662df373b00e4d42b08b"
+    },
+    {
+      "id": "telemetry-batch-upload-completed-in-later-batch",
+      "sha256": "1d87ffd82ee3617ddd10df80260c96b33e536fc0269837beeee030147a6fdbbc"
+    },
+    {
+      "id": "telemetry-batch-wrong-schema-version",
+      "sha256": "adc742213c3a878152eb830c4aaaee9e8d5e025b0a4877040ae755da2a2bf257"
+    },
+    {
+      "id": "telemetry-changelogs-empty-store",
+      "sha256": "7a52b92ef40827866ae75f61738560730c811d9edee145835bf8c35c7a0217c9"
+    },
+    {
+      "id": "telemetry-changelogs-limit-zero",
+      "sha256": "a6b4fc62a89de3c9e447d0fab0ec78e66a268a1ad86b9d97dd0c6a738aba383e"
+    },
+    {
+      "id": "telemetry-changelogs-list",
+      "sha256": "3c5223081ce07cbfda1bdac80ede72e083c03a801ac66945b1337c355066be13"
+    },
+    {
+      "id": "telemetry-changelogs-version-range",
+      "sha256": "5d01189b3919f7447b8ffb8caa09bf4805bab4c5f0c00d8bd8cccfe38ce153ce"
+    },
+    {
+      "id": "telemetry-csat-config-defaults",
+      "sha256": "80b6612912228c21d041bd3cfa6ab5c4e655d3e3b763aeac669393b8be97a745"
+    },
+    {
+      "id": "telemetry-csat-config-no-authorization",
+      "sha256": "652f366585ee0706846478d6e2c3e176a29b77b8ad266065071a5a8eb62d0525"
+    },
+    {
+      "id": "telemetry-csat-config-stored",
+      "sha256": "cd76d778421383cf412a979bf55ad235fe0bb6410d9b480db75e849ad9db959a"
+    },
+    {
+      "id": "telemetry-csat-rating-comment-above-configured-threshold",
+      "sha256": "8303563ebd8f200c062e6db7d66f6a84346ed24f7ffa7961cad49ab42abced0f"
+    },
+    {
+      "id": "telemetry-csat-rating-created",
+      "sha256": "ddf95208de051d153088369f13f192a5b9df7d51dce17da9774ea5dcc8af35c0"
+    },
+    {
+      "id": "telemetry-csat-rating-no-authorization",
+      "sha256": "6fd3fdef90b3c5a1aee7bc4c5ae42379c1fe2e3c7c4d9d18ea010a019b6165d1"
+    },
+    {
+      "id": "telemetry-csat-rating-repeat-keeps-the-first",
+      "sha256": "0afd62de20f934a46606e3008f74868f2c8651cb47668b3ac5b5be2b45e5e51c"
+    },
+    {
+      "id": "telemetry-csat-rating-score-a-bool",
+      "sha256": "9bc807ffe92e33c1da7034e201eaf26aa19b1ce4746909574e9de2fe9a6c4aad"
+    },
+    {
+      "id": "telemetry-csat-rating-score-six",
+      "sha256": "04098a5a4bdaa718eefdf132d9f73c1bb517a3ceb980145a1982438f1181abc3"
+    },
+    {
+      "id": "telemetry-csat-rating-unknown-platform",
+      "sha256": "1c8d38d2b1702e961c04809b942997ac23616b361e7c4ef9e42b28be5a76076c"
+    },
+    {
+      "id": "telemetry-d1-batch-owner-deleting",
+      "sha256": "4cb07b8c6d92b843b0ae48819a35becdcb56cd05e27dd837507498c1890ed444"
+    },
+    {
+      "id": "telemetry-d1-csat-rating-owner-deleting",
+      "sha256": "e83d83e1713e275a4bb7e911a9d13b4b5eab115efe4453e5200317ba2cccd571"
+    },
+    {
+      "id": "telemetry-d1-dismiss-owner-deleting",
+      "sha256": "004c987da5d5907a6dbf1ab6f9243d663266acf71fcf1fde9ad9df5be45a2a36"
+    },
+    {
+      "id": "telemetry-d1-feedback-owner-deleting",
+      "sha256": "b512d20c3df6ea58a01e3ebf51b8e8a7621eb1f972f934cde6ab5c803e6c1b37"
+    },
+    {
+      "id": "telemetry-d1-pending-owner-deleting",
+      "sha256": "61cc668753380407c3f9c32795a36ba1a5a82dbdb75f48c5f1ab137f4c4a38ba"
+    },
+    {
+      "id": "telemetry-dismiss-default-flag",
+      "sha256": "69be36aa66a203929324ad6cf89eb1c3eb78a7b5a47f73d96749d8fcc2a62b0a"
+    },
+    {
+      "id": "telemetry-dismiss-existing",
+      "sha256": "61533c65dbf67c12f0e6139e08d04945cd9733a86697bfe6d5281b16fdb457b7"
+    },
+    {
+      "id": "telemetry-dismiss-flag-not-a-bool",
+      "sha256": "0f846610a353efe97a3d1e05bb18dc7458cdfb30d93a448048eec4b58b5acded"
+    },
+    {
+      "id": "telemetry-dismiss-missing-announcement",
+      "sha256": "552190ab6696b9511ee3556d3e96fa24e188c6a0d39509140571d5f3a0d760e8"
+    },
+    {
+      "id": "telemetry-dismiss-no-authorization",
+      "sha256": "30740123edaa2608ec6157f207e69de01175756a92812fe32eb65bc78506a2ed"
+    },
+    {
+      "id": "telemetry-enroll-channel-blank-owner",
+      "sha256": "6d240518eb187c024624848832e6dab7727523e9890b0d59ccebce0a5f00e2d8"
+    },
+    {
+      "id": "telemetry-enroll-channel-missing-key",
+      "sha256": "467aafeff982fa13509cddef5eda3b116a294374ba51842af5ba49682f0808f8"
+    },
+    {
+      "id": "telemetry-enroll-channel-unknown-channel",
+      "sha256": "5c33ebe6974f90fde927b3dab4facfbde8215ec506855de6294065ba01dedcda"
+    },
+    {
+      "id": "telemetry-features-app-version",
+      "sha256": "7caa78402294ae7a76150f6516d5bea078f92ccb4027f9ee72c6c5f778846663"
+    },
+    {
+      "id": "telemetry-features-firmware-version-and-model",
+      "sha256": "917e5546ac918a2be5080c65a8fd351938804e04762bded77c10e4a9d03f83f2"
+    },
+    {
+      "id": "telemetry-features-missing-parameters",
+      "sha256": "15a1aa046494eb222cafaa3b1c3f9c1445d176496a30929580f9c59604e00af8"
+    },
+    {
+      "id": "telemetry-features-unknown-version-type",
+      "sha256": "06ef87b30e7ceb451b212024bfb0e5baa6f5289a16b25ae666bb6e680dfbc7af"
+    },
+    {
+      "id": "telemetry-feedback-conflicting-repeat",
+      "sha256": "95cc2315999c8873fc6450bc2057f7d4ca0587fbe0b193f3af525be6c090aade"
+    },
+    {
+      "id": "telemetry-feedback-conversation-of-another-user",
+      "sha256": "2ea2aafa34fbd6805a263f84ada59b1f2a56044b652eb76bce50b463afae522a"
+    },
+    {
+      "id": "telemetry-feedback-created",
+      "sha256": "580968d4ce791c529b9b27613c4f1de3b31884ea5e2db1ecf69162a88ada7842"
+    },
+    {
+      "id": "telemetry-feedback-identical-repeat",
+      "sha256": "13bc604cb11052c19aee43054920c733df5007da60be0a438d8997b449e9a45a"
+    },
+    {
+      "id": "telemetry-feedback-missing-conversation",
+      "sha256": "5feca9109be1aa54bab39bc1b67726b7201c515f97b305868e66568e731f885a"
+    },
+    {
+      "id": "telemetry-feedback-no-authorization",
+      "sha256": "10114cff340e56b58eb02a9dd0f5c82d355ed537147a0b9e5967501a03e3fdc5"
+    },
+    {
+      "id": "telemetry-feedback-recording-through-binding",
+      "sha256": "1fda8fd138d7a1a0c45d2b984f297b586d84ef368ea691891186fdf5522d53a9"
+    },
+    {
+      "id": "telemetry-feedback-recording-without-binding",
+      "sha256": "add8e6471d88c92e956561634b64c533813f671ee10d0b81da2c4c6f28eba8e7"
+    },
+    {
+      "id": "telemetry-feedback-summary-targeting-a-recording",
+      "sha256": "ec01e1dc330a8b9e5e6b37423010cd2d2bf9f66c40ac9f8ad568b7be5a07e4a6"
+    },
+    {
+      "id": "telemetry-feedback-tombstoned-conversation",
+      "sha256": "f704dca88cec1a26035a73c35b68582be6ae3fdc9f2589b1815341296e60cfec"
+    },
+    {
+      "id": "telemetry-feedback-unknown-kind",
+      "sha256": "aef7857d9a30f048de9e4f2c3c3fa963625cefdd635f181910be0807a9167561"
+    },
+    {
+      "id": "telemetry-feedback-value-zero",
+      "sha256": "36cb39ca90e27ff01361e24cabfbb94d92d4e92ed043e79bdba5ae3cd3fdaba0"
+    },
+    {
+      "id": "telemetry-fleet-accepted",
+      "sha256": "2b57b08192a1bda3ee50f9e3728c0070c7e859b828e56c1c83a4da2db13943d2"
+    },
+    {
+      "id": "telemetry-fleet-gzip-encoding",
+      "sha256": "1694bfc5f0a4b84662fe51ef9a23ff672a1fc4feeed9af71b4c5e0d974785b66"
+    },
+    {
+      "id": "telemetry-fleet-no-authorization",
+      "sha256": "316f1ae504998b9d146ca7c3ea88ddc28372a5ef28f8f3b7b5b45a9efbd1d5be"
+    },
+    {
+      "id": "telemetry-fleet-over-64-kib",
+      "sha256": "8e593ef22ebaaaf371774230dd3af623812a182c36a4c45adae311b60a3bd2c9"
+    },
+    {
+      "id": "telemetry-fleet-rate-limited",
+      "sha256": "1663be25dfc845e14fe24060b2a9a5fa095d547f38cd951f31d47d80f684e04c"
+    },
+    {
+      "id": "telemetry-fleet-unknown-event",
+      "sha256": "c5f6c5cda8de2c045f0a649f951bf72d408c67eea9706d0c86aff9eb35f54024"
+    },
+    {
+      "id": "telemetry-fleet-window-too-old",
+      "sha256": "27b45b2aa6ee07afc7c181f04dc212bb71aa3eaf4e9624d6babf0fb8ed73383a"
+    },
+    {
+      "id": "telemetry-general-list",
+      "sha256": "9db6ab1fee0e40ce16174c7b12bdd39a9d84eb2c42aaa0577fc26c720a719656"
+    },
+    {
+      "id": "telemetry-general-malformed-last-checked",
+      "sha256": "19fa24fddb105dd0f08a59a804502a90c73c23bd59e575a980365fc859875d0d"
+    },
+    {
+      "id": "telemetry-general-since-last-checked",
+      "sha256": "f699388d03ec481a02e57cd4bbddde483ab4d7566c8e9ede9a27101ada2d6ac2"
+    },
+    {
+      "id": "telemetry-home-rows-accepted",
+      "sha256": "fab37d908455d0879420f8ac9c32308c6d9aa8c6dbd980193dd1f2a87c8116f3"
+    },
+    {
+      "id": "telemetry-home-rows-no-authorization",
+      "sha256": "0fdd565e8daea84089370a25be23497f341b4960369e04ef662a567959da583b"
+    },
+    {
+      "id": "telemetry-home-rows-not-an-object",
+      "sha256": "c5c2a14d7d84febed3be7ffb6545703ace5f5fabfd2e708c78cba0715a361cc9"
+    },
+    {
+      "id": "telemetry-home-rows-out-of-range",
+      "sha256": "5a2d574cf0b8517560e7717c4fca7c95bbe3ce1761d5863407d242ad9cb49d83"
+    },
+    {
+      "id": "telemetry-pending-app-launch",
+      "sha256": "1f5dc10ab5b760e2eac5353497f7af0547742cb1c92c5bb6363f864563520110"
+    },
+    {
+      "id": "telemetry-pending-no-authorization",
+      "sha256": "e1917b9883281151dec892e4861892def5c98514a70bc8d8879e37ec3ac08583"
+    },
+    {
+      "id": "telemetry-pending-skips-dismissed",
+      "sha256": "dce9afc83ac5e7d4434b078522f99996d6aac7779c98e886f0ab3333b0e2cb12"
+    },
+    {
+      "id": "telemetry-pending-unknown-platform",
+      "sha256": "687cb1ec62ccb98fea3a2313253f0badfe23cb221b9e4005689ed91d0831eddd"
+    },
+    {
+      "id": "telemetry-pending-unknown-trigger",
+      "sha256": "d8c907d13812af66e05f215eb027ca3dd871db1d637b48d2fb0b01fc3440837b"
+    },
+    {
+      "id": "telemetry-purge-expired-deletes-only-expired",
+      "sha256": "f7a1c99f2b916a6d7ce85cc0c5b5e941699b9961f652389e4e26f8cec09a4cc2"
+    },
+    {
+      "id": "telemetry-purge-expired-missing-key",
+      "sha256": "af43068a420c8eead32be92b798aeae567ada46392a4eb393f7c9640069d2354"
+    },
+    {
+      "id": "telemetry-purge-expired-nothing-to-do",
+      "sha256": "abc7095000588c2c30c7e4a781f18b7c865c5f39c2cd2dcc30a537cc0f568f53"
+    },
+    {
+      "id": "telemetry-seal-day-future-day",
+      "sha256": "e5cada3d60d7b248078f77cc21c757a121ff1144eb46f00bba150abc4de85a70"
+    },
+    {
+      "id": "telemetry-seal-day-malformed-day",
+      "sha256": "cb4b26d1ac667dd373501ddd69e856fce69673ffb651441232584d85bc50620d"
+    },
+    {
+      "id": "telemetry-seal-day-missing-key",
+      "sha256": "d154f6aecf5042479276c096254bdadb0ab750e8c67044fbbd79d6bcf15dca95"
+    },
+    {
+      "id": "telemetry-seal-day-no-such-day",
+      "sha256": "7232da81d0536615e51a4abbd223405c38355cfd1ee6a3d0b0d6f564c19c48d3"
+    },
+    {
+      "id": "telemetry-seal-day-recent-acceptance",
+      "sha256": "17e906665ef4c88fe0bf93283276281dfbf423c647c709b57a62568e814883b5"
+    },
+    {
+      "id": "telemetry-seal-day-settled",
+      "sha256": "c1de3c957ef26c63d8bffa1752fea3a8599e72e23c793499c4716b2351d2a1d9"
+    },
+    {
+      "id": "telemetry-t10-enroll-channel-beta",
+      "sha256": "83e7703ce087f2d39b1190226965390585546e9dde7393bd93575ac1d016626f"
+    },
+    {
+      "id": "telemetry-t11-admin-create-malformed-and-unauthenticated",
+      "sha256": "5d687853a8d07eb085cffdb72d0f811f79899d03343cc69067a62c17f21acc58"
+    },
+    {
+      "id": "telemetry-t11-aggregates-malformed-and-unauthenticated",
+      "sha256": "27e008aa70dc7102909e58e2db2e2d5de97c87c2e0a2e704b30d0a0cff5c88af"
+    },
+    {
+      "id": "telemetry-t12-admin-create-blank-id",
+      "sha256": "a160bc3b54a01f60edd899a8c460fe41e549abbd40a4b7e29314fb995b90ba26"
+    },
+    {
+      "id": "telemetry-t3-aggregates-roster-by-row-actor",
+      "sha256": "6dafe17ba3fdba342af509401a64e2910f208c134a9bca7048c62cacdde650ab"
+    },
+    {
+      "id": "telemetry-unsubscribe-page-missing-token",
+      "sha256": "194d1bd1bfa3bbf76621bb2ddfee327b93f8134f3876e7f0b56dca07e4afcec2"
+    },
+    {
+      "id": "telemetry-unsubscribe-page-tampered-signature",
+      "sha256": "397c13d95444bfd36534d7c1eba09b4e710f3cb7c3b9013cba935e0a0557ea44"
+    },
+    {
+      "id": "telemetry-unsubscribe-page-valid-token",
+      "sha256": "cc649fbf853f5f1e18830de0389af0c51ea6185ee4a075c03bac9b88234865e6"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-already-opted-out",
+      "sha256": "3129c339f87735a5f6ebaed97cc1ad23cc3780bda2951e52e94f65ffacec8144"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-missing-token",
+      "sha256": "be648007c17a5d29a45df9b75b49f1bf9236a548a79939a1c707e7a1d26f3970"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-signature-of-another-uid",
+      "sha256": "31dee2d3c4926db9886553963d626f77864098efa071ba9eb4b6efeeb250e9ca"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-tampered-signature",
+      "sha256": "53bc7240babb37600cbf7ae7527e6681af81b361923f809be3efe5a465efc1f3"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-token-has-no-expiry",
+      "sha256": "3becce55f147b18fb5b9e3ec0e3787a1ebafc0f0b0c81c76d456520099249a61"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-token-without-a-dot",
+      "sha256": "b396d700240658e27a3817ab435ea5adee8d3dce0010c97b0a443314ffe6eee0"
+    },
+    {
+      "id": "telemetry-unsubscribe-write-valid-token",
+      "sha256": "34937ca78a86e554d9efda5413af556ce39bb2cf9a18749fe18264b6394b3586"
+    }
+  ],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/client_telemetry.py": "226dc9181f9be2ee08d8ee5f0ae87a0170b3aaee0ca9b82e2941f9ff414dddfa",
+    "backend/config/fleet_telemetry.py": "949144983228218c7f0adbcc7d5e3bbfd39e63fa32e8d0412d055c01bb8ffbe0",
+    "backend/database/announcements.py": "d4b05903c1dfbd55939bd7a7a6a9d7a52f16d2903723a639e19fb08a50c690f9",
+    "backend/database/client_telemetry.py": "25deffea53aaa6965d6523ed2dbc9a61a8b96926b6ebd319f88c2edae9633aec",
+    "backend/database/client_telemetry_ops.py": "a37fdd9799b9957dcb916e07050cc29d899d6d6ddd4122ffa696277304985014",
+    "backend/routers/announcements.py": "41e0e787ab5c1a84561f70e048d5e8f1dbd96ba15c199de0d58cad8ada2cc1db",
+    "backend/routers/client_telemetry.py": "4fca4f0a68feb13d9bc793ce3478f7765f46fc9a3e2e3692b2f45c3009658aba",
+    "backend/routers/csat.py": "fa0ff47632ab79f71bc6d4847ec0f49bfbbeb80048067e1aa237dfb43729712a",
+    "backend/routers/email_preferences.py": "8d18d8cff11a97c44f6d72aa250063d673c8db275d1f76586fd18bd2922de2eb",
+    "backend/routers/fleet_telemetry.py": "e6cf07a7a2ce839545e67cca36785c789f66a23bb60a94602d1ada481df0d86a",
+    "backend/routers/mobile_feedback.py": "c06d16a9df411b7e6feb08222eea38319535a24ba6b56babb994b13582721975",
+    "backend/utils/email/lifecycle.py": "050079db045df8f8164498e7ac5c29d893867e95306c0a670362587dfa556639"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "telemetry"
+}

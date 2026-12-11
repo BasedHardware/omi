@@ -1,28 +1,48 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-unsubscribe-page-missing-token",
- "normalize": [],
- "python": null,
- "rules": [
-  "unsubscribe-page",
-  "signed-token"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [],
-  "method": "GET",
-  "path": "/email/unsubscribe",
-  "query": []
- }
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "telemetry-unsubscribe-page-missing-token",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "unsubscribe-page",
+    "signed-token"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "<html><body><h1>This unsubscribe link is invalid or has expired.</h1><p>If you followed a link from an email, please make sure you copied the whole address.</p></body></html>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/html; charset=utf-8"
+    },
+    "status": 400
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/email/unsubscribe",
+    "query": []
+  }
 }

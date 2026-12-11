@@ -1,32 +1,56 @@
 {
- "expect_go": null,
- "given": {
-  "clock": "2026-12-10T12:00:30Z",
-  "faults": [],
-  "firestore": {},
-  "id_seed": 7,
-  "objects": {},
-  "providers": [],
-  "redis": {}
- },
- "id": "telemetry-purge-expired-nothing-to-do",
- "normalize": [],
- "python": null,
- "rules": [
-  "purge-expired"
- ],
- "schema": "parity-case/v1",
- "then": null,
- "unit": "telemetry",
- "when": {
-  "headers": [
-   [
-    "x-admin-key",
-    "test-admin-key-"
-   ]
+  "expect_go": null,
+  "given": {
+    "clock": "2025-12-10T12:00:30Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "telemetry-purge-expired-nothing-to-do",
+  "normalize": [],
+  "python": {
+    "commit": "7fda5858eb81a9363506345636d3a5a3e2c52603",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "purge-expired"
   ],
-  "method": "POST",
-  "path": "/v1/telemetry/client/ops/purge-expired",
-  "query": []
- }
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "purged": {
+        "client_telemetry_attempts": 0,
+        "client_telemetry_dedup": 0,
+        "client_telemetry_observations": 0
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "telemetry",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/telemetry/client/ops/purge-expired",
+    "query": []
+  }
 }
