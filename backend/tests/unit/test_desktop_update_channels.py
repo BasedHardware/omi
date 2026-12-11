@@ -825,8 +825,9 @@ class TestBetaBreakglass:
                 },
             }
         )
+        request = self._request(broken["release_id"], known_good["release_id"], 4, operation="rollback")
         receipt = rollback_beta(
-            self._request(broken["release_id"], known_good["release_id"], 4, operation="rollback"),
+            request,
             firestore_client=client,
             now=datetime(2026, 7, 22, 12, 5, tzinfo=timezone.utc),
         )
@@ -838,6 +839,10 @@ class TestBetaBreakglass:
         audit = client.rows[(BETA_BREAKGLASS_AUDITS_COLLECTION, audit_id)]
         assert audit["operation"] == "rollback"
         assert audit["resulting_generation"] == 5
+        assert receipt["manifest"] == known_good
+
+        assert rollback_beta(request, firestore_client=client) == receipt
+        assert not client.transactions[-1].has_written
 
     def test_rollback_accepts_signed_smoke_known_good(self):
         broken = self._stored(12084)

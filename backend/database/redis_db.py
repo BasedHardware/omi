@@ -160,30 +160,62 @@ def try_catch_decorator(func: Callable[..., T]) -> Callable[..., Optional[T]]:
     return wrapper
 
 
+def _generic_cache_key(path: str) -> str:
+    return 'cache:' + base64.b64encode(path.encode('utf-8')).decode('utf-8')
+
+
 @try_catch_decorator
 def get_generic_cache(path: str) -> Any:
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-
-    data = request_deadline_redis_client().get(f'cache:{key}')
+    data = request_deadline_redis_client().get(_generic_cache_key(path))
     return json.loads(data) if data else None
 
 
 @try_catch_decorator
 def set_generic_cache(path: str, data: object, ttl: int) -> None:
     """Write a generic cache entry with an explicitly selected TTL."""
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-
     payload = json.dumps(data, default=str)
-    _cache_set_fail_open(f'cache:{key}', payload, ttl)
+    _cache_set_fail_open(_generic_cache_key(path), payload, ttl)
 
 
 @try_catch_decorator
 def delete_generic_cache(path: str) -> None:
-    key = base64.b64encode(f'{path}'.encode('utf-8'))
-    key = key.decode('utf-8')
-    r.delete(f'cache:{key}')
+    r.delete(_generic_cache_key(path))
+
+
+_PUBLISH_BETA_POINTER_CACHE = r.register_script("""
+local generation = tonumber(ARGV[1])
+local newer = nil
+for _, key in ipairs(KEYS) do
+    local raw = redis.call('GET', key)
+    if raw then
+        local ok, item = pcall(cjson.decode, raw)
+        if ok and type(item) == 'table' and type(item.pointer) == 'table' then
+            local current = tonumber(item.pointer.generation)
+            if current and current > generation then
+                generation = current
+                newer = raw
+            end
+        end
+    end
+end
+if newer then return newer end
+redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[4])
+return ARGV[2]
+""")
+
+
+@try_catch_decorator
+def publish_beta_pointer_cache(
+    live: str, lkg: str, release: dict[str, Any], *, live_ttl: int, lkg_ttl: int
+) -> dict[str, Any] | None:
+    """Publish both cache projections, or return the newer cached generation."""
+    result = _PUBLISH_BETA_POINTER_CACHE(
+        keys=[_generic_cache_key(live), _generic_cache_key(lkg)],
+        args=[release['pointer']['generation'], json.dumps(release, default=str), live_ttl, lkg_ttl],
+        client=request_deadline_redis_client(),
+    )
+    return json.loads(result)
 
 
 # ******************************************************

@@ -63,6 +63,37 @@ async def test_stable_appcast_renders_manifest_without_publish_date():
     assert item.findtext("pubDate") == manifest["created_at"]
 
 
+@pytest.mark.asyncio
+async def test_beta_admin_rollback_waits_for_cache_publication(monkeypatch):
+    key = "test-admin-key-value-0123456789"
+    monkeypatch.setenv("ADMIN_KEY", key)
+    manifest = make_desktop_release_manifest()
+    pointer = {"release_id": manifest["release_id"], "generation": 4}
+    payload = {
+        "operation": "rollback",
+        "current_release_id": "v0.12.65+12065-macos",
+        "target_release_id": manifest["release_id"],
+        "expected_generation": 3,
+        "actor": "release-operator",
+        "reason": "Example rollback",
+        "incident_url": "https://github.com/BasedHardware/omi/issues/12345",
+        "request_id": "https://github.com/BasedHardware/omi/actions/runs/12345/attempts/1",
+    }
+    release = {"pointer": pointer, "manifest": manifest}
+    with (
+        patch("routers.updates.rollback_beta", return_value=release),
+        patch("routers.updates.publish_beta_pointer_release", side_effect=[None, release]) as publish,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+            pending = await client.post("/v2/desktop/beta/breakglass", json=payload, headers={"secret-key": key})
+            applied = await client.post("/v2/desktop/beta/breakglass", json=payload, headers={"secret-key": key})
+
+    assert pending.status_code == 503
+    assert applied.status_code == 200
+    assert applied.json()["release_id"] == manifest["release_id"]
+    assert publish.call_args_list == [call(release), call(release)]
+
+
 PREVIEW_SLUG = "new-onboarding"
 PREVIEW_SHA = "a" * 40
 
