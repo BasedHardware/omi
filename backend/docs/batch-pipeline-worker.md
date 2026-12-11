@@ -338,6 +338,28 @@ maximum per class across identical worker samplers, then sums the classes.
 Absent/stale/partial data stays unavailable; never replace it with zero or sum
 the same global queue once per replica.
 
+The **shadow** metric `omi_batch_pipeline_claimable_ready_units{priority}`
+counts admissible units reachable through the batch queue, without reserving
+a slot or authorizing compute. Compare it with the uncapped counts above.
+`omi_batch_pipeline_claimable_excluded_units{priority,reason}` counts distinct
+units behind a privacy or duration gate, at that gate, on a backed-off shard,
+or outside an active queue. Protected work that can splice through a writable
+predecessor remains reachable. Repeat visits to a parked owner add no units.
+The census estimates reachable inventory over successive pulls. It does not
+predict pull order, concurrent claims, or subsequent admission decisions.
+
+One dedicated worker holds a 300-second census lease. Each pass has a 25-second
+deadline and one read-only Firestore snapshot. A limited count scans at most
+16,385 matching index entries (up to 17 billed reads). Above 16,384 due rows
+the scan stops there. Otherwise the pass reads at most 16,384 projected job
+documents and 8,192 projected queue, shard and privacy documents, including
+missing keys. That is at most 24,593 reads per pass plus lease coordination.
+The sampler publishes all three classes together for less than 60 seconds
+from snapshot start. Gaps between samples are expected. Budget exhaustion,
+a broken chain, an incomplete read or lease loss leaves the series unavailable.
+The adapter matches the three classes and clock from the same source before
+deduplication. The live HPA continues to use the existing capacity signals.
+
 Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
 from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor
 outages and L4 stockouts and starts the weekday peak with its nodes standing;
