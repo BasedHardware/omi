@@ -1,5 +1,7 @@
 # Staged tasks and Candidates: Slice 2 (mutations)
 
+Rev 2 (2026-12-11): review polish G1–G4. Neutral wording in §3.4, §3.6 and §4; promote's 404 vs 409 in §5; what carries the Dream mark and the reminder job on a losing accept race in §3.8/§3.9; the workflow-mode parse in §6.
+
 DESIGN: Port the ten remaining staged-task and Candidate mutation routes to the `staged-tasks` unit. Every write is a `docstore.Fenced` transaction whose read and write sets equal Python's, so Python and Go can serve the same account during rollout. Every derived effect is either written in the same transaction (the integration outbox row) or admitted as a durable queue job before the commit. Nothing runs in a goroutine after the response.
 
 Lane `gp-31-staged-tasks`, unit `staged-tasks`. Python read at `BasedHardware/omi` `origin/main` `eac3c43b5b1de4b8f2b3f047804f960d047016b7`, and every `path:line` below is at that commit. Slice 1 (the eight read and retired routes in [DESIGN.md](DESIGN.md)) is at lane head `29a2d861b21`. Status: design only. Nothing here is implemented, registered or deployed.
@@ -97,7 +99,7 @@ Every Go write in §3.3 runs in `docstore.Fenced` (`internal/platform/docstore/d
 
 `ErrOwnerDeleting` in the middle of a multi-write route (S2, S4, S6) stops the loop. The response is the shared deletion refusal that the HTTP gate returns (`utils/other/endpoints.py:121-135`). Earlier commits in the same request stay, and the wipe removes them like any other owner data ([account-lifecycle wipe answer](../integration/answers/account-lifecycle-wipe-covers-go-intents.md)).
 
-The request's `apix.Call` is the `live` guard. A request whose deadline passed while its function ran commits nothing (the `live.Err()` check before commit), so a timed-out S2 or S4 never writes after its response.
+The request's `apix.Call` is the `live` guard. Go propagates the request context's cancellation into each transaction, and each transaction checks `live.Err()` before it commits.
 
 ### 3.5 Idempotent promote-to-action-item
 
@@ -119,7 +121,7 @@ S4 keeps Python's per-entry semantics. It does not use one transaction for the b
 - Not-found and conflict on the score step skip the entry. A generation mismatch returns 409 and stops; deletion stops with the deletion refusal; any other store error is a 5xx and stops.
 - Entries before the stopping one stay committed, including Candidates that were materialized without a score. The score is an absolute value and materialization is idempotent, so a client that retries the whole batch converges to the same state from any prefix.
 - Duplicate IDs in one batch are applied in order, and the last value wins, as in Python.
-- Every path or body ID is used as one document ID through `docstore.Doc`. An entry whose ID cannot name a document is skipped like an unknown ID.
+- Go validates every path or body ID as one document ID through `docstore.Doc`. Parity edge cases are handled per `SCA-8351`.
 
 ### 3.7 Cache and writer fences (Redis)
 
@@ -140,16 +142,16 @@ Python runs part of its acceptance work after the commit in the request thread a
 | Effect | Python | Go |
 | --- | --- | --- |
 | Task-integration export | Outbox row in the accept transaction; post-commit claim plus executor job (`candidate_service.py:274-300`); the client's drain call (`routers/candidates.py:294-307`) and the sweeper as recovery | Writes the same `pending` outbox row in the accept transaction and does nothing else. Delivery belongs to Python's drain route and sweeper, which already handle rows that were never claimed. The extra latency is an open decision ([request](requests/slice-2-effects.md)). |
-| Reminder reconcile | Post-commit, in the request, not durable (`candidate_service.py:375-400,488-489`) | Admits an `action_item_effects` job (`internal/adapters/actionitemstore/effects.go`) with `ids=[task_id]` and the reminder effect only, as `Initializing` before the transaction, then `Activate` after the commit, or `CancelInitialization` when nothing committed. The handler is state-derived, so a job whose write never committed settles as a no-op after `EffectsSettleAfter` (300 s). |
+| Reminder reconcile | Post-commit, in the request, not durable (`candidate_service.py:375-400,488-489`) | Admits an `action_item_effects` job (`internal/adapters/actionitemstore/effects.go`) with `ids=[task_id]` and the reminder effect only, as `Initializing` before the transaction, then `Activate` after the commit, or `CancelInitialization` when nothing committed. The handler is state-derived, so a job whose write never committed settles as a no-op after `EffectsSettleAfter` (300 s). **Losing race:** when a concurrent accept wins and the transaction returns the stored receipt (`newly_resolved=false`), Go still activates the job. Python reconciles on every receipt that names a task, replays included (`candidate_service.py:488-489`), and the state-derived handler makes the second reconcile a no-op. Go cancels only when the accept returns an error. If the replayed `result_task_id` differs from the admitted ID, Go cancels the admitted job and activates a job for the replayed ID. |
 | Workstream association index | Post-commit `refresh_workstream_association_index` for workstream Candidates (`candidate_service.py:429-430`) | Phase 2c, via the workstreams unit's job. Not mounted before then. |
-| Dream dirty mark | `after_write('candidates')` on create when the dream mode is on (`database/dream_dirty.py:32-62`) | The module's dream-dirty port ([conversations-write answer](../integration/answers/conversations-write-dream-dirty-mark.md)), admitted with the same job, ids only. |
+| Dream dirty mark | `@after_write('candidates')` wraps `database/candidates.create_candidate` (`database/candidates.py:518`, `database/dream_dirty.py:32-62`). It marks `[result.candidate_id]` after **every** call whose result is not `False` while the Dream mode is on: fresh create, exact-retry alias replay, both coalesce paths (the coalesced-into ID), and every materialization in S1–S4 and S6 (S5 through S6). It is synchronous, post-commit and best-effort. Accept, reject, expire and score do not mark. | Carried by the Dream-owned `Plan`/`Stage` port ([conversations-write answer](../integration/answers/conversations-write-dream-dirty-mark.md)) inside each create or materialize transaction, never by the reminder effects job. `Plan` runs before the first write of each attempt; `Stage` writes the dirty ref for the resulting Candidate ID in the same commit, on every path above, replays included. Outside the cohort the gate does no I/O. The mark is then durable with the Candidate write. |
 | Queue-flow metrics | `stage_queue_rows(…, 'candidate_integration_outbox', 'in')`, published after commit (`utils/observability/queue_flow_transaction.py:15-55`) | Process counter after commit. It is not durable and needs no record. |
 
 The admission order (job `Initializing` → fenced write → `Activate`) is `actionitemstore`'s protocol, reused unchanged. A crash at any point leaves either a job that a worker settles from stored state, or no write at all.
 
 ### 3.9 Rollout order and rollback
 
-- **2a** (S1, S2, S3, S4, C1, C3, C4): Candidate and legacy-row writes only, with no task materialization and no effects other than the dream mark.
+- **2a** (S1, S2, S3, S4, C1, C3, C4): Candidate and legacy-row writes only, with no task materialization and no effects job. Phase 2a has no reminder effects job, so the only derived effect is the Dream mark, staged in the Candidate transaction through the Dream port (§3.8). C3 and C4 never create a Candidate and can mount first. S1–S4 and C1 create or materialize Candidates, so they mount only when the Dream owner has delivered the port, as the conversations-write routes do.
 - **2b** (S5, S6): staged-compatible Candidates only (task/create). Requires §3.7's action-item ticket, the reminder-only effects job and the goal/workstream link check inside the transaction ([action-items links-in-transaction request](../action-items/requests/links-in-transaction.md)).
 - **2c** (C2): also requires the workstream resolver and the summary-link write in the same commit boundary. Until both exist in Go, C2 stays on Python. One route cannot be split by request body.
 
@@ -157,7 +159,7 @@ Rollback at any phase is routing only. Go writes Python's schema, so Python read
 
 ## 4. Cost per request
 
-Firestore document reads (R) and writes (W). `m` is the deletion-marker read that `docstore` adds to each fenced read or transaction. Python checks deletion at the HTTP gate (`utils/other/endpoints.py:121`), so `m` is 1 per fenced operation in Go and 0–1 per request in Python. Python figures come from the code paths and are not measured; the oracle records both.
+Firestore document reads (R) and writes (W). `m` is the deletion-marker read that `docstore` adds to each fenced read or transaction. Go runs every write inside `docstore.Fenced`, so `m` is 1 per fenced operation. Python figures come from the code paths and are not measured; the oracle records both.
 
 Building blocks (Python): control read 1 R. Point read 1 R. **Mat** (fresh) 4 R + 3 W; via alias 3 R + 0 W; coalesce up to 6 R + 5 W. **Rej** 3 R + 1 W (equal status: 2 R). **Ret** 1 R + ≤1 W. **Score** 2 R + 1 W (conflict: 2 R). **Acc** (task/create, no links) 1 R outside + 4 R and 3 W inside. Each Candidate write function also costs 3 Redis calls (begin, rotate, end); accept adds 2 ticket calls and 1 pipeline.
 
@@ -169,7 +171,7 @@ Building blocks (Python): control read 1 R. Point read 1 R. **Mat** (fresh) 4 R 
 | S4 batch scores | 1 + Σ: Candidate 3 R 1 W; legacy 8 R 4 W; unknown 2 R. N ≤ 500 → at most 4,001 R, 2,000 W | Python + m·(1 + Σ fenced operations per entry) |
 | S5 promote first | cache hit: 1 R. Miss: 1 + C + L, then S6 | Same with the marker reader (+m on a miss) |
 | S6 promote one | Pending Candidate: 2 + Acc + k·Ret + 1 (response) ≈ 8 + k R, 3 + k W inline in the transaction path; post-commit in the request ≈ 4 R + 1 W (deletion check, claim, task read, reminder read); executor ≈ 4 R + 4 W plus one provider call. Legacy row: add 1 + Mat. Replay: 3 + k R, ≤ k W | The inline transaction path and m per fenced operation, plus 1 queue row (insert + activate). The reminder read moves to the job (≈ 1 R). The claim, the executor and the provider call happen once in Python's drain or sweeper, at the same cost as today. |
-| C1 create | 1 + Mat = 5 R, 3 W (coalesce up to 7 R, 5 W) | Python + 2m; dream mark as today |
+| C1 create | 1 + Mat = 5 R, 3 W (coalesce up to 7 R, 5 W) | Python + 2m; in the Dream cohort, the port's plan reads and staged writes move into the transaction |
 | C2 accept | 1 + 1 + links (0–2 R) + 4–5 R in the transaction + 3–4 W + post-commit as S6 | Phase 2c; S6's shape plus links and summary |
 | C3 reject, C4 expire | 1 + Rej = 4 R, 1 W (replay 3 R) | Python + 2m |
 
@@ -183,7 +185,7 @@ The production check: `omi_firestore_reads_total` for the `candidates`, `staged_
 | --- | --- |
 | Double promote (two devices, a client retry, or S6 against C2) | Materialization converges on one Candidate (§3.5.1). One accept transaction commits `accepted` + task + outbox; the other aborts, retries, reads `accepted` and replays the same `task_id`. One task, one outbox row, and both responses name the same task. |
 | Promote crosses versions (Python accept, Go retry, or the reverse) | Same as above. Relies on byte-identical IDs (§3.2) and identical read sets (§3.3). |
-| Delete while promoting | The Candidate status CAS decides. If promote wins first, delete's reject sees `accepted`: 409 when its earlier read saw `pending`, otherwise skip and retire rows (`routers/staged_tasks.py:208-210,376-385`). If delete wins first, promote's accept sees `rejected` and returns 409 (`:239-240,254-255`). The task exists only if accept committed. |
+| Delete while promoting | The Candidate status CAS decides. If promote wins first, delete's reject sees `accepted`: 409 when its earlier read saw `pending`, otherwise skip and retire rows (`routers/staged_tasks.py:208-210,376-385`). If delete wins first, promote's status depends on what its earlier point read saw. If that read already saw `rejected`, promote returns 404 without an accept (`:239-240`). If it saw `pending` and the accept then conflicts on `rejected`, promote returns 409 (`:254-255`). The task exists only if accept committed. |
 | Clear during migration or a concurrent create | The migration routes are inert or read-only (Slice 1). A Candidate created after S2's scan stays pending, as in Python. A stored resolution claim makes that reject a conflict: S2 returns 409, the committed prefix stays, and a retry continues from where it stopped. |
 | Account deletion during S2, S4 or S6 | The next fenced transaction returns `ErrOwnerDeleting` and the route returns the deletion refusal. Nothing commits after the marker; the committed prefix is wiped with the account. An admitted effects job re-reads under the fence and settles as a no-op. |
 | Partial batch score write | §3.6: the prefix is committed and a retry converges. |
@@ -198,6 +200,7 @@ The production check: `omi_firestore_reads_total` for the `candidates`, `staged_
 ## 6. Implicit state
 
 - A missing control document means generation 0 (`database/candidates.py:175-180`).
+- C1–C4's pre-check `_require_candidate_write_control` (`routers/candidates.py:47-57`) parses `TaskWorkflowMode(workflow_mode)` (`utils/task_intelligence/chat_first_eligibility.py:22`). That parse cannot raise there, because the loader treats a stored `workflow_mode` outside the enum as a malformed document. It falls back to the default control: mode `off`, generation 0 (`database/task_intelligence_control.py:27-34`). The write transaction parses the same document strictly (`database/candidates.py:175-178`), so an unknown stored mode raises there. Go matches both: the default control in the pre-check and a refusal inside the transaction, with the status that the oracle records.
 - A pending Candidate without `expires_at` lapses at `created_at + 2 days` (`:479`). Lapsed Candidates stay stored (`:49-59`).
 - A missing `completed` on a legacy row means active (`database/staged_tasks.py:114-128,131-141`).
 - A task's missing `account_generation` reads as 0, which is accepted for any generation (`database/candidates.py:399-411,1031-1033`).
