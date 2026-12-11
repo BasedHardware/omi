@@ -36,6 +36,18 @@ type Gate interface {
 	Status(ctx context.Context, tenant string) (Marker, error)
 }
 
+// Fence checks a request after the account-deletion gate and before the limiter.
+type Fence interface {
+	Name() string
+	// For is called once per route at Mount. A nil Admit skips the route. An error
+	// refuses the mount.
+	For(method, pattern string, policy Policy) (Admit, error)
+}
+
+// Admit receives every request header and no body. It may change only Principal.Keys.
+// Return the principal even when refusing the request.
+type Admit func(ctx context.Context, p Principal, in Input) (Principal, *Error)
+
 // Count is what the limiter observed after counting one request.
 type Count struct {
 	// Current is the number of requests in the window, this one included.
