@@ -52,23 +52,6 @@ type Action struct {
 	Switch ConversationSwitch
 }
 
-// CustodyRun is one accepted opcode-101 run for the durable private-cloud window, after
-// audio-timeline v2 continuity: what Python's append_window_run receives.
-type CustodyRun struct {
-	// ConversationID is the session's conversation when the run arrived; empty before the
-	// first 103, which Python commits under "unlinked".
-	ConversationID string
-	// Start is the run's start: listen's timestamp, or the v2 projected start after an
-	// overlap is trimmed.
-	Start float64
-	PCM   []byte
-	// GapBefore is v2 only: the run starts more than 2 ms after the last accepted run ended.
-	GapBefore bool
-	// Discontinuity is v2 only: the run starts beyond the continuity tolerance, so the open
-	// window must be cut before this run (pusher.py's positive-delta flush).
-	Discontinuity bool
-}
-
 // ConversationSwitch is one 103 on a private-cloud session.
 type ConversationSwitch struct {
 	From, To string

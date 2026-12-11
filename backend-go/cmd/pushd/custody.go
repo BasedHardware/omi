@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
@@ -26,32 +27,53 @@ type custodian interface {
 	Commit(ctx context.Context, uid string, encrypted bool, w pushd.Window) (pushd.Receipt, error)
 }
 
-// openCustody opens PUSHD_CUSTODY=live: the Firestore owner fence and the GCS custody
-// writer. Opening makes no RPC. It returns the custodian, the owner source the settings read
-// goes through, and a release function.
-func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodian, ownerSource, func() error, error) {
+// openCustody opens PUSHD_CUSTODY=live: the Firestore owner fence, the GCS custody writer,
+// the C1 window buffer and the C2 producer token store on the same Firestore store. Opening
+// makes no RPC; it reads /proc once for the producer identity. It returns the custody ports,
+// the owner source the settings read goes through, and a release function.
+func openCustody(ctx context.Context, a adapterConfig, m *metrics) (custodyPorts, ownerSource, func() error, error) {
 	docs, err := docstore.Open(ctx, a.firestore, custodyAccounting(m))
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("pushd custody firestore: %w", err)
+		return custodyPorts{}, nil, nil, fmt.Errorf("pushd custody firestore: %w", err)
 	}
 	storage, err := gcs.NewService(ctx, option.WithScopes(gcs.DevstorageReadWriteScope))
 	if err != nil {
-		return nil, nil, nil, errors.Join(fmt.Errorf("pushd custody storage: %w", err), docs.Close())
+		return custodyPorts{}, nil, nil, errors.Join(fmt.Errorf("pushd custody storage: %w", err), docs.Close())
+	}
+	// The token store has its own client so its reads are metered apart from the fence's
+	// per-window reads (op custody_token_<kind>).
+	tokenDocs, err := docstore.Open(ctx, a.firestore, custodyTokenAccounting(m))
+	if err != nil {
+		return custodyPorts{}, nil, nil, errors.Join(fmt.Errorf("pushd custody token firestore: %w", err), docs.Close())
+	}
+	release := func() error { return errors.Join(tokenDocs.Close(), docs.Close()) }
+	tokens, err := openRecordStore(tokenDocs, a.record, os.ReadFile)
+	if err != nil {
+		return custodyPorts{}, nil, nil, errors.Join(err, release())
 	}
 	owner := pushdowner.Store{Docs: docs, Clock: clock.System{}}
-	return newCustodian(storage.Objects, a, owner), owner, docs.Close, nil
+	ports := custodyPorts{writer: newCustodian(storage.Objects, a, owner), windows: newC1Windows, tokens: tokens}
+	return ports, owner, release, nil
 }
 
 // custodyAccounting counts the owner fence's Firestore reads in
 // omi_pushd_firestore_reads_total{op="custody_<kind>"}: the reads-per-committed-window figure
-// custody rev 2 requires before the canary is sized (expected 10, pass at 10.5 on average).
-func custodyAccounting(m *metrics) docstore.Accounting {
+// the custody owner pinned at 12 (four fence checks of three reads each).
+func custodyAccounting(m *metrics) docstore.Accounting { return prefixedAccounting(m, "custody_") }
+
+// custodyTokenAccounting counts the C2 producer-token transactions' reads and writes under
+// op custody_token_<kind>: per conversation, not per window.
+func custodyTokenAccounting(m *metrics) docstore.Accounting {
+	return prefixedAccounting(m, "custody_token_")
+}
+
+func prefixedAccounting(m *metrics, prefix string) docstore.Accounting {
 	return docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },
 		Read: func(_, kind, _ string, count int) {
-			m.firestoreReads.WithLabelValues("custody_" + kind).Add(float64(count))
+			m.firestoreReads.WithLabelValues(prefix + kind).Add(float64(count))
 		},
-		Write: func(_, operation, _ string) { m.firestoreWrites.WithLabelValues("custody_" + operation).Inc() },
+		Write: func(_, operation, _ string) { m.firestoreWrites.WithLabelValues(prefix + operation).Inc() },
 	}
 }
 

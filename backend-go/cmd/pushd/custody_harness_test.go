@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -14,28 +16,36 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"cloud.google.com/go/firestore"
 	"google.golang.org/api/option"
 	gcs "google.golang.org/api/storage/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdcustody"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdowner"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
-// The C3 harness for custody rev 2's pre-canary measurements. Both numbers here come from
-// one process with a stand-in C1 buffer; the figures that size the canary are taken again
-// with the real C1 buffer on the planned pod, under the shadow load test.
+// The C3 harness for custody rev 2's pre-canary measurements, run on the integrated
+// adapters: the C1 window buffer (internal/pushd WindowBuffer), the C2 token store
+// (pushdrecord), the owner fence (pushdowner) and the GCS writer (pushdcustody). Both run in
+// one process; the canary is sized again on the planned pod under the shadow load test.
 
-// TestPrivateCloudCustodyMemoryHarness holds N private-cloud sockets, each with a full 59 s
-// window of 16 kHz PCM open, while 64 closed sockets' drains are retained, and reports the
-// heap per socket and the sockets one 512 Mi pod holds at 70 % (rev 2's pass line). N is
-// PUSHD_CUSTODY_HARNESS_SOCKETS, 24 by default.
+// TestPrivateCloudCustodyMemoryHarness holds N private-cloud sockets, each with a 59 s window
+// of 16 kHz PCM open in the real C1 buffer, while 64 closed sockets' drains are retained, and
+// reports the heap per socket and the sockets one 512 Mi pod holds at 70 % (rev 2's pass
+// line). N is PUSHD_CUSTODY_HARNESS_SOCKETS, 24 by default.
 func TestPrivateCloudCustodyMemoryHarness(t *testing.T) {
 	sockets := 24
 	if v := os.Getenv("PUSHD_CUSTODY_HARNESS_SOCKETS"); v != "" {
@@ -49,7 +59,9 @@ func TestPrivateCloudCustodyMemoryHarness(t *testing.T) {
 	retainedGate := make(chan struct{})
 	f.tokens.setBlock("seal", retainedGate) // closed sockets' drains stay retained
 	t.Cleanup(func() { close(retainedGate) })
-	h := startHarness(t, testConfig(), privateCloudSinks(f))
+	s := privateCloudSinks(f)
+	s.custody.windows = newC1Windows
+	h := startHarness(t, testConfig(), s)
 	for i := range maxRetainedDrains {
 		ws := h.dial(t, "uid=u&sample_rate=16000")
 		send(t, ws, frameOf(pushd.OpConversationID, "closed"+strconv.Itoa(i)))
@@ -73,15 +85,15 @@ func TestPrivateCloudCustodyMemoryHarness(t *testing.T) {
 			send(t, ws, audioFrame(float64(s), window[:32000]))
 		}
 	}
-	eventually(t, "every window buffered", func() bool {
-		return f.j.count("append:open") == 59*sockets
+	eventually(t, "every run buffered", func() bool {
+		return value(h.m.frames.WithLabelValues("101")) == float64(maxRetainedDrains+59*sockets)
 	})
 	runtime.GC()
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 	perSocket := (int64(after.HeapInuse) - int64(before.HeapInuse)) / int64(sockets)
 	budget := int64(512<<20) * 7 / 10
-	t.Logf("C3 harness (stand-in C1): heap %d KiB per private-cloud socket with a 59 s window open "+
+	t.Logf("C3 harness (C1 WindowBuffer): heap %d KiB per private-cloud socket with a 59 s window open "+
 		"(PCM %d KiB), 64 drains retained; a 512 Mi pod at 70%% holds about %d such sockets",
 		perSocket/1024, len(window)/1024, budget/max(perSocket, 1))
 	if limit := int64(len(window)) + 512<<10; perSocket > limit {
@@ -89,52 +101,122 @@ func TestPrivateCloudCustodyMemoryHarness(t *testing.T) {
 	}
 }
 
-// TestCustodyFirestoreReadsPerCommittedWindow commits windows through the real owner fence
-// on the Firestore emulator and the real GCS writer, and reads
-// omi_pushd_firestore_reads_total{op=~"custody_.*"} per committed window.
+// TestIntegratedCustodyReadsPerWindowAndRelease drives a custody session on the real C1, C2,
+// fence and writer against the Firestore emulator.
 //
-// Measured: 12. Each fence check reads the deletion marker, the legal-hold gate and the
-// conversation tombstone (3), before and after each of the two objects. Rev 2 estimated 10
-// with a 10.5 pass line; the gap is the per-object fence as merged, which the custody lead
-// requires for the parity rollout, so this pins 12 and the pass line goes back to the owner.
-func TestCustodyFirestoreReadsPerCommittedWindow(t *testing.T) {
+//   - Fence reads per committed window: 12, the owner's ceiling (four fence checks of three
+//     reads each: deletion marker, legal-hold gate, tombstone, before and after the media and
+//     the manifest). C2's token reads are metered apart (custody_token_*), per conversation.
+//   - Row 1 and release: the token registers before buffering; after the tail the exact token
+//     is cleared, the inventory marker removed and the record sealed.
+//   - Rows 5 and 9: an unknown commit outcome holds the token; once the socket has settled,
+//     shutdown stamps abandoned_at on exactly that token.
+func TestIntegratedCustodyReadsPerWindowAndRelease(t *testing.T) {
 	docstoretest.Open(t) // skips without the emulator, or fails where it is required
 	// With FIRESTORE_EMULATOR_HOST set the client dials its own connection and drops the
-	// accounting interceptors, so the store is pointed at the emulator explicitly.
+	// accounting interceptors, so the stores are pointed at the emulator explicitly.
 	host := os.Getenv(docstoretest.HostEnv)
 	t.Setenv(docstoretest.HostEnv, "")
 	suffix := make([]byte, 6)
 	if _, err := rand.Read(suffix); err != nil {
 		t.Fatal(err)
 	}
+	project := "demo-" + hex.EncodeToString(suffix)
 	m := newMetrics()
-	docs, err := docstore.Open(t.Context(), docstore.Config{
-		Project: "demo-" + hex.EncodeToString(suffix), Emulator: host,
-	}, custodyAccounting(m))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if closeErr := docs.Close(); closeErr != nil {
-			t.Error(closeErr)
+	fenceDocs := openHarnessStore(t, project, host, custodyAccounting(m))
+	tokenDocs := openHarnessStore(t, project, host, custodyTokenAccounting(m))
+	raw := rawHarnessClient(t, project, host)
+	for _, cid := range []string{"c", "lost"} {
+		if _, err := raw.Doc("users/u/conversations/"+cid).Set(t.Context(), map[string]any{"record_lane_owner": "batch_live_v1"}); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
 	objects, inserts := acceptingStorage(t)
 	writer := newCustodian(objects, adapterConfig{
 		privateBucket: "private", encryptionSecret: "0123456789abcdef0123456789abcdef",
-	}, pushdowner.Store{Docs: docs, Clock: clock.System{}})
-	f := newCustodyFixture()
-	ports := f.ports()
-	ports.writer = writer
-	c := newCustodySession("u", false, ports, ports.windows(16000, "root", false), m, f.session(m).log)
+	}, pushdowner.Store{Docs: fenceDocs, Clock: clock.System{}})
+	tokens := recordStore{pushdrecord.Store{
+		Docs: tokenDocs, Clock: clock.System{},
+		Producer: pushdrecord.Producer{Pod: "pushd-harness", StartedAt: float64(time.Now().Add(-time.Minute).Unix())},
+		Config:   pushdrecord.Config{Stage: "prod", RefusedStamp: true, NativeWake: true},
+	}}
+	ports := custodyPorts{writer: writer, windows: newC1Windows, tokens: tokens}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx := t.Context()
+
+	c := newCustodySession("u", false, ports, newC1Windows(16000, newCustodyRoot(), false), m, log)
+	if err := c.switchConversation(ctx, pushd.ConversationSwitch{To: "c"}); err != nil {
+		t.Fatal(err)
+	}
 	const windows = 4
 	for i := range windows {
-		if audioErr := c.audio(t.Context(), pushd.CustodyRun{ConversationID: "c", Start: float64(60 * i), PCM: seconds(60)}); audioErr != nil {
-			t.Fatal(audioErr)
+		if err := c.audio(ctx, pushd.CustodyRun{ConversationID: "c", Start: float64(60 * i), PCM: seconds(60)}); err != nil {
+			t.Fatal(err)
 		}
 	}
+	fenceReads, tokenReads := custodyReads(t, m)
 	committed := value(m.custodyWindows.WithLabelValues("committed"))
-	reads := 0.0
+	t.Logf("C3 harness (integrated): %.1f fence reads per committed window (%v reads, %v windows, %d GCS creates); "+
+		"%v token reads for one begin", fenceReads/committed, fenceReads, committed, inserts.Load(), tokenReads)
+	if committed != windows || inserts.Load() != 2*windows || fenceReads != 12*windows {
+		t.Fatalf("committed %v windows, %d creates, %v fence reads; want %d, %d, %d",
+			committed, inserts.Load(), fenceReads, windows, 2*windows, 12*windows)
+	}
+	token := c.minted["c"]
+	held := rowOf(t, raw, "c")
+	if sessions, _ := held["record_upload_sessions"].(map[string]any); sessions[token] == nil || held["record_pushd_tokens_held"] != true {
+		t.Fatalf("the exact token and inventory marker must be held while the socket lives: %v", held)
+	}
+	c.tail(ctx)
+	c.drain(ctx)
+	released := rowOf(t, raw, "c")
+	if sessions, _ := released["record_upload_sessions"].(map[string]any); len(sessions) != 0 || released["record_pushd_tokens_held"] != nil ||
+		value(m.custodySeals.WithLabelValues("sealed")) != 1 {
+		t.Fatalf("after the drain the token is cleared, the marker removed and the record sealed: %v", released)
+	}
+	_, tokenReads = custodyReads(t, m)
+	t.Logf("C3 harness (integrated): %v token reads for one conversation's begin, clear and seal", tokenReads)
+
+	lostPorts := ports
+	lostPorts.writer = &failFirst{inner: writer}
+	lost := newCustodySession("u", false, lostPorts, newC1Windows(16000, newCustodyRoot(), false), m, log)
+	if err := lost.switchConversation(ctx, pushd.ConversationSwitch{To: "lost"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lost.audio(ctx, pushd.CustodyRun{ConversationID: "lost", PCM: seconds(60)}); !errors.Is(err, errCustodyUnresolved) {
+		t.Fatalf("unknown outcome = %v", err)
+	}
+	lostToken := lost.minted["lost"]
+	lost.tail(ctx)
+	r := newDrainRegistry(m, log)
+	r.handoff(ctx, lost)
+	if err := r.shutdown(ctx, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	sessions, _ := rowOf(t, raw, "lost")["record_upload_sessions"].(map[string]any)
+	producer, _ := sessions[lostToken].(map[string]any)
+	if len(sessions) != 1 || producer["abandoned_at"] == nil {
+		t.Fatalf("the settled socket's exact token must carry abandoned_at: %v", sessions)
+	}
+}
+
+// failFirst fails its first commit with an unknown storage outcome.
+type failFirst struct {
+	inner  custodian
+	failed atomic.Bool
+}
+
+func (f *failFirst) Commit(ctx context.Context, uid string, encrypted bool, w pushd.Window) (pushd.Receipt, error) {
+	if f.failed.CompareAndSwap(false, true) {
+		return pushd.Receipt{}, pushdcustody.ErrStorage
+	}
+	return f.inner.Commit(ctx, uid, encrypted, w)
+}
+
+// custodyReads sums omi_pushd_firestore_reads_total for the fence (custody_*) and the token
+// store (custody_token_*).
+func custodyReads(t *testing.T, m *metrics) (fence, token float64) {
+	t.Helper()
 	families, err := m.registry.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -145,21 +227,55 @@ func TestCustodyFirestoreReadsPerCommittedWindow(t *testing.T) {
 		}
 		for _, metric := range family.GetMetric() {
 			for _, label := range metric.GetLabel() {
-				if label.GetName() == "op" && len(label.GetValue()) > 8 && label.GetValue()[:8] == "custody_" {
-					reads += metric.GetCounter().GetValue()
+				switch op := label.GetValue(); {
+				case label.GetName() != "op":
+				case strings.HasPrefix(op, "custody_token_"):
+					token += metric.GetCounter().GetValue()
+				case strings.HasPrefix(op, "custody_"):
+					fence += metric.GetCounter().GetValue()
 				}
 			}
 		}
 	}
-	perWindow := reads / committed
-	t.Logf("C3 harness: %.1f Firestore reads per committed window (%v reads, %v windows, %d GCS creates)",
-		perWindow, reads, committed, inserts.Load())
-	if committed != windows || inserts.Load() != 2*windows {
-		t.Fatalf("committed %v windows with %d creates, want %d and %d", committed, inserts.Load(), windows, 2*windows)
+	return fence, token
+}
+
+func openHarnessStore(t *testing.T, project, host string, accounting docstore.Accounting) *docstore.Store {
+	t.Helper()
+	docs, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, accounting)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if perWindow > 12 {
-		t.Fatalf("%.1f Firestore reads per window exceeds the per-object fence's 12", perWindow)
+	t.Cleanup(func() {
+		if closeErr := docs.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	return docs
+}
+
+func rawHarnessClient(t *testing.T, project, host string) *firestore.Client {
+	t.Helper()
+	raw, err := firestore.NewClient(t.Context(), project, option.WithEndpoint(host), option.WithoutAuthentication(),
+		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if closeErr := raw.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	return raw
+}
+
+func rowOf(t *testing.T, raw *firestore.Client, cid string) map[string]any {
+	t.Helper()
+	snap, err := raw.Doc("users/u/conversations/" + cid).Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap.Data()
 }
 
 // acceptingStorage is the GCS JSON API's multipart insert, accepting every create with a new
