@@ -172,6 +172,7 @@
     "recorder": "port-goldens/1"
   },
   "rules": [
+    "D1",
     "folders.move"
   ],
   "schema": "parity-case/v1",
