@@ -915,7 +915,15 @@ invoice's line periods; the fee leg reaches back `RECOGNITION_HISTORY_DAYS` (366
 for subscription charges so earlier annual periods land their slices in the window.
 The artifact carries `subscription_fee_recognized_usd` beside the cash
 `subscription_fee_usd`, and `stripe_fees_subscription` takes the recognized figure.
-Billing fees and charges whose invoice has no line period stay on their day. The
+Standalone monthly Stripe Billing fees posted on or after `BILLING_RECOGNITION_FROM`
+(2027-01-01) whose description names their cycle (`(YYYY-MM-DD - YYYY-MM-DD)` or
+`(YYYY-MM)`, at most 31 days) are spread evenly forward from their posting day over
+that cycle length so they do not spike a single day or drop onto already-assembled
+past days. Earlier Billing fees (whose posting days already settled full cash in
+`spend_daily`), Billing fees without a usable cycle, and charges whose invoice has no
+line period stay on their day, so deploying mid-month never double-counts a previously
+settled Billing fee and requires no Billing-fee backfill (a revert mid-cycle after
+`BILLING_RECOGNITION_FROM` would under-recognize the remainder of that cycle). The
 expanded-source fallback has no periods, so the line stays on cash timing and its
 `note` says so. `stripe_fees_other` (memo) stays cash: all fees minus cash subscription fees.
 A paid invoice whose line period exceeds 400 days (not a plan interval) is booked

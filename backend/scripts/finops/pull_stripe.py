@@ -89,6 +89,10 @@ RECOGNITION_HISTORY_DAYS = 366
 # them as well would count them twice in any sum across the boundary. The rollout's
 # spend backfill must start on or before this day (panel F1, 2026-12-04).
 RECOGNITION_FROM = "2026-10-15"
+# Standalone monthly Stripe Billing fees posted before this UTC day keep cash timing:
+# their posting days (e.g. 2026-12-01) already settled full cash in spend_daily, so
+# spreading them forward on a daily run would double-count them over the next cycle.
+BILLING_RECOGNITION_FROM = "2027-01-01"
 MAX_PERIOD_DAYS = 400  # longer than any plan interval: a wider period is booked on its charge day
 # Stripe Billing bills its own usage fee once per cycle (monthly), as a standalone
 # `stripe_fee` row posted after the cycle closes (on the 1st for a calendar month), whose
@@ -437,10 +441,11 @@ def aggregate_fees(
     carries `subscription_fee_recognized_usd`: each subscription charge's fee
     spread evenly over the days of the period it paid for (an annual plan over
     its year, a monthly plan over its month), the basis MRR uses (David
-    2026-12-04). A standalone Stripe Billing fee whose description names its
-    monthly cycle is spread over a cycle of that length from its posting day
-    (`billing_fee_period`); other Billing fees and charges without a period stay
-    on their day. Rows posted before RECOGNITION_FROM always stay on their day.
+    2026-12-04). A standalone Stripe Billing fee posted on or after
+    BILLING_RECOGNITION_FROM whose description names its monthly cycle is spread
+    over a cycle of that length from its posting day (`billing_fee_period`); earlier
+    Billing fees, other Billing fees and charges without a period stay on their day.
+    Charge rows posted before RECOGNITION_FROM always stay on their day.
     `history_days` reaches back before the window so periods that began earlier
     still land their slices in it; those earlier rows feed only the recognized
     figure, never the cash columns.
@@ -485,8 +490,10 @@ def aggregate_fees(
                 if recognize and is_sub:
                     period = None
                     if day >= RECOGNITION_FROM:
-                        period = charge_period(txn, charges) or billing_fee_period(txn, day)
-                    if txn.get("type") == "stripe_fee" and day >= RECOGNITION_FROM:
+                        period = charge_period(txn, charges)
+                    if period is None and day >= BILLING_RECOGNITION_FROM:
+                        period = billing_fee_period(txn, day)
+                    if txn.get("type") == "stripe_fee" and day >= BILLING_RECOGNITION_FROM:
                         billing["spread" if period else "on_day"] += 1
                     if period is None:
                         if bucket is not None:
