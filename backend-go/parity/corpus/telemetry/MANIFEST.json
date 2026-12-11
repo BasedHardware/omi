@@ -6,7 +6,7 @@
     },
     {
       "id": "telemetry-admin-create-wrong-key",
-      "sha256": "9c55a23148c779e52ec4db0a832ac0f7726eef2d8b0862e38658f3922c4961ea"
+      "sha256": "aff20fdcc1d327b5b6ac0a9972169539b2933bd76b79415107affa48e5bc1250"
     },
     {
       "id": "telemetry-admin-create",
@@ -46,7 +46,7 @@
     },
     {
       "id": "telemetry-admin-list-missing-key-header",
-      "sha256": "442dd7fe539f5435f5c1eae21205459643dc77c65fe46f4b152d8766ec527004"
+      "sha256": "038cf7e414f9c54cf54fe811a207aab2ca2ad9de2a724913693163043364e0be"
     },
     {
       "id": "telemetry-admin-list-wrong-key",
@@ -78,7 +78,7 @@
     },
     {
       "id": "telemetry-aggregates-missing-key",
-      "sha256": "4725ad60f01d8b383ad4df8b6654bd7f06e89810847802262d5bb4ecde9ed419"
+      "sha256": "06847351635299e3a07836424e6253045901704dd2ad982e2548eefe728d758d"
     },
     {
       "id": "telemetry-aggregates-one-day",
@@ -94,7 +94,7 @@
     },
     {
       "id": "telemetry-aggregates-wrong-key",
-      "sha256": "833767e7168d9a97525714f28a1fcbe733261ba26fe5e0760f351b679b9b1e01"
+      "sha256": "2e69ab81462abca2cbc31adb4ee377344870b74de2bfd3818c4192fff52f9808"
     },
     {
       "id": "telemetry-announcements-create-duplicate",
@@ -262,7 +262,7 @@
     },
     {
       "id": "telemetry-enroll-channel-missing-key",
-      "sha256": "467aafeff982fa13509cddef5eda3b116a294374ba51842af5ba49682f0808f8"
+      "sha256": "7ff82e22223dfe11ddf7da41dc3eaaf0bacc8d0518397c730c1cbdc6f9bbb847"
     },
     {
       "id": "telemetry-enroll-channel-unknown-channel",
@@ -283,6 +283,10 @@
     {
       "id": "telemetry-features-unknown-version-type",
       "sha256": "06ef87b30e7ceb451b212024bfb0e5baa6f5289a16b25ae666bb6e680dfbc7af"
+    },
+    {
+      "id": "telemetry-feedback-client-activity-throttled",
+      "sha256": "f3f7f532f1cac094d27fd87a98f7f76fd0be5a28fab143ac2dcd4c1f585886a5"
     },
     {
       "id": "telemetry-feedback-conflicting-repeat",
@@ -317,8 +321,12 @@
       "sha256": "add8e6471d88c92e956561634b64c533813f671ee10d0b81da2c4c6f28eba8e7"
     },
     {
+      "id": "telemetry-feedback-records-client-activity",
+      "sha256": "d81fca44c7d381e8a0ff4972d2983d496f672e0d4e1e1fcdff798fcd69e2aa3e"
+    },
+    {
       "id": "telemetry-feedback-summary-targeting-a-recording",
-      "sha256": "ec01e1dc330a8b9e5e6b37423010cd2d2bf9f66c40ac9f8ad568b7be5a07e4a6"
+      "sha256": "29280ab535e8686976a3f9d1013b796216199d7b18777c901de9a7f0c36aa6d9"
     },
     {
       "id": "telemetry-feedback-tombstoned-conversation",
@@ -326,11 +334,11 @@
     },
     {
       "id": "telemetry-feedback-unknown-kind",
-      "sha256": "aef7857d9a30f048de9e4f2c3c3fa963625cefdd635f181910be0807a9167561"
+      "sha256": "c866bf53cc328b9563f5f715cdc14e16f8aa2ec82181fb2df910e1d8f26f2a16"
     },
     {
       "id": "telemetry-feedback-value-zero",
-      "sha256": "36cb39ca90e27ff01361e24cabfbb94d92d4e92ed043e79bdba5ae3cd3fdaba0"
+      "sha256": "68d1eca0e9a4239a5f7515a3806a2e13aad817e2b8c03b8800e3757587ce53d6"
     },
     {
       "id": "telemetry-fleet-accepted",
@@ -414,7 +422,7 @@
     },
     {
       "id": "telemetry-purge-expired-missing-key",
-      "sha256": "af43068a420c8eead32be92b798aeae567ada46392a4eb393f7c9640069d2354"
+      "sha256": "3ab93c776bab99268cc6b77a9caa709590991b34369ef4f21db6307cd08cd604"
     },
     {
       "id": "telemetry-purge-expired-nothing-to-do",
@@ -430,7 +438,7 @@
     },
     {
       "id": "telemetry-seal-day-missing-key",
-      "sha256": "d154f6aecf5042479276c096254bdadb0ab750e8c67044fbbd79d6bcf15dca95"
+      "sha256": "646603f442f19fd43cc494b08166256d985aaf385965bdb1e84a0a4612aa7afc"
     },
     {
       "id": "telemetry-seal-day-no-such-day",
@@ -450,11 +458,11 @@
     },
     {
       "id": "telemetry-t11-admin-create-malformed-and-unauthenticated",
-      "sha256": "5d687853a8d07eb085cffdb72d0f811f79899d03343cc69067a62c17f21acc58"
+      "sha256": "c61c0e12b7b702ff5f54248e293e6f945d7eeb82a91cd434a16fcd686443b5f3"
     },
     {
       "id": "telemetry-t11-aggregates-malformed-and-unauthenticated",
-      "sha256": "27e008aa70dc7102909e58e2db2e2d5de97c87c2e0a2e704b30d0a0cff5c88af"
+      "sha256": "ca574965d5136460d00d328326d9ffc913fd20e4415bb280b729ddf6c2a59bd7"
     },
     {
       "id": "telemetry-t12-admin-create-blank-id",
@@ -478,7 +486,7 @@
     },
     {
       "id": "telemetry-unsubscribe-write-already-opted-out",
-      "sha256": "76e97f4d9cc1f7e86d25fbc0305d65903c9e3fdc1fa79c22a89ad8c2ee0c70b8"
+      "sha256": "bee6a930e76c238642b878679d7a252d34e8a4b58b5b387ef2c2866fc70176aa"
     },
     {
       "id": "telemetry-unsubscribe-write-missing-token",
@@ -494,7 +502,7 @@
     },
     {
       "id": "telemetry-unsubscribe-write-token-has-no-expiry",
-      "sha256": "449cd3cd5aee8f5475ab4e140a9bf67d609618f9d323609fe71d52bc2bdb6c87"
+      "sha256": "f66e01201c84fdb801f0849dfb9201364f375931630e61044208d59afba843a5"
     },
     {
       "id": "telemetry-unsubscribe-write-token-without-a-dot",
@@ -502,7 +510,7 @@
     },
     {
       "id": "telemetry-unsubscribe-write-valid-token",
-      "sha256": "878380ce555d0f27eda95f86c6b5b829470956b14543344da7d04ff7cc39a249"
+      "sha256": "c97c88b89b407ee44186d5605f49f54be3d28ce0f26bea3d9729e29642192eb9"
     }
   ],
   "python": {

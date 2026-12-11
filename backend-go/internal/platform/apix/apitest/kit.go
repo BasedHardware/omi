@@ -48,6 +48,8 @@ type Deps struct {
 	// Auth adds or replaces authenticators, for a unit with its own mechanism (Developer
 	// API keys, MCP, support).
 	Auth apix.Authenticators
+	// Fences are mounted and run by the shell in the given order.
+	Fences []apix.Fence
 	// AdminKey replaces TestAdminKey.
 	AdminKey string
 	// Clock is the shell's clock; nil means the wall clock.
@@ -79,11 +81,11 @@ func (Unlimited) Take(_ context.Context, limit apix.RateLimit, _ string) (apix.C
 // Bearer returns the Authorization header value that authenticates a test request as uid.
 func Bearer(uid string) string { return "Bearer " + TestAdminKey + uid }
 
-// CallForTest returns a live Call for tenant, for an adapter's or a family's own tests.
-func CallForTest(tb testing.TB, tenant string) apix.Call {
+// CallForTest returns a live Call for tenant with optional validated provider names.
+func CallForTest(tb testing.TB, tenant string, keys ...string) apix.Call {
 	tb.Helper()
 	return apix.CallForTest(tb, apix.TestCall{
-		Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: tenant},
+		Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: tenant, Keys: slices.Clone(keys)},
 		Unit:      "apitest", Method: http.MethodPost, Pattern: "/apitest",
 	})
 }
@@ -151,7 +153,7 @@ func Mount(unit apix.Unit, deps Deps) (*Kit, error) {
 		auth[class] = recording{inner: authenticator, watch: watch}
 	}
 	cfg := apix.Config{
-		Timeouts: deps.Timeouts, MaxSeries: deps.MaxSeries,
+		Timeouts: deps.Timeouts, MaxSeries: deps.MaxSeries, Fences: deps.Fences,
 		LogSalt: []byte("apitest-log-salt-0123456789abcdef"),
 	}
 	if cfg.Timeouts == nil {

@@ -33,7 +33,7 @@ type Edit struct {
 	Values  []bool
 }
 
-// Committed carries the edited row and its server version when available.
+// Committed carries the edited row and its server version from the same commit.
 type Committed struct {
 	Fields  map[string]any
 	Version time.Time

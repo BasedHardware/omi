@@ -146,7 +146,7 @@ func usageBucket(period string, location *time.Location, start, end time.Time, r
 	case "monthly":
 		return at.In(location).Format(time.DateOnly), nil
 	default:
-		return at.In(location).Format("2006-01-01"), nil
+		return at.In(location).Format("2006-01") + "-01", nil
 	}
 }
 

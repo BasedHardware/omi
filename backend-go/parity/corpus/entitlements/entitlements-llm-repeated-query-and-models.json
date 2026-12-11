@@ -1,0 +1,128 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T03:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-entitlements": {
+        "fields": {
+          "time_zone": {
+            "stringValue": "America/New_York"
+          }
+        }
+      },
+      "users/uid-test-entitlements/llm_usage/2026-01-14": {
+        "fields": {
+          "feature": {
+            "mapValue": {
+              "fields": {
+                "primary": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "nullValue": null
+                      },
+                      "input_tokens": {
+                        "stringValue": "7"
+                      },
+                      "output_tokens": {
+                        "doubleValue": 2.5
+                      }
+                    }
+                  }
+                },
+                "secondary": {
+                  "mapValue": {
+                    "fields": {
+                      "call_count": {
+                        "integerValue": "2"
+                      },
+                      "input_tokens": {
+                        "integerValue": "3"
+                      },
+                      "output_tokens": {
+                        "integerValue": "4"
+                      }
+                    }
+                  }
+                },
+                "unsupported": {
+                  "stringValue": "ignore"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "entitlements-llm-repeated-query-and-models",
+  "normalize": [],
+  "python": {
+    "commit": "fbbdf09155dea51e52ac776018e7496a9eac7e4d",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "entitlements.llm-usage"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "period_days": 1,
+      "summary": {
+        "feature": {
+          "call_count": 2,
+          "input_tokens": 10,
+          "output_tokens": 6
+        }
+      },
+      "top_features": [
+        {
+          "call_count": 2,
+          "feature": "feature",
+          "input_tokens": 10,
+          "output_tokens": 6,
+          "total_tokens": 16
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "entitlements",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-entitlements"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/users/me/llm-usage",
+    "query": [
+      [
+        "days",
+        "366"
+      ],
+      [
+        "days",
+        "1.0"
+      ]
+    ]
+  }
+}

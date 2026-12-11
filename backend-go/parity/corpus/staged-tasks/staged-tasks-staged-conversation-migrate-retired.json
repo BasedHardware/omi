@@ -1,0 +1,138 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-1/staged_tasks/legacy-a": {
+        "fields": {
+          "description": {
+            "stringValue": "Suppressed historical row"
+          },
+          "relevance_score": {
+            "integerValue": "0"
+          }
+        }
+      },
+      "users/uid-test-1/staged_tasks/legacy-b": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "description": {
+            "stringValue": "Completed historical row"
+          },
+          "relevance_score": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-1/staged_tasks/legacy-c": {
+        "fields": {
+          "description": {
+            "stringValue": "Another suppressed row"
+          },
+          "relevance_score": {
+            "integerValue": "2"
+          }
+        }
+      },
+      "users/uid-test-1/staged_tasks/legacy-d": {
+        "fields": {
+          "description": {
+            "stringValue": "Active with old schema"
+          },
+          "priority": {
+            "stringValue": "low"
+          },
+          "relevance_score": {
+            "integerValue": "10"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/staged_tasks/legacy-e": {
+        "fields": {
+          "category": {
+            "stringValue": "test"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-1/staged_tasks/legacy-f": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "Tie on relevance"
+          },
+          "relevance_score": {
+            "integerValue": "10"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "staged-tasks-staged-conversation-migrate-retired",
+  "normalize": [],
+  "python": {
+    "commit": "35772bc7cfaf158a4954b4fa3ecc121d9e91b965",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "staged-tasks.retired"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted": 0,
+      "has_more": false,
+      "migrated": 0,
+      "next_cursor": null,
+      "restored": 0,
+      "skipped_existing": 0,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "staged-tasks",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "POST",
+    "path": "/v1/staged-tasks/migrate-conversation-items",
+    "query": [
+      [
+        "limit",
+        "100"
+      ],
+      [
+        "cursor",
+        "legacy-d"
+      ]
+    ]
+  }
+}

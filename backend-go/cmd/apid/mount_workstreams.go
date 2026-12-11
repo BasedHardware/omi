@@ -12,7 +12,7 @@ import (
 
 func mountWorkstreams(b *builder) (apix.Unit, error) {
 	store := workstreamstore.New(b.Docs, b.Clock, nil).WithAttention(workstreamAttentionConfig(b))
-	return workstreams.Unit(workstreams.Ports{Focus: store, Attention: store, Events: store, Checkpoints: store, Artifacts: store, Workstreams: store}, b.Clock), nil
+	return workstreams.Unit(workstreams.Ports{Focus: store, Attention: store, Events: store, Checkpoints: store, Artifacts: store}, b.Clock), nil
 }
 
 func workstreamAttentionConfig(b *builder) workstreamstore.AttentionConfig {

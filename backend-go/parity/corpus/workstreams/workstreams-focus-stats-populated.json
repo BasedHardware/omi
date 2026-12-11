@@ -1,0 +1,205 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams-other/focus_sessions/first": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Editor"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic focus session"
+          },
+          "duration_seconds": {
+            "integerValue": "500"
+          },
+          "status": {
+            "stringValue": "focused"
+          }
+        }
+      },
+      "users/uid-test-workstreams/focus_sessions/alternate": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Forum"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T01:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic followup"
+          },
+          "duration_seconds": {
+            "integerValue": "110"
+          },
+          "status": {
+            "stringValue": "distracted"
+          }
+        }
+      },
+      "users/uid-test-workstreams/focus_sessions/first": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Editor"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T14:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic focus session"
+          },
+          "duration_seconds": {
+            "integerValue": "125"
+          },
+          "status": {
+            "stringValue": "focused"
+          }
+        }
+      },
+      "users/uid-test-workstreams/focus_sessions/legacy": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": ""
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T08:00:00Z"
+          },
+          "description": {
+            "integerValue": "42"
+          },
+          "duration_seconds": {
+            "stringValue": "61"
+          },
+          "id": {
+            "stringValue": "old"
+          },
+          "message": {
+            "integerValue": "3"
+          },
+          "status": {
+            "stringValue": "unknown"
+          }
+        }
+      },
+      "users/uid-test-workstreams/focus_sessions/prior": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "Editor"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic focus session"
+          },
+          "duration_seconds": {
+            "integerValue": "720"
+          },
+          "status": {
+            "stringValue": "focused"
+          }
+        }
+      },
+      "users/uid-test-workstreams/focus_sessions/second": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "News"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic distraction"
+          },
+          "status": {
+            "stringValue": "distracted"
+          }
+        }
+      },
+      "users/uid-test-workstreams/focus_sessions/third": {
+        "fields": {
+          "app_or_site": {
+            "stringValue": "News"
+          },
+          "created_at": {
+            "timestampValue": "2030-01-15T02:00:00Z"
+          },
+          "description": {
+            "stringValue": "Synthetic followup"
+          },
+          "duration_seconds": {
+            "integerValue": "50"
+          },
+          "status": {
+            "stringValue": "distracted"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-focus-stats-populated",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.focus-stats",
+    "D1"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "date": "2030-01-15",
+      "distracted_count": 3,
+      "distracted_minutes": 3,
+      "focused_count": 1,
+      "focused_minutes": 2,
+      "session_count": 4,
+      "top_distractions": [
+        {
+          "app_or_site": "News",
+          "count": 2,
+          "total_seconds": 110
+        },
+        {
+          "app_or_site": "Forum",
+          "count": 1,
+          "total_seconds": 110
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/focus-stats",
+    "query": []
+  }
+}

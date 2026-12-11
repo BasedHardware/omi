@@ -2,10 +2,8 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [],
     "redis": {}
   },
@@ -29,7 +27,7 @@
       ],
       [
         "redirect_uri",
-        "http://localhost:51000/c\u00e4llback"
+        "http://localhost:51000/cällback"
       ],
       [
         "state",

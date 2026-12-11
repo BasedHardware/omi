@@ -1,5 +1,22 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "$text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say>Invalid destination number format. Goodbye.</Say></Response>"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/xml; charset=utf-8"
+    },
+    "status": 200
+  },
   "given": {
     "clock": "2025-12-10T21:38:49Z",
     "faults": [],

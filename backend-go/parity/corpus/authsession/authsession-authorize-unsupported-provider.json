@@ -2,22 +2,40 @@
   "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
-    "faults": [],
     "firestore": {},
     "id_seed": 7,
-    "objects": {},
     "providers": [],
     "redis": {}
   },
   "id": "authsession-authorize-unsupported-provider",
   "normalize": [],
-  "python": null,
+  "python": {
+    "commit": "2939b9cb09775106d09ccfb3cd8ddb427719789c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "authorize.provider",
     "A10"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "detail": "Unsupported provider"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 400
+  },
   "unit": "authsession",
   "when": {
     "headers": [],

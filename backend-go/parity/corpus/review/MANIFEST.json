@@ -1,0 +1,145 @@
+{
+  "cases": [
+    {
+      "id": "review-open-loops-coerces-card-fields",
+      "sha256": "ea702c77499a5e20fdc4c0a47c097fafe83394292176faf287d2ebe08a4f0fec"
+    },
+    {
+      "id": "review-open-loops-completed-answered",
+      "sha256": "4d92aae45be6b42cfaff0eadf563a30f1a061449a7f8ae2fe12cf624d2aeff99"
+    },
+    {
+      "id": "review-open-loops-completed-empty",
+      "sha256": "2af53a8ac7a44e735c732cd9ee77c5926b1cb0234855afec7c0bf8a271edf8c1"
+    },
+    {
+      "id": "review-open-loops-corrupt-envelope",
+      "sha256": "a30d21699ad3f7af117cc58df84f1aee468aed7a1da439696a093ea4a5e38def"
+    },
+    {
+      "id": "review-open-loops-deleting",
+      "sha256": "8c0493cd1edd67160727734d68023f441ef5a23009b236341950663935a47669"
+    },
+    {
+      "id": "review-open-loops-empty",
+      "sha256": "03ba800a0012eb1bb56a042cb814e7cd271a090371248b68a33ee10e804ea48c"
+    },
+    {
+      "id": "review-open-loops-encrypted-legacy-numbers",
+      "sha256": "595ceffd1ed9f06b7df56e2e7bd298bd3473b7dd6fdcda1213eb1f8f425b80b9"
+    },
+    {
+      "id": "review-open-loops-encrypted",
+      "sha256": "8d4c69f5c6367e5b47cf37aacb1d3f2f6e40952376557af770f6206fd78f3699"
+    },
+    {
+      "id": "review-open-loops-fallback",
+      "sha256": "827c1edbec926a82aa16b0e8a9fc41dbd57791eb3023631a8be7d87a6945dcbb"
+    },
+    {
+      "id": "review-open-loops-invalid-profile-utc",
+      "sha256": "023fc9ef4d2cffe21fa87281feafcbe7bc25bb23661864bcf829ccbbc60693ce"
+    },
+    {
+      "id": "review-open-loops-local-zone-uses-profile",
+      "sha256": "c433d0a920c3ba2c949ef653b4a6fa5f9c1b8c461e968288bd23847559973384"
+    },
+    {
+      "id": "review-open-loops-malformed-auth",
+      "sha256": "ae8d3d82b5b14ff5a490cd89eec300d4f19f4d5e358de0c0224c46b3966f6937"
+    },
+    {
+      "id": "review-open-loops-malformed-card-row",
+      "sha256": "014b8684827b284214664a799a8513f44004c717a25ca3e29579e582d11cd6c5"
+    },
+    {
+      "id": "review-open-loops-noon-pending-limit",
+      "sha256": "9347e2e8421f1c6aed98160ac27b02e67ad148985a7f766dd62bd0f14c471330"
+    },
+    {
+      "id": "review-open-loops-profile-zone",
+      "sha256": "b6c03f700c81fb7f3f612d9036939e65ecaf519fc77a8229df0d662c257d4ed9"
+    },
+    {
+      "id": "review-open-loops-request-zone-overrides-profile",
+      "sha256": "cf899e29deb79088fa22b78bb2d321fe8c66eea09ac3ca17e060406590b794ec"
+    },
+    {
+      "id": "review-open-loops-timezone-too-long",
+      "sha256": "88b972e88ec8456781b5ae9c59ea27f2fdf63819857b88586e4d10dc0416fbfd"
+    },
+    {
+      "id": "review-projects-coerced-control-generation",
+      "sha256": "cd87ba69a983c79d097856a4e4c66c889a2705e836ede0eb7715719e08a720f2"
+    },
+    {
+      "id": "review-projects-empty",
+      "sha256": "9be16972449b7c3714596ddba077a200177d675690db0484221a717bc5b1534d"
+    },
+    {
+      "id": "review-projects-first-500-before-filter",
+      "sha256": "e4643fed7aae8e892ba6d763294cef471101607d863ec8a2df16c93137fdc916"
+    },
+    {
+      "id": "review-projects-generation",
+      "sha256": "5bb6420a8782312221318b02b4aac82ff0a02f91eebb336478e4889faba2cd9e"
+    },
+    {
+      "id": "review-projects-invalid-control-extra-field",
+      "sha256": "f911741c12cfe147fe56d6a8838498326376286bd6afc6babe8425c7cf49cde6"
+    },
+    {
+      "id": "review-projects-invalid-control-mode",
+      "sha256": "78c25533b5c39415b5a296e544f5e766861fcde6029fd49530c0a7940715e40a"
+    },
+    {
+      "id": "review-projects-invalid-title",
+      "sha256": "8ce65f9416e64f847347daa19038a7cdd4efed3aacb4d27816ed4a1d7ba70656"
+    },
+    {
+      "id": "review-projects-invalid-type",
+      "sha256": "5326463e354dfef5257d3c0389e3b7c79ad60877522acf69c32230e5dc7056f6"
+    },
+    {
+      "id": "review-projects-last-type-wins",
+      "sha256": "3eb4289acaf2efeb67863186b8a654c38a2177c403313edd04918d21374a157f"
+    },
+    {
+      "id": "review-projects-legacy-default",
+      "sha256": "a527dfd4242afee449805238ff535fe16c9f165384281dcb38b6465ccb6875a9"
+    },
+    {
+      "id": "review-projects-missing-auth",
+      "sha256": "8fc87a1b7582e8421223dfa930a1ff0f0d07fc2cdc050eeea29cfe53d93842d2"
+    },
+    {
+      "id": "review-projects-missing-type",
+      "sha256": "7c87e72530c7477c89880bb7aa1fcf39d156ded846686cb8a06c2c477397c1ef"
+    },
+    {
+      "id": "review-projects-negative-control-generation",
+      "sha256": "18303871c7d83f717d349fea652f236c1e8301f8e546e21e828f24a1fa8f792f"
+    },
+    {
+      "id": "review-projects-overflow-control",
+      "sha256": "0c59dc775dfa3633d8e2e9ab2d7d686a917783623b2a3e1732abea6a6b7c8406"
+    },
+    {
+      "id": "review-projects-pending-deletion",
+      "sha256": "a321468567f51ca2a3640bde743e782fad1f087bd1711d44634b19603f452ecd"
+    }
+  ],
+  "python": {
+    "commit": "a95989ef8b3aa97698f5a9ef522f01a986c0142d",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/open_loops.py": "ea274ff4127a4adf635a5e71ee019fc7633302ae84ad3cdb3841583b888e7f45",
+    "backend/database/task_intelligence_control.py": "ecac3caee3da662969d0525bc0db9a0ee9694d5154118ddf4b2917dc22a890b2",
+    "backend/routers/review.py": "46a358319944871689e7117e45eee781bac5a36e3538a665f6cf1cd59e1e145d",
+    "backend/utils/entity_pages.py": "9e112c5f1d34a96dcb27b45262a5eb8ca85b8fd5db7df05b7aaf68691b92ef08",
+    "backend/utils/open_loops/service.py": "ff0591597d23869afbc2400da8c11ec53f4c245575da2b706f6915468ef2be2b"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "review"
+}

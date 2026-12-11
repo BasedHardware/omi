@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// pythonVectors is written by backend/testing/go_port_vectors/gateway_http/gen_rule_vectors.py
+// pythonVectors is written by backend-go/parity/go_port_vectors/gateway_http/gen_rule_vectors.py
 // from the Python gateway's own functions. Nothing in it is typed by hand.
 type pythonVectors struct {
 	Auth []struct {

@@ -11,7 +11,7 @@ erased (``cap_hold_recovery.finish_handoff``, driven by the same sweep).
 Paid exactly once: a hold that legacy recovery already started spending on (any piece receipt or
 processed path) is not eligible; it finishes on the legacy path during ``draining``.
 
-This module imports nothing from ``utils.sync.pipeline`` (C11 keeps the neutral helpers elsewhere).
+This module imports nothing from ``utils.sync.legacy_segment_core`` (C11 keeps the neutral helpers elsewhere).
 """
 
 from dataclasses import dataclass

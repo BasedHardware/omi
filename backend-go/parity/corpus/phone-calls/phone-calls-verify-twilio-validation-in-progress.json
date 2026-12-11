@@ -1,5 +1,35 @@
 {
-  "expect_go": null,
+  "expect_go": {
+    "body": {
+      "detail": "A verification call is already in progress for this number. Please answer the call and enter the code."
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 7,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "d315fef9b24fc4753a24a4e3e3c9f7e544aa30258ffbc904994835dd1c88f66a",
+        "lane": "twilio.caller-id.validate",
+        "method": "POST",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "twilio.caller-id.read",
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 409
+  },
   "given": {
     "clock": "2025-12-10T21:38:49Z",
     "faults": [],

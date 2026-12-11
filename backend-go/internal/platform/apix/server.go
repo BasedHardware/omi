@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,8 @@ type Config struct {
 	// TrustedProxyHops is how many proxies in front of the server append to
 	// X-Forwarded-For. Zero uses the connection's remote address as the client address.
 	TrustedProxyHops int
+	// Fences are checked in this order after authentication and the deletion gate.
+	Fences []Fence
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment
@@ -128,7 +131,13 @@ func New(cfg Config, auth Authenticators, gate Gate, limits Limiter, reg *promet
 	if cfg.DrainDelay < 0 || cfg.ShutdownTimeout < 0 || cfg.TrustedProxyHops < 0 {
 		return nil, errors.New("apix: Config has a negative duration or hop count")
 	}
+	for _, fence := range cfg.Fences {
+		if fence == nil {
+			return nil, errors.New("apix: Config.Fences contains a nil fence")
+		}
+	}
 	cfg = withDefaults(cfg)
+	cfg.Fences = slices.Clone(cfg.Fences)
 	m, err := newMetrics(reg)
 	if err != nil {
 		return nil, err

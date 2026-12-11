@@ -183,5 +183,5 @@ func allHex(s string) bool {
 			return false
 		}
 	}
-	return s != ""
+	return true
 }

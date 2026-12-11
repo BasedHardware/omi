@@ -12649,12 +12649,18 @@
     "homeSampleConversationLine1": "Добры дзень, гэта стаматалогія. Нам трэба перанесці вашу чыстку ў чацвер.",
     "homeSampleConversationLine2": "Пятніца можа падысці. Я праверу і ператэлефаную.",
     "homeSampleConversationLine3": "Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Загрузіць усё",
     "captureCheckSttKey": "Праверка API-ключа",
     "captureSttAudioRefused": "Частка аўдыё без транскрыпцыі",
     "capturePhoneWarm": "Тэлефон нагрэўся, паўза",
     "heldAudioWaitingTitle": "Чакае апрацоўкі",
     "heldAudioWaitingStatus": "Чакае апрацоўкі",
     "heldAudioKeptNotice": "Захавана на вашым тэлефоне. Нашы серверы трымаюць яго 60 дзён.",
-    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз"
+    "heldAudioUpgradeToProcess": "Абнавіце, каб апрацаваць зараз",
+    "deviceCalendarTitle": "Каляндар прылады",
+    "deviceCalendarConnectBody": "Сінхранізуйце календары з гэтай прылады для нататак паседжанняў і чату.",
+    "deviceCalendarAccessOff": "Доступ да календара выключаны. Уключыце яго ў Параметрах.",
+    "deviceCalendarNoCalendars": "На гэтай прыладзе няма календароў.",
+    "deviceCalendarOnThisDevice": "На гэтай прыладзе",
+    "deviceCalendarSynced": "Каляндар сінхранізаваны"
 }

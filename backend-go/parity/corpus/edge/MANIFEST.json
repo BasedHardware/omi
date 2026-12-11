@@ -1,164 +1,208 @@
 {
   "cases": [
     {
+      "id": "edge-flags-empty-surface",
+      "sha256": "0ecfa2a5be09b3c9a4b8193769b409f90fa256d843b93bd87d0cabd246be5528"
+    },
+    {
       "id": "edge-flags-missing-surface",
-      "sha256": "43e4f00cfb9c8c36f75df726a6798e8f4f373ebd2ccb50dab7835374a80bd04a"
+      "sha256": "b8c8c8cd1fe7e4ab2f820acf3a40dbb7bffda44495f8b2a1f3b3dea2c2b31f55"
     },
     {
       "id": "edge-flags-unconfigured-store",
-      "sha256": "0524c7384f797d16df7a85a4145a7eafccd471542406038f890b138ec812a35e"
+      "sha256": "8ef7d0ee7b235e01d4a4f906b8a1740f639e7a29f32009539590cb2cdbe0480d"
     },
     {
       "id": "edge-flags-unknown-surface",
-      "sha256": "915e455aa5f3f7715bd227a6d2f457a1d517735c9d8fd7d84c2118d7981f144b"
+      "sha256": "3d6ffc7c58e43988f655e318046c38427bb4c8a0904979bb8fe7da4915860a7e"
     },
     {
       "id": "edge-health-get",
-      "sha256": "0c3b1b2235156b78231168e5b458a4fa03d3f87ccd1b78a4672c1a37ed242052"
+      "sha256": "c218c7437610f247a6e070d22174239b69dde45b8036ddde586e9bc7b7ebc4eb"
     },
     {
       "id": "edge-health-head",
-      "sha256": "e2282ae395bd376fb32d564f32bcda17989607dfdc02ebc56c4f4607f3e7699b"
+      "sha256": "ff355101bed4c6a0dcf4efd651f508c15fa2602221fa291dbb0b7db2c7642e7a"
     },
     {
       "id": "edge-metrics-no-token",
-      "sha256": "c99080ad71af6e359d833029d0f78498f52fcd2c1c28b7b43b37c40bf78600a2"
+      "sha256": "17a6788078931812ec12aa59ce5e78d581048cc3733f2982bc4dbd27bb21d20e"
     },
     {
       "id": "edge-metrics-wrong-token",
-      "sha256": "a8a633e1e2cb47a04896ebbccb562e0735ca8261b7b2938b259f5631d945cc78"
+      "sha256": "596b12e68ec61d263c074511160f64884e3aaee406dec86585254e85155d9f61"
     },
     {
       "id": "edge-openapi-flags-windows-surface",
-      "sha256": "d31163f016a7dfaeadc6cc93ebaddc8b08f3be3b28fa7b99f37131de787ca4a7"
+      "sha256": "148969f06f7c8216d9c07dc7dbdb79239e05c2192f7935d73c61d45652beef89"
     },
     {
       "id": "edge-openapi-outcome-push-channel",
-      "sha256": "c63babb7ff834c061b52e0e67142ad615d76ab6e765d4b14da137af5875832f7"
+      "sha256": "d6c0eda03b9438db8946f86b57796141f35af99202b601231e14bb572c05988e"
+    },
+    {
+      "id": "edge-proactivity-feed-above-maximum",
+      "sha256": "d9486b695ca29748e827e8594cb4567060a7878f6ce555033a64ff54793f7250"
     },
     {
       "id": "edge-proactivity-feed-defaults",
-      "sha256": "e1579b2c37ecd3ee0d243306db0ca9228bf5f64e1557445c8e6f871207db181a"
+      "sha256": "e04d01cf221f20824da8405a5da78aa5ca142e88e4503cd41cdbe522b4a4cc7b"
+    },
+    {
+      "id": "edge-proactivity-feed-empty-limit",
+      "sha256": "67bfd42b9a5fc739dd7b2c0585562e7cbfdc9d8eb80a6a88ca13a0d1a210ab47"
+    },
+    {
+      "id": "edge-proactivity-feed-last-limit-at-maximum",
+      "sha256": "0c7573c9c499c7d2f954cb544831e71661dfe7782ce7e8ec0f5969803053db74"
     },
     {
       "id": "edge-proactivity-feed-limit-and-cursor-invalid",
-      "sha256": "87342f8779b5bdba7f0a1234da2d324ac18844f3092b78002c1492bb456be24e"
+      "sha256": "00b6e6b6f8b715fb212907f255674c15893dcaccc5a313bf82acf698924c5998"
     },
     {
       "id": "edge-proactivity-feed",
-      "sha256": "fdb70e35ddb824b3760f71111d30523a979e403ec4b697dc01ce7f7549e88342"
+      "sha256": "3af73867362f84b529b701b1cce0fa2b499ec90e7c53041d7728d83a7a26385d"
     },
     {
       "id": "edge-proactivity-outcome-braced-uuid",
-      "sha256": "b59a5954ba13470ff9061a91f0fb1ff9fd3b79b1f58088062b59d41ff913ee86"
+      "sha256": "b94ee4076f4772bad130abc2ab8f6c57f84d0f74f86db22f3e54cde21eeaa78d"
     },
     {
       "id": "edge-proactivity-outcome-deleting-owner",
-      "sha256": "2661b557404393896c5a25ad5b3d3b7eb4991c0a1cd803e25e5621b1d87f44a1"
+      "sha256": "dd1784430940535da61d0dcea78c2fc8dd4f872883ae6299c7012ec7baaf157d"
     },
     {
       "id": "edge-proactivity-outcome-item-id-encoded-slash",
-      "sha256": "93a3ae55fbdcd7f188d1e874bff8ae8f8b2ee57d1337ee1fd0a1c57185bffd4b"
+      "sha256": "4fa959713ffb98efdf1729c50bc197cf33555087ae4a47afd384766789d0608b"
     },
     {
       "id": "edge-proactivity-outcome-missing-and-extra-fields",
-      "sha256": "44786541f3aafda9ce6c44d783607a74fbbd2e95be1dd1f4836ada5b89d9d1dd"
+      "sha256": "0178e309e78c10260f491c5fe5a69fca553a704fc74c819d87349a0792551f67"
+    },
+    {
+      "id": "edge-proactivity-outcome-null-id-and-invalid-channel",
+      "sha256": "6c933ab6d3f4d941eed245400685f81189773d35660b7af7af623f8a5423b318"
+    },
+    {
+      "id": "edge-proactivity-outcome-text-body",
+      "sha256": "0a054c425806b1a757f9d216f70fca85073daae24928087a16ca02af66ca8a63"
     },
     {
       "id": "edge-proactivity-outcome",
-      "sha256": "2716a11404dd871169338925ea7b7a78b8adc4ea5b6ab32d1985e2059c8ed0a4"
+      "sha256": "ee14f1b8448f26e863901f116745866ef00dbe5f7d79833f30b958ab6820cba3"
     },
     {
       "id": "edge-retired-bad-token-before-bad-query",
-      "sha256": "877bc01b9ef543941ba6958d89734d202b0ad4e88d1e83ba5c9d0e06b5845d99"
+      "sha256": "dfd4e07e245c3d831b1c1c9e2538920712737e9294ec7585579dcf2046640561"
     },
     {
       "id": "edge-retired-frame-image-generation-not-integer",
-      "sha256": "772f713accbc8b6b5c46752b099fd96696cd7ffe67152edcb7739783487ce61e"
+      "sha256": "560a4d2deb72ce3f1f9e2a842682a553b0935ed9353d072fc2a7b4e25d140978"
     },
     {
       "id": "edge-retired-frame-image",
-      "sha256": "ca47e0ba946b531f694cab6a37d16a9cd78f395a29d1896ccec6fcda02ad2213"
+      "sha256": "2eaba35515c817d1c21672fae73a5c449a0f50c99352b34f9ffe8ce57b8b04d0"
     },
     {
       "id": "edge-retired-memory-use",
-      "sha256": "e3ca11e581f5926b2684349499b4cb3d3721fa949abe4c98ed52202c345e84a0"
+      "sha256": "e5416116d0c2c776de3d2f85ef6cf8d4537c7b88467f7c4d1382f34091ac0ae7"
     },
     {
       "id": "edge-retired-mirror-snapshot-page-size-not-integer",
-      "sha256": "8789450d4f907a031bc047d293c0b34b5b0562516d84357eda2a593ad721e71d"
+      "sha256": "a6eba2fe3322085f0cca8ce04bf4b7458601c8a7523cf5122076ae79904822ff"
     },
     {
       "id": "edge-retired-mirror-snapshot",
-      "sha256": "925a14a2e009b4b545de3cb1e896be2a8b88a718f54d9bf8e57b257ca12cd183"
+      "sha256": "b446bf051950221faada71f733166668fb2a70a1cc6ef93c1b473528ffa3465f"
     },
     {
       "id": "edge-retired-no-authorization",
-      "sha256": "b0c9bffda06e25394b4650d869aeb10ee1fc876b6e25b231ef28e979a497eeb2"
+      "sha256": "52eb20e2ea5748dee74e9fef06069ec4c9f5113a1aedd7c69e2ece2b5c30dbf7"
     },
     {
       "id": "edge-retired-proactivity-reservations",
-      "sha256": "4d7ae00530741fc1a6afacbe7520122848b7f7a324e418ec03719119421b020b"
+      "sha256": "6b672d6c680e5a4369af5bb56cb1c23849ad6fcbf342b46800f27d371faa2c7c"
     },
     {
       "id": "edge-retired-prompt-snapshot",
-      "sha256": "181d2e854d6f07dc8cfbdc790a4e84f10e554de6a5a1959112ff76a4b36843b3"
+      "sha256": "1153530d46cecca3a0ef5612f9d2d64dfcababc1e07fa46a823108bc6caf2183"
     },
     {
       "id": "edge-retired-rollout-decision",
-      "sha256": "641875804306eca861738672229afe35c8aeb2455e707a901bc221f43625d801"
+      "sha256": "82cd6677c6529ee827e247cca7a617147597f3f7dff1604cd9bee91071f50dab"
+    },
+    {
+      "id": "edge-retired-trigger-feedback-ignores-invalid-json",
+      "sha256": "3577245bd7341f46cd7ada4f535102befb871dc379f2ad7671de811d21b9c7e1"
     },
     {
       "id": "edge-retired-trigger-feedback",
-      "sha256": "4ca26fedf163eb2be1f400ce1ddabd83b598dd0774a940de6947e7d7ab6bac19"
+      "sha256": "0423b66d0f932f8daa14cbbb0b0bd1437ffcb92a2d419dfc81364890d0710781"
     },
     {
       "id": "edge-retired-trigger-snapshot",
-      "sha256": "49f31e54cfa9b25754fd5f00d0674f66ecdda6258a2473e447030bdfbee6c3e7"
+      "sha256": "e965ea6aa385572c5b425820141121f75aa8bcdbe836ff5eb20d93ebb09f8ae2"
+    },
+    {
+      "id": "edge-static-map-cache-at-zoom-zero",
+      "sha256": "5cc7420d5f61d93d44709b745b88d69e8291c5ce91616374a10ae64a45789d26"
     },
     {
       "id": "edge-static-map-cache-hit-unsorted-pins",
-      "sha256": "5108faefee848a2bfe940735696e5f303cf77231e1bf0ff203842bf83b049454"
+      "sha256": "79b0303d4a6f52e658e7d1cdb7dbfd711908c73aa4459b33d28f7e4610abc4a8"
+    },
+    {
+      "id": "edge-static-map-cache-outage-without-provider",
+      "sha256": "2519947481a9b8d850fd1c0b8f65dfa7173cecede3068800663d7e2dc28e2c6c"
+    },
+    {
+      "id": "edge-static-map-default-theme-at-minimum-size",
+      "sha256": "5d4a861fd924815e0d592753629cc516bcaf4b2458fe16cc769bbc572de2c25d"
+    },
+    {
+      "id": "edge-static-map-invalid-dimensions-and-theme",
+      "sha256": "be8aeb8cf0de5d0c4998ea45fa93c96986269659c219786b2d041ce00aafa41a"
     },
     {
       "id": "edge-static-map-invalid-theme",
-      "sha256": "e8f397a14bbf818c7c5bf2030666d224806b23787c5970c036a0a96988d81697"
+      "sha256": "c554dd444cccad6b7e8f7bb9c03f29d52514bd1252706126b0cac3877e245cff"
     },
     {
       "id": "edge-static-map-malformed-pins",
-      "sha256": "6c90834d2ba49e2267258d63a82ce44debecd30b7c618909573506a0945d3929"
+      "sha256": "521dfa1d3d1b689c95a923aa976935c39fd0ac081b13be70924a5bad31f39348"
     },
     {
       "id": "edge-static-map-missing-parameters",
-      "sha256": "36e8bcd7ae13a430ef668c69eb8f3f79466286ab0fe4d758c08412bb75274d50"
+      "sha256": "71a762b04d938b91b7d4bc25d4866440454966368b39e88d9bb4b5b4fc4e29f1"
     },
     {
       "id": "edge-static-map-pins-do-not-fit",
-      "sha256": "8f91ae74db0b67e975c80795bcdc5b615893574eb1e36ad6e40cfda5a5ceed85"
+      "sha256": "836c9357f7c8d490b034feb46fb1ee306be94802f4808f04e901ccc6c3056e43"
     },
     {
       "id": "edge-static-map-pins-non-ascii-digits",
-      "sha256": "9891a22dfa9516e0f5e49b20dea749f4828bfe6525c2e067dd6269528ee88021"
+      "sha256": "9d79b85195b7fa74b7854d0279b08ac0004ee35fbdd2b776d6aaa56d54a21c7e"
     },
     {
       "id": "edge-static-map-size-out-of-range",
-      "sha256": "bf41a7841fd23221a031fc6593dc51942e70242c7acd04a78b6d261489a956c5"
+      "sha256": "126ae1c9fc95ab20275e706083cc6018758db0dd6093b3e8395fa37638045692"
     },
     {
       "id": "edge-trends-category-without-id-skipped",
-      "sha256": "3baa16bdbfb6f21434db4713309b61c5b3c991834d819f2eb48720ca4f4499a0"
+      "sha256": "ad3312895ae51fca6b320f516860876e9acbd45a72657dc4b4f9c37364c225ba"
     },
     {
       "id": "edge-trends-empty",
-      "sha256": "2ae95edbd6cfb12cd151535e14c30b45124c3fd2766cd018d4a233e744c55d1d"
+      "sha256": "b370f1e95e268744591ca124f6c797073d2a35a570668f9754764dc5342f68d0"
     },
     {
       "id": "edge-trends-populated",
-      "sha256": "7aecf4112bec494f559e6012121a3a3e7d6660546b0a7ce393a4bcdd6d72c75a"
+      "sha256": "e24761702154826a677fe96fead1e36a8036f1d0e432e30a62d7f3bb5ba76d7e"
     }
   ],
   "python": {
-    "commit": "9551c1fd617fe71879f7b6fdfc17b40721abcb8a",
+    "commit": "fe2dd0e09b007c895aaaf6460646dcd20562b77f",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
@@ -172,7 +216,7 @@
     "backend/routers/retired_app_client_contracts.py": "fbd8f8d97feb794ae80e5183b5475647012da31dac3d2349ddf87e9382b71209",
     "backend/routers/static_map.py": "aba4be71eafdef037c4b347c6b44182d5d63b750cf23ca51646e087655c8a329",
     "backend/routers/trends.py": "5e207bd10de4fabc6adcbf3ec2e47ef20134da112300aa59e8b2d885f578b27f",
-    "backend/utils/omi_flags.py": "c966381474e068fa3b35d639a2362d26e6f151d7de9c334d4fdb73b41d366f07",
+    "backend/utils/omi_flags.py": "b7bc0177feabd93b7eef20af7e2dae18e7c32a9a8ab40bf2d8de22b98e4d7fc0",
     "backend/utils/static_map.py": "efdb41f3cdc0de29f2b5f2c9d1f53d2332d32b1e2b2a04570e836a4908ed0a24"
   },
   "schema": "parity-manifest/v1",

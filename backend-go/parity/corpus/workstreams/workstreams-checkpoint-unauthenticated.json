@@ -1,0 +1,93 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {
+      "users/uid-test-workstreams/workstreams/thread": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2030-01-14T23:00:00Z"
+          },
+          "latest_event_sequence": {
+            "integerValue": "4"
+          },
+          "objective": {
+            "stringValue": "Deliver a test artifact"
+          },
+          "status": {
+            "stringValue": "open"
+          },
+          "title": {
+            "stringValue": "Synthetic thread"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      },
+      "users/uid-test-workstreams/workstreams/thread/continuation_checkpoints/checkpoint_b9a532e97e3f63e7ce9e907cd20fdc12": {
+        "fields": {
+          "checkpoint_id": {
+            "stringValue": "checkpoint_b9a532e97e3f63e7ce9e907cd20fdc12"
+          },
+          "context_summary": {
+            "stringValue": "Synthetic continuation"
+          },
+          "last_event_sequence": {
+            "integerValue": "3"
+          },
+          "runtime_id": {
+            "stringValue": "runtime"
+          },
+          "updated_at": {
+            "timestampValue": "2030-01-15T12:00:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "thread"
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "workstreams-checkpoint-unauthenticated",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "workstreams.checkpoints"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Authorization header not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "workstreams",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/workstreams/thread/checkpoints",
+    "query": []
+  }
+}
