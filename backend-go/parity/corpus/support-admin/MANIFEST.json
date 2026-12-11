@@ -1,0 +1,157 @@
+{
+  "cases": [
+    {
+      "id": "support-admin-chunk-after-cursor",
+      "sha256": "de78b2247c4bc21012a1358ecc10b4fb7aa1e91cf6cc8dc1f7a4aacbeec5c8cb"
+    },
+    {
+      "id": "support-admin-chunk-first-page",
+      "sha256": "83888f9dc2ba50193d73e5a2fda59f87fe14a1363737d6c9c59897682aae3d80"
+    },
+    {
+      "id": "support-admin-chunk-target-empty",
+      "sha256": "7aeaeea51c1d272918f89ceb046f8c446a20584cf77ca12bc3151834acf296f5"
+    },
+    {
+      "id": "support-admin-chunk-window-negative",
+      "sha256": "a41407bfdf19ceba94a6b8bb3eccb10e1244fc771f0a618ca2073c484f632fa9"
+    },
+    {
+      "id": "support-admin-device-ticket-found",
+      "sha256": "11e0d0b0d93d51b2ff4384f7cc5813e4cc024ebbec536ae591e55040037eae17"
+    },
+    {
+      "id": "support-admin-device-ticket-invalid",
+      "sha256": "23878bca375c62b8f165c99b7a344cdabeface57dca00628e38bdbe37246a7fd"
+    },
+    {
+      "id": "support-admin-device-ticket-missing",
+      "sha256": "08cf401f193d32c0e2b3ad70f53e6614402134c6b365ffb3bd58a5daf09fe6d2"
+    },
+    {
+      "id": "support-admin-fair-use-case-found",
+      "sha256": "a0bf176d52998a74abff9dc06897509b55f4587daed1fcdea9f94a4d353fdf03"
+    },
+    {
+      "id": "support-admin-fair-use-case-missing",
+      "sha256": "9e3b0c39329c8816f70e8476bf12d0931e3ec2f96de257d0407938e1a394cadb"
+    },
+    {
+      "id": "support-admin-fair-use-case-unverified",
+      "sha256": "abee3e9aa82d0f6dc9702a8f7fd345b6a28640056c51a2caeb1413b2883e4099"
+    },
+    {
+      "id": "support-admin-fair-use-public-active-window",
+      "sha256": "7d76bea7bae5b3f1f25f66e4c45ae6155b2b890ea81285e120a4ece92a48c1b0"
+    },
+    {
+      "id": "support-admin-fair-use-public-found",
+      "sha256": "82d9d094faf2c0231688d6cf16f9c20dd94972a923c72d57ac5c5847bdb48b11"
+    },
+    {
+      "id": "support-admin-fair-use-public-missing",
+      "sha256": "a61b75b87d404758e1ad71a56839a2e984a34a54bdcce5296dbb5ae8e8436c36"
+    },
+    {
+      "id": "support-admin-fair-use-self-deleting",
+      "sha256": "6522f289e034bdc1521b0df6393e062bcfad6197c154856b7f91df2b410433db"
+    },
+    {
+      "id": "support-admin-fair-use-self-denied",
+      "sha256": "033696269d1ea2d6fcdf5109fb987aa03e34a8772c1577a970cdc5fb23ca34f6"
+    },
+    {
+      "id": "support-admin-fair-use-self",
+      "sha256": "9a3c371c820525ea7cbe2496dac5c4aa28eb78230098849509c027457a1bb0aa"
+    },
+    {
+      "id": "support-admin-fair-use-user-found",
+      "sha256": "ff7020ba16f42ea67c6bc5ac66e1e26d1572a1e6baf4e6dfb54c7be01f8c886e"
+    },
+    {
+      "id": "support-admin-feedback-context-missing",
+      "sha256": "4a48b21ca7b6b6eb8ad1f513b9d78870160adfa98d73b6ebffb5ab0b3a8548c6"
+    },
+    {
+      "id": "support-admin-feedback-context-target-deleting",
+      "sha256": "9280ceb18b9135fbe64d7600120c820c84356be40dbed542d4f9962d48b63e08"
+    },
+    {
+      "id": "support-admin-feedback-report-dates",
+      "sha256": "e48acf52049d6bbe547613bc3672fa6fe9d75f9bb746a4c006a58582d700deec"
+    },
+    {
+      "id": "support-admin-feedback-report-found",
+      "sha256": "d339e9a4c4903498aad75388c18b6038152a3b5ae74a69a8369a840e1ec2fc6f"
+    },
+    {
+      "id": "support-admin-feedback-report-invalid-date",
+      "sha256": "dd01eb3617336430b4399b8263b7e8660dec722326ec5dd2c7d2b2a1bbb93bfd"
+    },
+    {
+      "id": "support-admin-feedback-report-missing",
+      "sha256": "1bb0cd56350792b867a292b9c20b73514f8ae0943c788ceb5ec39440d4a16de0"
+    },
+    {
+      "id": "support-admin-flagged-filter-and-clamp",
+      "sha256": "7957a3d24c4efe06ca560d8ab441d629c92738cf4311b700dd9a5cf111d1d5e8"
+    },
+    {
+      "id": "support-admin-flagged-invalid-limit",
+      "sha256": "52fb03d38aee50dcd026e050838da6b9b9b158709a0cf434495c0846add1c7ec"
+    },
+    {
+      "id": "support-admin-invalid-admin-key",
+      "sha256": "98f400dbf32def19e9a75b79bd2d12e0faec07508d9ec75f284aa46aa49a378f"
+    },
+    {
+      "id": "support-admin-support-lookup-audit-no-email-hash",
+      "sha256": "1d95f3791d9f8296380e6ad09606c7829534a814c0e8ce096b1963946c6ed6f8"
+    },
+    {
+      "id": "support-admin-support-trace-denied",
+      "sha256": "ef86fc360e690a292aef3c327f6d5618fdb27445066aa88a94db8669932664a5"
+    },
+    {
+      "id": "support-admin-supportadmin-audit-no-args-digest",
+      "sha256": "3d6ef532168e92fbeced76a50a143a6bfcd68804baf9a534be9aa4bef55936ec"
+    },
+    {
+      "id": "support-admin-supportadmin-chunk-uid-pattern",
+      "sha256": "fc403548138f16a426c1ca27b96de102ac28af2fd55e0624220da36b449ace26"
+    },
+    {
+      "id": "support-admin-supportadmin-chunk-window-zero",
+      "sha256": "c5129c6dd58e1110b666c9de7199f36228d3d250005fea6740a78b529f7eb962"
+    },
+    {
+      "id": "support-admin-supportadmin-missing-key",
+      "sha256": "aadeece695f7ae98d5689775b9342bdb504c8c382c367359ae06a3dfbb466fb4"
+    },
+    {
+      "id": "support-admin-supportadmin-operator-required",
+      "sha256": "f4416d1dfe7a7c2b66f40d852777301219a8bf9a2219dd6ea97df0bf7554b5a5"
+    },
+    {
+      "id": "support-admin-supportadmin-secret-key-refused",
+      "sha256": "f5f4f8ac150e86748518f9dd0b9f9dd5603a6d34f7d712f4749a1666f0a88901"
+    },
+    {
+      "id": "support-admin-supportadmin-ticket-required",
+      "sha256": "93000c06d08e50770d33239258b2008938fb7e13a5843ff46bd6c62a2fde496f"
+    }
+  ],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/support_actions.py": "dbed318ee4141b843818249c5f9c6231a91b147fea136e1c92648c061e4d573f",
+    "backend/routers/device_diagnostics.py": "b6d09dbc477a6b182ff58bdf6baabbc89f252f6d1ec95a2175b33c83f5add310",
+    "backend/routers/feedback_admin.py": "4b10153aab6509b2377e0d8e9018cfce6b12f7d5c88c77656128cb33903a1dcb",
+    "backend/routers/support.py": "a31aa5065667f8baec83072957f478f51931670b87385ad289365882cbc4ec56",
+    "backend/utils/support_api_auth.py": "09a0f8ba512019699d146a9785edb5d7e29376acb388a355b23216e2b24a436d"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "support-admin"
+}

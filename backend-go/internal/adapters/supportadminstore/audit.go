@@ -24,6 +24,7 @@ type PinnedAuditDocuments interface {
 type AuditStore struct {
 	pinned PinnedAuditDocuments
 	clock  clock.Clock
+	nextID func(time.Time) (string, error)
 }
 
 // NewAudit requires a pinned writer; a directory resolver is never involved.
@@ -31,7 +32,7 @@ func NewAudit(pinned PinnedAuditDocuments, c clock.Clock) (*AuditStore, error) {
 	if pinned == nil || c == nil {
 		return nil, errors.New("supportadmin: pinned audit authority is required")
 	}
-	return &AuditStore{pinned: pinned, clock: c}, nil
+	return &AuditStore{pinned: pinned, clock: c, nextID: actionID}, nil
 }
 
 // Start durably creates a single audit record before any target work.
@@ -40,7 +41,7 @@ func (s *AuditStore) Start(ctx context.Context, call apix.Call, start supportadm
 		return "", err
 	}
 	now := s.clock.Now().UTC()
-	id, err := actionID(now)
+	id, err := s.nextID(now)
 	if err != nil {
 		return "", err
 	}
@@ -83,7 +84,7 @@ func (s *AuditStore) Legacy(ctx context.Context, call apix.Call, audit supportad
 		return err
 	}
 	now := s.clock.Now().UTC()
-	id, err := actionID(now)
+	id, err := s.nextID(now)
 	if err != nil {
 		return err
 	}

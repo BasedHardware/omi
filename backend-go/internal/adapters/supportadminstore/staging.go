@@ -15,6 +15,10 @@ import (
 // StagingPorts supplies the local inspection adapters and explicit refusals for
 // owner ports awaiting their custody contracts. A nil store is inventory only.
 func StagingPorts(docs *docstore.Store, redis *redisx.Client, clk clock.Clock) (supportadmin.Ports, error) {
+	return stagingPorts(docs, redis, clk, actionID)
+}
+
+func stagingPorts(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, nextID func(time.Time) (string, error)) (supportadmin.Ports, error) {
 	missing := pendingSupportPorts{}
 	var store *Store
 	var audit *AuditStore
@@ -29,6 +33,7 @@ func StagingPorts(docs *docstore.Store, redis *redisx.Client, clk clock.Clock) (
 		if err != nil {
 			return supportadmin.Ports{}, err
 		}
+		audit.nextID = nextID
 	}
 	if redis != nil {
 		configured, err := NewMeter(redis, clk, false, 60)
@@ -48,7 +53,7 @@ type pendingSupportPorts struct{}
 
 var errPendingPort = errors.New("support-admin owner port unavailable")
 
-func (pendingSupportPorts) Operator(context.Context, apix.Call) (supportadmin.Operator, bool) {
+func (pendingSupportPorts) Operator(context.Context, apix.Call, bool) (supportadmin.Operator, bool) {
 	return supportadmin.Operator{}, false
 }
 

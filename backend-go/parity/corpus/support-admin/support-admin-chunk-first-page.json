@@ -1,0 +1,138 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "adminData/uid-test-operator": {
+        "fields": {
+          "present": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-target": {
+        "fields": {
+          "label": {
+            "stringValue": "Fixture account"
+          }
+        }
+      },
+      "users/uid-test-target/mobile_chunk_diagnostics/41576_26845aa71ffc124bd8ee9bf9d457f45820cf47fc2ee17dc9bdc0fde469725a15": {
+        "fields": {
+          "expires_at": {
+            "timestampValue": "2026-12-31T07:00:00Z"
+          },
+          "payload": {
+            "bytesValue": "eyJidWlsZCI6MSwiY2h1bmtzIjpbXSwiaGVhbHRoIjp7InJlY29ubmVjdHMiOjF9LCJvYnNlcnZlZF9tcyI6MTc5NjEwODQwMDAwMCwib21pdHRlZCI6MCwicGFnZSI6MCwicGFnZXMiOjIsInBob25lX2ludGVydmFscyI6W3siYXBwX3N0YXRlIjoicmVzdW1lZCIsImJhdGNoX2JvZHlfYXR0ZW1wdGVkX2J5dGVzIjo4NCwiYmxlX2J5dGVzIjowLCJlbmRfbXMiOjE3OTYxMDg0MDAwMDAsImludGVydmFsX2lkIjoiZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZCIsIm1vZGUiOiJwaG9uZV9iYXRjaCIsIm5ldHdvcmsiOiJ3aWZpIiwicnNzX2VuZF9ieXRlcyI6MzQwMCwicnNzX3N0YXJ0X2J5dGVzIjozMDAwLCJzdGFydF9tcyI6MTc5NjEwODM5MDAwMCwidGhlcm1hbF9lbGV2YXRlZCI6dHJ1ZSwid2FsX3dyaXR0ZW5fYnl0ZXMiOjkwLCJ3ZWJzb2NrZXRfYnl0ZXMiOjB9XSwicGxhdGZvcm0iOiJpb3MiLCJyZXBvcnRfaWQiOiJkYTlkMzYwZDJiMjYxMDg2ZGY1YzFkMDVjMDc0ZGE2YjkxYjM3ZDhlNDdmY2NhNzQ2MzI4NGEwN2EwMDM2ZTBkIiwic2luY2VfbXMiOjE3OTYxMDgzOTAwMDAsInZlcnNpb24iOjEsIndpbmRvdyI6NDE1NzZ9"
+          }
+        }
+      },
+      "users/uid-test-target/mobile_chunk_diagnostics/41576_a44547475fa41cf166d1b7a7e65693fd98fdc8f254e3831c3db0b21a951a23bc": {
+        "fields": {
+          "expires_at": {
+            "timestampValue": "2026-12-31T07:00:00Z"
+          },
+          "payload": {
+            "bytesValue": "eyJidWlsZCI6MSwiY2h1bmtzIjpbXSwiaGVhbHRoIjp7InJlY29ubmVjdHMiOjF9LCJvYnNlcnZlZF9tcyI6MTc5NjEwODQwMDAwMCwib21pdHRlZCI6MCwicGFnZSI6MSwicGFnZXMiOjIsInBsYXRmb3JtIjoiaW9zIiwicmVwb3J0X2lkIjoiZGE5ZDM2MGQyYjI2MTA4NmRmNWMxZDA1YzA3NGRhNmI5MWIzN2Q4ZTQ3ZmNjYTc0NjMyODRhMDdhMDAzNmUwZCIsInNpbmNlX21zIjoxNzk2MTA4MzkwMDAwLCJ2ZXJzaW9uIjoxLCJ3aW5kb3ciOjQxNTc2fQ=="
+          }
+        }
+      }
+    },
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "support-admin-chunk-first-page",
+  "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SA-chunk-page"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "next": "26845aa71ffc124bd8ee9bf9d457f45820cf47fc2ee17dc9bdc0fde469725a15",
+      "report": {
+        "build": 1,
+        "chunks": [],
+        "health": {
+          "reconnects": 1
+        },
+        "observed_ms": 1796108400000,
+        "omitted": 0,
+        "page": 0,
+        "pages": 2,
+        "phone_intervals": [
+          {
+            "app_state": "resumed",
+            "batch_body_attempted_bytes": 84,
+            "ble_bytes": 0,
+            "end_ms": 1796108400000,
+            "interval_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "mode": "phone_batch",
+            "network": "wifi",
+            "rss_end_bytes": 3400,
+            "rss_start_bytes": 3000,
+            "start_ms": 1796108390000,
+            "thermal_elevated": true,
+            "wal_written_bytes": 90,
+            "websocket_bytes": 0
+          }
+        ],
+        "platform": "ios",
+        "report_id": "da9d360d2b261086df5c1d05c074da6b91b37d8e47fcca7463284a07a0036e0d",
+        "since_ms": 1796108390000,
+        "version": 1,
+        "window": 41576
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "uid-test-operator"
+      ],
+      [
+        "x-admin-assertion",
+        "fixture-admin-assertion"
+      ],
+      [
+        "x-support-ticket",
+        "fixture-ticket"
+      ],
+      [
+        "x-support-reason",
+        "Review%20record"
+      ]
+    ],
+    "json": {
+      "uid": "uid-test-target",
+      "window": 41576
+    },
+    "method": "POST",
+    "path": "/v1/admin/chunk-diagnostics/lookup",
+    "query": []
+  }
+}

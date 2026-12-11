@@ -87,9 +87,10 @@ func (a *Identity) Authenticators() apix.Authenticators {
 type identityKey struct{}
 
 type identitySlot struct {
-	source *Identity
-	class  apix.AuthClass
-	value  supportadmin.Operator
+	source    *Identity
+	class     apix.AuthClass
+	value     supportadmin.Operator
+	assertion string
 }
 
 // Bind isolates the authenticated operator to the current apix request.
@@ -98,12 +99,16 @@ func (a *Identity) Bind(ctx context.Context) context.Context {
 }
 
 // Operator reads the slot only for the matching authenticated mechanism.
-func (a *Identity) Operator(ctx context.Context, call apix.Call) (supportadmin.Operator, bool) {
+func (a *Identity) Operator(ctx context.Context, call apix.Call, verifyAdmin bool) (supportadmin.Operator, bool) {
 	slot, ok := ctx.Value(identityKey{}).(*identitySlot)
 	if !ok || slot.source != a || call.Err() != nil || slot.class != call.Principal().Class {
 		return supportadmin.Operator{}, false
 	}
-	return slot.value, slot.value.Actor != ""
+	operator := slot.value
+	if verifyAdmin && slot.class == apix.AuthAdminKey {
+		operator.ActorVerified = a.verifyActor(ctx, operator.Actor, slot.assertion)
+	}
+	return operator, operator.Actor != ""
 }
 
 // Authenticate never places an operator uid in the apix tenant principal.
@@ -116,7 +121,8 @@ func (a *Identity) Authenticate(ctx context.Context, class apix.AuthClass, in ap
 	var refusal *apix.Error
 	switch class {
 	case apix.AuthAdminKey:
-		op, refusal = a.admin(ctx, in)
+		op, refusal = a.admin(in)
+		slot.assertion = in.Header("X-Admin-Assertion")
 	case apix.AuthSupportCaller:
 		op, refusal = a.support(ctx, in)
 	case apix.AuthNone, apix.AuthFirebaseUser, apix.AuthAdminKeyUID, apix.AuthDevAPIKey,
@@ -129,7 +135,7 @@ func (a *Identity) Authenticate(ctx context.Context, class apix.AuthClass, in ap
 	return apix.Principal{Class: class}, refusal
 }
 
-func (a *Identity) admin(ctx context.Context, in apix.Input) (supportadmin.Operator, *apix.Error) {
+func (a *Identity) admin(in apix.Input) (supportadmin.Operator, *apix.Error) {
 	key := in.Header("X-Admin-Key")
 	rejected := authError(403, apix.ReasonForbidden, "Invalid admin key")
 	if !a.AdminConfigured() || len(key) > 1024 {
@@ -143,8 +149,7 @@ func (a *Identity) admin(ctx context.Context, in apix.Input) (supportadmin.Opera
 	if !singleLine(actor, 64) {
 		return supportadmin.Operator{}, authError(403, apix.ReasonForbidden, "operator_required")
 	}
-	verified := a.verifyActor(ctx, actor, in.Header("X-Admin-Assertion"))
-	return supportadmin.Operator{Mechanism: "admin_key", Principal: "admin_key:" + a.adminID, Actor: actor, ActorVerified: verified}, nil
+	return supportadmin.Operator{Mechanism: "admin_key", Principal: "admin_key:" + a.adminID, Actor: actor}, nil
 }
 
 func (a *Identity) verifyActor(ctx context.Context, actor, assertion string) bool {

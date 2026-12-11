@@ -1,0 +1,96 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {
+      "adminData/uid-test-operator": {
+        "fields": {
+          "present": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-target": {
+        "fields": {
+          "label": {
+            "stringValue": "Fixture account"
+          }
+        }
+      }
+    },
+    "id_seed": 40,
+    "objects": {
+      "omi-private-cloud-sync/diagnostics/tickets/ABCDEF123456.json": {
+        "text": "{\"uid\":\"uid-test-target\",\"path\":\"diagnostics/uid-test-target/ABCDEF123456.json\"}"
+      },
+      "omi-private-cloud-sync/diagnostics/uid-test-target/ABCDEF123456.json": {
+        "text": "{\"state\":\"complete\",\"sample_count\":3}"
+      }
+    },
+    "providers": [],
+    "redis": {
+      "fixture:support-admin:object:diagnostics/tickets/ABCDEF123456.json": "{\"uid\":\"uid-test-target\",\"path\":\"diagnostics/uid-test-target/ABCDEF123456.json\"}",
+      "fixture:support-admin:object:diagnostics/uid-test-target/ABCDEF123456.json": "{\"state\":\"complete\",\"sample_count\":3}"
+    }
+  },
+  "id": "support-admin-device-ticket-found",
+  "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SA-device-ticket"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "bundle": {
+        "sample_count": 3,
+        "state": "complete"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "uid-test-operator"
+      ],
+      [
+        "x-admin-assertion",
+        "fixture-admin-assertion"
+      ],
+      [
+        "x-support-ticket",
+        "fixture-ticket"
+      ],
+      [
+        "x-support-reason",
+        "Review%20record"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/admin/device-diagnostics/ABCDEF123456",
+    "query": []
+  }
+}

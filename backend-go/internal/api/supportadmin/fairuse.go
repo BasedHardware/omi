@@ -57,7 +57,7 @@ func (s service) userDetail(ctx context.Context, call apix.Call, req request) (a
 func (s service) caseDetail(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
 	event, err := s.ports.FairUse.CaseEvent(ctx, call, req.target, req.locator.EventID, req.attributes.CaseRef, true)
 	if err != nil {
-		return apix.Output{}, readError(err, "Case not found")
+		return apix.Output{}, readError(err, absentRecordMessage(req.attributes))
 	}
 	body := fairEventFields(event)
 	body["uid"], body["event_id"] = req.target.String(), req.locator.EventID

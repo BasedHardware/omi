@@ -42,7 +42,7 @@ type Operator struct {
 
 // OperatorIdentity bridges apix's authenticated principal to the operator contract.
 type OperatorIdentity interface {
-	Operator(context.Context, apix.Call) (Operator, bool)
+	Operator(context.Context, apix.Call, bool) (Operator, bool)
 }
 
 // TargetState combines pinned custody facts with directory-plane existence.

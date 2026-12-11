@@ -1,0 +1,63 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T08:00:00Z",
+    "firestore": {},
+    "id_seed": 40,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "support-admin-fair-use-case-unverified",
+  "normalize": [],
+  "python": {
+    "commit": "47fed0a74c1be249ce67079dd9b46cd5310af4a7",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "SA-verified-actor"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Case ABCDEF123456 not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "support-admin",
+  "when": {
+    "headers": [
+      [
+        "x-admin-key",
+        "apitest-admin-key-0123456789abcdef"
+      ],
+      [
+        "x-admin-user",
+        "uid-test-operator"
+      ],
+      [
+        "x-support-ticket",
+        "fixture-ticket"
+      ],
+      [
+        "x-support-reason",
+        "Review%20record"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/admin/fair-use/case/ABCDEF123456",
+    "query": []
+  }
+}
