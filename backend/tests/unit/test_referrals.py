@@ -313,7 +313,7 @@ async def test_new_user_auth_redeems_captured_referral(monkeypatch):
 
         @staticmethod
         def json():
-            return {'localId': 'new-user', 'isNewUser': True}
+            return {'localId': 'new-user', 'isNewUser': True, 'idToken': 'firebase-token'}
 
     class Client:
         @staticmethod
@@ -343,6 +343,33 @@ async def test_new_user_auth_redeems_captured_referral(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_custom_token_requires_a_completed_provider_sign_in(monkeypatch):
+    from routers import auth
+
+    monkeypatch.setenv('FIREBASE_API_KEY', 'test-key')
+
+    class Response:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {'localId': 'fixture-user'}
+
+    class Client:
+        @staticmethod
+        async def post(*args, **kwargs):
+            return Response()
+
+    def unexpected_mint(*args, **kwargs):
+        pytest.fail('A sign-in without a Firebase session must never mint a custom token')
+
+    monkeypatch.setattr(auth, 'get_auth_client', Client)
+    monkeypatch.setattr(auth.firebase_admin.auth, 'create_custom_token', unexpected_mint, raising=False)
+    with pytest.raises(ValueError, match='did not complete'):
+        await auth._generate_custom_token('google', 'fixture-provider-token')
+
+
+@pytest.mark.asyncio
 async def test_existing_user_auth_does_not_redeem_referral(monkeypatch):
     monkeypatch.setenv('ENCRYPTION_SECRET', TEST_SECRET.decode())
     monkeypatch.setenv('FIREBASE_API_KEY', 'test-key')
@@ -355,7 +382,7 @@ async def test_existing_user_auth_does_not_redeem_referral(monkeypatch):
 
         @staticmethod
         def json():
-            return {'localId': 'existing-user', 'isNewUser': False}
+            return {'localId': 'existing-user', 'isNewUser': False, 'idToken': 'firebase-token'}
 
     class Client:
         @staticmethod

@@ -978,9 +978,9 @@ def set_auth_session(session_id: str, session_data: Dict[str, Any], ttl: int = 6
 
 
 @try_catch_decorator
-def get_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
-    """Retrieve auth session data"""
-    data = r.get(f'auth_session:{session_id}')
+def consume_auth_session(session_id: str) -> Optional[Dict[str, Any]]:
+    """Take an auth session once, even across concurrent callbacks."""
+    data = r.getdel(f'auth_session:{session_id}')
     if not data:
         return None
     loaded: object = json.loads(data.decode('utf-8'))
@@ -994,16 +994,10 @@ def set_auth_code(auth_code: str, firebase_token: str, ttl: int = 300) -> None:
 
 
 @try_catch_decorator
-def get_auth_code(auth_code: str) -> Optional[str]:
-    """Retrieve Firebase token by auth code"""
-    token = r.get(f'auth_code:{auth_code}')
+def consume_auth_code(auth_code: str) -> Optional[str]:
+    """Take the stored authorization grant once."""
+    token = r.getdel(f'auth_code:{auth_code}')
     return token.decode('utf-8') if token else None
-
-
-@try_catch_decorator
-def delete_auth_code(auth_code: str) -> None:
-    """Delete used auth code"""
-    r.delete(f'auth_code:{auth_code}')
 
 
 # ******************************************************
