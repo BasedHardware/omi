@@ -12,7 +12,7 @@ KIT ?=
 IMAGE ?= omi-workerd:local
 PLATFORM ?= linux/amd64
 
-.PHONY: build image fmt vet lint arch test quick check deps test-public test-transcript-parity
+.PHONY: build image fmt vet lint arch test quick check deps linter test-public test-transcript-parity
 build:
 	$(GO) build -o bin/jobd ./cmd/jobd
 
@@ -22,23 +22,27 @@ image:
 fmt:
 	$(GOLANGCI) fmt ./...
 
-vet:
+vet: deps
 	$(GO) vet ./...
 
 # Fetch every input the checks build from before a check runs, so a transient
 # download failure is retried instead of failing the check (scripts/retry-download.sh).
-# The pinned linter is fetched here because it is not a dependency of this module.
-# Checks themselves are never retried: a real finding still fails once, on its own
-# output.
+# Each check declares this edge itself, so it also holds under `make -j`, and a
+# check run alone on a cold machine fetches the same way. Checks themselves are
+# never retried: a real finding still fails once, on its own output.
 deps:
 	$(RETRY_DOWNLOAD) $(GO) mod download
+
+# The linter is not a dependency of this module, so its own module graph is
+# fetched on a machine that has never linted. Only lint needs it.
+linter:
 	$(RETRY_DOWNLOAD) $(GO) run $(GOLANGCI_MODULE) --version
 
-lint: deps
+lint: deps linter
 	$(GOLANGCI) run ./...
 
 # Structural rules a linter cannot express: see tools/archcheck.
-arch:
+arch: deps
 	$(GO) run ./tools/archcheck .
 
 # Every test, with the race detector, against Postgres 16, the Firestore emulator and Redis.
@@ -47,16 +51,16 @@ arch:
 # when set and otherwise starts a private one for the run. A run with no Postgres fails: it is
 # never reported as a pass with the database tests skipped. Firestore tests skip with a notice
 # on a machine without the emulator; CI always runs them.
-test:
+test: deps
 	./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh $(GO) test -race -count=1 ./...
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.
-quick:
+quick: deps
 	$(GO) test -count=1 ./...
 	@echo "quick: database tests were skipped. Run 'make check' before pushing."
 
-check: deps vet lint arch test
+check: vet lint arch test
 
 test-public: build
 	@test -n "$(KIT)" || { echo "set KIT=/path/to/kit" >&2; exit 2; }

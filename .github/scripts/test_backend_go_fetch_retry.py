@@ -70,38 +70,50 @@ def _variable(name: str) -> str:
 
 
 class MakefileFetchContractTests(unittest.TestCase):
-    def test_check_fetches_before_any_check_runs(self):
+    def test_check_runs_every_step(self):
         prerequisites = _prerequisites("check")
-        self.assertEqual(
-            prerequisites[0],
-            "deps",
-            "check must fetch its build inputs first: "
-            f"{prerequisites}",
-        )
         for check in ("vet", "lint", "arch", "test"):
             self.assertIn(check, prerequisites, f"check lost the {check} step")
 
-    def test_lint_alone_still_fetches(self):
-        self.assertIn(
-            "deps",
-            _prerequisites("lint"),
-            "`make lint` on a cold machine must fetch the pinned linter too",
-        )
+    def test_every_check_fetches_its_inputs_first(self):
+        # An edge on `check` alone holds only under serial make: `make -j check`, or
+        # any check run on its own, would fetch inside the check with no retry.
+        for target in ("vet", "lint", "arch", "test"):
+            self.assertIn(
+                "deps",
+                _prerequisites(target),
+                f"`make {target}` must fetch its module graph first",
+            )
 
-    def test_deps_fetches_the_module_graph_and_the_pinned_linter(self):
+    def test_only_lint_builds_the_pinned_linter(self):
+        for target in ("vet", "arch", "test"):
+            self.assertNotIn(
+                "linter",
+                _prerequisites(target),
+                f"{target} must not pay to build the linter",
+            )
+        self.assertIn(
+            "linter",
+            _prerequisites("lint"),
+            "`make lint` on a cold machine must build the pinned linter first",
+        )
         self.assertEqual(
             _variable("RETRY_DOWNLOAD"),
             "./scripts/retry-download.sh",
-            "deps must fetch through the retried fetch script",
+            "the fetch must run through the retry script",
         )
-        recipe = _recipe("deps")
-        self.assertTrue(recipe, "deps has no recipe")
-        joined = "\n".join(recipe)
-        self.assertIn("$(RETRY_DOWNLOAD) $(GO) mod download", joined)
+        deps = "\n".join(_recipe("deps"))
         self.assertIn(
-            "$(RETRY_DOWNLOAD) $(GO) run $(GOLANGCI_MODULE)", joined,
-            "deps must build the pinned linter through the retried fetch, "
-            "because it is not a dependency of this module",
+            "$(RETRY_DOWNLOAD) $(GO) mod download",
+            deps,
+            "deps must fetch the module graph through the retried fetch",
+        )
+        linter = "\n".join(_recipe("linter"))
+        self.assertIn(
+            "$(RETRY_DOWNLOAD) $(GO) run $(GOLANGCI_MODULE)",
+            linter,
+            "the pinned linter is not a dependency of this module, so building it "
+            "must run through the retried fetch",
         )
 
     def test_checks_are_not_retried(self):
