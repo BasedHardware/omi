@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -29,14 +30,18 @@ type Socket struct {
 	stop       chan struct{}
 	done       chan struct{}
 	pending    atomic.Uint64
+	peerClosed atomic.Bool
 	closeError func()
 }
 
 // New sets up a WebSocket whose close frames are relayed by the listen pump.
 func New(conn *websocket.Conn, wall clock.Clock, closeError func()) *Socket {
 	conn.SetReadLimit(MessageLimit)
-	conn.SetCloseHandler(func(int, string) error { return nil })
 	s := &Socket{conn: conn, wall: wall, closeError: closeError, stop: make(chan struct{}), done: make(chan struct{})}
+	conn.SetCloseHandler(func(int, string) error {
+		s.peerClosed.Store(true)
+		return nil
+	})
 	conn.SetPongHandler(func(data string) error {
 		if id := s.pending.Load(); id != 0 && data == strconv.FormatUint(id, 10) {
 			s.pending.CompareAndSwap(id, 0)
@@ -113,7 +118,16 @@ func (s *Socket) End(_ listen.Session, side rules.Side) {
 	case rules.ActNone, rules.ActDrop, rules.ActRefuse:
 		return
 	}
-	if err := s.conn.WriteControl(websocket.CloseMessage, payload, s.wall.Now().Add(writeTimeout)); err != nil &&
+	err := s.conn.WriteControl(websocket.CloseMessage, payload, s.wall.Now().Add(writeTimeout))
+	s.recordCloseWrite(err)
+}
+
+func (s *Socket) recordCloseWrite(err error) {
+	// The initiating peer may disconnect before reading the framing acknowledgment.
+	if s.peerClosed.Load() && (errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)) {
+		return
+	}
+	if err != nil &&
 		!errors.Is(err, websocket.ErrCloseSent) && !errors.Is(err, net.ErrClosed) {
 		s.closeError()
 	}
