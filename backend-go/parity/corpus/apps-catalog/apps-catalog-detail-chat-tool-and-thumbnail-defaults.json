@@ -1,0 +1,201 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-20T21:00:00Z",
+    "firestore": {
+      "plugins_data/app-public-chat": {
+        "fields": {
+          "approved": {
+            "booleanValue": true
+          },
+          "author": {
+            "stringValue": "Test Author"
+          },
+          "capabilities": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "chat"
+                }
+              ]
+            }
+          },
+          "category": {
+            "stringValue": "other"
+          },
+          "chat_tools": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "description": {
+                        "stringValue": "Read notes"
+                      },
+                      "endpoint": {
+                        "stringValue": "https://tool.example.test/notes"
+                      },
+                      "name": {
+                        "stringValue": "read_notes"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "deleted": {
+            "booleanValue": false
+          },
+          "description": {
+            "stringValue": "Chat with your notes"
+          },
+          "id": {
+            "stringValue": "app-public-chat"
+          },
+          "image": {
+            "stringValue": "https://img.example.test/app-public-chat.png"
+          },
+          "name": {
+            "stringValue": "Slack Notes"
+          },
+          "private": {
+            "booleanValue": false
+          },
+          "status": {
+            "stringValue": "approved"
+          },
+          "thumbnail_urls": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "https://img.example.test/fallback.jpg"
+                }
+              ]
+            }
+          },
+          "thumbnails": {
+            "arrayValue": {
+              "values": []
+            }
+          },
+          "uid": {
+            "stringValue": "uid-test-owner"
+          }
+        }
+      }
+    },
+    "redis": {
+      "apps:app-public-chat:usage_count": "0"
+    }
+  },
+  "id": "apps-catalog-detail-chat-tool-and-thumbnail-defaults",
+  "normalize": [],
+  "python": {
+    "commit": "a75e2897cb2490ab4e5221801e783b11a2a31cbd",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "model.build",
+    "visibility.detail"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "approved": true,
+      "author": "Test Author",
+      "capabilities": [
+        "chat"
+      ],
+      "category": "other",
+      "chat_prompt": null,
+      "chat_tools": [
+        {
+          "auth_required": true,
+          "description": "Read notes",
+          "endpoint": "https://tool.example.test/notes",
+          "is_mcp": false,
+          "method": "POST",
+          "name": "read_notes",
+          "parameters": null,
+          "status_message": null,
+          "transport": "streamable_http"
+        }
+      ],
+      "connected_accounts": [],
+      "created_at": "2026-12-01T10:00:00Z",
+      "description": "Chat with your notes",
+      "disabled": false,
+      "disabled_at": null,
+      "disabled_error": null,
+      "disabled_reason": null,
+      "email": null,
+      "enabled": false,
+      "external_integration": null,
+      "id": "app-public-chat",
+      "image": "https://img.example.test/app-public-chat.png",
+      "installs": 0,
+      "is_influencer": false,
+      "is_paid": false,
+      "is_popular": false,
+      "is_user_paid": false,
+      "memory_prompt": null,
+      "money_made": 0.0,
+      "name": "Slack Notes",
+      "official": false,
+      "payment_link": null,
+      "payment_link_id": null,
+      "payment_plan": null,
+      "payment_price_id": null,
+      "payment_product_id": null,
+      "persona_prompt": null,
+      "price": 0.0,
+      "private": false,
+      "proactive_notification": null,
+      "rating_avg": null,
+      "rating_count": 0,
+      "reviews": [],
+      "score": null,
+      "source_code_url": null,
+      "status": "approved",
+      "thumbnail_urls": [
+        "https://img.example.test/fallback.jpg"
+      ],
+      "thumbnails": [],
+      "trigger_workflow_memories": true,
+      "twitter": null,
+      "uid": "uid-test-owner",
+      "usage_count": 0,
+      "user_review": null,
+      "username": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "apps-catalog",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-other"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/apps/app-public-chat",
+    "query": []
+  }
+}

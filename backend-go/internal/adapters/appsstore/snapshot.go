@@ -111,6 +111,13 @@ func (s *Store) cached(ctx context.Context, key string) (records []map[string]an
 	if err != nil || !present {
 		return nil, false, err
 	}
+	if key == publicCacheKey {
+		var valid bool
+		raw, valid = decodePublicCache(raw)
+		if !valid {
+			return nil, false, nil
+		}
+	}
 	if !decodes(raw, &records) || len(records) == 0 {
 		return nil, false, nil
 	}
@@ -128,6 +135,9 @@ func (s *Store) publish(ctx context.Context, spec slotSpec, records []map[string
 		portable[i] = pythonForm(record)
 	}
 	raw, err := json.Marshal(portable)
+	if err == nil && spec.cacheKey == publicCacheKey {
+		raw, err = encodePublicCache(raw)
+	}
 	if err != nil {
 		s.cacheWriteFailures.Add(1)
 		return

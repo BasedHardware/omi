@@ -24,8 +24,9 @@ import (
 
 // The shared catalog cache keys, as Python derives them.
 const (
-	publicKey  = "cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI="
-	popularKey = "cache:Z2V0X3BvcHVsYXJfYXBwc19kYXRhOnYy"
+	publicKey       = "cache:public_approved_apps:v3:zlib"
+	legacyPublicKey = "cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI="
+	popularKey      = "cache:Z2V0X3BvcHVsYXJfYXBwc19kYXRhOnYy"
 )
 
 // stepClock is a clock the test moves.
@@ -80,8 +81,8 @@ func openSerial(t *testing.T) bench {
 	host := emulatorHost(t)
 	t.Setenv(docstoretest.HostEnv, "")
 	b := openOn(t, host)
-	b.do("DEL", publicKey, popularKey)
-	t.Cleanup(func() { b.do("DEL", publicKey, popularKey) })
+	b.do("DEL", publicKey, legacyPublicKey, popularKey)
+	t.Cleanup(func() { b.do("DEL", publicKey, legacyPublicKey, popularKey) })
 	return b
 }
 

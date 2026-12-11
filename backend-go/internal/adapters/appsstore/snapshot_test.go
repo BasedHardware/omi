@@ -1,8 +1,11 @@
 package appsstore_test
 
 import (
+	"compress/zlib"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -39,7 +42,23 @@ func TestPublicLoadsTheApprovedPublicSetOnceAndWritesPythonsCache(t *testing.T) 
 	if cold != 2 {
 		t.Fatalf("a cold load reads the matching documents once (listed and malformed), read %d", cold)
 	}
-	cached := b.do("GET", publicKey).Str
+	wire := b.do("GET", publicKey).Str
+	payload, ok := strings.CutPrefix(wire, "omi-zlib-json:1:")
+	if !ok {
+		t.Fatal("the public Redis entry is missing Python's zlib prefix")
+	}
+	reader, err := zlib.NewReader(strings.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := io.ReadAll(reader)
+	if closeErr := reader.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := string(decoded)
 	var records []map[string]any
 	if err = json.Unmarshal([]byte(cached), &records); err != nil || len(records) != 2 {
 		t.Fatalf("the shared cache holds the reduced documents: %s, %v", cached, err)
@@ -54,6 +73,9 @@ func TestPublicLoadsTheApprovedPublicSetOnceAndWritesPythonsCache(t *testing.T) 
 	}
 	if ttl := b.do("TTL", publicKey).Int; ttl <= 0 || ttl > 600 {
 		t.Fatalf("the cache expires within ten minutes, ttl = %d", ttl)
+	}
+	if b.do("EXISTS", legacyPublicKey).Int != 0 {
+		t.Fatal("the catalog was written to the legacy key")
 	}
 
 	b.clock.advance(12 * time.Second)
@@ -127,26 +149,45 @@ func TestARemovedAppIsServedForAtMostTheSnapshotAndCacheLifetimes(t *testing.T) 
 
 func TestPublicReadsACachePythonWroteAndDropsItsCredentials(t *testing.T) {
 	b := openSerial(t)
-	id := b.id("from-python")
-	b.do("SET", publicKey, `[{"id":"`+id+`","name":"From Python","category":"other","author":"A","description":"d","image":"i",`+
-		`"capabilities":["memories","chat"],"approved":true,"private":false,"created_at":"2026-12-01 10:00:00+00:00",`+
-		`"access_token":"tok","external_integration":{"webhook_url":"https://hook.example.test","client_secret":"s3cret"}},`+
-		`{"name":"no id"}]`)
+	const id = "app-test-from-python"
+	// Produced by Python's encode_zlib_json with a synthetic app and a record without an ID.
+	encoded, err := hex.DecodeString("6f6d692d7a6c69622d6a736f6e3a313a789c35904d6bc3300c86ff4ad175499b64b0836fbbecdc7b29c14dd446d45fc84ad712f2df2767148c2dbdaf643fd669011ac1804da916cc525f39fa3abd648a012a08d6a3ba3f2aee8e6f71b082b7c82f35a24cc82ad9593d56e15b9311f3c09484b4dac0a80a797b2bf7d0d69dec851c09610673028f3e7289d59aacc0b92a301c1fa85cc2335690981efa2698ab7559f38151d3b1d76a035dd37dd56d5737edae6d4c53d6c7b617ac61c09c7b89772c287aaa884f410ed6f514f41f6cff3917f8c5cb14e3bd9fd969ed2492b2391c8ab4c7a7f5c9e1be4ca8703ac2207d46052908f9730bd6b55ade130b71a7735dcf7fca2474af")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.do("SET", publicKey, string(encoded))
 	b.do("SET", "plugins:"+id+":reviews", `{"uid-test-b":{"score":5,"review":"x"},"uid-test-a":{"score":"2","review":""}}`)
+	t.Cleanup(func() { b.do("DEL", "plugins:"+id+":reviews") })
 	var snapshot appscatalog.Snapshot
-	var err error
 	reads := b.counted(func() { snapshot, err = b.store.Public(t.Context(), b.call(""), true) })
 	if err != nil || reads != 0 || len(snapshot.Apps) != 1 {
 		t.Fatalf("a cache hit reads no Firestore document: %d reads, %v, %v", reads, appIDs(snapshot.Apps), err)
 	}
 	app := snapshot.Apps[0]
-	if app.CreatedAt.String() != "2026-12-01T10:00:00Z" || !slices.Equal(app.Capabilities, []string{"chat", "memories"}) ||
+	if app.ID != id || app.CreatedAt.String() != "2026-12-01T10:00:00Z" || !slices.Equal(app.Capabilities, []string{"chat", "memories"}) ||
 		*app.Integration.WebhookURL != "https://hook.example.test" {
 		t.Fatalf("app = %+v", app)
 	}
 	rating := snapshot.Ratings[id]
 	if rating.Count != 2 || rating.Average == nil || *rating.Average != 3.5 {
 		t.Fatalf("rating = %+v", rating)
+	}
+}
+
+func TestPublicReplacesCorruptCompressedCacheFromFirestore(t *testing.T) {
+	b := openSerial(t)
+	listed := b.app("listed", nil)
+	b.do("SET", publicKey, "omi-zlib-json:1:\x78\x9c")
+
+	snapshot, err := b.store.Public(t.Context(), b.call(""), false)
+	if err != nil || !slices.Equal(appIDs(snapshot.Apps), []string{listed}) {
+		t.Fatalf("Firestore fallback = %v, %v", appIDs(snapshot.Apps), err)
+	}
+
+	store := appsstore.New(b.docs, b.redis, b.clock)
+	reads := b.counted(func() { snapshot, err = store.Public(t.Context(), b.call(""), false) })
+	if err != nil || reads != 0 || !slices.Equal(appIDs(snapshot.Apps), []string{listed}) {
+		t.Fatalf("fresh process after cache repair = %v, %v after %d reads", appIDs(snapshot.Apps), err, reads)
 	}
 }
 
