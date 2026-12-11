@@ -41,6 +41,7 @@ from utils.batch_pipeline.correctness_metrics import record as record_correctnes
 from utils.batch_pipeline.contracts import LeasedWork, Priority, WorkItem, WorkResult, PoolCapacity, attach_held_vad
 from utils.batch_pipeline.queue_transaction import (
     PullTransaction as _OwnWrites,
+    probe_queue_head,
     unlink_ready_in_transaction as unlink_ready_in_transaction,
 )
 from utils.batch_pipeline.capacity import within_unit_ceiling
@@ -775,12 +776,7 @@ class Scheduler:
                 job.setdefault('unit_kind', 'conversation')
                 if queue_key not in eligible_queues and queue_key not in blocked:
                     try:
-                        tx.probe_write_privacy(
-                            job['owner_id'],
-                            (job['conversation_id'],) if job.get('conversation_id') else (),
-                            job.get('privacy_generation'),
-                        )
-                        tx.check_journal(job['owner_id'], job.get('journal_generation'))
+                        probe_queue_head(tx, job)
                     except BatchPrivacyBlocked:
                         blocked.add(queue_key)
                         observations.append(('parked_privacy', None))
@@ -804,12 +800,7 @@ class Scheduler:
                         park = None
                         try:
                             if job['segment_id'] != privacy_checked_segment:
-                                tx.probe_write_privacy(
-                                    job['owner_id'],
-                                    (job['conversation_id'],) if job.get('conversation_id') else (),
-                                    job.get('privacy_generation'),
-                                )
-                                tx.check_journal(job['owner_id'], job.get('journal_generation'))
+                                probe_queue_head(tx, job)
                             stage_in_transaction(tx, job, 'scheduler', candidates=candidates)
                             allowed = _pool_allows(job, max_seconds)
                         except BatchPrivacyBlocked:

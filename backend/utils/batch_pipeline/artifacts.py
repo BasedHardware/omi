@@ -11,11 +11,13 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from cachetools import TTLCache
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.cloud.storage.retry import DEFAULT_RETRY
 from google.api_core.exceptions import DeadlineExceeded, NotFound, PreconditionFailed
@@ -61,6 +63,28 @@ class ProtectionContext:
             raise ValueError('cloud batch processing requires standard or enhanced protection')
         if type(self.generation) is not int or self.generation < 0:
             raise ValueError('invalid privacy generation')
+
+
+# ArtifactStore instances can be short lived. Share only the immutable size
+# observation within this process, never bytes, clients, authorization or URIs.
+# The digest includes the bucket, namespace, owner prefix, kind, segment, unique
+# object name and generation. A miss (including another worker) always reloads.
+_upload_sizes: TTLCache[tuple[bytes, ProtectionContext], tuple[int, int]] = TTLCache(maxsize=4096, ttl=600)
+_upload_sizes_lock = threading.Lock()
+
+
+def _remember_upload_size(uri: str, context: ProtectionContext, blob, size: int) -> None:
+    try:
+        if type(blob.generation) is not int or blob.generation <= 0:
+            return
+        observed_size = getattr(blob, 'size', None)
+        meta = getattr(blob, 'metageneration', None)
+        if type(observed_size) is int and observed_size == size and type(meta) is int and meta > 0:
+            with _upload_sizes_lock:
+                _upload_sizes[hashlib.sha256(uri.encode()).digest(), context] = (size, meta)
+    except Exception:
+        # Optional SDK response metadata must never invalidate a committed upload.
+        return
 
 
 @dataclass
@@ -218,6 +242,12 @@ class ArtifactStore:
         uri = f'gs://{self.bucket_name}/{name}#{generation}'
         if bind and reservation_id:
             bind(item, uri, reservation_id)
+        if (
+            kind in {'audio', 'results'}
+            and result_key is None
+            and default_on('BATCH_STAGING_VERIFIED_SIZE_REUSE_ENABLED')
+        ):
+            _remember_upload_size(uri, context, blob, len(sealed))
         return StagedResultURI(uri, uploaded_at) if bind and kind == 'results' else uri
 
     def _reference(self, item: WorkItem, uri: str, kind: str) -> tuple[str, int]:
@@ -321,6 +351,8 @@ class ArtifactStore:
 
         listed = observed.blob if observed is not None else None
         metageneration = getattr(listed, 'metageneration', None)
+        proof = None
+        upload_key = None
         if (
             default_on('BATCH_ARTIFACT_METADATA_REUSE_ENABLED')
             and listed is not None
@@ -330,9 +362,24 @@ class ArtifactStore:
             and listed.generation == generation
             and listed.size is not None
         ):
+            proof = (listed.size, metageneration)
+        elif (
+            observed is None
+            and kind in {'audio', 'results'}
+            and default_on('BATCH_STAGING_VERIFIED_SIZE_REUSE_ENABLED')
+        ):
+            # _reference and current privacy authorization must precede this lookup.
+            upload_key = (hashlib.sha256(uri.encode()).digest(), context)
+            with _upload_sizes_lock:
+                proof = _upload_sizes.get(upload_key)
+            reuse_change = 'staging_upload_size'
+        if proof is not None:
             try:
-                sealed = download(listed.size, metageneration)
+                sealed = download(*proof)
             except PreconditionFailed:
+                if upload_key is not None:
+                    with _upload_sizes_lock:
+                        _upload_sizes.pop(upload_key, None)
                 WAVE1_EVENTS.labels(reuse_change, 'retry').inc()
                 WAVE1_EVENTS.labels(reuse_change, 'fallback').inc()
                 REPLACEMENT_CALLS.labels(reuse_change, 'metadata').inc()

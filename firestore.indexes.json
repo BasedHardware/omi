@@ -7638,6 +7638,12 @@
       "indexes": []
     },
     {
+      "collectionGroup": "transcript_parts",
+      "fieldPath": "blob",
+      "ttl": false,
+      "indexes": []
+    },
+    {
       "collectionGroup": "conversations",
       "fieldPath": "owner_recognition_diagnostics",
       "ttl": false,
@@ -7652,6 +7658,24 @@
     {
       "collectionGroup": "batch_pipeline_dev_jobs",
       "fieldPath": "packing_observation",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "policy",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_jobs",
+      "fieldPath": "policy_parts",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "batch_pipeline_prod_results",
+      "fieldPath": "projection",
       "ttl": false,
       "indexes": []
     }

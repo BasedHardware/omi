@@ -40,6 +40,23 @@ RECORD_SEAL_RULE: dict[str, Any] = {
     '  and on (namespace, worker_release, pod)\n'
     '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
 }
+# Pin the additive shadow rule independently of both renders. No HPA uses it.
+CLAIMABLE_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {'matches': '^omi_batch_pipeline_claimable_ready_units$', 'as': 'omi_batch_pipeline_claimable_ready_units'},
+    'metricsQuery': """max by (namespace, worker_release) (
+  sum without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  )
+  and
+  (count without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  ) == 3)
+  and
+  (time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+)""",
+}
 # Reviewed post-2452706c3f chain-busy form (per-instance sampler clock), held
 # back from the prod values; the deployed pre-sampler form below stays live.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
@@ -127,8 +144,8 @@ LISTEN_REQUESTS_QUERIES = {
         'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)',
     ),
 }
-# The only render-vs-live differences this rollout may introduce. Everything
-# else must match the captured live rules verbatim.
+# Only these changes to existing rules and the pinned shadow addition above
+# may differ from the captured live rules.
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
@@ -155,10 +172,15 @@ def _apply_reviewed_transition(expected, metric, label, changes):
 
 
 def expected_config(live):
-    """Captured live rules plus the approved Listen transition; nothing else."""
+    """Captured live rules plus the Listen transition and the pinned shadow addition."""
     expected = copy.deepcopy(live)
     for metric, (label, changes) in REVIEWED_TRANSITIONS.items():
         _apply_reviewed_transition(expected, metric, label, changes)
+    shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
+    if not shadow:
+        expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    elif shadow != [CLAIMABLE_RULE]:
+        raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
     return normalized_config(expected)
 
 
