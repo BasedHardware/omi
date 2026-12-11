@@ -105,12 +105,6 @@ func text(value any) string {
 	return ""
 }
 
-// truth is a stored boolean field: true only for a stored true.
-func truth(value any) bool {
-	b, isBool := value.(bool)
-	return isBool && b
-}
-
 // scan reads the owner's records in document order, the order Python streams them in.
 func scan(tx *docstore.Tx, owner string) ([]scanned, error) {
 	parent, err := ownerRef(owner)
@@ -129,7 +123,7 @@ func scan(tx *docstore.Tx, owner string) ([]scanned, error) {
 	for _, row := range rows {
 		records = append(records, scanned{fields: row.Fields, row: rules.Row{
 			ID: row.Path[strings.LastIndex(row.Path, "/")+1:], Number: text(row.Fields["phone_number"]),
-			Hash: text(row.Fields["phone_number_hash"]), Primary: truth(row.Fields["is_primary"])}})
+			Hash: text(row.Fields["phone_number_hash"])}})
 	}
 	return records, nil
 }
