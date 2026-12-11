@@ -3,6 +3,7 @@ package appsstore_test
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 // The tests in this file use the shared catalog cache keys, so none calls t.Parallel.
@@ -58,6 +60,36 @@ func TestPublicLoadsTheApprovedPublicSetOnceAndWritesPythonsCache(t *testing.T) 
 	warm := b.counted(func() { snapshot, err = b.store.Public(t.Context(), b.call(""), false) })
 	if err != nil || warm != 0 || snapshot.Age != 12*time.Second {
 		t.Fatalf("a fresh snapshot reads nothing and reports its age: %d reads, age %v, %v", warm, snapshot.Age, err)
+	}
+}
+
+func TestPublicServesFirestoreAfterOneRejectedCacheWrite(t *testing.T) {
+	b := openSerial(t)
+	listed := b.app("listed", nil)
+
+	cfg := redistest.Config(t, os.Getenv)
+	cfg.Username, cfg.Password = b.id("catalog-reader"), b.id("password")
+	b.do("ACL", "SETUSER", cfg.Username, "on", ">"+cfg.Password, "+get", "+mget",
+		"~"+publicKey, "~plugins:"+listed+":installs")
+	t.Cleanup(func() { b.do("ACL", "DELUSER", cfg.Username) })
+
+	client, err := redisx.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := client.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+
+	store := appsstore.New(b.docs, client, b.clock)
+	snapshot, err := store.Public(t.Context(), b.call(""), false)
+	if err != nil || !slices.Equal(appIDs(snapshot.Apps), []string{listed}) {
+		t.Fatalf("Firestore catalog after rejected cache write = %v, %v", appIDs(snapshot.Apps), err)
+	}
+	if failures := store.CacheWriteFailures(); failures != 1 {
+		t.Fatalf("rejected cache writes = %d, want 1", failures)
 	}
 }
 

@@ -1,26 +1,45 @@
 # Apps catalog oracle
 
-Integration base `08132ca50cdc4c366d2d6e3e55a9dea72c2f53aa`.
 The parity factory serves the fifteen routes through the HTTP shell and appsstore
 on local Firestore and Redis. Fixtures seed enabled IDs through `given.redis_sets`
 and simulate outages with `given.redis_down`.
 
-## Verification
+## Round 12 verification
 
-The combined `omi-heavy` run at implementation commit `4a36db3e28c7`
-passed build, vet, architecture, lint (zero issues), emulator race tests and
-lanecheck (zero violations).
+Integration base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`, merged into
+`b55374935dca214c2512800ff6c00d74b5fa61b2`. Replay used Python recordings
+`a0bbc3ab6bdb` and harness digest `58981b0b233a`.
 
-| Check | Result |
-| --- | --- |
-| Python → Go replay | 80/80 (1.00), zero read-budget overruns |
-| Comparator self-test | 345/345 (100%) |
-| Live code mutation, default seed | 12/20 (60%), zero must-kill survivors. The 80% gate failed. |
+| Check | Merged baseline | With the adapter regression test |
+| --- | --- | --- |
+| Python → Go replay | 80/80 (1.00) | 80/80 (1.00) |
+| `make parity-selftest UNIT=apps-catalog` | 345/345 (100%) | 345/345 (100%) |
+| `make parity-mutate UNIT=apps-catalog`, seed 1 | 13/20 (65%) | 16/20 (80%), gate passed |
 
-All 39 pending cases were recorded. The original 40 recordings are unchanged.
-The usage refill fixture adds coverage of the money-cache write and fractional
-price encoding. See the [mutation observability request](requests/parity-mutation-observability.md)
-for the remaining survivors.
+Both runs had zero replay errors, unexplained differences, cost overruns, and
+must-kill survivors. The passing mutation run had 12 kills from replay and
+four from adapter package tests.
+
+The earlier replay-only gate killed 12/20. Round 12 counts an existing adapter
+test that checks the shared Redis timestamp text. The new
+`TestPublicServesFirestoreAfterOneRejectedCacheWrite` exercises a cold catalog
+with a Redis identity that can read but cannot write. It checks that Firestore
+still supplies the app and the adapter counts one failed publication. Mutants
+05, 15, and 19 repeat that attempt at different points in the cache write path.
+
+The remaining survivors were 01 (repeated detail access, with the creator
+lookup cached and no tester read on the successful path), 03 (alternate exponent
+spelling for the same JSON number), 04 (empty capability guard outside the
+reachable capability filter), and 08 (missing coverage of a chat tool with an
+omitted HTTP method).
+
+`go build ./...`, `go vet ./...`, `make arch`, and `make lint` passed, with
+zero lint issues. The Firestore and Redis race run passed for appsstore,
+appscatalog, and the production and parity mount packages.
+
+The usage refill fixture covers the money-cache write and fractional price
+encoding. Earlier results are in the
+[mutation observability request](requests/parity-mutation-observability.md).
 
 ## Corpus
 
