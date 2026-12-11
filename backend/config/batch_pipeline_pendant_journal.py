@@ -19,13 +19,13 @@ def stage_name():
     return stage
 
 
-# Enrollment stays closed in code until two custody gaps found in review of #27957 are fixed:
-# F1, a journal erasure whose GCS outcome is unknown leaves the owner's destructive gate
-# remote_inflight with no settlement path for kind 'pendant_original_erasure';
-# F2, quarantine_fenced, projection privacy and scheduler probes ignore journal_generation,
-# so a revoked journal job keeps merge_pending forever. The fixing PR flips this.
-# PENDANT_JOURNAL_ENROLL_PERCENT alone cannot open enrollment; the shadow is unaffected.
-ENROLLMENT_UNLOCKED = False
+# Code-level enrollment lock. It stayed closed until stuck journal erasures could settle
+# (pendant_journal_erasure.settle_stuck_erasure), every settling fence and scheduler probe honoured
+# journal_generation (pendant_journal_intake.check_journal_generation), and the serving path refused
+# new ranges from an owner who entered the Go Batch cohort after enrolling
+# (pendant_journal_service.repository, serving=True). Set False to close enrollment regardless of
+# PENDANT_JOURNAL_ENROLL_PERCENT; the shadow is unaffected.
+ENROLLMENT_UNLOCKED = True
 
 
 def elected(uid):
