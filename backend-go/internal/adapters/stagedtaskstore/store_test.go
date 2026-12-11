@@ -18,11 +18,20 @@ func TestGenerationAndTenantScope(t *testing.T) {
 	ctx := t.Context()
 	call := apitest.CallForTest(t, "usr-a")
 	now := time.Unix(1000, 0).UTC()
+	candidate := func(id string, generation int) map[string]any {
+		return map[string]any{
+			"candidate_id": id, "account_generation": generation, "created_at": now, "status": "pending",
+			"idempotency_key": "key-" + id, "subject_kind": "task", "proposed_action": "create",
+			"task_change":        map[string]any{"description": "Fixture"},
+			"capture_confidence": 0.9, "ownership_confidence": 0.9, "source_surface": "manual",
+			"evidence_refs": []map[string]any{{"kind": "external", "id": "evidence", "scope": "canonical"}},
+		}
+	}
 	seed := map[string]map[string]any{
 		"users/usr-a/task_intelligence_control/state": {"account_generation": 2},
-		"users/usr-a/candidates/current":              {"candidate_id": "current", "account_generation": 2, "created_at": now, "status": "pending"},
-		"users/usr-a/candidates/older":                {"candidate_id": "older", "account_generation": 1, "created_at": now, "status": "pending"},
-		"users/usr-b/candidates/other":                {"candidate_id": "other", "account_generation": 2, "created_at": now, "status": "pending"},
+		"users/usr-a/candidates/current":              candidate("current", 2),
+		"users/usr-a/candidates/older":                candidate("older", 1),
+		"users/usr-b/candidates/other":                candidate("other", 2),
 		"users/usr-a/staged_tasks/a":                  {},
 		"users/usr-a/staged_tasks/b":                  {"completed": true},
 	}
