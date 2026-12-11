@@ -314,14 +314,16 @@ final class OmiAccessorySession: NSObject {
         completion(["removed": false, "found": false])
     }
 
-    /// Account deletion: removes every accessory the session holds for this app (iOS 18+), then clears
-    /// the migration store and the native saved-reconnect targets on every iOS version.
+    /// Account deletion: clears the migration store and the native saved-reconnect targets
+    /// synchronously (so a slow accessory-removal callback cannot wipe state created by a subsequent
+    /// sign-in), then removes every accessory the session holds for this app (iOS 18+).
     func removeAll(completion: @escaping ([String: Any]) -> Void) {
+        OmiAccessoryMigrationStore.reset()
+        let reconnectTargets = OmiBleManager.shared.clearAllSavedReconnects()
         let finish: ([String: Any]) -> Void = { removal in
-            OmiAccessoryMigrationStore.reset()
             var result = removal
-            result["reconnectTargets"] = OmiBleManager.shared.clearAllSavedReconnects()
-            Self.trace("remove_all found=\(result["found"] ?? 0) removed=\(result["removed"] ?? 0) failed=\(result["failed"] ?? 0) reconnect_targets=\(result["reconnectTargets"] ?? 0)")
+            result["reconnectTargets"] = reconnectTargets
+            Self.trace("remove_all found=\(result["found"] ?? 0) removed=\(result["removed"] ?? 0) failed=\(result["failed"] ?? 0) reconnect_targets=\(reconnectTargets)")
             completion(result)
         }
         #if canImport(AccessorySetupKit)
