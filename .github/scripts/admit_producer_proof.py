@@ -14,8 +14,10 @@ nor bring an old checker.
 - ``contract REPO@DIGEST``: run the trusted probe inside that exact image, offline and read-only,
   and require every release (R1-R5) and hold (H1-H10) case, both selector checks and both static
   checks to match the table below. ``--source DIR`` runs the same probe on a checkout.
-- ``admit``: the floor, then ``resolve`` and ``contract`` on every distinct digest of a rendered
-  Helm release (``--rendered``) or a named image (``--image``, the preserve-live target).
+- ``admit``: the floor, then ``resolve`` and ``contract`` on every distinct digest of the Helm
+  release rendered with exactly the deploy's arguments (``--render-*``; ``helm template`` only, so
+  it reads and never writes), of a rendered file (``--rendered``) or of a named image (``--image``,
+  the preserve-live target).
 - ``live --context CTX``: the same checks on the images the repair workloads serve now, printing
   one ``SERVING:`` line each (Release runs it on ``ro-prod`` after every batch-worker deploy).
 """
@@ -240,6 +242,18 @@ def rendered_images(text: str) -> list[str]:
     return refs
 
 
+def render_release(release: str, chart: str, values: str, namespace: str, digest: str, *, runner: Runner = run) -> str:
+    """``helm template`` with the Helm deploy step's exact arguments; a local render, never a cluster call."""
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest or ''):
+        raise Refused('not_digest_pinned', f'render digest {digest!r}')
+    completed = runner(
+        ['helm', 'template', release, chart, '-n', namespace, '-f', values, '--set-string', f'image.digest={digest}']
+    )
+    if completed.returncode != 0:
+        raise Refused('render_failed', release)
+    return completed.stdout
+
+
 def admit(refs: Sequence[str], probe: Path, minimum: int, *, runner: Runner = run, git_dir: str | None = None):
     receipts = []
     for ref in dict.fromkeys(refs):
@@ -310,6 +324,8 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = run) -> int:
     admit_cmd.add_argument('--probe', required=True)
     admit_cmd.add_argument('--rendered')
     admit_cmd.add_argument('--image', action='append', default=[])
+    for flag in ('release', 'chart', 'values', 'namespace', 'digest'):
+        admit_cmd.add_argument(f'--render-{flag}')
     admit_cmd.add_argument('--git-dir')
     live_cmd = sub.add_parser('live')
     live_cmd.add_argument('--context', required=True)
@@ -337,6 +353,11 @@ def main(argv: Sequence[str] | None = None, *, runner: Runner = run) -> int:
             refs = list(args.image)
             if args.rendered:
                 refs.extend(rendered_images(Path(args.rendered).read_text()))
+            render = (args.render_release, args.render_chart, args.render_values, args.render_namespace)
+            if any(render) or args.render_digest:
+                if not all(render) or not args.render_digest:
+                    parser.error('--render-* needs release, chart, values, namespace and digest')
+                refs.extend(rendered_images(render_release(*render, args.render_digest, runner=runner)))
             if not refs:
                 raise Refused('no_images', 'admit needs --rendered or --image')
             if minimum is None:

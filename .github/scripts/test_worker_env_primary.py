@@ -576,7 +576,8 @@ class WorkflowTest(unittest.TestCase):
             "Notify deployment status on Telegram",
         ):
             self.assertIn("inputs.mode != 'worker-env-primary'", self.step(name)["if"], name)
-        self.assertIn("inputs.mode != 'worker-env-primary'", self.steps[11]["if"])  # gcloud auth configure-docker
+        configure = next(s for s in self.steps if s.get("run", "").strip() == "gcloud auth configure-docker")
+        self.assertIn("inputs.mode != 'worker-env-primary'", configure["if"])
         for name in ("Deploy worker image preserving live runtime", "Dry-run worker image preserving live runtime"):
             self.assertIn("inputs.preserve_live_worker == true", self.step(name)["if"])
         # Same workflow-level lock as image rolls and the depth CAS.

@@ -574,7 +574,7 @@ jobs:
       # Sigstore-signed provenance for the pushed digest, so admission can bind a digest to this
       # workflow on main. A label cannot forge it and a dev-branch run cannot produce it.
       - name: Attest batch worker build provenance
-        if: github.event.inputs.environment == 'prod' && env.SERVICE == 'batch-pipeline-worker' && steps.build.outputs.image_digest != ''
+        if: github.event.inputs.environment == 'prod' && env.SERVICE == 'batch-pipeline-worker' && steps.build.outputs.image_digest != '' && inputs.worker_dry_run != true
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ${{ steps.target.outputs.image_repository }}
@@ -646,11 +646,11 @@ jobs:
           if [[ "$PRESERVE_LIVE" == true ]]; then
             target=(--image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}")
           else
-            # Exactly the Helm deploy's arguments, so a repair or projection pin in the source
-            # values is admitted like any other rendered image.
-            helm template "$TARGET_RELEASE" "./$TARGET_CHART" -n "$DEPLOY_NAMESPACE" \
-              -f "./$TARGET_VALUES" --set-string "image.digest=${IMAGE_DIGEST}" > "$RUNNER_TEMP/proof-rendered.yaml"
-            target=(--rendered "$RUNNER_TEMP/proof-rendered.yaml")
+            # The trusted script renders with exactly the Helm deploy's arguments (a local template,
+            # never a cluster call), so a repair or projection pin in the source values is admitted
+            # like any other rendered image.
+            target=(--render-release "$TARGET_RELEASE" --render-chart "./$TARGET_CHART" \
+              --render-values "./$TARGET_VALUES" --render-namespace "$DEPLOY_NAMESPACE" --render-digest "$IMAGE_DIGEST")
           fi
           python3 "$proof/.github/scripts/admit_producer_proof.py" admit \
             --floor "$proof/backend/charts/batch-pipeline-worker/producer-proof-floor.json" \
@@ -732,7 +732,7 @@ jobs:
         run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
 
       - name: Deploy Diarizer to GKE cluster using Helm
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.preserve_live_worker != true && inputs.worker_dry_run != true && steps.proof.outcome == 'success'
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.preserve_live_worker != true && steps.proof.outcome == 'success' && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -803,7 +803,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy worker image preserving live runtime
-        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true && steps.proof.outcome == 'success'
+        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && steps.proof.outcome == 'success' && inputs.worker_dry_run != true
         env:
           LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
           ROLLBACK_RECEIPT: ${{ inputs.worker_rollback_receipt }}

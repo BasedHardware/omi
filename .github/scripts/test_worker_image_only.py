@@ -1089,11 +1089,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(
             helm["if"],
             "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && "
-            "inputs.preserve_live_worker != true && inputs.worker_dry_run != true",
+            "inputs.preserve_live_worker != true && steps.proof.outcome == 'success' && inputs.worker_dry_run != true",
         )
         self.assertEqual(
             writer["if"],
-            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true",
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && steps.proof.outcome == 'success' "
+            "&& inputs.worker_dry_run != true",
         )
         self.assertIn('helm -n "$DEPLOY_NAMESPACE" upgrade --install', helm["run"])
         self.assertIn("environment", self.workflow["jobs"]["deploy"])
@@ -1355,10 +1356,11 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 0, "Validate Environment Input"): "af4eaefd68db1ee9c3e0425a74507e626712c9b85a160da1abfdf11ddac8988c",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
         ("deploy", 3, "Select merged production source and image tag"): "2d5c8dacc781541ea25633c34cbd21c0b5a58e9b8a5676c78517e3454face672",
-        ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
-        ("deploy", 11, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",  # gcloud auth configure-docker
-        ("deploy", 13, "Verify promoted worker digest"): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
-        ("deploy", 20, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
+        ("deploy", 8, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
+        ("deploy", 12, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",
+        ("deploy", 15, "Verify promoted worker digest"): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
+        ("deploy", 16, "Admit producer-proof contract"): "9db9fec5fbb58f96a13289aff5a61ec37b325b6215966e5e679250c62d50190c",
+        ("deploy", 23, "Dry-run worker image preserving live runtime"): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
     }
 
     @staticmethod
@@ -1370,7 +1372,7 @@ class WorkflowTests(unittest.TestCase):
 
     # Workflow- and job-level execution context (env, defaults, permissions, container, environment) that
     # applies to every dry-run-reachable step; any edit fails here until reviewed.
-    DRY_RUN_CONTEXT_DIGEST = "965a82fb7fc7d60848ebbbb9b0c76f0fcd72f3ac9e5bf8261add5901a8c0effa"
+    DRY_RUN_CONTEXT_DIGEST = "a3a732560d577b4bf58fb443416de2a21d115e6a2c89c0d3090a1c7bcafc16e0"
 
     def context_digest(self):
         context = {
@@ -1399,13 +1401,14 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
         ("deploy", 4, "actions/checkout@v7"): "916d1ded8ce1eb439bca8f087ad3a66e64824ff9b75fed95ce43fd08140f601a",
         ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
-        ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "31a9ada4467faa694772b16ddaecde142cccaa85ae835804039e6ea0da0b387b",
-        ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
-        ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
-        ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ("deploy", 24, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "b58779117076161c1b2fd3b2150355d59adfecfe920bc7ee6f12b728c2333738",
-        ("deploy", 25, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "54df686e6450a64e6aa06545ef0a66f6f9664e5f29a71da0b468bc4d16497173",
+        ("deploy", 6, "actions/checkout@v7"): "8031308689f6fb8ea66801f9fc5f189b0b0aa1229f79f933b7d18ce3f827dd8a",
+        ("deploy", 7, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "31a9ada4467faa694772b16ddaecde142cccaa85ae835804039e6ea0da0b387b",
+        ("deploy", 9, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
+        ("deploy", 10, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
+        ("deploy", 11, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ("deploy", 17, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ("deploy", 27, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "b58779117076161c1b2fd3b2150355d59adfecfe920bc7ee6f12b728c2333738",
+        ("deploy", 28, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "54df686e6450a64e6aa06545ef0a66f6f9664e5f29a71da0b468bc4d16497173",
     }
 
     @staticmethod
@@ -1439,7 +1442,7 @@ class WorkflowTests(unittest.TestCase):
         }
         digests = {key: self.step_digest(step) for key, step in reachable.items()}
         self.assertEqual(digests, self.DRY_RUN_REACHABLE_RUN_STEPS)
-        self.assertEqual(reachable[("deploy", 11, None)]["run"].strip(), "gcloud auth configure-docker")
+        self.assertEqual(reachable[("deploy", 12, None)]["run"].strip(), "gcloud auth configure-docker")
         for key, step in reachable.items():
             with self.subTest(step=key):
                 self.assertFalse(self.writes(step["run"]))
@@ -1496,7 +1499,8 @@ class WorkflowTests(unittest.TestCase):
         step = self.step("Dry-run worker image preserving live runtime")
         self.assertEqual(
             step["if"],
-            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true",
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true "
+            "&& steps.proof.outcome == 'success'",
         )
         self.assertEqual(step["env"], {
             "LIVE_BASELINE": "${{ inputs.worker_live_baseline }}",

@@ -53,6 +53,7 @@ class Registry:
     def __init__(self):
         self.images = {}
         self.calls = []
+        self.render = ''
 
     def add(self, digest_ref, *, probe=GOOD_PROBE, attested=True, kind='commit', on_main=True, tree='e' * 40):
         revision = hashlib.sha1(digest_ref.encode()).hexdigest()  # A distinct commit per image.
@@ -74,6 +75,8 @@ class Registry:
         self.calls.append(list(argv))
         ok = lambda out='': subprocess.CompletedProcess(argv, 0, out, '')  # noqa: E731
         fail = subprocess.CompletedProcess(argv, 1, '', 'refused')
+        if argv[:2] == ['helm', 'template']:
+            return ok(self.render)
         if argv[:3] == ['gh', 'attestation', 'verify']:
             image = self.images[argv[3].removeprefix('oci://')]
             payload = [{'verificationResult': {'signature': {'certificate': {'runInvocationURI': 'run/1'}}}}]
@@ -336,3 +339,51 @@ def test_build_provenance_is_attested_for_prod_worker_digests():
     assert step['uses'].startswith('actions/attest-build-provenance@')
     assert step['with']['subject-digest'] == '${{ steps.build.outputs.image_digest }}'
     assert "env.SERVICE == 'batch-pipeline-worker'" in step['if']
+
+
+def test_helm_path_renders_with_the_deploy_arguments_and_admits_the_repair_pin(floor, capsys):
+    registry = Registry()
+    good, pinned = registry.add(ref('1')), registry.add(ref('2'), probe=BAD_PROBES['always_held'])
+    registry.render = rendered(good, repair=pinned)
+    argv = [
+        'admit',
+        '--floor',
+        str(floor),
+        '--probe',
+        str(TOOLS / 'producer_proof_contract_probe.py'),
+        '--render-release',
+        'prod-omi-batch-pipeline-worker',
+        '--render-chart',
+        './backend/charts/batch-pipeline-worker',
+        '--render-values',
+        './backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml',
+        '--render-namespace',
+        'prod-omi-backend',
+        '--render-digest',
+        good.split('@', 1)[1],
+    ]
+    assert admit.main(argv, runner=registry) == 1
+    assert f'{pinned}:' in capsys.readouterr().err
+    assert registry.calls[0] == [
+        'helm',
+        'template',
+        'prod-omi-batch-pipeline-worker',
+        './backend/charts/batch-pipeline-worker',
+        '-n',
+        'prod-omi-backend',
+        '-f',
+        './backend/charts/batch-pipeline-worker/prod_omi_batch-pipeline-worker_values.yaml',
+        '--set-string',
+        f"image.digest={good.split('@', 1)[1]}",
+    ]
+
+
+def test_workflow_render_arguments_match_the_helm_deploy_step():
+    steps = _steps()
+    proof, deploy = (
+        steps['Admit producer-proof contract']['run'],
+        steps['Deploy Diarizer to GKE cluster using Helm']['run'],
+    )
+    assert '--render-chart "./$TARGET_CHART"' in proof and '"./$TARGET_CHART"' in deploy
+    assert '--render-values "./$TARGET_VALUES"' in proof and '-f "./$TARGET_VALUES"' in deploy
+    assert 'helm ' not in proof  # The trusted script renders; the step itself never calls helm.
