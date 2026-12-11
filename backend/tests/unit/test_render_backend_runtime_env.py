@@ -1640,8 +1640,7 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
                 wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         if environment == 'prod' and (enabled or name == 'gke/backend-listen'):
-            # SCA-6348: the late-erasure owner share on every reconciler and purge-consumer host.
-            wanted['bpp_late_erasure_execute'] = 10
+            assert env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS']['value'] == 'account_deleted', name
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
@@ -1663,10 +1662,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         values_path = _SCRIPT.parents[1] / 'charts' / chart / f'{environment}_omi_{chart.replace("-", "_")}_values.yaml'
         values = yaml.safe_load(values_path.read_text())
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
-        chart_wanted = {**expected}
         if environment == 'prod' and chart == 'backend-listen':
-            chart_wanted['bpp_late_erasure_execute'] = 10  # SCA-6348 owner share
-        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == chart_wanted
+            assert chart_env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS'] == 'account_deleted'
+        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 

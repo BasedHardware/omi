@@ -144,10 +144,6 @@
           "comparison_surface": 100,
           "surface": 0
         },
-        "bpp_late_erasure_execute": {
-          "comparison_surface": 10,
-          "surface": 0
-        },
         "bpp_owner_memo_enforce": {
           "comparison_surface": 100,
           "surface": 0
@@ -692,7 +688,7 @@
         "bpp_attempt_scope": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
+        "bpp_late_erasure_execute": 0,
         "bpp_owner_memo": 100,
         "bpp_owner_memo_enforce": 0,
         "bpp_shared_owner_cache": 0,
@@ -743,7 +739,6 @@
         "backfill_task_reads": 100,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
         "candidates_page": 100,
         "canonical_statuses_dedupe": 100,
         "conversation_list_cursor": 100,
@@ -771,6 +766,7 @@
         "batch_metrics_oldest_leader",
         "batch_timeliness_leader",
         "bpp_attempt_scope",
+        "bpp_late_erasure_execute",
         "bpp_owner_memo",
         "bpp_owner_memo_enforce",
         "bpp_shared_owner_cache",
@@ -795,10 +791,6 @@
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
-        "bpp_late_erasure_execute": {
-          "expires": "2026-12-14",
-          "value": 10
-        },
         "lifecycle_record_pending_head": {
           "expires": "2026-12-12",
           "value": 5
@@ -2966,7 +2958,7 @@
         "bpp_attempt_scope": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
+        "bpp_late_erasure_execute": 0,
         "bpp_owner_memo": 100,
         "bpp_owner_memo_enforce": 100,
         "bpp_shared_owner_cache": 0,
@@ -3018,7 +3010,6 @@
         "batch_timeliness_leader": 100,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
         "bpp_owner_memo_enforce": 100,
         "candidates_page": 100,
         "canonical_statuses_dedupe": 100,
@@ -3049,6 +3040,7 @@
         "admission_frontier_hint",
         "batch_metrics_oldest_leader",
         "bpp_attempt_scope",
+        "bpp_late_erasure_execute",
         "bpp_owner_memo",
         "bpp_shared_owner_cache",
         "bpp_shared_owner_shadow",
@@ -3068,12 +3060,7 @@
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
-      "lever_expiry": {
-        "bpp_late_erasure_execute": {
-          "expires": "2026-12-14",
-          "value": 10
-        }
-      }
+      "lever_expiry": {}
     },
     "runtime/prod/cloud_run/services/backend-integration": {
       "effective": {
@@ -3086,7 +3073,7 @@
         "bpp_attempt_scope": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
+        "bpp_late_erasure_execute": 0,
         "bpp_owner_memo": 100,
         "bpp_owner_memo_enforce": 100,
         "bpp_shared_owner_cache": 0,
@@ -3138,7 +3125,6 @@
         "batch_timeliness_leader": 100,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
         "bpp_owner_memo_enforce": 100,
         "candidates_page": 100,
         "canonical_statuses_dedupe": 100,
@@ -3169,6 +3155,7 @@
         "admission_frontier_hint",
         "batch_metrics_oldest_leader",
         "bpp_attempt_scope",
+        "bpp_late_erasure_execute",
         "bpp_owner_memo",
         "bpp_shared_owner_cache",
         "bpp_shared_owner_shadow",
@@ -3188,12 +3175,7 @@
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
-      "lever_expiry": {
-        "bpp_late_erasure_execute": {
-          "expires": "2026-12-14",
-          "value": 10
-        }
-      }
+      "lever_expiry": {}
     },
     "runtime/prod/cloud_run/services/backend-sync": {
       "effective": {
@@ -3206,7 +3188,7 @@
         "bpp_attempt_scope": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
+        "bpp_late_erasure_execute": 0,
         "bpp_owner_memo": 100,
         "bpp_owner_memo_enforce": 100,
         "bpp_shared_owner_cache": 0,
@@ -3258,7 +3240,6 @@
         "batch_timeliness_leader": 100,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
         "bpp_owner_memo_enforce": 100,
         "candidates_page": 100,
         "canonical_statuses_dedupe": 100,
@@ -3287,6 +3268,7 @@
         "admission_frontier_hint",
         "batch_metrics_oldest_leader",
         "bpp_attempt_scope",
+        "bpp_late_erasure_execute",
         "bpp_owner_memo",
         "bpp_shared_owner_cache",
         "bpp_shared_owner_shadow",
@@ -3308,12 +3290,7 @@
         "sync_allowance_single_resolve",
         "tombstone_negative_cache"
       ],
-      "lever_expiry": {
-        "bpp_late_erasure_execute": {
-          "expires": "2026-12-14",
-          "value": 10
-        }
-      }
+      "lever_expiry": {}
     },
     "runtime/prod/cloud_run/services/backend-sync-backfill": {
       "effective": {
@@ -3326,7 +3303,7 @@
         "bpp_attempt_scope": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
+        "bpp_late_erasure_execute": 0,
         "bpp_owner_memo": 100,
         "bpp_owner_memo_enforce": 0,
         "bpp_shared_owner_cache": 0,
@@ -3378,7 +3355,6 @@
         "batch_timeliness_leader": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
         "bpp_owner_memo_enforce": 0,
         "candidates_page": 100,
         "canonical_statuses_dedupe": 100,
@@ -3407,6 +3383,7 @@
         "admission_frontier_hint",
         "batch_metrics_oldest_leader",
         "bpp_attempt_scope",
+        "bpp_late_erasure_execute",
         "bpp_owner_memo",
         "bpp_shared_owner_cache",
         "bpp_shared_owner_shadow",
@@ -3429,10 +3406,6 @@
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
-        "bpp_late_erasure_execute": {
-          "expires": "2026-12-14",
-          "value": 10
-        },
         "lifecycle_record_pending_head": {
           "expires": "2026-12-12",
           "value": 5
@@ -3574,7 +3547,7 @@
         "bpp_attempt_scope": 0,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
+        "bpp_late_erasure_execute": 0,
         "bpp_owner_memo": 100,
         "bpp_owner_memo_enforce": 0,
         "bpp_shared_owner_cache": 0,
@@ -3625,7 +3598,6 @@
         "backfill_task_reads": 100,
         "bpp_decision_cache": 0,
         "bpp_generation_memo": 100,
-        "bpp_late_erasure_execute": 10,
         "candidates_page": 100,
         "canonical_statuses_dedupe": 100,
         "conversation_list_cursor": 100,
@@ -3653,6 +3625,7 @@
         "batch_metrics_oldest_leader",
         "batch_timeliness_leader",
         "bpp_attempt_scope",
+        "bpp_late_erasure_execute",
         "bpp_owner_memo",
         "bpp_owner_memo_enforce",
         "bpp_shared_owner_cache",
@@ -3677,10 +3650,6 @@
         "tombstone_negative_cache"
       ],
       "lever_expiry": {
-        "bpp_late_erasure_execute": {
-          "expires": "2026-12-14",
-          "value": 10
-        },
         "lifecycle_record_pending_head": {
           "expires": "2026-12-12",
           "value": 5
