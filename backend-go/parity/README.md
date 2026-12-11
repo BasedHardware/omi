@@ -35,6 +35,22 @@ after quiesce. An absent Redis key records null. Go may exceed Python's Firestor
 writes or deletes by up to 5%. LLM calls per lane and prompt bytes may never increase. Source mutations also use the
 unmutated Go draft's per-case cost as a ceiling, with the same tolerance.
 
+For a case that returns a signed JWT, add `access-token-digest` to its `normalize`
+list and use the make recorder targets. The recorder stages the Python output in
+a private directory and publishes only the SHA-256 of the full compact JWT and
+the sorted header and claim key names at `/body/access_token`. Go must return a
+nonempty compact JWT whose full digest and key names match. The frozen case clock
+keeps timestamp claims deterministic. Claim values and signatures stay out of
+the corpus and mismatch reports.
+
+Source mutation replay runs every candidate through `parityd` first. If a
+non-must-kill mutant in an adapter or `cmd/apid/mount_*.go` survives replay,
+the runner tests its package on the same local services, first clean and then
+with the mutation overlay. Only a failing named test after a clean baseline earns
+a `PACKAGE-TEST-KILL`. A build or test setup failure cannot earn that result.
+HTTP handlers, rules and all must-kill mutants earn kills only through replay.
+The gate still requires at least 80% overall and every must-kill mutant killed.
+
 ## Commands
 
 | Command | Does | Needs |
@@ -42,11 +58,12 @@ unmutated Go draft's per-case cost as a ceiling, with the same tolerance.
 | `make parity [UNIT=] [HELD_OUT=dir] [MUTANT=overlay.json]` | The score. One `PARITY` line per unit, last on stdout | emulator, Redis (started for you) |
 | `make parity-record UNIT= [CASE=]` | Writes `then` from Python | emulator, `backend/.venv` |
 | `make parity-rerecord UNIT=` | Records again in reverse order into a temp dir; every byte must match | emulator, `backend/.venv` |
-| `make parity-selftest UNIT=` | Applies each comparator mutation to each recorded case and to two built-in cases; every one must be reported | nothing |
+| `make parity-selftest UNIT=` | Detects comparator mutations in recorded and built-in cases, plus JWT changes in a separate selftest | nothing |
 | `make parity-drift` | Recomputes every manifest's `python_sources` digests | nothing |
 | `make parity-mutate UNIT= [SEED=]` | Up to 20 seeded mutants of the unit's Go files, each built with `go build -overlay`; appends `mutants_killed=k/n` | emulator, Redis |
 | `make parity-faults UNIT= [SEED=]` | For a `recoverable` unit: one crash and one transient error per port call, redelivered; documents must equal `then`, no call repeated | emulator, Redis |
 | `go run ./tools/parity lanecheck -base <ref> -head <ref> -unit <id>` | The merge check: scope, frozen paths, recorded `then`, silencers | git |
+| `docs/ports/integration/ownscheck.sh wave0-cloud-harness <head> <base>` | The harness lane's merge check against `lanes.tsv` | git |
 | `make cloud-doctor`, `make cloud-check` | Is this machine fit to run the loop; `make check` with every service required | |
 
 Exit status of every parity command: 0 the check holds, 1 it found differences, 2 it could not

@@ -111,6 +111,7 @@ func frozen() []string {
 	return []string{
 		goDir + "/tools/parity/**", goDir + "/tools/mutate/**", goDir + "/tools/archcheck/**",
 		goDir + "/parity/normalize.json", goDir + "/parity/mutations.json", goDir + "/parity/units.json",
+		goDir + "/parity/record.py",
 		goDir + "/scripts/**", goDir + "/Makefile", goDir + "/.golangci.yml", goDir + "/go.mod", goDir + "/go.sum",
 		goDir + "/cmd/parityd/main.go", "backend/testing/port_goldens/**", ".github/**",
 	}
