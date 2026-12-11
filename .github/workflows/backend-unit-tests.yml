@@ -136,10 +136,13 @@ jobs:
           # eight (or fewer) test jobs use shallow checkouts below.
           fetch-depth: 0
           filter: blob:none
-      - name: Set up Python for test selection planning
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
+      # No setup-python: this job runs only the runner image's python3, which is
+      # enough for its stdlib-only planning scripts (ci_preflight_fast.py, the
+      # ci-tier composite, backend_unit_scope.py, and the manifest's fast-tier
+      # analyzers, which run_checks.py pins to sys.executable). Provisioning a
+      # pinned 3.11.15 here would reintroduce setup-python's untimed PyPI pip
+      # upgrade, and a failure in this job fails the required Backend unit suite
+      # before any shard starts (SCA-8641).
       # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
       # stops here, before any shard or guardrail runner starts. The Backend
       # unit suite gate fails closed on a failed tier job. Hygiene still runs
