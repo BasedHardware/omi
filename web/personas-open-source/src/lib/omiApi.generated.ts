@@ -12401,9 +12401,7 @@ export interface OmiApiPaths {
       responses: {
         "200": LocationContextConsentResponse;
         "401": void;
-        "422": HTTPValidationError | {
-  detail: string;
-};
+        "422": HTTPValidationError;
       };
     };
   };

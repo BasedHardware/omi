@@ -82837,26 +82837,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/HTTPValidationError"
-                    },
-                    {
-                      "properties": {
-                        "detail": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "detail"
-                      ],
-                      "type": "object"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Request validation failed or provider disclosure was refused"
+            "description": "Validation Error"
           }
         },
         "security": [
