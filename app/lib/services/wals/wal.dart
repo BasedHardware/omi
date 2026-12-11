@@ -291,21 +291,8 @@ class Wal implements CustodyIndexRow {
 
   /// Explicit phone-only custody. Never admitted to a cloud audio drain.
   bool _onDeviceOnly;
-  // The index writes the reviewed decision. Readers retain the privacy
-  // barrier until the durable write succeeds, including manual Sync.
   bool _releasing = false;
   bool get onDeviceOnly => _onDeviceOnly || _releasing;
-
-  void stageCloudRelease() {
-    _releasing = true;
-    onDeviceOnly = false;
-  }
-
-  void finishCloudRelease({required bool saved}) {
-    if (!saved) onDeviceOnly = true;
-    _releasing = false;
-    _changed();
-  }
 
   set onDeviceOnly(bool value) {
     if (_onDeviceOnly == value) return;

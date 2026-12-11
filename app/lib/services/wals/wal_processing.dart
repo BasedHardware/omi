@@ -28,6 +28,19 @@ enum WalProcessing {
 }
 
 extension WalProcessingPolicy on Wal {
+  // The index writes the reviewed decision. Readers retain the privacy
+  // barrier until the durable write succeeds, including manual Sync.
+  void stageCloudRelease() {
+    _releasing = true;
+    onDeviceOnly = false;
+  }
+
+  void finishCloudRelease({required bool saved}) {
+    if (!saved) onDeviceOnly = true;
+    _releasing = false;
+    _changed();
+  }
+
   WalProcessing get processing {
     if (onDeviceConversation != null) return WalProcessing.phoneResult;
     switch (status) {

@@ -114,6 +114,7 @@ part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
 part 'wal_phone_first_custody.dart';
 part 'phone_recording_review.dart';
+part 'phone_recording_handoff.dart';
 part 'cv1_wal_repair_pass.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
@@ -160,25 +161,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     await _rehydrateForCurrentUser();
   }
 
-  /// The settings write waits for the old cut to reach both disk and index.
-  /// The microphone keeps admitting frames during fsync. The next route
-  /// boundary in [onFrameCaptured] seals those frames with their original flag.
-  Future<void> sealForRouteChange() {
-    final generation = _sessionGeneration;
-    final owner = _currentWalOwnerUid();
-    bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();
-    return _enqueueBuffer(() async {
-      if (!current()) throw StateError('Recording owner changed');
-      _sealCurrentSession(generation, retainUnconfirmed: true, notifyListeners: false);
-      final cut = _wals.where((w) => w.storage == WalStorage.mem || w.data.isNotEmpty).toList();
-      if (cut.isEmpty) return;
-      await _flush(generation);
-      if (!current() || cut.any((w) => w.storage != WalStorage.disk || w.data.isNotEmpty)) {
-        throw StateError('Audio is still waiting for durable storage');
-      }
-      _notifyUpdated(generation);
-    });
-  }
+  Future<void> sealForRouteChange() => _sealForRouteChange();
 
   /// A minute recovery receipt can arrive before the normal flush timer. Seal
   /// its live tail first, keeping the active session identity and capture route.
@@ -3416,13 +3399,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// WALs the on-device runner is transcribing now. A manual cloud Sync never releases them.
   final Set<Wal> _onDeviceClaims = Set.identity();
 
-  // A ledger reload may replace an object while the runner still owns its
-  // file. Release the original claim by identity, protect aliases by file.
-  bool _claimedForOnDevice(Wal w) =>
-      _onDeviceClaims.contains(w) ||
-      (w.filePath != null &&
-          _onDeviceClaims.any((c) => c.filePath != null && path.basename(c.filePath!) == path.basename(w.filePath!)));
-
   void claimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.addAll(wals);
 
   void unclaimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.removeAll(wals);
@@ -3434,43 +3410,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// (overflow, live capture) and WALs the runner is transcribing are never released here.
   Future<int> releaseDrainedDeviceAudioForUpload() =>
       _releasePhoneRows(_wals.where((w) => w.processing == WalProcessing.phoneDrain), _sessionGeneration);
-
-  /// One transition for all explicit phone-to-cloud actions. Keep the rows
-  /// unavailable to both runners until the ledger has acknowledged the write.
-  Future<int> _releasePhoneRows(Iterable<Wal> candidates, int generation) async {
-    if (!_isCurrent(generation)) return 0;
-    final rows = {
-      for (final w in candidates)
-        if (!_claimedForOnDevice(w))
-          w: (captured: w.capturedOnDeviceOnly, kept: w.keptForAllowance, retries: w.retryCount),
-    };
-    if (rows.isEmpty) return 0;
-    for (final w in rows.keys) {
-      final route = w.processing;
-      w.stageCloudRelease();
-      if (route == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
-      if (route == WalProcessing.phoneAllowance) {
-        w.keptForAllowance = false;
-        w.retryCount = 0;
-      }
-    }
-    var saved = false;
-    try {
-      saved = await _saveWalsToFile(generation);
-    } finally {
-      for (final entry in rows.entries) {
-        final w = entry.key;
-        if (!saved) {
-          w.capturedOnDeviceOnly = entry.value.captured;
-          w.keptForAllowance = entry.value.kept;
-          w.retryCount = entry.value.retries;
-        }
-        w.finishCloudRelease(saved: saved);
-      }
-      _notifyUpdated(generation);
-    }
-    return saved && _isCurrent(generation) ? rows.length : 0;
-  }
 
   List<Wal>? _publishedWals;
   WalTrackedList? _publishedSource;

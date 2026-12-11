@@ -34,6 +34,7 @@ import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
+part 'transcription_preference.dart';
 
 typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String, Object> arguments);
 
@@ -750,68 +751,12 @@ class SharedPreferencesUtil {
 
   set doubleTapPausesMuting(bool value) => doubleTapAction = value ? 1 : 0;
 
-  // Custom STT configuration
-  CustomSttConfig get customSttConfig {
-    if (_leavingPhone case final previous?) return previous;
-    final configJson = getString('customSttConfig');
-    if (configJson.isEmpty) return CustomSttConfig.defaultConfig;
-    try {
-      return CustomSttConfig.fromJson(jsonDecode(configJson));
-    } catch (e, stack) {
-      Logger.debug('Error parsing customSttConfig: $e');
-      Logger.debug('Stack: $stack');
-      return CustomSttConfig.defaultConfig;
-    }
-  }
-
   static Future<void> Function()? beforeSttRouteChange;
-  CustomSttConfig? _leavingPhone;
-  Future<void>? _sttWrites;
-  bool get sttWritePending => _sttWrites != null;
-  int _sttRevision = 0;
-  int get sttRevision => _sttRevision;
-
-  Future<bool> saveCustomSttConfig(CustomSttConfig value) async {
-    final owner = uid;
-    final prior = _sttWrites;
-    final done = Completer<void>();
-    _sttWrites = done.future;
-    try {
-      if (prior != null) await prior;
-      if (owner != uid) throw StateError('Transcription owner changed');
-      final previous = customSttConfig;
-      final local = value.provider == SttProvider.onDeviceWhisper;
-      if (local != (previous.provider == SttProvider.onDeviceWhisper)) {
-        await beforeSttRouteChange?.call();
-        if (owner != uid) throw StateError('Transcription owner changed');
-      }
-      // SharedPreferences changes its in-memory value synchronously, before
-      // the caller can notify capture and before the platform write returns.
-      final changed = previous.sttConfigId != value.sttConfigId;
-      // Until leaving the phone succeeds, both the socket and WAL continue
-      // to see the previous private route, including during a failed write.
-      if (!local && previous.provider == SttProvider.onDeviceWhisper) _leavingPhone = previous;
-      if (changed && _leavingPhone == null) _sttRevision++;
-      try {
-        if (!await saveString('customSttConfig', jsonEncode(value.toJson()))) {
-          throw StateError('Transcription preference was not saved');
-        }
-        if (_leavingPhone != null) _sttRevision++;
-        return true;
-      } catch (_) {
-        if (owner == uid && changed) {
-          _sttRevision++;
-          await saveString('customSttConfig', jsonEncode(previous.toJson()));
-        }
-        rethrow;
-      } finally {
-        _leavingPhone = null;
-      }
-    } finally {
-      if (identical(_sttWrites, done.future)) _sttWrites = null;
-      done.complete();
-    }
-  }
+  late final _transcription = _TranscriptionPreference(this);
+  CustomSttConfig get customSttConfig => _transcription.current;
+  bool get sttWritePending => _transcription.writePending;
+  int get sttRevision => _transcription.revision;
+  Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
 
   bool get useCustomStt => customSttConfig.isEnabled;
 

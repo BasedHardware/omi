@@ -5,6 +5,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+/// Presents unfinished phone recordings separately from cloud progress.
 /// An empty cloud queue can still leave unfinished recordings here or at the server.
 String idleSyncTitle(SyncProvider sync, AppLocalizations l) =>
     sync.hasPhoneOnlyPending || sync.derivedWals.hasPhoneKeptWaiting || sync.uploadedWals.any((w) => w.serverHeld)
