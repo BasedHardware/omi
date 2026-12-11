@@ -567,6 +567,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',
     ),
+    'backend/utils/conversations/external_create.py::create_external_conversation': _writer(
+        NOT_LIVE,
+        "External MCP import creation (never a live listen socket); only calls update_conversation with {'external_data.mcp_derived_effects_state': 'completed'} and builds MCP response dicts containing 'status'/'deleted'/'discarded'.",
+    ),
     'backend/utils/conversations/lifecycle.py::complete_orphan_batch_capture': _writer(
         BUMP,
         "A transaction helper that sets an in_progress row to status=completed (lifecycle.py:420-447). It requires status=='in_progress' (:421).",

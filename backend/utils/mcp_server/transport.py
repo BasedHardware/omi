@@ -229,7 +229,13 @@ def _handle_tool_call(
         # Hosted tool calls share the daily request count. They do not draw
         # the monthly usage budget.
         daily = enforce_daily_cap(auth_context.uid)
-        result = execute_tool(auth_context.uid, tool_name, arguments, auth_context=auth_context.memory_context)
+        result = execute_tool(
+            auth_context.uid,
+            tool_name,
+            arguments,
+            auth_context=auth_context.memory_context,
+            mcp_scopes=tuple(auth_context.scopes),
+        )
     except ToolExecutionError as e:
         tool_error = e
     except HTTPException as exc:
@@ -651,7 +657,11 @@ async def dispatch_message(
                 msg_id,
                 _complete_result(_tool_error_payload(code, detail), effective_version),
             )
-    return await run_blocking(db_executor, handle_mcp_message, auth_context, message, request)
+    params = message.get("params") if message.get("method") == "tools/call" else None
+    tool_name = params.get("name") if isinstance(params, dict) else None
+    spec = spec_for_tool(tool_name) if isinstance(tool_name, str) else None
+    executor = spec.executor if spec is not None else db_executor
+    return await run_blocking(executor, handle_mcp_message, auth_context, message, request)
 
 
 def prepare_messages(

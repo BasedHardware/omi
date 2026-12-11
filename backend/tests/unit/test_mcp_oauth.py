@@ -1068,6 +1068,7 @@ def test_default_clients_can_request_all_supported_tool_scopes():
             'memories.read',
             'memories.write',
             'conversations.read',
+            'conversations.write',
             'action_items.read',
             'action_items.write',
             'goals.read',

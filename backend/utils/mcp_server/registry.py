@@ -22,9 +22,15 @@ from utils.mcp_server.constants import (
     MCP_MEMORY_LIST_MAX_LIMIT,
 )
 from utils.mcp_server.errors import ToolExecutionError
+from utils.executors import MonitoredThreadPoolExecutor, db_executor, from_segments_executor
 from utils.mcp_server.helpers import CONVERSATION_KINDS, MCP_RECORDED_CLOCKS
 from utils.mcp_server import detail_views, search_views
+from utils.mcp_server.conversation_create_schema import (
+    CREATE_CONVERSATION_INPUT_SCHEMA,
+    CREATE_CONVERSATION_SUCCESS_SCHEMA,
+)
 from utils.mcp_server.handlers import action_items, conversations, memories, other, profile, sync, transcripts
+from utils.mcp_server.handlers import conversation_create
 
 ToolHandler = Callable[[str, Dict[str, Any], Optional[ProductAuthorizationContext]], Dict[str, Any]]
 
@@ -208,6 +214,7 @@ def _delete_annotations(title: str) -> Dict[str, Any]:
 MEMORIES_READ_SECURITY = [{"type": "oauth2", "scopes": ["memories.read"]}]
 MEMORIES_WRITE_SECURITY = [{"type": "oauth2", "scopes": ["memories.write"]}]
 CONVERSATIONS_READ_SECURITY = [{"type": "oauth2", "scopes": ["conversations.read"]}]
+CONVERSATIONS_WRITE_SECURITY = [{"type": "oauth2", "scopes": ["conversations.write"]}]
 ACTION_ITEMS_READ_SECURITY = [{"type": "oauth2", "scopes": ["action_items.read"]}]
 ACTION_ITEMS_WRITE_SECURITY = [{"type": "oauth2", "scopes": ["action_items.write"]}]
 GOALS_READ_SECURITY = [{"type": "oauth2", "scopes": ["goals.read"]}]
@@ -223,6 +230,7 @@ _SECURITY_BY_SCOPE = {
         MEMORIES_READ_SECURITY,
         MEMORIES_WRITE_SECURITY,
         CONVERSATIONS_READ_SECURITY,
+        CONVERSATIONS_WRITE_SECURITY,
         ACTION_ITEMS_READ_SECURITY,
         ACTION_ITEMS_WRITE_SECURITY,
         GOALS_READ_SECURITY,
@@ -249,6 +257,8 @@ class ToolSpec:
     write_operation: str
     rate_bucket: Optional[str]
     handler: ToolHandler
+    executor: MonitoredThreadPoolExecutor = db_executor
+    accepts_mcp_scopes: bool = False
 
     def list_entry(self) -> Dict[str, Any]:
         input_schema = self.input_schema
@@ -282,6 +292,7 @@ _NEXT_CURSOR_OUTPUT: Dict[str, Any] = {
 }
 
 _READ = "none"
+_CONVERSATION_CREATE = "conversation_create"
 _MEMORY_CREATE = "memory_create"
 _MEMORY_UPDATE = "memory_update"
 _MEMORY_DELETE = "memory_delete"
@@ -800,6 +811,29 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         write_operation=_READ,
         rate_bucket=None,
         handler=conversations.get_conversations_by_ids,
+    ),
+    ToolSpec(
+        name="create_conversation",
+        title="Create conversation",
+        description=(
+            "Create a conversation from external plain text or structured transcript segments (preserving "
+            "original started_at/finished_at timestamps, speaker attribution, and segment timing). Requires the "
+            "opt-in conversations.write scope; creating a conversation always runs Omi's summary, action-item, "
+            "goal, and app pipeline. Pass external_id for idempotent migration retries without duplicates. Set "
+            "extract_memories=false to skip memory extraction only (summaries, action items, goals, and apps still "
+            "run). Check status, visibility, and memory_extraction in the response: pending memory writes are not "
+            "immediately searchable."
+        ),
+        annotations=_create_annotations("Create conversation", idempotent=False),
+        input_schema=CREATE_CONVERSATION_INPUT_SCHEMA,
+        output_schema=_output_schema(CREATE_CONVERSATION_SUCCESS_SCHEMA),
+        scope="conversations.write",
+        operation="conversation_create",
+        write_operation=_CONVERSATION_CREATE,
+        rate_bucket="conversations:from-segments",
+        handler=conversation_create.create_conversation,
+        executor=from_segments_executor,
+        accepts_mcp_scopes=True,
     ),
     ToolSpec(
         name="search_memories",
@@ -1525,9 +1559,13 @@ def execute_tool(
     tool_name: str,
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
+    *,
+    mcp_scopes: Optional[Tuple[str, ...]] = None,
 ) -> Dict[str, Any]:
     """Execute an MCP tool and return the result. Raises ToolExecutionError on failure."""
     spec = spec_for_tool(tool_name)
     if spec is None:
         raise ToolExecutionError(f"Unknown tool: {tool_name}", code=-32601)
+    if spec.accepts_mcp_scopes:
+        return spec.handler(user_id, arguments, auth_context, mcp_scopes=mcp_scopes)  # type: ignore[call-arg]
     return spec.handler(user_id, arguments, auth_context)

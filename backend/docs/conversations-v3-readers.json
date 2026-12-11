@@ -1094,5 +1094,9 @@
   "backend/routers/support_ops.py:get_conversation": {
     "policy": "operator",
     "reason": "Internal IAM-only support API: one owner-scoped by-id read of a conversation the customer asked support to look at (customer_consent=true), audited in support_actions before the read; never a product read surface."
+  },
+  "backend/utils/conversations/external_create.py:get_conversation": {
+    "policy": "conversations",
+    "reason": "Idempotency lookup by deterministic owner-scoped UUID5 external_id; returns duplicate metadata only and gates any conversation card read-back on conversations.read and unlocked status."
   }
 }

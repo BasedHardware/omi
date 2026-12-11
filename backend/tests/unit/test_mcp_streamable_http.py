@@ -60,6 +60,7 @@ EXPECTED_TOOL_ORDER = [
     "get_deleted_conversations",
     "get_conversation_by_id",
     "get_conversations_by_ids",
+    "create_conversation",
     "search_memories",
     "search_conversations",
     "search_transcripts",
@@ -100,6 +101,20 @@ FAKE_SUCCESS = {
         "conversations": [{"id": "c1", "conversation": {"id": "c1"}, "truncated": False}],
         "not_found": [],
         "truncated": False,
+    },
+    "create_conversation": {
+        "success": True,
+        "outcome": "created",
+        "conversation_id": "c1",
+        "external_id": None,
+        "status": "completed",
+        "discarded": False,
+        "deleted": False,
+        "processing_deferred": False,
+        "visibility": "visible",
+        "memory_extraction": "completed",
+        "conversation": {"id": "c1"},
+        "message": "Conversation created and processed.",
     },
     "search_memories": {"memories": []},
     "search_conversations": {"conversations": []},
@@ -1316,8 +1331,9 @@ class TestOAuthResourceCanonicalization:
             "people.read",
             "people.rename",
         ]
-        assert config_scopes.MCP_OPT_IN_SCOPES == ["people.cleanup"]
+        assert config_scopes.MCP_OPT_IN_SCOPES == ["people.cleanup", "conversations.write"]
         assert "people.cleanup" not in util_scopes.MCP_FULL_ACCESS_SCOPES
+        assert "conversations.write" not in util_scopes.MCP_FULL_ACCESS_SCOPES
 
     def test_sse_suffixed_env_resource_is_canonicalized(self, monkeypatch):
         """A stale ``/v1/mcp/sse`` MCP_RESOURCE_URL must still advertise the
