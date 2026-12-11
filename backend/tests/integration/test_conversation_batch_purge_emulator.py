@@ -2152,9 +2152,13 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
 
     retention.CLEANUP.reset()
     retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 1
-    # SCA-8001: the receipt goes with its object; the late sweep then finds nothing left to erase.
-    assert not receipt.get().exists and not blob.exists()
+    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 0
+    # SCA-8001: a pending late sweep keeps the owner's 45-day receipt, so the sweep can still find it and
+    # erase the Postgres copy below.
+    cleaned = receipt.get()
+    assert cleaned.exists and not blob.exists()
+    assert 'uri' not in cleaned.to_dict() and cleaned.get('late_erasure_pending_until') == deadline
+    assert cleaned.get('expires_at') > cleanup_at
 
     storage_factory = MagicMock(wraps=late_sweeps.create_storage_client)
     monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)

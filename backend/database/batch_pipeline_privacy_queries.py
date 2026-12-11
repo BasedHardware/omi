@@ -4,6 +4,8 @@ from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1.base_query import Or
 
+from database.batch_privacy_late_intents import COLLECTION as LATE_SWEEPS
+
 
 def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
     query = client.collection(f'{namespace}_{table}').where(filter=FieldFilter('owner_key', '==', key))
@@ -55,6 +57,15 @@ def segment_artifacts(client: Any, namespace: str, segment_id: str, transaction:
 
 
 DUE_ARTIFACTS_PAGE_MAX = 500
+
+
+def late_sweep_owners(client: Any, limit: int) -> list:
+    """Owner ids on every late privacy sweep still queued or dead-lettered, at most ``limit`` rows (SCA-8001).
+
+    Completed sweeps are deleted, so the queue is small (1,081 rows on ro-prod 2026-12-11T14:33Z); the projection
+    reads only ``uid``."""
+    rows = client.collection(LATE_SWEEPS).select(['uid']).limit(max(1, limit)).stream()
+    return [(row.to_dict() or {}).get('uid') for row in rows]
 
 
 def due_artifacts(

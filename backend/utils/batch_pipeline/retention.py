@@ -483,6 +483,14 @@ CLEANUP_REWIND = timedelta(minutes=2)
 CLEANUP_RETRY_MAX = 1000
 CLEANUP_ROW_BATCH = 500
 CLEANUP_CHECKPOINT = 'artifact_cleanup'
+# A late privacy sweep (database/batch_privacy_late_sweeps.py) erases a receipt's Postgres copy only when it finds
+# the receipt, so an owner with a queued or dead-lettered sweep keeps the pre-SCA-8001 45-day receipt: the object
+# goes, the row stays (no uri, no cleanup_after) until its TTL. Cleanup reads the sweep queue's owner ids at most
+# every CLEANUP_LATE_OWNERS_SECONDS. A sweep that matters is older than the row's reservation window by about a
+# day when cleanup reaches the row, so a ten-minute-old read cannot miss it. A queue larger than
+# CLEANUP_LATE_OWNERS_CAP, or one that cannot be read, keeps every receipt for that pass.
+CLEANUP_LATE_OWNERS_SECONDS = 600.0
+CLEANUP_LATE_OWNERS_CAP = 5000
 
 CLEANUP_ROWS = Counter(
     'omi_batch_pipeline_cleanup_rows_total',
@@ -494,7 +502,7 @@ CLEANUP_OBJECTS = Counter(
     'Object deletes attempted by artifact cleanup, by outcome',
     ['outcome'],
 )
-ROW_OUTCOMES = ('deleted', 'held', 'parked', 'deferred', 'retry', 'overflow', 'late')
+ROW_OUTCOMES = ('deleted', 'kept', 'held', 'parked', 'deferred', 'retry', 'overflow', 'late')
 OBJECT_OUTCOMES = ('deleted', 'gone', 'failed')
 for _outcome in ROW_OUTCOMES:
     CLEANUP_ROWS.labels(outcome=_outcome)
@@ -504,7 +512,8 @@ for _outcome in OBJECT_OUTCOMES:
 
 @dataclass(frozen=True)
 class _Prepared:
-    """One due receipt up to its row delete. ``delete``: its object is gone and the row may go; ``held``,
+    """One due receipt up to its row delete. ``delete``: its object is gone and the row may go; ``kept``: its
+    object is gone and the row became a 45-day receipt for a pending late privacy sweep; ``held``,
     ``parked``, ``deferred``: the row was re-dated or flagged out of the scan; ``stuck``: still due as read;
     ``late``: its object delete would have started after the pass's start deadline, so it was not handed."""
 
@@ -529,6 +538,8 @@ class _CleanupState:
         self.saved: tuple[Any, tuple[str, ...]] | None = None
         self.last_started: float | None = None
         self.token: str | None = None  # The lease term this state was loaded under.
+        self.late_owners: frozenset[str] | None = None  # None: unknown, keep every receipt
+        self.late_read_at: float | None = None
 
     def new_term(self, token: str | None) -> None:
         """Forget the scan (keep the pace clock): the next pass reloads the durable checkpoint."""
@@ -572,6 +583,30 @@ def _defer_failed_cleanup(artifact: Any, now: datetime, error: Exception) -> boo
     except Exception:  # A lost race or a failed write leaves the row due: the pass reads it again by id.
         return False
     return True
+
+
+def _late_owners(store: Any, state: _CleanupState, clock: Callable[[], float], tally) -> frozenset[str] | None:
+    """Owners whose receipts must stay for a late privacy sweep; None keeps every receipt."""
+    now = clock()
+    if state.late_read_at is not None and now - state.late_read_at < CLEANUP_LATE_OWNERS_SECONDS:
+        return state.late_owners
+    state.late_read_at = now
+    try:
+        uids = queries.late_sweep_owners(store.client, CLEANUP_LATE_OWNERS_CAP + 1)
+    except Exception as error:
+        state.late_owners = None
+        tally['late_owners_error'] += 1
+        logger.warning(
+            'event=batch_cleanup action=late_owners outcome=keep_all exception_type=%s', type(error).__name__
+        )
+        return None
+    if len(uids) > CLEANUP_LATE_OWNERS_CAP:
+        state.late_owners = None
+        logger.warning('event=batch_cleanup action=late_owners outcome=keep_all reason=over_cap')
+        return None
+    state.late_owners = frozenset(uid for uid in uids if isinstance(uid, str) and uid)
+    tally['late_owners_read'] = len(uids)
+    return state.late_owners
 
 
 def _checkpoint_value(state: _CleanupState) -> tuple[float | None, tuple[str, ...]]:
@@ -688,6 +723,8 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             CLEANUP_SCAN.export(result)
             return 0
     deadline = started + span
+    late = _late_owners(store, state, clock, tally)
+    keep = (lambda _uid: True) if late is None else late.__contains__
     touched: list[tuple[str, str]] = []
     stopped = (lambda: False) if lease is None else (lambda: not lease.is_current_holder())
     try:
@@ -695,7 +732,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             if not stopped():
                 rows = queries.due_artifacts(store.client, store.namespace, now, min(page, budget))
                 result.pages, result.read = 1, len(rows)
-                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock)
+                _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep)
                 result.complete = len(rows) < min(page, budget)
             return tally['deleted']
         if not state.loaded:
@@ -712,7 +749,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
                 and isinstance((snapshot.to_dict() or {}).get('cleanup_after'), datetime)
                 and (snapshot.to_dict() or {})['cleanup_after'] <= now
             ]
-            handed = _clean_rows(store, due, now, delete_uri, result, touched, state, deadline, clock)
+            handed = _clean_rows(store, due, now, delete_uri, result, touched, state, deadline, clock, keep)
             # Not reached this pass: first next time.
             state.retry[:0] = [snapshot.id for snapshot in due[handed:] if snapshot.id not in state.retry]
             budget = max(0, budget - handed)
@@ -723,7 +760,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             )
             result.pages += 1
             result.read += len(rows)
-            handed = _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock)
+            handed = _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep)
             budget -= handed
             if handed:
                 last = rows[handed - 1]
@@ -761,7 +798,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
     return tally['deleted']
 
 
-def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock) -> int:
+def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, clock, keep) -> int:
     """Clean ``rows`` in order until the pass's start deadline. Returns the length of the prefix of ``rows``
     the scan may move past: every row handed, or up to the first row that was late or that the full retry list
     could not take."""
@@ -772,7 +809,7 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
             break
         if len(pending) >= CLEANUP_CONCURRENCY:
             _done, pending = wait(pending, return_when=FIRST_COMPLETED)
-        future = storage_executor.submit(_prepare_cleanup, store, artifact, now, delete_uri, deadline, clock)
+        future = storage_executor.submit(_prepare_cleanup, store, artifact, now, delete_uri, deadline, clock, keep)
         futures.append(future)
         pending.add(future)
     handed = rows[: len(futures)]
@@ -822,7 +859,7 @@ def _clean_rows(store, rows, now, delete_uri, result, touched, state, deadline, 
             result.errors[error] += 1
             if result.error <= MAX_ERROR_LINES_PER_PASS:
                 logger.warning('event=scan_loop_row loop=%s outcome=error exception_type=%s', CLEANUP_SCAN.loop, error)
-        elif outcome in ('deleted', 'held', 'parked'):
+        elif outcome in ('deleted', 'kept', 'held', 'parked'):
             result.progressed += 1
         else:
             result.stayed += 1
@@ -867,11 +904,12 @@ def _prepare_cleanup(
     delete_uri: Callable[[str, str], Any],
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    keep: Callable[[str], bool] = lambda _uid: False,
 ) -> _Prepared:
     if start_by is not None and clock() >= start_by:
         return _Prepared('late')
     try:
-        return _prepare_one(store, artifact, now, delete_uri, start_by, clock)
+        return _prepare_one(store, artifact, now, delete_uri, start_by, clock, keep)
     except Exception as error:
         # Keep the obligation but move it out of the scan for an hour (the hold recheck).
         return _Prepared(
@@ -886,8 +924,10 @@ def _prepare_one(
     delete_uri: Callable[[str, str], Any],
     start_by: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    keep: Callable[[str], bool] = lambda _uid: False,
 ) -> _Prepared:
-    """Everything for one due receipt before its row delete; the row goes only once its object is gone."""
+    """Everything for one due receipt before its row delete; the row goes only once its object is gone.
+    ``keep(owner_id)``: a late privacy sweep may still need the receipt, so it stays as a 45-day receipt."""
     data = artifact.to_dict() or {}
     erasure_requested = data.get('erasure_requested') is True
     uri = data.get('uri')
@@ -953,7 +993,25 @@ def _prepare_one(
         moved = _defer_failed_cleanup(artifact, now, error)
         return _Prepared('deferred' if moved else 'stuck', object='failed', error=type(error).__name__)
     # A retried row whose object an earlier pass already deleted lands here too (the delete finds nothing).
-    return _Prepared('delete', object='gone' if existed is False else 'deleted')
+    gone = 'gone' if existed is False else 'deleted'
+    if not erasure_requested and not data.get('shadow') and keep(uid):
+        try:
+            # The pre-SCA-8001 receipt: what a late privacy sweep matches to erase the owner's Postgres copy.
+            artifact.reference.update(
+                {
+                    'uri': firestore.DELETE_FIELD,
+                    'cleanup_after': firestore.DELETE_FIELD,
+                    'cleanup_hold': firestore.DELETE_FIELD,
+                    'expires_at': now + RECEIPT_RETENTION,
+                },
+                timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+            )
+        except NotFound:
+            return _Prepared('kept', object=gone)  # Purged meanwhile: nothing is recreated.
+        except Exception as error:
+            return _Prepared('stuck', object=gone, error=type(error).__name__)
+        return _Prepared('kept', object=gone, touched=True)
+    return _Prepared('delete', object=gone)
 
 
 def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None):

@@ -8,6 +8,10 @@ def entries():
     namespaces = ['batch_pipeline_prod', 'batch_pipeline_dev']
     return (
         DriverEntry(
+            'database.batch_pipeline_privacy_queries.late_sweep_owners',
+            neutrals={'limit': (5001, 'bounded read size only')},
+        ),
+        DriverEntry(
             'database.batch_pipeline_privacy_queries.owner_documents',
             base={'key': 'synthetic-owner-hash'},
             domains={'namespace': namespaces, 'table': ['jobs', 'results', 'artifacts', 'projections', 'intakes']},

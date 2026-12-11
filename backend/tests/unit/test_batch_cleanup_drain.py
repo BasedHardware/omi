@@ -23,6 +23,8 @@ class Table:
         self.live = {}
         self.calls = []
         self.events = []
+        self.late_owners = []  # owner ids on the late privacy sweep queue
+        self.kept = {}  # receipts rewritten into 45-day receipts
         for n in range(count):
             self.add(f'row-{n:05}', start + n * step)
 
@@ -70,8 +72,10 @@ class Reference:
             raise RuntimeError('row delete unavailable')
         self.table.live.pop(self.key, None)
 
-    def update(self, changes, option=None):
-        raise AssertionError('no receipt update expected')
+    def update(self, changes, option=None, timeout=None):
+        assert option is None and 'expires_at' in changes, 'only a kept receipt is rewritten'
+        self.table.kept[self.key] = changes
+        self.table.live.pop(self.key, None)  # out of the due scan
 
 
 class Batch:
@@ -133,6 +137,7 @@ def table(monkeypatch):
     retention.CLEANUP.reset()
     table = Table()
     monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda _client, _limit: list(table.late_owners))
     yield table
     retention.CLEANUP.reset()
 
@@ -186,6 +191,7 @@ def test_pace_zero_stops_cleanup_without_a_read(table, monkeypatch):
 def test_a_pass_reads_several_pages_and_never_steps_back_over_rows_it_deleted(monkeypatch):
     table = Table(1200)
     monkeypatch.setattr(retention.queries, 'due_artifacts', table.due)
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda *a: [])
     monkeypatch.setattr(retention, 'mirror_refresh', lambda *args: None)
     retention.CLEANUP.reset()
     store = Store(table)
@@ -413,3 +419,55 @@ def test_a_concurrent_pass_in_the_same_process_does_nothing(table):
     with retention.CLEANUP.lock:
         assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
     assert table.calls == []
+
+
+def test_an_owner_with_a_pending_late_privacy_sweep_keeps_the_45_day_receipt(table):
+    """The late sweep erases the owner's Postgres copy only when it finds the receipt (SCA-8001)."""
+    table.add(
+        'swept', NOW - timedelta(hours=3), owner_id='swept-owner', owner_key=retention.privacy_owner_key('swept-owner')
+    )
+    table.add('other', NOW - timedelta(hours=2))
+    table.late_owners = ['swept-owner']
+    erased = []
+
+    def delete(owner, uri):
+        erased.append(owner)
+        return True
+
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=delete) == 1
+    assert sorted(erased) == sorted([OWNER, 'swept-owner'])  # both objects go
+    assert set(table.kept) == {'swept'} and not table.live
+    kept = table.kept['swept']
+    assert kept['expires_at'] == NOW + retention.RECEIPT_RETENTION
+    assert {'uri', 'cleanup_after', 'cleanup_hold'} <= set(kept)
+
+
+def test_an_unreadable_or_oversized_sweep_queue_keeps_every_receipt(table, monkeypatch):
+    table.add('a', NOW - timedelta(hours=3))
+
+    def unreadable(_client, _limit):
+        raise RuntimeError('queue unavailable')
+
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', unreadable)
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
+    assert set(table.kept) == {'a'}
+
+    table.add('b', NOW - timedelta(hours=2))
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda _c, limit: ['x'] * limit)  # more than the cap
+    retention.CLEANUP.late_read_at = None
+    assert retention.cleanup_completed_artifacts(Store(table), NOW, delete_uri=deleter(table)) == 0
+    assert set(table.kept) == {'a', 'b'}
+
+
+def test_the_sweep_queue_is_read_at_most_every_ten_minutes(table, monkeypatch):
+    reads = []
+    monkeypatch.setattr(retention.queries, 'late_sweep_owners', lambda _c, limit: reads.append(limit) or [])
+    ticks = [0.0]
+    store = Store(table)
+    for _ in range(3):
+        retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=lambda: ticks[0])
+        ticks[0] += 20
+    assert reads == [retention.CLEANUP_LATE_OWNERS_CAP + 1]
+    ticks[0] += retention.CLEANUP_LATE_OWNERS_SECONDS
+    retention.cleanup_completed_artifacts(store, NOW, delete_uri=deleter(table), clock=lambda: ticks[0])
+    assert len(reads) == 2

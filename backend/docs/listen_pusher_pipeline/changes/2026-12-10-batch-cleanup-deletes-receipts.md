@@ -11,6 +11,14 @@ What changes, in `backend/utils/batch_pipeline/retention.py` (`cleanup_completed
   rewrites the row into a 45-day receipt (`uri`, `cleanup_after` and `cleanup_hold` removed, `expires_at` set).
   Rows with `erasure_requested` or `shadow` were already deleted this way. A row whose delete fails is read
   again by id on the next pass; its object is already gone, the delete finds nothing, and the row goes.
+- **Late privacy sweeps keep their receipts.** A late privacy sweep (`database/batch_privacy_late_sweeps.py`)
+  erases an owner's Postgres copy only when it finds a matching receipt. So for an owner with a queued or
+  dead-lettered sweep, cleanup still deletes the object but keeps the row as before: the 45-day receipt without
+  `uri` and `cleanup_after` (`outcome=kept`). Cleanup reads the queue's owner ids (`uid` only) at most every
+  10 minutes: 1,081 rows on ro-prod 2026-12-11T14:33Z, 1,042 of them older than 23 hours and 752 dead-lettered,
+  so about 156k reads a day. A sweep that matters is about a day older than the row by the time cleanup reaches
+  it, so a ten-minute-old read cannot miss it. A queue above 5,000 rows, or one that cannot be read, keeps every
+  receipt.
 - **Unchanged checks.** A missing `uri` or an owner mismatch flags the row (`cleanup_error`) instead of
   deleting anything; `cleanup_hold_reason` holds incident-window audio for an hour at a time; rows without
   `capture_at` or `duration_seconds` read their job; a failed object delete moves `cleanup_after` an hour on.
@@ -57,7 +65,7 @@ Readers of a missing receipt:
 - `scripts/reconcile_batch_privacy_migration_epoch.py` treats a missing target receipt after a valid source
   receipt as proof of cleanup (`receipt_deleted_after_cleanup`).
 
-Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|held|parked|deferred|retry|overflow}`,
+Metrics: `omi_batch_pipeline_cleanup_rows_total{outcome=deleted|kept|held|parked|deferred|retry|overflow|late}`,
 `omi_batch_pipeline_cleanup_objects_total{outcome=deleted|gone|failed}`,
 `omi_batch_pipeline_cleanup_pace_rows_per_second{source}`, and the guarded-scan series for
 `loop="artifact_cleanup"` (now kept by the backend-integration scrape rule too). Each pass logs one `event=scan_loop_pass loop=artifact_cleanup` line with the pace,
