@@ -619,8 +619,9 @@ def _load_checkpoint(store: Any, state: _CleanupState) -> None:
     if run is not None:  # Stores without transactions (test doubles) keep the scan in memory only.
         saved = run(lambda tx: tx.get('control', CLEANUP_CHECKPOINT)) or {}
         floor = saved.get('floor')
-        valid = isinstance(floor, (int, float)) and not isinstance(floor, bool) and math.isfinite(floor)
-        state.floor = datetime.fromtimestamp(floor, timezone.utc) if valid else None
+        state.floor = None
+        if isinstance(floor, (int, float)) and not isinstance(floor, bool) and math.isfinite(floor):
+            state.floor = datetime.fromtimestamp(floor, timezone.utc)
         retry = saved.get('retry')
         state.retry = (
             [key for key in retry if isinstance(key, str) and key][:CLEANUP_RETRY_MAX]
@@ -695,7 +696,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
     state.last_started = started
     result = ScanPass(CLEANUP_SCAN.loop)
     tally = result.extra
-    tally['pace'] = rate
+    tally['pace'] = round(rate)  # the log line's value; the budget below uses the exact rate
     if rate <= 0:
         result.mode = 'paused'  # Rule batch_cleanup_pace at 0: nothing is read or deleted.
         CLEANUP_SCAN.export(result)
@@ -739,8 +740,7 @@ def _cleanup_pass(store, now, delete_uri, limit, pace, clock, lease) -> int:
             _load_checkpoint(store, state)
         if state.retry and not stopped():
             keys, state.retry = state.retry[:budget], state.retry[budget:]
-            collection = store.client.collection(f'{store.namespace}_artifacts')
-            snapshots = list(store.client.get_all([collection.document(key) for key in keys]))
+            snapshots = queries.artifacts_by_id(store.client, store.namespace, keys)
             result.read += len(keys)
             due = [
                 snapshot
@@ -994,7 +994,7 @@ def _prepare_one(
         return _Prepared('deferred' if moved else 'stuck', object='failed', error=type(error).__name__)
     # A retried row whose object an earlier pass already deleted lands here too (the delete finds nothing).
     gone = 'gone' if existed is False else 'deleted'
-    if not erasure_requested and not data.get('shadow') and keep(uid):
+    if not erasure_requested and not data.get('shadow') and keep(data['owner_id']):
         try:
             # The pre-SCA-8001 receipt: what a late privacy sweep matches to erase the owner's Postgres copy.
             artifact.reference.update(
