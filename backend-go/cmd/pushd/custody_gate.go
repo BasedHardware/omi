@@ -52,7 +52,7 @@ func custodyDivergences() []custodyDivergence {
 func checkCustodyGates(lookup lookupEnv) error {
 	raw, _ := lookup(producerProofCoverageKey)
 	engines := map[string]bool{}
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		if p := strings.TrimSpace(part); p != "" {
 			engines[p] = true
 		}
