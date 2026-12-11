@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -277,7 +278,8 @@ func findRoot(dir string) (string, error) {
 }
 
 // unitFiles lists the unit's Go source files, repository-relative: every non-test .go file
-// under backend-go that one of the unit's go_paths matches.
+// under backend-go that one of the unit's go_paths matches. A registered slice
+// may narrow that inventory to the files exercised by its mounted routes.
 func unitFiles(root, unit string) ([]string, error) {
 	data, err := os.ReadFile(filepath.Join(root, goDir, "parity", "units.json"))
 	if err != nil {
@@ -285,7 +287,8 @@ func unitFiles(root, unit string) ([]string, error) {
 	}
 	var registry struct {
 		Units map[string]struct {
-			GoPaths []string `json:"go_paths"`
+			GoPaths       []string `json:"go_paths"`
+			MutationPaths []string `json:"mutation_paths"`
 		} `json:"units"`
 	}
 	if err := json.Unmarshal(data, &registry); err != nil {
@@ -305,9 +308,13 @@ func unitFiles(root, unit string) ([]string, error) {
 			if err != nil {
 				return err
 			}
+			rel = filepath.ToSlash(rel)
+			if len(entry.MutationPaths) > 0 && !slices.Contains(entry.MutationPaths, rel) {
+				return nil
+			}
 			for _, glob := range entry.GoPaths {
-				if matchGlob(glob, filepath.ToSlash(rel)) {
-					files = append(files, goDir+"/"+filepath.ToSlash(rel))
+				if matchGlob(glob, rel) {
+					files = append(files, goDir+"/"+rel)
 					break
 				}
 			}
@@ -319,6 +326,9 @@ func unitFiles(root, unit string) ([]string, error) {
 	}
 	if len(files) == 0 {
 		return nil, fmt.Errorf("unit %s: no Go file matches its go_paths", unit)
+	}
+	if len(entry.MutationPaths) > 0 && len(files) != len(entry.MutationPaths) {
+		return nil, fmt.Errorf("unit %s: mutation_paths must name distinct owned Go source files", unit)
 	}
 	sort.Strings(files)
 	return files, nil

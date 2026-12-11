@@ -1,6 +1,49 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestMutationPathsLimitSamplingToOwnedMountedSource(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const mounted = "internal/api/demo/unit.go"
+	const staged = "internal/api/demo/slice_next.go"
+	const foreign = "cmd/other/mount.go"
+	for _, rel := range []string{mounted, staged, foreign} {
+		path := filepath.Join(root, goDir, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("package demo\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry := filepath.Join(root, goDir, "parity", "units.json")
+	if err := os.MkdirAll(filepath.Dir(registry), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, paths string
+		want        []string
+	}{
+		{"default", `[]`, []string{goDir + "/" + staged, goDir + "/" + mounted}},
+		{"mounted slice", `["` + mounted + `"]`, []string{goDir + "/" + mounted}},
+		{"foreign source", `["` + mounted + `","` + foreign + `"]`, nil},
+	} {
+		contents := `{"units":{"demo":{"go_paths":["internal/api/demo/**"],"mutation_paths":` + tc.paths + `}}}`
+		if err := os.WriteFile(registry, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := unitFiles(root, "demo")
+		if (err != nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: sources = %v, error = %v, want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
 
 func TestSecondaryOracleKeepsHTTPAndMustKillMutantsOnReplay(t *testing.T) {
 	t.Parallel()
