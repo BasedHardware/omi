@@ -44,20 +44,20 @@ func (s *Store) deletePage(ctx context.Context, call apix.Call, id, moveTo strin
 	done := false
 	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
 		done = false
-		facts, gone, err := readDelete(tx, owner, id, moveTo, first)
+		facts, gone, err := readDelete(ctx, tx, owner, id, moveTo, first)
 		if err != nil || gone {
 			done = gone
 			return err
 		}
 		done = len(facts.members) < rules.DeletePage
-		return writeDelete(tx, facts, done)
+		return s.writeDelete(tx, facts, done)
 	})
 	return done, err
 }
 
 // readDelete reads the folder, decides the delete, and reads the page of members and the
 // counts it will change. gone means an earlier page's work was finished by someone else.
-func readDelete(tx *docstore.Tx, owner, id, moveTo string, first bool) (deleteFacts, bool, error) {
+func readDelete(ctx context.Context, tx *docstore.Tx, owner, id, moveTo string, first bool) (deleteFacts, bool, error) {
 	facts := deleteFacts{owner: owner}
 	var err error
 	if facts.source, err = folderRef(owner, id); err != nil {
@@ -93,7 +93,7 @@ func readDelete(tx *docstore.Tx, owner, id, moveTo string, first bool) (deleteFa
 	if moveTo != "" && !facts.targetFound {
 		return facts, false, folders.ErrTargetNotFound
 	}
-	return readMembers(tx, owner, id, facts)
+	return readMembers(ctx, tx, owner, id, facts)
 }
 
 func deleteRefusal(decision rules.DeleteRefusal) error {
@@ -111,7 +111,7 @@ func deleteRefusal(decision rules.DeleteRefusal) error {
 	return nil
 }
 
-func readMembers(tx *docstore.Tx, owner, id string, facts deleteFacts) (deleteFacts, bool, error) {
+func readMembers(ctx context.Context, tx *docstore.Tx, owner, id string, facts deleteFacts) (deleteFacts, bool, error) {
 	parent, err := ownerRef(owner)
 	if err != nil {
 		return facts, false, err
@@ -123,12 +123,12 @@ func readMembers(tx *docstore.Tx, owner, id string, facts deleteFacts) (deleteFa
 		return facts, false, err
 	}
 	if facts.targetFound {
-		if facts.inCount, err = countMembers(tx, owner, facts.targetID); err != nil {
+		if facts.inCount, err = countMembers(ctx, tx, owner, facts.targetID); err != nil {
 			return facts, false, err
 		}
 	}
 	if len(facts.members) == rules.DeletePage {
-		if facts.sourceCount, err = countMembers(tx, owner, id); err != nil {
+		if facts.sourceCount, err = countMembers(ctx, tx, owner, id); err != nil {
 			return facts, false, err
 		}
 	}
@@ -137,21 +137,27 @@ func readMembers(tx *docstore.Tx, owner, id string, facts deleteFacts) (deleteFa
 
 // writeDelete re-homes the page. On the last page it deletes the folder; before that it
 // keeps the folder's own count true, because the folder is still there to be read.
-func writeDelete(tx *docstore.Tx, facts deleteFacts, last bool) error {
+func (s *Store) writeDelete(tx *docstore.Tx, facts deleteFacts, last bool) error {
 	var stored any
 	if facts.targetID != "" {
 		stored = facts.targetID
 	}
 	counted := make([]rules.Member, 0, len(facts.members))
 	for _, row := range facts.members {
-		ref, err := conversationRef(facts.owner, idOf(row.Path))
+		id := idOf(row.Path)
+		ref, err := conversationRef(facts.owner, id)
 		if err != nil {
 			return err
 		}
-		if err := tx.Update(ref, map[string]any{"folder_id": stored}); err != nil {
+		if err := s.updateMember(tx, facts.owner, id, ref, row.UpdateTime, map[string]any{"folder_id": stored}); err != nil {
 			return err
 		}
 		counted = append(counted, rules.MemberOf(row.Fields))
+	}
+	if len(facts.members) != 0 {
+		if err := s.invalidateHome(tx, facts.owner); err != nil {
+			return err
+		}
 	}
 	moved := rules.Rehome(counted)
 	if facts.targetFound {

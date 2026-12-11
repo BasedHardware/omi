@@ -2,6 +2,7 @@ package folders
 
 import (
 	"context"
+	"errors"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -30,7 +31,7 @@ func (s *Service) Routes() []apix.Route {
 		{Method: "POST", Pattern: "/v1/folders", Policy: body,
 			Handle: apix.Typed(decodeCreate, s.Create, encodeFolder)},
 		{Method: "GET", Pattern: "/v1/folders/{folder_id}", Policy: none,
-			Handle: apix.Typed(decodeFolderID, s.Get, encodeFolder)},
+			Handle: s.get},
 		{Method: "PATCH", Pattern: "/v1/folders/{folder_id}", Policy: body,
 			Handle: apix.Typed(decodeUpdate, s.update, encodeFolder)},
 		{Method: "DELETE", Pattern: "/v1/folders/{folder_id}", Policy: none,
@@ -74,4 +75,21 @@ func (s *Service) move(ctx context.Context, call apix.Call, request moveRequest)
 
 func (s *Service) bulkMove(ctx context.Context, call apix.Call, request bulkMoveRequest) (int, error) {
 	return s.BulkMove(ctx, call, request.folderID, request.ids)
+}
+
+func (s *Service) get(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
+	folder, err := s.ports.Folders.Get(ctx, call, in.Path("folder_id"))
+	if errors.Is(err, ErrMalformedFolder) {
+		return apix.Output{
+			Status: statusInternal,
+			Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"},
+			Stream: func(_ context.Context, writer apix.StreamWriter) error {
+				if _, writeErr := writer.Write([]byte(internalDetail)); writeErr != nil {
+					return writeErr
+				}
+				return refused(ErrMalformedFolder)
+			},
+		}, nil
+	}
+	return encodeFolder(folder), refused(err)
 }

@@ -32,7 +32,7 @@ type Store struct {
 	newID func() (string, error)
 }
 
-// New returns a Store. newID names a created folder; UUID4 is the production source.
+// New returns a Store. newID generates folder IDs and Home version tokens; UUID4 is the production source.
 func New(docs *docstore.Store, newID func() (string, error)) *Store {
 	return &Store{docs: docs, newID: newID}
 }
