@@ -1255,6 +1255,52 @@
         "non-prod Cloud Run deploy paths preserve request-based CPU throttling",
         "active workflows do not target retired dev monitoring host monitor.omiapi.com"
       ]
+    },
+    {
+      "id": "flutter_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "app/lib/backend/http/**",
+        "docs/api-reference/app-client-openapi.json",
+        "backend/docs/api/dream-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_flutter_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Flutter REST call site under app/lib/backend/http is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry (#27946 poisoned the queue when only the merge group ran this inventory)"
+      ]
+    },
+    {
+      "id": "macos_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "desktop/macos/Desktop/Sources/**",
+        "docs/api-reference/app-client-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_desktop_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a macOS APIClient call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
+      ]
+    },
+    {
+      "id": "windows_rest_client_inventory",
+      "risk": "high",
+      "sources": [
+        "desktop/windows/src/**",
+        "docs/api-reference/app-client-openapi.json"
+      ],
+      "tests": [
+        "tests/unit/test_windows_rest_inventory.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "a Windows desktop REST call site is checked against the app-client OpenAPI spec in pull-request CI, before merge-queue entry"
+      ]
     }
   ]
 }
