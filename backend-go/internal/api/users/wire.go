@@ -2,6 +2,7 @@
 package users
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -117,12 +118,15 @@ func decodeConsent(in apix.Input) (bool, *apix.Error) {
 	return *body.Enabled, nil
 }
 
-func (Ports) profile(s Settings, tenant string) (answer, error) {
-	v := s.Profile
-	if v == nil {
+func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer, error) {
+	v, err := p.Store.ReadProfile(ctx, call)
+	if errors.Is(err, ErrProfileMissing) {
 		return nil, &apix.Error{Status: 410, Reason: reasonProfileMissing, Detail: "User not found"}
 	}
-	var uid any = tenant
+	if err != nil {
+		return nil, err
+	}
+	uid := call.Tenant()
 	if v.UID != nil {
 		uid = *v.UID
 	}

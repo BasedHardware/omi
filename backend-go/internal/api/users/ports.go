@@ -3,6 +3,7 @@ package users
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -39,8 +40,6 @@ type Consent struct {
 
 // Settings is the collection of projections used by the read routes.
 type Settings struct {
-	Profile                *Profile
-	Onboarding             Onboarding
 	Recording, PrivateSync *bool
 	Language               string
 	Preferences            Preferences
@@ -58,9 +57,13 @@ type Patch struct {
 	Consent    *Consent
 }
 
+// ErrProfileMissing means the owner has no profile fields.
+var ErrProfileMissing = errors.New("user profile missing")
+
 // Store reads and updates the authenticated owner document.
 type Store interface {
 	Read(context.Context, apix.Call) (Settings, error)
+	ReadProfile(context.Context, apix.Call) (*Profile, error)
 	Write(context.Context, apix.Call, Patch) error
 }
 

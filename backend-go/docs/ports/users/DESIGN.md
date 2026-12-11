@@ -158,3 +158,18 @@ after the commit and reads Firestore directly. A lost invalidation can affect
 Python readers until TTL expiry. Location Redis retention is 30 minutes
 (`backend/database/redis_db.py:532–559`); location consent authorization
 uses Firestore.
+
+Policy first stated in Go for profile GET, language GET/PATCH, transcription
+preferences GET/PATCH, recording permission GET/POST, private sync GET,
+onboarding PATCH and training opt-in GET. Available languages and location
+consent follow their manifest's Firebase policy.
+
+The fenced write may rotate a batch privacy version in the same transaction
+when required by docstore. That adds a Firestore write beyond the business
+document. A retry rereads the deletion marker before preparing a new version.
+
+Reader anchors: listen's private-sync checks are in
+`backend/routers/listen/runtime.py:706,1084`; the Go projection reader is
+`internal/adapters/pushdsettings`. Interactive chat reads location consent
+in `backend/utils/retrieval/agentic.py:829`. The Go capture reader in
+`internal/adapters/sessionprivacy` reads a fresh fenced privacy snapshot.

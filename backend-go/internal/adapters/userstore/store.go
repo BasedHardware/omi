@@ -29,20 +29,6 @@ func New(docs *docstore.Store, cache *redisx.Client, version string, log *slog.L
 	return &Store{docs: docs, redis: cache, cacheVersion: version, log: log}
 }
 
-type storedProfile struct {
-	UID                 *string        `firestore:"uid"`
-	Email               *string        `firestore:"email"`
-	Name                *string        `firestore:"name"`
-	TimeZone            *string        `firestore:"time_zone"`
-	Motivation          *string        `firestore:"motivation"`
-	UseCase             *string        `firestore:"use_case"`
-	Job                 *string        `firestore:"job"`
-	Company             *string        `firestore:"company"`
-	DataProtectionLevel *string        `firestore:"data_protection_level"`
-	CreatedAt           *time.Time     `firestore:"created_at"`
-	MigrationStatus     map[string]any `firestore:"migration_status"`
-}
-
 type storedPreferences struct {
 	Single         bool       `firestore:"single_language_mode"`
 	UsesCustomSTT  bool       `firestore:"uses_custom_stt"`
@@ -60,7 +46,6 @@ type storedConsent struct {
 }
 
 type storedUser struct {
-	storedProfile
 	Recording   *bool             `firestore:"store_recording_permission"`
 	PrivateSync *bool             `firestore:"private_cloud_sync_enabled"`
 	Language    string            `firestore:"language"`
@@ -87,11 +72,7 @@ func (s *Store) Read(ctx context.Context, call apix.Call) (users.Settings, error
 	if err != nil || !exists {
 		return users.Settings{}, err
 	}
-	p := state.storedProfile
 	return users.Settings{
-		Profile: &users.Profile{UID: p.UID, Email: p.Email, Name: p.Name, TimeZone: p.TimeZone,
-			Motivation: p.Motivation, UseCase: p.UseCase, Job: p.Job, Company: p.Company,
-			DataProtectionLevel: p.DataProtectionLevel, CreatedAt: p.CreatedAt, MigrationStatus: p.MigrationStatus},
 		Recording: state.Recording, PrivateSync: state.PrivateSync, Language: state.Language,
 		Preferences: users.Preferences(state.Preferences), Consent: users.Consent(state.Consent), TrainingStatus: state.Training.Status,
 	}, nil

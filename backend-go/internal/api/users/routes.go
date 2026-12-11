@@ -23,7 +23,7 @@ func (p Ports) routes() []apix.Route {
 	firebaseGet.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
 	firebaseBody.Auth = firebaseGet.Auth
 	return []apix.Route{
-		{Method: "GET", Pattern: "/v1/users/profile", Policy: get, Handle: read(p, p.profile)},
+		{Method: "GET", Pattern: "/v1/users/profile", Policy: get, Handle: apix.Typed(nothing, p.profile, output)},
 		{Method: "GET", Pattern: "/v1/users/available-languages", Policy: firebaseGet, Handle: apix.Typed(nothing, catalog, output)},
 		{Method: "GET", Pattern: "/v1/users/language", Policy: get, Handle: read(p, language)},
 		{Method: "PATCH", Pattern: "/v1/users/language", Policy: body, Handle: apix.Typed(decodeLanguage, p.setLanguage, output)},

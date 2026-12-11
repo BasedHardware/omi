@@ -1,0 +1,49 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "faults": [],
+    "firestore": {},
+    "id_seed": 7,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "users-profile-no-auth",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "a3dc2b0d4e939a1a56b7e87c3bcfafb54b4f464c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "users.profile"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Authorization header not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "users",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/users/profile",
+    "query": []
+  }
+}
