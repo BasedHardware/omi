@@ -1,6 +1,7 @@
 package userstore_test
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +58,45 @@ func TestDeletingOwnerCannotWrite(t *testing.T) {
 	err := s.Write(t.Context(), apitest.CallForTest(t, uid), users.Patch{Onboarding: &users.Onboarding{Completed: &complete}})
 	if !errors.Is(err, docstore.ErrOwnerDeleting) || bench.Exists(t, "users/"+uid) {
 		t.Fatalf("expected refused write, got %v", err)
+	}
+}
+
+func TestTranscriptionPreferencesUpdateEvictsCachedOwnerProjection(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	uid := redistest.Unique(t, "uid-test-preferences-")
+	const cached = `{"single_language_mode":true}`
+	const version = "users-test"
+	key := func(owner string) string {
+		return "fs:v" + version + ":user_transcription_prefs:v1:b64:" + base64.RawURLEncoding.EncodeToString([]byte(owner))
+	}
+	ownerKey, otherKey := key(uid), key(uid+"-other")
+	for _, name := range []string{ownerKey, otherKey} {
+		if err := cache.SetEX(t.Context(), name, cached, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := bench.Raw.Doc("users/"+uid).Set(t.Context(), map[string]any{
+		"transcription_preferences": map[string]any{"single_language_mode": true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store := userstore.New(bench.Store, cache, version, nil)
+	call := apitest.CallForTest(t, uid)
+	single := false
+	if err := store.Write(t.Context(), call, users.Patch{Single: &single}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Read(t.Context(), call)
+	if err != nil || got.Preferences.Single {
+		t.Fatalf("updated single-language mode = %t, err = %v", got.Preferences.Single, err)
+	}
+	if _, ok, err := cache.Get(t.Context(), ownerKey); err != nil || ok {
+		t.Fatalf("owner cache present = %t, err = %v", ok, err)
+	}
+	if value, ok, err := cache.Get(t.Context(), otherKey); err != nil || !ok || value != cached {
+		t.Fatalf("other owner cache = %q, present = %t, err = %v", value, ok, err)
 	}
 }
 

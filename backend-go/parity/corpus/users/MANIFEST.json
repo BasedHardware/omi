@@ -13,6 +13,10 @@
       "sha256": "39c6832d148ab3bc8f47e123e9a6b68de5954caa2440deec6720f714ec04f8e1"
     },
     {
+      "id": "users-assistant-maximum-confidence",
+      "sha256": "666c15aa35d15047460fb8793152ee162d87bfc980715e95a9a5ca7947883dda"
+    },
+    {
       "id": "users-assistant-merge",
       "sha256": "cf74398174e4d9599ee61ecfd21ce47652b5371ba3c4762cead1289f798df2db"
     },
@@ -27,6 +31,10 @@
     {
       "id": "users-geolocation-ignored",
       "sha256": "8a447bdf1387761429310e93fb801fc9678f98910843a912eb15a56e6bff753a"
+    },
+    {
+      "id": "users-geolocation-north-pole",
+      "sha256": "6c113cfb4f9df3c8801b3fcb411c0c023782fcc0ba76dfe1ce60eb4c9075058f"
     },
     {
       "id": "users-geolocation-unchanged",
