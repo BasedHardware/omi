@@ -108,7 +108,7 @@ def test_next_run_resumes_after_last_backlog_attempt_at_deadline(monkeypatch, mo
     client = CursorClient()
     client.collection = collection
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', lambda: None)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', lambda: None)
     monkeypatch.setattr(record_seal_sweeper, 'require_fresh_proof', lambda _: None)
     monkeypatch.setattr(config, 'enabled', lambda: True)
     monkeypatch.setattr(config, 'jobs_enabled', lambda: True)

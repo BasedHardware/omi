@@ -433,7 +433,7 @@ def test_both_discovery_legs_share_worker_budget_and_checkpoint_only_attempts(so
 
     monkeypatch.setattr(cluster, 'discover', bounded_discover)
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: client)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (4, 240, 1500, mode))
@@ -544,7 +544,7 @@ def test_jobs_switch_off_never_queries_jobs_leg(source, proof, monkeypatch):
 
     monkeypatch.setenv('RECORD_SEAL_REPAIR_JOBS', 'off')
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: CursorClient())
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', proof)
     monkeypatch.setattr(config, 'require_runtime', lambda: None)
     monkeypatch.setattr(config, 'server_flags', lambda: SERVER)
     monkeypatch.setattr(config, 'settings', lambda: (4, 240, 1500, 'apply'))
