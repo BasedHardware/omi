@@ -162,7 +162,7 @@ class _AttemptReason(StrEnum):
 
 def _attempt_reason(error):
     # Do not format exception payloads just to label an attempt.
-    message = error.args[0] if len(error.args) == 1 and type(error.args[0]) is str else None
+    message: str = error.args[0] if len(error.args) == 1 and type(error.args[0]) is str else ''
     if isinstance(error, TimeoutError):
         return {
             'speaker audio listing budget exhausted': 'inventory_limit',

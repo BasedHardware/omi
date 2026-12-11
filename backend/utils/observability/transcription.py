@@ -460,7 +460,7 @@ class ReceiveOperation(Enum):
     TEXT = 'text'
 
 
-def record_listen_receive_failure(operation: ReceiveOperation, error: Exception, host: Any) -> None:
+def record_listen_receive_failure(operation: ReceiveOperation | object, error: Exception, host: Any) -> None:
     """Classify failures without inspecting the exception message, frames or request identifiers."""
     try:
         category = 'other'
