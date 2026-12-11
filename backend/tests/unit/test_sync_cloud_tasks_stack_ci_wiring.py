@@ -70,7 +70,9 @@ def test_sync_cloud_tasks_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -
         '\n  replay-harness-phase0a-gauntlet:\n', 1
     )[0]
 
-    assert 'timeout-minutes: 25' in job
+    # 25 minutes of work plus the 5-minute checkout hydration recovery; the
+    # listen gauntlet test pins the same ceiling for its twin job.
+    assert 'timeout-minutes: 30' in job
     assert 'needs: scope' in job
     assert "github.event_name != 'merge_group' && (needs.scope.outputs.applies == 'true'" in job
     assert 'uses: actions/setup-python@v6' in job
