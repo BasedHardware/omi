@@ -181,7 +181,8 @@ func (r *recorder) Rule(context.Context, apix.Call) (NoticeRule, error) { return
 func (r *recorder) ports() Ports {
 	return Ports{
 		Batches: r, Aggregates: r, Operations: r, FleetLimiter: r, Metrics: r, Feedback: r, ProductEvents: r,
-		CSAT: r, Preferences: r, Announcements: r, AnnouncementAdmin: r, Notices: r,
+		FeedbackActivity: func(context.Context, apix.Call, string, string, string) {},
+		CSAT:             r, Preferences: r, Announcements: r, AnnouncementAdmin: r, Notices: r,
 	}
 }
 

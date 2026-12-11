@@ -139,6 +139,9 @@ type Feedback interface {
 	Submit(ctx context.Context, call apix.Call, request rules.FeedbackRequest, headers rules.FeedbackClientHeaders, now time.Time) (FeedbackReceipt, *rules.FeedbackRefusal, error)
 }
 
+// FeedbackActivity records the authenticated client's activity before model validation.
+type FeedbackActivity func(ctx context.Context, call apix.Call, platform, deviceHash, version string)
+
 // ProductEvents sends product analytics.
 type ProductEvents interface {
 	// FeedbackSubmitted sends "Product Feedback Submitted" once, best effort. It never

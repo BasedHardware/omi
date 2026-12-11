@@ -4,6 +4,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -40,6 +41,9 @@ func mountTelemetry(b *builder) (apix.Unit, error) {
 		Batches: store, Aggregates: store, Operations: store,
 		FleetLimiter: telemetrystore.NewLimiter(b.Redis), Metrics: metrics,
 		Feedback: store, ProductEvents: events, CSAT: store, Preferences: store,
+		FeedbackActivity: telemetrystore.NewFeedbackActivity(usernotificationstore.NewActivity(
+			usernotificationstore.New(b.Docs), b.Redis, b.Clock, b.Log,
+		)),
 		Announcements: store, AnnouncementAdmin: store, Notices: telemetrystore.NoNotices{},
 	}, telemetry.Config{UnsubscribeKey: []byte(signingKey)}, b.Clock)
 }
