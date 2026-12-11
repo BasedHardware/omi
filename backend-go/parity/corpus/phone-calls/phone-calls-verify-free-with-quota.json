@@ -7,7 +7,7 @@
   "phone-calls.verify"
  ],
  "given": {
-  "clock": "2026-12-10T21:38:49Z",
+  "clock": "2025-12-10T21:38:49Z",
   "id_seed": 7,
   "firestore": {
    "users/uid-test-1": {
@@ -49,7 +49,7 @@
    }
   },
   "redis": {
-   "phone_call_usage:uid-test-1:2026-12": "1"
+   "phone_call_usage:uid-test-1:2025-12": "1"
   },
   "objects": {},
   "providers": [
@@ -83,7 +83,7 @@
   "headers": [
    [
     "authorization",
-    "Bearer <test admin key>uid-test-1"
+    "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
    ]
   ],
   "json": {

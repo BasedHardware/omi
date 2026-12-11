@@ -6,7 +6,7 @@
   "phone-calls.twiml"
  ],
  "given": {
-  "clock": "2026-12-10T21:38:49Z",
+  "clock": "2025-12-10T21:38:49Z",
   "id_seed": 7,
   "firestore": {
    "users/uid-test-1": {
@@ -21,7 +21,7 @@
          "stringValue": "active"
         },
         "current_period_end": {
-         "integerValue": "1799530729"
+         "integerValue": "1767994729"
         }
        }
       }
@@ -43,7 +43,7 @@
       "stringValue": "PNtest00000000000000000000000001"
      },
      "verified_at": {
-      "stringValue": "2026-12-10T20:38:49+00:00"
+      "stringValue": "2025-12-10T20:38:49+00:00"
      },
      "is_primary": {
       "booleanValue": true
@@ -62,9 +62,9 @@
     "match": {
      "method": "GET",
      "path": "/2010-04-01/Accounts/ACtest00000000000000000000000000/OutgoingCallerIds.json",
-     "query_contains": [
-      "PhoneNumber=%2B15550100001"
-     ]
+     "query": {
+       "PhoneNumber": "+15550100001"
+      }
     },
     "respond": {
      "status": 200,
@@ -75,8 +75,8 @@
       "outgoing_caller_ids": [
        {
         "account_sid": "ACtest00000000000000000000000000",
-        "date_created": "Thu, 10 Dec 2026 21:30:00 +0000",
-        "date_updated": "Thu, 10 Dec 2026 21:30:00 +0000",
+        "date_created": "Thu, 10 Dec 2025 21:30:00 +0000",
+        "date_updated": "Thu, 10 Dec 2025 21:30:00 +0000",
         "friendly_name": "+15550100001",
         "phone_number": "+15550100001",
         "sid": "PNtest00000000000000000000000001",

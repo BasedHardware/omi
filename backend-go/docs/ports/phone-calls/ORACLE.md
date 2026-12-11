@@ -1,47 +1,67 @@
 # phone-calls: oracle
 
-Status when this was written (2026-12-10, lane `gp-20-phonecalls`): **the corpus is
-unrecorded.** This branch has merged `origin/go-port/integration` at `d65a463fd8c`. That
-commit has `cmd/apid`, `parity/units.json` and the folders corpus. It has no harness:
-`tools/parity`, `cmd/parityd`, `docs/port-lane.md`, the `make parity*` targets and
-`backend/testing/port_goldens` do not exist there, and the shell's `Mount` and `Serve` are
-not written. No `PARITY` line exists for this unit. Nothing below claims a comparison with
-Python, and no case was run against the Go unit either: there is nothing to run one with.
+Parity activation is staged on `ca5edc7eeac4d2d2ad29eff23ad0cc6d903e95be`.
+The named factory mounts all six routes through the test shell with the real Go store,
+Redis counter and Twilio adapter. It resolves only the explicit subscription fixtures in
+this corpus. Twilio traffic is confined to the loopback stub, with synthetic credentials.
+The captain's map entry is in [parityd-registration.md](requests/parityd-registration.md).
 
-## What was verified, by layer
+The case clock, related timestamps, subscription expiries and Redis month moved from
+December 2026 to December 2025. The recorder requires the fixture clock to be at least
+one day from wall time. Relative ages and the December-to-January rollover are preserved.
+The corpus uses the harness test principal, exact provider query matching, and the hermetic e2e key for
+readable protected seeds.
 
-| Layer | What | Result |
-| --- | --- | --- |
-| Compiled | `go build ./...`; `go vet` on the four packages | clean |
-| Lint | `make lint` (whole module) | 18 findings. One is this unit's: `internal/adapters/twilio/signature.go:5` G505, the `crypto/sha1` import Twilio's signature needs (`requests/lint-twilio-signature-sha1.md`). The other 17 are in files this lane does not own: `internal/api/edge/rules` (8), `internal/platform/apix/rules` (7), `internal/platform/apix/policy.go` (1), `internal/platform/apix/apitest/apitest.go` (1) |
-| Structure | `make arch` | clean |
-| Unit | `internal/api/phonecalls/rules` (23 tests), `internal/api/phonecalls` (19 tests on scripted ports) | pass, `-race` |
-| Adapter | `internal/adapters/twilio` (10 tests against a loopback stub serving the hand-written fixtures in `testdata/`) | pass, `-race` |
-| Emulator | `internal/adapters/phonecallstore` (25 tests on the Firestore emulator and a real Redis, including the six routes driven through `Route.Handle` over the real store) | pass, `-race`; 0 skipped |
-| Oracle | none | not run: no harness |
+Open harness dependencies:
 
-Command, with a JDK and `firebase` on `PATH` (without a JDK `with-firestore.sh` skips the
-emulator tests and still prints `ok`; the count of skips was read from `-v`):
+- The Python recorder and Go runner send only `when.json`. Cases containing `when.text`
+  need byte-for-byte form or multipart delivery before their outcomes are admissible.
+- The Python recorder's loopback provider wiring omits Twilio.
+- The Twilio token SDK uses `time.time()`; the recorder freezes `datetime` only.
 
+SECURITY-FINDING: count=0 (redacted — see private tracker SCA-8351)
+
+## Verification
+
+`go build ./...`, `go vet ./...`, `make arch` and `make lint` passed with the temporary
+factory entry (0 lint issues). The phone-calls API, rules and store packages passed
+`go test -race -count=1` with local Postgres, Firestore and Redis wrappers.
+
+`make parity-record UNIT=phone-calls` attempted 80 cases. The recorder blocked 21
+outbound Twilio calls. Of its 59 outcomes, 24 belonged to requests with omitted form
+bodies and two contained wall-clock-dependent tokens. The manifest retains the 33
+admissible Python outcomes and the corpus retains all 80 cases.
+
+Full corpus gate (`make parity UNIT=phone-calls`):
+
+```text
+PARITY unit=phone-calls score=0.00 passed=0 total=33 failed=0 errors=0 unexplained=0 cost_over=0 rules_uncovered=0 stale=0 executed=0 comparisons=0 python=e0f8225cff5a harness=0029e1218112
 ```
-bin/omi-heavy run -- ./scripts/with-firestore.sh ./scripts/with-redis.sh \
-  go test -race -count=1 -v ./internal/adapters/phonecallstore/ ./internal/adapters/twilio/ ./internal/api/phonecalls/...
+
+The 47 pending cases block execution at the full gate. The recorded-subset diagnostic
+ran all 33 admitted cases with the temporary factory entry:
+
+```text
+PARITY unit=phone-calls score=0.61 passed=20 total=33 failed=13 errors=0 unexplained=3 cost_over=13 rules_uncovered=0 stale=0 executed=33 comparisons=271 python=e0f8225cff5a harness=0029e1218112
 ```
 
-77 tests ran, 77 passed, 0 skipped.
+The existing `validation-message` rule covers the echoed input and message on three
+422 cases. Status, location and error type still match exactly. The remaining response
+difference is the existing D5 departure. The 13 cost failures each measured one or two
+additional Firestore reads. No departure was accepted via `expect_go`.
 
-Known-answer checks that do not depend on the harness: the request signature, the access
-token and the TwiML documents are compared with values the Twilio SDK (9.5.0) produced for
-the same inputs; a number sealed by the Python codec opens in `phonecallstore`. No Twilio
-endpoint was called and no Twilio credential was read: every fixture and key is synthetic.
+Comparator self-test (`make parity-selftest UNIT=phone-calls`):
+
+```text
+SELFTEST unit=phone-calls mutations=8 cases=35 applied=143 detected=143 missed=0
+```
+
+The full-corpus baseline has not reached 1.00, so the Go mutation suite remains pending.
 
 ## Corpus
 
-80 `parity-case/v1` files in `parity/corpus/phone-calls/`, each `given` + `when` with
-`"then": null`, `"expect_go": null` and `"python": null` (floor: 25). All data is synthetic:
-`uid-test-1`, `uid-test-2`, numbers `+15550100001`..`+15550100003` and `+445550100004`,
-Twilio ids of the form `ACtest…`, `PNtest…`, `CA0000…`. Twilio is a `given.providers` stub
-row in every case that reaches it.
+The 80 synthetic fixtures cover the routes and rules below. The runner requires at least
+25 recorded cases and refuses replay if any checked-in fixture has an empty outcome.
 
 | Rule id | Cases | What it covers |
 | --- | --- | --- |
@@ -78,53 +98,12 @@ D9 (500 documents; `TestAListThatFillsThePageIsRefusedNotCutShort`), P8
 (same status on both sides; `TestEffectiveRefusesAnOverrideOfTheWrongType`), two concurrent
 polls (`TestTwoConcurrentPollsMakeOneRecord`).
 
-Open points the first recording will settle:
+## Designed costs and prior signature mutation
 
-- The schema fields this unit needed beyond the spec's example (`when.text`, `match.method`,
-  `match.query_contains`, the `response` fault, Redis seeds) and the Python-side cache resets
-  are in `requests/parity-case-fields.md`.
-- Every user case is refused 500 `plans_unported` on the Go side until the `Entitlements`
-  port has an adapter (`requests/entitlements-port.md`). The seeds give every user an explicit
-  `subscription` so Python's read provisions nothing.
-- Twilio error 21450: Python's comment reads it as "verified by someone, or being validated",
-  and the two `verify-twilio-*` cases follow that. Twilio's own definition was not confirmed.
-- `phone-calls-check-claim-at-the-limit`: a claim exactly 300 s old is live in Go, as
-  `elapsed > 300` is in Python; with an unfrozen Python clock the case turns into the expired
-  one.
-- `phone-calls-check-claim-without-zone`: Go reads a `created_at` without a zone as UTC.
-- `phone-calls-d5-*`: the seed is a guess at a stored value the Python codec does not open
-  (`data_protection_level: enhanced`, `phone_number` base64 of plain text).
-- `phone-calls-list-two-standard` holds a record with `twilio_sid: null`; whether such
-  records exist was not measured, because production data was not read.
-- `phone-calls-twiml-free-plan-off`: with the catalog default (0 calls) both sides should say
-  the monthly limit is reached.
-- The TwiML document is compared as bytes. Go writes what the Twilio SDK 9.5.0 writes for the
-  same verbs (`TestTheTwiMLIsWhatTheTwilioSDKWrites`); another SDK version may order
-  attributes differently.
-- A body that is not JSON on verify or check: Go answers the shell's `bad_json` 422 with
-  offset 0. Not in the corpus (`requests/apix-signed-body-and-raw-output.md`).
+See [DESIGN.md](DESIGN.md) for per-route Firestore and provider costs. Go reads the
+operator override within each fenced request. Python caches it for 60 seconds. Go also
+avoids a second caller ID lookup on check (P5) and a second validation call on retry (D7).
 
-## Cost table
-
-Measured: none (no harness). Designed costs are in `DESIGN.md` "Cost per unit". Where Go is
-designed to read more than Python: `phone_call_config/default` is read in the request's
-fenced read on every route, where Python serves it from a 60-second process cache, so
-`cost_over` will show one extra document read per request against a warm Python cache.
-Where it is designed to call less: check asks Twilio once where Python asks twice (P5), and
-a retried verify places no second validation call (D7).
-
-Neither Twilio price (a validation call, a dialled minute) was fetched.
-
-## Mutation run (by hand, 2026-12-10)
-
-The brief's mutation: drop the signature check. Two mutants, each built with
-`go test -overlay` from a copy outside the tree, so the working files never changed; the
-same command as above without `-v`.
-
-| Mutant | Change | Result |
-| --- | --- | --- |
-| M1 | `internal/api/phonecalls/twiml.go`, `verifyTwilio`: the `ValidSignature` test and its 403 removed, so any form names its tenant | killed: `TestTheTwiMLRouteServesOnlyARequestTwilioSignedAndActsForTheCallerTwilioNames` (family) and `TestANumberIsVerifiedListedUsedAndRemovedThroughTheRoutes` (emulator) fail |
-| M2 | `internal/adapters/twilio/signature.go`, `ValidSignature` returns true | killed: `TestValidSignatureRefusesAnythingElse` fails. The family and store packages pass, as they should: they use a scripted signer |
-
-2 of 2 killed. The corpus could not be used to kill either: it is unrecorded. When it is
-recorded, the six `phone-calls.signature` cases are the ones that must kill M1.
+The original draft killed both manual signature mutants with Go tests. Removing
+the route check failed the signed callback handler and store tests. Making the Twilio
+adapter accept every signature failed its validator test.

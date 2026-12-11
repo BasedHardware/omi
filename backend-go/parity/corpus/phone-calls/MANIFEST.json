@@ -1,0 +1,148 @@
+{
+  "cases": [
+    {
+      "id": "phone-calls-check-already-stored-protected",
+      "sha256": "4e0141c6556913bd31b053d11569ed3bf4669b304216f8dc45d59662a0d671f8"
+    },
+    {
+      "id": "phone-calls-check-already-stored",
+      "sha256": "ca57e719696876b6179d3a9464f351284ee72ad3b5e5f3036e962ba61d97931c"
+    },
+    {
+      "id": "phone-calls-check-body-missing-number",
+      "sha256": "37940fbf7f51df5ece94f369f7219cac70bd03145b2ff21137c314796fad8bc1"
+    },
+    {
+      "id": "phone-calls-check-claim-expired",
+      "sha256": "5161554fd726d004cad3c6bd5d434185b2a53e8a4e0b53bc56b6643c8beeda4e"
+    },
+    {
+      "id": "phone-calls-check-claim-undated",
+      "sha256": "24e7a7a846b5074a7960d831591cbe5c245499efe0b73a549f664ccf2d4df1ec"
+    },
+    {
+      "id": "phone-calls-check-free-plan-refused",
+      "sha256": "01ec273e6ba3df490ae806e79f866276a5474bc24a000cf3d3243471af0b410c"
+    },
+    {
+      "id": "phone-calls-check-no-claim",
+      "sha256": "c4fb331dc36107e076ea4980f539c90332f4f6de3ed231cae6a2347160f43119"
+    },
+    {
+      "id": "phone-calls-check-other-users-claim",
+      "sha256": "358c150767b19fe71680509002d2f9dd4c0d806c2b68c44ad13990f43fda93f7"
+    },
+    {
+      "id": "phone-calls-d1-check-while-deleting",
+      "sha256": "f59cf73e1b390149c8ba8cf5aad971a24ebd272305567b316de0c68243ce14c3"
+    },
+    {
+      "id": "phone-calls-d1-remove-while-deleting",
+      "sha256": "61cb861d7f42061d0fbd7f29cbd932ae00521cf708c83a544e84fcc02af5339d"
+    },
+    {
+      "id": "phone-calls-d1-verify-while-deleting",
+      "sha256": "6aebc4b1bb7d6652b4873d34f8e1e1021ade233e88e38e23b254867bfc9c8ec8"
+    },
+    {
+      "id": "phone-calls-d5-list-unreadable",
+      "sha256": "5d03539e293246e650986c3e9eeaf572a564d20bebe60999ba4aa8256275e848"
+    },
+    {
+      "id": "phone-calls-list-empty",
+      "sha256": "000b636002f55ac0a808984c0c21d90283c0a285b80dd444758757b96da63c6f"
+    },
+    {
+      "id": "phone-calls-list-free-plan-refused",
+      "sha256": "75f7b3d3941f5f81051f8d0b288307d7c72141d9b7e0abdcbf6185992eabfe15"
+    },
+    {
+      "id": "phone-calls-list-free-with-quota",
+      "sha256": "f38227d2e55fb67b4582df5ac6eaf1e2b46f8e8f5b7b1d954a94692fd80aa81b"
+    },
+    {
+      "id": "phone-calls-list-no-credentials",
+      "sha256": "591e7c247bb83d6f2712f8ec102a12d381469687175100da25a91ec697515be3"
+    },
+    {
+      "id": "phone-calls-list-other-owners-numbers-unseen",
+      "sha256": "ddc1775398a0d2f2bf5800cc2e169a249143eb6a583163077dae27fe13345d81"
+    },
+    {
+      "id": "phone-calls-list-protected",
+      "sha256": "d77827b2387d77df8bfa63ff0d68ea34ad750e37a4e3c86dfa975f469bce34c0"
+    },
+    {
+      "id": "phone-calls-list-two-standard",
+      "sha256": "2ef766adfda8da9e616e7d616f9663a14554b90e2cbde2178ec57d30c9999040"
+    },
+    {
+      "id": "phone-calls-remove-missing",
+      "sha256": "5a07a5715b90bca0a4d23d160f0495abf9b14c9710a24a5473b51382e23f9c56"
+    },
+    {
+      "id": "phone-calls-remove-other-owners-number",
+      "sha256": "51cdfe4ea1690cadadf7d0b205395da04db51fbb6613d53fea09d66bd8406694"
+    },
+    {
+      "id": "phone-calls-remove-without-twilio-id",
+      "sha256": "10a27a2716ff5771d8dc3c4505794f7856fe3a8e2a78f3fd79115d1b29849a01"
+    },
+    {
+      "id": "phone-calls-token-free-plan-refused",
+      "sha256": "08e56436186f2e63f7334b90925295c1a0984a5764676d57f07063b6ec7883ac"
+    },
+    {
+      "id": "phone-calls-token-no-number",
+      "sha256": "f90e088c9e1a35fcd51456cada82dd446a0a6901cdfe25a4ce8f0d6faa78aefa"
+    },
+    {
+      "id": "phone-calls-verify-already-verified-protected",
+      "sha256": "fe52b789fafd367adabec399e683eef6d45a675ba0d312132f87fda7e00dbce2"
+    },
+    {
+      "id": "phone-calls-verify-already-verified-standard",
+      "sha256": "5ece8d3f3f98223fa84ac1e7e3c896f16254179c34274c21d28d5e66a2d83b21"
+    },
+    {
+      "id": "phone-calls-verify-body-missing-number",
+      "sha256": "0cb92bab5760343f985eee2cb0ae654cf6e69098bd74595787dbae4dce569381"
+    },
+    {
+      "id": "phone-calls-verify-free-plan-refused",
+      "sha256": "e3e9c1309a31e4a7405ff9e8517e670977dada03916bf8c6066ca558fd0a4249"
+    },
+    {
+      "id": "phone-calls-verify-free-quota-used-up",
+      "sha256": "6e6dbb23decb4d3525dd22af4161c07c93c9d80f12296d68eebe8646b4c21706"
+    },
+    {
+      "id": "phone-calls-verify-not-e164",
+      "sha256": "cd4c92d87c97e06ac0fd840e56ff69325f0abc79b36c59212ce696bc1fd743d4"
+    },
+    {
+      "id": "phone-calls-verify-number-not-a-string",
+      "sha256": "e03d378e5c2b77d7d87b7964ac995f305923c0280bd9ec1a176b3e44d61306ec"
+    },
+    {
+      "id": "phone-calls-verify-number-too-long",
+      "sha256": "6dc190d3072b9177534c160afede4a8b6fe28b03774b17e86423d5973c9d5697"
+    },
+    {
+      "id": "phone-calls-verify-paid-period-ended",
+      "sha256": "03301052a19e324035936178f34a00d98ca00bb1ccc17326b7f8edf9563a842a"
+    }
+  ],
+  "python": {
+    "commit": "e0f8225cff5ab0e60249b5b471bf5064a2af8f61",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/phone_calls.py": "ee4595c480d8f7c520b9872ed3f9bd0785517a3ef96a1faa9d641a549235f99a",
+    "backend/routers/phone_calls.py": "784a2420bc8a42dcc80893598b050f96d09812b8b65681563063af82d405b84a",
+    "backend/utils/phone_calls.py": "5786ac347e78165d2dc38ae8178a83928b873a79ec86e15ae811524530fb9cd5",
+    "backend/utils/twilio_service.py": "ef261eefd3494e26489b6f1f9c0a6ccd8604406041d3fa02acb5a2d9deb2c018"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "phone-calls"
+}
