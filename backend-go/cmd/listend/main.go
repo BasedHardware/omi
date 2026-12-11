@@ -45,9 +45,6 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if s.model != nil {
-		defer s.model.Close()
-	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(listenPath, s.listen)
 	mux.HandleFunc("/v4/web/listen", s.listen)
@@ -58,26 +55,43 @@ func run(ctx context.Context) error {
 	httpServer := &http.Server{
 		Addr: ":8080", Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 	}
-	stopped := make(chan error, 1)
-	go func() { stopped <- httpServer.ListenAndServe() }()
-	select {
-	case serveErr := <-stopped:
-		return serveErr
-	case <-ctx.Done():
-		s.startDrain()
+	return s.serve(ctx, httpServer, drain, httpServer.ListenAndServe)
+}
+
+func (s *server) serve(ctx context.Context, httpServer *http.Server, drain chan struct{}, serve func() error) error {
+	if s.model != nil {
+		defer s.model.Close()
 	}
-	// Readiness drops immediately. Keep health checks available as the load
-	// balancer removes the endpoint and existing connections continue relaying.
-	time.Sleep(drainDelay)
+	var serveErr error
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		serveErr = serve()
+	}()
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+	}
+	s.startDrain()
+	// Keep health checks available during load balancer removal only while
+	// the listener is alive. A listener failure also interrupts this delay.
+	select {
+	case <-stopped:
+	case <-time.After(drainDelay):
+	}
 	close(drain)
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
-	err = httpServer.Shutdown(shutdown)
+	err := httpServer.Shutdown(shutdown)
 	if err != nil {
 		err = errors.Join(err, httpServer.Close())
 	}
+	<-stopped
 	s.sessions.Wait()
-	return err
+	if errors.Is(serveErr, http.ErrServerClosed) {
+		return err
+	}
+	return errors.Join(serveErr, err)
 }
 
 func newServer(cfg config, drain <-chan struct{}) (*server, *prometheus.Registry, error) {
