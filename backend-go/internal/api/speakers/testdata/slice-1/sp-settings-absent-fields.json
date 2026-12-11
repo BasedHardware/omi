@@ -1,0 +1,31 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-settings-absent-fields",
+  "rules": [
+    "sp.settings"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-speakers": {"fields": {"unrelated": {"stringValue": "fixture"}}}
+    },
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/users/voice-profile-settings",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}

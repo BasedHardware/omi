@@ -1,0 +1,34 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-pin-missing",
+  "rules": [
+    "sp.pin"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {},
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "PATCH",
+    "path": "/v1/users/people/person/pinned",
+    "query": [
+      [
+        "value",
+        "true"
+      ]
+    ],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}
