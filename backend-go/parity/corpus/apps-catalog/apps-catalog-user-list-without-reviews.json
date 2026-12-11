@@ -945,7 +945,7 @@
     "set-order"
   ],
   "python": {
-    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "commit": "a75e2897cb2490ab4e5221801e783b11a2a31cbd",
     "recorder": "port-goldens/1"
   },
   "rules": [
@@ -1308,8 +1308,8 @@
         "private": false,
         "proactive_notification": {
           "scopes": [
-            "user_chat",
-            "user_name"
+            "user_name",
+            "user_chat"
           ]
         },
         "rating_avg": 0.0,

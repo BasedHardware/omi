@@ -39,7 +39,7 @@
     "set-order"
   ],
   "python": {
-    "commit": "a0bbc3ab6bdb83c0ad7dcba796021a011e030bd5",
+    "commit": "a75e2897cb2490ab4e5221801e783b11a2a31cbd",
     "recorder": "port-goldens/1"
   },
   "rules": [
@@ -57,75 +57,11 @@
         "title": "Chat Assistants"
       },
       "category": null,
-      "data": [
-        {
-          "approved": true,
-          "author": "Test Author",
-          "capabilities": [
-            "chat"
-          ],
-          "category": "entertainment-and-fun",
-          "description": "About app-popular",
-          "enabled": false,
-          "external_integration": null,
-          "id": "app-popular",
-          "image": "https://img.example.test/app-popular.png",
-          "installs": 900,
-          "is_paid": false,
-          "name": "Trivia",
-          "price": 0.0,
-          "private": false,
-          "rating_avg": 0.0,
-          "rating_count": 0,
-          "status": "approved"
-        },
-        {
-          "approved": true,
-          "author": "Test Author",
-          "capabilities": [
-            "chat"
-          ],
-          "category": "other",
-          "description": "Chat with your notes",
-          "enabled": false,
-          "external_integration": null,
-          "id": "app-public-chat",
-          "image": "https://img.example.test/app-public-chat.png",
-          "installs": 120,
-          "is_paid": false,
-          "name": "Slack Notes",
-          "price": 0.0,
-          "private": false,
-          "rating_avg": 0.0,
-          "rating_count": 0,
-          "status": "approved"
-        },
-        {
-          "approved": true,
-          "author": "Test Author",
-          "capabilities": [
-            "chat"
-          ],
-          "category": "other",
-          "description": "About app-paid",
-          "enabled": false,
-          "external_integration": null,
-          "id": "app-paid",
-          "image": "https://img.example.test/app-paid.png",
-          "installs": 0,
-          "is_paid": true,
-          "name": "Premium",
-          "price": 4.99,
-          "private": false,
-          "rating_avg": 0.0,
-          "rating_count": 0,
-          "status": "approved"
-        }
-      ],
+      "data": [],
       "groups": [],
       "meta": null,
       "pagination": {
-        "count": 3,
+        "count": 0,
         "hasNext": false,
         "hasPrevious": false,
         "limit": 20,
@@ -134,12 +70,12 @@
           "previous": null
         },
         "offset": 0,
-        "total": 3
+        "total": 0
       }
     },
     "cost": {
       "firestore_deletes": 0,
-      "firestore_reads": 2,
+      "firestore_reads": 1,
       "firestore_writes": 0,
       "llm_calls": {},
       "llm_prompt_bytes": 0
