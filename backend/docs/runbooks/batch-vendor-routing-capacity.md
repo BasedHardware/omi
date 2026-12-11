@@ -380,8 +380,8 @@ concurrency, then Soniox answered 429s).
 **Production values (target until applied; 2026-12-01).** The prod overlay
 sets `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS=600` and
 `BATCH_VENDOR_HEALTH_THRESHOLDS={"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}`
-on backend-sync, backend-sync-backfill and backend-integration
-(backend-projection-pump inherits). Until that train serves, production runs
+on backend-sync, backend-sync-backfill and backend-integration.
+Until that train serves, production runs
 the code defaults: 1200 s, 16 Modulate and 6 Soniox slots. Why, limits and
 rollback:
 [change note](../listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
