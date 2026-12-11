@@ -17341,7 +17341,7 @@ class AppLocalizationsFr extends AppLocalizations {
       'D\'accord. Vendredi à 10 h est libre. Rappelez-nous avant mercredi et on vous le garde.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Tout télécharger';
 
   @override
   String get captureCheckSttKey => 'Vérifier la clé API';

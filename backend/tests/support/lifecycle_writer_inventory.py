@@ -74,6 +74,28 @@ FIELD_SITES = {
             ('engine', 'engine_epoch', 'expires_at', 'job_id', 'status'),
         ),
     ],
+    # Go Batch Phase 2a: a native recording's ledger fence, written before workerd sees its
+    # audio, and the Python record obligation closed once workerd reports it published.
+    'utils/batch_pipeline/go_native_record.py': [
+        (
+            '_claim.body',
+            'status',
+            "'go_session_receipt'",
+            (
+                'claim_token',
+                'engine',
+                'engine_epoch',
+                'job_id',
+                'kind',
+                'routed_at',
+                'status',
+                'submit_lease_until',
+                'submit_state',
+                'upload_revision',
+            ),
+        ),
+        ('_close.body', 'state', "'committed'", ('completed_at', 'merge_pending', 'state')),
+    ],
     # Go admission returns the released sync receipt after the workerd accepts the upload.
     'utils/batch_pipeline/go_session_intake.py': [
         (

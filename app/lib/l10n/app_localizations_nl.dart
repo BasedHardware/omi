@@ -17233,7 +17233,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Alles downloaden';
 
   @override
   String get captureCheckSttKey => 'API-sleutel controleren';

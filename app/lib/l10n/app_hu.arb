@@ -5239,7 +5239,7 @@
     "homeSampleConversationLine1": "Jó napot, a fogorvosi rendelőből hívom. Át kell tennünk a csütörtöki fogkőeltávolítását.",
     "homeSampleConversationLine2": "A péntek jó lehet. Megnézem, és visszahívom.",
     "homeSampleConversationLine3": "Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.",
-    "phoneOnlyDownloadAll": "Download all",
+    "phoneOnlyDownloadAll": "Összes letöltése",
     "captureCheckSttKey": "API-kulcs ellenőrzése",
     "captureSttAudioRefused": "A hang egy részének nincs átirata",
     "capturePhoneWarm": "Telefon meleg, szünet",

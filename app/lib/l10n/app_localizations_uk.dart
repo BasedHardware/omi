@@ -17220,7 +17220,7 @@ class AppLocalizationsUk extends AppLocalizations {
       'Добре. У пʼятницю о 10 вільно. Зателефонуйте до середи, і ми його залишимо.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Завантажити все';
 
   @override
   String get captureCheckSttKey => 'Перевірте API-ключ';

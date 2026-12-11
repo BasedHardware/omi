@@ -59,7 +59,14 @@ ADDED_NIGHTLY_JOBS = {"repo-checks.yml": {"main-push-manifest"}}
 
 MOBILE_PR_RUNNER = "${{ needs.admit.outputs.priority == 'true' && 'omi-pr-priority-2core' || 'ubuntu-latest' }}"
 
+# 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
+# label, whose jobs started in 0.9 min (p50) while ubuntu-latest jobs queued 21.
+SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
+
 INTENTIONAL_BUDGET_CHANGES = {
+    ("backend-hermetic-e2e.yml", "merge-gate", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "runs-on"): SLIM_RUNNER,
+    ("desktop-swift-ci.yml", "desktop-swift", "timeout-minutes"): "5",
     ("mobile-app-checks.yml", "admit", "runs-on"): "ubuntu-slim",
     ("mobile-app-checks.yml", "admit", "timeout-minutes"): "3",
     ("mobile-app-checks.yml", "changes", "runs-on"): MOBILE_PR_RUNNER,

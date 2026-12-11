@@ -843,7 +843,10 @@ jobs:
 
   merge-gate:
     name: Backend Hermetic Merge Gate
-    runs-on: ubuntu-latest
+    # A few seconds of shell with no checkout: ubuntu-slim keeps this gate out of
+    # the saturated ubuntu-latest queue (2026-12-10: wait p50 0.9 min against 21).
+    # Kill switch: repository variable OMI_CI_SLIM_DISABLED=true.
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: 2
     # Still reject failed/cancelled merge-group work after the run is cancelled.
     # Draft PRs defer this gate; superseded PR runs leave it neutral.
