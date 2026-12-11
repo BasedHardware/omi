@@ -1,29 +1,50 @@
 {
-  "schema": "parity-case/v1",
-  "unit": "workstreams",
+  "expect_go": null,
+  "given": {
+    "clock": "2030-01-15T18:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
   "id": "workstreams-attention-seen-empty",
+  "normalize": [],
+  "python": {
+    "commit": "6b5014f8b56f5dac29248f780675a8816fba0f0a",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "workstreams.attention-seen"
   ],
-  "given": {
-    "clock": "2026-12-11T18:00:00Z",
-    "id_seed": 1,
-    "firestore": {},
-    "redis": {},
-    "providers": []
+  "schema": "parity-case/v1",
+  "then": {
+    "body": null,
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {},
+    "status": 204
   },
+  "unit": "workstreams",
   "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
+      ]
+    ],
+    "json": {
+      "all": false,
+      "ids": []
+    },
     "method": "POST",
     "path": "/v1/attention-items/seen",
-    "query": {},
-    "headers": {
-      "Authorization": "Bearer apitest-admin-key-0123456789abcdefuid-test-workstreams"
-    },
-    "json": {
-      "ids": [],
-      "all": false
-    }
-  },
-  "normalize": [],
-  "then": null
+    "query": []
+  }
 }
