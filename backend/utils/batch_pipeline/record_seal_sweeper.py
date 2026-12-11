@@ -432,7 +432,7 @@ def sweep(
 
     try:
         with budget.interrupt_io() if interrupt_io else nullcontext():
-            return _sweep()
+            _sweep()
     except BudgetExhausted:
         report['outcome'] = 'budget_exhausted'
         emit()

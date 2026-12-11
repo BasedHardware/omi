@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 import time
 from unittest.mock import Mock
 
@@ -71,6 +72,29 @@ def test_count_failure_yields_no_receipt(monkeypatch):
     monkeypatch.setattr(sweeper, 'count_receipt', count)
     assert sweeper.collect_pushd_inventory(None, proof, sweeper.SweepBudget(30), reconcile=True) is None
     count.assert_called_once()
+
+
+@pytest.mark.parametrize('outcome', ['ok', 'read_error'])
+def test_sweep_emits_inventory_receipt_only_on_success(monkeypatch, outcome):
+    captured = _capture()
+    proof = parse_queried_pod_proof(_payload(), captured, DUAL_COVERAGE)
+    store = SimpleNamespace(client=object(), namespace='batch_pipeline_prod')
+    receipt = {'event': 'record_pushd_token_inventory', 'count': 0}
+    collect = Mock(return_value=receipt)
+    monkeypatch.setattr(sweeper, 'collect_pushd_inventory', collect)
+    monkeypatch.setattr(sweeper, 'create_storage_client', Mock())
+    monkeypatch.setattr(sweeper, 'artifacts_for', Mock())
+    monkeypatch.setattr(sweeper, 'load_cursor', Mock(return_value=None))
+    monkeypatch.setattr(sweeper, 'discover_pending', Mock(return_value=[]))
+    entries = [] if outcome == 'ok' else [{'disposition': outcome}]
+    monkeypatch.setattr(sweeper.record_seal_repair, 'plan_seals', Mock(return_value={'entries': entries}))
+    events = []
+    report = sweeper.sweep(
+        store, None, None, inventory=lambda: proof, mode='plan', runtime_reads=True, progress=events.append
+    )
+    assert report['outcome'] == outcome
+    collect.assert_called_once()
+    assert [event for event in events if event['event'] == receipt['event']] == ([receipt] if outcome == 'ok' else [])
 
 
 def test_operator_cli_requires_only_read_only_identity():

@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from google.cloud import firestore
 from google.oauth2.credentials import Credentials
 
+from database.operator_firestore import operator_firestore_database
 from database.record_pushd_inventory import count_receipt, marked_paths
 from utils.batch_pipeline.record_producer_proof import DUAL_COVERAGE, operator_inventory_receipt, pod_list_path
 
@@ -54,7 +55,10 @@ def main():
     if not access_token:
         raise ValueError('read-only credentials required')
     payload, captured_at = read_kubernetes(args.context)
-    client = firestore.Client(project='based-hardware', credentials=Credentials(access_token))
+    project = 'based-hardware'
+    client = firestore.Client(
+        project=project, credentials=Credentials(access_token), database=operator_firestore_database(project)
+    )
     try:
         receipt = operator_inventory_receipt(count_receipt(client), payload, captured_at)
         receipt['paths'] = marked_paths(client) if receipt['count'] else []
