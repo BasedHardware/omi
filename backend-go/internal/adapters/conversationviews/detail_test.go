@@ -2,10 +2,12 @@
 package conversationviews
 
 import (
+	"context"
 	_ "embed"
 	"encoding/base64"
 	"errors"
 	"maps"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +134,29 @@ func TestReadDetailProjectsLegacyPendingRows(t *testing.T) {
 		if err != nil || got.Status != status || got.Title != "Synthetic note" || got.Segments == nil || len(got.Segments) != 0 {
 			t.Errorf("%s: detail = %+v, error = %v", status, got, err)
 		}
+	}
+}
+
+func TestMissingDetailSkipsTombstoneRead(t *testing.T) {
+	b := docstoretest.Open(t)
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.Split(b.Raw.Doc("users/"+ownerID).Path, "/")[1]
+	reads := 0
+	docs, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read:    func(_, _, _ string, n int) { reads += n }, Write: func(_, _, _ string) {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := docs.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	_, err = New(docs, crypt.New("")).ReadDetail(t.Context(), apitest.CallForTest(t, ownerID), "absent", false)
+	if !errors.Is(err, ErrMissing) || reads != 2 {
+		t.Fatalf("missing reads=%d err=%v", reads, err)
 	}
 }

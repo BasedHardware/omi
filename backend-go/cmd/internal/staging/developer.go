@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devapistore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
@@ -22,10 +23,15 @@ import (
 )
 
 // Developer composes the implemented read projections for a local draft.
-// Memory listing and the daily cap remain gated until their owner ports land.
+// The daily cap remains gated until its owner port lands.
 func Developer(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, secret, cursor string) (apix.Unit, error) {
 	owned := devapistore.New(docs, []byte(cursor))
+	if cursor == "" {
+		cursor = secret
+	}
 	peers := stagedReads{
+		cursor:        []byte(cursor),
+		memories:      memorystore.NewList(docs, redis, crypt.New(secret)),
 		conversations: conversationviews.New(docs, crypt.New(secret)),
 		folders:       folderstore.New(docs, folderstore.UUID4),
 		goals:         goalstore.New(docs, clk, nil, nil),
@@ -47,11 +53,14 @@ func Developer(docs *docstore.Store, redis *redisx.Client, clk clock.Clock, secr
 	return developer.Unit(developer.Ports{
 		Keys: owned, Content: owned, Conversations: peers, Memories: peers, ActionItems: peers,
 		Folders: peers, Goals: peers, Fences: developer.Fences{Cutover: allow, Directory: allow, DailyCap: allow},
-		Limits: limits,
+		Limits:     limits,
+		QueryNames: func(in apix.Input) []string { return in.QueryNames() },
 	})
 }
 
 type stagedReads struct {
+	cursor        []byte
+	memories      *memorystore.ListReader
 	conversations *conversationviews.Store
 	folders       *folderstore.Store
 	goals         *goalstore.Store
@@ -59,14 +68,17 @@ type stagedReads struct {
 }
 
 func (s stagedReads) ConversationPage(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
-	page, err := s.conversations.List(ctx, call, conversations.Filter{
+	page, err := s.conversations.CardPage(ctx, call, conversations.Filter{
 		Limit: q.Limit, Offset: q.Offset, Folder: q.FolderID, Start: q.Start, End: q.End, Starred: q.Starred,
-	})
+	}, q.Categories, q.Cursor, !q.IncludeText && q.FolderID == "" && q.Starred == nil, s.cursor)
 	rows := make([]developer.Document, 0, len(page.Rows))
 	for _, row := range page.Rows {
 		rows = append(rows, stagedConversation(row, q.IncludeText))
 	}
-	return developer.Page{Rows: rows}, err
+	return developer.Page{
+		Rows: rows, Truncated: page.Truncated,
+		Progress: &developer.PageProgress{Consumed: page.Consumed, HasMore: page.HasMore, NextCursor: page.NextCursor},
+	}, err
 }
 
 func (s stagedReads) Conversation(ctx context.Context, call apix.Call, id string, includeText bool) (developer.Document, error) {
@@ -90,8 +102,9 @@ func stagedConversation(row conversations.Detail, includeText bool) developer.Do
 	return result
 }
 
-func (s stagedReads) MemoryPage(context.Context, apix.Call, developer.PageQuery) (developer.Page, error) {
-	return developer.Page{}, &apix.Error{Status: 503, Reason: developer.ReasonUnavailable, Detail: "Memory projection unavailable"}
+func (s stagedReads) MemoryPage(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {
+	page, err := s.memories.DefaultVisible(ctx, call, q.Offset, q.Limit, q.Categories)
+	return developer.Page{Rows: page.Rows, Truncated: page.Truncated}, err
 }
 
 func (s stagedReads) ActionItemPage(ctx context.Context, call apix.Call, q developer.PageQuery) (developer.Page, error) {

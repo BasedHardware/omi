@@ -88,23 +88,27 @@ func (s *Store) readPage(ctx context.Context, call apix.Call, scan docstore.Grou
 		result = conversations.Page{
 			Rows: make([]Detail, 0, scanned), Scanned: scanned, More: len(candidates) == limit,
 		}
-		checkTombstones, probeErr := pageNeedsTombstoneChecks(tx, parent, scanned)
-		if probeErr != nil {
-			return probeErr
-		}
-		for _, candidate := range candidates[:scanned] {
-			detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome, checkTombstones, folderList)
-			if errors.Is(rowErr, ErrMissing) || errors.Is(rowErr, ErrUnsupported) || errors.Is(rowErr, crypt.ErrUnreadable) {
-				continue
-			}
-			if rowErr != nil {
-				return rowErr
-			}
-			result.Rows = append(result.Rows, detail)
-		}
-		return nil
+		return s.projectPage(tx, owner, parent, candidates[:scanned], includeDiscarded, hideHome, folderList, &result)
 	})
 	return result, err
+}
+
+func (s *Store) projectPage(tx *docstore.Tx, owner string, parent docstore.Ref, candidates []docstore.ScanRow, includeDiscarded, hideHome, folderList bool, result *conversations.Page) error {
+	checkTombstones, probeErr := pageNeedsTombstoneChecks(tx, parent, len(candidates))
+	if probeErr != nil {
+		return probeErr
+	}
+	for _, candidate := range candidates {
+		detail, rowErr := s.listCandidate(tx, owner, candidate, includeDiscarded, hideHome, checkTombstones, folderList)
+		if errors.Is(rowErr, ErrMissing) || errors.Is(rowErr, ErrUnsupported) || errors.Is(rowErr, crypt.ErrUnreadable) {
+			continue
+		}
+		if rowErr != nil {
+			return rowErr
+		}
+		result.Rows = append(result.Rows, detail)
+	}
+	return nil
 }
 
 // An empty tombstone collection in this snapshot rules out every marker on the page.

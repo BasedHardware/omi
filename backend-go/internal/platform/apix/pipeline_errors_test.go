@@ -339,3 +339,14 @@ func TestOperationFollowsTheIdempotencyKey(t *testing.T) {
 		t.Fatal("two requests without a key share an operation")
 	}
 }
+
+func TestQueryNamesShareDecodedValues(t *testing.T) {
+	handler := func(_ context.Context, _ apix.Call, in apix.Input) (apix.Output, error) {
+		return apix.Output{Body: [][]string{in.QueryNames(), in.Query("tag"), in.Query("empty")}}, nil
+	}
+	b := newBench(t, unitOf(route("GET", "/v1/things/{id}", userPolicy(), handler)))
+	got := b.do(t, request{method: "GET", path: "/v1/things/7?tag=a&empty&%74ag=b&blank=", uid: testUID})
+	if got.Body.String() != `[["blank","empty","tag"],["a","b"],[""]]` {
+		t.Fatal(got.Body)
+	}
+}

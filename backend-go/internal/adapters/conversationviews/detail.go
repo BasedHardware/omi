@@ -196,19 +196,19 @@ func readOwnerRow(tx *docstore.Tx, owner, id string) (storedDetail, time.Time, e
 	if err != nil {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
-	deleted, err := hasTombstone(tx, owner, id)
-	if err != nil {
-		return storedDetail{}, time.Time{}, err
-	}
-	if deleted {
-		return storedDetail{}, time.Time{}, ErrMissing
-	}
 	var row storedDetail
 	version, err := tx.GetVersion(rowRef, &row)
 	if err != nil {
 		return storedDetail{}, time.Time{}, err
 	}
 	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	deleted, err := hasTombstone(tx, owner, id)
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
 	return row, version, nil
