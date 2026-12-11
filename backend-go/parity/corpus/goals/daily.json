@@ -1,0 +1,53 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/action_items/t1": {
+        "fields": {
+          "completed": {
+            "booleanValue": true
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "description": {
+            "stringValue": "Read a chapter"
+          },
+          "due_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "goal_id": {
+            "stringValue": "g1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "daily",
+  "normalize": [],
+  "rules": [
+    "goals.scores"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/daily-score",
+    "query": [
+      [
+        "date",
+        "2026-01-01"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "legacy-create",
+  "normalize": [],
+  "rules": [
+    "goals.create"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "json": {
+      "description": "Read a book",
+      "goal_type": "numeric",
+      "target_value": 10,
+      "title": " Read more "
+    },
+    "method": "POST",
+    "path": "/v1/goals",
+    "query": []
+  }
+}

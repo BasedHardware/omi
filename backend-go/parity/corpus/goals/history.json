@@ -1,0 +1,42 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-goals/goals/g1/goal_history/2026-01-01": {
+        "fields": {
+          "date": {
+            "stringValue": "2026-01-01"
+          },
+          "recorded_at": {
+            "timestampValue": "2026-01-01T14:00:00Z"
+          },
+          "value": {
+            "integerValue": "2"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "history",
+  "normalize": [],
+  "rules": [
+    "goals.progress"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "goals",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-goals"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/goals/g1/history",
+    "query": []
+  }
+}
