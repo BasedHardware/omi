@@ -16047,7 +16047,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingPairNewDevice => '새 기기 페어링';
 
   @override
-  String get pairingNewDeviceHint => '목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 다음 새 기기로 페어링하세요.';
+  String get pairingNewDeviceHint =>
+      '이 휴대전화에서 이미 설정된 기기는 위 목록에 표시되지만, 새 기기를 페어링할 때는 표시되지 않습니다. 목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 후 페어링하세요.';
 
   @override
   String get voiceSetupTitle => 'Omi가 목소리를 알아보도록 가르치기';

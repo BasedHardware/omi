@@ -4936,7 +4936,7 @@
     "pairingRemoveDevice": "Hapus dari Omi",
     "pairingRemoveDeviceFailed": "Tidak dapat menghapus perangkat ini. Coba lagi, atau hapus melalui Setelan > Omi > Aksesori.",
     "pairingPairNewDevice": "Pasangkan Perangkat Baru",
-    "pairingNewDeviceHint": "Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.",
+    "pairingNewDeviceHint": "Perangkat yang sudah disiapkan di ponsel ini tercantum di daftar di atas dan tidak akan muncul saat Anda memasangkan perangkat baru. Tidak tercantum? Nyalakan perangkat, dekatkan ke ponsel Anda, lalu pasangkan.",
     "voiceSetupTitle": "Ajari Omi mengenali suara",
     "voiceSetupProgress": "{done}/{total} selesai",
     "voiceSetupReadyTitle": "Pengenalan suara aktif",

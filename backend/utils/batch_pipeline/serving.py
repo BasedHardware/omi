@@ -609,9 +609,15 @@ class Serving:
             else:
                 self.metrics.delivered_share.deactivate()
         if self.cleanup:
-            try:
-                if self.reap_staging:
+            # Separate failures: a reaper error must never skip artifact cleanup (SCA-7909).
+            if self.reap_staging:
+                try:
                     self.reap_staging(self.store, datetime.now(timezone.utc))
+                except Exception as error:
+                    logging.getLogger(__name__).error(
+                        'event=batch_staging_reap outcome=retry exception_type=%s', type(error).__name__
+                    )
+            try:
                 self.cleanup(self.store, datetime.now(timezone.utc))
             except Exception as error:
                 logging.getLogger(__name__).error(

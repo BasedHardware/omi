@@ -289,6 +289,11 @@ checks:
     triggers: ["plugins/omi-github-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "all eight /tools/* chat-tool routes in omi-github-app read uid from request bodies and act on stored OAuth credentials; the shared-secret guard must fail closed when unconfigured, reject invalid tokens, and guard every tool route"
+  - id: plugin-credential-store-tests
+    command: ["bash", "scripts/run-plugin-credential-store-tests.sh"]
+    triggers: ["plugins/db.py", "plugins/test_db_credential_store.py", "plugins/scripts/backfill_plugin_credentials.py", "plugins/requirements.txt", "backend/utils/staging_fence.py", "scripts/run-plugin-credential-store-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8460: Notion, Zapier and Multion credentials move from Redis-only to Firestore; the rev-stamped Lua mirror, adoption of Redis-only writes (old-revision drain, kill switch), failed-revoke and reversed-mirror repair, the Zapier compare-and-swap and the rollback gate must hold so no user is disconnected or re-authorized"
   - id: plugin-db-transcript-segments-tests
     command: ["python3", "plugins/test_db_transcript_segments.py"]
     triggers: ["plugins/db.py", "plugins/test_db_transcript_segments.py"]
@@ -1185,10 +1190,10 @@ checks:
     lanes: ["local", "ci"]
     reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
-    command: ["backend/test.sh", "tests/unit/test_listen_pusher_stack_ci_wiring.py::test_targeted_scope_fetch_preserves_shallow_checkout_diff"]
-    triggers: [".github/actions/detect-changes/action.yml", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/checks-manifest.yaml"]
+    command: ["python3", ".github/scripts/test_detect_changes_scope_fetch.py"]
+    triggers: [".github/actions/detect-changes/action.yml", ".github/scripts/test_detect_changes_scope_fetch.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the backend merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout"
+    reason: "the merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout; the guard runs as a stdlib+pyyaml unittest because the main-push manifest job installs only pyyaml, so the backend pytest node it used to name failed `No module named pytest` on main a09850cd62d before asserting anything"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]

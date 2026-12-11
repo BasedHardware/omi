@@ -209,9 +209,11 @@ Future<bool> acceptRetentionOffer() async {
 /// server assigns the arm; null when it cannot be read, and then the last step is unchanged.
 Future<wire.GeneratedCancelFlowOfferResponse?> getCancelFlowOffer(String? reason) async {
   try {
-    final query = reason == null ? '' : '?reason=${Uri.encodeQueryComponent(reason)}';
+    final url = reason == null
+        ? '${Env.apiBaseUrl}v1/payments/cancel-flow-offer'
+        : '${Env.apiBaseUrl}v1/payments/cancel-flow-offer?reason=${Uri.encodeQueryComponent(reason)}';
     final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/payments/cancel-flow-offer$query',
+      url: url,
       headers: {},
       method: 'GET',
       body: '',

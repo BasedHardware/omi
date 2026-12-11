@@ -5,6 +5,7 @@ Object cleanup is due 24h after successful projection. Metadata receipts expire
 and dead letters have no TTL: accepted audio must not silently expire.
 """
 
+from collections import Counter as Tally
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -27,6 +28,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_wr
 from database.batch_privacy_attempt import current_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_shadow_hook import mirror_refresh
+from database.guarded_scan import GuardedScan
 
 from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
 from utils.batch_pipeline.voice_centroids import deadline as voice_deadline, FINALIZED_TTL
@@ -429,6 +431,11 @@ def _flag_invalid_cleanup_receipt(artifact: Any, now: datetime, reason: str) -> 
     return updated
 
 
+# A pass reads past due rows it could not clean (a failed delete, a lost race) and resumes after
+# them on the next pass. 100 progressed rows end a pass, as the single page did before SCA-7909.
+CLEANUP_SCAN = GuardedScan('artifact_cleanup', page_size=100, max_pages=3, deadline_seconds=60)
+
+
 def cleanup_completed_artifacts(
     store: Any,
     now: datetime,
@@ -436,94 +443,113 @@ def cleanup_completed_artifacts(
     delete_uri: Callable[[str, str], None] = delete_batch_object,
     limit: int = 100,
 ) -> int:
-    """Erase objects first; only then permit TTL to remove their last reference."""
-    cleaned = 0
+    """Erase objects first; only then permit TTL to remove their last reference. Returns rows cleaned."""
     touched: list[tuple[str, str]] = []
+    tally: Tally = Tally()
     try:
-        for artifact in queries.due_artifacts(store.client, store.namespace, now, limit):
-            data = artifact.to_dict() or {}
-            erasure_requested = data.get('erasure_requested') is True
-            uri = data.get('uri')
-            uid = data.get('owner_id')
-            if not isinstance(uri, str) or not uri.strip():
-                if (
-                    erasure_requested
-                    and isinstance(uid, str)
-                    and uid
-                    and data.get('owner_key') == privacy_owner_key(uid)
-                ):
-                    # Explicit privacy intent erases metadata too. No URI is
-                    # fabricated and no object outside that intent is touched.
-                    artifact.reference.delete()
-                    touched.append(('artifacts', artifact.id))
-                    cleaned += 1
-                    continue
-                invalid_reason = 'missing_uri'
-            elif not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
-                invalid_reason = 'owner_mismatch'
-            else:
-                invalid_reason = None
-            if invalid_reason:
-                # A malformed/previously cleaned receipt is not delete authority.
-                # Park and flag it so it cannot starve every subsequent due page.
-                if _flag_invalid_cleanup_receipt(artifact, now, invalid_reason):
-                    touched.append(('artifacts', artifact.id))
-                continue
-            if not erasure_requested and data.get('kind') != 'voice_evidence':
-                capture_at, duration = data.get('capture_at'), data.get('duration_seconds')
-                if capture_at is None or duration is None:
-                    job = (
-                        store.client.collection(f'{store.namespace}_jobs')
-                        .document(data.get('segment_id') or artifact.id)
-                        .get()
-                        .to_dict()
-                        or {}
-                    )
-                    if job and job.get('owner_id') != uid:
-                        if _flag_invalid_cleanup_receipt(artifact, now, 'capture_owner_mismatch'):
-                            touched.append(('artifacts', artifact.id))
-                        continue
-                    capture_at = job.get('capture_at') if capture_at is None else capture_at
-                    duration = job.get('duration_seconds') if duration is None else duration
-                reason = cleanup_hold_reason(capture_at, duration)
-                if reason:
-                    try:
-                        artifact.reference.update(
-                            {
-                                'cleanup_hold': reason,
-                                'cleanup_after': now + HOLD_RECHECK,
-                                'expires_at': firestore.DELETE_FIELD,
-                            },
-                            option=firestore.LastUpdateOption(artifact.update_time),
-                        )
-                        touched.append(('artifacts', artifact.id))
-                    except (NotFound, FailedPrecondition):
-                        pass
-                    logger.info('event=batch_cleanup outcome=held reason=%s', reason)
-                    continue
-            delete_uri(data['owner_id'], data['uri'])
-            touched.append(('artifacts', artifact.id))
-            # Deletion races must never recreate a purged metadata document.
-            try:
-                if erasure_requested or data.get('shadow'):
-                    artifact.reference.delete()
-                    cleaned += 1
-                    continue
-                artifact.reference.update(
-                    {
-                        'uri': firestore.DELETE_FIELD,
-                        'cleanup_after': firestore.DELETE_FIELD,
-                        'cleanup_hold': firestore.DELETE_FIELD,
-                        'expires_at': now + RECEIPT_RETENTION,
-                    }
-                )
-            except NotFound:
-                pass
-            cleaned += 1
+        CLEANUP_SCAN.run(
+            lambda after, size: queries.due_artifacts(store.client, store.namespace, now, size, after),
+            lambda artifact: _cleanup_one(store, artifact, now, delete_uri, touched, tally),
+            key=lambda artifact: ((artifact.to_dict() or {}).get('cleanup_after'), artifact.id),
+            extra=tally,
+            page_size=min(limit, CLEANUP_SCAN.page_size),
+        )
     finally:
         if touched:  # A2 shadow: re-copy (or delete) what this pass touched; no-op unless shadow mode
             mirror_refresh(store.namespace, touched)
-    return cleaned
+    return tally['deleted']
+
+
+def _cleanup_one(
+    store: Any,
+    artifact: Any,
+    now: datetime,
+    delete_uri: Callable[[str, str], None],
+    touched: list[tuple[str, str]],
+    tally: Tally,
+) -> bool:
+    """One due receipt; True when it left the cleanup scan (cleaned, re-dated or parked)."""
+    data = artifact.to_dict() or {}
+    erasure_requested = data.get('erasure_requested') is True
+    uri = data.get('uri')
+    uid = data.get('owner_id')
+    if not isinstance(uri, str) or not uri.strip():
+        if erasure_requested and isinstance(uid, str) and uid and data.get('owner_key') == privacy_owner_key(uid):
+            # Explicit privacy intent erases metadata too. No URI is
+            # fabricated and no object outside that intent is touched.
+            artifact.reference.delete()
+            touched.append(('artifacts', artifact.id))
+            tally['deleted'] += 1
+            return True
+        invalid_reason = 'missing_uri'
+    elif not isinstance(uid, str) or not uid or data.get('owner_key') != privacy_owner_key(uid):
+        invalid_reason = 'owner_mismatch'
+    else:
+        invalid_reason = None
+    if invalid_reason:
+        # A malformed/previously cleaned receipt is not delete authority.
+        # Park and flag it so it cannot starve every subsequent due page.
+        if _flag_invalid_cleanup_receipt(artifact, now, invalid_reason):
+            touched.append(('artifacts', artifact.id))
+            tally['parked'] += 1
+            return True
+        return False
+    if not erasure_requested and data.get('kind') != 'voice_evidence':
+        capture_at, duration = data.get('capture_at'), data.get('duration_seconds')
+        if capture_at is None or duration is None:
+            job = (
+                store.client.collection(f'{store.namespace}_jobs')
+                .document(data.get('segment_id') or artifact.id)
+                .get()
+                .to_dict()
+                or {}
+            )
+            if job and job.get('owner_id') != uid:
+                if _flag_invalid_cleanup_receipt(artifact, now, 'capture_owner_mismatch'):
+                    touched.append(('artifacts', artifact.id))
+                    tally['parked'] += 1
+                    return True
+                return False
+            capture_at = job.get('capture_at') if capture_at is None else capture_at
+            duration = job.get('duration_seconds') if duration is None else duration
+        reason = cleanup_hold_reason(capture_at, duration)
+        if reason:
+            try:
+                artifact.reference.update(
+                    {
+                        'cleanup_hold': reason,
+                        'cleanup_after': now + HOLD_RECHECK,
+                        'expires_at': firestore.DELETE_FIELD,
+                    },
+                    option=firestore.LastUpdateOption(artifact.update_time),
+                )
+                touched.append(('artifacts', artifact.id))
+            except (NotFound, FailedPrecondition):
+                pass
+            logger.info('event=batch_cleanup outcome=held reason=%s', reason)
+            tally['held'] += 1
+            return True
+    # A failed delete raises to the guarded scan: the receipt stays due, unchanged, and the pass reads on.
+    delete_uri(data['owner_id'], data['uri'])
+    touched.append(('artifacts', artifact.id))
+    # Deletion races must never recreate a purged metadata document.
+    try:
+        if erasure_requested or data.get('shadow'):
+            artifact.reference.delete()
+            tally['deleted'] += 1
+            return True
+        artifact.reference.update(
+            {
+                'uri': firestore.DELETE_FIELD,
+                'cleanup_after': firestore.DELETE_FIELD,
+                'cleanup_hold': firestore.DELETE_FIELD,
+                'expires_at': now + RECEIPT_RETENTION,
+            }
+        )
+    except NotFound:
+        pass
+    tally['deleted'] += 1
+    return True
 
 
 def batch_artifact_authorize(store: Any, item: Any, *, snapshots: dict | None = None, read_budget=None):

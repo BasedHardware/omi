@@ -221,6 +221,11 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// Latest combined artifact position in seconds; the waveform, remaining
   /// time and wall playhead read it without rebuilding on every tick.
   final ValueNotifier<double> _artifactPosition = ValueNotifier(0);
+
+  /// Where the finger is while it drags the playhead (0–1). The player is asked to move once, when the
+  /// finger lifts: asked on every movement it kept reporting where it had been, and the playhead jumped
+  /// between the two.
+  final ValueNotifier<double?> _scrub = ValueNotifier(null);
   StreamSubscription<Duration>? _positionSubscription;
   StreamSubscription<PlaybackEvent>? _playbackErrorSubscription;
   StreamSubscription<PlayerState>? _playerStateSubscription;
@@ -403,6 +408,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _teardownPlayer(report: false);
     widget.playbackController?.playerDetached(notify: false);
     _artifactPosition.dispose();
+    _scrub.dispose();
     super.dispose();
   }
 
@@ -1709,24 +1715,35 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      void seek(Offset local) => onSeekFraction((local.dx / constraints.maxWidth).clamp(0.0, 1.0));
+                      double at(Offset local) => (local.dx / constraints.maxWidth).clamp(0.0, 1.0);
+                      void drag(Offset local) => _scrub.value = at(local);
                       final canSeek = wallEnd > 0;
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTapDown: canSeek ? (details) => seek(details.localPosition) : null,
-                        onHorizontalDragUpdate: canSeek ? (details) => seek(details.localPosition) : null,
+                        onTapUp: canSeek ? (details) => onSeekFraction(at(details.localPosition)) : null,
+                        onHorizontalDragStart: canSeek ? (details) => drag(details.localPosition) : null,
+                        onHorizontalDragUpdate: canSeek ? (details) => drag(details.localPosition) : null,
+                        onHorizontalDragEnd: (_) {
+                          final fraction = _scrub.value;
+                          _scrub.value = null;
+                          if (fraction != null) onSeekFraction(fraction);
+                        },
+                        onHorizontalDragCancel: () => _scrub.value = null,
                         child: SizedBox(
                           height: 44,
-                          child: CustomPaint(
-                            key: const Key('detail_audio_waveform'),
-                            painter: _WaveformPainter(
-                              levels: levels,
-                              progress: progress,
-                              played: OmiColors.textPrimary,
-                              unplayed: OmiColors.textPrimary.withValues(alpha: 0.3),
-                              dimmed: OmiColors.textPrimary.withValues(alpha: 0.1),
-                              dimRanges: _missingRanges,
-                              hasUnplaceableMissing: _hasUnplaceableMissing,
+                          child: ValueListenableBuilder<double?>(
+                            valueListenable: _scrub,
+                            builder: (context, scrub, _) => CustomPaint(
+                              key: const Key('detail_audio_waveform'),
+                              painter: _WaveformPainter(
+                                levels: levels,
+                                progress: scrub ?? progress,
+                                played: OmiColors.textPrimary,
+                                unplayed: OmiColors.textPrimary.withValues(alpha: 0.3),
+                                dimmed: OmiColors.textPrimary.withValues(alpha: 0.1),
+                                dimRanges: _missingRanges,
+                                hasUnplaceableMissing: _hasUnplaceableMissing,
+                              ),
                             ),
                           ),
                         ),

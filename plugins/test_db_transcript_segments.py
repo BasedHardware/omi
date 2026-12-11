@@ -43,6 +43,9 @@ def load_db_module():
 
     fake_redis_module = types.ModuleType('redis')
     fake_redis_module.Redis = FakeRedis
+    fake_redis_module.exceptions = types.ModuleType('redis.exceptions')
+    fake_redis_module.exceptions.RedisError = type('RedisError', (Exception,), {})
+    fake_redis_module.WatchError = type('WatchError', (fake_redis_module.exceptions.RedisError,), {})
     sys.modules['redis'] = fake_redis_module
 
     sys.path.insert(0, os.path.dirname(__file__))

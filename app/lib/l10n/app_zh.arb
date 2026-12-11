@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "从 Omi 中移除",
     "pairingRemoveDeviceFailed": "无法移除此设备。请重试，或前往设置 > Omi > 配件中移除。",
     "pairingPairNewDevice": "配对新设备",
-    "pairingNewDeviceHint": "列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。",
+    "pairingNewDeviceHint": "已在此手机上设置过的设备会列在上方，并且在您配对新设备时不会出现。列表中没有？请打开设备，将其靠近手机，然后进行配对。",
     "voiceSetupTitle": "教 Omi 识别声音",
     "voiceSetupProgress": "{done}/{total} 已完成",
     "voiceSetupReadyTitle": "语音识别已开启",

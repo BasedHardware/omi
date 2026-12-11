@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Fjern fra Omi",
     "pairingRemoveDeviceFailed": "Kunne ikke fjerne denne enheten. Prøv igjen, eller fjern den under Innstillinger > Omi > Tilbehør.",
     "pairingPairNewDevice": "Par en ny enhet",
-    "pairingNewDeviceHint": "Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.",
+    "pairingNewDeviceHint": "Enheter som allerede er konfigurert på denne telefonen, står i listen ovenfor og dukker ikke opp når du kobler til en ny. Står den ikke i listen? Slå den på, hold den tett inntil telefonen din, og koble den deretter til.",
     "voiceSetupTitle": "Lær Omi å kjenne igjen stemmer",
     "voiceSetupProgress": "{done}/{total} fullført",
     "voiceSetupReadyTitle": "Stemmegjenkjenning er på",
