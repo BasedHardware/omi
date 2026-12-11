@@ -164,8 +164,8 @@ _CLAIM_SECONDS = 120.0
 _MAX_PAGES = 64
 
 
-class JournalErasureUnproven(RuntimeError):
-    """A definitive journal erasure refusal that proves nothing about an earlier request. Never a 412."""
+class JournalErasureUnproven(TimeoutError):
+    """A writer race left the multi-page erasure outcome unknown to the account gate."""
 
 
 class JournalErasureIncomplete(TimeoutError):

@@ -339,6 +339,40 @@ def test_unit_resolves_an_unknown_outcome_with_its_proof_not_the_page(monkeypatc
     assert unit.unresolved is True and marks == [(True, 'u1')]  # the mark stays set: the gate stays held
 
 
+@pytest.mark.parametrize('proof_succeeds', [True, False])
+def test_live_412_after_partial_erasure_requires_final_proof(monkeypatch, proof_succeeds):
+    marks = []
+    monkeypatch.setattr(
+        legal_holds, 'mark_remote_erasure', lambda *a, inflight, **k: marks.append((inflight, k.get('unit')))
+    )
+    unit = legal_holds.UnitAuthority(UID, 'pendant_original_erasure', 'token', object(), None)
+    proof_pages = (
+        [False, True]
+        if proof_succeeds
+        else [
+            PreconditionFailed('writer moved the locator again')
+            for _ in range(legal_holds.UNIT_REMOTE_RESOLVE_ATTEMPTS)
+        ]
+    )
+
+    def assert_gate_held():
+        assert marks == [(True, 'u1')]
+
+    seen = _pages(
+        monkeypatch, False, PreconditionFailed('writer moved the locator'), *proof_pages, side_effect=assert_gate_held
+    )
+
+    def erase():
+        return erasure._erase_through(BUCKET, erasure.Intent(OWNER, NAME), 1e12)
+
+    with pytest.raises(erasure.JournalErasureUnproven):
+        unit.remote(erase, target=ARCHIVE, prove=erase, unit='u1')
+
+    assert len(seen) == 2 + len(proof_pages)
+    assert unit.unresolved is (not proof_succeeds)
+    assert marks == ([(True, 'u1'), (False, 'u1')] if proof_succeeds else [(True, 'u1')])
+
+
 def test_account_wipe_gate_is_visible_to_journal_erasure_only():
     with legal_holds.account_wipe_gate(UID, 'account-deletion:' + UID):
         assert legal_holds.bound_journal_authority(UID) == ('account_deletion', 'account-deletion:' + UID)
