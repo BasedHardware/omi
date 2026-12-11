@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -41,7 +42,36 @@ type fixture struct {
 	NoApp        bool                      `json:"no_app"`
 	Status       int                       `json:"status"`
 	Response     json.RawMessage           `json:"response"`
+	ContentType  string                    `json:"content_type"`
 	Reads        int64                     `json:"reads"`
+}
+
+func TestSlice1aSurface(t *testing.T) {
+	t.Parallel()
+	want := []string{
+		"GET /v1/calendar/meetings",
+		"GET /v1/calendar/meetings/{meeting_id}",
+		"GET /v1/calendar/onboarding/status",
+		"GET /v1/import/jobs",
+		"GET /v1/import/jobs/{job_id}",
+		"GET /v1/integrations/{app_key}",
+		"GET /v1/messaging/links",
+		"GET /v1/x/connection-status",
+		"GET /v1/x/posts",
+		"GET /v2/integrations/{app_id}/conversations",
+		"GET /v2/integrations/{app_id}/memories",
+		"GET /v2/integrations/{app_id}/tasks",
+		"POST /v2/integrations/{app_id}/search/conversations",
+	}
+	routes := integrationsstore.Unit(nil, nil, integrationsstore.ChannelConfig{}, integrationsstore.Views{}).Routes
+	got := make([]string, 0, len(routes))
+	for _, route := range routes {
+		got = append(got, route.Method+" "+route.Pattern)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Slice 1a routes = %v, want %v", got, want)
+	}
 }
 
 func TestSlice1aHTTPParity(t *testing.T) {
@@ -101,7 +131,18 @@ func runCase(t *testing.T, c fixture) {
 	if w.Code != c.Status {
 		t.Errorf("status = %d, want %d (%s)", w.Code, c.Status, w.Body)
 	}
-	assertJSON(t, w.Body.Bytes(), c.Response)
+	if c.ContentType == "" {
+		assertJSON(t, w.Body.Bytes(), c.Response)
+	} else {
+		if got := w.Header().Get("Content-Type"); got != c.ContentType {
+			t.Errorf("Content-Type = %q, want %q", got, c.ContentType)
+		}
+		actual, err := json.Marshal(w.Body.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertJSON(t, actual, c.Response)
+	}
 	if got := reads.Load(); got != c.Reads {
 		t.Errorf("Firestore reads = %d, want %d", got, c.Reads)
 	}
@@ -154,9 +195,6 @@ func fixtureHandler(t *testing.T, docs *docstore.Store, client *redisx.Client, c
 	owners := fixtureViews{}
 	policies := fixtureChannels(c.ID)
 	unit := integrationsstore.Unit(store, owners, policies, integrationsstore.Views{Memories: owners, Conversations: owners, Tasks: owners})
-	if len(unit.Routes) != 13 {
-		t.Fatalf("mounted %d routes, want 13", len(unit.Routes))
-	}
 	auth := make(apix.Authenticators)
 	auth[apix.AuthDevAPIKey] = store
 	return apitest.Open(t, unit, apitest.Deps{

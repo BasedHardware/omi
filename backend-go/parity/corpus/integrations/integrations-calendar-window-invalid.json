@@ -1,0 +1,70 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {},
+    "id_seed": 36120,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-calendar-window-invalid",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "calendar"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "error": "invalid character in year"
+          },
+          "input": "not-a-date",
+          "loc": [
+            "query",
+            "start_date"
+          ],
+          "msg": "Input should be a valid datetime or date, invalid character in year",
+          "type": "datetime_from_date_parsing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/calendar/meetings",
+    "query": [
+      [
+        "start_date",
+        "not-a-date"
+      ]
+    ]
+  }
+}

@@ -83,7 +83,7 @@ func (s *Store) onboarding(ctx context.Context, call apix.Call, _ struct{}) (int
 		out = integrations.CalendarOnboarding(truth(row.Connected), truth(row.Skipped),
 			truth(row.Reauth), truth(row.Token), text(row.Reason))
 		if truth(row.Reauth) && row.Reason != nil && out.ReauthReason == nil {
-			return responseError(http.StatusInternalServerError, readFailed, "Internal Server Error")
+			return internalReadError()
 		}
 		return nil
 	})
@@ -113,7 +113,7 @@ func (s *Store) xStatus(ctx context.Context, call apix.Call, _ struct{}) (integr
 		postCount, memoryCount := integer(row.Posts), integer(row.Memories)
 		if postCount == nil || memoryCount == nil ||
 			row.Handle != nil && out.Handle == nil || row.Synced != nil && out.LastSyncedAt == nil || row.Source != nil && out.LastSyncSource == nil {
-			return responseError(http.StatusInternalServerError, readFailed, "Internal Server Error")
+			return internalReadError()
 		}
 		out.PostCount, out.MemoryCount = *postCount, *memoryCount
 		return nil

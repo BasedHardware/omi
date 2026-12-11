@@ -64,7 +64,7 @@ func fixtureConversation() integrations.Conversation {
 }
 
 func fixtureChannels(id string) integrationsstore.ChannelConfig {
-	if id != "messaging_seat" {
+	if !strings.HasPrefix(id, "messaging_seat") {
 		return integrationsstore.ChannelConfig{}
 	}
 	return integrationsstore.ChannelConfig{KillSwitchPath: "config/messaging", Policies: map[string]integrations.ChannelPolicy{

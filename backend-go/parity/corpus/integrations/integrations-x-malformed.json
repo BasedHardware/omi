@@ -1,0 +1,67 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/integrations/x": {
+        "fields": {
+          "connected": {
+            "booleanValue": true
+          },
+          "post_count": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "malformed"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 36013,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-x-malformed",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "x-connection-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "Internal Server Error"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "status": 500
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "query": []
+  }
+}

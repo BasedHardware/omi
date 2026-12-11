@@ -83,31 +83,37 @@ func (s *Store) verifyKey(ctx context.Context, appID, key string) (bool, error) 
 }
 
 func (s *Store) allowApp(ctx context.Context, call apix.Call, appID, capability string) error {
-	owner := call.Tenant()
-	return s.fenced(ctx, call, func(tx *docstore.Tx) error {
-		app, err := get(tx, "plugins_data", appID)
-		if err != nil {
-			return err
-		}
-		if len(app) == 0 {
-			return responseError(http.StatusNotFound, apix.ReasonInvalidRequest, "App not found")
-		}
-		if s.redis == nil {
-			return responseError(http.StatusInternalServerError, readFailed, "Internal Server Error")
-		}
-		enabled, err := s.redis.SMembers(ctx, "users:"+owner+":enabled_plugins")
-		if err != nil {
-			return err
-		}
-		if !slices.Contains(enabled, appID) {
-			return responseError(http.StatusForbidden, apix.ReasonForbidden, "App is not enabled for this user")
-		}
-		if !canRead(app, capability) {
-			return responseError(http.StatusForbidden, apix.ReasonForbidden,
-				"App does not have the capability to read "+strings.TrimPrefix(capability, "read_"))
-		}
-		return nil
-	})
+	if err := call.Err(); err != nil {
+		return err
+	}
+	ref, err := docstore.Doc("plugins_data", appID)
+	if err != nil {
+		return failedRead(err)
+	}
+	// The shell has checked deletion. App metadata is global and the owner
+	// projection still checks the marker in the transaction that reads its data.
+	var app map[string]any
+	if _, err = s.docs.ReadGlobal(ctx, ref, &app); err != nil {
+		return failedRead(err)
+	}
+	if len(app) == 0 {
+		return responseError(http.StatusNotFound, apix.ReasonInvalidRequest, "App not found")
+	}
+	if s.redis == nil {
+		return internalReadError()
+	}
+	enabled, err := s.redis.SMembers(ctx, "users:"+call.Tenant()+":enabled_plugins")
+	if err != nil {
+		return failedRead(err)
+	}
+	if !slices.Contains(enabled, appID) {
+		return responseError(http.StatusForbidden, apix.ReasonForbidden, "App is not enabled for this user")
+	}
+	if !canRead(app, capability) {
+		return responseError(http.StatusForbidden, apix.ReasonForbidden,
+			"App does not have the capability to read "+strings.TrimPrefix(capability, "read_"))
+	}
+	return nil
 }
 
 func canRead(app map[string]any, capability string) bool {

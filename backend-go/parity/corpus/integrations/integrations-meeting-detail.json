@@ -1,0 +1,124 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/meetings/m": {
+        "fields": {
+          "calendar_event_id": {
+            "stringValue": "event"
+          },
+          "duration_minutes": {
+            "integerValue": "30"
+          },
+          "participant_sources": {
+            "mapValue": {
+              "fields": {
+                "expected_calendar": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "name": {
+                              "stringValue": "Expected"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "observed_call_tiles": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "email": {
+                              "stringValue": "hidden@example.invalid"
+                            },
+                            "name": {
+                              "stringValue": "Private evidence"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "start_time": {
+            "timestampValue": "2026-12-01T09:30:00Z"
+          },
+          "title": {
+            "stringValue": "Sync"
+          }
+        }
+      }
+    },
+    "id_seed": 36017,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-meeting-detail",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "calendar"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "calendar_event_id": "event",
+      "calendar_source": "system_calendar",
+      "duration_minutes": 30,
+      "meeting_link": null,
+      "notes": null,
+      "participant_sources": {
+        "expected_calendar": [
+          {
+            "email": null,
+            "name": "Expected"
+          }
+        ],
+        "observed_call_tiles": null,
+        "observed_screen_listing": null
+      },
+      "participants": [],
+      "platform": null,
+      "start_time": "2026-12-01T09:30:00Z",
+      "title": "Sync"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/calendar/meetings/m",
+    "query": []
+  }
+}

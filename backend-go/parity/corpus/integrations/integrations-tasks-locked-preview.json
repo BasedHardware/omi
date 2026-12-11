@@ -1,0 +1,143 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "plugins_data/app-test-integrations": {
+        "fields": {
+          "external_integration": {
+            "mapValue": {
+              "fields": {
+                "actions": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "action": {
+                              "stringValue": "read_tasks"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "plugins_data/app-test-integrations/api_keys/key": {
+        "fields": {
+          "hashed": {
+            "stringValue": "3379243b4cffee803102abf7cfa73161b5891c0026cde4f1cd32ddc23bc9c38d"
+          }
+        }
+      },
+      "users/uid-test-integrations/action_items/task1": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "c1"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "description": {
+            "stringValue": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界"
+          },
+          "due_at": {
+            "timestampValue": "2026-12-01T11:00:00Z"
+          },
+          "is_locked": {
+            "booleanValue": true
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 36032,
+    "providers": [],
+    "redis": {},
+    "redis_sets": {
+      "users:uid-test-integrations:enabled_plugins": [
+        "app-test-integrations"
+      ]
+    }
+  },
+  "id": "integrations-tasks-locked-preview",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "tasks"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "tasks": [
+        {
+          "completed": false,
+          "conversation_id": "c1",
+          "created_at": "2026-12-01T10:00:00Z",
+          "description": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界...",
+          "due_at": "2026-12-01T11:00:00Z",
+          "id": "task1",
+          "updated_at": "2026-12-01T10:00:00Z"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer sk_slice1a-fixture"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v2/integrations/app-test-integrations/tasks",
+    "query": [
+      [
+        "uid",
+        "uid-test-integrations"
+      ],
+      [
+        "completed",
+        "false"
+      ],
+      [
+        "conversation_id",
+        "c1"
+      ],
+      [
+        "due_end_date",
+        "2026-12-01"
+      ]
+    ]
+  }
+}

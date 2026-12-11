@@ -1,0 +1,80 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-04T12:00:00Z",
+    "firestore": {
+      "users/uid-test-integrations/integrations/x": {
+        "fields": {
+          "access_token": {
+            "stringValue": "test-token"
+          },
+          "connected": {
+            "booleanValue": true
+          },
+          "handle": {
+            "stringValue": "fixture"
+          },
+          "last_sync_source": {
+            "stringValue": "oauth"
+          },
+          "post_count": {
+            "integerValue": "4"
+          },
+          "syncing": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "id_seed": 36012,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "integrations-x-connected",
+  "normalize": [],
+  "python": {
+    "commit": "e30f1df08688c5a4dfdf9f3319072f8717418e10",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "x-connection-status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "connected": true,
+      "handle": "fixture",
+      "last_sync_source": "oauth",
+      "last_synced_at": null,
+      "memory_count": 0,
+      "post_count": 4,
+      "success": true,
+      "syncing": true
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-integrations"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/x/connection-status",
+    "query": []
+  }
+}
