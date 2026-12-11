@@ -49,7 +49,7 @@ from config.rollout_cohorts import in_rollout_cohort
 from database import redis_db
 from utils.conversations.v3 import fast_finish_soniox
 from utils.executors import FAST_FINISH_CHUNK_WORKERS, get_fast_finish_chunk_executor, get_fast_finish_io_executor
-from utils.stt import pre_recorded
+from utils.stt import long_finish_metrics, pre_recorded
 from utils.stt.batch_language import MAX_PROBE_SECONDS
 from utils.stt.prerecorded_deadline import verification_stt_deadline
 
@@ -226,6 +226,13 @@ def enabled(uid: str) -> bool:
     if current == 'on':
         return True
     return current == 'cohort' and in_rollout_cohort(uid, COHORT)
+
+
+def register_metrics():
+    """Expose labeled Finish families before the Integration scrape starts."""
+    for stage in ('audio', 'provider', 'write'):
+        SECONDS.labels(stage)
+    long_finish_metrics.register()
 
 
 def chunked_enabled() -> bool:
@@ -738,7 +745,7 @@ def _routed_transcriber(
         return True
 
     def resolve():
-        with verification_stt_deadline(deadline):
+        with verification_stt_deadline(deadline), long_finish_metrics.attempt_scope('probe' if path == 'long' else None):
             return pre_recorded.prerecorded_bytes_route(
                 pcm,
                 language,
@@ -1116,7 +1123,9 @@ def _chunk_job(
         started = time.monotonic()
         AUDIO_SECONDS.labels(path).inc(seconds)
         try:
-            return call(pcm, language) or []
+            kind = ('initial' if attempt == 1 else 'retry') if path == 'long' else None
+            with long_finish_metrics.attempt_scope(kind):
+                return call(pcm, language) or []
         except Exception as error:
             if attempt == 2 or stop.is_set() or deadline - time.monotonic() < RETRY_MIN_SECONDS:
                 raise

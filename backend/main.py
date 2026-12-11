@@ -271,6 +271,11 @@ async def startup_event():
     app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
     app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     register_device_signal_metrics()
+    if os.getenv('K_SERVICE') == 'backend-integration':
+        # These metric families otherwise load on the first Finish.
+        from utils.conversations.v3 import fast_finish
+
+        fast_finish.register_metrics()
     install_month_shadow()
     if directory:
         # Keep the optional worker runtime out of the default app's import closure.
