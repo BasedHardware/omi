@@ -17205,6 +17205,69 @@ class AppLocalizationsSv extends AppLocalizations {
   String get capturePhoneWarm => 'Telefonen är varm, pausar';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Få $days dagar till gratis. Din provperiod pågår nu till $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Få $days dagar till gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Klart. Din gratis provperiod pågår nu till $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mån första året';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mån nästa år';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Faktureras en gång om året: $amount den $date, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Din plan byts till årsvis. Faktureras en gång om året: $amount den $date, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Stanna för $price/mån';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Klart. Du debiteras $amount den $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount debiteras den $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Det motsvarar $price/mån i ett år, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Din plan byts till årsvis. Det motsvarar $price/mån i ett år, sedan $renewal per år. Inget debiteras i dag.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Behåll min plan';
+
+  @override
   String get deviceCalendarTitle => 'Enhetens kalender';
 
   @override

@@ -202,6 +202,7 @@ from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
+    observed_upload_names,
     get_timestamp_from_path,
     get_wav_duration,
     retrieve_file_paths,
@@ -825,9 +826,8 @@ async def sync_local_files_v2(
     """
     # Empty/torn-header clips contain no audio frames. Acknowledge them before
     # clock/age admission; a bogus date on zero audio has nothing to recover.
-    # Bind the request's trace before any handler or custody-wait mark can fire.
     designed_refusal.bind_request(x_cloud_trace_context)
-    upload_filenames = [f.filename or '' for f in files]
+    upload_filenames = observed_upload_names(files)
     supplied_conversation_id = conversation_id  # Authenticate original custody proof before ignoring a stale target.
     repair_identity = repair_job_id if isinstance(repair_job_id, str) else None
     capture_received_at = time.time()
@@ -2669,7 +2669,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep()
+    return await cap_hold_redrive.sweep_with_journal()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

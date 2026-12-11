@@ -123,6 +123,37 @@ abstract final class PaywallRouter {
     return true;
   }
 
+  /// For openers that go straight to the trial page (the Settings upgrade row, the home
+  /// next-launch sheet): an account the `superwall-paywalls` flag enrolls gets Superwall's paywall
+  /// there too, followed by the same close offer. True when it was shown; the opener then does
+  /// nothing else. Otherwise the opener shows its trial page as before.
+  /// [record] replaces the exposure sink for tests.
+  static Future<bool> openSuperwallInstead(
+    BuildContext context, {
+    required String source,
+    bool Function(String key, String variant)? record,
+  }) async {
+    final usage = context.read<UsageProvider>();
+    if (!await (superwallForTesting ?? _superwallShows)(context, source)) return false;
+    if (!context.mounted) return false;
+    SuperwallGate.recordExposure(record: record);
+    final result = await routeToPage(
+      context,
+      (superwallPageForTesting ?? SuperwallPaywallPage.new)(
+        source: source,
+        onPresented: () {
+          const TypedEvents()
+              .emit(PaywallVariantShown(variant: PaywallVariantShownVariant.superwall, source: sourceWire(source)));
+          final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
+          PlatformManager.instance.analytics.paywallOpened(source, currentPlan: plan);
+        },
+      ),
+    );
+    if (result == SuperwallPaywallPage.notShown) return false;
+    if (result != true && context.mounted) await NewOwnerCloseOffer.showAfterClose(context, source: source);
+    return true;
+  }
+
   /// Test seams: replace the Superwall decision and the Superwall page.
   @visibleForTesting
   static Future<bool> Function(BuildContext context, String source)? superwallForTesting;

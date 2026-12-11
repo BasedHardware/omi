@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import hashlib
 import re
 import struct
+from typing import Protocol
 
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
@@ -140,7 +141,12 @@ def close_abandoned_upload(bucket, intent: Intent):
     return {'bucket': bucket.name, 'generation': generation, 'kind': kind}
 
 
-def fence_late_creation(bucket, intent: Intent):
+class ObjectLocator(Protocol):
+    @property
+    def path(self) -> str: ...
+
+
+def fence_late_creation(bucket, intent: ObjectLocator):
     """Fence the exact locator before version enumeration. Never delete the live marker.
 
     A race returns PreconditionFailed to the durable erase owner. It retries this
@@ -165,7 +171,7 @@ def fence_late_creation(bucket, intent: Intent):
     return generation
 
 
-def erase_versions(bucket, intent: Intent, *, limit=16):
+def erase_versions(bucket, intent: ObjectLocator, *, limit=16):
     """Erase obsolete versions after fencing late creation. Return False if another page is needed.
 
     Bucket soft-delete/versioning settings require separate operator qualification.
