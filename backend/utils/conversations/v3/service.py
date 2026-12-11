@@ -36,7 +36,6 @@ from config.conversations_v3 import (
     multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
-    outline_due_growth,
     outline_policy,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -80,7 +79,7 @@ from utils.conversations.v3 import (
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
-from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_due, owner_language, retitle
+from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, owner_language, retitle
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -704,18 +703,6 @@ PLACEHOLDER_OUTLINE = {
 }
 
 
-def _locked_starts(group, existing):
-    """When each locked card on the stretch's recordings starts (``outline_due.outline_due``)."""
-    rids = outline.group_rids(group)
-    return [
-        row['started_at']
-        for row in (existing or {}).values()
-        if row.get('started_at')
-        and not planner.is_unlocked(row)
-        and rids.intersection(row.get('v3_recording_ids') or ())
-    ]
-
-
 async def _outlines_by_lines(
     uid,
     key,
@@ -735,27 +722,27 @@ async def _outlines_by_lines(
     flex_owner_deadline,
     clock,
     end_watch,
-    existing,
     derive,
 ):
-    """``_reconcile_outlines`` under ``OMI_V3_OUTLINE_POLICY``: a stored outline is found by what was said alone
-    (``context.lines_key``, which is also its stored fingerprint), stored outlines of stretches this pass did not
-    visit are kept, and ``outline_due.outline_due`` alone decides a model call. The account background is read
-    only for a call."""
+    """A stretch's outlines under ``OMI_V3_OUTLINE_POLICY`` ``key`` (the default) and ``key_np``.
+
+    A stored outline is found by what was said alone (``context.lines_key``, which is also its stored
+    fingerprint), and stored outlines of stretches this pass did not visit are kept. The account background
+    (profile, bound people, the day's earlier titles) is read only for a model call. ``key_np`` also leaves the
+    preceding conversation out of the key; it stays in the prompt.
+    """
     if retry_failed_outlines:
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
-    stored_by_lines = {row.get('lines_key') or row['fingerprint']: row for row in cached}
+    stored = {row.get('lines_key') or row['fingerprint']: row for row in cached}
     preview_prefix = f'{silence_seconds}:'
     scoped_preview_keys = {f"{preview_prefix}{group['key']}" for group in groups} if custom_timing else set()
     previews = {row['preview_key']: row for row in cached if row.get('preview_key', '').startswith(preview_prefix)}
     unmatched_previews = {key: row for key, row in previews.items() if key not in scoped_preview_keys}
     consumed_previews = set()
     outlines, cache = [], []
-    caller = outline_due.ON_OPEN if on_open else outline_due.BUILDER
-    growth = outline_due_growth()
     sources = None
     tz = await capture_timezone.outline_timezone(uid) if groups else timezone.utc
-    await owner_language.pin(uid, groups)
+    await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
     for group in groups:
         await _renew_lease(uid, key, token, clock)
         messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
@@ -764,31 +751,24 @@ async def _outlines_by_lines(
             [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
         )
         preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
-        lines_key = context.lines_key(group, messages, [] if policy_name == 'due_np' else preceding)
-        hit = stored_by_lines.get(lines_key)
+        lines_key = context.lines_key(group, messages, [] if policy_name == 'key_np' else preceding)
+        hit = stored.get(lines_key)
         preview = previews.get(preview_key) if preview_key else None
         if preview_key and preview is None and hit is None:
             matched_key = outline.matching_preview(group, unmatched_previews)
             if matched_key is not None:
                 preview = unmatched_previews.pop(matched_key)
                 consumed_previews.add(matched_key)
-        if hit:
-            due, read = None, outline_due.carried(hit)
-        elif policy_name == 'key':
-            # The stored preview answers first, as on main; the rule is asked only without one.
-            due = outline_due.WAIT if preview is not None else outline_due.outline_due(group, None, caller)
-            read = {}
-        else:
-            due = outline_due.outline_due(
-                group, preview, caller, growth=growth, locked_starts=_locked_starts(group, existing)
-            )
-            read = outline_due.carried(preview) if preview is not None and due != outline_due.CALL else {}
+        asked = group['outline_ready'] or on_open
         preview_fields = {}
         if hit:
             entries = hit['entries']
             report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
             metrics.outline_reused(outline.reuse_source(hit, group, on_open))
-        elif due == outline_due.CALL:
+        elif preview is not None:
+            entries = outline.reuse_preview(group, preview)
+            report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+        elif asked:
             # Paid outlines are cached before the next group. A retry can finish
             # the projection without paying for the outlines it already has.
             pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
@@ -813,29 +793,15 @@ async def _outlines_by_lines(
                     end_watch=end_watch,
                     tz=tz,
                 )
-            read = outline_due.read(group, entries)
-        elif preview is not None:
-            entries = outline.reuse_preview(group, preview)
-            report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
         else:
             # First speech is visible before either the title preview or the outline is ready.
             entries = [dict(PLACEHOLDER_OUTLINE)]
         outlines.append(entries)
         outline_failed = any(entry.get('_outline_failed') for entry in entries)
-        if (hit or due != outline_due.WAIT or preview is not None) and (
-            not retry_failed_outlines or not outline_failed
-        ):
+        if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
             if preview_key and not group['locked'] and not outline_failed:
                 preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
-            cache.append(
-                {
-                    'fingerprint': lines_key,
-                    'entries': entries,
-                    'lines_key': lines_key,
-                    **({} if outline_failed else read),
-                    **preview_fields,
-                }
-            )
+            cache.append({'fingerprint': lines_key, 'entries': entries, 'lines_key': lines_key, **preview_fields})
 
     partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
     if partial or not derive:
@@ -863,7 +829,6 @@ async def _reconcile_outlines(
     keep_stored=False,
     clock=None,
     end_watch=None,
-    existing=None,
     derive=False,
 ):
     by_lines = outline_policy()
@@ -886,9 +851,11 @@ async def _reconcile_outlines(
             flex_owner_deadline=flex_owner_deadline,
             clock=clock,
             end_watch=end_watch,
-            existing=existing,
             derive=derive,
         )
+    # TODO(SCA-6906, #27703): delete the rest of this function, ``_can_reuse_unpinned_outline`` and experiments
+    # ``outline_keep_stored`` and ``outline_context_on_demand`` once ``key`` has served cleanly for one release.
+    # It is reached only under OMI_V3_OUTLINE_POLICY=off, the kill switch.
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
     if retry_failed_outlines:
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
@@ -1903,7 +1870,6 @@ async def reconcile(
             ownership=ownership,
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             end_watch=end_watch,
-            existing=existing,
             derive=derive,
             **({'clock': clock} if lean else {}),
         )
