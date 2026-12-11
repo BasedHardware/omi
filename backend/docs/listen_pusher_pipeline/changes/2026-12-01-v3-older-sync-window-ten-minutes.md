@@ -42,7 +42,7 @@ Which stretches are eligible, the stored `v3_settle_until` deadline, the settlem
 A held stretch is left out whole and planned whole, so the change cannot cut a recording: it only moves when the hold
 ends. No field, query, wake, metric or switch is added.
 
-Contract: [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+Contract: [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3).
 
 ## Why
 
