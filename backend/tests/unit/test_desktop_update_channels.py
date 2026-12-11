@@ -4,6 +4,7 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from google.api_core.exceptions import AlreadyExists
 
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
@@ -67,6 +68,24 @@ class TestNormalizeReleaseManifest:
 
 
 class TestReleaseManifestPersistence:
+    @pytest.mark.parametrize("same_manifest", [True, False])
+    def test_concurrent_registration_uses_the_committed_manifest(self, same_manifest):
+        manifest = _manifest()
+        winner = manifest if same_manifest else _manifest(changelog=["Different metadata"])
+        client = MagicMock()
+        ref = client.collection.return_value.document.return_value
+        ref.get.side_effect = [MagicMock(exists=False), MagicMock(exists=True, **{"to_dict.return_value": winner})]
+        ref.create.side_effect = AlreadyExists("immutable manifest exists")
+
+        if same_manifest:
+            assert register_release_manifest(manifest, firestore_client=client) == winner
+        else:
+            with pytest.raises(ValueError, match="different immutable metadata"):
+                register_release_manifest(manifest, firestore_client=client)
+
+        ref.create.assert_called_once_with(manifest)
+        assert ref.get.call_count == 2
+
     def test_registered_manifest_round_trips_through_retry_retained_read_and_promotion(self):
         """A Firestore snapshot preserves the canonical manifest bytes exactly."""
         client = StrictFirestore()

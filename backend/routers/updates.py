@@ -543,7 +543,7 @@ def _pointer_release_to_entry(release: Dict[str, Any], channel: str, source: str
         "source": source,
         "release": {
             "tag_name": manifest["release_id"],
-            "published_at": manifest["published_at"],
+            "published_at": manifest.get("published_at") or manifest["created_at"],
             "body": "",
             "assets": assets,
         },
