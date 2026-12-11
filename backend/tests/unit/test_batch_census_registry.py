@@ -364,7 +364,13 @@ def test_reason_vocabularies_match_code_enums():
 
 
 def test_dead_and_quarantine_reasons_are_bounded():
-    assert set(batch_census.DEAD_REASONS) == {'held_expired', 'input_expiring', 'record_barrier_aged', 'legacy'}
+    assert set(batch_census.DEAD_REASONS) == {
+        'held_expired',
+        'input_expiring',
+        'record_barrier_aged',
+        'record_admission_aged',
+        'legacy',
+    }
     assert set(batch_census.QUARANTINE_REASONS) == {'worker_failed', 'legacy'}
 
 

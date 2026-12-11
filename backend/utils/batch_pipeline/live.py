@@ -15,6 +15,7 @@ import logging
 import math
 import os
 import random
+import re
 import threading
 import time
 
@@ -36,6 +37,7 @@ from config.record_audio import (
 from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_POLL_SECONDS
 from config.record_latency import record_seal_wake_preserved_enabled
 from config.record_drain import (
+    RECORD_ADMISSION_RETRY_SECONDS,
     record_drain_batch,
     record_drain_concurrency,
     record_drain_lease_seconds,
@@ -48,13 +50,13 @@ from config.record_drain import (
     record_drain_failure_backoff_enabled,
 )
 from database.batch_pipeline_policy import load_job_policy
+from database.batch_pipeline_record_dead_letter import RECORD_ADMISSION_AGED
 from database.batch_ramp import ramp_admission_policy
 from config.batch_pipeline import (
     Priority,
     RecordOwnerContention,
     record_capture_eligible,
     batch_held_dead_letter_enabled,
-    RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
 from utils.batch_pipeline import go_native_record, live_receipt_overlap
@@ -90,22 +92,33 @@ logger = logging.getLogger(__name__)
 OWNER = 'batch_live_v1'
 UPLOAD_GRACE_SECONDS = 0
 # Literal admission refusals worth counting; any other text could carry a value
-# and is reported only as `other`.
+# and is reported by bounded admission stage.
 _RETRY_REASONS = frozenset(
     {
+        'artifact owner mismatch',
         'audio staging reservation missing or reclaimed',
+        'batch artifact exceeds bounded payload size',
+        'batch artifact encryption secret must contain at least 32 bytes',
+        'bounded artifact identity required',
         'capture upload barrier changed during staging',
         BARRIER_NOT_CLOSED,
         'complete ordered sibling set must match immutable projection binding',
         'conflicting retained audio overlap',
         'existing segment cannot change its immutable intake binding',
         'invalid encrypted audio frame',
+        'invalid retained PCM',
+        'invalid partial coverage',
+        'invalid overlap proof audio',
         'invalid retained audio size',
         'native provider outbox factory required',
+        'partial BYOK excluded',
         'partial continuation changed',
         'partial continuation ownership changed',
         'partial page unavailable',
         'partial record barrier disabled',
+        'partial coverage budget exceeded',
+        'partial source budget exceeded',
+        'partial unit budget exceeded',
         'pending recording owner cannot change',
         'record owner is immutable',
         'record protocol cutover barrier closed',
@@ -113,13 +126,16 @@ _RETRY_REASONS = frozenset(
         'retained audio reference is outside admitted source',
         'retained audio source exceeds size budget',
         'retained capture checksum mismatch',
+        'retained PCM digest changed',
         'retained capture finish missing',
         'retained capture not durable yet',
         'retained capture reference budget exceeded',
         'retained capture tail not durable yet',
         'retained capture unit budget exceeded',
         'retained source has no aligned audio',
+        'storage did not return an immutable generation',
         'truncated encrypted audio length',
+        'truncated overlap proof audio',
         'unit has no capture end',
         'work identity must match projection binding',
     }
@@ -138,11 +154,78 @@ def _observe_barrier_refusal(counter, error) -> None:
         pass  # Observability never changes a drain outcome.
 
 
-def _retry_reason(error: BaseException) -> str:
+_TIMEOUT_STAGES = {
+    'artifact registration too old to begin upload': 'artifact_registration',
+    'batch artifact upload deadline exceeded': 'artifact_upload',
+}
+_ADMISSION_STAGES = {
+    'read_current': 'conversation_read',
+    'require_record_audio_barrier': 'upload_barrier',
+    'validate_record_tail': 'retained_audio',
+    'list_audio_chunks': 'inventory',
+    'retained_record_units': 'retained_audio',
+    'authorize_record_language': 'language_authorization',
+    'prove_manifest': 'language_proof',
+    'drain_partial': 'partial',
+    '_write': 'artifact_staging',
+    'admit_record_units': 'intake_commit',
+    '_manual_finish_admitted': 'finish',
+}
+_STAGE_MODULE = 'utils.batch_pipeline.'
+
+
+def _retry_stage(error: BaseException) -> str:
+    if isinstance(error, TimeoutError) and str(error) in _TIMEOUT_STAGES:
+        return _TIMEOUT_STAGES[str(error)]
+    # Use the innermost known admission frame. Both the modules and the emitted
+    # labels are fixed, including errors raised through an executor or partial page.
+    stage = 'admission'
+    frame = error.__traceback__
+    while frame is not None:
+        code = frame.tb_frame.f_code.co_name
+        module = frame.tb_frame.f_globals.get('__name__', '')
+        if code in _ADMISSION_STAGES and (
+            module.startswith(_STAGE_MODULE) or module in {'config.record_audio', 'utils.other.storage'}
+        ):
+            stage = _ADMISSION_STAGES[code]
+        frame = frame.tb_next
+    return stage
+
+
+def _retry_reason(error: BaseException, stage: str) -> str:
     if not isinstance(error, ValueError):
         return '-'
-    text = str(error)
-    return text.replace(' ', '_').replace('/', '_') if text in _RETRY_REASONS else 'other'
+    message = str(error)
+    if message in _RETRY_REASONS:
+        return message.replace(' ', '_').replace('/', '_').lower()
+    if re.fullmatch(r'Failed to commit transaction in [0-9]+ attempts\.?', message):
+        return 'firestore_transaction_exhausted'
+    return f'invalid_{stage}'
+
+
+def _clock(value) -> float | None:
+    if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value):
+        return value
+    return None
+
+
+def _admission_deadline(job, now) -> float | None:
+    deadline = _clock(job.get('record_admission_deadline_at'))
+    if deadline is None and not job.get('partial_coordinator'):
+        enqueued = _clock(job.get('enqueued_at'))
+        if enqueued is not None and enqueued <= now:
+            deadline = enqueued + RECORD_ADMISSION_RETRY_SECONDS
+    return deadline
+
+
+def _expire_admission(tx, segment, job, now):
+    job.update(
+        state='dead',
+        merge_pending=False,
+        dead_letter_reason=RECORD_ADMISSION_AGED,
+        record_dead_letter_at=now,
+    )
+    tx.put('jobs', segment, job)
 
 
 BATCH_LEDGER_OWNERS = frozenset({OWNER, 'batch_sync_v1'})
@@ -881,7 +964,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         busy_owners.add(owner)
         try:
             try:
-                lease = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment))
+                lease, expired = await run_blocking(db_executor, store.run, lambda tx: claim(tx, segment))
             except BatchPrivacyBlocked:
                 # The claim write meets the same privacy fence as admission;
                 # erasure owns the row and this worker moves on. A fence-exempt
@@ -889,6 +972,8 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 # rows behind it are not starved; an undeferred row stays due.
                 privacy_blocked = not await defer_privacy_blocked(segment) or privacy_blocked
                 return
+            if expired:
+                observe_expired(pending)
             if lease is None:
                 return
             await admit_and_defer(segment, pending, lease)
@@ -917,19 +1002,36 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         latest = tx.get('jobs', segment)
         now = time.time()
         if latest.get('state') != 'record_pending' or latest.get('available_at', 0) > now:
-            return None
+            return None, False
+        deadline = _admission_deadline(latest, now)
+        if batch_held_dead_letter_enabled() and deadline is not None and deadline <= now:
+            latest['record_admission_deadline_at'] = deadline
+            _expire_admission(tx, segment, latest, now)
+            return None, True
         lease = now + lease_seconds
         latest['available_at'] = lease
         latest['record_intake_claimed_at'] = now
         latest.pop('record_intake_retry_at', None)
         tx.put('jobs', segment, latest)
-        return lease
+        return lease, False
+
+    def observe_expired(pending, failure=None):
+        if metrics is not None:
+            metrics.record_dead_letter.inc()
+        stage = _retry_stage(failure) if failure is not None else 'admission'
+        logger.warning(
+            'event=batch_live_admission outcome=expired failure_type=%s reason=%s stage=%s record=%s',
+            type(failure).__name__ if failure is not None else '-',
+            _retry_reason(failure, stage) if failure is not None else '-',
+            stage,
+            str(pending.get('record_content_id') or '-')[:16],
+        )
 
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = not_ready = False
-        barrier_error = None
+        failure = None
+        barrier_open = not_ready = False
         try:
             if provider_outbox_factory is None:
                 await admit_recording(store, pending)
@@ -943,58 +1045,41 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 record_partial_failure(error, privacy=True, run=pending.get('partial_run'))
             return
         except Exception as error:
-            failed = True
+            failure = error
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
             not_ready = failure_backs_off(error)
-            barrier_error = error
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, run=pending.get('partial_run'))
-            logger.warning(
-                'event=batch_live_admission outcome=retry exception_type=%s reason=%s tables=%s record=%s',
-                type(error).__name__,
-                _retry_reason(error),
-                getattr(error, 'store_tables', 'n/a'),
-                # Same one-way key as the sync pending line (record content hash prefix), so the two join.
-                str(pending.get('record_content_id') or '-')[:16],
-            )
 
         def defer(tx):
-            # Admission can return without moving the obligation (for example
-            # a partial capture waiting on inventory). Re-read after admission
-            # so a no-op cannot monopolize every immediately repeated pass,
-            # and never overwrite a concurrently admitted row.
+            # Re-read after IO. A seal wake or newer claim owns any changed
+            # available_at, and an admitted or retired row stays settled.
             latest = tx.get('jobs', segment)
             if latest.get('state') != 'record_pending':
-                # The row left record_pending: it was admitted (by us or a peer). A
-                # peer's dead-letter is not an admission, so it is not progress.
                 return latest.get('state') != 'dead', False
             now = time.time()
-            expired = False
-            if barrier_open and latest.get('available_at') == lease and batch_held_dead_letter_enabled():
-                deadline = latest.get('record_dead_letter_deadline_at')
-                if deadline is None:
-                    latest['record_dead_letter_deadline_at'] = now + RECORD_DEAD_LETTER_SECONDS
-                elif (
-                    not isinstance(deadline, bool)
-                    and isinstance(deadline, (int, float))
-                    and math.isfinite(deadline)
-                    and deadline <= now
-                ):
-                    latest.update(
-                        state='dead',
-                        merge_pending=False,
-                        dead_letter_reason='record_barrier_aged',
-                        record_dead_letter_at=now,
-                    )
-                    expired = True
+            current = latest.get('available_at', 0)
+            enqueued = _clock(latest.get('enqueued_at'))
+            age = max(0.0, now - enqueued) if enqueued is not None else 0.0
+            deadline = None
+            if current == lease and batch_held_dead_letter_enabled():
+                if latest.get('partial_coordinator') and failure is None:
+                    # Healthy partial coordinators poll for late packs even
+                    # after their first page admits. Bound failed runs only.
+                    latest.pop('record_admission_deadline_at', None)
+                else:
+                    deadline = _admission_deadline(latest, now)
+                    if deadline is None:
+                        deadline = now + RECORD_ADMISSION_RETRY_SECONDS
+                    latest['record_admission_deadline_at'] = deadline
+                    if deadline <= now:
+                        _expire_admission(tx, segment, latest, now)
+                        return False, True
+                    if barrier_open:
+                        # The existing seal repair scans this clock for urgent work.
+                        latest['record_dead_letter_deadline_at'] = deadline
             delay = 60
-            enqueued = latest.get('enqueued_at')
-            age = (
-                max(0.0, now - enqueued)
-                if not isinstance(enqueued, bool) and isinstance(enqueued, (int, float)) and math.isfinite(enqueued)
-                else 0.0
-            )
-            if not failed and (latest.get('partial_run') or {}).get('complete'):
+            if failure is None and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
@@ -1009,19 +1094,21 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 delay = failure_retry_delay(age)
             # Our own lease ends now; a later deferral written during
             # admission (or another replica's newer lease) is kept.
-            current = latest.get('available_at', 0)
             if record_seal_wake_preserved_enabled() and current != lease and current <= now:
                 # A seal committed a due-now wake after our barrier read.
                 # Its wake wins over this stale attempt's 60/900/3600s defer.
-                return False, expired
-            latest['available_at'] = max(0 if current == lease else current, now + delay)
+                return False, False
+            retry_at = now + delay
+            if deadline is not None:
+                retry_at = min(retry_at, deadline)
+            latest['available_at'] = max(0 if current == lease else current, retry_at)
             if current == lease and fresh_seal_repair_enabled() and batch_held_dead_letter_enabled():
                 # Certify this exact value as a retry, not an active claim.
                 # Claiming changes available_at, so even an older replica that
                 # does not know this marker invalidates it automatically.
                 latest['record_intake_retry_at'] = latest['available_at']
             tx.put('jobs', segment, latest)
-            return False, expired
+            return False, False
 
         # Progress means the row actually left record_pending; a normal return can be a
         # no-op (an unchanged partial inventory poll), which must not count. The
@@ -1029,12 +1116,23 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         progressed, expired = await run_blocking(db_executor, store.run, defer)
         if progressed:
             admitted += 1
-        if expired and metrics is not None:
-            metrics.record_dead_letter.inc()
+        if expired:
+            observe_expired(pending, failure)
+        elif failure is not None and not progressed:
+            stage = _retry_stage(failure)
+            logger.warning(
+                'event=batch_live_admission outcome=retry exception_type=%s reason=%s stage=%s tables=%s record=%s',
+                type(failure).__name__,
+                _retry_reason(failure, stage),
+                stage,
+                getattr(failure, 'store_tables', 'n/a'),
+                # Same one-way key as the sync pending line.
+                str(pending.get('record_content_id') or '-')[:16],
+            )
         if barrier_open and metrics is not None and barrier_cause_metrics_enabled():
-            _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)
+            _observe_barrier_refusal(metrics.record_barrier_refusals, failure)
             if expired:
-                _observe_barrier_refusal(metrics.record_barrier_aged, barrier_error)
+                _observe_barrier_refusal(metrics.record_barrier_aged, failure)
 
     async def worker():
         # next() has no await: each selected row belongs to one local worker.

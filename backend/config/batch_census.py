@@ -64,7 +64,7 @@ VENDOR_HOLD_REASONS = (
     'legacy',
 )
 QUARANTINE_REASONS = ('worker_failed', 'legacy')
-DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'legacy')
+DEAD_REASONS = ('held_expired', 'input_expiring', 'record_barrier_aged', 'record_admission_aged', 'legacy')
 PRIVACY_REASONS = (
     'account_deleted',
     'account_missing',

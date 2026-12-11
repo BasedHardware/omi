@@ -177,7 +177,8 @@ def admit(
             pending = tx.get('jobs', partial_parent)
             run = pending.get('partial_run') or {}
             if (
-                not pending.get('partial_coordinator')
+                pending.get('state') != 'record_pending'
+                or not pending.get('partial_coordinator')
                 or run.get('complete')
                 or run.get('generation') != partial_metadata.get('record_partial_generation')
                 or run.get('page') != partial_metadata.get('record_partial_page')

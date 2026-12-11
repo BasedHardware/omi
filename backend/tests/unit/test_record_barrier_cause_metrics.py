@@ -91,7 +91,7 @@ def drain(monkeypatch):
         'privacy_generation': 3,
         'state': 'record_pending',
         'available_at': 0,
-        'enqueued_at': 1,
+        'enqueued_at': NOW,
         'merge_pending': False,
     }
     return store
@@ -111,8 +111,15 @@ async def test_retry_counts_an_attempt_only(drain):
 
 
 @pytest.mark.asyncio
-async def test_committed_aged_flip_counts_once_and_keeps_the_existing_counter(drain):
-    drain.rows['jobs', 'record']['record_dead_letter_deadline_at'] = NOW - 1
+async def test_committed_aged_flip_counts_once_and_keeps_the_existing_counter(drain, monkeypatch):
+    drain.rows['jobs', 'record']['enqueued_at'] = NOW - live.RECORD_ADMISSION_RETRY_SECONDS + 1
+    original = live.admit_recording
+
+    async def refuse_at_deadline(*args, **kwargs):
+        monkeypatch.setattr(live.time, 'time', lambda: NOW + 1)
+        await original(*args, **kwargs)
+
+    monkeypatch.setattr(live, 'admit_recording', refuse_at_deadline)
     counters = metrics()
     await live.drain_recordings(drain, metrics=counters)
     assert drain.rows['jobs', 'record']['state'] == 'dead'
@@ -124,7 +131,7 @@ async def test_committed_aged_flip_counts_once_and_keeps_the_existing_counter(dr
 @pytest.mark.asyncio
 async def test_kill_switch_stops_only_the_cause_counters(drain, monkeypatch):
     monkeypatch.setenv('RECORD_BARRIER_CAUSE_METRICS', 'false')
-    drain.rows['jobs', 'record']['record_dead_letter_deadline_at'] = NOW - 1
+    drain.rows['jobs', 'record']['enqueued_at'] = NOW - live.RECORD_ADMISSION_RETRY_SECONDS
     counters = metrics()
     await live.drain_recordings(drain, metrics=counters)
     assert drain.rows['jobs', 'record']['state'] == 'dead'

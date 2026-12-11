@@ -32,6 +32,7 @@ from utils.batch_pipeline.upload_policy import (
     UPLOAD_TIMEOUT,
     UPLOAD_RETRY_SECONDS,
     UPLOAD_PENDING_SECONDS,
+    UPLOAD_START_GRACE_SECONDS,
     UploadStream,
 )
 
@@ -71,7 +72,7 @@ class ArtifactStore:
         namespace: str,
         authorize: Callable[[WorkItem], ProtectionContext],
         key_for_owner: Callable[[str], bytes],
-        register_artifact: Callable[..., None],
+        register_artifact: Callable[..., float | None],
         shadow_result: Callable | None = None,
         authorize_read: Callable | None = None,
     ) -> None:
@@ -157,8 +158,8 @@ class ArtifactStore:
         # Durable deletion outbox precedes cloud IO, including uncertain uploads.
         # Reserved random names are create-only and are never reused. The outbox
         # may erase this unique name before the provider returns its generation.
-        registered_at = time.monotonic()
-        leaf_timings.call(
+        fallback_start_by = time.monotonic() + UPLOAD_START_GRACE_SECONDS
+        start_by = leaf_timings.call(
             'artifact_register',
             self.register_artifact,
             item,
@@ -171,13 +172,13 @@ class ArtifactStore:
         self._unchanged(item, context)
         if kind == 'voice_evidence':
             self.verify_voice_retention()
-        if time.monotonic() - registered_at > 30:
+        sealed = self._seal(item, kind, context, body)
+        if time.monotonic() > (start_by if start_by is not None else fallback_start_by):
             raise TimeoutError('artifact registration too old to begin upload')
         blob = self.bucket.blob(name)
         blob.chunk_size = UPLOAD_CHUNK_BYTES
         # Omitting size forces the SDK's resumable path even for short captures.
         # SDK retries reuse this stream/session and the one registered name.
-        sealed = self._seal(item, kind, context, body)
         leaf_timings.call(
             'upload',
             blob.upload_from_file,

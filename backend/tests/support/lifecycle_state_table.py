@@ -744,7 +744,7 @@ STATES = (
                 else None
             ),
             note=(
-                'Barrier refusals stamp record_dead_letter_deadline_at with a full 14-day window; aged rows become dead/record_barrier_aged under BATCH_HELD_DEAD_LETTER_ENABLED. Private OIDC requeue-record retains the privacy fence and custody. '
+                'Unsuccessful admission persists a one-hour deadline; aged rows become dead/record_admission_aged under BATCH_HELD_DEAD_LETTER_ENABLED. Healthy partial inventory polls continue. Private OIDC requeue-record retains the privacy fence and custody. '
                 '#24595 supplies recent-cohort age/page'
                 if name == 'record_pending'
                 else (
@@ -779,7 +779,7 @@ STATES = (
             metric='omi_batch_held_expired_units',
             alert=Alert('omi-batch-held-expired-volume', 'agent'),
             alert_required=True,
-            note='Reason held_expired is retained stock, never TTL/deletion; nightly UTC and private OIDC requeue. Reason input_expiring is retained at audio_staged_at (else legacy enqueued_at) + 59d for staging GPU, assignment, and allowance holds (including exhausted-allowance retry) under BATCH_INPUT_EXPIRING_ENABLED (default on); no nightly/poll exit. Only checked operator GPU requeue, target-restorable assignment release, entitlement-checked allowance release, or exact-bundle GPU re-upload exits it; the preterminal staged_input age warning fires above 51d. Record reason record_barrier_aged retains merge_pending=false, record_dead_letter_deadline_at and record_dead_letter_at; omi_batch_record_dead_letter_units and omi-batch-record-dead-letter-volume (agent); private OIDC requeue-record only.',
+            note='Reason held_expired is retained stock, never TTL/deletion; nightly UTC and private OIDC requeue. Reason input_expiring is retained at audio_staged_at (else legacy enqueued_at) + 59d for staging GPU, assignment, and allowance holds (including exhausted-allowance retry) under BATCH_INPUT_EXPIRING_ENABLED (default on); no nightly/poll exit. Only checked operator GPU requeue, target-restorable assignment release, entitlement-checked allowance release, or exact-bundle GPU re-upload exits it; the preterminal staged_input age warning fires above 51d. Record reasons record_admission_aged and legacy record_barrier_aged retain custody and merge_pending=false; omi_batch_record_dead_letter_units and omi-batch-record-dead-letter-volume (agent); private OIDC requeue-record only.',
         ),
     )
     + tuple(

@@ -329,6 +329,7 @@ async def test_fresh_repair_rollback_restores_unstamped_retry_rows(monkeypatch, 
         store.rows['jobs', 'synthetic']['record_intake_retry_at'] = 900
     monkeypatch.setattr(live.time, 'time', lambda: 1000)
     monkeypatch.setenv('RECORD_SEAL_REPAIR_FRESH_ENABLED', 'false')
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
 
     async def admission(*args):
         return None
@@ -340,6 +341,7 @@ async def test_fresh_repair_rollback_restores_unstamped_retry_rows(monkeypatch, 
         'state': 'record_pending',
         'available_at': 1060,
         'record_intake_claimed_at': 1000,
+        'record_admission_deadline_at': 4600,
     }
 
 
@@ -435,8 +437,8 @@ async def test_drain_skips_a_row_leased_by_another_replica(monkeypatch):
     'error,reason',
     [
         (ValueError('retained capture tail not durable yet'), 'reason=retained_capture_tail_not_durable_yet'),
-        (ValueError("invalid literal for int() with base 10: 'synthetic-private'"), 'reason=other'),
-        (ValueError('synthetic private account name'), 'reason=other'),
+        (ValueError("invalid literal for int() with base 10: 'synthetic-private'"), 'reason=invalid_admission'),
+        (ValueError('synthetic private account name'), 'reason=invalid_admission'),
         (RuntimeError('synthetic-private'), 'reason=-'),
     ],
 )

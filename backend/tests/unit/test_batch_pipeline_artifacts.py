@@ -1,6 +1,7 @@
 """Encrypted artifact boundary tests; synthetic identities and fake object IO."""
 
 from dataclasses import replace
+from functools import partial
 import hashlib
 import json
 import time
@@ -274,6 +275,33 @@ def test_stale_registration_never_starts_upload(monkeypatch):
     with pytest.raises(TimeoutError, match='too old'):
         store.stage_audio(item(), b'audio')
     assert client.uploads == 0 and len(state.registered) == 1
+
+
+@pytest.mark.parametrize('commit_seconds,uploads', [(45, True), (700, False)])
+def test_upload_start_grace_follows_commit_within_pending_window(monkeypatch, commit_seconds, uploads):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
+    from utils.batch_pipeline import retention
+
+    artifacts, objects, _ = setup()
+    firestore = SimpleNamespace(client=StrictFirestore(), namespace=artifacts.namespace)
+    clock = [0.0]
+    original_commit = StrictFirestoreTransaction._commit
+
+    def slow_commit(transaction):
+        clock[0] += commit_seconds
+        return original_commit(transaction)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, '_commit', slow_commit)
+    monkeypatch.setattr(retention.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(retention, 'assert_batch_write_allowed', lambda *args, **kwargs: 0)
+    artifacts.register_artifact = partial(retention.batch_artifact_register, firestore)
+    if uploads:
+        artifacts.stage_audio(item(), b'audio')
+    else:
+        with pytest.raises(TimeoutError, match='too old'):
+            artifacts.stage_audio(item(), b'audio')
+    assert objects.uploads == int(uploads)
+    assert len(firestore.client.rows) == 1
 
 
 def test_slow_upload_stops_new_chunks_before_deletion_outbox_can_drop_the_name(monkeypatch):

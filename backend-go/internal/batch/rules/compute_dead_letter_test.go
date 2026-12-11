@@ -61,7 +61,8 @@ func TestComputeRedriveRequiresExactCauseAndAuthority(t *testing.T) {
 		edit   func(*ComputeHeldRow, *ComputeRedriveRequest)
 		want   bool
 	}{
-		{"record only", DeadRecordBarrier, RedriveRecordBarrier, nil, true},
+		{"legacy record only", DeadRecordBarrier, RedriveRecordBarrier, nil, true},
+		{"admission record", DeadRecordAdmission, RedriveRecordBarrier, nil, true},
 		{"record route refuses dormant GPU", DeadDormantGPU, RedriveRecordBarrier, nil, false},
 		{"GPU route refuses record", DeadRecordBarrier, RedriveDormantGPU, nil, false},
 		{"nightly dormant from yesterday", DeadDormantGPU, RedriveNightlyGPU, nil, true},
@@ -109,29 +110,33 @@ func TestComputeRedriveRequiresExactCauseAndAuthority(t *testing.T) {
 	}
 }
 
-func TestRecordBarrierExpiryRequiresLiveRefusal(t *testing.T) {
+func TestRecordAdmissionExpiry(t *testing.T) {
 	t.Parallel()
-	now := time.Unix(1_000, 0)
+	now := time.Unix(10_000, 0)
+	enqueued := now.Add(-30 * time.Minute)
 	for _, tc := range []struct {
-		name               string
-		deadline           *time.Time
-		enabled, ownership bool
-		cause              ComputeDeadCause
-		stamp              bool
+		name                       string
+		enqueued                   time.Time
+		deadline                   *time.Time
+		enabled, canStamp, partial bool
+		cause                      ComputeDeadCause
+		stamp                      time.Time
 	}{
-		{"legacy refusal stamps deadline", nil, true, true, "", true},
-		{"deadline at equality", &now, true, true, DeadRecordBarrier, false},
-		{"refusal lost claim", &now, true, false, "", false},
-		{"flag off", &now, false, true, "", false},
+		{"enqueue window", enqueued, nil, true, true, false, "", enqueued.Add(time.Hour)},
+		{"partial failure window", enqueued, nil, true, true, true, "", now.Add(time.Hour)},
+		{"aged before first attempt", now.Add(-time.Hour), nil, true, false, false, DeadRecordAdmission, now},
+		{"due at deadline", enqueued, &now, true, false, false, DeadRecordAdmission, time.Time{}},
+		{"no attempt to base a deadline on", enqueued, nil, true, false, false, "", time.Time{}},
+		{"flag off", enqueued, &now, false, true, false, "", time.Time{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := RecordBarrierExpiry(now, tc.deadline, tc.enabled, tc.ownership)
-			if got.Cause != tc.cause || got.MergePending || (got.StampDeadlineAt != nil) != tc.stamp {
+			got := RecordAdmissionExpiry(now, tc.enqueued, tc.deadline, tc.enabled, tc.canStamp, tc.partial)
+			if got.Cause != tc.cause || got.MergePending || (got.StampDeadlineAt == nil) != tc.stamp.IsZero() {
 				t.Fatalf("record expiry = %+v, want %q stamp=%v", got, tc.cause, tc.stamp)
 			}
-			if tc.stamp && !got.StampDeadlineAt.Equal(now.Add(14*24*time.Hour)) {
-				t.Errorf("record deadline = %v", got.StampDeadlineAt)
+			if got.StampDeadlineAt != nil && !got.StampDeadlineAt.Equal(tc.stamp) {
+				t.Errorf("record deadline = %v, want %v", got.StampDeadlineAt, tc.stamp)
 			}
 		})
 	}
