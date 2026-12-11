@@ -2451,17 +2451,35 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "gcp_scheduler_reconcile.yml/reconcile": {
-      "budget_p50_minutes": 6,
-      "display_name": "reconcile",
-      "expected_runs_class": "manual-operator-infrequent",
-      "expected_runs_per_day": 0.14285714285714285,
-      "if": null,
+    "gcp_scheduler_reconcile.yml/drift-check": {
+      "budget_p50_minutes": 3,
+      "display_name": "drift-check",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.event_name == 'schedule'",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Budget one manual operator run per week, with one extra minute reserved for source ancestry validation",
+      "rationale": "SCA-7911 once-daily read-only prod drift check: checkout, three pinned pip packages and one Scheduler list plus one GET per declared job (the reconcile job's check step takes under a minute). Not a pull-request job.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "gcp_scheduler_reconcile.yml/reconcile": {
+      "budget_p50_minutes": 6,
+      "display_name": "reconcile",
+      "expected_runs_class": "manual-operator-infrequent",
+      "expected_runs_per_day": 0.2,
+      "if": "github.event_name == 'workflow_dispatch'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "CI maintainers",
+      "rationale": "Budget one manual operator run per week, with one extra minute reserved for source ancestry validation SCA-7911 gates this job to workflow_dispatch so the new daily schedule runs only drift-check; forecast rises from one to about 1.4 dispatches a week for the one-job applies SCA-7911 and later re-declarations need.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -2555,7 +2573,7 @@
       "matrix_size": 1,
       "needs": "validate",
       "owner": "CI maintainers",
-      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. Expected runs per day 2 conservatively covers dashboard changes after excluding workflow and alert-helper pushes; the reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. #SCA-2119 adds backend/charts/monitoring/provisioning-scopes.json to the trigger paths, so a review of the monitoring scope file also runs this idempotent push apply; expected_runs_per_day rises from 2 to 2.5 for that occasional extra merge. SCA-2116 changes the workflow dispatch inventory; this push-only job remains excluded from manual runs. The common workflow budget carries 0.1 runs/day of headroom. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. The workflow-wide forecast reserves 0.1 runs/day for SCA-7377. This push-only job skips those dispatches. SCA-8129 dispatches cannot reach this push-only job.",
+      "rationale": "Prod Ops dashboard apply on dashboard or provisioning-data pushes to main (approved by David 2026-11-09); workflow and alert-helper-only changes are excluded to prevent code-only merges from writing dashboards. The same job applies Business TV boards once BUSINESS_GRAFANA_TOKEN is added to grafana-dashboards-prod and warns and skips until then (David 2026-11-12). The apply remains idempotent and uses the production MONITOR_GRAFANA_TOKEN from the no-reviewer dashboard environment. The reviewed 6-minute p50 covers Ops and Business API applies. The job runs only in BasedHardware/omi. Historically, SCA-2119 added backend/charts/monitoring/provisioning-scopes.json to the trigger paths and raised the estimate from 2 to 2.5 runs/day for occasional monitoring scope file merges. SCA-2116 changes the workflow dispatch inventory; this push-only job remains excluded from manual runs. The common workflow budget carries 0.1 runs/day of headroom. Dev monitoring (dev-omi-monitoring / monitor.omiapi.com) retired; production monitoring only. The workflow-wide forecast reserves 0.1 runs/day for SCA-7377. This push-only job skips those dispatches. The 2.6 runs/day forecast is the pre-SCA-8129 estimate for data pushes. The SCA-8129 dispatch runs are budgeted in the validate (2.7 runs/day) and provision (1.2 runs/day) rows.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -6966,8 +6984,13 @@
     "gcp_scheduler_reconcile.yml": {
       "name": "Reconcile Cloud Scheduler",
       "owner": "CI maintainers",
-      "rationale": "Production reconcile requires a full source SHA and one named job; pinned checks use the same job scope",
+      "rationale": "Production reconcile requires a full source SHA and one named job; pinned checks use the same job scope. SCA-7911 adds a daily scheduled read-only prod drift check bound to the no-approval cron environment, like firestore_read_reconcile.yml.",
       "triggers": {
+        "schedule": [
+          {
+            "cron": "47 15 * * *"
+          }
+        ],
         "workflow_dispatch": {
           "inputs": {
             "environment": {

@@ -15,6 +15,8 @@ spec = importlib.util.spec_from_file_location('pipeline_alert_backtest', BACKEND
 b = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(b)
 RULES = {r['uid']: r for r in json.loads((MONITORING / 'alerts/pipeline-drain.json').read_text())}
+# Paused in source while the projection pump is off; its admission hold names when it returns (SCA-7910).
+RETIRED = {'omi-pipeline-projection-drain-stall'}
 
 
 def test_sources_match_inventory_and_are_routed_resolving_warnings():
@@ -33,7 +35,9 @@ def test_sources_match_inventory_and_are_routed_resolving_warnings():
         assert rule['keep_firing_for'] == '0s'
         assert rule['missingSeriesEvalsToResolve'] == 2
         assert rule['noDataState'] == 'OK'
-        assert rule['isPaused'] is False
+        assert rule['isPaused'] is (uid in RETIRED)
+        if uid in RETIRED:
+            assert uid in inventory['admission_holds'] and 'retired' in rule['annotations']
         assert uid not in gate
         assert (BACKEND.parent / rule['annotations']['runbook']).is_file()
         assert rule['annotations']['verification']

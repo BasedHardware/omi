@@ -39,7 +39,8 @@ def entries():
         ),
         DriverEntry(
             'database.batch_pipeline_privacy_queries.due_artifacts',
-            domains={'namespace': namespaces},
+            # SCA-7909 resume cursor: the implicit (cleanup_after, __name__) order, so no new index.
+            domains={'namespace': namespaces, 'after': [None, (datetime(2026, 10, 14, tzinfo=timezone.utc), 'cursor')]},
             neutrals={
                 'now': (datetime(2026, 10, 15, tzinfo=timezone.utc), 'timestamp operand only'),
                 'limit': (100, 'bounded page size only'),

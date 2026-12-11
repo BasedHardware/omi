@@ -134,6 +134,7 @@ def paywall_decline_offer_endpoint(
         reader=reader,
         record=lambda: new_owner_offer.read_record(uid),
         currency=currency,
+        platform=x_app_platform,
     )
     logger.info(f'paywall decline offer uid={uid} arm={decision.arm} reason={decision.reason}')
     response = PaywallDeclineOfferResponse(experiment=decline_offer.DECLINE_FLAG_KEY, arm=decision.arm)
