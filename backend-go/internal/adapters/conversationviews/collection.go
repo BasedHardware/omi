@@ -104,7 +104,7 @@ func (s *Store) NoiseCounts(ctx context.Context, call apix.Call, q conversations
 	return result, err
 }
 
-func (s *Store) walk(ctx context.Context, call apix.Call, query docstore.GroupScan, budget int, reset func(), visit func(map[string]any)) error {
+func (s *Store) walk(ctx context.Context, call apix.Call, scan docstore.GroupScan, budget int, reset func(), visit func(map[string]any)) error {
 	owner := call.Tenant()
 	parent, err := docstore.Doc("users", owner)
 	if err != nil {
@@ -112,44 +112,57 @@ func (s *Store) walk(ctx context.Context, call apix.Call, query docstore.GroupSc
 	}
 	return s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
 		reset()
-		scan := query
-		remaining := budget
-		for {
-			scan.Limit = min(500, remaining+1)
-			rows, err := tx.ScanChildren(parent, scan)
-			if err != nil {
-				return err
-			}
-			if visitErr := visitCandidates(tx, owner, rows[:min(remaining, len(rows))], visit); visitErr != nil {
-				return visitErr
-			}
-			if len(rows) > remaining {
-				return ErrUnsupported
-			}
-			remaining -= len(rows)
-			if len(rows) < scan.Limit {
-				return nil
-			}
-			last := rows[len(rows)-1]
-			scan.AfterPath = last.Path
-			scan.After = []any{last.Fields["created_at"]}
-		}
+		return walkCandidates(tx, owner, parent, scan, budget, visit)
 	})
 }
 
-func visitCandidates(tx *docstore.Tx, owner string, rows []docstore.ScanRow, visit func(map[string]any)) error {
+func walkCandidates(tx *docstore.Tx, owner string, parent docstore.Ref, scan docstore.GroupScan, remaining int, visit func(map[string]any)) error {
+	checkTombstones := true
+	for {
+		scan.Limit = min(500, remaining+1)
+		rows, err := tx.ScanChildren(parent, scan)
+		if err != nil {
+			return err
+		}
+		candidates := rows[:min(remaining, len(rows))]
+		if scan.AfterPath == "" {
+			checkTombstones, err = pageNeedsTombstoneChecks(tx, parent, len(candidates))
+			if err != nil {
+				return err
+			}
+		}
+		if visitErr := visitCandidates(tx, owner, candidates, checkTombstones, visit); visitErr != nil {
+			return visitErr
+		}
+		if len(rows) > remaining {
+			return ErrUnsupported
+		}
+		remaining -= len(rows)
+		if len(rows) < scan.Limit {
+			return nil
+		}
+		last := rows[len(rows)-1]
+		scan.AfterPath = last.Path
+		scan.After = []any{last.Fields["created_at"]}
+	}
+}
+
+func visitCandidates(tx *docstore.Tx, owner string, rows []docstore.ScanRow, checkTombstones bool, visit func(map[string]any)) error {
 	for _, row := range rows {
 		merged, isString := row.Fields["sync_merged_into"].(string)
 		if row.Fields["deleted"] == true || isString && merged != "" {
 			continue
 		}
-		tombstoned, err := hasTombstone(tx, owner, path.Base(row.Path))
-		if err != nil {
-			return err
+		if checkTombstones {
+			tombstoned, err := hasTombstone(tx, owner, path.Base(row.Path))
+			if err != nil {
+				return err
+			}
+			if tombstoned {
+				continue
+			}
 		}
-		if !tombstoned {
-			visit(row.Fields)
-		}
+		visit(row.Fields)
 	}
 	return nil
 }
