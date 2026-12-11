@@ -22,6 +22,7 @@ const recordedOutcome = `{
     "users/uid-test-1/memories/m1": {"fields": {"content": {"stringValue": "tea"}}},
     "users/uid-test-1/memories/m0": null
   },
+  "redis_after": {"cache:key": "updated", "cache:expired": null},
   "effects": [
     {"lane": "llm.chat", "method": "POST", "path": "/v1/chat", "body_sha256": "aa"},
     {"lane": "webhook", "method": "POST", "path": "/hook", "body_sha256": "bb"}
@@ -47,6 +48,8 @@ func TestCompareReportsEachKindOfDifferenceAtItsPointer(t *testing.T) {
 		{"delete became a write", `"users/uid-test-1/memories/m0": null`, `"users/uid-test-1/memories/m0": {"fields": {}}`, "/firestore_after/users~1uid-test-1~1memories~1m0", kindValue},
 		{"delete not done", `,
     "users/uid-test-1/memories/m0": null`, ``, "/firestore_after/users~1uid-test-1~1memories~1m0", kindMissing},
+		{"redis write", `"cache:key": "updated"`, `"cache:key": "old"`, "/redis_after/cache:key", kindValue},
+		{"redis absence unobserved", `, "cache:expired": null`, ``, "/redis_after/cache:expired", kindMissing},
 		{"effect body", `"body_sha256": "bb"`, `"body_sha256": "cc"`, "/effects", kindEffectMissing},
 		{"reads over", `"firestore_reads": 20`, `"firestore_reads": 22`, "/cost/firestore_reads", kindCostReads},
 		{"writes over", `"firestore_writes": 1`, `"firestore_writes": 2`, "/cost/firestore_writes", kindCostWrites},
@@ -148,4 +151,21 @@ func replaceOnce(t *testing.T, text, from, to string) string {
 		t.Fatalf("the fixture has no %q", from)
 	}
 	return strings.Replace(text, from, to, 1)
+}
+
+func TestMutationDetectsExtraOperationsWithinThePythonBudget(t *testing.T) {
+	t.Parallel()
+	python := &outcome{Cost: cost{Reads: 8}}
+	draft := &outcome{Cost: cost{Reads: 5}}
+	mutant := &outcome{Cost: cost{Reads: 6}}
+	if got := compareOutcome(python, mutant); len(got.differences) != 0 {
+		t.Fatalf("mutant is within the Python budget: %+v", got.differences)
+	}
+	baseline := caseResult{observedCost: draft.Cost}
+	if kind := mutationDifference(baseline, caseResult{observedCost: mutant.Cost}); kind != kindCostReads {
+		t.Errorf("an extra read compared with the Go draft: got %q, want %q", kind, kindCostReads)
+	}
+	if kind := mutationDifference(baseline, baseline); kind != "" {
+		t.Errorf("identical baseline reported %q", kind)
+	}
 }

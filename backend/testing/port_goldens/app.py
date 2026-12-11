@@ -22,7 +22,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .providers import PROVIDER_BASE_URL_ENV, ProviderStub
+from .providers import PROVIDER_BASE_URL_ENV, ProviderStub, redirect_github_api
 from .snapshot import SERVER_TIME, Emulator, changed_documents
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -33,6 +33,12 @@ E2E_DIR = BACKEND_DIR / 'testing' / 'e2e'
 # (apitest.TestAdminKey in backend-go/internal/platform/apix/apitest), so one header works on
 # both runtimes; backend-go/cmd/parityd has a test that the two stay equal.
 TEST_ADMIN_KEY = 'apitest-admin-key-0123456789abcdef'
+# Shared-secret variables a route compares a header against. Invented values, the same in
+# every recording; a Go draft is wired with the same strings in its cmd/parityd/unit_<id>.go.
+TEST_SECRETS = {
+    'DESKTOP_PREVIEW_PUBLISH_KEY': 'apitest-preview-publish-key-0123456789abcdef',
+    'BETA_PROMOTION_TOKEN': 'apitest-beta-promotion-token-0123456789abcdef',
+}
 DEFAULT_CLOCK = '2026-01-02T03:04:05Z'
 QUIESCE_SECONDS = 20.0
 TRANSPORT_HEADERS = {
@@ -223,7 +229,10 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked):
         GOOGLE_CLOUD_PROJECT=project,
         ADMIN_KEY=TEST_ADMIN_KEY,
         MEMORY_ENABLED='on',  # testing/e2e/run.sh: the intake fence fails closed when unset
+        **TEST_SECRETS,
     )
+    os.environ.pop('GITHUB_TOKEN', None)
+    redirect_github_api(stub.url)
 
     import google.auth
     import google.auth.credentials
@@ -407,6 +416,12 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         'effects': stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
     }
+    keys = given.get('redis_observe') or []
+    if keys:
+        then['redis_after'] = {}
+        for key in keys:
+            value = fake_redis.get(key)
+            then['redis_after'][key] = value.decode('utf-8') if value is not None else None
     if hits and 'server-timestamp-in-window' not in (case.get('normalize') or []):
         errors.append(
             'a value follows the real clock, not given.clock, at ' + ', '.join(sorted(hits)[:5]) + '. If it is the '

@@ -79,6 +79,7 @@ func compareOutcome(want, got *outcome) *comparison {
 	c.value("/headers", stringMap(want.Headers), stringMap(got.Headers))
 	c.value("/body", want.Body, got.Body)
 	c.documents(want.FirestoreAfter, got.FirestoreAfter)
+	c.object("/redis_after", want.RedisAfter, got.RedisAfter)
 	c.effects(want.Effects, got.Effects)
 	c.costs(want.Cost, got.Cost)
 	return c

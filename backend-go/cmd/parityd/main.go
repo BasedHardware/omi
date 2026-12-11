@@ -163,6 +163,10 @@ func run(args []string) error {
 	if err := kit.RefuseUnsafe(cfg.endpoints(), os.Getenv); err != nil {
 		return err
 	}
+	// The SDK's environment shortcut dials without docstore's accounting interceptors.
+	if err := os.Unsetenv("FIRESTORE_EMULATOR_HOST"); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.listen)
@@ -263,9 +267,15 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/parity/v1/meter":
+		redisAfter, err := current.observeRedis(r.Context(), r.URL.Query()["redis_key"])
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"firestore_reads": current.meter.reads.Load(), "firestore_writes": current.meter.writes.Load(),
 			"firestore_deletes": current.meter.deletes.Load(), "port_calls": current.kit.Faults.Calls(),
+			"redis_after": redisAfter,
 		})
 	case "/parity/v1/routes":
 		writeJSON(w, http.StatusOK, current.routes)
@@ -278,6 +288,24 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		current.mux.ServeHTTP(w, r)
 	}
+}
+
+func (w *wiring) observeRedis(ctx context.Context, keys []string) (map[string]any, error) {
+	values := make(map[string]any, len(keys))
+	if len(keys) > 0 && w.kit.Redis == nil {
+		return nil, errors.New("redis observation requires Redis")
+	}
+	for _, key := range keys {
+		value, found, err := w.kit.Redis.Get(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("observe Redis: %w", err)
+		}
+		values[key] = nil
+		if found {
+			values[key] = value
+		}
+	}
+	return values, nil
 }
 
 func (s *server) reset(w http.ResponseWriter, r *http.Request) {

@@ -93,12 +93,9 @@ func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cas
 			continue
 		}
 		sess.schema = schema
-		for _, one := range cases {
-			if got := sess.run(ctx, one); !got.Passed {
-				result.Outcome, result.KilledBy, result.Kind = "killed", one.ID, "error"
-				if got.Error == "" {
-					result.Kind = got.Differences[0].Kind
-				}
+		for i, one := range cases {
+			if kind := mutationDifference(baseline.Cases[i], sess.run(ctx, one)); kind != "" {
+				result.Outcome, result.KilledBy, result.Kind = "killed", one.ID, kind
 				break
 			}
 		}
@@ -108,6 +105,22 @@ func runMutants(ctx context.Context, t tree, shared *bench, schema *openAPI, cas
 		tally.record(result)
 	}
 	return tally, nil
+}
+
+func mutationDifference(baseline, mutant caseResult) string {
+	if mutant.Error != "" {
+		return "error"
+	}
+	if len(mutant.Differences) > 0 {
+		return mutant.Differences[0].Kind
+	}
+	// Python's budget can hide extra operations relative to the Go draft.
+	var compared comparison
+	compared.costs(baseline.observedCost, mutant.observedCost)
+	if len(compared.differences) > 0 {
+		return compared.differences[0].Kind
+	}
+	return ""
 }
 
 func (m *mutantTally) record(result mutantResult) {

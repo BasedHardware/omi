@@ -92,12 +92,13 @@ func saveFault(dir string, one savedFault) error {
 }
 
 // judgeFault compares what a faulted and redelivered case left behind with the no-fault
-// `then`: the same documents, and no outbound call made more often. The response is not
+// `then`: the same documents and Redis values, and no outbound call made more often. The response is not
 // compared, and neither is the order of calls: a redelivery may answer and interleave
 // differently and still be correct.
 func judgeFault(want, got *outcome) *comparison {
 	c := &comparison{}
 	c.documents(want.FirestoreAfter, got.FirestoreAfter)
+	c.object("/redis_after", want.RedisAfter, got.RedisAfter)
 	effects := &comparison{}
 	effects.effects(want.Effects, got.Effects)
 	for _, d := range effects.differences {

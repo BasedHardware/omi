@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,12 +12,13 @@ import (
 
 // caseResult is what running one case against the Go draft found.
 type caseResult struct {
-	ID          string       `json:"id"`
-	Rules       []string     `json:"rules"`
-	Passed      bool         `json:"passed"`
-	Error       string       `json:"error,omitempty"`
-	Differences []difference `json:"differences,omitempty"`
-	Comparisons int          `json:"comparisons"`
+	ID           string       `json:"id"`
+	Rules        []string     `json:"rules"`
+	Passed       bool         `json:"passed"`
+	Error        string       `json:"error,omitempty"`
+	Differences  []difference `json:"differences,omitempty"`
+	Comparisons  int          `json:"comparisons"`
+	observedCost cost
 }
 
 func (r caseResult) costOver() bool {
@@ -134,6 +136,7 @@ func (s *session) run(ctx context.Context, one *caseFile) caseResult {
 	}
 	result.Differences, result.Comparisons = compared.differences, compared.leaves
 	result.Passed = len(compared.differences) == 0
+	result.observedCost = got.Cost
 	return result
 }
 
@@ -194,12 +197,17 @@ func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func
 		return nil, none, err
 	}
 	var meter struct {
-		Reads     int64          `json:"firestore_reads"`
-		Writes    int64          `json:"firestore_writes"`
-		Deletes   int64          `json:"firestore_deletes"`
-		PortCalls map[string]int `json:"port_calls"`
+		Reads      int64          `json:"firestore_reads"`
+		Writes     int64          `json:"firestore_writes"`
+		Deletes    int64          `json:"firestore_deletes"`
+		PortCalls  map[string]int `json:"port_calls"`
+		RedisAfter map[string]any `json:"redis_after"`
 	}
-	if err = s.daemon.control(ctx, "GET", "/parity/v1/meter", nil, &meter); err != nil {
+	meterPath := "/parity/v1/meter"
+	if len(one.Given.RedisObserve) > 0 {
+		meterPath += "?" + url.Values{"redis_key": one.Given.RedisObserve}.Encode()
+	}
+	if err = s.daemon.control(ctx, "GET", meterPath, nil, &meter); err != nil {
 		return nil, none, err
 	}
 	s.portCalls = meter.PortCalls
@@ -213,8 +221,12 @@ func (s *session) observeWith(ctx context.Context, one *caseFile, redeliver func
 			llm[call.Lane]++
 		}
 	}
+	changed := changedDocuments(before, after)
+	if len(changed) > 0 && meter.Writes == 0 && meter.Deletes == 0 {
+		return nil, none, fmt.Errorf("changed Firestore documents without a metered write or delete")
+	}
 	return &outcome{
-		Status: status, Headers: headers, Body: body, FirestoreAfter: changedDocuments(before, after), Effects: calls,
+		Status: status, Headers: headers, Body: body, FirestoreAfter: changed, RedisAfter: meter.RedisAfter, Effects: calls,
 		Cost: cost{Reads: meter.Reads, Writes: meter.Writes, Deletes: meter.Deletes, LLMCalls: llm, LLMPromptBytes: prompt},
 	}, window{from: started, to: finished}, nil
 }

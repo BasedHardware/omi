@@ -28,10 +28,12 @@ Redis, meter), sends `when` over loopback, waits for background work, reads the 
 documents back over REST, and compares with `then`. The runner imports nothing from this
 module, so no rewrite of the code under test can change the measurement.
 
-A case passes only if all four match: status, headers and body; changed documents
-(`null` is a deletion, an absent field is not a null field); outbound calls as a multiset and
-then in order; and cost, where Go may not exceed Python's Firestore reads, writes or deletes
-by more than 5%, nor make more LLM calls in any lane, nor send more prompt bytes.
+A case compares the response, changed Firestore documents, ordered outbound effects, and cost.
+An absent field differs from a JSON null, and null at a document path records a deletion.
+Cases can opt into Redis assertions with `given.redis_observe`, a list of string keys read
+after quiesce. An absent Redis key records null. Go may exceed Python's Firestore reads,
+writes or deletes by up to 5%. LLM calls per lane and prompt bytes may never increase. Source mutations also use the
+unmutated Go draft's per-case cost as a ceiling, with the same tolerance.
 
 ## Commands
 
@@ -72,4 +74,4 @@ run or its result cannot be trusted. `make` itself answers 2 for any failure; ca
 | `cmd/parityd` starts only with no credential and loopback endpoints | `TestTheKitRefusesToStartWithACredentialOrAnEndpointThatIsNotLoopback`, `TestLoopbackRefusesNamesAndOtherHosts` |
 | A fault run schedules one crash and one transient error per port call, judges documents and repeated calls only, and keeps what failed | `TestSchedulesHoldOneCrashAndOneTransientPerPortCallInASeededOrder`, `TestJudgeFaultRequiresTheSameDocumentsAndNoRepeatedCall`, `TestAFailingScheduleIsSavedUnderAStableNameAndReadBack` |
 | A mutation run passes only with every must-kill mutant killed and 80% overall | `TestMutantTallyPassesOnlyWithEveryMustKillKilledAndTheRateMet` |
-| Mutants are valid Go, drawn in a seeded order with must-kill ones first; wording, tags and imports are never mutated | `TestEveryMutantOfTheSampleIsValidGoAndDiffersFromIt`, `TestOrderIsSeededAndDrawsEveryOperatorWithMustKillFirst`, `TestMustKillClassesAreAFencedWriteDeletedAndAPaidCallDuplicated`, `TestWordingTagsAndImportsAreNeverMutated` |
+| Mutants are valid Go, drawn in a seeded order with must-kill ones first; wording, tags and imports are never mutated; a port call is a call on a transaction or one handed the context | `TestEveryMutantOfTheSampleIsValidGoAndDiffersFromIt`, `TestOrderIsSeededAndDrawsEveryOperatorWithMustKillFirst`, `TestMustKillClassesAreAFencedWriteDeletedAndAPaidCallDuplicated`, `TestWordingTagsAndImportsAreNeverMutated`, `TestOnlyACallThatLeavesTheProcessIsAPortCall` |

@@ -10,6 +10,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import parse_qsl
 
 from .snapshot import compact, sha256_hex
 
@@ -22,6 +23,30 @@ PROVIDER_BASE_URL_ENV = (
     'OPENROUTER_BASE_URL',
     'OMI_LLM_GATEWAY_URL',
 )
+
+
+def redirect_github_api(stub_url: str) -> None:
+    """Route the hard-coded GitHub API origin to the loopback stub, retaining path and query."""
+    import httpx
+
+    target = httpx.URL(stub_url)
+
+    def aim(request: 'httpx.Request') -> None:
+        if request.url.host == 'api.github.com':
+            request.url = request.url.copy_with(scheme='http', host=target.host, port=target.port)
+
+    sync_send, async_send = httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request
+
+    def handle_request(self, request):
+        aim(request)
+        return sync_send(self, request)
+
+    async def handle_async_request(self, request):
+        aim(request)
+        return await async_send(self, request)
+
+    httpx.HTTPTransport.handle_request = handle_request
+    httpx.AsyncHTTPTransport.handle_async_request = handle_async_request
 
 
 def body_digest(raw: bytes) -> str:
@@ -64,7 +89,8 @@ class ProviderStub:
             def _serve(self):
                 length = int(self.headers.get('content-length') or 0)
                 raw = self.rfile.read(length) if length else b''
-                status, payload = stub.answer(self.command, self.path.split('?', 1)[0], raw)
+                path, _, query = self.path.partition('?')
+                status, payload = stub.answer(self.command, path, raw, tuple(parse_qsl(query, keep_blank_values=True)))
                 data = json.dumps(payload).encode('utf-8')
                 self.send_response(status)
                 self.send_header('content-type', 'application/json')
@@ -82,7 +108,7 @@ class ProviderStub:
         self._thread = threading.Thread(target=self._server.serve_forever, name='parity-provider-stub', daemon=True)
         self._thread.start()
 
-    def answer(self, method: str, path: str, raw: bytes) -> tuple[int, Any]:
+    def answer(self, method: str, path: str, raw: bytes, query: tuple[tuple[str, str], ...] = ()) -> tuple[int, Any]:
         text = raw.decode('utf-8', errors='replace')
         with self._lock:
             for row in self.rows:
@@ -92,6 +118,8 @@ class ProviderStub:
                 if match.get('method') not in (None, method):
                     continue
                 if not all(needle in text for needle in match.get('body_contains', [])):
+                    continue
+                if not all((name, value) in query for name, value in (match.get('query') or {}).items()):
                     continue
                 lane = row['lane']
                 self.calls.append({'lane': lane, 'method': method, 'path': path, 'body_sha256': body_digest(raw)})

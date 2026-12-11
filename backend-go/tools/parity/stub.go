@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -69,7 +71,7 @@ func (s *providerStub) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "read", http.StatusBadRequest)
 		return
 	}
-	status, payload := s.answer(r.Method, r.URL.Path, raw)
+	status, payload := s.answer(r.Method, r.URL.Path, r.URL.Query(), raw)
 	data, err := json.Marshal(payload)
 	if err != nil {
 		http.Error(w, "marshal", http.StatusInternalServerError)
@@ -82,11 +84,11 @@ func (s *providerStub) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *providerStub) answer(method, path string, raw []byte) (int, any) {
+func (s *providerStub) answer(method, path string, query url.Values, raw []byte) (int, any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, row := range s.rows {
-		if !rowMatches(row, method, path, raw) {
+		if !rowMatches(row, method, path, query, raw) {
 			continue
 		}
 		s.calls = append(s.calls, effect{Lane: row.Lane, Method: method, Path: path, BodySHA256: bodyDigest(raw)})
@@ -107,7 +109,11 @@ func (s *providerStub) answer(method, path string, raw []byte) (int, any) {
 	return 599, map[string]string{"error": "parity: no given.providers row matches this call"}
 }
 
-func rowMatches(row providerRow, method, path string, raw []byte) bool {
+// rowMatches is the Python stub's rule: every field a row names must hold, and a field it
+// leaves out matches anything. A query parameter matches when one of its values is the
+// row's; the log keeps the path without the query, so two pages of one call are one effect
+// repeated.
+func rowMatches(row providerRow, method, path string, query url.Values, raw []byte) bool {
 	if row.Match.Path != "" && row.Match.Path != path {
 		return false
 	}
@@ -116,6 +122,11 @@ func rowMatches(row providerRow, method, path string, raw []byte) bool {
 	}
 	for _, needle := range row.Match.BodyContains {
 		if !bytes.Contains(raw, []byte(needle)) {
+			return false
+		}
+	}
+	for name, value := range row.Match.Query {
+		if !slices.Contains(query[name], value) {
 			return false
 		}
 	}

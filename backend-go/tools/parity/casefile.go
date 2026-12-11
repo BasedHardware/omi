@@ -34,12 +34,13 @@ type caseFile struct {
 }
 
 type given struct {
-	Clock     string                    `json:"clock"`
-	IDSeed    int64                     `json:"id_seed"`
-	Firestore map[string]map[string]any `json:"firestore"`
-	Redis     map[string]string         `json:"redis"`
-	Providers []providerRow             `json:"providers"`
-	Faults    []fault                   `json:"faults"`
+	Clock        string                    `json:"clock"`
+	IDSeed       int64                     `json:"id_seed"`
+	Firestore    map[string]map[string]any `json:"firestore"`
+	Redis        map[string]string         `json:"redis"`
+	RedisObserve []string                  `json:"redis_observe"`
+	Providers    []providerRow             `json:"providers"`
+	Faults       []fault                   `json:"faults"`
 }
 
 type fault struct {
@@ -51,9 +52,10 @@ type fault struct {
 type providerRow struct {
 	Lane  string `json:"lane"`
 	Match struct {
-		Method       string   `json:"method"`
-		Path         string   `json:"path"`
-		BodyContains []string `json:"body_contains"`
+		Method       string            `json:"method"`
+		Path         string            `json:"path"`
+		Query        map[string]string `json:"query"`
+		BodyContains []string          `json:"body_contains"`
 	} `json:"match"`
 	Respond struct {
 		Status int `json:"status"`
@@ -76,6 +78,7 @@ type outcome struct {
 	Headers        map[string]string `json:"headers"`
 	Body           any               `json:"body"`
 	FirestoreAfter map[string]any    `json:"firestore_after"`
+	RedisAfter     map[string]any    `json:"redis_after,omitempty"`
 	Effects        []effect          `json:"effects"`
 	Cost           cost              `json:"cost"`
 }

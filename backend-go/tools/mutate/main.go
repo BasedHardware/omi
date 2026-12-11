@@ -210,7 +210,8 @@ func writeMutant(root, dir string, c candidate) (string, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", err
 	}
-	mutated := filepath.Join(dir, filepath.Base(c.file))
+	// The overlay maps source paths; the backing file is build data.
+	mutated := filepath.Join(dir, filepath.Base(c.file)+".overlay")
 	if err := os.WriteFile(mutated, apply(c.src, c.site), 0o600); err != nil {
 		return "", err
 	}

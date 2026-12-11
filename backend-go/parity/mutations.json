@@ -18,8 +18,8 @@
       {"id": "negate-condition", "must_kill": false, "what": "Negate the condition of an if statement."},
       {"id": "swap-comparison", "must_kill": false, "what": "Replace a comparison operator with its opposite or its neighbour (< with <=, == with !=)."},
       {"id": "change-constant", "must_kill": false, "what": "Change an integer or string constant."},
-      {"id": "delete-port-call", "must_kill": true, "what": "Delete a statement that calls a method on a value (a port, an adapter, a transaction). Must-kill class deleted-fenced-write: the statement holds a write on a *docstore.Tx parameter (Create, Set, Merge, Update, UpdateAtVersion, Delete, IncrementCounters)."},
-      {"id": "duplicate-port-call", "must_kill": true, "what": "Repeat a statement that calls a method on a value. Must-kill class duplicated-paid-call: the statement holds a call to Operation(step), the identity the contract requires of every paid or external call."}
+      {"id": "delete-port-call", "must_kill": true, "what": "Delete a statement that calls a method on a transaction parameter or on a value that is handed the request context (a port, an adapter): a call that can leave the process. Must-kill class deleted-fenced-write: the statement holds a write on a *docstore.Tx parameter (Create, Set, Merge, Update, UpdateAtVersion, Delete, IncrementCounters)."},
+      {"id": "duplicate-port-call", "must_kill": true, "what": "Repeat a statement that holds such a call. Must-kill class duplicated-paid-call: the statement holds a call to Operation(step), the identity the contract requires of every paid or external call."}
     ]
   }
 }

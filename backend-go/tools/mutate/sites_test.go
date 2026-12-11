@@ -34,6 +34,7 @@ func (s *Store) Put(ctx context.Context, call apix.Call, owner string, limit int
 			return err
 		}
 		tx.Touch(ref)
+		w.Header().Set("X-Stored", "1")
 		return tx.Merge(ref, map[string]any{"kind": "memory", "n": limit})
 	})
 }
@@ -82,7 +83,7 @@ func TestEveryMutantOfTheSampleIsValidGoAndDiffersFromIt(t *testing.T) {
 
 func TestMustKillClassesAreAFencedWriteDeletedAndAPaidCallDuplicated(t *testing.T) {
 	t.Parallel()
-	if s := pick(t, opDelete, "return tx.Merge("); s.Class != classFencedWrite || s.text != "return nil" {
+	if s := pick(t, opDelete, "return tx.Merge("); s.Class != classFencedWrite || s.text != "_ = ref\n_ = map[string]any{\"kind\": \"memory\", \"n\": limit}\nreturn nil" {
 		t.Errorf("deleting the fenced write: class %q, replacement %q", s.Class, s.text)
 	}
 	if s := pick(t, opDelete, "return s.docs.Fenced("); s.Class != classFencedWrite {
@@ -164,4 +165,22 @@ func TestOrderIsSeededAndDrawsEveryOperatorWithMustKillFirst(t *testing.T) {
 	if first[0].Class != classFencedWrite || first[1].Class != classPaidCall {
 		t.Errorf("the first delete and duplicate are %q and %q, want the must-kill ones", first[0].Class, first[1].Class)
 	}
+}
+
+func TestOnlyACallThatLeavesTheProcessIsAPortCall(t *testing.T) {
+	t.Parallel()
+	for _, s := range sitesOf(t) {
+		if s.Operator != opDelete && s.Operator != opDuplicate {
+			continue
+		}
+		// The log line and the response header are glue: no context, no transaction.
+		for _, glue := range []string{"s.log.Info(", "w.Header().Set("} {
+			if strings.HasPrefix(s.Detail, glue) {
+				t.Errorf("%s mutates %s, which is not a port call", s.Operator, s.Detail)
+			}
+		}
+	}
+	// A call handed the context, and one on the transaction, are.
+	pick(t, opDelete, "if err := s.provider.Charge(ctx")
+	pick(t, opDuplicate, "tx.Touch(")
 }

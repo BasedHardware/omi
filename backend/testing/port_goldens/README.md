@@ -39,3 +39,15 @@ What makes a recording repeatable:
 Every value in a case is invented (`uid-test-…`). The synthetic principal is
 `Authorization: Bearer apitest-admin-key-0123456789abcdef<uid>`, the admin-key form
 `utils/other/endpoints.py` accepts and the Go shell's test key.
+The updates fixtures use these synthetic values for route-specific keys.
+
+| Variable | Fixture value |
+| --- | --- |
+| `DESKTOP_PREVIEW_PUBLISH_KEY` | `apitest-preview-publish-key-0123456789abcdef` |
+| `BETA_PROMOTION_TOKEN` | `apitest-beta-promotion-token-0123456789abcdef` |
+
+The recorder sends HTTPX requests to `api.github.com` to the loopback stub. Use
+`github.releases` as the lane and `match.query` for page-specific responses. Put
+specific rows before fallback rows. Both runtimes seed Redis from `given.redis`
+string values. List string keys to read after quiesce in `given.redis_observe`.
+The recorder writes their values to `then.redis_after`, using null for an absent key.

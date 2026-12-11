@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -190,10 +191,24 @@ func (f *finder) visit(n ast.Node) bool {
 	}
 	if stmt, ok := n.(*ast.ReturnStmt); ok && len(stmt.Results) == 1 {
 		if call, isCall := stmt.Results[0].(*ast.CallExpr); isCall && f.method(call) {
-			f.statement(stmt, call, "return nil")
+			f.statement(stmt, call, f.deleteReturn(call))
 		}
 	}
 	return true
+}
+
+// Keep write arguments used so removing the call yields a compiling mutant.
+func (f *finder) deleteReturn(call *ast.CallExpr) string {
+	var replacement strings.Builder
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && txWrites[sel.Sel.Name] && f.tx[identName(sel.X)] {
+		for _, arg := range call.Args {
+			if identName(arg) != "nil" {
+				replacement.WriteString("_ = " + f.text(arg) + "\n")
+			}
+		}
+	}
+	replacement.WriteString("return nil")
+	return replacement.String()
 }
 
 // swapped returns the comparison a mutant puts in place of op, or "" when op is not one.
@@ -242,15 +257,38 @@ func guarded(stmt *ast.IfStmt) *ast.CallExpr {
 	return call
 }
 
-// method reports a call on a value: x.M(...) where x is not an imported package. That is
-// how a unit calls a port, an adapter or a transaction; a plain function call is not one.
+// method reports a port call: x.M(...) on a value (not an imported package) that either is
+// a store transaction or is handed the request's context. That is how a unit leaves the
+// process: a port, an adapter or a transaction. A call with neither (a response header, a
+// route registration, a local helper) is glue, and deleting or repeating it says nothing
+// about the unit's effects.
 func (f *finder) method(call *ast.CallExpr) bool {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return false
 	}
 	name := identName(receiverRoot(sel.X))
-	return name != "" && !f.packages[name]
+	if name == "" || f.packages[name] {
+		return false
+	}
+	if f.tx[name] {
+		return true
+	}
+	return slices.ContainsFunc(call.Args, carriesContext)
+}
+
+// carriesContext reports an argument that is the caller's context: an identifier named ctx,
+// or a call of a Context() method (r.Context()).
+func carriesContext(arg ast.Expr) bool {
+	if identName(arg) == "ctx" {
+		return true
+	}
+	call, ok := arg.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Context" && len(call.Args) == 0
 }
 
 // receiverRoot follows a.b().c[i] down to a.
