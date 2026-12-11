@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Accesul la calendar este dezactivat. Activează-l în Setări.",
     "deviceCalendarNoCalendars": "Nu există calendare pe acest dispozitiv.",
     "deviceCalendarOnThisDevice": "Pe acest dispozitiv",
-    "deviceCalendarSynced": "Calendar sincronizat"
+    "deviceCalendarSynced": "Calendar sincronizat",
+    "paywallTrialMonthlyNoTrial": "Fără perioadă de probă gratuită",
+    "paywallTrialChargedToday": "{price}, se încasează azi",
+    "paywallPlanHeadline": "Iată ce primești cu Omi Pro."
 }

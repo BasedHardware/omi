@@ -16987,4 +16987,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '日历已同步';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '无免费试用';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price，今天扣款';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
 }

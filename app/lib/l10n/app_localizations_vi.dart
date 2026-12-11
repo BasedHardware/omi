@@ -17273,4 +17273,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Đã đồng bộ lịch';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Không có dùng thử miễn phí';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, thu phí hôm nay';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Đây là những gì bạn nhận được với Omi Pro.';
 }

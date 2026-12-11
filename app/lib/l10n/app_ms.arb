@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Akses kalendar dimatikan. Hidupkannya dalam Tetapan.",
     "deviceCalendarNoCalendars": "Tiada kalendar pada peranti ini.",
     "deviceCalendarOnThisDevice": "Pada peranti ini",
-    "deviceCalendarSynced": "Kalendar disegerakkan"
+    "deviceCalendarSynced": "Kalendar disegerakkan",
+    "paywallTrialMonthlyNoTrial": "Tiada percubaan percuma",
+    "paywallTrialChargedToday": "{price}, dicaj hari ini",
+    "paywallPlanHeadline": "Inilah yang anda dapat dengan Omi Pro."
 }

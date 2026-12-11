@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Kalenterin käyttö on poistettu käytöstä. Ota se käyttöön asetuksissa.",
     "deviceCalendarNoCalendars": "Tässä laitteessa ei ole kalentereita.",
     "deviceCalendarOnThisDevice": "Tässä laitteessa",
-    "deviceCalendarSynced": "Kalenteri synkronoitu"
+    "deviceCalendarSynced": "Kalenteri synkronoitu",
+    "paywallTrialMonthlyNoTrial": "Ei ilmaista kokeilua",
+    "paywallTrialChargedToday": "{price}, veloitetaan tänään",
+    "paywallPlanHeadline": "Tämän saat Omi Prolla."
 }

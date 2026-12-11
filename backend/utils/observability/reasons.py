@@ -933,6 +933,7 @@ class FallbackReason(StrEnum):
     SOCKET_UNAVAILABLE = 'socket_unavailable'
     MODULATE_SERVE_ERROR = 'modulate_serve_error'
     PROVIDER_BUDGET_EXHAUSTED = 'provider_budget_exhausted'
+    PROVIDER_ROUTE_EXCLUDED = 'provider_route_excluded'
     PROVIDER_AUTH_REJECTED = 'provider_auth_rejected'
     PROVIDER_RATE_LIMITED = 'provider_rate_limited'
     PROVIDER_429 = 'provider_429'
@@ -1006,6 +1007,10 @@ class FallbackReason(StrEnum):
     STORE_API_ERROR = 'store_api_error'
     # A bounded lookup stopped at its read cap before it could prove absence (v3 holdout /live).
     LOOKUP_CAP = 'lookup_cap'
+    # One pending recording's own closure is over a v3 closure budget on every pass (#27655).
+    CLOSURE_BUDGET = 'closure_budget'
+    # One pending recording's own new window keeps planning an id its owner deleted (#27655).
+    DELETED_TARGET = 'deleted_target'
 
 
 class NotesAgentForceReason(StrEnum):
@@ -1039,6 +1044,30 @@ def reason_values(enum: type[StrEnum]) -> frozenset[str]:
 def reason_label(family: ReasonFamily, value: object, enum: type[StrEnum]) -> str:
     """Normalize and count through the single shared reason telemetry core."""
     return _reason_label(family, value, enum)
+
+
+class BatchCleanupRowOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_rows_total{outcome}``: one per due artifact receipt cleanup handled (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    KEPT = 'kept'
+    HELD = 'held'
+    PARKED = 'parked'
+    DEFERRED = 'deferred'
+    RETRY = 'retry'
+    OVERFLOW = 'overflow'
+    LATE = 'late'
+    WAITING = 'waiting'
+
+
+class BatchCleanupObjectOutcome(StrEnum):
+    """``omi_batch_pipeline_cleanup_objects_total{outcome}``: one per object delete cleanup attempted (SCA-8001)."""
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    GONE = 'gone'
+    FAILED = 'failed'
 
 
 class SummaryAutoRetryOutcome(StrEnum):

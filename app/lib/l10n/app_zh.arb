@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "日历访问权限已关闭。请在设置中开启。",
     "deviceCalendarNoCalendars": "此设备上没有日历。",
     "deviceCalendarOnThisDevice": "此设备上",
-    "deviceCalendarSynced": "日历已同步"
+    "deviceCalendarSynced": "日历已同步",
+    "paywallTrialMonthlyNoTrial": "无免费试用",
+    "paywallTrialChargedToday": "{price}，今天扣款",
+    "paywallPlanHeadline": "Omi Pro 为你带来这些。"
 }

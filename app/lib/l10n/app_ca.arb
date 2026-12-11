@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "L'accés al calendari està desactivat. Activeu-lo a Configuració.",
     "deviceCalendarNoCalendars": "No hi ha calendaris en aquest dispositiu.",
     "deviceCalendarOnThisDevice": "En aquest dispositiu",
-    "deviceCalendarSynced": "Calendari sincronitzat"
+    "deviceCalendarSynced": "Calendari sincronitzat",
+    "paywallTrialMonthlyNoTrial": "Sense prova gratuïta",
+    "paywallTrialChargedToday": "{price}, es cobra avui",
+    "paywallPlanHeadline": "Això és el que obtens amb Omi Pro."
 }

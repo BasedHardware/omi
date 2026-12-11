@@ -160,6 +160,7 @@ from utils.conversations.search import (
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
 from utils.llm.gateway_error_contract import (
+    BYOK_INVALID_KEY_ERROR_DETAIL,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -3167,12 +3168,15 @@ async def generate_conversation_topic_endpoint(
     # in at import time.
     from utils.llm import conversation_topic as conversation_topic_llm
 
-    topic = await run_blocking(
-        llm_executor,
-        lambda: conversation_topic_llm.generate_conversation_topic(
-            uid, body.transcript, conversation_language=body.conversation_language
-        ),
-    )
+    try:
+        topic = await run_blocking(
+            llm_executor,
+            lambda: conversation_topic_llm.generate_conversation_topic(
+                uid, body.transcript, conversation_language=body.conversation_language
+            ),
+        )
+    except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
+        raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
     if topic is None:
         raise HTTPException(status_code=502, detail="conversation_topic_failed")
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")

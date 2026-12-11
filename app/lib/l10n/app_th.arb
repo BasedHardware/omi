@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "การเข้าถึงปฏิทินปิดอยู่ เปิดได้ในการตั้งค่า",
     "deviceCalendarNoCalendars": "ไม่มีปฏิทินในอุปกรณ์นี้",
     "deviceCalendarOnThisDevice": "ในอุปกรณ์นี้",
-    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว"
+    "deviceCalendarSynced": "ซิงค์ปฏิทินแล้ว",
+    "paywallTrialMonthlyNoTrial": "ไม่มีช่วงทดลองใช้ฟรี",
+    "paywallTrialChargedToday": "{price} เรียกเก็บวันนี้",
+    "paywallPlanHeadline": "นี่คือสิ่งที่คุณได้รับกับ Omi Pro"
 }

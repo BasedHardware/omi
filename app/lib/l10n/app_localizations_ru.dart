@@ -17324,4 +17324,15 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Календарь синхронизирован';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бесплатного пробного периода';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, списание сегодня';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Вот что даёт Omi Pro.';
 }

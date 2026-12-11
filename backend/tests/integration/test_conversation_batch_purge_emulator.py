@@ -2122,6 +2122,7 @@ def test_allowed_protection_edit_preserves_pending_artifact(plane, monkeypatch, 
 
 def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkeypatch, tmp_path):
     from database.batch_pipeline_staging import ORPHAN_GRACE, reap_one
+    from utils.batch_pipeline import retention
     from utils.batch_pipeline.retention import cleanup_completed_artifacts
 
     client = plane.client
@@ -2149,7 +2150,11 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
         assert (uid, target) == (plane.uid, uri)
         blob.delete()
 
-    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 1
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
+    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=delete_uri) == 0
+    # SCA-8001: a pending late sweep keeps the owner's 45-day receipt, so the sweep can still find it and
+    # erase the Postgres copy below.
     cleaned = receipt.get()
     assert cleaned.exists and not blob.exists()
     assert 'uri' not in cleaned.to_dict() and cleaned.get('late_erasure_pending_until') == deadline
@@ -2171,6 +2176,171 @@ def test_late_sweep_settles_receipt_after_normal_retention_cleanup(plane, monkey
 
     assert not list(intent.reference.parent.stream())
     assert not receipt.get().exists and not blob.exists()
+    storage_factory.assert_not_called()
+    mirror.assert_called_once_with(store.namespace, plane.uid)
+
+
+def test_late_sweep_settles_purged_pending_receipt_after_retention_cleanup(plane, monkeypatch, tmp_path):
+    """SCA-8001 panel F1: an owner purge keeps a pending upload's receipt (erasure_requested). Cleanup keeps it as
+    the 45-day receipt while a late sweep is queued, so the sweep still erases the owner's Postgres copy."""
+    from database import batch_pipeline_purge
+    from utils.batch_pipeline import retention
+    from utils.batch_pipeline.retention import cleanup_completed_artifacts
+
+    client = plane.client
+    user, reserved, blob = _register_pending_artifact(plane, monkeypatch, tmp_path, 'native')
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
+    receipt = reserved.reference
+    deadline = reserved.get('write_pending_until')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    time.sleep(0.005)  # Separate receipt creation from the millisecond-precision policy REQUEST_TIME.
+    user.update({'private_cloud_sync_enabled': False})
+    [intent] = client.collection(late_intents.COLLECTION).stream()
+    reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
+    _assert_commit_proof(intent)
+    assert reconcile(firestore_client=client) == {}  # queued: execution is off until the lever below
+
+    # An owner purge while the upload is still pending erases the object and keeps the receipt.
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_jobstore_owner', MagicMock())
+
+    def purge_delete(uid, target):
+        assert uid == plane.uid
+        if blob.exists():
+            blob.delete()
+
+    batch_pipeline_purge.purge_batch_owner(
+        plane.uid, firestore_client=client, namespaces=('batch_pipeline_dev',), delete_uri=purge_delete
+    )
+    purged = receipt.get()
+    assert purged.exists and purged.get('erasure_requested') is True and not blob.exists()
+    assert purged.get('cleanup_after') == deadline
+
+    monkeypatch.setenv('AUDIO_CLEANUP_HOLD_ENABLED', 'false')
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
+    cleanup_at = deadline + timedelta(seconds=1)
+    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False) == 0
+    kept = receipt.get()
+    assert kept.exists and kept.get('erasure_requested') is True
+    assert not {'uri', 'cleanup_after', 'cleanup_hold'}.intersection(kept.to_dict())
+    assert kept.get('expires_at') > cleanup_at
+
+    storage_factory = MagicMock(wraps=late_sweeps.create_storage_client)
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)
+    mirror = MagicMock(return_value=0)
+    monkeypatch.setattr(late_sweeps, 'purge_owner', mirror)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    clock = [cleanup_at + timedelta(seconds=1)]
+    monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
+    for _ in range(8):
+        outcomes = reconcile(firestore_client=client)
+        assert 'retry' not in outcomes and 'dead_lettered' not in outcomes
+        if outcomes == {'completed': 1}:
+            break
+        clock[0] += late_sweeps.PAGE_RETRY
+
+    assert not list(intent.reference.parent.stream())
+    assert not receipt.get().exists  # the sweep deleted the receipt it matched
+    storage_factory.assert_not_called()
+    mirror.assert_called_once_with(store.namespace, plane.uid)
+
+
+@pytest.mark.parametrize('sweep', ['queued', 'redriven'])
+def test_late_sweep_after_the_cleanup_owner_read_still_finds_its_receipt(plane, monkeypatch, tmp_path, sweep):
+    """SCA-8001 custody race: cleanup's owner read is warm and misses this owner. The late sweep is queued after it
+    (and, for redriven, dead-lettered and re-driven); cleanup runs before the read refreshes. The receipt's window
+    was still open at that read, so the row waits; the next read shows the sweep and keeps the receipt, and the
+    sweep still erases the owner's Postgres copy."""
+    from database import batch_pipeline_purge
+    from utils.batch_pipeline import retention
+    from utils.batch_pipeline.retention import cleanup_completed_artifacts
+
+    client = plane.client
+    user, reserved, blob = _register_pending_artifact(plane, monkeypatch, tmp_path, 'native')
+    store = FirestoreStore('batch_pipeline_dev', firestore_client=client)
+    receipt = reserved.reference
+    deadline = reserved.get('write_pending_until')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
+    monkeypatch.setenv('AUDIO_CLEANUP_HOLD_ENABLED', 'false')
+
+    # Warm the owner read before any sweep exists for this owner; the receipt is not due yet.
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True  # From the head: other tests' checkpoints share this emulator.
+    assert cleanup_completed_artifacts(store, deadline - timedelta(minutes=2), delete_uri=lambda *_: False) == 0
+    assert retention.CLEANUP.late_owners is not None and plane.uid not in retention.CLEANUP.late_owners
+
+    time.sleep(0.005)  # Separate receipt creation from the millisecond-precision policy REQUEST_TIME.
+    user.update({'private_cloud_sync_enabled': False})
+    [intent] = client.collection(late_intents.COLLECTION).stream()
+    _assert_commit_proof(intent)
+    clock = [deadline + timedelta(seconds=2)]
+    monkeypatch.setattr(late_sweeps, '_now', lambda: clock[0])
+    if sweep == 'redriven':
+        # What a sweep that exhausted its attempts writes (_intent_failure): out of the due queues, kept.
+        intent.reference.update(
+            {
+                'dead_lettered_at': clock[0],
+                'dead_letter_error': 'scope_history_unavailable',
+                'due_at': firestore.DELETE_FIELD,
+                'execute_at': firestore.DELETE_FIELD,
+            }
+        )
+
+    # An owner purge while the upload is still pending erases the object and keeps the receipt, due at the
+    # window's end.
+    monkeypatch.setattr(batch_pipeline_purge, 'purge_jobstore_owner', MagicMock())
+
+    def purge_delete(uid, target):
+        assert uid == plane.uid
+        if blob.exists():
+            blob.delete()
+
+    batch_pipeline_purge.purge_batch_owner(
+        plane.uid, firestore_client=client, namespaces=('batch_pipeline_dev',), delete_uri=purge_delete
+    )
+    assert receipt.get().get('cleanup_after') == deadline
+
+    # Cleanup before the owner read refreshes: a miss, but the read started before the window closed, so the row
+    # waits.
+    cleanup_at = deadline + timedelta(seconds=1)
+    assert cleanup_completed_artifacts(store, cleanup_at, delete_uri=lambda *_: False) == 0
+    assert plane.uid not in retention.CLEANUP.late_owners  # still the warm read
+    recheck = receipt.get().get('cleanup_after')
+    assert recheck == cleanup_at + retention.CLEANUP_LATE_OWNERS_WAIT
+    # The recheck runs on the next owner read (every ten minutes), which shows the sweep: the receipt stays.
+    retention.CLEANUP.late_read_at = None
+    assert cleanup_completed_artifacts(store, recheck, delete_uri=lambda *_: False) == 0
+    assert plane.uid in retention.CLEANUP.late_owners
+    kept = receipt.get()
+    assert kept.exists and kept.get('erasure_requested') is True
+    assert not {'uri', 'cleanup_after', 'cleanup_hold'}.intersection(kept.to_dict())
+
+    if sweep == 'redriven':
+        assert (
+            late_sweeps.resolve_unresolved_proofs(
+                cause='scope_history_unavailable',
+                decision='retry',
+                include_dead_letters=True,
+                dry_run=False,
+                firestore_client=client,
+            )
+            == 1
+        )
+    storage_factory = MagicMock(wraps=late_sweeps.create_storage_client)
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', storage_factory)
+    mirror = MagicMock(return_value=0)
+    monkeypatch.setattr(late_sweeps, 'purge_owner', mirror)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    reconcile = late_sweeps.reconcile_batch_privacy_late_sweeps
+    for _ in range(8):
+        outcomes = reconcile(firestore_client=client)
+        assert 'retry' not in outcomes and 'dead_lettered' not in outcomes
+        if outcomes == {'completed': 1}:
+            break
+        clock[0] += late_sweeps.PAGE_RETRY
+
+    assert not list(intent.reference.parent.stream())
+    assert not receipt.get().exists  # the sweep deleted the receipt it matched
     storage_factory.assert_not_called()
     mirror.assert_called_once_with(store.namespace, plane.uid)
 

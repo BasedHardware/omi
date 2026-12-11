@@ -30206,6 +30206,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Calendar synced'**
   String get deviceCalendarSynced;
+
+  /// Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only
+  ///
+  /// In en, this message translates to:
+  /// **'No free trial'**
+  String get paywallTrialMonthlyNoTrial;
+
+  /// Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month
+  ///
+  /// In en, this message translates to:
+  /// **'{price}, charged today'**
+  String paywallTrialChargedToday(String price);
+
+  /// Paywall headline when the selected plan has no free trial
+  ///
+  /// In en, this message translates to:
+  /// **'Here\'s what you get with Omi Pro.'**
+  String get paywallPlanHeadline;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

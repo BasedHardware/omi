@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "کیلنڈر تک رسائی بند ہے۔ ترتیبات میں اسے آن کریں۔",
     "deviceCalendarNoCalendars": "اس ڈیوائس پر کوئی کیلنڈر نہیں ہے۔",
     "deviceCalendarOnThisDevice": "اس ڈیوائس پر",
-    "deviceCalendarSynced": "کیلنڈر کی ہم وقت سازی مکمل ہو گئی"
+    "deviceCalendarSynced": "کیلنڈر کی ہم وقت سازی مکمل ہو گئی",
+    "paywallTrialMonthlyNoTrial": "کوئی مفت ٹرائل نہیں",
+    "paywallTrialChargedToday": "{price}، آج چارج ہوگا",
+    "paywallPlanHeadline": "Omi Pro کے ساتھ آپ کو یہ ملتا ہے۔"
 }

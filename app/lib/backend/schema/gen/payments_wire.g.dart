@@ -586,6 +586,30 @@ class GeneratedPaywallDeclineOfferResponse {
   }
 }
 
+class GeneratedOnboardingPaywallTestsResponse {
+  final String? placement;
+  final String? trialTerms;
+
+  const GeneratedOnboardingPaywallTestsResponse({
+    this.placement,
+    this.trialTerms,
+  });
+
+  factory GeneratedOnboardingPaywallTestsResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedOnboardingPaywallTestsResponse(
+      placement: _readFieldValue<String>(_readField(json, const ["placement"]), "placement", _readString, requiredField: false, nullable: true),
+      trialTerms: _readFieldValue<String>(_readField(json, const ["trial_terms"]), "trial_terms", _readString, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'placement': placement,
+      'trial_terms': trialTerms,
+    };
+  }
+}
+
 class GeneratedPlanLimits {
   final double? chatCostUsdPerMonth;
   final int? chatQuestionsPerMonth;

@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Piekļuve kalendāram ir izslēgta. Ieslēdziet to Iestatījumos.",
     "deviceCalendarNoCalendars": "Šajā ierīcē nav kalendāru.",
     "deviceCalendarOnThisDevice": "Šajā ierīcē",
-    "deviceCalendarSynced": "Kalendārs sinhronizēts"
+    "deviceCalendarSynced": "Kalendārs sinhronizēts",
+    "paywallTrialMonthlyNoTrial": "Bez bezmaksas izmēģinājuma",
+    "paywallTrialChargedToday": "{price}, maksa tiek iekasēta šodien",
+    "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro."
 }

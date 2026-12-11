@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Der Kalenderzugriff ist deaktiviert. Aktivieren Sie ihn in den Einstellungen.",
     "deviceCalendarNoCalendars": "Keine Kalender auf diesem Gerät.",
     "deviceCalendarOnThisDevice": "Auf diesem Gerät",
-    "deviceCalendarSynced": "Kalender synchronisiert"
+    "deviceCalendarSynced": "Kalender synchronisiert",
+    "paywallTrialMonthlyNoTrial": "Keine kostenlose Testphase",
+    "paywallTrialChargedToday": "{price}, wird heute abgebucht",
+    "paywallPlanHeadline": "Das bekommst du mit Omi Pro."
 }

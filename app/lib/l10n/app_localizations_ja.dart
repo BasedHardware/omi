@@ -17014,4 +17014,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'カレンダーを同期しました';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '無料トライアルなし';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price、本日請求';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Proでできること。';
 }

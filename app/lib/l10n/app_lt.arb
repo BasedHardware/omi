@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Prieiga prie kalendoriaus išjungta. Įjunkite ją Nustatymuose.",
     "deviceCalendarNoCalendars": "Šiame įrenginyje nėra kalendorių.",
     "deviceCalendarOnThisDevice": "Šiame įrenginyje",
-    "deviceCalendarSynced": "Kalendorius sinchronizuotas"
+    "deviceCalendarSynced": "Kalendorius sinchronizuotas",
+    "paywallTrialMonthlyNoTrial": "Be nemokamo bandomojo laikotarpio",
+    "paywallTrialChargedToday": "{price}, nuskaitoma šiandien",
+    "paywallPlanHeadline": "Štai ką gaunate su Omi Pro."
 }

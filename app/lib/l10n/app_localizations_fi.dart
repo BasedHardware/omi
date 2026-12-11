@@ -17286,4 +17286,15 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalenteri synkronoitu';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ei ilmaista kokeilua';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, veloitetaan tänään';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Tämän saat Omi Prolla.';
 }

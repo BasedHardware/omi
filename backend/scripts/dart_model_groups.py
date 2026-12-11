@@ -612,6 +612,7 @@ SCHEMA_GROUPS = {
             'YearlySwitchResponse',
             'NewOwnerOfferResponse',
             'PaywallDeclineOfferResponse',
+            'OnboardingPaywallTestsResponse',
             'PlanLimits',
             'routers__payment__PricingOption',
             'AvailablePlansResponse',

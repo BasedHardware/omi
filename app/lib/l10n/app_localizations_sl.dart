@@ -17298,4 +17298,15 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Koledar je sinhroniziran';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Brez brezplačnega preizkusa';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bremenitev danes';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'To dobite z Omi Pro.';
 }

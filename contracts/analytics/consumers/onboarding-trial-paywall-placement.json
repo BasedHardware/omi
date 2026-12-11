@@ -1,0 +1,17 @@
+{
+  "id": "onboarding-trial-paywall-placement",
+  "kind": "question",
+  "owner": "Goal: Conversion",
+  "question": "Where should onboarding offer the trial paywall to get the most paid subscribers per onboarding entrant: at sign-up (signup), after the Connect step (after_connect), or at sign-up and again after Connect for readers who did not start a trial (both)? Exposure is $feature_flag_called with $feature_flag = onboarding-trial-paywall-after-connect (response control for the signup arm, after_connect, both); these events count the both arm's second paywall and its answers. Paid subscribers come from Stripe joined by account (product/experiments/onboarding-trial-paywall-after-connect.md).",
+  "query": "contracts/analytics/consumers/onboarding-trial-paywall-placement.sql",
+  "events": [
+    "onboardingSecondPaywallShown",
+    "onboardingSecondPaywallAnswered"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number"
+  ],
+  "zero_policy": "Zero events is expected while the onboarding-trial-paywall-after-connect rule is absent, inactive or at 0%, outside the both arm, and on builds without the experiment. Absence is not a paywall failure."
+}

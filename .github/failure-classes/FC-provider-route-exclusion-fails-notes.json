@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-provider-route-exclusion-fails-notes",
+  "family": "retry-classification",
+  "violated_contract": "A provider that removes every endpoint of a requested route by account data policy answers 404 before any model runs, so the request can never succeed as sent. Treated as an opaque provider failure, it fails the feature step for every request on that route and the caller re-drives it forever as a user-visible 500. Observed on the BYOK OpenRouter fallback route: `gemini-2.5-flash-lite` has one endpoint (Google AI Studio), an account that enforces zero data retention excludes it, and notes failed as conversation-processing 500s (SCA-5512, group CLvrkayEu_qnKA at 72 events/24h) even though the same account could serve another model. Repeating the exact request can never clear the condition, and nothing in the failure named the excluded route.",
+  "canonical_prevention": "Classify the provider's route-excluded 404 from its machine-readable ineligibility metadata (or its stable guardrail wording when metadata is absent) at the step that owns the provider call, and reroute that one request to a model the account can still serve on the same key and transport; record the reroute with record_fallback and one content-free WARNING naming the excluded model, reason and endpoint count. Keep every other provider failure on its existing path: a missing-model 404, a bare gateway 404 and non-404 responses are not route exclusions and must not be silently retried.",
+  "canonical_prevention_artifact": [
+    "backend/utils/llm/provider_route_errors.py",
+    "backend/tests/unit/test_notes_route_exclusion_fallback.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/llm/provider_route_errors.py",
+    "backend/utils/llm/conversation_processing.py",
+    "backend/tests/unit/test_notes_route_exclusion_fallback.py"
+  ],
+  "status": "open"
+}

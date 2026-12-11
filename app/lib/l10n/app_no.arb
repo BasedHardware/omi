@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "Kalendertilgang er slått av. Slå den på i Innstillinger.",
     "deviceCalendarNoCalendars": "Ingen kalendere på denne enheten.",
     "deviceCalendarOnThisDevice": "På denne enheten",
-    "deviceCalendarSynced": "Kalenderen er synkronisert"
+    "deviceCalendarSynced": "Kalenderen er synkronisert",
+    "paywallTrialMonthlyNoTrial": "Ingen gratis prøveperiode",
+    "paywallTrialChargedToday": "{price}, trekkes i dag",
+    "paywallPlanHeadline": "Dette får du med Omi Pro."
 }

@@ -17260,4 +17260,15 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ক্যালেন্ডার সিঙ্ক হয়েছে';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'কোনো ফ্রি ট্রায়াল নেই';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, আজই চার্জ হবে';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro-তে আপনি যা পাবেন।';
 }

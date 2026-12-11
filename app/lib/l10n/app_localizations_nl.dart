@@ -17324,4 +17324,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Agenda gesynchroniseerd';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Geen gratis proefperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, vandaag afgeschreven';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Dit krijg je met Omi Pro.';
 }

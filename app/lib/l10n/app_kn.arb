@@ -12675,5 +12675,8 @@
     "deviceCalendarAccessOff": "ಕ್ಯಾಲೆಂಡರ್ ಪ್ರವೇಶವು ಆಫ್ ಆಗಿದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಅದನ್ನು ಆನ್ ಮಾಡಿ.",
     "deviceCalendarNoCalendars": "ಈ ಸಾಧನದಲ್ಲಿ ಕ್ಯಾಲೆಂಡರ್‌ಗಳಿಲ್ಲ.",
     "deviceCalendarOnThisDevice": "ಈ ಸಾಧನದಲ್ಲಿ",
-    "deviceCalendarSynced": "ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ"
+    "deviceCalendarSynced": "ಕ್ಯಾಲೆಂಡರ್ ಸಿಂಕ್ ಆಗಿದೆ",
+    "paywallTrialMonthlyNoTrial": "ಉಚಿತ ಟ್ರಯಲ್ ಇಲ್ಲ",
+    "paywallTrialChargedToday": "{price}, ಇಂದೇ ಶುಲ್ಕ",
+    "paywallPlanHeadline": "Omi Pro ನೊಂದಿಗೆ ನಿಮಗೆ ಸಿಗುವುದು ಇದು."
 }

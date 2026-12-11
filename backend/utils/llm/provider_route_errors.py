@@ -1,0 +1,180 @@
+"""Provider routing dead ends: the account's data policy leaves no endpoint.
+
+OpenRouter answers a request whose every eligible endpoint was excluded by the
+account's privacy/data setting with a 404 *before* any model runs. The response
+carries the exclusion in machine-readable metadata, so it is distinguishable
+from a missing model or a pre-route gateway: repeating the same request can
+never succeed, while another model on the same account still can.
+
+This module owns that classification (bounded and content-free) and the single
+reroute the notes lane may make. It never reads or logs request content.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+from utils.llm.model_config import BYOK_OPENROUTER_ZDR_NOTES_MODEL
+
+logger = logging.getLogger(__name__)
+
+# OpenRouter's machine-readable reason for an endpoint removed by the account's
+# zero-data-retention setting. The legacy guardrail wording below is the same
+# dead end and arrives with the same 404, so both are one route-excluded class.
+ZDR_ACCOUNT_REASON = 'zdr-violation-by-account'
+GUARDRAIL_ROUTE_REASON = 'endpoint-policy-excluded'
+_ROUTE_EXCLUDED_MESSAGE_MARKERS = (
+    'endpoints out of',
+    'matching your guardrail restrictions and data policy',
+)
+OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
+
+
+@dataclass(frozen=True)
+class RouteExclusion:
+    """A route the provider refused before running any model."""
+
+    reason: str
+    excluded_endpoints: int
+
+
+def _response_body(error: object) -> Mapping[str, Any] | None:
+    body = getattr(error, 'body', None)
+    if isinstance(body, Mapping):
+        return body
+    response = getattr(error, 'response', None)
+    if response is None:
+        return None
+    try:
+        payload = response.json()
+    except Exception:
+        return None
+    return payload if isinstance(payload, Mapping) else None
+
+
+def _error_detail(body: Mapping[str, Any]) -> Mapping[str, Any]:
+    detail = body.get('error')
+    return detail if isinstance(detail, Mapping) else body
+
+
+def provider_route_exclusion(error: BaseException) -> RouteExclusion | None:
+    """Classify an OpenRouter "no endpoint this account may use" 404.
+
+    Returns None for every other failure. A 404 that names a missing model, or a
+    bare gateway 404, is a different problem; folding it into this class would
+    hide real misconfiguration behind a silent retry.
+    """
+    if getattr(error, 'status_code', None) != 404:
+        return None
+    body = _response_body(error)
+    if body is None:
+        return None
+    detail = _error_detail(body)
+    metadata = detail.get('metadata')
+    reason = ''
+    excluded_endpoints = 0
+    if isinstance(metadata, Mapping):
+        reasons = metadata.get('ineligibility_reasons')
+        if isinstance(reasons, list):
+            for entry in reasons:
+                if not isinstance(entry, Mapping):
+                    continue
+                if entry.get('reason') != ZDR_ACCOUNT_REASON:
+                    continue
+                reason = ZDR_ACCOUNT_REASON
+                count = entry.get('endpoint_count')
+                if isinstance(count, int) and not isinstance(count, bool):
+                    excluded_endpoints = count
+                break
+    if not reason:
+        message = detail.get('message')
+        text = message.casefold() if isinstance(message, str) else ''
+        if all(marker in text for marker in _ROUTE_EXCLUDED_MESSAGE_MARKERS):
+            reason = GUARDRAIL_ROUTE_REASON
+    if not reason:
+        return None
+    return RouteExclusion(reason=reason, excluded_endpoints=excluded_endpoints)
+
+
+def _model_name(model: object) -> str | None:
+    for attribute in ('model_name', 'model'):
+        value = getattr(model, attribute, None)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _openrouter_base_url(model: object) -> str | None:
+    for attribute in ('openai_api_base', 'openai_api_base_url'):
+        value = getattr(model, attribute, None)
+        if isinstance(value, str) and value:
+            return value.rstrip('/')
+    return None
+
+
+def zdr_eligible_notes_model(model: Any) -> Any | None:
+    """Copy an OpenRouter notes client onto a model whose endpoints may be ZDR.
+
+    The BYOK OpenRouter fallback model is a Google model whose only endpoint is
+    Google AI Studio, and an account that enforces ZDR excludes it. The copy
+    stays on the same user key and transport; it only asks a non-Google model
+    that keeps a ZDR-eligible endpoint under every model-group ZDR scope.
+    """
+    if _openrouter_base_url(model) != OPENROUTER_BASE_URL:
+        return None
+    name = _model_name(model)
+    if name is None or name == BYOK_OPENROUTER_ZDR_NOTES_MODEL:
+        return None
+    model_copy = getattr(model, 'model_copy', None)
+    if not callable(model_copy):
+        return None
+    return model_copy(update={'model_name': BYOK_OPENROUTER_ZDR_NOTES_MODEL})
+
+
+def _record_reroute(outcome: str) -> None:
+    # Lazy import: this module is on the notes path, and the fallback emitter
+    # pulls the metrics/counter package.
+    from utils.observability.fallback import record_fallback
+
+    record_fallback(
+        component='conversation_notes',
+        from_mode='provider_route',
+        to_mode='zdr_eligible_model',
+        reason='provider_route_excluded',
+        outcome=outcome,
+    )
+
+
+async def invoke_notes_model_with_route_fallback(model: Any, messages: list[Any]) -> Any:
+    """Ask the notes model; reroute once when the provider refuses the route.
+
+    The retry reuses the same prompt and the same user account, so no content
+    moves to a different payer. A failed reroute raises the original provider
+    error, exactly like the un-rerouted call.
+    """
+    try:
+        return await model.ainvoke(messages)
+    except Exception as error:
+        exclusion = provider_route_exclusion(error)
+        if exclusion is None:
+            raise
+        fallback = zdr_eligible_notes_model(model)
+        if fallback is None:
+            raise
+        logger.warning(
+            'notes route excluded by the provider account data policy; retrying on a ZDR-eligible model: '
+            'provider=openrouter excluded_reason=%s excluded_endpoints=%d model=%s fallback_model=%s',
+            exclusion.reason,
+            exclusion.excluded_endpoints,
+            _model_name(model),
+            _model_name(fallback),
+        )
+        try:
+            reply = await fallback.ainvoke(messages)
+        except Exception:
+            _record_reroute('exhausted')
+            raise
+        _record_reroute('recovered')
+        return reply

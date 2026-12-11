@@ -5169,5 +5169,8 @@
     "deviceCalendarAccessOff": "カレンダーへのアクセスがオフです。設定で有効にしてください。",
     "deviceCalendarNoCalendars": "このデバイスにカレンダーがありません。",
     "deviceCalendarOnThisDevice": "このデバイス",
-    "deviceCalendarSynced": "カレンダーを同期しました"
+    "deviceCalendarSynced": "カレンダーを同期しました",
+    "paywallTrialMonthlyNoTrial": "無料トライアルなし",
+    "paywallTrialChargedToday": "{price}、本日請求",
+    "paywallPlanHeadline": "Omi Proでできること。"
 }
