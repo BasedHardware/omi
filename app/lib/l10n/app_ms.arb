@@ -4901,7 +4901,7 @@
     "pairingRemoveDevice": "Alih Keluar daripada Omi",
     "pairingRemoveDeviceFailed": "Tidak dapat mengalih keluar peranti ini. Cuba lagi atau alih keluarnya melalui Tetapan > Omi > Aksesori.",
     "pairingPairNewDevice": "Padankan Peranti Baharu",
-    "pairingNewDeviceHint": "Tiada dalam senarai? Hidupkan peranti, dekatkannya dengan telefon anda, kemudian padankan sebagai peranti baharu.",
+    "pairingNewDeviceHint": "Peranti yang telah disediakan pada telefon ini disenaraikan di atas dan tidak akan muncul apabila anda memadankan peranti baharu. Tiada dalam senarai? Hidupkan peranti, pegang berhampiran telefon anda, kemudian padankan.",
     "voiceSetupTitle": "Ajar Omi mengenali suara",
     "voiceSetupProgress": "{done}/{total} selesai",
     "voiceSetupReadyTitle": "Pengecaman suara dihidupkan",

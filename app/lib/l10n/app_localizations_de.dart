@@ -16411,7 +16411,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nicht aufgelistet? Schalte es ein, halte es in die Nähe deines Smartphones und kopple es dann als neues Gerät.';
+      'Bereits auf diesem Telefon eingerichtete Geräte sind oben aufgeführt und werden nicht angezeigt, wenn Sie ein neues koppeln. Nicht aufgeführt? Schalten Sie es ein, halten Sie es in die Nähe Ihres Telefons und koppeln Sie es dann.';
 
   @override
   String get voiceSetupTitle => 'Bring Omi bei, Stimmen zu erkennen';
