@@ -77,8 +77,6 @@ func invalid(violations []rules.Violation) *apix.Error {
 
 func decodeNothing(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil }
 
-func decodeFolderID(in apix.Input) (string, *apix.Error) { return in.Path("folder_id"), nil }
-
 func decodeCreate(in apix.Input) (Draft, *apix.Error) {
 	draft, violations := rules.DecodeCreate(in.Body)
 	return draft, invalid(violations)

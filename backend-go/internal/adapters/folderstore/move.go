@@ -13,6 +13,7 @@ import (
 // member is one conversation read for a move: where it is and the version the move must
 // still find when it writes.
 type member struct {
+	id      string
 	ref     docstore.Ref
 	version time.Time
 	facts   rules.Member
@@ -45,12 +46,12 @@ func readMember(tx *docstore.Tx, owner, id string, bulk bool) (member, error) {
 		return member{}, folders.ErrConversationLocked
 	case rules.MoveAllowed:
 	}
-	return member{ref: ref, version: version, facts: rules.MemberOf(fields)}, nil
+	return member{id: id, ref: ref, version: version, facts: rules.MemberOf(fields)}, nil
 }
 
 // readRecounts reads every folder a move recounts and its member count. A folder that no
 // longer exists is skipped: a conversation may point at a folder deleted long ago.
-func readRecounts(tx *docstore.Tx, owner string, plan []rules.Recount, target string, targetFields map[string]any) ([]recount, error) {
+func readRecounts(ctx context.Context, tx *docstore.Tx, owner string, plan []rules.Recount, target string, targetFields map[string]any) ([]recount, error) {
 	result := make([]recount, 0, len(plan))
 	for _, rule := range plan {
 		ref, err := folderRef(owner, rule.Folder)
@@ -68,7 +69,7 @@ func readRecounts(tx *docstore.Tx, owner string, plan []rules.Recount, target st
 				continue
 			}
 		}
-		count, err := countMembers(tx, owner, rule.Folder)
+		count, err := countMembers(ctx, tx, owner, rule.Folder)
 		if err != nil {
 			return nil, err
 		}
@@ -80,16 +81,19 @@ func readRecounts(tx *docstore.Tx, owner string, plan []rules.Recount, target st
 // writeMove stages the membership change and the folder counts it implies. Each
 // conversation is written at the version read, so a concurrent writer of the same
 // conversation makes Firestore abort and re-run the transaction, never lose either write.
-func writeMove(tx *docstore.Tx, members []member, target *string, recounts []recount) error {
+func (s *Store) writeMove(tx *docstore.Tx, owner string, members []member, target *string, recounts []recount) error {
 	var stored any
 	if target != nil {
 		stored = *target
 	}
 	for _, moved := range members {
 		fields := map[string]any{"folder_id": stored, "folder_user_set": true}
-		if err := tx.UpdateAtVersion(moved.ref, fields, moved.version); err != nil {
+		if err := s.updateMember(tx, owner, moved.id, moved.ref, moved.version, fields); err != nil {
 			return err
 		}
+	}
+	if err := s.invalidateHome(tx, owner); err != nil {
+		return err
 	}
 	for _, folder := range recounts {
 		fields := map[string]any{"conversation_count": folder.count + folder.rule.Delta,
@@ -136,11 +140,11 @@ func (s *Store) Move(ctx context.Context, call apix.Call, conversationID string,
 				return err
 			}
 		}
-		recounts, err := readRecounts(tx, owner, rules.SingleMove(moved.facts, targetID), targetID, targetFields)
+		recounts, err := readRecounts(ctx, tx, owner, rules.SingleMove(moved.facts, targetID), targetID, targetFields)
 		if err != nil {
 			return err
 		}
-		return writeMove(tx, []member{moved}, target, recounts)
+		return s.writeMove(tx, owner, []member{moved}, target, recounts)
 	})
 }
 
@@ -171,12 +175,12 @@ func (s *Store) BulkMove(ctx context.Context, call apix.Call, target string, ids
 			}
 			members, facts = append(members, moved), append(facts, moved.facts)
 		}
-		recounts, err := readRecounts(tx, owner, rules.BulkMove(facts, target), target, targetFields)
+		recounts, err := readRecounts(ctx, tx, owner, rules.BulkMove(facts, target), target, targetFields)
 		if err != nil {
 			return err
 		}
 		movedCount = len(members)
-		return writeMove(tx, members, &target, recounts)
+		return s.writeMove(tx, owner, members, &target, recounts)
 	})
 	if err != nil {
 		return 0, err
