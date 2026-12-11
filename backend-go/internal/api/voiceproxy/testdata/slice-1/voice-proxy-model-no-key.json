@@ -1,0 +1,29 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "voice-proxy",
+  "id": "voice-proxy-model-no-key",
+  "rules": [
+    "vp-modelpick"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "id_seed": 1,
+    "firestore": {},
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/auto/model-pick",
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-voice-proxy"
+      ]
+    ]
+  },
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "then": null
+}

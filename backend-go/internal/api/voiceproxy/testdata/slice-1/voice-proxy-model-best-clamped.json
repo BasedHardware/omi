@@ -1,0 +1,65 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "voice-proxy",
+  "id": "voice-proxy-model-best-clamped",
+  "rules": [
+    "vp-modelpick"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "id_seed": 1,
+    "firestore": {},
+    "redis": {},
+    "providers": [
+      {
+        "lane": "artificialanalysis",
+        "match": {
+          "method": "GET",
+          "path": "/api/v2/data/llms/models"
+        },
+        "respond": {
+          "status": 200,
+          "json": {
+            "data": [
+              {
+                "slug": "gpt-5-low",
+                "evaluations": {
+                  "artificial_analysis_intelligence_index": 5
+                },
+                "median_output_tokens_per_second": 5
+              },
+              {
+                "id": "GPT-5-high",
+                "evaluations": {
+                  "artificial_analysis_intelligence_index": 110
+                },
+                "median_output_tokens_per_second": 300
+              },
+              {
+                "name": "Gemini-3-5-Flash",
+                "evaluations": {
+                  "artificial_analysis_intelligence_index": " -10 "
+                },
+                "median_output_tokens_per_second": "-20"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/auto/model-pick",
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-voice-proxy"
+      ]
+    ]
+  },
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "then": null
+}
