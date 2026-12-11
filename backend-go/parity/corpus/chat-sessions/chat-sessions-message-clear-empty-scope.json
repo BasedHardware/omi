@@ -1,0 +1,83 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat/messages/keep": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "keep"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message keep"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-message-clear-empty-scope",
+  "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "messages.clear"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted_count": 0,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": null,
+    "method": "DELETE",
+    "path": "/v2/desktop/messages",
+    "query": [
+      [
+        "app_id",
+        "empty-app"
+      ]
+    ]
+  }
+}

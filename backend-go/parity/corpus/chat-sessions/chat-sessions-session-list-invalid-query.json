@@ -1,0 +1,100 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-session-list-invalid-query",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "sessions.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "ctx": {
+            "le": 500
+          },
+          "input": "501",
+          "loc": [
+            "query",
+            "limit"
+          ],
+          "msg": "Input should be less than or equal to 500",
+          "type": "less_than_equal"
+        },
+        {
+          "ctx": {
+            "ge": 0
+          },
+          "input": "-1",
+          "loc": [
+            "query",
+            "offset"
+          ],
+          "msg": "Input should be greater than or equal to 0",
+          "type": "greater_than_equal"
+        },
+        {
+          "input": "maybe",
+          "loc": [
+            "query",
+            "starred"
+          ],
+          "msg": "Input should be a valid boolean, unable to interpret input",
+          "type": "bool_parsing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v2/chat-sessions",
+    "query": [
+      [
+        "limit",
+        "501"
+      ],
+      [
+        "offset",
+        "-1"
+      ],
+      [
+        "starred",
+        "maybe"
+      ]
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 {
+  "expect_go": null,
   "given": {
     "clock": "2026-01-02T03:04:05Z",
     "firestore": {
@@ -54,11 +55,58 @@
   },
   "id": "chat-sessions-message-clear",
   "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
   "rules": [
     "messages.clear"
   ],
   "schema": "parity-case/v1",
-  "then": null,
+  "then": {
+    "body": {
+      "deleted_count": 1,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 1,
+      "firestore_reads": 6,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-chat": {
+        "fields": {
+          "chat_context_generation": {
+            "integerValue": "4"
+          }
+        }
+      },
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "message_count": {
+            "integerValue": "0"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "shaped_context_revision": {
+            "integerValue": "1"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/m1": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
   "unit": "chat-sessions",
   "when": {
     "headers": [

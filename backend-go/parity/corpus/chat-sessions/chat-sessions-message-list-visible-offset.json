@@ -1,0 +1,221 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat/messages/a-return": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "a-return"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message a-return"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/b-skip": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "b-skip"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message b-skip"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/older": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:03:05Z"
+          },
+          "id": {
+            "stringValue": "older"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message older"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/y-reported": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:05:05Z"
+          },
+          "id": {
+            "stringValue": "y-reported"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "reported": {
+            "booleanValue": true
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message y-reported"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/z-automatic": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:05:05Z"
+          },
+          "id": {
+            "stringValue": "z-automatic"
+          },
+          "message_source": {
+            "stringValue": "proactive_notification"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message z-automatic"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-message-list-visible-offset",
+  "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "messages.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_id": null,
+        "chart_data": null,
+        "chat_session_id": "s1",
+        "client_message_id": null,
+        "content_blocks": [],
+        "created_at": "2026-01-02T03:04:05Z",
+        "data_protection_level": null,
+        "evidence": null,
+        "files": [],
+        "files_id": [],
+        "from_external_integration": false,
+        "id": "a-return",
+        "journal_revision": null,
+        "langsmith_run_id": null,
+        "memories": [],
+        "memories_id": [],
+        "message_source": null,
+        "metadata": null,
+        "plugin_id": null,
+        "prompt_commit": null,
+        "prompt_name": null,
+        "rating": null,
+        "report_reason": null,
+        "reported": false,
+        "sender": "human",
+        "session_id": null,
+        "text": "Synthetic message a-return",
+        "type": "text"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 8,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v2/desktop/messages",
+    "query": [
+      [
+        "limit",
+        "1"
+      ],
+      [
+        "offset",
+        "1"
+      ]
+    ]
+  }
+}

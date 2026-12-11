@@ -1,0 +1,142 @@
+{
+  "cases": [
+    {
+      "id": "chat-sessions-message-clear-empty-scope",
+      "sha256": "96b58874e5c90c4be4696d1c9d4ea51a311c0e1c796524eff213909b92c78d95"
+    },
+    {
+      "id": "chat-sessions-message-clear-session-precedence",
+      "sha256": "aaeb8bab25a7e14bff2bbd241255197db15f88a6d326a7caa55e801dabd83049"
+    },
+    {
+      "id": "chat-sessions-message-clear",
+      "sha256": "9c353c72d1f06f73679195bf7e2729b0fdc1e5fe70df6acd664476710844258b"
+    },
+    {
+      "id": "chat-sessions-message-count-empty",
+      "sha256": "15e8b9ec8169cec10ba828cc6976b4d29e2d8e3508176e630ebcf0773f2706e7"
+    },
+    {
+      "id": "chat-sessions-message-count-missing-auth",
+      "sha256": "57f4097595f35155ef6d08a15a2b9cbb107d43b3faac2c37151ca980b46186a5"
+    },
+    {
+      "id": "chat-sessions-message-count",
+      "sha256": "03ef37e6d797fdcbbec83ed753cc994bcba06ed61feddf2bfa00960675ad1b6d"
+    },
+    {
+      "id": "chat-sessions-message-list-encrypted-and-plain",
+      "sha256": "6a87a231c8944bfc1cdddac130b76d78be89d68fbd2b5ca2d392c4c9577e28fe"
+    },
+    {
+      "id": "chat-sessions-message-list-enhanced-empty",
+      "sha256": "053299361505ae1c13be2634ff9e2f28abed73d106931cfb80ea1496991a4320"
+    },
+    {
+      "id": "chat-sessions-message-list-visible-offset",
+      "sha256": "5b3f66046e79836426c64268d38e81fef864bf23f2754dcc41189eefa5fff067"
+    },
+    {
+      "id": "chat-sessions-message-list",
+      "sha256": "2695a32fa4d7aec8dcea20a7d0fccd0f53cda4187282a6321b04b015148545b2"
+    },
+    {
+      "id": "chat-sessions-message-reconcile-deleting",
+      "sha256": "f22637119f2e9a421644910162499c5df39bbea58cf5286227f69e32a1a95855"
+    },
+    {
+      "id": "chat-sessions-message-reconcile-foreign-cursor",
+      "sha256": "d2ce66cc22e8fe284c4d44d2bcccc288de216b70071cbe0beeffe4165e4f51a6"
+    },
+    {
+      "id": "chat-sessions-message-reconcile-invalid-query",
+      "sha256": "2c1d0b623cd1cd6a3db324b5645fd586b43f1ec8ad5b152f988bedb801dcd6fa"
+    },
+    {
+      "id": "chat-sessions-message-reconcile-out-of-scope",
+      "sha256": "a34e7a2a50ecdd9c77301fc8ca132211d010204850ef604422a23561b06a4d90"
+    },
+    {
+      "id": "chat-sessions-message-reconcile-tail",
+      "sha256": "2fc7868578c858872affc5574db5289368d48ec91ad35cb37bc5e44da7f8b46f"
+    },
+    {
+      "id": "chat-sessions-message-reconcile-tied-cursor",
+      "sha256": "fb78812ebfa14734bba1c992c83901158dfd06706ff8ad02b625e0e7d1df6c9c"
+    },
+    {
+      "id": "chat-sessions-message-reconcile",
+      "sha256": "d855bd98cadb0d8d263fbd505618fbe8b9a761f02d2cc581af498830c28269a1"
+    },
+    {
+      "id": "chat-sessions-session-create-deleting",
+      "sha256": "0208948bc47dc50851d06bdd68270586e01eabc21455188c352ed3071c149b68"
+    },
+    {
+      "id": "chat-sessions-session-create-explicit-title",
+      "sha256": "c346f647ed644f75e73a553ccdfc3162345d9f0ba70e6e60c30c3b651abb1e4c"
+    },
+    {
+      "id": "chat-sessions-session-create-invalid-fields",
+      "sha256": "cdcdaec55216c190ba28becd3fd917f7748a466a0e80a87fcd8b7a8400a39234"
+    },
+    {
+      "id": "chat-sessions-session-create",
+      "sha256": "d5be1acd777e91b91fd21fde4fd6b3375cf34d5e320c440d22044bcc74ec642f"
+    },
+    {
+      "id": "chat-sessions-session-delete-absent",
+      "sha256": "85edcf59f84e11821628f8c7431e0ac0e8a85e7ef018bc3bb4b0997c89bcf1da"
+    },
+    {
+      "id": "chat-sessions-session-delete-cascade",
+      "sha256": "30b414504f52bfdcb36a53277844d7421fa339d73dcdb604e9c1a007efed2f62"
+    },
+    {
+      "id": "chat-sessions-session-get-absent",
+      "sha256": "b267e3d4dd5a004dfad061df4c3b62aa0e05007cc5f744e455b1d939e7d4e94a"
+    },
+    {
+      "id": "chat-sessions-session-get-legacy",
+      "sha256": "29620ecf69d56b51fa119ac3656566eee2d30594a941fda0781850041ddf9c0c"
+    },
+    {
+      "id": "chat-sessions-session-list-invalid-query",
+      "sha256": "23f3262f68005bfacab5071f2a0ed275db50011fc2579fa3819a5582f9a28f8e"
+    },
+    {
+      "id": "chat-sessions-session-list-starred-offset",
+      "sha256": "bdc447f3598902db6830e35ff106beee22e588c803cf4d545bab1793deb5f1b7"
+    },
+    {
+      "id": "chat-sessions-session-list",
+      "sha256": "28f28396062a51acee1fe829151d51e20f4210ab5d554303f00a18ca87c7498c"
+    },
+    {
+      "id": "chat-sessions-session-patch-absent",
+      "sha256": "f362c9ac40e9067e7b1c817b94ef3b02c8e2d7e488ccacf071593d7c44e2f6a8"
+    },
+    {
+      "id": "chat-sessions-session-patch-explicit-false",
+      "sha256": "a0a6d980d04e681283cb93771b639d700f318d98b40d5c1e6801f5d4ca3ecb11"
+    },
+    {
+      "id": "chat-sessions-session-patch",
+      "sha256": "892f305f83b4d9f437b848e0a76b17ba6c70d161ced23be341f261492b0340d8"
+    }
+  ],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/channel_visibility.py": "7a8d35f7c8fe5e6b5d62c5296a9dc01bba23f00b79f9d978ce8733cf83482430",
+    "backend/database/chat.py": "78fdae3a24ff6a7ce812c5c1db85e6edf7e12317ce746f5f8068f59f22135976",
+    "backend/database/chat_context_mutations.py": "8301e697c6d98355da7c47f3c0a772668bf011ee290055954f196065d71f7ab9",
+    "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
+    "backend/routers/chat_sessions.py": "b349079fdb2d7bb00fb22a767017003dd52db420abc8b3d71686c8c787aec915",
+    "backend/utils/encryption.py": "f36200f376a48c82aedf1a973a212aa087b32227af660eb03e1464351d5c9d96"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chat-sessions"
+}

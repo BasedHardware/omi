@@ -1,0 +1,247 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat": {
+        "fields": {
+          "chat_context_generation": {
+            "integerValue": "9"
+          }
+        }
+      },
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "message_count": {
+            "integerValue": "1"
+          },
+          "message_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "stored-id"
+                },
+                {
+                  "stringValue": "doc-id"
+                },
+                {
+                  "stringValue": "keep"
+                }
+              ]
+            }
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "preview": {
+            "stringValue": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界"
+          },
+          "shaped_context": {
+            "mapValue": {
+              "fields": {
+                "cached": {
+                  "booleanValue": true
+                }
+              }
+            }
+          },
+          "shaped_context_revision": {
+            "integerValue": "4"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/doc-id": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "plugin_id": {
+            "stringValue": "app-two"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/m1": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "stored-id"
+          },
+          "plugin_id": {
+            "stringValue": "app-one"
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/unrelated": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s2"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "unrelated"
+          },
+          "plugin_id": {
+            "stringValue": "app-other"
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message unrelated"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      },
+      "users/uid-test-other/messages/unrelated": {
+        "fields": {
+          "chat_session_id": {
+            "stringValue": "s1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "id": {
+            "stringValue": "unrelated"
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "sender": {
+            "stringValue": "human"
+          },
+          "text": {
+            "stringValue": "Synthetic message unrelated"
+          },
+          "type": {
+            "stringValue": "text"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-message-clear-session-precedence",
+  "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "messages.clear"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "deleted_count": 2,
+      "status": "ok"
+    },
+    "cost": {
+      "firestore_deletes": 2,
+      "firestore_reads": 7,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-chat": {
+        "fields": {
+          "chat_context_generation": {
+            "integerValue": "10"
+          }
+        }
+      },
+      "users/uid-test-chat/chat_sessions/s1": {
+        "fields": {
+          "message_count": {
+            "integerValue": "0"
+          },
+          "message_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "keep"
+                }
+              ]
+            }
+          },
+          "plugin_id": {
+            "nullValue": null
+          },
+          "preview": {
+            "nullValue": null
+          },
+          "shaped_context_revision": {
+            "integerValue": "5"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-chat/messages/doc-id": null,
+      "users/uid-test-chat/messages/m1": null
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": null,
+    "method": "DELETE",
+    "path": "/v2/desktop/messages",
+    "query": [
+      [
+        "session_id",
+        "s1"
+      ],
+      [
+        "app_id",
+        "app-other"
+      ]
+    ]
+  }
+}

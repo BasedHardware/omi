@@ -1,0 +1,186 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-chat/chat_sessions/new": {
+        "fields": {
+          "plugin_id": {
+            "stringValue": "app-test"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:05:05Z"
+          }
+        }
+      },
+      "users/uid-test-chat/chat_sessions/old": {
+        "fields": {
+          "plugin_id": {
+            "stringValue": "app-test"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:03:05Z"
+          }
+        }
+      },
+      "users/uid-test-chat/chat_sessions/unstarred": {
+        "fields": {
+          "plugin_id": {
+            "stringValue": "app-test"
+          },
+          "starred": {
+            "booleanValue": false
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:05:05Z"
+          }
+        }
+      },
+      "users/uid-test-chat/chat_sessions/wanted": {
+        "fields": {
+          "app_id": {
+            "stringValue": "app-alias"
+          },
+          "channel": {
+            "stringValue": "telegram"
+          },
+          "channel_link_id": {
+            "stringValue": "link-test"
+          },
+          "message_count": {
+            "nullValue": null
+          },
+          "message_ids": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "legacy"
+                }
+              ]
+            }
+          },
+          "plugin_id": {
+            "stringValue": "app-test"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "surface": {
+            "stringValue": "channel"
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-other/chat_sessions/other": {
+        "fields": {
+          "plugin_id": {
+            "stringValue": "app-test"
+          },
+          "starred": {
+            "booleanValue": true
+          },
+          "title": {
+            "stringValue": "Synthetic title"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:05:05Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "chat-sessions-session-list-starred-offset",
+  "normalize": [],
+  "python": {
+    "commit": "a645d60b0dc025fd8ccf4b6068f199ff3c6a413c",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "sessions.list"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "app_id": "app-alias",
+        "channel": "telegram",
+        "channel_link_id": "link-test",
+        "created_at": "2026-01-02T03:04:05Z",
+        "id": "wanted",
+        "message_count": 1,
+        "plugin_id": "app-alias",
+        "preview": null,
+        "starred": true,
+        "surface": "channel",
+        "title": "Synthetic title",
+        "updated_at": "2026-01-02T03:04:05Z"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "chat-sessions",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-chat"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v2/chat-sessions",
+    "query": [
+      [
+        "app_id",
+        "app-test"
+      ],
+      [
+        "starred",
+        "true"
+      ],
+      [
+        "limit",
+        "1"
+      ],
+      [
+        "offset",
+        "1"
+      ]
+    ]
+  }
+}
