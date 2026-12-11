@@ -218,14 +218,14 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 // target reads the webhook's toggle and stored setting from Redis. A non-empty outcome means
 // there is nothing to send.
 func (w *Webhooks) target(ctx context.Context, uid string, hook Webhook) (string, Outcome, error) {
-	status, ok, err := w.redis.Get(ctx, "users:"+uid+":developer:webhook_status:"+string(hook))
+	status, ok, err := w.redis.Get(ctx, webhookStatusKey(uid, hook))
 	if err != nil {
 		return "", "", err
 	}
 	if !ok || status != "true" {
 		return "", NotConfigured, nil
 	}
-	setting, _, err := w.redis.Get(ctx, "users:"+uid+":developer:webhook:"+string(hook))
+	setting, _, err := w.redis.Get(ctx, webhookSettingKey(uid, hook))
 	if err != nil {
 		return "", "", err
 	}
@@ -238,6 +238,16 @@ func (w *Webhooks) target(ctx context.Context, uid string, hook Webhook) (string
 		return "", NotConfigured, nil
 	}
 	return setting, "", nil
+}
+
+// Python formats a (str, Enum) member as "WebhookType.<name>" in these f-string keys.
+// Keep this spelling local to settings keys; health and DLQ keys use the wire value.
+func webhookStatusKey(uid string, hook Webhook) string {
+	return "users:" + uid + ":developer:webhook_status:WebhookType." + string(hook)
+}
+
+func webhookSettingKey(uid string, hook Webhook) string {
+	return "users:" + uid + ":developer:webhook:WebhookType." + string(hook)
 }
 
 // settle applies Python's post-delivery bookkeeping: breaker, Redis health, auto-disable and
