@@ -15,6 +15,7 @@ import (
 // anything, and none treats null and absent as equal.
 const (
 	ruleServerTime         = "server-timestamp-in-window"
+	ruleSetOrder           = "set-order"
 	ruleGeneratedID        = "generated-id"
 	ruleValidationMessage  = "validation-message"
 	rulePrivacyMemoVersion = "privacy-memo-version"
@@ -36,7 +37,7 @@ func checkRules(t tree) error {
 	if err = json.Unmarshal(data, &file); err != nil {
 		return fmt.Errorf("parity/normalize.json: %w", err)
 	}
-	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true}
+	known := map[string]bool{ruleServerTime: true, ruleGeneratedID: true, ruleSetOrder: true, ruleValidationMessage: true, rulePrivacyMemoVersion: true}
 	for name := range file.Rules {
 		if !known[name] {
 			return fmt.Errorf("parity/normalize.json names rule %q, which tools/parity does not implement", name)
@@ -72,6 +73,18 @@ func (c *caseFile) normalize(want, got *outcome, goWindow window) (*outcome, *ou
 			if want.Status == 422 && got.Status == 422 {
 				want.Body, got.Body = dropValidationWording(want.Body), dropValidationWording(got.Body)
 			}
+		case ruleSetOrder:
+			if len(c.SetOrderPaths) == 0 {
+				return nil, nil, fmt.Errorf("set-order requires set_order_paths")
+			}
+			for _, path := range c.SetOrderPaths {
+				if !strings.HasPrefix(path, "/body") || (path != "/body" && !strings.HasPrefix(path, "/body/")) {
+					return nil, nil, fmt.Errorf("set_order_paths must name arrays under /body: %q", path)
+				}
+				parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+				sortAt(want.Body, parts[1:])
+				sortAt(got.Body, parts[1:])
+			}
 		case ruleGeneratedID:
 			alignGeneratedIDs(want, got)
 		case rulePrivacyMemoVersion:
@@ -83,6 +96,44 @@ func (c *caseFile) normalize(want, got *outcome, goWindow window) (*outcome, *ou
 		}
 	}
 	return want, got, nil
+}
+
+// A wildcard matches array indices or object keys. Missing paths and non-arrays
+// stay intact so the comparator still reports missing fields and type changes.
+func sortAt(node any, parts []string) {
+	if len(parts) == 0 {
+		if array, ok := node.([]any); ok {
+			sort.SliceStable(array, func(i, j int) bool {
+				return sortKey(array[i]) < sortKey(array[j])
+			})
+		}
+		return
+	}
+	switch value := node.(type) {
+	case map[string]any:
+		if parts[0] == "*" {
+			for _, child := range value {
+				sortAt(child, parts[1:])
+			}
+		} else {
+			key := strings.ReplaceAll(strings.ReplaceAll(parts[0], "~1", "/"), "~0", "~")
+			sortAt(value[key], parts[1:])
+		}
+	case []any:
+		for i, child := range value {
+			if parts[0] == "*" || parts[0] == fmt.Sprint(i) {
+				sortAt(child, parts[1:])
+			}
+		}
+	}
+}
+
+func sortKey(value any) string {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprint(value)
+	}
+	return string(data)
 }
 
 func cloneOutcome(o *outcome) *outcome {
@@ -158,13 +209,14 @@ func dropValidationWording(body any) any {
 		}
 		kept = append(kept, map[string]any{"loc": fields["loc"], "type": fields["type"]})
 	}
-	return map[string]any{"detail": kept}
+	object["detail"] = kept
+	return object
 }
 
-var generatedID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`)
+var generatedID = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|\b[0-9a-f]{32}\b`)
 
 // alignGeneratedIDs rewrites Go's generated ids to Python's where the two sides agree on
-// where an id goes. An id is a version 4 UUID. A Go id is bound to the Python id found at
+// where an id goes. An id is a version 4 UUID or lowercase 32-hex token. A Go id is bound to the Python id found at
 // the same place in the response body, then in documents whose paths already match; a
 // document pair left over in the same collection binds the ids in its path. A binding is
 // one to one, so two Go ids can never both become one Python id, and anything unbound stays
@@ -178,7 +230,7 @@ func alignGeneratedIDs(want, got *outcome) {
 			return
 		}
 		for i := range gIDs {
-			if _, bound := bind[gIDs[i]]; !bound && !taken[wIDs[i]] {
+			if _, bound := bind[gIDs[i]]; !bound && !taken[wIDs[i]] && len(wIDs[i]) == len(gIDs[i]) {
 				bind[gIDs[i]], taken[wIDs[i]] = wIDs[i], true
 			}
 		}
@@ -250,7 +302,7 @@ func walkPairs(want, got any, fn func(w, g string)) {
 }
 
 func replaceText(text string, bind map[string]string) string {
-	if len(bind) == 0 || !strings.Contains(text, "-") {
+	if len(bind) == 0 {
 		return text
 	}
 	return generatedID.ReplaceAllStringFunc(text, func(id string) string {

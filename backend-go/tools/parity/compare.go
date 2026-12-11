@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,6 +67,33 @@ func show(value any) string {
 
 func escapePointer(key string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
+}
+
+func (one *caseFile) compare(got *outcome, goWindow window) (*comparison, error) {
+	want := one.Then
+	if one.ExpectGo != nil {
+		want = one.ExpectGo
+	}
+	want, got, err := one.normalize(want, got, goWindow)
+	if err != nil {
+		return nil, err
+	}
+	if len(one.GoOnlyHeaders) > 0 {
+		if want.Headers == nil {
+			want.Headers = map[string]string{}
+		}
+		for name, value := range one.GoOnlyHeaders {
+			lower := strings.ToLower(name)
+			if _, exists := want.Headers[lower]; exists {
+				return nil, fmt.Errorf("go_only_headers overlaps expected header %q", lower)
+			}
+			want.Headers[lower] = value
+		}
+	}
+	if slices.Contains(one.Rules, "D1") {
+		got.Cost.Reads -= got.Cost.FenceReads
+	}
+	return compareOutcome(want, got), nil
 }
 
 // compareOutcome compares everything a case observes: response, changed documents, ordered

@@ -125,9 +125,11 @@ func rowMatches(row providerRow, method, path string, query url.Values, raw []by
 			return false
 		}
 	}
-	for name, value := range row.Match.Query {
-		if !slices.Contains(query[name], value) {
-			return false
+	for _, fields := range []map[string]string{row.Match.Query, row.Match.QueryContains} {
+		for name, value := range fields {
+			if !slices.Contains(query[name], value) {
+				return false
+			}
 		}
 	}
 	return true

@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 )
 
 // comparatorMutation is one way an observation can be wrong that the comparator must
@@ -36,6 +37,35 @@ func appliers() map[string]func(o *outcome, c *caseFile) bool {
 		"missing-to-null":       missingToNull,
 		"double-read-count":     func(o *outcome, _ *caseFile) bool { o.Cost.Reads *= 2; return o.Cost.Reads > 0 },
 		"remove-fence-refusal":  removeFenceRefusal,
+		"drop-set-member": func(o *outcome, c *caseFile) bool {
+			if c.ID != "selftest-synthetic-normalization" {
+				return false
+			}
+			body, ok := o.Body.(map[string]any)
+			if !ok {
+				return false
+			}
+			body["members"] = []any{"a"}
+			return true
+		},
+		"change-go-only-header": func(o *outcome, c *caseFile) bool {
+			for name := range c.GoOnlyHeaders {
+				o.Headers[strings.ToLower(name)] += "-changed"
+				return true
+			}
+			return false
+		},
+		"malform-generated-id": func(o *outcome, c *caseFile) bool {
+			if c.ID != "selftest-synthetic-normalization" {
+				return false
+			}
+			body, ok := o.Body.(map[string]any)
+			if !ok {
+				return false
+			}
+			body["id"] = strings.Repeat("g", 32)
+			return true
+		},
 	}
 }
 
@@ -172,6 +202,15 @@ func syntheticCases() []*caseFile {
 				FirestoreAfter: map[string]any{}, Cost: cost{Reads: 1},
 			},
 		},
+		{
+			ID:            "selftest-synthetic-normalization",
+			Normalize:     []string{ruleSetOrder, ruleGeneratedID},
+			SetOrderPaths: []string{"/body/members"},
+			GoOnlyHeaders: map[string]string{"X-Omi-Catalog-Age": "0"},
+			Then: &outcome{Status: 200, Body: map[string]any{
+				"members": []any{"a", "b"}, "id": strings.Repeat("a", 32),
+			}},
+		},
 	}
 }
 
@@ -187,17 +226,34 @@ func selftest(cases []*caseFile, mutations []comparatorMutation) (map[string]*mu
 		counts[m.ID] = &mutationCount{}
 	}
 	for _, one := range cases {
-		if clean := compareOutcome(one.Then, cloneOutcome(one.Then)); len(clean.differences) != 0 {
-			missed = append(missed, one.ID+": the unmutated case differs from itself at "+clean.differences[0].Pointer)
+		base := one.Then
+		if one.ExpectGo != nil {
+			base = one.ExpectGo
+		}
+		baseline := cloneOutcome(base)
+		if baseline.Headers == nil {
+			baseline.Headers = map[string]string{}
+		}
+		for name, value := range one.GoOnlyHeaders {
+			baseline.Headers[strings.ToLower(name)] = value
+		}
+		if one.ID == "selftest-synthetic-normalization" {
+			baseline.Body = map[string]any{"members": []any{"b", "a"}, "id": strings.Repeat("b", 32)}
+		}
+		goWindow := window{from: time.Time{}, to: time.Time{}}
+		clean, err := one.compare(baseline, goWindow)
+		if err != nil || len(clean.differences) != 0 {
+			missed = append(missed, one.ID+": the unmutated case did not compare cleanly")
 			continue
 		}
 		for _, m := range mutations {
-			mutated := cloneOutcome(one.Then)
+			mutated := cloneOutcome(baseline)
 			if !apply[m.ID](mutated, one) {
 				continue
 			}
 			counts[m.ID].applied++
-			if reports(compareOutcome(one.Then, mutated), m.Expect) {
+			compared, err := one.compare(mutated, goWindow)
+			if err == nil && reports(compared, m.Expect) {
 				counts[m.ID].detected++
 				continue
 			}
