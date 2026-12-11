@@ -57,7 +57,7 @@
     "headers": [
       [
         "authorization",
-        "Bearer parity-test-admin-key:uid-test-1"
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
       ]
     ],
     "json": {
