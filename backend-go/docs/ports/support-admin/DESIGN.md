@@ -220,7 +220,7 @@ Cost per request in Go, business I/O only: each operator request adds 2 audit wr
 | SA-D12 | Stored actor `admin:<key id>/<actor>`; no key-hash prefix | `fairuse-reset-actor` |
 | SA-D13 | `support_actions` records omit `args_digest`; arguments are kept as clear content-free `attributes` (C4) | `supportadmin-audit-no-args-digest` |
 | SA-D14 | Slice 2 writes to a target whose directory plane is not the data plane → 503 `target_plane_unsupported` (C6) | `fairuse-set-stage-cross-plane` |
-| SA-D15 | `support_audit_log` rows omit `email_sha256` (C7) | `support-lookup-audit-no-email-hash` |
+| SA-D15 | `support_audit_log` rows omit `email_sha256` (C7) | `support-admin-support-lookup-audit-no-email-hash` |
 
 Every departure is stricter than Python or replaces an internal value. None changes a success body.
 
