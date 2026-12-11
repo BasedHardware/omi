@@ -75,12 +75,21 @@ type Attempt struct {
 	DeadLetter     bool
 }
 
+// Settlement preserves the original attempt until bookkeeping commits. Legacy
+// receipts have a disposition but no pending work.
+type Settlement struct {
+	Disposition Disposition
+	Pending     *Attempt
+}
+
 // Report includes attempts made in this call, including when Deliver returns an
 // error. Previously settled receipts suppress delivery. A settled receipt
-// contributes to Dropped only if it recorded a rejection.
+// contributes to Dropped only if it recorded a rejection. Recovered contains
+// unconsumed terminal attempts from earlier calls.
 type Report struct {
-	Dropped  bool
-	Attempts []Attempt
+	Dropped   bool
+	Attempts  []Attempt
+	Recovered []Attempt
 }
 
 // Sender sends one external request with the worker's guarded lease.
@@ -91,6 +100,8 @@ type Sender interface {
 // Receipts stores terminal dispositions. Read checks the authoritative owner
 // deletion marker, including when ids is empty.
 type Receipts interface {
-	Read(ctx context.Context, g queue.Guarded, ids []Receipt) (map[Receipt]Disposition, error)
-	Record(ctx context.Context, g queue.Guarded, id Receipt, disposition Disposition) error
+	Read(ctx context.Context, g queue.Guarded, ids []Receipt) (map[Receipt]Settlement, error)
+	Record(ctx context.Context, g queue.Guarded, attempt Attempt) error
+	// Bookkeep consumes one fresh or recovered attempt idempotently.
+	Bookkeep(ctx context.Context, g queue.Guarded, attempt Attempt) error
 }
