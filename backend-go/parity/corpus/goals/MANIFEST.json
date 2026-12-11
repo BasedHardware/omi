@@ -2,190 +2,190 @@
   "cases": [
     {
       "id": "goals-active-list",
-      "sha256": "efb7711e11d62f16936ea20e18196a8498a3199e813e8ccbda7df3181a0fbfb3"
+      "sha256": "6d0f4350a2e82831c7faca9dd61c7fd4c040ed729c5580ca1a46523e0fd51ccb"
     },
     {
       "id": "goals-aggregate",
-      "sha256": "378adec08cd82a9a29b4b9f84bad63d41c32e12bff8bdea4b67bc319546729df"
+      "sha256": "fefcf8a8b58e403d56e976a82faa7fe6dc6623c3d5be84b157f8a83f7b713977"
     },
     {
       "id": "goals-append-evidence-reference",
-      "sha256": "127bb0ce28195a2033517544b4c7eb990a59a06b1c8921d064126355f8bf3016"
+      "sha256": "4aea6ab1eaac78273a0d111a275a92a646e1d629c26a74e6bc642fe7a4f438ea"
     },
     {
       "id": "goals-append-evidence",
-      "sha256": "7e3e05d77b51ad8a3358b96397412a860106e4a28ff68d77b5cbe9e3f67add31"
+      "sha256": "6caa450d180d00fc7312d44e6458e63c3c1d39ac8a1fa752b2bbdf5fbef01da5"
     },
     {
       "id": "goals-append-metric",
-      "sha256": "fb892eef1c6893dc3f8100fbd1b1d5a62b372b68aa5a5e9aed010cbec202822d"
+      "sha256": "229dae886e986e56fc2420569600394ab13b0b7075f963e7af3deeb555557a51"
     },
     {
       "id": "goals-append-missing-metric",
-      "sha256": "b8eca2de4522e73136ccbe45ef99e90aee1966f42cec5623151f346218b50d47"
+      "sha256": "93e211777bcd1fd1ba7c570abf86745ca1aa2ad3fc871901c29bf4ef95c8aee0"
     },
     {
       "id": "goals-append-replay-conflict",
-      "sha256": "2e137b05244a4507a6cfdc4c84c0028e6d9131487701e0666b14f18abb7c0259"
+      "sha256": "00cd7bb14bbc3a3e3e8cff40531385adf563a2aefa5a38a6558567b7497001a2"
     },
     {
       "id": "goals-append-replay",
-      "sha256": "734addb6c83b891e8cfe81be5997be47c06b00481ce2a92e809296a405c04231"
+      "sha256": "36592542d51e62cc0695d8689569aef445b5676e9943fcff3796306fcec7f1ca"
     },
     {
       "id": "goals-bad-date-format",
-      "sha256": "0c1703905f009c0901b65104a83f9ac3611c721fb7b15d84e2e5c725138d7661"
+      "sha256": "e7d60c202870c1a9a2c11d127e3ac8e105b28d492fa6265d488668d355313401"
     },
     {
       "id": "goals-bad-date",
-      "sha256": "7761412bdd5646ae27d562100d24d57296b45e7ca6dc7aec0e7ba86b67d117e8"
+      "sha256": "6d2e77eef0e6f6a0593e440b94408d46ea5d5fdc81de688a99bd7bc541d245a3"
     },
     {
       "id": "goals-canonical-create-bounded-metric",
-      "sha256": "9ce2c68be5eb62f6d1b5ef1f71a53b1215e72ae2bdf050fe74ce99bacc39f374"
+      "sha256": "68e2f83e26872e3191112b2617c6f8e7b042ce0373139174a6adc00deb8051a9"
     },
     {
       "id": "goals-canonical-create",
-      "sha256": "2184df800cef00135284d46703c03543ef69ad67adc34c05e6c66b1ea957c04a"
+      "sha256": "e01d894d576460b28b9b7a9ea2d0b52bb849f538220ec71e82e5ee3f25ff4d9c"
     },
     {
       "id": "goals-canonical-list-ended",
-      "sha256": "3d1a2de6d7851f93e0455e9c5e676dfae0d01a4331a0b6106412c4ecf7f04026"
+      "sha256": "bc4cb87cb1b568ac6bcecb8ec3d8933312591864343550ffbf739149f411e448"
     },
     {
       "id": "goals-canonical-stale",
-      "sha256": "87174f45f1cc42044670a7af77ea219b968f7673eae1cf2f359d118f8d9cb1e7"
+      "sha256": "ab53e8a2f281bf98288209fb99a7fd94355d6dfec9647b859f0ae92a2e78211d"
     },
     {
       "id": "goals-create-deletion-fence",
-      "sha256": "05a125df1d3b5552ee921f5a79e6fcff8a7ae8bda7d4d0baf6ca883df016d782"
+      "sha256": "0ae319d6809de9e0c052e14a4a26d7e546c3f801a7a405c98d87c62abb78c745"
     },
     {
       "id": "goals-create-missing-generation",
-      "sha256": "5f89092aa52d6cf43eb2b87ace90e145ce40ac306e90b6463b352def0ecd39c8"
+      "sha256": "052af5d6bdf7ce918c64265fca0d9942b1b839729620d113ffa389d9deeea4b0"
     },
     {
       "id": "goals-current-empty",
-      "sha256": "fc337471c3e92b8a22462988483e08a2e53e41bee25e845e06ce4bd4fcebcd71"
+      "sha256": "e4e9198e399890a0fb80089b73d297f59edbb5089023d3062ddb006d53a72357"
     },
     {
       "id": "goals-current-focused",
-      "sha256": "659286ac6144f891865da7e26bddbf8167778e04bc60a1b7de8fbfbad422da57"
+      "sha256": "f7c2ca35f706496816a1eb1a1ebd353dd754930f490402f5e1ab0f66e3be1553"
     },
     {
       "id": "goals-current-no-auth",
-      "sha256": "f5c149a49c93e00a775c02f398ac91fb9bbff4ecfd6d7826ab6c600e97154e23"
+      "sha256": "1eccd09d1df5215e364c305a4dbfd37908863f4584cb93e85fc6de5cf92d75d6"
     },
     {
       "id": "goals-daily",
-      "sha256": "4c650aaad25cc10e0882c31f5b1efd190a581ceb0abe6c4b5ed85ea25e7ad44e"
+      "sha256": "27b8a90a1f52cae2efdfecb0c2f0087f0ef3d2795539409f8f05d1d5a51ae22b"
     },
     {
       "id": "goals-detach",
-      "sha256": "8293f8969b340c6331d26789ae7209b18dd014cc9344073848b9fe98cc7e4277"
+      "sha256": "e013b149a696ae523df43900449aa36e6aafa4268e924a6cad884a6a4216f7df"
     },
     {
       "id": "goals-detail-active-thread",
-      "sha256": "fe991d9c99db87a25208672f5bb96dce4c06bfb51dcf721d8f4eb534d45e89f7"
+      "sha256": "42af88ae5d6db8a71f335f84ed976533629eb20e399bf829b9e05d182fc42f2c"
     },
     {
       "id": "goals-detail",
-      "sha256": "e8d51f1bc0f325f68ece409d660e56aa77d392d7d17e9521cdd3a13535f446a9"
+      "sha256": "9fa71bd78b05766850f6216eb430854babe367b5772c329451fd0071526081e3"
     },
     {
       "id": "goals-event-limit-invalid",
-      "sha256": "8fb74bbac80e2fa3bcbb692e5561f8a5cff310be06c6673830c4ef462fb37e50"
+      "sha256": "e1cb1fc72c0754c22a5cb2f42fa1f8f030d2d733119f4f78a9583378b06cb562"
     },
     {
       "id": "goals-event-list",
-      "sha256": "9b49cd905b4d7daf9ad22c4d8a213596eb1ac3e56c1cb21bd11f48c3bb420646"
+      "sha256": "652690ac15295b15206990896340ae1e320dcd1c42a912bc86046b1931463472"
     },
     {
       "id": "goals-focus-free-rank",
-      "sha256": "2e7bc71a4b466ef5ea2bb9e37b365cfa3ef755195ad0045c1428195f940b66ad"
+      "sha256": "86ef23f5e5899b165ffa2e0bce010ddfe4da2b420435de38375517ebc152c284"
     },
     {
       "id": "goals-focus-full",
-      "sha256": "1c529170aa818cd29e69d5aa8e6fd0ab657911bb02e87af6558b70014c4698fc"
+      "sha256": "de9c99d9f9fe119ee61e42787e5d3e8b56f8a05bb0650ac4c92b6028b28de649"
     },
     {
       "id": "goals-focus-occupied",
-      "sha256": "5d5e83a01c61d4251d432617c9e73caf11154e2e666972b7c6ee66c84da2f6df"
+      "sha256": "2495752b2ce67efea2d69c08d8543356f3a0260e8f540e4c17dcba26f61742cf"
     },
     {
       "id": "goals-focus-replacement",
-      "sha256": "a5286a7f84df6a9ae551c1018d5656ecd81608fe74f965f004f91aa64c230190"
+      "sha256": "e14bfe6ecb9db4a12082ea733b53448f4d8e26c9feb4454af215e3a64d4b2fe1"
     },
     {
       "id": "goals-get-legacy",
-      "sha256": "c6799007f61b79abc25b05d4acf444546af7441f383f630bca4b79ad2baf05a7"
+      "sha256": "48734f1206b9c94569af4f3a0fe668c7d46650c21c96ad81e8dde6a3f24e821c"
     },
     {
       "id": "goals-get-missing",
-      "sha256": "f2ad6ac26bc16f0bd9874ff1bbac28c29855abefed0078c58376bb2ccca910c2"
+      "sha256": "53138ec0010ef99531d4a6d604ea1e46e0ea85faef74e13082080a36cfad5592"
     },
     {
       "id": "goals-history",
-      "sha256": "5f13bf9b50258191aa3f2dc51ca175d31e6739edda883c99cdf14d7ec73ed142"
+      "sha256": "b392ece1ba234b1fbdff48941c04cd779d46b3082488805367c891f11de01d8b"
     },
     {
       "id": "goals-legacy-create",
-      "sha256": "ddca3f753a0f006be8fbc05c54e35868cc4319e69f7db67d2d18c3efad7ce017"
+      "sha256": "81718420848fa3c96b7b3572a556b79cdb1becb416dd7e949dc7e6960b9e0823"
     },
     {
       "id": "goals-legacy-delete",
-      "sha256": "5dbc0d036c54980464ed19d1b5c0b1fc25b255dd180a7ab0e500dff28e61be52"
+      "sha256": "32ea30ae1e68eac73956c3099ac31d5037f6b706e45078671211f5eb9a887f27"
     },
     {
       "id": "goals-legacy-progress",
-      "sha256": "2ad8a90a1757733874ec67668ce91b8a5c9b0ccc6bc9d05d1b1efff32f0cc473"
+      "sha256": "608efbd80e6c13f9c36f425a1927117e03b0f74845608f8829d6f0819861e96c"
     },
     {
       "id": "goals-lifecycle-retain",
-      "sha256": "95a402280071a0888e5fc495356993cddcaabe6ed7bcb41242809e684211db8f"
+      "sha256": "af1d132ec07e0b5074eb096acd4d4cf52f5fd359401ebd9c5b5b4f7a63bbd379"
     },
     {
       "id": "goals-patch-clear",
-      "sha256": "ad20659410b65479d45d34312c95d6526948e5e80a93cd6412c0182c02a9a7cd"
+      "sha256": "3f36df1318ef3c9c29ccc0ebbf25447cf8303ca825cb95e3ffaf92de54bc2414"
     },
     {
       "id": "goals-patch-empty",
-      "sha256": "d8a157f3afb1b4eccd6dbd11956f5986d90c94c5a1c54d296f1ddc9dc3dd7590"
+      "sha256": "e96f565376e4b2cdb57eb0cd408c5702cf48e5aca995e7b7de2f2f49149fb39d"
     },
     {
       "id": "goals-patch-metadata",
-      "sha256": "c335732bd8bff880bca762c5527e28026f3c19955762c5f7494df33ba38278d7"
+      "sha256": "7a0dd488da792982e02db14ed9e70bcb3ac8dd66405e79822fe79fde9e20e863"
     },
     {
       "id": "goals-patch-missing-goal",
-      "sha256": "a749c170757d9460a58624c1d688338e77d68fad308b141934a4e72fd093c4a6"
+      "sha256": "d845c5f913b67da609f42282a36377eaacd920be6670a46182d172c55f701e5e"
     },
     {
       "id": "goals-read-deletion-fence",
-      "sha256": "2e6a5eab96ec465b19f7a80e1eb575ab9c3123f3621031c73f2128a28fc3dcb8"
+      "sha256": "03b6cd83b54dbeca675b941ac8fb1128c67649b7178b8228de49fd77bd21b15b"
     },
     {
       "id": "goals-scores-empty",
-      "sha256": "9c1a97a22526aa13b14cc4cc751c240b3dfb0878e154a3c94a0c65095f7574c5"
+      "sha256": "5b97faad604730166dd9c1c1a814bd1b6d125943f58b8a2a24ad35f6b7b40069"
     },
     {
       "id": "goals-scores-overall-tab",
-      "sha256": "9e3c8fe29e94cd3a4fc34650e3ca8b68a070bc215d704a623b010a5e43f19100"
+      "sha256": "956047cd3e6c136ad99ba861e295cc2c4a597073491c75afb029555f97085386"
     },
     {
       "id": "goals-unfocus",
-      "sha256": "f1f3928264cf8322d99c3c75c5897c9ffbdbee35a9f5a01efd65e952c6fc5fe4"
+      "sha256": "a262de6a256a255bc1bd77cbc44e219c5ced33f79ee725e72a425581bf7a6537"
     }
   ],
   "python": {
-    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "commit": "3db88528e2e606cdb8d315cd43d021e9254e6faf",
     "recorder": "port-goldens/1"
   },
   "python_sources": {
     "backend/database/action_items.py": "e3e3edb545f7e1f8e112c6ed93acffd93bf8c9eb6bc1c56971d90df09f36d233",
     "backend/database/goals.py": "36c431ad26768619672e7f4234b47695a2f658d8e8b949546dd490bea14430c0",
     "backend/database/workstreams.py": "de263735ea0a405df5fe1de63cbfef0e843720270a262cb79ead66688c6614e3",
-    "backend/models/goal.py": "94419715eed251f646b5cc85e45ef0b11cb982c4e78e7e06e6aaee39ac4e86fa",
+    "backend/models/goal.py": "e5ab4a2521e7b2a96111797a8b0a49c0797a195c39274b301ce96eb26c44eca8",
     "backend/routers/goals.py": "8782cd199d1e101490e40d3eae077c097006e1ef3e8665c8a318074a17fe33b0",
     "backend/routers/scores.py": "68ec979286fe9d4ed8f4e7d422243c0163f0a71a8e06ce72ee1d93dbc5331782"
   },

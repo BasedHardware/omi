@@ -36,7 +36,7 @@
   "id": "goals-patch-clear",
   "normalize": [],
   "python": {
-    "commit": "911a92437ce8573d632e437eda5f5eea516622d8",
+    "commit": "3db88528e2e606cdb8d315cd43d021e9254e6faf",
     "recorder": "port-goldens/1"
   },
   "rules": [
