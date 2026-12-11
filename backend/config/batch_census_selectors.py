@@ -138,7 +138,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'per erasure or recovery link repair',
         'Use an explicit predecessor pointer on the scoped row',
-        '836c8042c4375b7c745bca10f5ad0d7a97d9ab47e350e0e567975625b0e022da',
+        '89b3b340fcde100d50442a6deb491fcf16974730b09b821ccfceae0582892cfb',
     ),
     'database.batch_pipeline_projection_release.assignment_held_page_ids': _legacy(
         'Legacy held assignment without indexed recheck deadline',
