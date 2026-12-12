@@ -24,9 +24,19 @@ their behalf, and every run is attributable.
 - Credentials: the operator's ADC. Today that is the `prod-operator` agent tier
   (`source ~/.local/bin/gcp-agent-env.sh prod-operator`); the dedicated support
   operator service account replaces it once provisioned. Never a human login.
+- Database: production customer data is in the named Firestore database `omi-uc1`; the
+  default database denies reads and writes since 2026-12-06 (SCA-6184). The operator's ADC
+  does not select it by itself, so export both data-plane variables below. Without them
+  the CLI stops before the audit write and prints the two exports. Do not set
+  `FIRESTORE_DATABASE_ID` in an operator shell: on ADC the client then refuses to build.
+- `dsar export` is the exception: it reads account content through the backend's default
+  client, which the variables below do not move. On operator ADC it still fails on the
+  fenced database.
 
 ```bash
 cd backend
+export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
+export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
 python scripts/support/ops.py --ticket 215476871538429 --actor "Aryan Gupta" \
   --reason "DSAR litigation hold" --agent support-vm hold status <uid>
 ```
@@ -173,6 +183,8 @@ behind the cap and support has decided to process them (ruling: David
 ```bash
 cd backend
 source ~/.local/bin/gcp-agent-env.sh prod-operator
+export OMI_FIRESTORE_DATA_PLANE_PROJECT=based-hardware
+export OMI_FIRESTORE_DATA_PLANE_DATABASE_ID=omi-uc1
 export OMI_ENV_STAGE=prod  # the parked-audio scan reads batch_pipeline_prod and refuses without it
 python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit status UID
 python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 32
