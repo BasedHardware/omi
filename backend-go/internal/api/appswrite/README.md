@@ -1,6 +1,6 @@
 # Apps write
 
-This isolated unit is unmounted. See [the design](../../../docs/ports/apps-write/DESIGN.md)
+This isolated unit is unmounted. See [the design](../../../docs/ports/appswrite/DESIGN.md)
 for the route inventory, storage contract and D5 dependencies.
 
 | Rule | Tests |

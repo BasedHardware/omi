@@ -34,11 +34,9 @@ func Unit(w Writer) apix.Unit {
 		method, path, action string
 		body                 bool
 	}{
-		{"PATCH", "/title", "title", false}, {"PATCH", "/starred", "starred", false},
-		{"PATCH", "/visibility", "visibility", false}, {"PATCH", "/summary", "summary", true},
 		{"DELETE", "/calendar-event", "unlink", false}, {"POST", "/calendar-event", "link", true},
 		{"POST", "/calendar-event/auto-link", "auto", false}, {"POST", "/capture-group/separate", "separate", false},
-		{"PATCH", "/events", "events", true}, {"PATCH", "/action-items", "tasks", true},
+		{"PATCH", "/action-items", "tasks", true},
 		{"PATCH", "/action-items/{action_item_idx}", "rename", true}, {"DELETE", "/action-items", "remove", true},
 		{"PATCH", "/segments/text", "text", true}, {"PATCH", "/segments/{segment_idx}/assign", "segment", false},
 		{"PATCH", "/assign-speaker/{speaker_id}", "speaker", true}, {"PATCH", "/segments/assign-bulk", "bulk", true},

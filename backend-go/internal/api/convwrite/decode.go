@@ -111,19 +111,11 @@ func (f *fields) parallel(r *Request, k string) {
 
 func (f *fields) body(r *Request) {
 	switch r.Action {
-	case "summary":
-		r.Text = f.str("content", 1, 10000)
-		if f.data["app_id"] != nil {
-			s := f.str("app_id", 0, 0)
-			r.AppID = &s
-		}
 	case "text":
 		r.SegmentID = f.str("segment_id", 1, 0)
 		r.Text = f.str("text", 1, 10000)
 	case "link":
 		r.Value = f.str("event_id", 0, 0)
-	case "events":
-		f.parallel(r, "events_idx")
 	case "tasks":
 		f.parallel(r, "items_idx")
 	case "rename":
@@ -186,15 +178,6 @@ func decode(action string, body bool, in apix.Input) (Request, *apix.Error) {
 func query(r *Request, in apix.Input) *apix.Error {
 	var issues []apix.Issue
 	switch r.Action {
-	case "title":
-		r.Text, issues = apix.QueryString(in, "title")
-	case "starred":
-		r.Flag, issues = apix.QueryBool(in, "starred")
-	case "visibility":
-		r.Value, issues = apix.QueryString(in, "value")
-		if issues == nil && r.Value != "private" && r.Value != "public" && r.Value != "shared" {
-			issues = []apix.Issue{{Type: "enum", Loc: []any{"query", "value"}, Input: r.Value}}
-		}
 	case "delete":
 		if len(in.Query("cascade")) > 0 {
 			r.Flag, issues = apix.QueryBool(in, "cascade")

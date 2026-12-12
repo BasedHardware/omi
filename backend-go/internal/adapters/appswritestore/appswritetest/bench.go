@@ -1,7 +1,7 @@
 // Package appswritetest connects the mutation test harness to the domain store.
 package appswritetest
 
-import "github.com/BasedHardware/omi/backend-go/internal/store/appswritestore"
+import "github.com/BasedHardware/omi/backend-go/internal/adapters/appswritestore"
 
 // Store is the implementation exercised by API integration tests.
 type Store = appswritestore.Store

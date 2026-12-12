@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/transcribehttpstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/store/transcribehttpstore"
 )
 
 // Tx is a transaction over emulator paths.

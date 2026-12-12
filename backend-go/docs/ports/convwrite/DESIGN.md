@@ -2,8 +2,9 @@
 
 Dark port at db62e623563416e09f8a24ce0e7609cbd394c832. Only tests mount
 `convwrite.Unit`. No production clients, workers, credentials or route changes.
-All references below are relative to backend/. The pinned tree lacks the
-separate conversations read package. This unit shares no API implementation.
+All references below are relative to backend/. The existing `conversationwrites` unit owns PATCH for title, starred, visibility,
+summary and events. The adapter tests cover those operations directly.
+Only the following 15 routes belong to `convwrite`.
 
 ## Routes
 
@@ -15,24 +16,19 @@ OK plus conversation. Assignment returns the conversation directly.
 | Method | Path | Inputs and response | Python |
 |---|---|---|---|
 | POST | C/reprocess | language_code, app_id, source queries → processing port | routers/conversations.py:1105-1275 |
-| PATCH | C/title | title query → snapshot | routers/conversations.py:1925-1931 |
 | DELETE | C/calendar-event | store null → OK | routers/conversations.py:1934-1946 |
 | POST | C/calendar-event | event_id JSON → CalendarEventLink | routers/conversations.py:1949-2030 |
 | POST | C/calendar-event/auto-link | overlap → CalendarEventLink | routers/conversations.py:2033-2094 |
 | POST | C/capture-group/separate | sticky departure → ok or unchanged | routers/conversations.py:2097-2109 |
-| PATCH | C/summary | content, optional app_id → OK | routers/conversations.py:2112-2128 |
 | PATCH | C/segments/text | segment_id, text → OK | routers/conversations.py:2131-2144 |
 | DELETE | C | cascade query defaults false → empty 204 with X-Omi-Delete-Outcome | routers/conversations.py:2167-2257 |
-| PATCH | C/events | events_idx, values → OK | routers/conversations.py:2540-2557 |
 | PATCH | C/action-items | items_idx, values → OK | routers/conversations.py:2560-2645 |
 | PATCH | C/action-items/{action_item_idx} | old_description, description → OK | routers/conversations.py:2648-2682 |
 | DELETE | C/action-items | description, completed → OK | routers/conversations.py:2685-2720 |
 | PATCH | C/segments/{segment_idx}/assign | assignment queries → conversation | routers/conversations.py:2800-2822 |
 | PATCH | C/assign-speaker/{speaker_id} | assignment queries, optional start/end and bulk body → conversation | routers/conversations.py:2825-2857 |
 | PATCH | C/segments/assign-bulk | segment_ids, assign_type, optional value → conversation | routers/conversations.py:2860-2876 |
-| PATCH | C/visibility | value query → OK | routers/conversations.py:2884-2902 |
 | POST | C/share-email | recipient_emails → sent_to | routers/conversations.py:2914-3085 |
-| PATCH | C/starred | starred query → projected snapshot | routers/conversations.py:3088-3098 |
 | POST | /v1/conversations/merge | conversation_ids, reprocess → merging, message, warning, IDs and target | routers/conversations.py:3546-3584 |
 
 There is no standalone discard, folder, tag, soft-delete or undo decorator here.
@@ -125,8 +121,3 @@ results. Search, topic, test-prompt and summary/open are retrieval or generation
 | Commit precedes Mirror | The primary write survives. Secondary mirrors can lag or be lost. No durable worker exists in this unit. |
 | Tombstone precedes physical failure | Intent survives. A remaining row permits re-drive. Absent row plus marker is idempotent. A production adapter must settle independent obligations even after a 204. |
 | Admission races delete or another writer | Lifecycle ports receive source versions for conditional admission. Lost merge admission maps to 409. Absent required ports fail closed. |
-
-The prescribed directory names conflict with the pinned checker. tools/archcheck/roles.go:60-89
-classifies internal/store as a job family and :286-307 rejects its platform and
-HTTP imports. tools/archcheck/docs.go:159-195 expects docs/ports/convwrite
-without a registry mapping. No checker, registry, mount or workflow is modified.

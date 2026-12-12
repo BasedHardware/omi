@@ -3,7 +3,7 @@ package transcribehttp
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"strconv"
 	"strings"
@@ -33,7 +33,6 @@ type AudioAnalyzer interface {
 
 // Records is bound to one authenticated request. Duration writes are best effort.
 type Records interface {
-	Duration() float64
 	SaveDuration(float64)
 	URL(string) (string, error)
 	SaveURL(string, string) error
@@ -49,7 +48,7 @@ type Ports struct {
 	Records func(context.Context, apix.Call) Records
 }
 
-// Unit builds the seven non-streaming routes without doing I/O.
+// Unit builds the six non-streaming routes without doing I/O.
 func Unit(p Ports) (apix.Unit, error) {
 	if p.Storage == nil || p.Audio == nil || p.Records == nil {
 		return apix.Unit{}, errors.New("transcribehttp: incomplete ports")
@@ -65,7 +64,6 @@ func Unit(p Ports) (apix.Unit, error) {
 		{Method: "GET", Pattern: "/v3/speech-profile", Policy: read, Handle: apix.NoInputJSON(p.presence)},
 		{Method: "GET", Pattern: "/v3/speech-profile/stt-availability", Policy: read, Handle: apix.NoInputJSON(p.available)},
 		{Method: "GET", Pattern: "/v4/speech-profile", Policy: cached, Handle: apix.NoInputJSON(p.profile)},
-		{Method: "GET", Pattern: "/v3/speech-profile/status", Policy: cached, Handle: apix.NoInputJSON(p.status)},
 		{Method: "GET", Pattern: expand, Policy: cached, Handle: apix.Typed(personID, p.samples, jsonOutput[[]string])},
 		{Method: "DELETE", Pattern: expand, Policy: write, Handle: apix.Typed(decodeDelete, p.remove, jsonOutput[object])},
 		{Method: "POST", Pattern: "/v3/upload-audio", Policy: upload, Handle: apix.Typed(decodeFile, p.upload, jsonOutput[object])},
@@ -117,31 +115,6 @@ func (p Ports) profile(ctx context.Context, c apix.Call) (object, error) {
 	}
 	url, err := p.signed(ctx, c, path)
 	return object{"url": url}, err
-}
-
-func (p Ports) status(ctx context.Context, c apix.Call) (object, error) {
-	has, err := p.Storage.Exists(ctx, c, mainPath(c))
-	if err != nil {
-		return nil, err
-	}
-	var seconds float64
-	if has {
-		seconds = p.Records(ctx, c).Duration()
-	}
-	samples, err := p.samples(ctx, c, "")
-	if err != nil {
-		return nil, err
-	}
-	body, err := p.profile(ctx, c)
-	if err != nil {
-		return nil, err
-	}
-	duration := strconv.FormatFloat(seconds, 'f', -1, 64)
-	if !strings.Contains(duration, ".") {
-		duration += ".0"
-	}
-	body["has_profile"], body["duration_seconds"], body["sample_count"] = has, json.Number(duration), len(samples)
-	return body, nil
 }
 
 func personID(in apix.Input) (string, *apix.Error) {

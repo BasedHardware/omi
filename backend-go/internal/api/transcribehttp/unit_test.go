@@ -19,7 +19,6 @@ import (
 const (
 	base           = "/v3/speech-profile"
 	upload         = "/v3/upload-audio"
-	status         = base + "/status"
 	durationSuffix = ":speech_profile_duration"
 )
 
@@ -31,12 +30,13 @@ func TestRoutes(t *testing.T) {
 	}
 	expected := map[string]apix.Effect{
 		"GET " + base: apix.EffectPureRead, "GET " + base + "/stt-availability": apix.EffectPureRead,
-		"GET /v4/speech-profile": apix.EffectReadWithCache, "GET " + status: apix.EffectReadWithCache,
-		"GET " + expand: apix.EffectReadWithCache, "DELETE " + expand: apix.EffectMutation, "POST " + upload: apix.EffectMutation,
+		"GET /v4/speech-profile": apix.EffectReadWithCache,
+		"GET " + expand:          apix.EffectReadWithCache, "DELETE " + expand: apix.EffectMutation, "POST " + upload: apix.EffectMutation,
 	}
 	for _, route := range u.Routes {
 		key := route.Method + " " + route.Pattern
-		if route.Policy.Effect != expected[key] || route.Policy.Deletion != apix.GateEnforced || !slices.Equal(route.Policy.Auth, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}) {
+		effect, exists := expected[key]
+		if !exists || route.Policy.Effect != effect || route.Policy.Deletion != apix.GateEnforced || !slices.Equal(route.Policy.Auth, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}) {
 			t.Fatal(key)
 		}
 		delete(expected, key)
@@ -110,13 +110,11 @@ func (f *fixture) row(t *testing.T, path string) object {
 
 func TestReads(t *testing.T) {
 	f := setup(t)
-	f.redis("SET", "users:"+f.uid+durationSuffix, "42.25")
 	main := f.uid + "/speech_profile.wav"
 	f.redis("SET", "urls:"+main, "cached")
 	f.request(t, "GET", base, 200, `{"has_profile":false}`)
 	f.request(t, "GET", "/v4/speech-profile", 200, `{"url":null}`)
 	f.request(t, "GET", expand, 200, `[]`)
-	f.request(t, "GET", status, 200, `{"has_profile":false,"duration_seconds":0,"sample_count":0,"url":null}`)
 	f.request(t, "GET", base+"/stt-availability", 200, `{"available":true}`)
 	f.down = true
 	f.request(t, "GET", base+"/stt-availability", 200, `{"available":false}`)
@@ -125,7 +123,6 @@ func TestReads(t *testing.T) {
 	f.paths = []string{extra, person, "foreign/additional_profile_recordings/q.wav"}
 	f.exists = true
 	f.request(t, "GET", base, 200, `{"has_profile":true}`)
-	f.request(t, "GET", status, 200, `{"has_profile":true,"duration_seconds":42.25,"sample_count":1,"url":"cached"}`)
 	f.request(t, "GET", expand, 200, `["signed/`+extra+`"]`)
 	f.request(t, "GET", expand+"?person_id=null", 200, `["signed/`+person+`"]`)
 	if f.signed != 2 || f.redis("GET", "urls:"+extra) != "signed/"+extra {
@@ -158,7 +155,9 @@ func TestUpload(t *testing.T) {
 	if row["name"] != "kept" || row["speaker_embedding_updated_at"] == nil || !equalJSON(row["speaker_embedding"], []any{0.5, -0.5}) {
 		t.Fatal(row)
 	}
-	f.request(t, "GET", status, 200, `{"has_profile":true,"duration_seconds":8.75,"sample_count":0,"url":"previous"}`)
+	if f.redis("GET", "users:"+f.uid+durationSuffix) != "8.75" || f.redis("GET", "urls:"+main) != "previous" {
+		t.Fatal("upload duration or cached URL")
+	}
 	f.seconds, f.duration = 180, 0
 	f.request(t, "POST", upload, 200, `{"url":"public/`+main+`"}`)
 	if f.redis("GET", "users:"+f.uid+durationSuffix) != "0" {
@@ -230,7 +229,7 @@ func TestScope(t *testing.T) {
 	f := setup(t)
 	owner := f.uid
 	f.uid = ""
-	for _, route := range []string{"GET " + base, "GET " + status, "GET " + expand, "GET /v4/speech-profile", "GET " + base + "/stt-availability", "POST " + upload, "DELETE " + expand} {
+	for _, route := range []string{"GET " + base, "GET " + expand, "GET /v4/speech-profile", "GET " + base + "/stt-availability", "POST " + upload, "DELETE " + expand} {
 		method, path, _ := strings.Cut(route, " ")
 		f.request(t, method, path, 401, "")
 	}

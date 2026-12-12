@@ -2,7 +2,7 @@ package convwrite
 
 import (
 	"context"
-
+	"net/http"
 	"strings"
 	"testing"
 
@@ -20,23 +20,34 @@ func (w *capture) Execute(_ context.Context, _ apix.Call, r Request) (apix.Outpu
 func TestPolicies(t *testing.T) {
 	w := new(capture)
 	u := Unit(w)
-	if len(u.Routes) != 20 {
+	if len(u.Routes) != 15 {
 		t.Fatal(len(u.Routes))
 	}
 	seen := map[string]bool{}
 	for _, route := range u.Routes {
-		key := route.Method + route.Pattern
+		key := route.Method + " " + route.Pattern
 		if seen[key] || route.Policy.Effect != apix.EffectMutation || route.Policy.Deletion != apix.GateEnforced || len(route.Policy.Auth) != 2 {
 			t.Fatal(key)
 		}
 		seen[key] = true
 	}
+	for _, field := range []string{"title", "starred", "visibility", "summary", "events"} {
+		if seen["PATCH "+base+"/"+field] {
+			t.Fatalf("conversationwrites owns %s", field)
+		}
+	}
 	ctx := t.Context()
 	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
-	_, err := u.Routes[0].Handle(ctx, c, apix.Input{Path: func(string) string { return "id" }, Query: func(string) []string { return []string{"first", ""} }})
-	if err != nil || w.got.Action != "title" || w.got.Text != "" {
-		t.Fatal(w.got, err)
+	for _, route := range u.Routes {
+		if route.Pattern == base+"/calendar-event" && route.Method == http.MethodDelete {
+			_, err := route.Handle(ctx, c, apix.Input{Path: func(string) string { return "id" }})
+			if err != nil || w.got.Action != "unlink" || w.got.ID != "id" {
+				t.Fatal(w.got, err)
+			}
+			return
+		}
 	}
+	t.Fatal("missing calendar unlink")
 }
 
 func TestValidation(t *testing.T) {
@@ -44,10 +55,8 @@ func TestValidation(t *testing.T) {
 		action, body, value string
 		status              int
 	}{
-		{"title", "", "", 422}, {"starred", "", "bad", 422}, {"visibility", "", "world", 422}, {"summary", "{}", "", 422},
-		{"summary", `{"content":""}`, "", 422}, {"summary", `{"content":"` + strings.Repeat("字", 10001) + `"}`, "", 422},
-		{"text", `{"text":"t","segment_id":""}`, "", 422}, {"text", "{", "", 422},
-		{"events", `{"events_idx":[1],"values":[]}`, "", 422}, {"tasks", `{"items_idx":[0],"values":["x"]}`, "", 422},
+		{"text", `{"text":"t","segment_id":""}`, "", 422}, {"text", "{", "", 422}, {"text", `{"segment_id":"a","text":"` + strings.Repeat("字", 10001) + `"}`, "", 422},
+		{"tasks", `{"items_idx":[0],"values":["x"]}`, "", 422},
 		{"rename", `{"description":"x"}`, "", 422}, {"remove", `{"description":"x"}`, "", 422},
 		{"link", `{"event_id":7}`, "", 422}, {"bulk", `{"segment_ids":["s"],"assign_type":"other"}`, "", 400},
 		{"speaker", `{"segment_ids":[]}`, "", 422}, {"segment", "", "", 422}, {"merge", `{"conversation_ids":["a"]}`, "", 422},

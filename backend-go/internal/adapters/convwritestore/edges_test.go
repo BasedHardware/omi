@@ -96,7 +96,7 @@ func TestEncryptedAndBridge(t *testing.T) {
 	f := open(t, nil)
 	f.seed(t, "id", row{"data_protection_level": "enhanced"})
 	f.seed(t, "old", row{"deleted": true, "sync_merged_into": "id"})
-	f.send(t, "PATCH", "old/title?title=x", "", 404)
+	f.send(t, "DELETE", "old/calendar-event", "", 404)
 	f.send(t, "PATCH", "old/segments/1/assign?assign_type=person_id&value=p", "", 200)
 	m := f.read(t, "id")
 	if str(m["transcript_segments"]) == "" || str(m["manual_speaker_assignments"]) == "" || f.ports.last.ID != "id" {
@@ -181,7 +181,7 @@ func TestDelete(t *testing.T) {
 			} else if len(f.ports.effects) > 0 || f.read(t, "id")["deleted"] != true {
 				t.Fatal("deferred cleanup ran")
 			}
-			f.send(t, "PATCH", "id/title?title=x", "", 404)
+			f.send(t, "DELETE", "id/calendar-event", "", 404)
 		})
 	}
 	f := open(t, nil)
@@ -204,24 +204,24 @@ func TestOwnershipAndFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"shared", "deleted", "recording"} {
-		f.send(t, "PATCH", id+"/visibility?value=public", "", 404)
+		f.send(t, "DELETE", id+"/calendar-event", "", 404)
 		f.send(t, "POST", id+"/reprocess", "", 404)
 	}
-	f.send(t, "PATCH", "locked/title?title=x", "", 402)
-	f.seed(t, "id", nil)
+	f.send(t, "DELETE", "locked/calendar-event", "", 402)
+	f.seed(t, "id", row{"calendar_event": row{"event_id": "keep"}})
 	f.bench.Mark(t, "owner", row{"wipe_status": "pending"})
-	f.send(t, "PATCH", "id/title?title=forbidden", "", 409)
-	if len(f.ports.effects) > 0 || f.read(t, "id")["user_title"] != nil {
+	f.send(t, "DELETE", "id/calendar-event", "", 409)
+	if len(f.ports.effects) > 0 || obj(f.read(t, "id")["calendar_event"])["event_id"] != "keep" {
 		t.Fatal("write escaped fence")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
 	cancel()
-	if _, err := f.store.Execute(ctx, c, request{ID: "id", Action: "title"}); !errors.Is(err, context.Canceled) {
+	if _, err := f.store.Execute(ctx, c, request{ID: "id", Action: "unlink"}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	w := httptest.NewRecorder()
-	f.h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "PATCH", "/v1/conversations/id/starred?starred=true", strings.NewReader("")))
+	f.h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), "DELETE", "/v1/conversations/id/calendar-event", strings.NewReader("")))
 	if w.Code != 401 {
 		t.Fatal(w.Code)
 	}
@@ -258,7 +258,7 @@ func TestStarredProjection(t *testing.T) {
 	f := open(t, nil)
 	now := f.store.Clock.Now()
 	f.seed(t, "id", row{"record_lane_owner": "batch_sync_v1", "home_transcription_deadline_at": now.Add(time.Hour), "structured": row{"title": "Discussion notes"}, "transcript_segments": []any{}})
-	out := f.send(t, "PATCH", "id/starred?starred=1", "", 200)
+	out := f.metadata(t, request{ID: "id", Action: "starred", Flag: true}, 200)
 	if obj(out["conversation"])["status"] != "processing" || f.read(t, "id")["status"] != "completed" {
 		t.Fatal(out)
 	}

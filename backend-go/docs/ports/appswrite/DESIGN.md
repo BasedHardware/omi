@@ -91,8 +91,7 @@ rating views for 30 seconds (backend/utils/apps.py:432,645). This unit has no lo
   1517-1525,1599-1605,2554-2647). Offline refuses probes and forced refresh and drops push.
   Future network adapters must implement pinned delivery and use the call operation identity.
   Product analytics are omitted.
-* The pinned architecture classifies internal/store as a domain family. It cannot import
-  platform database clients or the API. A future composition root supplies Ports.Open per
+* The store lives in `internal/adapters/appswritestore`. A future composition root supplies Ports.Open per
   request, binding Store.Run with appswritestore.Fenced(docstore.Doc, run), where run calls
   db.Fenced(ctx, call, call.Tenant(), fn). Command checks call.Err and returns the Str, Int
   and error of redisx.Do. FindPersona supplies the owner-filtered query above. No composition

@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/transcribehttpstore/storetest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
-	"github.com/BasedHardware/omi/backend-go/internal/store/transcribehttpstore/storetest"
 )
 
 // The emulator bench exposes Raw for fixtures. Keep SDK types inferred here

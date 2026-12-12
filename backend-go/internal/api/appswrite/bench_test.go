@@ -13,12 +13,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appswritestore/appswritetest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
-	"github.com/BasedHardware/omi/backend-go/internal/store/appswritestore/appswritetest"
 )
 
 // Use the isolated Raw client supplied by docstoretest. Infer SDK types here

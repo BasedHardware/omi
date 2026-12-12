@@ -16,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/convwrite"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -147,36 +148,54 @@ func (f fixture) send(t *testing.T, method, path, body string, status int) row {
 	return out
 }
 
+// Exercise adapter operations whose HTTP routes belong to conversationwrites.
+func (f fixture) metadata(t *testing.T, r request, want int) row {
+	t.Helper()
+	ctx := t.Context()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner", Class: apix.AuthFirebaseUser}})
+	out, err := f.store.Execute(ctx, call, r)
+	if err != nil {
+		if refusal, ok := errors.AsType[*apix.Error](err); !ok || refusal.Status != want {
+			t.Fatalf("%s: %v, want %d", r.Action, err, want)
+		}
+		return nil
+	}
+	if want != 200 {
+		t.Fatalf("%s succeeded, want %d", r.Action, want)
+	}
+	return obj(out.Body)
+}
+
 func TestMetadata(t *testing.T) {
 	f := open(t, nil)
 	f.seed(t, "id", row{"summary_due_at": "soon", "apps_results": []any{row{"app_id": "app", "content": "before"}}})
-	out := f.send(t, "PATCH", "id/title?title=new+title", "", 200)
+	out := f.metadata(t, request{ID: "id", Action: "title", Text: "new title"}, 200)
 	m := f.read(t, "id")
 	if out["status"] != "Ok" || obj(out["conversation"])["user_title"] != nil || m["user_title"] != "new title" || m["summary_due_at"] != nil || obj(m["structured"])["overview"] != "note" {
 		t.Fatal(out, m)
 	}
-	out = f.send(t, "PATCH", "id/starred?starred=YES", "", 200)
+	out = f.metadata(t, request{ID: "id", Action: "starred", Flag: true}, 200)
 	if obj(out["conversation"])["starred"] != true || f.read(t, "id")["starred"] != true {
 		t.Fatal(out)
 	}
-	f.send(t, "PATCH", "id/summary", `{"app_id":"app","content":"after"}`, 200)
+	f.metadata(t, request{ID: "id", Action: "summary", AppID: new("app"), Text: "after"}, 200)
 	if obj(list(f.read(t, "id")["apps_results"])[0])["content"] != "after" {
 		t.Fatal("app summary")
 	}
-	f.send(t, "PATCH", "id/summary", `{"content":"updated"}`, 200)
+	f.metadata(t, request{ID: "id", Action: "summary", Text: "updated"}, 200)
 	s := obj(f.read(t, "id")["structured"])
 	if s["overview"] != "updated" || s["sections"] != nil || s["title"] != "new title" {
 		t.Fatal(s)
 	}
-	f.send(t, "PATCH", "id/summary", `{"app_id":"absent","content":"x"}`, 404)
+	f.metadata(t, request{ID: "id", Action: "summary", AppID: new("absent"), Text: "x"}, 404)
 	f.seed(t, "id", row{"apps_results": []any{row{"app_id": "app"}, row{"app_id": "app"}}})
-	f.send(t, "PATCH", "id/summary", `{"app_id":"app","content":"x"}`, 409)
+	f.metadata(t, request{ID: "id", Action: "summary", AppID: new("app"), Text: "x"}, 409)
 }
 
 func TestStructured(t *testing.T) {
 	f := open(t, nil)
 	f.seed(t, "id", nil)
-	f.send(t, "PATCH", "id/events", `{"events_idx":[-1,0,3],"values":[false,true,false]}`, 200)
+	f.metadata(t, request{ID: "id", Action: "events", Indices: []int{-1, 0, 3}, Values: []bool{false, true, false}}, 200)
 	f.send(t, "PATCH", "id/action-items", `{"items_idx":[0],"values":[true]}`, 200)
 	m := f.read(t, "id")
 	s := obj(m["structured"])
@@ -201,7 +220,7 @@ func TestVisibility(t *testing.T) {
 	key := "memories-visibility:" + id
 	f.seed(t, id, nil)
 	for _, value := range []string{"shared", "public", "private"} {
-		f.send(t, "PATCH", id+"/visibility?value="+value, "", 200)
+		f.metadata(t, request{ID: id, Action: "visibility", Value: value}, 200)
 		m := f.read(t, id)
 		owner, ok, err := client.Get(t.Context(), key)
 		if err != nil {
