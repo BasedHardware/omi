@@ -382,6 +382,12 @@ and [worker contract](../batch-pipeline-worker.md).
 
 ### Batch worker MPS clients
 
+The production L4 chart uses two processes at depth three and an HPA range of
+6–12. For allocator qualification, `worker.pytorchCudaAllocConf` passes a
+nonempty string to `PYTORCH_CUDA_ALLOC_CONF` on the GPU worker container.
+It defaults to empty, which omits the variable. It does not replace the MPS
+memory cap required for three processes.
+
 A multi-process worker pod's supervisor starts one NVIDIA MPS control daemon
 before spawning its pump processes, which become MPS clients and share the L4
 concurrently instead of time-slicing it. `BATCH_PIPELINE_MPS_ENABLED` (default
