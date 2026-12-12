@@ -52,7 +52,7 @@ import 'package:omi/pages/chat/widgets/chat_apps_drawer.dart';
 import 'package:omi/pages/chat/widgets/chat_composer_parts.dart';
 import 'package:omi/pages/chat/widgets/chat_chrome.dart';
 import 'package:omi/pages/chat/widgets/chat_entrance.dart';
-import 'package:omi/pages/chat/widgets/chat_followup_chip.dart';
+
 import 'package:omi/ui/ui.dart';
 
 class ChatPage extends StatefulWidget {
@@ -105,6 +105,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
   final scaffoldKey = GlobalKey<ScaffoldState>();
 
+  /// The composer's laid-out height, so a toast floats above it instead of covering the field and Send.
+  final GlobalKey _composerKey = GlobalKey();
+  final ValueNotifier<double> _composerHeight = ValueNotifier<double>(0);
+
   String? _selectedContext;
   bool _quotaSheetShown = false;
   ChatPageContext? _chatScope;
@@ -134,6 +138,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       }
     });
 
+    _measureComposer();
     SchedulerBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       var provider = context.read<MessageProvider>();
@@ -251,8 +256,21 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     textController.dispose();
     scrollController.dispose();
     textFieldFocusNode.dispose();
+    _composerHeight.dispose();
     super.dispose();
   }
+
+  /// Reads the composer's height after layout. It grows with the draft, attachments and chips.
+  void _measureComposer() {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = _composerKey.currentContext?.findRenderObject();
+      _composerHeight.value = box is RenderBox && box.hasSize ? box.size.height : 0;
+    });
+  }
+
+  /// Where this page's own toasts are shown from: inside the body, so they clear the composer too.
+  BuildContext get _toastContext => _composerKey.currentContext ?? context;
 
   void _runLater(Duration delay, VoidCallback callback) {
     late final Timer timer;
@@ -314,8 +332,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           provider.sendingMessage,
           provider.isUploadingFiles,
           provider.selectedFiles.length,
-          // A follow-up is only shown after the reply finishes.
-          provider.chatMutationInProgress || provider.messages.isEmpty ? null : provider.messages.last.followUpQuestion,
           connectivity.isConnected,
         ),
         builder: (context, _, child) {
@@ -344,39 +360,60 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   textFieldFocusNode.unfocus();
                 }
               },
-              body: GestureDetector(
-                onTap: () {
-                  // Hide keyboard when tapping outside textfield
-                  FocusScope.of(context).unfocus();
+              // Toasts float above the composer instead of covering it (ux-contract §6).
+              body: ValueListenableBuilder<double>(
+                valueListenable: _composerHeight,
+                builder: (context, composerHeight, child) {
+                  // A toast already sits above the safe area, which the composer's height includes.
+                  final clearance = composerHeight - MediaQuery.paddingOf(context).bottom;
+                  return OmiFeedbackClearance(bottom: clearance > 0 ? clearance : 0, child: child!);
                 },
-                child: Column(
-                  children: [
-                    // Hidden while its retry runs: the loading state below is the one indicator.
-                    if (provider.historyProblem != null && !provider.isLoadingMessages)
-                      OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
-                    if (provider.hasOlderMessages)
-                      TextButton(
-                        key: const Key('chat_load_older'),
-                        onPressed: provider.loadingOlderMessages || !provider.canSwitchChat
-                            ? null
-                            : () => _loadOlderMessages(provider),
-                        child: provider.loadingOlderMessages
-                            ? const OmiSpinner(size: OmiSpinnerSize.small)
-                            : Text(context.l10n.showMore),
+                child: GestureDetector(
+                  onTap: () {
+                    // Hide keyboard when tapping outside textfield
+                    FocusScope.of(context).unfocus();
+                  },
+                  child: Column(
+                    children: [
+                      // Hidden while its retry runs: the loading state below is the one indicator.
+                      if (provider.historyProblem != null && !provider.isLoadingMessages)
+                        OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
+                      if (provider.hasOlderMessages)
+                        TextButton(
+                          key: const Key('chat_load_older'),
+                          onPressed: provider.loadingOlderMessages || !provider.canSwitchChat
+                              ? null
+                              : () => _loadOlderMessages(provider),
+                          child: provider.loadingOlderMessages
+                              ? const OmiSpinner(size: OmiSpinnerSize.small)
+                              : Text(context.l10n.showMore),
+                        ),
+                      // Messages area - takes up remaining space
+                      Expanded(
+                        child: provider.isLoadingMessages && !provider.hasCachedMessages
+                            ? OmiLoadingState(label: provider.firstTimeLoadingText)
+                            : provider.isClearingChat
+                                ? OmiLoadingState(label: context.l10n.deletingMessages)
+                                : (provider.messages.isEmpty)
+                                    ? ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName)
+                                    : _buildTranscript(provider),
                       ),
-                    // Messages area - takes up remaining space
-                    Expanded(
-                      child: provider.isLoadingMessages && !provider.hasCachedMessages
-                          ? OmiLoadingState(label: provider.firstTimeLoadingText)
-                          : provider.isClearingChat
-                              ? OmiLoadingState(label: context.l10n.deletingMessages)
-                              : (provider.messages.isEmpty)
-                                  ? ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName)
-                                  : _buildTranscript(provider),
-                    ),
-                    const ChatBudgetPause(),
-                    _buildComposer(context, provider, connectivityProvider),
-                  ],
+                      const ChatBudgetPause(),
+                      // Measured on every size change (a longer draft, an attachment, a chip).
+                      NotificationListener<SizeChangedLayoutNotification>(
+                        onNotification: (_) {
+                          _measureComposer();
+                          return true;
+                        },
+                        child: SizeChangedLayoutNotifier(
+                          child: KeyedSubtree(
+                            key: _composerKey,
+                            child: _buildComposer(context, provider, connectivityProvider),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -392,13 +429,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     _chatScrollMode = ChatScrollMode.freeScrolling;
     await provider.loadOlderMessages();
     if (!mounted) return;
-    if (provider.historyProblem != null) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    if (provider.historyProblem != null) OmiFeedback.error(_toastContext, context.l10n.somethingWentWrong);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !scrollController.hasClients) return;
       final max = scrollController.position.maxScrollExtent;
       scrollController.jumpTo((offset + max - before).clamp(0.0, max));
     });
   }
+
+  bool get _hasDayScope => _chatScope?.startDate != null || _chatScope?.endDate != null;
 
   Widget _buildTranscript(MessageProvider provider) {
     // Keyboard animation changes constraints, not transcript membership.
@@ -426,7 +465,12 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                     onNotification: _handleScrollNotification,
                     child: ListView.custom(
                       controller: scrollController,
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, ChatScrollPolicy.transcriptBottomPadding),
+                      padding: EdgeInsets.fromLTRB(
+                          18,
+                          16,
+                          18,
+                          ChatScrollPolicy.transcriptBottomPadding +
+                              (_hasDayScope ? MediaQuery.textScalerOf(context).scale(16) + 44 : 0)),
                       childrenDelegate: _StableChatMessageDelegate(
                         messageKeys: messageKeys,
                         builder: (context, chatIndex) {
@@ -454,7 +498,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                     ),
                   ),
                 ),
-                if (_chatScrollMode == ChatScrollMode.freeScrolling && _showLatestJump) _buildJumpToLatestButton(),
+                Column(mainAxisSize: MainAxisSize.min, children: [
+                  if (_chatScrollMode == ChatScrollMode.freeScrolling && _showLatestJump) _buildJumpToLatestButton(),
+                  if (_hasDayScope)
+                    Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: _ComposerChip(
+                            label: context.l10n.chatScopeAbout(_chatScope!.title ?? context.l10n.yourDaysTitle),
+                            onRemove: () => setState(() => _chatScope = null))),
+                ]),
               ],
             ),
           ),
@@ -471,16 +523,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       builder: (context, voiceRecorderProvider, child) {
         final voiceActive = voiceRecorderProvider.isActive;
         final recording = voiceRecorderProvider.state == VoiceRecorderState.recording;
-        final latest = provider.messages.isEmpty ? null : provider.messages.last;
-        final followUp = latest != null &&
-                latest.sender == MessageSender.ai &&
-                !provider.isReplyFailed(latest) &&
-                !provider.chatMutationInProgress &&
-                !provider.isLoadingMessages &&
-                !provider.isClearingChat
-            ? latest.followUpQuestion
-            : null;
-        final compactFollowUp = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom < 400;
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -494,6 +536,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 final scope = _chatScope;
                 final hasConversation = scope?.type == 'conversation' && (scope?.id?.isNotEmpty ?? false);
                 final hasDays = scope != null && (scope.startDate != null || scope.endDate != null);
+                if (hasDays && provider.messages.isNotEmpty) return const SizedBox.shrink();
                 if (!hasConversation && !hasDays) return const SizedBox.shrink();
                 final l10n = context.l10n;
                 return Padding(
@@ -526,16 +569,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   textFieldFocusNode.requestFocus();
                   OmiHaptics.selection();
                 },
-              ),
-            if (followUp != null && connectivityProvider.isConnected && !voiceActive)
-              Padding(
-                key: const Key('chat_followup_suggestions'),
-                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xs),
-                child: ChatFollowUpChip(
-                  question: followUp,
-                  onSend: _sendMessageUtil,
-                  maxLines: compactFollowUp ? 1 : 2,
-                ),
               ),
             ChatComposerEntrance(
               bottom: true,
@@ -1039,7 +1072,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     _isProgrammaticScroll = true;
 
-    if (distance > 350 || !animated) {
+    if (distance > 350 || !animated || MediaQuery.disableAnimationsOf(context)) {
       scrollController.jumpTo(target);
       _isProgrammaticScroll = false;
       return;
@@ -1067,7 +1100,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     final l10n = context.l10n;
     // While Omi answers the chat cannot be cleared; say why instead of ignoring the tap (H3).
     if (!context.read<MessageProvider>().canSwitchChat) {
-      OmiFeedback.info(context, l10n.waitForOmiToFinish);
+      OmiFeedback.info(_toastContext, l10n.waitForOmiToFinish);
       return;
     }
     // Clearing cannot be undone: confirm every time, with the verb on the button.
@@ -1139,7 +1172,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     if (messageProvider == null) return;
     if (!messageProvider.canSwitchChat || context.read<VoiceRecorderProvider>().isActive) {
       // A switch now would mix two chats; say why the tap did nothing (H3).
-      OmiFeedback.info(context, context.l10n.waitForOmiToFinish);
+      OmiFeedback.info(_toastContext, context.l10n.waitForOmiToFinish);
       return;
     }
 
@@ -1223,6 +1256,8 @@ class _ComposerChip extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
           child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
               decoration: BoxDecoration(

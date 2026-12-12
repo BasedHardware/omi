@@ -17331,4 +17331,112 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare.';
+
+  @override
+  String get checkingRecording => 'Kontrollerar inspelning…';
+
+  @override
+  String get noFailedRecordings => 'Inga misslyckade inspelningar';
+
+  @override
+  String get reprocessShort => 'Bearbeta igen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count källor',
+      one: '1 källa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekt';
+
+  @override
+  String get taskProjectUnknown => 'Projektet är inte tillgängligt';
+
+  @override
+  String get taskProjectNew => 'Nytt projekt';
+
+  @override
+  String get taskProjectRename => 'Byt namn på projekt';
+
+  @override
+  String get taskProjectArchive => 'Arkivera projekt';
+
+  @override
+  String get taskProjectRestore => 'Återställ projekt';
+
+  @override
+  String get taskProjectAnchor => 'Välj en otilldelad uppgift för att starta det här projektet.';
+
+  @override
+  String get taskProjectName => 'Projektnamn';
+
+  @override
+  String get taskProjectMove => 'Flytta till projekt';
+
+  @override
+  String get taskProjectError => 'Det gick inte att uppdatera projektet. Försök igen.';
+
+  @override
+  String get taskProjectLoadError => 'Det gick inte att läsa in projekten.';
+
+  @override
+  String get taskProjectPartial =>
+      'Vissa uppgifter kunde inte flyttas. Kontrollera att projektet och uppgifterna har samma mål.';
+
+  @override
+  String get taskProjectArchived => 'Arkiverat';
+
+  @override
+  String get taskProjectMismatch => 'Välj ett öppet projekt med samma mål.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lades till i $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt.';
+
+  @override
+  String get projectCreateAction => 'Skapa projekt';
+
+  @override
+  String get projectFirstTask => 'Första uppgiften';
+
+  @override
+  String get projectChooseTask => 'Välj en befintlig uppgift';
+
+  @override
+  String get projectNoProjects => 'Inga projekt än';
+
+  @override
+  String get projectEmptyHint => 'Gruppera relaterade uppgifter i ett projekt så att de hålls ihop.';
+
+  @override
+  String get projectAlreadyExists => 'Det finns redan ett projekt med det här namnet.';
+
+  @override
+  String get projectArchivedHint => 'Återställ det här projektet innan du lägger till uppgifter.';
+
+  @override
+  String get projectSavedTaskRetry => 'Uppgiften har sparats. Försök igen för att slutföra skapandet av projektet.';
+
+  @override
+  String get projectUseTask => 'Använd den här uppgiften';
+
+  @override
+  String get projectChooseTitle => 'Välj en uppgift';
+
+  @override
+  String get projectCreatedFeedback => 'Projektet har skapats';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

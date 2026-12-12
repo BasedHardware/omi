@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
+import 'package:omi/pages/action_items/widgets/task_row_parts.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
@@ -244,7 +245,7 @@ class _Scope {
 }
 
 const String _recentSearchesKey = 'globalSearchRecentQueries';
-const int _recentSearchesMax = 6;
+const int _recentSearchesMax = 3;
 
 class GlobalSearchPage extends StatefulWidget {
   const GlobalSearchPage({super.key, this.initialQuery, required this.source});
@@ -339,7 +340,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final parsed = parseConversationDateQuery(value);
     final query = value.trim();
     _generation++;
-    if (query.isEmpty && _pickedStart == null) {
+    if (_hasTasks || (query.isEmpty && _pickedStart == null)) {
       setState(() {
         _dateQuery = parsed;
         _searching = false;
@@ -357,6 +358,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   }
 
   Future<void> _run() async {
+    if (_hasTasks) return;
     final generation = ++_generation;
     final parsed = parseConversationDateQuery(_query.text);
     _dateQuery = parsed;
@@ -456,7 +458,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       initialEndDate: _activeEnd,
       onSelected: (start, end) {
         if (!mounted) return;
-        if (start.year == end.year && start.month == end.month && start.day == end.day) {
+        if (!_hasTasks && start.year == end.year && start.month == end.month && start.day == end.day) {
           routeToPage(context, DayConversationsPage(date: start));
           return;
         }
@@ -478,6 +480,20 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       },
       onClear: _clearDateFilter,
     );
+  }
+
+  bool _hasTasks = false;
+  void _toggleHasTasks() {
+    _debounce?.cancel();
+    _generation++;
+    setState(() {
+      _hasTasks = !_hasTasks;
+      _noiseOnly = false;
+      _scope = null;
+      _searching = false;
+      _results = const _Results();
+    });
+    if (!_hasTasks) _onChanged(_query.text);
   }
 
   bool _noiseOnly = false;
@@ -632,7 +648,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 ],
               ),
             ),
-            if (_activeStart != null || _query.text.trim().isNotEmpty)
+            if (_hasTasks || _activeStart != null || _query.text.trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.xs),
                 child: Align(
@@ -641,12 +657,19 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                     spacing: OmiSpacing.xs,
                     runSpacing: OmiSpacing.xs,
                     children: [
-                      OmiFilterChip(
-                        key: const ValueKey('global_search_noise_filter'),
-                        label: l10n.searchNoiseFilter,
-                        selected: _noiseOnly,
-                        onSelected: _toggleNoiseOnly,
-                      ),
+                      if (_scope == null)
+                        OmiFilterChip(
+                            key: const ValueKey('global_search_has_tasks'),
+                            label: l10n.hasTasksFilter,
+                            selected: _hasTasks,
+                            onSelected: _toggleHasTasks),
+                      if (!_hasTasks)
+                        OmiFilterChip(
+                          key: const ValueKey('global_search_noise_filter'),
+                          label: l10n.searchNoiseFilter,
+                          selected: _noiseOnly,
+                          onSelected: _toggleNoiseOnly,
+                        ),
                       if (_activeStart != null)
                         OmiDateFilterChip(
                           key: const ValueKey('global_search_date_filter'),
@@ -667,6 +690,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _buildBody(BuildContext context) {
     final scope = _scope;
+    if (_hasTasks) {
+      return ConversationsWithTasksPage(filter: (query: _searchedQuery, start: _activeStart, end: _activeEnd));
+    }
     if (scope != null) return _buildScope(context, scope);
     if (_query.text.trim().isEmpty && _activeStart == null) return _buildBrowse(context);
     return _buildResults(context);
@@ -689,7 +715,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         key: const ValueKey('search_tile_has_tasks'),
         icon: FontAwesomeIcons.listCheck,
         label: l10n.hasTasksFilter,
-        onTap: () => routeToPage(context, const ConversationsWithTasksPage()),
+        onTap: _toggleHasTasks,
       ),
       _SearchTile(
         key: const ValueKey('search_tile_starred'),
@@ -751,21 +777,24 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     ];
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding:
-          EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, MediaQuery.paddingOf(context).bottom + 24),
+      // The gutter belongs to the grid: the Recent label and rows below carry their own, so they
+      // sit on the same left edge as the typed results instead of being indented twice.
+      padding: EdgeInsets.only(top: OmiSpacing.xs, bottom: MediaQuery.paddingOf(context).bottom + 24),
       children: [
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
+          // Explicit, so the nested grid does not also add the bottom safe-area inset above Recent.
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
           mainAxisSpacing: OmiSpacing.xs,
           crossAxisSpacing: OmiSpacing.xs,
-          childAspectRatio: 1.9,
+          mainAxisExtent: 56 + MediaQuery.textScalerOf(context).scale(8),
           children: tiles,
         ),
         if (_recent.isNotEmpty) ...[
           _SectionLabel(l10n.recent),
-          for (final query in _recent)
+          for (final query in _recent.take(_recentSearchesMax))
             _Row(
               leading: Icon(Icons.history_rounded, size: 18, color: OmiColors.textTertiary),
               title: query,
@@ -828,11 +857,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           _SectionLabel(l10n.tasks),
           for (final task in r.tasks)
             _Row(
-              leading: Icon(
-                task.completed ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                size: 18,
-                color: OmiColors.textTertiary,
-              ),
+              // The same mark the Tasks page draws, so a task looks like one task in both searches.
+              leading: TaskCompletionMark(completed: task.completed, size: 18),
               title: task.description,
               onTap: () {
                 _remember(_query.text);
@@ -959,28 +985,18 @@ class _SearchTile extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FaIcon(icon, size: 17, color: iconColor ?? OmiColors.textPrimary),
-                  const Spacer(),
-                  if (count != null) Text('$count', style: OmiType.title3),
-                ],
-              ),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              ),
-            ],
-          ),
+          child: Row(children: [
+            // One slot as wide as the widest glyph, so every label starts on the same line.
+            SizedBox(
+              width: 20,
+              child: Center(child: FaIcon(icon, size: 16, color: iconColor ?? OmiColors.textPrimary)),
+            ),
+            const SizedBox(width: OmiSpacing.xs),
+            Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: OmiType.footnote)),
+            if (count != null) Text('$count', style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+          ]),
         ),
       ),
     );

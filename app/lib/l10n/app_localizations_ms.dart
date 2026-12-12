@@ -17363,4 +17363,111 @@ class AppLocalizationsMs extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Rakaman ini tidak tersedia untuk transkripsi awan buat masa ini. Sila cuba lagi kemudian.';
+
+  @override
+  String get checkingRecording => 'Menyemak rakaman…';
+
+  @override
+  String get noFailedRecordings => 'Tiada rakaman gagal';
+
+  @override
+  String get reprocessShort => 'Proses Semula';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sumber',
+      one: '1 sumber',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projek';
+
+  @override
+  String get taskProjectUnknown => 'Projek tidak tersedia';
+
+  @override
+  String get taskProjectNew => 'Projek Baharu';
+
+  @override
+  String get taskProjectRename => 'Namakan Semula Projek';
+
+  @override
+  String get taskProjectArchive => 'Arkibkan Projek';
+
+  @override
+  String get taskProjectRestore => 'Pulihkan Projek';
+
+  @override
+  String get taskProjectAnchor => 'Pilih tugas yang belum ditugaskan untuk memulakan projek ini.';
+
+  @override
+  String get taskProjectName => 'Nama projek';
+
+  @override
+  String get taskProjectMove => 'Alih ke Projek';
+
+  @override
+  String get taskProjectError => 'Tidak dapat mengemas kini projek. Cuba lagi.';
+
+  @override
+  String get taskProjectLoadError => 'Tidak dapat memuatkan projek.';
+
+  @override
+  String get taskProjectPartial =>
+      'Sebahagian tugas tidak dapat dialihkan. Semak bahawa projek dan tugas berkongsi matlamat yang sama.';
+
+  @override
+  String get taskProjectArchived => 'Diarkibkan';
+
+  @override
+  String get taskProjectMismatch => 'Pilih projek terbuka dengan matlamat yang sama.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Ditambah ke $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Tidak dapat mencipta projek baharu. Tugas ini mungkin sudah mempunyai projek.';
+
+  @override
+  String get projectCreateAction => 'Cipta Projek';
+
+  @override
+  String get projectFirstTask => 'Tugasan pertama';
+
+  @override
+  String get projectChooseTask => 'Pilih tugasan sedia ada';
+
+  @override
+  String get projectNoProjects => 'Belum ada projek';
+
+  @override
+  String get projectEmptyHint => 'Kumpulkan tugasan yang berkaitan dalam projek agar semuanya kekal bersama.';
+
+  @override
+  String get projectAlreadyExists => 'Projek dengan nama ini sudah wujud.';
+
+  @override
+  String get projectArchivedHint => 'Pulihkan projek ini sebelum menambah tugasan.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tugasan disimpan. Cuba lagi untuk selesai mencipta projek.';
+
+  @override
+  String get projectUseTask => 'Guna tugasan ini';
+
+  @override
+  String get projectChooseTitle => 'Pilih Tugasan';
+
+  @override
+  String get projectCreatedFeedback => 'Projek dicipta';
+
+  @override
+  String get taskProjectPickerTitle => 'Projek';
 }

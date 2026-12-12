@@ -17413,4 +17413,112 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Aquests enregistraments no estan disponibles ara per ara per a la transcripció al núvol. Torneu-ho a provar més tard.';
+
+  @override
+  String get checkingRecording => 'Comprovant la gravació…';
+
+  @override
+  String get noFailedRecordings => 'Cap gravació fallida';
+
+  @override
+  String get reprocessShort => 'Reprocessar';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fonts',
+      one: '1 font',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projectes';
+
+  @override
+  String get taskProjectUnknown => 'Projecte no disponible';
+
+  @override
+  String get taskProjectNew => 'Nou projecte';
+
+  @override
+  String get taskProjectRename => 'Canvia el nom del projecte';
+
+  @override
+  String get taskProjectArchive => 'Arxiva el projecte';
+
+  @override
+  String get taskProjectRestore => 'Restaura el projecte';
+
+  @override
+  String get taskProjectAnchor => 'Trieu una tasca sense assignar per iniciar aquest projecte.';
+
+  @override
+  String get taskProjectName => 'Nom del projecte';
+
+  @override
+  String get taskProjectMove => 'Mou al projecte';
+
+  @override
+  String get taskProjectError => 'No s\'ha pogut actualitzar el projecte. Torneu-ho a provar.';
+
+  @override
+  String get taskProjectLoadError => 'No s\'han pogut carregar els projectes.';
+
+  @override
+  String get taskProjectPartial =>
+      'No s\'han pogut moure algunes tasques. Comproveu que el projecte i les tasques comparteixen el mateix objectiu.';
+
+  @override
+  String get taskProjectArchived => 'Arxivat';
+
+  @override
+  String get taskProjectMismatch => 'Trieu un projecte obert amb el mateix objectiu.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Afegida a $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'No s\'ha pogut crear un projecte nou. Pot ser que la tasca ja tingui un projecte.';
+
+  @override
+  String get projectCreateAction => 'Crea un projecte';
+
+  @override
+  String get projectFirstTask => 'Primera tasca';
+
+  @override
+  String get projectChooseTask => 'Tria una tasca existent';
+
+  @override
+  String get projectNoProjects => 'Encara no hi ha cap projecte';
+
+  @override
+  String get projectEmptyHint => 'Agrupeu les tasques relacionades en un projecte per mantenir-les juntes.';
+
+  @override
+  String get projectAlreadyExists => 'Ja existeix un projecte amb aquest nom.';
+
+  @override
+  String get projectArchivedHint => 'Restaureu aquest projecte abans d\'afegir-hi tasques.';
+
+  @override
+  String get projectSavedTaskRetry => 'La tasca s\'ha desat. Torneu-ho a provar per acabar de crear el projecte.';
+
+  @override
+  String get projectUseTask => 'Utilitza aquesta tasca';
+
+  @override
+  String get projectChooseTitle => 'Tria una tasca';
+
+  @override
+  String get projectCreatedFeedback => 'Projecte creat';
+
+  @override
+  String get taskProjectPickerTitle => 'Projecte';
 }

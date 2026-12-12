@@ -60,6 +60,34 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('embedded filter preserves query and retries transient failure only once', (tester) async {
+    final queries = <String>[];
+    Future<ApiResult<TaskConversationPage>> fetch(
+        {required String query,
+        bool includeDiscarded = false,
+        String? folderId,
+        bool? starred,
+        DateTime? startDate,
+        DateTime? endDate,
+        String? cursor,
+        bool Function()? canSend}) async {
+      queries.add(query);
+      return const ApiFailure(ApiProblem(ApiProblemKind.server, statusCode: 503));
+    }
+
+    await pump(tester, fetch,
+        child: Scaffold(
+            body: ConversationsWithTasksPage(
+                fetch: fetch,
+                filter: (query: 'launch', start: null, end: null),
+                auth: AuthService.forTesting(tokenGateway: _Gateway()))));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(seconds: 30));
+    expect(queries, ['launch', 'launch']);
+    expect(find.byKey(const ValueKey('tasks_filter_retry')), findsOneWidget);
+    expect(find.byKey(const ValueKey('tasks_filter_query')), findsNothing);
+  });
+
   for (final repeatedCursor in [false, true]) {
     testWidgets('empty bounded page offers continuation; repeated cursor: $repeatedCursor', (tester) async {
       final cursors = <String?>[];

@@ -17385,4 +17385,113 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ఈ రికార్డింగ్‌లు ప్రస్తుతం క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం అందుబాటులో లేవు. తరువాత మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get checkingRecording => 'రికార్డింగ్‌ను తనిఖీ చేస్తోంది…';
+
+  @override
+  String get noFailedRecordings => 'విఫలమైన రికార్డింగ్‌లు లేవు';
+
+  @override
+  String get reprocessShort => 'మళ్లీ ప్రాసెస్ చేయండి';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count మూలాలు',
+      one: '1 మూలం',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'ప్రాజెక్ట్‌లు';
+
+  @override
+  String get taskProjectUnknown => 'ప్రాజెక్ట్ అందుబాటులో లేదు';
+
+  @override
+  String get taskProjectNew => 'కొత్త ప్రాజెక్ట్';
+
+  @override
+  String get taskProjectRename => 'ప్రాజెక్ట్ పేరు మార్చండి';
+
+  @override
+  String get taskProjectArchive => 'ప్రాజెక్ట్‌ను ఆర్కైవ్ చేయండి';
+
+  @override
+  String get taskProjectRestore => 'ప్రాజెక్ట్‌ను పునరుద్ధరించండి';
+
+  @override
+  String get taskProjectAnchor => 'ఈ ప్రాజెక్ట్‌ను ప్రారంభించడానికి కేటాయించని పనిని ఎంచుకోండి.';
+
+  @override
+  String get taskProjectName => 'ప్రాజెక్ట్ పేరు';
+
+  @override
+  String get taskProjectMove => 'ప్రాజెక్ట్‌కు తరలించండి';
+
+  @override
+  String get taskProjectError => 'ప్రాజెక్ట్‌ను నవీకరించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get taskProjectLoadError => 'ప్రాజెక్ట్‌లను లోడ్ చేయడం సాధ్యం కాలేదు.';
+
+  @override
+  String get taskProjectPartial =>
+      'కొన్ని పనులను తరలించడం సాధ్యం కాలేదు. ప్రాజెక్ట్ మరియు పనులు ఒకే లక్ష్యాన్ని కలిగి ఉన్నాయని నిర్ధారించుకోండి.';
+
+  @override
+  String get taskProjectArchived => 'ఆర్కైవ్ చేయబడింది';
+
+  @override
+  String get taskProjectMismatch => 'ఒకే లక్ష్యం ఉన్న ఓపెన్ ప్రాజెక్ట్‌ను ఎంచుకోండి.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$nameకు జోడించబడింది';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'కొత్త ప్రాజెక్ట్‌ను సృష్టించడం సాధ్యం కాలేదు. ఈ పనికి ఇప్పటికే ప్రాజెక్ట్ ఉండవచ్చు.';
+
+  @override
+  String get projectCreateAction => 'ప్రాజెక్ట్‌ను సృష్టించండి';
+
+  @override
+  String get projectFirstTask => 'మొదటి పని';
+
+  @override
+  String get projectChooseTask => 'ఇప్పటికే ఉన్న పనిని ఎంచుకోండి';
+
+  @override
+  String get projectNoProjects => 'ఇంకా ప్రాజెక్ట్‌లు లేవు';
+
+  @override
+  String get projectEmptyHint => 'సంబంధిత పనులను కలిపి ఉంచడానికి వాటిని ఒక ప్రాజెక్ట్‌లో గ్రూప్ చేయండి.';
+
+  @override
+  String get projectAlreadyExists => 'ఈ పేరుతో ఒక ప్రాజెక్ట్ ఇప్పటికే ఉంది.';
+
+  @override
+  String get projectArchivedHint => 'పనులను జోడించే ముందు ఈ ప్రాజెక్ట్‌ను పునరుద్ధరించండి.';
+
+  @override
+  String get projectSavedTaskRetry =>
+      'పని సేవ్ చేయబడింది. ప్రాజెక్ట్‌ను సృష్టించడం పూర్తి చేయడానికి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get projectUseTask => 'ఈ పనిని ఉపయోగించండి';
+
+  @override
+  String get projectChooseTitle => 'పనిని ఎంచుకోండి';
+
+  @override
+  String get projectCreatedFeedback => 'ప్రాజెక్ట్ సృష్టించబడింది';
+
+  @override
+  String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
 }

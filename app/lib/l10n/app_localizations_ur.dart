@@ -17333,4 +17333,110 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ان ریکارڈنگز کے لیے کلاؤڈ ٹرانسکرپشن اس وقت دستیاب نہیں ہے۔ براہ کرم بعد میں دوبارہ کوشش کریں۔';
+
+  @override
+  String get checkingRecording => 'ریکارڈنگ کی جانچ ہو رہی ہے…';
+
+  @override
+  String get noFailedRecordings => 'کوئی ناکام ریکارڈنگ نہیں';
+
+  @override
+  String get reprocessShort => 'دوبارہ پروسیس کریں';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ذرائع',
+      one: '1 ذریعہ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'پروجیکٹس';
+
+  @override
+  String get taskProjectUnknown => 'پروجیکٹ دستیاب نہیں';
+
+  @override
+  String get taskProjectNew => 'نیا پروجیکٹ';
+
+  @override
+  String get taskProjectRename => 'پروجیکٹ کا نام تبدیل کریں';
+
+  @override
+  String get taskProjectArchive => 'پروجیکٹ آرکائیو کریں';
+
+  @override
+  String get taskProjectRestore => 'پروجیکٹ بحال کریں';
+
+  @override
+  String get taskProjectAnchor => 'یہ پروجیکٹ شروع کرنے کے لیے کوئی غیر مختص ٹاسک منتخب کریں۔';
+
+  @override
+  String get taskProjectName => 'پروجیکٹ کا نام';
+
+  @override
+  String get taskProjectMove => 'پروجیکٹ میں منتقل کریں';
+
+  @override
+  String get taskProjectError => 'پروجیکٹ اپڈیٹ نہیں ہو سکا۔ دوبارہ کوشش کریں۔';
+
+  @override
+  String get taskProjectLoadError => 'پروجیکٹس لوڈ نہیں ہو سکیں۔';
+
+  @override
+  String get taskProjectPartial => 'کچھ ٹاسک منتقل نہیں ہو سکے۔ چیک کریں کہ پروجیکٹ اور ٹاسک کا ہدف ایک ہی ہو۔';
+
+  @override
+  String get taskProjectArchived => 'آرکائیو شدہ';
+
+  @override
+  String get taskProjectMismatch => 'ایک ہی ہدف والا کھلا پروجیکٹ منتخب کریں۔';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name میں شامل کر دیا گیا';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'نیا پروجیکٹ نہیں بن سکا۔ ممکن ہے اس ٹاسک کا پہلے سے کوئی پروجیکٹ موجود ہو۔';
+
+  @override
+  String get projectCreateAction => 'پروجیکٹ بنائیں';
+
+  @override
+  String get projectFirstTask => 'پہلا کام';
+
+  @override
+  String get projectChooseTask => 'موجودہ کام منتخب کریں';
+
+  @override
+  String get projectNoProjects => 'ابھی کوئی پروجیکٹ نہیں ہے';
+
+  @override
+  String get projectEmptyHint => 'متعلقہ کاموں کو ایک پروجیکٹ میں گروپ کریں تاکہ وہ ایک ساتھ رہیں۔';
+
+  @override
+  String get projectAlreadyExists => 'اس نام کا ایک پروجیکٹ پہلے سے موجود ہے۔';
+
+  @override
+  String get projectArchivedHint => 'کام شامل کرنے سے پہلے اس پروجیکٹ کو بحال کریں۔';
+
+  @override
+  String get projectSavedTaskRetry => 'کام محفوظ ہو گیا۔ پروجیکٹ بنانا مکمل کرنے کے لیے دوبارہ کوشش کریں۔';
+
+  @override
+  String get projectUseTask => 'اس کام کا استعمال کریں';
+
+  @override
+  String get projectChooseTitle => 'کام منتخب کریں';
+
+  @override
+  String get projectCreatedFeedback => 'پروجیکٹ بنا دیا گیا';
+
+  @override
+  String get taskProjectPickerTitle => 'پروجیکٹ';
 }

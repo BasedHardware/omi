@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:omi/backend/http/api/action_items.dart';
 import 'package:omi/backend/http/api/task_suggestions.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -19,6 +20,7 @@ ActionItemsProvider createProductionActionItemsProvider({ApiSend? send}) {
   return ActionItemsProvider(
     actionItemsApi: ActionItemsApi(baseUrl: baseUrl, send: send),
     taskSuggestionsApi: TaskSuggestionsApi(baseUrl: baseUrl, send: send),
+    projectsApi: TaskProjectsApi(baseUrl: baseUrl, send: send),
   );
 }
 

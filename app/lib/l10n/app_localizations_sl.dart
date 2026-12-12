@@ -17344,4 +17344,111 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
+
+  @override
+  String get checkingRecording => 'Preverjanje snemanja…';
+
+  @override
+  String get noFailedRecordings => 'Ni neuspešnih posnetkov';
+
+  @override
+  String get reprocessShort => 'Ponovno obdelaj';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count virov',
+      one: '1 vir',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekt ni na voljo';
+
+  @override
+  String get taskProjectNew => 'Nov projekt';
+
+  @override
+  String get taskProjectRename => 'Preimenuj projekt';
+
+  @override
+  String get taskProjectArchive => 'Arhiviraj projekt';
+
+  @override
+  String get taskProjectRestore => 'Obnovi projekt';
+
+  @override
+  String get taskProjectAnchor => 'Izberi nedodeljeno nalogo, da začneš ta projekt.';
+
+  @override
+  String get taskProjectName => 'Ime projekta';
+
+  @override
+  String get taskProjectMove => 'Premakni v projekt';
+
+  @override
+  String get taskProjectError => 'Posodobitev projekta je spodletela. Poskusite znova.';
+
+  @override
+  String get taskProjectLoadError => 'Nalaganje projektov je spodletelo.';
+
+  @override
+  String get taskProjectPartial =>
+      'Nekaterih nalog ni bilo mogoče premakniti. Preverite, ali imajo projekt in naloge isti cilj.';
+
+  @override
+  String get taskProjectArchived => 'Arhiviran';
+
+  @override
+  String get taskProjectMismatch => 'Izberi odprt projekt z istim ciljem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodana v $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt.';
+
+  @override
+  String get projectCreateAction => 'Ustvari projekt';
+
+  @override
+  String get projectFirstTask => 'Prva naloga';
+
+  @override
+  String get projectChooseTask => 'Izberi obstoječo nalogo';
+
+  @override
+  String get projectNoProjects => 'Ni še projektov';
+
+  @override
+  String get projectEmptyHint => 'Sorodne naloge združite v projekt, da ostanejo skupaj.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s tem imenom že obstaja.';
+
+  @override
+  String get projectArchivedHint => 'Pred dodajanjem nalog obnovite ta projekt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Naloga je shranjena. Poskusite znova, da dokončate ustvarjanje projekta.';
+
+  @override
+  String get projectUseTask => 'Uporabi to nalogo';
+
+  @override
+  String get projectChooseTitle => 'Izberi nalogo';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt je ustvarjen';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

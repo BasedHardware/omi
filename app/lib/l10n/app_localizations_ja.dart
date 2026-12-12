@@ -17058,4 +17058,110 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => '現在、これらの録音はクラウドでの文字起こしに利用できません。後でもう一度お試しください。';
+
+  @override
+  String get checkingRecording => '録音を確認中…';
+
+  @override
+  String get noFailedRecordings => '失敗した録音はありません';
+
+  @override
+  String get reprocessShort => '再処理';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count件のソース',
+      one: '1件のソース',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'プロジェクト';
+
+  @override
+  String get taskProjectUnknown => 'プロジェクトを利用できません';
+
+  @override
+  String get taskProjectNew => '新規プロジェクト';
+
+  @override
+  String get taskProjectRename => 'プロジェクト名を変更';
+
+  @override
+  String get taskProjectArchive => 'プロジェクトをアーカイブ';
+
+  @override
+  String get taskProjectRestore => 'プロジェクトを復元';
+
+  @override
+  String get taskProjectAnchor => 'このプロジェクトを開始するには、未割り当てのタスクを選択してください。';
+
+  @override
+  String get taskProjectName => 'プロジェクト名';
+
+  @override
+  String get taskProjectMove => 'プロジェクトに移動';
+
+  @override
+  String get taskProjectError => 'プロジェクトを更新できませんでした。もう一度お試しください。';
+
+  @override
+  String get taskProjectLoadError => 'プロジェクトを読み込めませんでした。';
+
+  @override
+  String get taskProjectPartial => '一部のタスクを移動できませんでした。プロジェクトとタスクが同じゴールを共有しているか確認してください。';
+
+  @override
+  String get taskProjectArchived => 'アーカイブ済み';
+
+  @override
+  String get taskProjectMismatch => '同じゴールを持つ開いているプロジェクトを選択してください。';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$nameに追加しました';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '新しいプロジェクトを作成できませんでした。このタスクにはすでにプロジェクトがある可能性があります。';
+
+  @override
+  String get projectCreateAction => 'プロジェクトを作成';
+
+  @override
+  String get projectFirstTask => '最初のタスク';
+
+  @override
+  String get projectChooseTask => '既存のタスクを選択';
+
+  @override
+  String get projectNoProjects => 'プロジェクトはまだありません';
+
+  @override
+  String get projectEmptyHint => '関連するタスクをプロジェクトにまとめて管理できます。';
+
+  @override
+  String get projectAlreadyExists => 'この名前のプロジェクトはすでに存在します。';
+
+  @override
+  String get projectArchivedHint => 'タスクを追加する前に、このプロジェクトを復元してください。';
+
+  @override
+  String get projectSavedTaskRetry => 'タスクを保存しました。プロジェクトの作成を完了するには、もう一度お試しください。';
+
+  @override
+  String get projectUseTask => 'このタスクを使用';
+
+  @override
+  String get projectChooseTitle => 'タスクを選択';
+
+  @override
+  String get projectCreatedFeedback => 'プロジェクトを作成しました';
+
+  @override
+  String get taskProjectPickerTitle => 'プロジェクト';
 }

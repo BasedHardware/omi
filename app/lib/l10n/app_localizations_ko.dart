@@ -17068,4 +17068,110 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => '현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요.';
+
+  @override
+  String get checkingRecording => '녹음 확인 중…';
+
+  @override
+  String get noFailedRecordings => '실패한 녹음이 없습니다';
+
+  @override
+  String get reprocessShort => '재처리';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count개 소스',
+      one: '1개 소스',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => '프로젝트';
+
+  @override
+  String get taskProjectUnknown => '프로젝트를 사용할 수 없습니다';
+
+  @override
+  String get taskProjectNew => '새 프로젝트';
+
+  @override
+  String get taskProjectRename => '프로젝트 이름 변경';
+
+  @override
+  String get taskProjectArchive => '프로젝트 보관';
+
+  @override
+  String get taskProjectRestore => '프로젝트 복원';
+
+  @override
+  String get taskProjectAnchor => '이 프로젝트를 시작하려면 할당되지 않은 작업을 선택하세요.';
+
+  @override
+  String get taskProjectName => '프로젝트 이름';
+
+  @override
+  String get taskProjectMove => '프로젝트로 이동';
+
+  @override
+  String get taskProjectError => '프로젝트를 업데이트하지 못했습니다. 다시 시도해 주세요.';
+
+  @override
+  String get taskProjectLoadError => '프로젝트를 불러오지 못했습니다.';
+
+  @override
+  String get taskProjectPartial => '일부 작업을 이동하지 못했습니다. 프로젝트와 작업이 같은 목표를 공유하는지 확인해 주세요.';
+
+  @override
+  String get taskProjectArchived => '보관됨';
+
+  @override
+  String get taskProjectMismatch => '같은 목표를 가진 열려 있는 프로젝트를 선택하세요.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name에 추가됨';
+  }
+
+  @override
+  String get taskProjectCreateFailed => '새 프로젝트를 만들지 못했습니다. 이 작업에 이미 프로젝트가 있을 수 있습니다.';
+
+  @override
+  String get projectCreateAction => '프로젝트 만들기';
+
+  @override
+  String get projectFirstTask => '첫 작업';
+
+  @override
+  String get projectChooseTask => '기존 작업 선택';
+
+  @override
+  String get projectNoProjects => '아직 프로젝트가 없습니다';
+
+  @override
+  String get projectEmptyHint => '관련 작업을 프로젝트로 묶어 한곳에서 관리하세요.';
+
+  @override
+  String get projectAlreadyExists => '이 이름의 프로젝트가 이미 있습니다.';
+
+  @override
+  String get projectArchivedHint => '작업을 추가하기 전에 이 프로젝트를 복원하세요.';
+
+  @override
+  String get projectSavedTaskRetry => '작업이 저장되었습니다. 다시 시도하여 프로젝트 만들기를 완료하세요.';
+
+  @override
+  String get projectUseTask => '이 작업 사용';
+
+  @override
+  String get projectChooseTitle => '작업 선택';
+
+  @override
+  String get projectCreatedFeedback => '프로젝트가 생성되었습니다';
+
+  @override
+  String get taskProjectPickerTitle => '프로젝트';
 }

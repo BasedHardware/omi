@@ -17183,4 +17183,110 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => 'ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר.';
+
+  @override
+  String get checkingRecording => 'מתבצעת בדיקת הקלטה…';
+
+  @override
+  String get noFailedRecordings => 'אין הקלטות שנכשלו';
+
+  @override
+  String get reprocessShort => 'עבד מחדש';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count מקורות',
+      one: 'מקור אחד',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'פרויקטים';
+
+  @override
+  String get taskProjectUnknown => 'הפרויקט לא זמין';
+
+  @override
+  String get taskProjectNew => 'פרויקט חדש';
+
+  @override
+  String get taskProjectRename => 'שינוי שם פרויקט';
+
+  @override
+  String get taskProjectArchive => 'ארכוב פרויקט';
+
+  @override
+  String get taskProjectRestore => 'שחזור פרויקט';
+
+  @override
+  String get taskProjectAnchor => 'בחר משימה שלא הוקצתה כדי להתחיל את הפרויקט הזה.';
+
+  @override
+  String get taskProjectName => 'שם הפרויקט';
+
+  @override
+  String get taskProjectMove => 'העברה לפרויקט';
+
+  @override
+  String get taskProjectError => 'לא ניתן היה לעדכן את הפרויקט. נסה שוב.';
+
+  @override
+  String get taskProjectLoadError => 'לא ניתן היה לטעון את הפרויקטים.';
+
+  @override
+  String get taskProjectPartial => 'לא ניתן היה להעביר חלק מהמשימות. ודא שלפרויקט ולמשימות יש את אותה מטרה.';
+
+  @override
+  String get taskProjectArchived => 'הועבר לארכיון';
+
+  @override
+  String get taskProjectMismatch => 'בחר פרויקט פתוח עם אותה מטרה.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'נוסף ל-$name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'לא ניתן היה ליצור פרויקט חדש. ייתכן שלמשימה הזו כבר יש פרויקט.';
+
+  @override
+  String get projectCreateAction => 'יצירת פרויקט';
+
+  @override
+  String get projectFirstTask => 'משימה ראשונה';
+
+  @override
+  String get projectChooseTask => 'בחר משימה קיימת';
+
+  @override
+  String get projectNoProjects => 'עדיין אין פרויקטים';
+
+  @override
+  String get projectEmptyHint => 'קבץ משימות קשורות בפרויקט כדי לשמור אותן יחד.';
+
+  @override
+  String get projectAlreadyExists => 'פרויקט בשם הזה כבר קיים.';
+
+  @override
+  String get projectArchivedHint => 'שחזר את הפרויקט הזה לפני הוספת משימות.';
+
+  @override
+  String get projectSavedTaskRetry => 'המשימה נשמרה. נסה שוב כדי לסיים את יצירת הפרויקט.';
+
+  @override
+  String get projectUseTask => 'השתמש במשימה הזו';
+
+  @override
+  String get projectChooseTitle => 'בחירת משימה';
+
+  @override
+  String get projectCreatedFeedback => 'הפרויקט נוצר';
+
+  @override
+  String get taskProjectPickerTitle => 'פרויקט';
 }

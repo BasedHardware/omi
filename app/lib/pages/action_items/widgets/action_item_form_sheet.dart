@@ -11,6 +11,9 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/schema/schema.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/pages/action_items/task_delete_undo.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -65,6 +68,10 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   late final DateTime? _initialDueDate;
   bool _isSaving = false;
   bool _saveFailed = false;
+  bool _pickedProject = false;
+  String? _projectId;
+  String? _savedProject;
+  String? _draftProjectName;
 
   @override
   void initState() {
@@ -79,6 +86,8 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       _isCompleted = false;
       _selectedDueDate = widget.defaultDueDate;
     }
+    _savedProject = _projectId = widget.actionItem?.workstreamId;
+    if (_projectId != null) context.read<ActionItemsProvider>().loadProjects();
     _initialDescription = _textController.text;
     _initialDueDate = _selectedDueDate;
   }
@@ -90,7 +99,11 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   }
 
   /// Unsaved text or date. Completion is not part of it: it saves the moment it is ticked.
-  bool get _isDirty => _textController.text.trim() != _initialDescription.trim() || _selectedDueDate != _initialDueDate;
+  bool get _isDirty =>
+      _draftProjectName != null ||
+      _savedProject != _projectId ||
+      _textController.text.trim() != _initialDescription.trim() ||
+      _selectedDueDate != _initialDueDate;
 
   Future<void> _saveActionItem() async {
     if (_isSaving || _textController.text.trim().isEmpty) return;
@@ -102,6 +115,10 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       _saveFailed = false;
     });
     var saved = false;
+    final current = provider.projectSession();
+    ProjectDetail? automatic;
+    bool projectFailed = false;
+    ActionItemWithMetadata? created;
     try {
       if (widget.isEditing) {
         final item = widget.actionItem!;
@@ -114,6 +131,21 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
         if (dateChanged) {
           saved = await provider.updateActionItemDueDate(item, _selectedDueDate) && saved;
         }
+        final draft = _draftProjectName;
+        if (saved && draft != null) {
+          final id = await provider.createProjectForTask(item.id, draft, current);
+          if (!current()) return;
+          if (id == null) {
+            if (mounted) OmiFeedback.error(context, l10n.taskProjectCreateFailed);
+            saved = false;
+          } else {
+            _savedProject = _projectId = id;
+            _draftProjectName = null;
+          }
+        } else if (saved && _savedProject != _projectId) {
+          saved = await provider.moveToProject(item.id, _projectId, current: current);
+          if (saved) _savedProject = _projectId;
+        }
         if (saved && (descriptionChanged || dateChanged)) {
           PlatformManager.instance.analytics.actionItemEdited(
             actionItemId: item.id,
@@ -122,12 +154,36 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
           );
         }
       } else {
+        final text = _textController.text.trim();
+        if (!_pickedProject && hasProjectHint(text)) {
+          await provider.loadProjects();
+          if (!current()) return;
+          final match = matchingProject(text, provider.projects.values);
+          if (match != null && !provider.projectsFailed) {
+            final response = await provider.projectsApi.detail(match.entityId, current);
+            final detail = response is ApiSuccess<ProjectDetail> ? response.data : null;
+            if (detail != null &&
+                detail.status == 'open' &&
+                detail.goalId == null &&
+                matchingProject(text, [detail.ref]) != null) {
+              automatic = detail;
+            }
+          }
+        }
+        if (!current()) return;
         final item = await provider.createActionItem(
-          description: _textController.text.trim(),
+          description: text,
+          workstreamId: _projectId ?? automatic?.ref.entityId,
           dueAt: _selectedDueDate,
           completed: _isCompleted,
         );
+        created = item;
         saved = item != null;
+        final draft = _draftProjectName;
+        if (item != null && draft != null && current()) {
+          projectFailed = await provider.createProjectForTask(item.id, draft, current) == null;
+          if (!current()) return;
+        }
         if (item != null) {
           PlatformManager.instance.analytics.actionItemManuallyAdded(actionItemId: item.id, timestamp: DateTime.now());
         }
@@ -145,9 +201,25 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       Navigator.pop(context);
       widget.onRefresh?.call();
       if (hostContext.mounted) {
-        OmiFeedback.confirm(hostContext, widget.isEditing ? l10n.actionItemUpdated : l10n.actionItemCreated);
+        final assigned = automatic?.ref;
+        final task = created;
+        if (projectFailed) {
+          OmiFeedback.error(hostContext, '${l10n.actionItemCreated}. ${l10n.taskProjectCreateFailed}');
+        } else if (assigned != null && task != null && task.workstreamId == assigned.entityId) {
+          unawaited(OmiFeedback.undo(hostContext, l10n.taskProjectAuto(assigned.name),
+              onUndo: () => _undoProject(hostContext, provider, task, current)));
+        } else {
+          OmiFeedback.confirm(hostContext, widget.isEditing ? l10n.actionItemUpdated : l10n.actionItemCreated);
+        }
       }
     }
+  }
+
+  static Future<void> _undoProject(
+      BuildContext host, ActionItemsProvider provider, ActionItemWithMetadata task, bool Function() current) async {
+    if (!current()) return;
+    final ok = await provider.undoAutomaticProject(task, current: current);
+    if (!ok && current() && host.mounted) OmiFeedback.error(host, host.l10n.taskProjectError);
   }
 
   /// Completion is instant everywhere (the list, Home, here): no Save needed.
@@ -352,6 +424,39 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
                     side: BorderSide(color: OmiColors.border),
                   ),
               ],
+            ),
+            ListTile(
+              key: const Key('task_project_picker'),
+              contentPadding: EdgeInsets.zero,
+              minLeadingWidth: 20,
+              horizontalTitleGap: OmiSpacing.md,
+              leading: Icon(Icons.folder_outlined, size: 20, color: OmiColors.textSecondary),
+              trailing: Icon(Icons.chevron_right_rounded, color: OmiColors.textSecondary),
+              title: Text(
+                  _projectId == null
+                      ? _draftProjectName ?? l10n.tasksNoProject
+                      : context.watch<ActionItemsProvider>().projects[_projectId]?.name ?? l10n.taskProjectUnknown,
+                  style: OmiType.callout.copyWith(
+                      color: _projectId == null && _draftProjectName == null
+                          ? OmiColors.textTertiary
+                          : OmiColors.textPrimary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              onTap: _isSaving
+                  ? null
+                  : () async {
+                      FocusScope.of(context).unfocus();
+                      final choice = await showTaskProjects(context,
+                          tasks: [if (widget.actionItem != null) widget.actionItem!],
+                          selected: _projectId,
+                          deferCreate: true);
+                      if (!mounted || choice == null) return;
+                      setState(() {
+                        _pickedProject = true;
+                        _projectId = choice.id;
+                        _draftProjectName = choice.draftName;
+                      });
+                    },
             ),
             // The counter only matters near the limit: it shows in the last 10%.
             if (_textController.text.characters.length >= _kTaskCounterThreshold)

@@ -17317,4 +17317,111 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Disse opptakene er ikke tilgjengelige for transkripsjon i skyen akkurat nå. Prøv igjen senere.';
+
+  @override
+  String get checkingRecording => 'Sjekker opptak…';
+
+  @override
+  String get noFailedRecordings => 'Ingen mislykkede opptak';
+
+  @override
+  String get reprocessShort => 'Behandle på nytt';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count kilder',
+      one: '1 kilde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Prosjekter';
+
+  @override
+  String get taskProjectUnknown => 'Utilgjengelig prosjekt';
+
+  @override
+  String get taskProjectNew => 'Nytt prosjekt';
+
+  @override
+  String get taskProjectRename => 'Gi prosjektet nytt navn';
+
+  @override
+  String get taskProjectArchive => 'Arkiver prosjekt';
+
+  @override
+  String get taskProjectRestore => 'Gjenopprett prosjekt';
+
+  @override
+  String get taskProjectAnchor => 'Velg en oppgave uten prosjekt for å starte dette prosjektet.';
+
+  @override
+  String get taskProjectName => 'Prosjektnavn';
+
+  @override
+  String get taskProjectMove => 'Flytt til prosjekt';
+
+  @override
+  String get taskProjectError => 'Kunne ikke oppdatere prosjektet. Prøv igjen.';
+
+  @override
+  String get taskProjectLoadError => 'Kunne ikke laste inn prosjektene.';
+
+  @override
+  String get taskProjectPartial => 'Noen oppgaver kunne ikke flyttes. Sjekk at prosjektet og oppgavene har samme mål.';
+
+  @override
+  String get taskProjectArchived => 'Arkivert';
+
+  @override
+  String get taskProjectMismatch => 'Velg et åpent prosjekt med samme mål.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lagt til i $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Kunne ikke opprette et nytt prosjekt. Denne oppgaven kan allerede ha et prosjekt.';
+
+  @override
+  String get projectCreateAction => 'Opprett prosjekt';
+
+  @override
+  String get projectFirstTask => 'Første oppgave';
+
+  @override
+  String get projectChooseTask => 'Velg en eksisterende oppgave';
+
+  @override
+  String get projectNoProjects => 'Ingen prosjekter ennå';
+
+  @override
+  String get projectEmptyHint => 'Grupper relaterte oppgaver i et prosjekt for å holde dem samlet.';
+
+  @override
+  String get projectAlreadyExists => 'Det finnes allerede et prosjekt med dette navnet.';
+
+  @override
+  String get projectArchivedHint => 'Gjenopprett dette prosjektet før du legger til oppgaver.';
+
+  @override
+  String get projectSavedTaskRetry => 'Oppgaven er lagret. Prøv igjen for å fullføre opprettingen av prosjektet.';
+
+  @override
+  String get projectUseTask => 'Bruk denne oppgaven';
+
+  @override
+  String get projectChooseTitle => 'Velg en oppgave';
+
+  @override
+  String get projectCreatedFeedback => 'Prosjektet er opprettet';
+
+  @override
+  String get taskProjectPickerTitle => 'Prosjekt';
 }

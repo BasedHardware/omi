@@ -17380,4 +17380,111 @@ class AppLocalizationsBg extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Тези записи в момента не са налични за транскрипция в облака. Моля, опитайте отново по-късно.';
+
+  @override
+  String get checkingRecording => 'Проверка на записа…';
+
+  @override
+  String get noFailedRecordings => 'Няма неуспешни записи';
+
+  @override
+  String get reprocessShort => 'Преработи';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count източника',
+      one: '1 източник',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Проекти';
+
+  @override
+  String get taskProjectUnknown => 'Проектът е недостъпен';
+
+  @override
+  String get taskProjectNew => 'Нов проект';
+
+  @override
+  String get taskProjectRename => 'Преименувай проекта';
+
+  @override
+  String get taskProjectArchive => 'Архивирай проекта';
+
+  @override
+  String get taskProjectRestore => 'Възстанови проекта';
+
+  @override
+  String get taskProjectAnchor => 'Изберете задача без назначение, за да стартирате този проект.';
+
+  @override
+  String get taskProjectName => 'Име на проекта';
+
+  @override
+  String get taskProjectMove => 'Премести в проект';
+
+  @override
+  String get taskProjectError => 'Неуспешна актуализация на проекта. Опитайте отново.';
+
+  @override
+  String get taskProjectLoadError => 'Проектите не можаха да се заредят.';
+
+  @override
+  String get taskProjectPartial =>
+      'Някои задачи не можаха да бъдат преместени. Проверете дали проектът и задачите споделят една и съща цел.';
+
+  @override
+  String get taskProjectArchived => 'Архивирано';
+
+  @override
+  String get taskProjectMismatch => 'Изберете отворен проект със същата цел.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Добавено към $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Неуспешно създаване на нов проект. Възможно е задачата вече да има проект.';
+
+  @override
+  String get projectCreateAction => 'Създаване на проект';
+
+  @override
+  String get projectFirstTask => 'Първа задача';
+
+  @override
+  String get projectChooseTask => 'Изберете съществуваща задача';
+
+  @override
+  String get projectNoProjects => 'Все още няма проекти';
+
+  @override
+  String get projectEmptyHint => 'Групирайте свързаните задачи в проект, за да ги държите заедно.';
+
+  @override
+  String get projectAlreadyExists => 'Вече съществува проект с това име.';
+
+  @override
+  String get projectArchivedHint => 'Възстановете този проект, преди да добавите задачи.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задачата е запазена. Опитайте отново, за да завършите създаването на проекта.';
+
+  @override
+  String get projectUseTask => 'Използвайте тази задача';
+
+  @override
+  String get projectChooseTitle => 'Избор на задача';
+
+  @override
+  String get projectCreatedFeedback => 'Проектът е създаден';
+
+  @override
+  String get taskProjectPickerTitle => 'Проект';
 }

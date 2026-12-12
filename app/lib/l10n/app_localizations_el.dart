@@ -17448,4 +17448,113 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα.';
+
+  @override
+  String get checkingRecording => 'Έλεγχος εγγραφής…';
+
+  @override
+  String get noFailedRecordings => 'Δεν υπάρχουν αποτυχημένες εγγραφές';
+
+  @override
+  String get reprocessShort => 'Επανεπεξεργασία';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count πηγές',
+      one: '1 πηγή',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Έργα';
+
+  @override
+  String get taskProjectUnknown => 'Το έργο δεν είναι διαθέσιμο';
+
+  @override
+  String get taskProjectNew => 'Νέο έργο';
+
+  @override
+  String get taskProjectRename => 'Μετονομασία έργου';
+
+  @override
+  String get taskProjectArchive => 'Αρχειοθέτηση έργου';
+
+  @override
+  String get taskProjectRestore => 'Επαναφορά έργου';
+
+  @override
+  String get taskProjectAnchor => 'Επιλέξτε μια εργασία χωρίς ανάθεση για να ξεκινήσετε αυτό το έργο.';
+
+  @override
+  String get taskProjectName => 'Όνομα έργου';
+
+  @override
+  String get taskProjectMove => 'Μετακίνηση σε έργο';
+
+  @override
+  String get taskProjectError => 'Δεν ήταν δυνατή η ενημέρωση του έργου. Δοκιμάστε ξανά.';
+
+  @override
+  String get taskProjectLoadError => 'Δεν ήταν δυνατή η φόρτωση των έργων.';
+
+  @override
+  String get taskProjectPartial =>
+      'Δεν ήταν δυνατή η μετακίνηση ορισμένων εργασιών. Ελέγξτε ότι το έργο και οι εργασίες έχουν τον ίδιο στόχο.';
+
+  @override
+  String get taskProjectArchived => 'Αρχειοθετημένο';
+
+  @override
+  String get taskProjectMismatch => 'Επιλέξτε ένα ανοιχτό έργο με τον ίδιο στόχο.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Προστέθηκε στο $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Δεν ήταν δυνατή η δημιουργία νέου έργου. Ενδέχεται η εργασία να έχει ήδη έργο.';
+
+  @override
+  String get projectCreateAction => 'Δημιουργία έργου';
+
+  @override
+  String get projectFirstTask => 'Πρώτη εργασία';
+
+  @override
+  String get projectChooseTask => 'Επιλογή υπάρχουσας εργασίας';
+
+  @override
+  String get projectNoProjects => 'Δεν υπάρχουν έργα ακόμη';
+
+  @override
+  String get projectEmptyHint => 'Ομαδοποιήστε τις σχετικές εργασίες σε ένα έργο για να τις έχετε μαζί.';
+
+  @override
+  String get projectAlreadyExists => 'Υπάρχει ήδη ένα έργο με αυτό το όνομα.';
+
+  @override
+  String get projectArchivedHint => 'Επαναφέρετε αυτό το έργο πριν προσθέσετε εργασίες.';
+
+  @override
+  String get projectSavedTaskRetry =>
+      'Η εργασία αποθηκεύτηκε. Δοκιμάστε ξανά για να ολοκληρώσετε τη δημιουργία του έργου.';
+
+  @override
+  String get projectUseTask => 'Χρήση αυτής της εργασίας';
+
+  @override
+  String get projectChooseTitle => 'Επιλογή εργασίας';
+
+  @override
+  String get projectCreatedFeedback => 'Το έργο δημιουργήθηκε';
+
+  @override
+  String get taskProjectPickerTitle => 'Έργο';
 }

@@ -17379,4 +17379,112 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Estas grabaciones no están disponibles para transcripción en la nube en este momento. Inténtalo de nuevo más tarde.';
+
+  @override
+  String get checkingRecording => 'Comprobando la grabación…';
+
+  @override
+  String get noFailedRecordings => 'No hay grabaciones fallidas';
+
+  @override
+  String get reprocessShort => 'Reprocesar';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fuentes',
+      one: '1 fuente',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Proyectos';
+
+  @override
+  String get taskProjectUnknown => 'Proyecto no disponible';
+
+  @override
+  String get taskProjectNew => 'Nuevo proyecto';
+
+  @override
+  String get taskProjectRename => 'Renombrar proyecto';
+
+  @override
+  String get taskProjectArchive => 'Archivar proyecto';
+
+  @override
+  String get taskProjectRestore => 'Restaurar proyecto';
+
+  @override
+  String get taskProjectAnchor => 'Elige una tarea sin asignar para iniciar este proyecto.';
+
+  @override
+  String get taskProjectName => 'Nombre del proyecto';
+
+  @override
+  String get taskProjectMove => 'Mover a proyecto';
+
+  @override
+  String get taskProjectError => 'No se pudo actualizar el proyecto. Inténtalo de nuevo.';
+
+  @override
+  String get taskProjectLoadError => 'No se pudieron cargar los proyectos.';
+
+  @override
+  String get taskProjectPartial =>
+      'Algunas tareas no se pudieron mover. Comprueba que el proyecto y las tareas compartan el mismo objetivo.';
+
+  @override
+  String get taskProjectArchived => 'Archivado';
+
+  @override
+  String get taskProjectMismatch => 'Elige un proyecto abierto con el mismo objetivo.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Se ha añadido a $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'No se pudo crear un proyecto nuevo. Es posible que esta tarea ya tenga un proyecto.';
+
+  @override
+  String get projectCreateAction => 'Crear proyecto';
+
+  @override
+  String get projectFirstTask => 'Primera tarea';
+
+  @override
+  String get projectChooseTask => 'Elegir una tarea existente';
+
+  @override
+  String get projectNoProjects => 'Aún no hay proyectos';
+
+  @override
+  String get projectEmptyHint => 'Agrupa las tareas relacionadas en un proyecto para mantenerlas juntas.';
+
+  @override
+  String get projectAlreadyExists => 'Ya existe un proyecto con este nombre.';
+
+  @override
+  String get projectArchivedHint => 'Restaura este proyecto antes de añadir tareas.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tarea guardada. Inténtalo de nuevo para terminar de crear el proyecto.';
+
+  @override
+  String get projectUseTask => 'Usar esta tarea';
+
+  @override
+  String get projectChooseTitle => 'Elegir una tarea';
+
+  @override
+  String get projectCreatedFeedback => 'Proyecto creado';
+
+  @override
+  String get taskProjectPickerTitle => 'Proyecto';
 }

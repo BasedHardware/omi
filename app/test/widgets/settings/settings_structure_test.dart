@@ -1,3 +1,6 @@
+import 'package:omi/services/pending_work/pending_work_store.dart';
+import '../../support/typed_conversation_screen.dart' show inertPendingWorkStore;
+import 'package:omi/pages/settings/device_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +38,16 @@ import 'package:omi/utils/platform/platform_manager.dart';
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get havingNewFirmware => false;
+  @override
+  BtDevice? get connectedDevice => null;
+  @override
+  bool get supportsInteractiveTutorial => false;
+  @override
+  bool get isSyncStalled => false;
+  @override
+  String get latestStableFirmwareVersion => '';
+  @override
+  Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
 
   _Device({this.connected = true, this.paired, this.persistedPairing = false});
 
@@ -74,6 +87,22 @@ class _Usage extends ChangeNotifier implements UsageProvider {
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get hasNativeBackgroundStreamRoute => true;
+  @override
+  bool get isPaused => false;
+  @override
+  String? get liveCaptureSource => null;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
+  @override
+  bool get pendantCaptureVerified => false;
+  @override
+  bool get pendantCaptureActionRequired => false;
+  @override
+  bool get pendantReconnectInFlight => false;
+  @override
+  void addMetricsListener() {}
+  @override
+  void removeMetricsListener() {}
 
   @override
   BtDevice? get recordingDevice => null;
@@ -163,6 +192,13 @@ void main() {
   });
 
   setUp(() async {
+    final previous = PendingWorkStore.instance;
+    final store = inertPendingWorkStore();
+    PendingWorkStore.instance = store;
+    addTearDown(() {
+      PendingWorkStore.instance = previous;
+      store.dispose();
+    });
     SharedPreferences.setMockInitialValues({
       'givenName': 'Ada',
       'email': 'ada@example.com',
@@ -332,7 +368,6 @@ void main() {
     };
     final movedOffSheet = [
       SettingsDestination.notifications,
-      SettingsDestination.device, // only while connected; the stub is connected
       SettingsDestination.transcription,
       SettingsDestination.conversationDisplay,
       SettingsDestination.conversationTimeout,
@@ -402,6 +437,7 @@ void main() {
       SettingsDestination.taskIntegrations,
       // New in this change: the group pages themselves.
       SettingsDestination.deviceGroup,
+      SettingsDestination.device,
       SettingsDestination.recordingGroup,
       SettingsDestination.notificationsGroup,
       SettingsDestination.privacyGroup,
@@ -422,12 +458,8 @@ void main() {
 
     // Pages hold what the brief says, in order.
     expect(pageTitles['settings_page_account'], [en.name, en.email, en.userId, en.signOut, en.deleteAccountTitle]);
-    expect(pageTitles['settings_page_device'], [
-      en.deviceSettings,
-      en.offlineSync,
-      if (PhoneCallsFeature.visible) en.phoneCalls,
-      en.permissions,
-    ]);
+    expect(pageTitles['settings_page_device'], contains(en.offlineSync));
+    expect(pageTitles['settings_page_device'], isNot(contains(en.permissions)));
     expect(pageTitles['settings_page_recording'], [
       en.transcription,
       en.language,
@@ -438,7 +470,7 @@ void main() {
       en.conversationTimeout,
     ]);
     expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
-    expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);
+    expect(pageTitles['settings_page_privacy'], [en.permissions, en.dataProtection, en.exportAllData, en.importData]);
     expect(pageTitles['settings_page_help'], [en.helpCenter, en.whatsNew]);
   });
 
@@ -574,16 +606,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings_group_device')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings_page_device')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings_row_device')), findsOneWidget);
+    expect(find.byType(DeviceSettings), findsOneWidget);
     expect(find.text(en.deviceSettings), findsOneWidget);
   });
 
-  testWidgets('with no remembered device, the Device group hides Device Settings', (tester) async {
+  testWidgets('without a pairing Device opens settings and recovery controls', (tester) async {
     await pumpSheet(tester, device: _Device(connected: false));
 
     await tester.tap(find.byKey(const ValueKey('settings_group_device')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('settings_row_device')), findsNothing);
+    expect(find.byType(DeviceSettings), findsOneWidget);
   });
 
   testWidgets('a cold start with only the persisted pairing still shows the Device Settings row', (tester) async {
@@ -593,7 +625,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('settings_group_device')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('settings_row_device')), findsOneWidget);
+    expect(find.byType(DeviceSettings), findsOneWidget);
 
     // Search follows the same rule: the page is findable, its live-link rows are not.
     await tester.tap(find.byType(OmiBackButton));

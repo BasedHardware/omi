@@ -33,8 +33,23 @@ Future<ApiResult<RecordingTranscript>> getRecordingTranscript(String conversatio
       decode: RecordingTranscript.fromResponse,
     );
 
+/// Detail corrections and their undo must not teach a voice. The legacy
+/// bulk endpoint always opts in, so this path cannot fall back to it.
+Future<ApiResult<int>> correctRecordingLabels(String conversationId, List<Map<String, dynamic>> selections,
+        {required String personId, required bool wholeRecording, String? episodeId, ApiSend? send}) =>
+    assignRecordingSpeakers(conversationId, selections,
+        personId: personId,
+        wholeRecording: wholeRecording,
+        // The episode mutation is retired. The recording endpoint resolves member IDs.
+        send: send,
+        useForSpeechTraining: false);
+
 Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<String, dynamic>> selections,
-    {required String personId, required bool wholeRecording, String? episodeId, ApiSend? send}) async {
+    {required String personId,
+    required bool wholeRecording,
+    String? episodeId,
+    ApiSend? send,
+    bool useForSpeechTraining = true}) async {
   final url = episodeId == null
       ? '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/recording-speakers'
       : '${Env.apiBaseUrl}v1/episodes/${Uri.encodeComponent(episodeId)}/assign-speaker';
@@ -45,6 +60,7 @@ Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<S
       body: jsonEncode({
         'selections': selections,
         'whole_recording': wholeRecording,
+        'use_for_speech_training': useForSpeechTraining,
         'is_user': personId == 'user',
         'person_id': personId == 'user' || personId.isEmpty ? null : personId,
       }),
@@ -53,12 +69,16 @@ Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<S
     decode: decodeRecordingAssignment,
   );
   if (result is ApiFailure<Map<String, dynamic>>) {
+    if (!useForSpeechTraining) return ApiFailure(result.problem);
     if (result.problem.statusCode == 404 || result.problem.detail == 'recording_speaker_rename_disabled') {
       return _assignLegacy(conversationId, selections, personId, send);
     }
     return ApiFailure(result.problem);
   }
   final body = (result as ApiSuccess<Map<String, dynamic>>).data;
+  if (body['enabled'] == false && !useForSpeechTraining) {
+    return const ApiFailure(ApiProblem(ApiProblemKind.rejected, detail: 'recording_speaker_rename_disabled'));
+  }
   if (body['enabled'] == false) return _assignLegacy(conversationId, selections, personId, send);
   final outcomes = (body['conversations'] as List).cast<Map<String, dynamic>>();
   final failures = outcomes.where((row) => row['error'] != null).toList();
