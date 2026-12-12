@@ -22,14 +22,12 @@ func TestCommandTestingUsesProductionDependencyGraph(t *testing.T) {
 	}
 }
 
-func TestCommandTestingExceptionsShrink(t *testing.T) {
+func TestCommandTestingRejectsFormerExceptions(t *testing.T) {
 	t.Parallel()
-	pkg := buildPackage{Name: "main", Deps: []string{"testing"}}
-	if found := commandTesting("cmd/workerd", pkg); len(found) > 0 {
-		t.Fatal(found)
+	for _, dir := range []string{"cmd/batchreplayd", "cmd/batchshadowd", "cmd/jobd", "cmd/workerd"} {
+		pkg := buildPackage{Name: "main", Deps: []string{"testing"}}
+		expect(t, commandTesting(dir, pkg), "depends on testing")
 	}
-	pkg.Deps = nil
-	expect(t, commandTesting("cmd/workerd", pkg), "obsolete")
 }
 
 func TestFixtureOrder(t *testing.T) {
