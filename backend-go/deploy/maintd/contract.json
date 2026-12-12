@@ -1,0 +1,11 @@
+{
+  "job": "projects/based-hardware/locations/us-central1/jobs/messaging-maintenance-job",
+  "exclusiveScheduler": "projects/based-hardware/locations/us-central1/jobs/messaging-maintenance-hourly",
+  "requiredSchedulerState": "PAUSED",
+  "requiredActiveExecutions": 0,
+  "allowAlternateCronJob": false,
+  "automaticDeletion": false,
+  "automaticResume": false,
+  "container": "template.template.containers[0]",
+  "replaceAndRestore": ["image", "command", "args", "env"]
+}

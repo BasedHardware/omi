@@ -14,6 +14,4 @@ set -euo pipefail
 base=${1:-origin/main}
 cd "$(dirname "$0")/.."
 ./scripts/migrations-frozen.sh "$(git merge-base "$base" HEAD)"
-# Docker COPY/ADD sources must survive .dockerignore (the #28206 deploy-build break).
-python3 scripts/check-dockerignore.py
 exec make check

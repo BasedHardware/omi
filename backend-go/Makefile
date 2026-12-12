@@ -62,7 +62,7 @@ quick: deps
 	$(GO) test -count=1 ./...
 	@echo "quick: database tests were skipped. Run 'make check' before pushing."
 
-check: vet lint arch test
+check: vet lint arch check-dockerignore verify-rollout-contracts apiddiff test
 
 .PHONY: verify-pr
 verify-pr:
@@ -82,6 +82,16 @@ test-transcript-parity:
 test-listend-native:
 	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
 
-.PHONY: verify-rollout-contracts
-verify-rollout-contracts:
+.PHONY: verify-rollout-contracts rolloutcheck check-dockerignore apiddiff
+verify-rollout-contracts: rolloutcheck
+
+rolloutcheck: deps
 	$(GO) run ./tools/rolloutcheck
+
+check-dockerignore:
+	python3 scripts/check-dockerignore.py
+
+apiddiff: SHELL := /bin/bash
+apiddiff: deps
+	set -o pipefail && $(GO) run ./cmd/apid --dump-routes --mode=read-only | \
+		$(GO) run ./cmd/apiddiff --require-coverage --coverage-only --cases scripts/parity/read-only.jsonl
