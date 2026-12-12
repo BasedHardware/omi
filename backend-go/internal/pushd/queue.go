@@ -96,23 +96,6 @@ type SpeakerItem struct {
 // names have been persisted.
 const SpeakerSampleMinAge = 120 * time.Second
 
-// TakeReadySpeakers removes the requests at least SpeakerSampleMinAge old, or every
-// request when the session is shutting down, keeping the rest in order.
-func TakeReadySpeakers(r *Ring[SpeakerItem], now time.Time, shutdown bool) []SpeakerItem {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var ready, pending []SpeakerItem
-	for _, item := range r.items {
-		if shutdown || now.Sub(item.QueuedAt) >= SpeakerSampleMinAge {
-			ready = append(ready, item)
-		} else {
-			pending = append(pending, item)
-		}
-	}
-	r.items = pending
-	return ready
-}
-
 // AudioKind names the optional consumer of an audio item. The set is closed.
 type AudioKind uint8
 

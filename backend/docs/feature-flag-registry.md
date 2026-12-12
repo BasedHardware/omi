@@ -1073,6 +1073,7 @@ and an explicit empty literal renders as `''`.
 | `SPEAKER_EVIDENCE_MODE_SERVE_UID_SHA256S` | Default empty; SHA256 digests for the explicit speaker evidence serve cohort | backend | env | closed | — | — | — | — | keep | keep | — | lead2 |
 | `SPEAKER_EVIDENCE_MODE_SHADOW_PERCENT` | Speaker evidence database writes sampled in shadow; default 5 percent, serve cohort always writes | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_GROUPING_CROSS_SCOPE_THRESHOLD` | G2 cross-scope cosine-distance threshold; default 0.60; invalid configuration uses 0.60 | backend | env | closed | — | — | — | — | pending | keep | — | auditfix |
+| `SPEAKER_LEARNING_TASKS_ENABLED` | Default off. Accept dedicated speaker-learning Cloud Tasks on backend-sync. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `SPEAKER_PER_WINDOW_ENABLED` | Default on; a manifest dispute abstains speaker windows instead of the recording, for batch-authoritative conversations and beta clients | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_SYNC_STORE_ENABLED` | Default on; a sync-scoped speaker window refused only because the live store overlaps it is proven and cut on the sync store alone, inside the per-window cohort | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `STOREFRONT_LOCAL_CURRENCY` | android in prod (default since 2026-12-01, David) or off (kill switch) or all: new buyers whose Android Play billing country (other platforms: locale region) is in STOREFRONT_LOCAL_CURRENCY_TABLE see and pay that currency through Stripe currency_options; anything missing or mismatched falls back to USD | backend | env | closed | — | — | {value: android, category: rollout} | — | keep | keep | — | billing |
@@ -1781,6 +1782,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `SPEAKER_EVIDENCE_MODE_SHADOW_PERCENT` — Speaker evidence database writes sampled in shadow; default 5 percent, serve cohort always writes (fail: closed)
 - `SPEAKER_GROUPING_CROSS_SCOPE_THRESHOLD` — G2 cross-scope cosine-distance threshold; default 0.60; invalid configuration uses 0.60 (fail: closed)
 - `SPEAKER_IDENTITY_REPAIR_ENABLED` — Default on; repair unsupported notes participant bindings while preserving People-spelled prose mentions and owner names (fail: open)
+- `SPEAKER_LEARNING_TASKS_ENABLED` — Default off. Accept dedicated speaker-learning Cloud Tasks on backend-sync. (fail: closed)
 - `SPEAKER_PER_WINDOW_ENABLED` — Default on; a manifest dispute abstains speaker windows instead of the recording, for batch-authoritative conversations and beta clients (fail: closed)
 - `SPEAKER_RECURRING_PERCENT` — Default 100; recurring voice UID cohort using the final-pass hash (fail: closed)
 - `SPEAKER_RECURRING_VOICES_ENABLED` — Default on; private recurring voices learned only after the batch final pass revalidates (fail: open)

@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from config.backend_sync_callers import APP_INTEGRATIONS_CALLER_ENV, LEARNING_CALLER_ENV, LEGACY_CALLER_ENVS
 from database import pushd_app_integration_claims as claims
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
@@ -29,17 +30,6 @@ router = APIRouter()
 MAX_BODY_BYTES = (4 * 1024 * 1024) + 4096
 MAX_ACTIVE_PER_PROCESS = 24
 _slots = threading.BoundedSemaphore(MAX_ACTIVE_PER_PROCESS)
-
-_LEGACY_INVOKER_ENV = (
-    'SYNC_TASKS_INVOKER_SA',
-    'LISTEN_FINALIZATION_TASKS_INVOKER_SA',
-    'ENRICHMENT_TASKS_INVOKER_SA',
-    'PIPELINE_LEDGER_CENSUS_INVOKER_SA',
-    'FRONTEND_INVOKER_SA',
-    'PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA',
-    'PLAY_RECONCILE_INVOKER_SA',
-    'COMMITMENT_FOLLOWUP_TASKS_INVOKER_SA',
-)
 
 
 class RealtimeIntegrationsRequest(BaseModel):
@@ -61,8 +51,8 @@ def validate_pushd_app_integrations_config() -> None:
     if not app_integrations_enabled():
         return
     audience = os.getenv('PUSHD_APP_INTEGRATIONS_AUDIENCE', '').strip()
-    caller = os.getenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', '').strip()
-    speaker_caller = os.getenv('PUSHD_SPEAKER_TASKS_INVOKER_SA', '').strip()
+    caller = os.getenv(APP_INTEGRATIONS_CALLER_ENV, '').strip()
+    speaker_caller = os.getenv(LEARNING_CALLER_ENV, '').strip()
     if os.getenv('PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED', '').strip().lower() != 'true':
         raise RuntimeError('enabled pushd app integrations need authorization approval')
     if os.getenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', '').strip().lower() != 'true':
@@ -71,11 +61,11 @@ def validate_pushd_app_integrations_config() -> None:
         raise RuntimeError('enabled pushd app integrations need durable owner-record retention approval')
     if not audience or not caller:
         raise RuntimeError('enabled pushd app integrations need a dedicated OIDC audience and invoker service account')
-    if speaker_caller and speaker_caller == caller:
+    if speaker_caller and speaker_caller.casefold() == caller.casefold():
         raise RuntimeError('pushd app integrations and speaker tasks need distinct service accounts')
-    accepted = {os.getenv(key, '').strip() for key in _LEGACY_INVOKER_ENV}
+    accepted = {os.getenv(key, '').strip().casefold() for key in LEGACY_CALLER_ENVS}
     accepted.discard('')
-    if caller in accepted:
+    if caller.casefold() in accepted:
         raise RuntimeError('pushd app integrations service account must be distinct from existing route callers')
 
 
@@ -83,7 +73,7 @@ def _authorize_pushd_app_integrations(request: Request) -> None:
     if not app_integrations_enabled():
         raise HTTPException(status_code=503, detail='pushd app integrations are disabled')
     audience = os.getenv('PUSHD_APP_INTEGRATIONS_AUDIENCE', '').strip()
-    caller = os.getenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', '').strip()
+    caller = os.getenv(APP_INTEGRATIONS_CALLER_ENV, '').strip()
     if (
         os.getenv('PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED', '').strip().lower() != 'true'
         or os.getenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', '').strip().lower() != 'true'
@@ -92,10 +82,10 @@ def _authorize_pushd_app_integrations(request: Request) -> None:
         raise HTTPException(status_code=503, detail='pushd app integration live gates are closed')
     if not audience or not caller:
         raise HTTPException(status_code=503, detail='pushd app integrations are not configured')
-    speaker_caller = os.getenv('PUSHD_SPEAKER_TASKS_INVOKER_SA', '').strip()
-    if speaker_caller and speaker_caller == caller:
+    speaker_caller = os.getenv(LEARNING_CALLER_ENV, '').strip()
+    if speaker_caller and speaker_caller.casefold() == caller.casefold():
         raise HTTPException(status_code=503, detail='pushd app integration identity is not isolated')
-    if caller in {os.getenv(key, '').strip() for key in _LEGACY_INVOKER_ENV}:
+    if caller.casefold() in {os.getenv(key, '').strip().casefold() for key in LEGACY_CALLER_ENVS}:
         raise HTTPException(status_code=503, detail='pushd app integration identity is not isolated')
     verify_configured_cloud_tasks_oidc(request, audience=audience, invoker_sa=caller, log_failure=False)
 

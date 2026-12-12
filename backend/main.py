@@ -10,6 +10,7 @@ from utils.firebase_admin_runtime import (
     install_firebase_auth_mutation_guard,
     install_google_adc_guard,
 )
+from config.backend_sync_callers import validate_pushd_callers
 from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
@@ -256,6 +257,7 @@ async def startup_event():
     from database.pinecone_partition_state import start_mutations, drain_mutations
     from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
+    validate_pushd_callers()
     directory = worker_directory()
     if directory:
         if os.environ.get('BATCH_PIPELINE_SERVING_ENABLED', '').strip().lower() == 'true':

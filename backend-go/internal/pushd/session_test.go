@@ -204,20 +204,16 @@ func TestProcessSignalsCloseOrAnswersCloseControlUnsupported(t *testing.T) {
 	}
 }
 
-func TestSpeakerSamplesWaitTheMinimumAgeUnlessShuttingDown(t *testing.T) {
+func TestSpeakerSampleWakesConsumerImmediately(t *testing.T) {
 	t.Parallel()
 	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{}, newDrops())
-	body := `{"person_id":"p","conversation_id":"c","segment_ids":["s"]}`
-	handle(t, s, opFrame(OpSpeakerSample, body))
-	start := time.Unix(1000, 0)
-	if got := TakeReadySpeakers(s.Speakers, start.Add(SpeakerSampleMinAge-time.Second), false); len(got) != 0 {
-		t.Fatal("a young request was released")
+	handle(t, s, opFrame(OpSpeakerSample, `{"person_id":"p","conversation_id":"c","segment_ids":["s"]}`))
+	select {
+	case <-s.SpeakerReady:
+	default:
+		t.Fatal("speaker consumer was not woken")
 	}
-	if got := TakeReadySpeakers(s.Speakers, start.Add(SpeakerSampleMinAge), false); len(got) != 1 {
-		t.Fatal("an aged request was held")
-	}
-	handle(t, s, opFrame(OpSpeakerSample, body))
-	if got := TakeReadySpeakers(s.Speakers, start, true); len(got) != 1 || s.Speakers.Len() != 0 {
-		t.Fatal("shutdown must release every request")
+	if got := s.Speakers.Drain(); len(got) != 1 || got[0].PersonID != "p" {
+		t.Fatalf("queued speaker requests: %+v", got)
 	}
 }

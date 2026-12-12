@@ -256,7 +256,7 @@ def test_disabled_route_fails_closed_and_caller_identity_isolated(monkeypatch):
     monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED', 'true')
     monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_RETENTION_APPROVED', 'true')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'legacy@app.iam.gserviceaccount.com')
-    monkeypatch.setenv('PUSHD_SPEAKER_TASKS_INVOKER_SA', 'speaker@app.iam.gserviceaccount.com')
+    monkeypatch.setenv('SPEAKER_LEARNING_TASKS_INVOKER_SA', 'speaker@app.iam.gserviceaccount.com')
     seen = {}
 
     def verify(request, *, audience, invoker_sa, log_failure):
@@ -275,6 +275,11 @@ def test_disabled_route_fails_closed_and_caller_identity_isolated(monkeypatch):
     }
 
     monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', 'legacy@app.iam.gserviceaccount.com')
+    with pytest.raises(HTTPException) as rejected:
+        pushd_route._authorize_pushd_app_integrations(request)
+    assert rejected.value.status_code == 503
+
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', 'speaker@app.iam.gserviceaccount.com')
     with pytest.raises(HTTPException) as rejected:
         pushd_route._authorize_pushd_app_integrations(request)
     assert rejected.value.status_code == 503

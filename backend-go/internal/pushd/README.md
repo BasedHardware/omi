@@ -30,7 +30,7 @@ functions, so these tests compare against Python's own output.
 | A user with no audio app and no audio webhook buffers nothing. Private-cloud audio returns `ActCustody`, which marks the unported capability. | `TestUsersWithoutAudioConsumersBufferNothing` |
 | Audio-timeline v2 ignores an exact replay, trims an overlap to its new tail at an even byte offset, and resets continuity at each conversation boundary. | `TestTimelineV2IgnoresReplaysAndTrimsOverlapToTheNewTail` |
 | Opcode 104 signals close for external and legacy requests. External notices are silent. A legacy request gets a Python-formatted 201, and a close control still answers `unsupported` at watermark 0. | `TestProcessSignalsCloseOrAnswersCloseControlUnsupported`, `TestLegacyFinalizationReplyMatchesPython` |
-| Speaker-sample requests wait 120 s, except at shutdown, when all of them run. | `TestSpeakerSamplesWaitTheMinimumAgeUnlessShuttingDown` |
+| Speaker-sample frames wake the dispatcher immediately. The live adapter sets the 120 s learning delay on each Cloud Task. | `TestSpeakerSampleWakesConsumerImmediately`, `TestEach105CreatesAnUnnamedTask` |
 | A session's outcome is `success` for 1000/1001, `failure` for 1011 or an application failure, and otherwise `cancelled`. | `TestSessionOutcomeClassifiesCloseCodes` |
 | The `203` custody ACK is byte-identical to `audio_custody_ack_frame`, including `None` fields, non-ASCII escapes and `repr` floats; NaN is refused like `allow_nan=False`. | `TestAudioCustodyAckIsByteIdenticalToPython` |
 | Floats print as Python's `repr`, and the hour bucket uses CPython's float floor division. | `TestFloatReprAndFloorDivisionMatchPython` |

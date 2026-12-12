@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdlearn"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
@@ -29,7 +30,6 @@ const (
 func unported() []string {
 	return []string{
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
-		"speaker learning (run_authorized_person_learning)",
 		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
 	}
 }
@@ -43,6 +43,8 @@ type adapterConfig struct {
 	appIntegrationsAudience string
 	fcm                     string
 	custody                 string
+	speakerLearning         string
+	speakerTasks            pushdlearn.Config
 	redis                   redisx.Config
 	firestore               docstore.Config
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
@@ -60,11 +62,12 @@ const prodFirestoreProject = "based-hardware"
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	a := adapterConfig{
 		settings: adapterFixed, devWebhooks: adapterShadow, appIntegrations: adapterOff,
-		fcm: adapterShadow, custody: adapterOff,
+		fcm: adapterShadow, custody: adapterOff, speakerLearning: adapterShadow,
 	}
 	for key, selection := range map[string]*string{
 		"PUSHD_SETTINGS": &a.settings, "PUSHD_DEV_WEBHOOKS": &a.devWebhooks,
 		"PUSHD_APP_INTEGRATIONS": &a.appIntegrations,
+		"PUSHD_SPEAKER_LEARNING": &a.speakerLearning,
 		"PUSHD_FCM":              &a.fcm, "PUSHD_CUSTODY": &a.custody,
 	} {
 		if v, ok := lookup(key); ok && v != "" {
@@ -100,6 +103,9 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	if err := a.checkFCM(); err != nil {
 		return adapterConfig{}, err
 	}
+	if err := a.checkSpeakerLearning(lookup, mode); err != nil {
+		return adapterConfig{}, err
+	}
 	if mode != modeServe {
 		return a, nil
 	}
@@ -107,6 +113,9 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 		a.fcm != adapterLive || a.custody != adapterLive {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
 			"PUSHD_APP_INTEGRATIONS=live, PUSHD_FCM=live and PUSHD_CUSTODY=live")
+	}
+	if a.speakerLearning != adapterLive {
+		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SPEAKER_LEARNING=live")
 	}
 	if missing := unported(); len(missing) > 0 {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs a production adapter for: " +

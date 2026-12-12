@@ -62,21 +62,23 @@ type Session struct {
 	appBuffer      []byte
 	webhookBuffer  []byte
 
-	Transcripts *Ring[TranscriptItem]
-	Speakers    *Ring[SpeakerItem]
-	Audio       *OptionalAudio
+	Transcripts  *Ring[TranscriptItem]
+	Speakers     *Ring[SpeakerItem]
+	SpeakerReady chan struct{}
+	Audio        *OptionalAudio
 }
 
 // NewSession starts a session for an admitted socket.
 func NewSession(p Params, sessionID string, timelineV2 bool, settings Settings, obs Observer) *Session {
 	return &Session{
-		sampleRate:  p.SampleRate,
-		settings:    settings,
-		timelineV2:  timelineV2,
-		Transcripts: NewRing[TranscriptItem](TranscriptQueueMax, QueueTranscript, obs),
-		Speakers:    NewRing[SpeakerItem](SpeakerQueueMax, QueueSpeaker, obs),
-		Audio:       NewOptionalAudio(obs),
-		sessionID:   sessionID,
+		sampleRate:   p.SampleRate,
+		settings:     settings,
+		timelineV2:   timelineV2,
+		Transcripts:  NewRing[TranscriptItem](TranscriptQueueMax, QueueTranscript, obs),
+		Speakers:     NewRing[SpeakerItem](SpeakerQueueMax, QueueSpeaker, obs),
+		SpeakerReady: make(chan struct{}, 1),
+		Audio:        NewOptionalAudio(obs),
+		sessionID:    sessionID,
 	}
 }
 
@@ -117,6 +119,10 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 				PersonID: f.SpeakerSample.PersonID, ConversationID: f.SpeakerSample.ConversationID,
 				SegmentIDs: f.SpeakerSample.SegmentIDs, QueuedAt: now,
 			})
+			select {
+			case s.SpeakerReady <- struct{}{}:
+			default:
+			}
 		}
 		return Action{}
 	case OpAudio:
