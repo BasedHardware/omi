@@ -12,13 +12,13 @@ package apix
 import (
 	"context"
 	"slices"
-	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/callseal"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
 // Call is the capability of one authenticated request. Only this package mints one, after
-// authentication and admission, and CallForTest mints one for tests. It must not be stored
+// authentication and admission, and NewCallForTest mints one for tests. It must not be stored
 // in a struct or captured by a goroutine: it is valid only until the handler returns.
 //
 // It satisfies docstore.Live, so a handler's adapter passes it to Store.Fenced and
@@ -166,21 +166,12 @@ func (u Unit) Series() int {
 	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
-// TestCall describes the Call that CallForTest mints.
-type TestCall struct {
-	Principal   Principal
-	AudienceUID string
-	// IdempotencyKey is the client's Idempotency-Key header; empty means none was sent.
-	IdempotencyKey string
-	// Unit, Method and Pattern name the route the call pretends to serve.
-	Unit, Method, Pattern string
-}
-
-// CallForTest returns a live Call for an adapter's or a family's own tests, valid until the
-// test ends. Production code gets a Call only from the shell.
-func CallForTest(tb testing.TB, spec TestCall) Call {
-	tb.Helper()
-	c := newCall(tb.Context(), nil, spec.Principal, routeIdentity{
+// NewCallForTest is the internal bridge for apixtest.NewCall.
+func NewCallForTest(ctx context.Context, token callseal.Token, spec callseal.Spec[Principal]) Call {
+	if !token.Valid() {
+		return nil
+	}
+	c := newCall(ctx, nil, spec.Principal, routeIdentity{
 		unit: spec.Unit, method: spec.Method, pattern: spec.Pattern,
 	}, spec.IdempotencyKey, "test-request")
 	c.audienceUID = func() string { return spec.AudienceUID }

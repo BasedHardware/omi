@@ -16,6 +16,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestRequestNotSentIsDialDNSOrHandshake(t *testing.T) {
@@ -131,7 +132,7 @@ func TestModulateDialFailureIsRetryableAndPostsAgain(t *testing.T) {
 		EncryptionSecret: "synthetic test secret to encrypt replies",
 	})
 	t.Cleanup(client.Close)
-	g := queue.GuardedForTest(t, "owner", "dial-job")
+	g := queuetest.Guarded(t, "owner", "dial-job")
 	in := Request{Audio: []byte("RIFF synthetic audio")}
 	_, err := client.Transcribe(t.Context(), g, "speech", in)
 	if queue.FromError(err, "fallback") != queue.Retry(CauseNotSent, 0) {
@@ -173,7 +174,7 @@ func TestModulateCancelDuringDoDoesNotFailOrRepost(t *testing.T) {
 	t.Cleanup(stop)
 	client := newClient(t, cfg)
 	t.Cleanup(client.Close)
-	g := queue.GuardedForTest(t, "owner", "cancel-job")
+	g := queuetest.Guarded(t, "owner", "cancel-job")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
