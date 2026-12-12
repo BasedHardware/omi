@@ -16,3 +16,5 @@
 !cmd/maintd/*.go
 !internal/
 !internal/**
+
+cmd/apid
