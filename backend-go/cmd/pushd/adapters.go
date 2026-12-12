@@ -232,5 +232,5 @@ func (a *adapterConfig) readCustody(lookup lookupEnv) error {
 	if err := crypt.Check(a.encryptionSecret); err != nil {
 		return fmt.Errorf("PUSHD_CUSTODY=live needs ENCRYPTION_SECRET: %w", err)
 	}
-	return nil
+	return checkCustodyGates(lookup)
 }

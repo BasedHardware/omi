@@ -45,6 +45,11 @@ def refused_stamp_enabled():
     return os.getenv('RECORD_SEAL_REFUSED_STAMP_ENABLED', 'true').strip().lower() == 'true'
 
 
+def producer_proof_coverage_value():
+    """RECORD_PRODUCER_PROOF_COVERAGE: pod proof coverage for record seal repair (pushd custody C0)."""
+    return os.getenv('RECORD_PRODUCER_PROOF_COVERAGE', '')
+
+
 def token_lease_mode():
     return mode(RECORD_TOKEN_LEASE_MODE_ENV, 'off')
 
