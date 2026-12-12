@@ -173,7 +173,7 @@ func apiKey(endpoint Endpoint, provider string, cred gateway.Credentials) (strin
 func transportFault(ctx context.Context, err error) *rules.ProviderFault {
 	// A dial, TLS or HTTP-client timeout may precede the attempt deadline.
 	var timeout interface{ Timeout() bool }
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
 		return &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}
 	}
 	return &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}

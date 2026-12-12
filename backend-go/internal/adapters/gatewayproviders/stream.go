@@ -27,7 +27,14 @@ func (c *Client) OpenChat(ctx context.Context, call apix.Call, step gateway.Step
 		opts = rules.Value{Kind: rules.KindObject}
 	}
 	step.Request = step.Request.With("stream_options", opts.With("include_usage", rules.Value{Kind: rules.KindBool, Bool: true}))
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	// Only opening the response and reading the first event share the lane
+	// budget. The parent still enforces disconnects and the stream limit.
+	opening, endOpening := context.WithTimeout(ctx, timeout)
+	defer endOpening()
+	ctx, stop := context.WithCancelCause(apix.StreamContext(ctx))
+	cancel := func() { stop(context.Canceled) }
+	disarm := context.AfterFunc(opening, func() { stop(context.Cause(opening)) })
+	defer disarm()
 	response, fault := c.dispatch(ctx, call, "/chat/completions", step, cred)
 	if fault != nil {
 		cancel()
@@ -50,6 +57,9 @@ func (c *Client) OpenChat(ctx context.Context, call apix.Call, step gateway.Step
 	}
 	e.reader.Buffer(nil, 1<<20)
 	first, err := e.Next()
+	if !disarm() || opening.Err() != nil {
+		return nil, transportFault(opening, opening.Err())
+	}
 	if err != nil {
 		fault = transportFault(ctx, err)
 		return nil, fault
@@ -93,6 +103,9 @@ func (e *events) Next() (string, error) {
 	}
 	if err := e.reader.Err(); err != nil {
 		return "", err
+	}
+	if len(lines) > 0 {
+		return strings.Join(lines, "\n"), nil
 	}
 	return "", io.ErrUnexpectedEOF
 }

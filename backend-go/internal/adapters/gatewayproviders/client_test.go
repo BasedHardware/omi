@@ -2,9 +2,12 @@ package gatewayproviders
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/gatewayproviders/providertest"
@@ -171,7 +174,7 @@ func TestTransportTimeoutBeforeAttemptDeadline(t *testing.T) {
 }
 
 func TestStreamRequiresCompleteFirstEventAndClosesOnce(t *testing.T) {
-	for _, data := range []string{"", "data: truncated\n", "data: " + strings.Repeat("x", 1<<20) + "\n\n", "data: first\r\ndata: second\r\n\r\n"} {
+	for _, data := range []string{"", ": heartbeat\n", "data: " + strings.Repeat("x", 1<<20) + "\n\n", "data: first\r\ndata: second\r\n\r\n"} {
 		body := &closeFailure{Reader: strings.NewReader(data)}
 		closed := 0
 		client, err := New(Config{Endpoints: map[string]Endpoint{"openai": {BaseURL: "http://127.0.0.1:1", APIKey: "test"}}, OnCloseError: func() { closed++ }}, &http.Client{Transport: body})
@@ -194,5 +197,77 @@ func TestStreamRequiresCompleteFirstEventAndClosesOnce(t *testing.T) {
 		if !body.closed || closed != 1 {
 			t.Fatalf("close count %d", closed)
 		}
+	}
+}
+
+type streamTransport struct {
+	ctx  context.Context
+	body io.ReadCloser
+}
+
+func (s *streamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.ctx = req.Context()
+	return &http.Response{StatusCode: http.StatusOK, Body: s.body}, nil
+}
+
+func TestStreamBudgetEndsAfterFirstEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		reader, writer := io.Pipe()
+		tr := &streamTransport{body: reader}
+		client, err := New(Config{Endpoints: map[string]Endpoint{"openai": {BaseURL: "http://127.0.0.1:1", APIKey: "test"}}}, &http.Client{Transport: tr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			defer func() {
+				if err := writer.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if _, err := io.WriteString(writer, "data: first\n\n"); err != nil {
+				return
+			}
+			time.Sleep(121 * time.Second)
+			if tr.ctx.Err() == nil {
+				if _, err := io.WriteString(writer, "data: [DONE]\n\n"); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+		stream, fault := client.OpenChat(ctx, call(t), step(t), gateway.Credentials{}, 120*time.Second)
+		if fault != nil {
+			t.Fatal(fault)
+		}
+		defer stream.Close()
+		for _, want := range []string{"first", "[DONE]"} {
+			if got, err := stream.Next(); err != nil || got != want {
+				t.Fatalf("event %q, %v", got, err)
+			}
+		}
+		cancel()
+		if tr.ctx.Err() == nil {
+			t.Fatal("lost downstream cancellation")
+		}
+	})
+}
+
+func TestStreamFlushesFinalEventAtEOF(t *testing.T) {
+	for _, data := range []string{"[DONE]", "one\ndata: two\n"} {
+		fake := providertest.Start(t, providertest.Reply{Status: 200, Body: "data: first\n\ndata: " + data})
+		stream, fault := dial(t, fake, "test", 0).OpenChat(t.Context(), call(t), step(t), gateway.Credentials{}, time.Minute)
+		if fault != nil {
+			t.Fatal(fault)
+		}
+		for _, want := range []string{"first", strings.TrimSuffix(strings.ReplaceAll(data, "data: ", ""), "\n")} {
+			if got, err := stream.Next(); err != nil || got != want {
+				t.Fatalf("event %q, %v", got, err)
+			}
+		}
+		if _, err := stream.Next(); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("empty EOF: %v", err)
+		}
+		stream.Close()
 	}
 }
