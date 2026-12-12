@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -24,38 +25,58 @@ def is_releasable_windows_path(path: str) -> bool:
     )
 
 
-def git_paths(root: Path, *args: str) -> list[str]:
-    result = subprocess.run(
+def run_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
         ["git", *args],
         cwd=root,
         check=True,
         capture_output=True,
         text=True,
         encoding="utf-8",
+        errors="surrogateescape",
     )
-    return [line for line in result.stdout.splitlines() if line]
+
+
+def git_paths(root: Path, *args: str) -> list[str]:
+    result = run_git(root, *args)
+    return [path for path in result.stdout.split("\0") if path]
 
 
 def releasable_paths(root: Path, base: str = "") -> list[str]:
     if base:
+        # The release tag may point to a version-bump commit whose sync PR has
+        # not merged. Diff main from their shared source, not from that sibling
+        # commit's tree, so the synthetic version bump is not a release input.
+        history_base = run_git(root, "merge-base", base, "HEAD").stdout.strip()
         paths = git_paths(
             root,
             "diff",
             "--name-only",
+            "-z",
             "--no-renames",
             "--diff-filter=ACDMR",
-            f"{base}..HEAD",
+            f"{history_base}..HEAD",
             "--",
             WINDOWS_ROOT,
         )
     else:
-        paths = git_paths(root, "ls-files", "--", WINDOWS_ROOT)
-    return sorted({normalize_path(path) for path in paths if is_releasable_windows_path(path)})
+        paths = git_paths(root, "ls-files", "-z", "--", WINDOWS_ROOT)
+    return sorted(
+        {normalize_path(path) for path in paths if is_releasable_windows_path(path)}
+    )
+
+
+def paths_for_log(paths: list[str]) -> str:
+    return json.dumps(paths, ensure_ascii=True)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", default="", help="Latest Windows release tag; empty means the first release.")
+    parser.add_argument(
+        "--base",
+        default="",
+        help="Latest Windows release tag; empty means the first release.",
+    )
     parser.add_argument("--root", type=Path, default=Path("."), help="Repository root.")
     return parser.parse_args()
 
@@ -65,10 +86,16 @@ def main() -> int:
     try:
         paths = releasable_paths(args.root.resolve(), args.base.strip())
     except subprocess.CalledProcessError as exc:
-        print(f"FAIL: could not classify Windows release paths: {exc.stderr.strip()}", file=sys.stderr)
+        print(
+            f"FAIL: could not classify Windows release paths: {exc.stderr.strip()}",
+            file=sys.stderr,
+        )
         return 1
     if paths:
-        print(f"Windows release paths ({len(paths)}): {', '.join(paths)}", file=sys.stderr)
+        print(
+            f"Windows release paths ({len(paths)}): {paths_for_log(paths)}",
+            file=sys.stderr,
+        )
     else:
         print("Windows release paths: none", file=sys.stderr)
     print(str(bool(paths)).lower())
