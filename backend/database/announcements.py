@@ -317,7 +317,7 @@ def create_announcement(announcement: Announcement, *, firestore_client: Optiona
     """Create a new announcement."""
     client = firestore_client if firestore_client is not None else db
     doc_ref = client.collection("announcements").document(announcement.id)
-    doc_ref.set(announcement.to_dict())
+    doc_ref.create(announcement.to_dict())
     return announcement
 
 
