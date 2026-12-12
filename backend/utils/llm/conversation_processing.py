@@ -74,6 +74,7 @@ from utils.llm.meeting_notes_validation import (
 from config.refactor_modes import serving_for
 from config.open_loops import open_loops_enabled
 from utils.llm.notes_packet import PACKET_RULES, select_notes_packet, _local_started_at_iso
+from utils.llm.output_language import normalize_language
 from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
@@ -533,12 +534,17 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
         mount = replace(mount, instructions=reminder_policy.instructions(mount.instructions))
     if open_loops_enabled():
         mount = replace(mount, instructions=mount.instructions + '\n\n' + OPEN_LOOP_EXTRACTION_RULES)
+    response_language = (
+        normalize_language(kwargs.get('output_language_code'))
+        or normalize_language(kwargs.get('language_code'))
+        or 'en'
+    )
     evidence = [
         {
             'role': 'user',
             'content': json.dumps(
                 {
-                    'response_language': kwargs.get('output_language_code') or kwargs['language_code'],
+                    'response_language': response_language,
                     'timezone': kwargs['tz'],
                     'started_at': kwargs['started_at'].isoformat(),
                     'task_intelligence_capture': kwargs['task_intelligence_capture'],
@@ -572,7 +578,6 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
     if kwargs.get('quality_rules'):
         # Owner grounding belongs to this conversation and stays outside the shared prompt prefix.
-        response_language = kwargs.get('output_language_code') or kwargs.get('language_code')
         effective_rules = followups_section.filter_rules_for_language(kwargs['quality_rules'], response_language)
         if effective_rules:
             legacy_packet['writer_rules'] = effective_rules
