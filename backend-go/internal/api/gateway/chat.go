@@ -14,6 +14,25 @@ const (
 	surfaceEmbeddings = "openai_embeddings"
 )
 
+const (
+	budgetHeader        = "X-Omi-Background-Flex-Budget-Ms"
+	summaryBudgetHeader = "X-Omi-Background-Summary-Flex-Budget-Ms"
+)
+
+func budgetMillis(raw string) int {
+	if len(raw) > 6 {
+		return 0
+	}
+	n := 0
+	for _, c := range raw {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
 // keyedProviders are the providers a keyed request may be dispatched to: the ones whose
 // call is a single dispatch.
 func keyedProviders() []string { return []string{"openai", "openrouter", "anthropic"} }
@@ -67,11 +86,19 @@ func (u *unit) chat(ctx context.Context, call apix.Call, in apix.Input) (apix.Ou
 
 // complete resolves, executes and prices one chat request.
 func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, caller rules.Caller, body rules.Value, r run) completion {
-	plan, refused := u.ports.Resolver.Chat(body)
+	cred := u.credentials(in)
+	opts := ChatOptions{Mode: cred.Mode}
+	if r.keyed {
+		opts.AttemptCap = 1
+	}
+	if caller.Name == "backend" {
+		opts.BudgetMs = budgetMillis(header(in, budgetHeader).Value)
+		opts.SummaryBudgetMs = budgetMillis(header(in, summaryBudgetHeader).Value)
+	}
+	plan, refused := u.ports.Resolver.Chat(body, opts)
 	if refused != nil {
 		return failed(*refused, nil)
 	}
-	cred := u.credentials(in)
 	inv := u.invocation(r.invocation, r.requestID, caller, surfaceChat, cred, plan.LaneID)
 	inv.Scope, inv.Environment = r.scope, r.environment
 	if r.keyed && (len(plan.Serving.Steps) == 0 || !slices.Contains(keyedProviders(), plan.Serving.Steps[0].Ref.Provider)) {
@@ -95,7 +122,7 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 		j.budget = 1
 	}
 	response, failure := u.runRoute(ctx, call, j, plan.Serving, rules.FailureNone)
-	if failure != nil && j.budget == 0 && ctx.Err() == nil && call.Err() == nil &&
+	if failure != nil && !j.trace.terminal && j.budget == 0 && ctx.Err() == nil && call.Err() == nil &&
 		plan.HasLKG && plan.Serving.ArtifactID != plan.LastKnownGood.ArtifactID && slices.Contains(plan.LKGOn, failure.Class) {
 		// The last-known-good route answers a failure of the serving route once.
 		response, failure = u.runRoute(ctx, call, j, plan.LastKnownGood, failure.Class)

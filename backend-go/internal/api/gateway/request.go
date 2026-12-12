@@ -36,7 +36,7 @@ func proactivityHeaders() []string {
 func readHeaders() []string {
 	return append([]string{
 		headerCaller, headerUserUID, headerTenantID, headerFeature, headerAppPlatform, headerLane,
-		headerClientPlatform, headerRequestID, headerIdempotencyKey,
+		headerClientPlatform, headerRequestID, headerIdempotencyKey, budgetHeader, summaryBudgetHeader,
 	}, proactivityHeaders()...)
 }
 

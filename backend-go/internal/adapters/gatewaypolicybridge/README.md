@@ -1,14 +1,23 @@
 # gatewaypolicybridge
 
-The one place the gateway unit (`internal/api/gateway`) meets the policy plane
-(`internal/gatewaypolicy`, lane gp-10). The unit asks its `Resolver` port for a plan and a
-price; this package will translate the policy plane's types into the unit's.
+`Load` verifies the embedded policy with `gatewaypolicy.Load` and checks its SHA-256
+against `compiledDigest`. Review route and rate changes before updating that pin
+with a new export. A bad document or switch returns an error and an `Unavailable`
+resolver. The binary aborts startup on that error.
 
-The policy plane is on integration. The bridge still exports only `Unavailable`.
+The bridge selects the serving route, translates eligible transitions, plans cache
+fields and output limits, and prices provider receipts. The gateway owns caller
+authentication, cache key scoping, deadlines, dispatch and ledger writes. The
+binary configures only OpenAI. Other providers require explicit wiring and are
+refused when absent. No Redis operations are required for these routes.
 
-| Rule | Test |
+| Behavior | Test |
 | --- | --- |
-| With no policy plane every chat and embeddings request is refused as a server fault, no attempt is priced, and the gateway reports not ready | `TestWithoutAPolicyPlaneEveryRequestIsRefusedAndNothingIsPriced` |
+| Closed on absent or changed policy | `TestInvalidOrUnpinnedExportRefusesAllRequests` |
+| Shadow rollout, fallback classes and attempt caps | `TestRolloutAndFailureEligibility` |
+| Flex eligibility and Standard reserve | `TestFlexReserveCredentialsAndDeadline` |
+| Tier, payer and indeterminate usage | `TestPriceUsesReportedTierAndPayer` |
 
-Next: implement `gateway.Resolver` over its lane resolution, fallback
-eligibility and rate cards here, and replace `Unavailable` in `cmd/gatewayd`.
+The `TestCompiled` cases in `cmd/gatewayd` build the binary's unit with loopback
+provider stubs, a test-only HTTP front and the Firestore emulator. They do not
+enable the production shell.

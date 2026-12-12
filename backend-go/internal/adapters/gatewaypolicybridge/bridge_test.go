@@ -14,7 +14,7 @@ func TestWithoutAPolicyPlaneEveryRequestIsRefusedAndNothingIsPriced(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, failure := resolver.Chat(body); failure == nil || failure.Code != rules.CodeInvalidRouteConfig {
+	if _, failure := resolver.Chat(body, gateway.ChatOptions{}); failure == nil || failure.Code != rules.CodeInvalidRouteConfig {
 		t.Fatalf("chat: %+v", failure)
 	}
 	if _, failure := resolver.Embedding(body); failure == nil || rules.Status(*failure) < 500 {

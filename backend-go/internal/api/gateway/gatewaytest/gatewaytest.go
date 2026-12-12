@@ -66,7 +66,7 @@ func (l Lane) route(id string, body rules.Value, refs []gateway.ProviderRef) gat
 }
 
 // Chat resolves a chat request.
-func (r Resolver) Chat(body rules.Value) (gateway.ChatPlan, *rules.Failure) {
+func (r Resolver) Chat(body rules.Value, _ gateway.ChatOptions) (gateway.ChatPlan, *rules.Failure) {
 	name, lane, failure := r.lane(body)
 	if failure != nil {
 		return gateway.ChatPlan{}, failure

@@ -147,6 +147,12 @@ func (c *Client) readResponse(ctx context.Context, response *http.Response, byok
 			preview = nil
 		}
 		fault := rules.ClassifyStatus(response.StatusCode, preview, byok, response.Header.Get("Retry-After"))
+		// A truncated or unreadable error cannot establish that Flex was unbilled.
+		if response.StatusCode == http.StatusTooManyRequests {
+			parsed, parseErr := rules.ParseJSON(preview)
+			usage, found := parsed.Get("usage")
+			fault.UsageReported = readErr != nil || parseErr != nil || parsed.Kind != rules.KindObject || (found && usage.Kind != rules.KindNull)
+		}
 		return rules.Value{}, &fault
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {

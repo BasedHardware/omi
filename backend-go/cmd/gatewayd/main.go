@@ -2,8 +2,7 @@
 // that authenticates internal callers, calls model providers, keeps keyed chat operations
 // idempotent and records every provider attempt in the ledger.
 //
-// It is a draft: the HTTP shell it mounts on (internal/platform/apix) is not built yet, so
-// the binary builds and wires but does not serve. See docs/ports/gateway/WIRING.md.
+// It is not deployed. See docs/ports/gateway/WIRING.md.
 package main
 
 import (
@@ -107,9 +106,17 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	if err != nil {
 		return apix.Unit{}, err
 	}
+	resolver, err := gatewaypolicybridge.Load(func(key string) (string, bool) {
+		if cfg.policyLookup == nil {
+			return "", false
+		}
+		return cfg.policyLookup(key)
+	}, clk, cfg.providers.Endpoints["openai"].APIKey != "")
+	if err != nil {
+		return apix.Unit{}, err
+	}
 	return gateway.New(cfg.unit, gateway.Ports{
-		// The policy bridge is not wired: every chat and embeddings request is refused.
-		Resolver:  gatewaypolicybridge.Unavailable{},
+		Resolver:  resolver,
 		Providers: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	}), nil
 }

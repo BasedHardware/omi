@@ -120,8 +120,9 @@ func InvalidRequest(message, param string) Failure {
 
 // ProviderFault is one failed provider attempt as the provider adapter classified it.
 type ProviderFault struct {
-	Class     FailureClass
-	Rejection string
+	UsageReported bool
+	Class         FailureClass
+	Rejection     string
 	// RetryAfterSeconds is a seconds-form Retry-After; HasRetryAfter false means absent or
 	// an HTTP date.
 	RetryAfterSeconds float64

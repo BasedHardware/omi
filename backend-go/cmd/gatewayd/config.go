@@ -34,11 +34,12 @@ const (
 
 // config is the process's typed configuration, read once at start-up.
 type config struct {
-	shell     apix.Config
-	firestore docstore.Config
-	unit      gateway.Config
-	store     gatewaystore.Config
-	providers gatewayproviders.Config
+	policyLookup lookupEnv
+	shell        apix.Config
+	firestore    docstore.Config
+	unit         gateway.Config
+	store        gatewaystore.Config
+	providers    gatewayproviders.Config
 }
 
 // envKeys lists every key the binary reads, for -print-env.
@@ -49,6 +50,8 @@ func envKeys() []string {
 		"LLM_GATEWAY_IDEMPOTENCY_ENABLED", "LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT", "LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT",
 		"LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET", "ENCRYPTION_SECRET", "LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET",
 		"LLM_GATEWAY_ACCOUNTING_ENABLED", "FIRESTORE_DATABASE_ID", "FIRESTORE_EMULATOR_HOST",
+		"DREAM_ON_DEMAND_ENABLED", "LLM_GATEWAY_OUTLINE_EXPLICIT_CACHE", "LLM_GATEWAY_FLEX_FIRST_LANES", "LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS",
+		"LLM_GATEWAY_BACKGROUND_FLEX_RETRY", "LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX", "OMI_VERTEX_PT_MODEL", "OMI_VERTEX_RESERVATION_STATES",
 		"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MAX_RESPONSE_BYTES",
 	}
 }
@@ -60,7 +63,7 @@ func readConfig(env lookupEnv) (config, error) {
 		value, _ := env(key)
 		return strings.TrimSpace(value)
 	}
-	cfg := config{shell: apix.Config{
+	cfg := config{policyLookup: env, shell: apix.Config{
 		Addr: orDefault(get("GATEWAYD_LISTEN_ADDR"), defaultListenAddr), OpsAddr: orDefault(get("GATEWAYD_OPS_ADDR"), defaultOpsAddr),
 		Timeouts: apix.DefaultTimeouts(), LogSalt: []byte(get("GATEWAYD_LOG_SALT")), DrainDelay: defaultDrainDelay,
 		ShutdownTimeout: defaultShutdown, MaxSeries: defaultMaxSeries,

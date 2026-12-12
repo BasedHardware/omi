@@ -321,7 +321,7 @@ The sketch above was written before `internal/platform/apix` existed. What is in
 - The unkeyed ledger write runs before the response is returned. Attempts with no owner use the global ledger transaction and produce no user rollup.
 - A request with a proactivity envelope, and a streaming request, are refused (`capability_not_supported`) rather than served without their budget or stream.
 - The apix shell is type stubs only (`Server.Mount` returns "not built yet"), so `cmd/gatewayd` builds and wires but does not serve. End-to-end tests serve the unit through a test-only front in `cmd/gatewayd/shell_test.go`.
-- The policy plane (gp-10) is not on the integration branch: `gatewaypolicybridge.Unavailable` refuses every request; tests use the table resolver `internal/api/gateway/gatewaytest`.
+- The binary loads the pinned policy through `gatewaypolicybridge.Load`. A validation or digest error prevents startup.
 - The settle transaction writes the attempts whatever it decides about the claim (commit, hold, lost, expired), so a paid attempt is recorded even when its result cannot be kept.
 
 ### Shape B (rejected): split the executor and the ledger into their own families
@@ -340,7 +340,7 @@ The sketch above was written before `internal/platform/apix` existed. What is in
 
 ### Policy boundary
 
-The policy plane (lane `gp-10`, `internal/gatewaypolicy`) owns config, lane resolution, request validation, fallback eligibility, output budgets, cache policy and price arithmetic. This lane reaches it through `Resolver` only. `adapters/gatewaypolicybridge` is the one place that imports it. Until that branch is on `go-port/integration`, tests use a table-driven `Resolver` and the bridge is a documented stub.
+The policy plane (lane `gp-10`, `internal/gatewaypolicy`) owns config, lane resolution, request validation, fallback eligibility, output budgets, cache policy and price arithmetic. This lane reaches it through `Resolver` only. `adapters/gatewaypolicybridge` is the one place that imports it. Oracle tests use a table-driven resolver. The compiled-policy tests in `cmd/gatewayd` exercise the real bridge.
 
 ## Slice plan
 

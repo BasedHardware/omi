@@ -1,10 +1,6 @@
 // Package gatewaypolicybridge is where the gateway unit meets the policy plane
 // (internal/gatewaypolicy: lane configuration, request validation, fallback eligibility,
 // prices). It is the only package that may import both.
-//
-// The policy plane is not merged yet, so the bridge has one resolver: Unavailable, which
-// refuses every request and reports not ready. A gateway without its policy must not guess
-// a route or a price.
 package gatewaypolicybridge
 
 import (
@@ -26,7 +22,7 @@ func refused() *rules.Failure {
 }
 
 // Chat refuses.
-func (Unavailable) Chat(rules.Value) (gateway.ChatPlan, *rules.Failure) {
+func (Unavailable) Chat(rules.Value, gateway.ChatOptions) (gateway.ChatPlan, *rules.Failure) {
 	return gateway.ChatPlan{}, refused()
 }
 

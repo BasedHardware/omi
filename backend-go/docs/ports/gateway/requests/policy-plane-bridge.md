@@ -1,11 +1,11 @@
 # Request to lane gp-10 (`internal/gatewaypolicy`): what the bridge needs
 
-From lane gp-11. `internal/adapters/gatewaypolicybridge` will implement the unit's
+From lane gp-11. `internal/adapters/gatewaypolicybridge` implements the unit's
 `gateway.Resolver` over the policy plane. The unit needs, per request, one immutable answer:
 
 ```go
 // For POST /v1/chat/completions (body is the parsed request object, key order kept).
-Chat(body rules.Value) (gateway.ChatPlan, *rules.Failure)
+Chat(body rules.Value, opts gateway.ChatOptions) (gateway.ChatPlan, *rules.Failure)
 // For POST /v1/embeddings.
 Embedding(body rules.Value) (gateway.EmbeddingPlan, *rules.Failure)
 // Cost of one attempt from its usage receipt.
@@ -27,8 +27,7 @@ So from the policy plane, in whatever types it has:
 4. The route's retry bound, request deadline and credential policy.
 5. `price_attempt`: status, micro-USD, cache savings, rate card id, basis.
 6. The cacheable-prefix token count of the cache policy (stored on the attempt as
-   `cacheable_prefix_tokens`; the unit writes 0 today).
+   `cacheable_prefix_tokens`).
 7. Readiness inputs: lane ids, route artifact count, which managed providers serve a lane.
 
-Until then: `gatewaypolicybridge.Unavailable` (refuses everything), and tests use
-`internal/api/gateway/gatewaytest`.
+`gatewaypolicybridge.Unavailable` refuses every request when policy loading fails.

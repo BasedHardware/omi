@@ -82,11 +82,32 @@ func (c Credentials) Payer() rules.Payer {
 	return rules.PayerOmi
 }
 
+// ChatOptions carries authenticated request constraints into policy selection.
+type ChatOptions struct {
+	Mode                                  CredentialMode
+	AttemptCap, BudgetMs, SummaryBudgetMs int
+}
+
+// FlexPlan budgets an optional Flex attempt before the ordinary provider step.
+type FlexPlan struct {
+	Window time.Duration
+	Allows func(time.Duration) bool
+	After  func(rules.ProviderFault, int, time.Duration, float64) FlexDecision
+}
+
+// FlexDecision stops the request unless the policy explicitly permits another call.
+type FlexDecision struct {
+	Standard, Retry bool
+	Wait            time.Duration
+}
+
 // Step is one provider to try: where to send, and the finished request to send there. The
 // policy plane builds the request; this unit never edits a model parameter.
 type Step struct {
-	Ref     ProviderRef
-	Request rules.Value
+	CacheablePrefixTokens int64
+	Flex                  *FlexPlan
+	Ref                   ProviderRef
+	Request               rules.Value
 	// TryNextOn lists the failure classes after which the route's next step may be tried.
 	TryNextOn []rules.FailureClass
 }

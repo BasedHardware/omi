@@ -39,6 +39,7 @@ const (
 
 // Attempt is one provider call as the executor saw it.
 type Attempt struct {
+	CacheablePrefixTokens int64
 	// Ordinal counts attempts within one invocation, from 1. With the invocation id it is
 	// the ledger document's id, so writing an attempt twice creates one document.
 	Ordinal         int
@@ -182,7 +183,7 @@ func Event(inv Invocation, a Attempt, p Priced, sub Subscription, plans Plans) m
 		"tool_use_prompt_tokens":          usage.ToolUsePromptTokens, "cache_write_tokens": usage.CacheWriteTokens,
 		"cache_write_ttl": nullable(usage.CacheWriteTTL), "total_tokens": usage.TotalTokens,
 		"cache_status": string(usage.CacheStatus), "lane_id": a.LaneID, "resolved_model": nil,
-		"cache_mode": a.CacheMode, "cacheable_prefix_tokens": int64(0),
+		"cache_mode": a.CacheMode, "cacheable_prefix_tokens": a.CacheablePrefixTokens,
 		"cache_field_reported":        usage.CacheStatus != CacheNotReported && usage.CacheStatus != CacheNotApplicable,
 		"cache_storage_token_seconds": int64(0), "unit_type": "tokens", "image_count": int64(0),
 		"image_size": nil, "image_quality": nil, "cost_status": string(p.Status),

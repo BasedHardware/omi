@@ -12,7 +12,10 @@ import (
 )
 
 // trace collects the provider attempts of one request, in order.
-type trace struct{ attempts []rules.Attempt }
+type trace struct {
+	attempts []rules.Attempt
+	terminal bool
+}
 
 func (t *trace) add(a rules.Attempt, explicit rules.UsageStatus) {
 	a.Ordinal = len(t.attempts) + 1
@@ -58,7 +61,7 @@ func (u *unit) runRoute(ctx context.Context, call apix.Call, j job, route PlanRo
 			return response, nil
 		}
 		last = failure
-		if i == len(route.Steps)-1 || j.budget > 0 || ctx.Err() != nil || call.Err() != nil || !slices.Contains(step.TryNextOn, failure.Class) {
+		if j.trace.terminal || i == len(route.Steps)-1 || j.budget > 0 || ctx.Err() != nil || call.Err() != nil || !slices.Contains(step.TryNextOn, failure.Class) {
 			break
 		}
 		reason = failure.Class
@@ -84,43 +87,88 @@ func (u *unit) runStep(ctx context.Context, call apix.Call, j job, route PlanRou
 			return rules.Value{}, &failure
 		}
 	}
+	ordinal := 0
+	if step.Flex != nil && j.budget == 0 {
+		response, failure, used, standard := u.runFlex(ctx, call, j, route, step, reason)
+		if !standard {
+			return response, failure
+		}
+		ordinal = used
+	}
 	var last *rules.Failure
 	for retry := 1; retry <= attempts; retry++ {
 		remaining := j.deadline.Sub(u.ports.Clock.Now())
 		if remaining < time.Millisecond || ctx.Err() != nil || call.Err() != nil {
-			return rules.Value{}, &rules.Failure{
-				Code: rules.CodeProviderFailure, Class: rules.TimeoutBeforeOutput, Message: "provider request deadline exhausted",
-			}
+			return rules.Value{}, &rules.Failure{Code: rules.CodeProviderFailure, Class: rules.TimeoutBeforeOutput, Message: "provider request deadline exhausted"}
 		}
-		attempt := rules.Attempt{
-			Provider: step.Ref.Provider, ConfiguredModel: step.Ref.Model, RouteArtifactID: route.ArtifactID,
-			FallbackReason: string(reason), RetryOrdinal: retry, LaneID: j.lane,
-		}
-		response, fault := j.send(ctx, call, step, j.cred, remaining)
+		response, fault := u.dispatch(ctx, call, j, route, step, reason, ordinal+retry, remaining)
 		if fault == nil {
-			receipt, cacheMode, ok := j.read(step, response)
-			if ok {
-				attempt.Outcome, attempt.ErrorClass, attempt.Receipt, attempt.CacheMode = rules.OutcomeSuccess, "none", receipt, cacheMode
-				j.trace.add(attempt, "")
-				return response, nil
-			}
-			// A 200 that is not the promised shape is a provider fault, not a result.
-			fault = &rules.ProviderFault{Class: rules.Provider5xxOmiPaid, UpstreamStatus: 200}
+			return response, nil
 		}
 		failure := rules.FromProviderFault(*fault, byok)
 		last = &failure
-		if ctx.Err() != nil || call.Err() != nil {
-			attempt.Outcome, attempt.ErrorClass = rules.OutcomeCancelled, "client_cancelled"
-			j.trace.add(attempt, rules.UsageIndeterminate)
-			return rules.Value{}, last
-		}
-		attempt.Outcome, attempt.ErrorClass = rules.OutcomeError, string(fault.Class)
-		j.trace.add(attempt, rules.UsageIndeterminate)
-		if !rules.Retryable(fault.Class) || !u.pause(ctx, call, *fault, retry, attempts, j.deadline) {
+		if ctx.Err() != nil || call.Err() != nil || !rules.Retryable(fault.Class) || !u.pause(ctx, call, *fault, retry, attempts, j.deadline) {
 			break
 		}
 	}
 	return rules.Value{}, last
+}
+
+// runFlex returns standard=true only when policy allows another paid attempt.
+func (u *unit) runFlex(ctx context.Context, call apix.Call, j job, route PlanRoute, step Step, reason rules.FailureClass) (rules.Value, *rules.Failure, int, bool) {
+	flex := step.Flex
+	end := j.deadline.Add(flex.Window - route.Timeout)
+	step.Request = step.Request.With("service_tier", rules.String("flex"))
+	for n := 1; ; n++ {
+		left := end.Sub(u.ports.Clock.Now())
+		if !flex.Allows(left) {
+			return rules.Value{}, nil, n - 1, true
+		}
+		response, fault := u.dispatch(ctx, call, j, route, step, reason, n, left)
+		if fault == nil {
+			return response, nil, n, false
+		}
+		decision := flex.After(*fault, n, end.Sub(u.ports.Clock.Now()), u.ports.Entropy.Jitter())
+		if ctx.Err() == nil && call.Err() == nil {
+			if decision.Standard {
+				return rules.Value{}, nil, n, true
+			}
+			if decision.Retry && u.waitForRetry(ctx, call, decision.Wait) {
+				continue
+			}
+		}
+		j.trace.terminal = true
+		failure := rules.FromProviderFault(*fault, j.cred.Mode == BYOK)
+		return rules.Value{}, &failure, n, false
+	}
+}
+
+// dispatch records exactly one attempt, including cancellations and malformed responses.
+func (u *unit) dispatch(ctx context.Context, call apix.Call, j job, route PlanRoute, step Step, reason rules.FailureClass, retry int, remaining time.Duration) (rules.Value, *rules.ProviderFault) {
+	attempt := rules.Attempt{CacheablePrefixTokens: step.CacheablePrefixTokens,
+		Provider: step.Ref.Provider, ConfiguredModel: step.Ref.Model, RouteArtifactID: route.ArtifactID,
+		FallbackReason: string(reason), RetryOrdinal: retry, LaneID: j.lane,
+	}
+	response, fault := j.send(ctx, call, step, j.cred, remaining)
+	if fault == nil {
+		receipt, cacheMode, ok := j.read(step, response)
+		if ok {
+			attempt.Outcome, attempt.ErrorClass, attempt.Receipt, attempt.CacheMode = rules.OutcomeSuccess, "none", receipt, cacheMode
+			j.trace.add(attempt, "")
+			return response, nil
+		}
+		// A 200 that is not the promised shape is a provider fault, not a result.
+		fault = &rules.ProviderFault{Class: rules.Provider5xxOmiPaid, UpstreamStatus: 200}
+	}
+
+	if ctx.Err() != nil || call.Err() != nil {
+		attempt.Outcome, attempt.ErrorClass = rules.OutcomeCancelled, "client_cancelled"
+		j.trace.add(attempt, rules.UsageIndeterminate)
+		return rules.Value{}, fault
+	}
+	attempt.Outcome, attempt.ErrorClass = rules.OutcomeError, string(fault.Class)
+	j.trace.add(attempt, rules.UsageIndeterminate)
+	return rules.Value{}, fault
 }
 
 // stepAllowed refuses a step before any call: an unwired provider, or a BYOK request with
@@ -157,6 +205,10 @@ func (u *unit) pause(ctx context.Context, call apix.Call, fault rules.ProviderFa
 	if wait <= 0 {
 		return true
 	}
+	return u.waitForRetry(ctx, call, wait)
+}
+
+func (u *unit) waitForRetry(ctx context.Context, call apix.Call, wait time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false

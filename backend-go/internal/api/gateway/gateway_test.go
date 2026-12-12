@@ -70,7 +70,7 @@ func (p *scripted) Embed(ctx context.Context, call apix.Call, step Step, cred Cr
 // table is a one-lane policy plane.
 type table struct{ plan ChatPlan }
 
-func (r table) Chat(rules.Value) (ChatPlan, *rules.Failure) { return r.plan, nil }
+func (r table) Chat(rules.Value, ChatOptions) (ChatPlan, *rules.Failure) { return r.plan, nil }
 
 func (r table) Embedding(rules.Value) (EmbeddingPlan, *rules.Failure) {
 	return EmbeddingPlan{LaneID: r.plan.LaneID, Route: r.plan.Serving}, nil

@@ -12,7 +12,7 @@ import (
 // Resolver is the policy plane: lane configuration, request validation, fallback eligibility
 // and prices. It is pure and takes no context; one call returns one immutable plan.
 type Resolver interface {
-	Chat(body rules.Value) (ChatPlan, *rules.Failure)
+	Chat(body rules.Value, opts ChatOptions) (ChatPlan, *rules.Failure)
 	Embedding(body rules.Value) (EmbeddingPlan, *rules.Failure)
 	// Price is the cost verdict for one attempt's usage.
 	Price(ref ProviderRef, receipt rules.Receipt, status rules.UsageStatus, payer rules.Payer) rules.Priced
