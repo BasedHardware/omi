@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -171,7 +172,7 @@ func (b *batch) openQueue(startup context.Context) error {
 		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
 	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
 	if err != nil {
-		return errors.New("cannot open action-item queue")
+		return fmt.Errorf("cannot open action-item queue: %w", err)
 	}
 	return nil
 }

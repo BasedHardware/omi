@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -327,5 +328,13 @@ func checkActionItemAdmission(t *testing.T, client *http.Client, base string) {
 		if resp.StatusCode != want {
 			t.Errorf("unauthenticated create with %q: got %d, want %d", body, resp.StatusCode, want)
 		}
+	}
+}
+
+func TestOpenQueueWrapsDatabaseError(t *testing.T) {
+	t.Setenv("APID_DATABASE_URL", "postgres://127.0.0.1:invalid/db")
+	err := new(batch).openQueue(t.Context())
+	if errors.Unwrap(err) == nil || !strings.Contains(err.Error(), "cannot open action-item queue: parse database url") {
+		t.Fatalf("missing queue cause: %v", err)
 	}
 }
