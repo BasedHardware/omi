@@ -71,10 +71,10 @@ func TestSafe(t *testing.T) {
 	}
 }
 
-func TestDesktopExceptionCoversOnlyOneRedisOpen(t *testing.T) {
+func TestDesktopRejectsEveryLateRedisOpen(t *testing.T) {
 	t.Parallel()
 	const path = "internal/adapters/desktopstore/emulator_test.go"
-	for count, want := range []int{1, 0, 1} {
+	for count, want := range []int{0, 1, 2} {
 		body := `package desktopstore_test
 import r "` + module + `/internal/platform/redisx/redistest"
 func TestPublicRoutesWithRedisAndFirestoreFences(t *testing.T) {
