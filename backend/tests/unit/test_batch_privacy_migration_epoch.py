@@ -709,7 +709,7 @@ def test_pinned_set_holds_exactly_the_ruled_intents():
     from scripts import redrive_batch_privacy_migration_epoch as redrive
 
     assert len(redrive.HISTORY_LOST_ERASE) == 36
-    assert all(len(h) == 64 and int(h, 16) >= 0 for h in redrive.HISTORY_LOST_ERASE)
+    assert all(len(h) == 64 and set(h) <= set('0123456789abcdef') for h in redrive.HISTORY_LOST_ERASE)
 
 
 def test_claim_relabels_an_approved_history_lost_intent(monkeypatch):
@@ -722,7 +722,12 @@ def test_claim_relabels_an_approved_history_lost_intent(monkeypatch):
     report = redrive.Report()
     assert redrive.claim(snapshot, COPIED, report) is True
     fields = reference.update.call_args.args[0]
-    assert fields == {'dead_letter_error': 'migration_epoch', 'dead_lettered_at': COPIED}
+    assert fields == {
+        'dead_letter_error': 'migration_epoch',
+        'dead_lettered_at': COPIED,
+        'due_at': redrive.firestore.DELETE_FIELD,
+        'execute_at': redrive.firestore.DELETE_FIELD,
+    }
     assert report.writes == 1
 
     other = SimpleNamespace(id='other', to_dict=lambda: dict(data), reference=MagicMock(), update_time=COPIED)
@@ -791,8 +796,56 @@ def test_origin_for_uses_history_lost_origin_only_for_approved_intents(monkeypat
     assert type(redrive.origin_for(source, event, EPOCH, report)) is late_sweeps.MigrationOrigin
 
 
-def test_only_the_history_lost_origin_erases_an_unproven_lane():
+class _ReachedErase(Exception):
+    pass
+
+
+def _unproven_lane_run(monkeypatch, origin):
+    """Drive _run to the receipt stage with one matched receipt that carries no record_lane_owner."""
+    from contextlib import contextmanager
+
+    now = EPOCH + timedelta(days=7)
+    changed_at = EPOCH - timedelta(days=3)
+    receipt = SimpleNamespace(
+        id='lane-unknown',
+        reference=SimpleNamespace(path='batch_pipeline_prod_artifacts/lane-unknown'),
+        create_time=changed_at - timedelta(hours=1),
+        to_dict=lambda: {
+            'owner_id': 'owner',
+            'write_pending_until': changed_at + timedelta(minutes=5),
+            'record_origin': True,
+            'uri': 'gs://bucket/object',
+        },
+    )
+
+    @contextmanager
+    def unit(*args, **kwargs):
+        yield MagicMock()
+
+    refused = []
+    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda *args, **kwargs: True)
+    monkeypatch.setattr(late_sweeps, '_settle', lambda client, uid: None)
+    monkeypatch.setattr(late_sweeps.legal_holds, 'bounded_destructive_unit', unit)
+    monkeypatch.setattr(late_sweeps, '_authorize', lambda *args, **kwargs: 'ready')
+    monkeypatch.setattr(late_sweeps, 'purge_cursor', lambda *args: None)
+    monkeypatch.setattr(late_sweeps, 'owner_documents', lambda *args, **kwargs: [receipt])
+    monkeypatch.setattr(late_sweeps, '_receipt_failure', lambda *args: refused.append(str(args[7])) or 'refused')
+    monkeypatch.setattr(late_sweeps, 'create_storage_client', MagicMock(side_effect=_ReachedErase))
+    monkeypatch.setattr(origin, 'receipt_create_times', lambda page: {})
+    event = _event(changed_at=changed_at, conversation_id='', scope_verified=True, execute_at=changed_at)
+    event.to_dict = lambda data=dict(event.to_dict(), conversation_id=''): dict(data)
+    return late_sweeps._run(MagicMock(), event, now, origin=origin), refused
+
+
+def test_plain_origin_refuses_an_unproven_lane_receipt(monkeypatch):
+    origin = late_sweeps.MigrationOrigin(MagicMock(), EPOCH - timedelta(days=3), EPOCH)
+    assert _unproven_lane_run(monkeypatch, origin) == ('refused', ['recording_lane_unproven'])
+
+
+def test_history_lost_origin_erases_an_unproven_lane_receipt(monkeypatch):
     from scripts import redrive_batch_privacy_migration_epoch as redrive
 
+    origin = redrive.HistoryLostOrigin(MagicMock(), EPOCH - timedelta(days=3), EPOCH)
+    with pytest.raises(_ReachedErase):
+        _unproven_lane_run(monkeypatch, origin)
     assert late_sweeps.MigrationOrigin.erase_unproven_lane is False
-    assert redrive.HistoryLostOrigin.erase_unproven_lane is True

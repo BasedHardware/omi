@@ -584,7 +584,12 @@ def claim(snapshot: Any, now: datetime, report: Report) -> bool:
     if data.get('dead_letter_error') == HISTORY_LOST_CAUSE and history_lost_approved(snapshot.id, data):
         try:
             snapshot.reference.update(
-                {'dead_letter_error': sweeps.MIGRATION_EPOCH_CAUSE, 'dead_lettered_at': now},
+                {
+                    'dead_letter_error': sweeps.MIGRATION_EPOCH_CAUSE,
+                    'dead_lettered_at': now,
+                    'due_at': firestore.DELETE_FIELD,
+                    'execute_at': firestore.DELETE_FIELD,
+                },
                 option=firestore.LastUpdateOption(snapshot.update_time),
             )
         except (FailedPrecondition, NotFound):
