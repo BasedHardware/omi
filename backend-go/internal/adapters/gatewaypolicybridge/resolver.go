@@ -15,7 +15,7 @@ import (
 )
 
 // Pin the reviewed export independently of the embedded bytes.
-const compiledDigest = "sha256:ba000a8bf7fd906c8753ca23b64ad562c5aba5a983e4f2c62db614ec99f692da"
+const compiledDigest = "sha256:f7cdff4ae6fdde9f3e74113d15789f39695eca9e9a6bf84d87508a4100d9ba56"
 
 type resolver struct {
 	snapshot    *gatewaypolicy.Snapshot

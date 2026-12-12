@@ -38,7 +38,7 @@ SCHEMA = 'gateway-policy-config/v1'
 OUTPUT = BACKEND.parent / 'backend-go' / 'internal' / 'gatewaypolicy' / 'policy.json'
 
 LIVE_TITLE_LANE = 'omi:auto:conversation-v3-live-title'
-OUTLINE_SWITCH_LANES = frozenset({'omi:auto:conversation-v3-outline', executor.V3_SUMMARY_LANE})
+OUTLINE_LANE = 'omi:auto:conversation-v3-outline'
 SEED_LANES = frozenset({'omi:auto:dream-reasoning', 'omi:auto:chat-agent'})
 DEFAULT_BACKGROUND_RESERVE_MS = 45_000
 
@@ -47,7 +47,8 @@ def _assert_literals_still_in_source() -> None:
     """Traits below restate literals that Python keeps inline. Fail loudly when the source moves."""
     checks = (
         (executor.execute_chat_completion, f"'{LIVE_TITLE_LANE}'"),
-        (executor._background_flex_applies, "'omi:auto:conversation-v3-outline', V3_SUMMARY_LANE"),
+        (executor._background_flex_applies, f"route.lane_id == '{OUTLINE_LANE}'"),
+        (executor._background_flex_applies, 'route.lane_id == V3_SUMMARY_LANE'),
         (executor.execute_chat_completion, '45_000'),
         (
             cache_policy.apply_lane_cache_policy,
@@ -89,8 +90,10 @@ def _capabilities(lane_or_route: LaneConfig | RouteArtifact) -> dict[str, Any]:
 
 
 def _traits(lane_id: str, lane: LaneConfig) -> dict[str, Any]:
-    if lane_id in OUTLINE_SWITCH_LANES and lane_id in executor.BACKGROUND_FLEX_LANES:
+    if lane_id == OUTLINE_LANE and lane_id in executor.BACKGROUND_FLEX_LANES:
         background_gate = 'outline_switch'
+    elif lane_id == executor.V3_SUMMARY_LANE and lane_id in executor.BACKGROUND_FLEX_LANES:
+        background_gate = 'summary_switch'
     elif lane_id in executor.BACKGROUND_FLEX_LANES:
         background_gate = 'flex_first_lanes'
     else:
