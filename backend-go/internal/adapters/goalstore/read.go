@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
-	now := s.clock.Now().UTC()
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var read func(docstore.TenantReadTx) (any, error)
 	switch req.Operation {
 	case goals.Scores:

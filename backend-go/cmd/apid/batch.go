@@ -235,7 +235,22 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: &http.Client{Timeout: 3 * time.Second}})
+	return configureAuth(auth, project, emulator)
+}
+
+func configureAuth(auth apix.Authenticators, project, emulator string) error {
+	var err error
+	client := &http.Client{Timeout: 3 * time.Second}
+	if keys := os.Getenv("APID_FIREBASE_JWKS_FILE"); keys != "" {
+		if !demoProject.MatchString(project) || !loopback(emulator, false) {
+			return errors.New("fixture JWKS requires a loopback demo emulator")
+		}
+		client.Transport, err = loadFixture(keys)
+		if err != nil {
+			return err
+		}
+	}
+	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
 	if err != nil {
 		return err
 	}

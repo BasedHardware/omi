@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -146,5 +147,27 @@ func TestStructuredArrays(t *testing.T) {
 				t.Errorf("%v %s = %s, want %s (%v, %v)", tc.row.ID, key, got, expected, err, marshalErr)
 			}
 		}
+	}
+}
+
+func TestNoiseRequiresBothDates(t *testing.T) {
+	t.Parallel()
+	_, issue := decodeNoise(apix.Input{Query: func(string) []string { return nil }})
+	if issue == nil || issue.Status != 422 {
+		t.Fatalf("expected validation error: %v", issue)
+	}
+	got, err := json.Marshal(issue.Detail)
+	if err != nil || string(got) != `[{"type":"missing","loc":["query","start_date"],"msg":"Field required","input":null},{"type":"missing","loc":["query","end_date"],"msg":"Field required","input":null}]` {
+		t.Fatalf("detail = %s, %v", got, err)
+	}
+}
+
+// Detail can recover paid locks, so the read-only manifest excludes it.
+func TestLockedConversationPaymentDetail(t *testing.T) {
+	t.Parallel()
+	var got *apix.Error
+	ok := errors.As(responseError(ErrLocked), &got)
+	if !ok || got.Status != http.StatusPaymentRequired || got.Detail != "A paid plan is required to access this conversation." {
+		t.Fatalf("locked response = %+v", got)
 	}
 }
