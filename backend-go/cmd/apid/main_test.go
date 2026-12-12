@@ -438,10 +438,13 @@ func TestWaveFourMountsAreLocalStagingOnly(t *testing.T) {
 	for _, m := range servingMounts(cfg) {
 		staging = append(staging, m.name)
 	}
-	for _, name := range []string{"developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes", "payments"} {
+	for _, name := range []string{"developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes"} {
 		if slices.Contains(ordinary, name) || !slices.Contains(staging, name) {
 			t.Errorf("%s must mount only for local demo staging", name)
 		}
+	}
+	if slices.Contains(staging, "payments") || slices.Contains(ordinary, "payments") {
+		t.Error("payments requires the isolated parity shell")
 	}
 	if slices.Contains(staging, "supportadmin") || slices.Contains(ordinary, "supportadmin") {
 		t.Error("supportadmin requires the isolated parity shell")

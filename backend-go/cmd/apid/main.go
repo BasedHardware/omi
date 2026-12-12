@@ -74,14 +74,14 @@ func run(ctx context.Context, args []string, lookup lookupEnv, stdout io.Writer,
 }
 
 // Wave 4 staging routes accept requests only against local demo data. Support
-// Admin is isolated in parityd until apid can bind its operator attributes.
+// Admin and payments remain isolated in parityd even with demo data.
 func servingMounts(cfg config) []mount {
 	return slices.DeleteFunc(mounts(), func(m mount) bool {
-		if m.name == "supportadmin" {
+		if m.name == "supportadmin" || m.name == "payments" {
 			return true
 		}
 		switch m.name {
-		case "developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes", "payments":
+		case "developer", "integrations", "taskintegrations", "insights", "chatsessions", "screenframes":
 			return !localStaging(cfg)
 		default:
 			return false
