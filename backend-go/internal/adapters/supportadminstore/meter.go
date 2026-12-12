@@ -84,20 +84,20 @@ func (m *Meter) addSpeech(ctx context.Context, keys meterKeys, now int64, total 
 }
 
 // DGBudget returns the currently consumed milliseconds for this UTC day.
-func (m *Meter) DGBudget(ctx context.Context, call apix.Call, uid supportadmin.TargetUID) int64 {
+func (m *Meter) DGBudget(ctx context.Context, call apix.Call, uid supportadmin.TargetUID) (int64, bool) {
 	if !m.enabled || call.Err() != nil {
-		return 0
+		return 0, false
 	}
 	key := "fair_use:dg_budget:" + uid.String() + ":" + m.clock.Now().UTC().Format("20060102")
 	value, exists, err := m.redis.Get(ctx, key)
 	if err != nil || !exists {
-		return 0
+		return 0, err == nil
 	}
 	n, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return 0
+		return 0, false
 	}
-	return n
+	return n, true
 }
 
 // Invalidate drops the committed stage from the shared enforcement cache.

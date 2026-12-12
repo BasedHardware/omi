@@ -24,7 +24,7 @@ func (s *Store) Flagged(ctx context.Context, call apix.Call, stage string, limit
 		filter.Operator, filter.Value = "in", []string{"warning", "throttle", "restrict"}
 	}
 	scan := docstore.GroupScan{Collection: fairState, Filters: []docstore.Filter{filter},
-		Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}}, Fields: supportadmin.FairStateProjection(), Limit: limit}
+		Orders: []docstore.ScanOrder{{Field: "updated_at", Descending: true}}, Fields: supportadmin.FairStateProjection(), DocumentIDDescending: true, Limit: limit}
 	var all []docstore.ScanRow
 	for _, docs := range s.groups {
 		if err := call.Err(); err != nil {
@@ -34,24 +34,41 @@ func (s *Store) Flagged(ctx context.Context, call apix.Call, stage string, limit
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, rows...)
+		current, err := s.currentRows(ctx, call, docs, rows)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, current...)
 	}
 	slices.SortStableFunc(all, compareFlagged)
-	out := make([]map[string]any, 0, min(limit, len(all)))
-	seen := make(map[string]bool)
-	for _, row := range all {
-		owner, id, ok := ownerPath(row.Path, fairState)
-		if !ok || seen[owner] {
-			continue
-		}
-		seen[owner] = true
-		row.Fields["uid"], row.Fields["id"] = owner, id
-		out = append(out, row.Fields)
-		if len(out) == limit {
-			break
-		}
+	out := make([]map[string]any, min(limit, len(all)))
+	for i := range out {
+		out[i] = all[i].Fields
 	}
 	return out, nil
+}
+
+// A newer timestamp on a retired plane cannot establish authority.
+func (s *Store) currentRows(ctx context.Context, call apix.Call, docs *docstore.Store, rows []docstore.ScanRow) ([]docstore.ScanRow, error) {
+	all := rows[:0]
+	for _, row := range rows {
+		owner, id, ok := ownerPath(row.Path, fairState)
+		if !ok || id != "current" {
+			continue
+		}
+		if len(s.groups) > 1 {
+			plane, err := s.targetPlane(ctx, call, owner)
+			if err != nil {
+				return nil, err
+			}
+			if plane.Docs != docs {
+				continue
+			}
+		}
+		row.Fields["uid"], row.Fields["id"] = owner.String(), id
+		all = append(all, row)
+	}
+	return all, nil
 }
 
 func compareFlagged(a, b docstore.ScanRow) int {
@@ -62,7 +79,7 @@ func compareFlagged(a, b docstore.ScanRow) int {
 			return order
 		}
 	}
-	return strings.Compare(a.Path, b.Path)
+	return strings.Compare(b.Path, a.Path)
 }
 
 // State reads only projected fields from the target plane.
@@ -86,14 +103,14 @@ func (s *Store) Events(ctx context.Context, call apix.Call, uid supportadmin.Tar
 	}
 	rows, err := plane.Owners.ScanChildren(ctx, call, uid, docstore.GroupScan{
 		Collection: fairEvents, Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}},
-		Fields: supportadmin.FairEventProjection(), Limit: 50,
+		Fields: supportadmin.FairEventProjection(), DocumentIDDescending: true, Limit: 50,
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if owner, id, ok := ownerPath(row.Path, fairEvents); ok && owner == uid.String() {
+		if owner, id, ok := ownerPath(row.Path, fairEvents); ok && owner == uid {
 			row.Fields["id"] = id
 			out = append(out, row.Fields)
 		}
@@ -105,7 +122,7 @@ func (s *Store) Events(ctx context.Context, call apix.Call, uid supportadmin.Tar
 // The query projects only the case_ref already supplied by the caller.
 func (s *Store) FindCase(ctx context.Context, call apix.Call, ref string) (supportadmin.CaseLocator, error) {
 	scan := docstore.GroupScan{Collection: fairEvents, Filters: []docstore.Filter{{Field: "case_ref", Operator: "==", Value: ref}},
-		Fields: []string{"case_ref"}, Limit: 1}
+		Fields: []string{"case_ref"}, Limit: 2}
 	var found supportadmin.CaseLocator
 	for _, docs := range s.groups {
 		if err := call.Err(); err != nil {
@@ -117,7 +134,7 @@ func (s *Store) FindCase(ctx context.Context, call apix.Call, ref string) (suppo
 		}
 		for _, row := range rows {
 			owner, id, ok := ownerPath(row.Path, fairEvents)
-			candidate := supportadmin.CaseLocator{Owner: owner, EventID: id}
+			candidate := supportadmin.CaseLocator{Owner: owner.String(), EventID: id}
 			if !ok || (found.Owner != "" && found != candidate) {
 				return supportadmin.CaseLocator{}, supportadmin.ErrNotFound
 			}
@@ -150,13 +167,11 @@ func (s *Store) CaseEvent(ctx context.Context, call apix.Call, uid supportadmin.
 	return row.Fields, nil
 }
 
-func ownerPath(path, collection string) (string, string, bool) {
+func ownerPath(path, collection string) (supportadmin.TargetUID, string, bool) {
 	parts := strings.Split(path, "/")
 	if len(parts) != 4 || parts[0] != "users" || parts[2] != collection || parts[3] == "" {
-		return "", "", false
+		return supportadmin.TargetUID{}, "", false
 	}
-	if _, ok := supportadmin.ParseTarget(parts[1]); !ok {
-		return "", "", false
-	}
-	return parts[1], parts[3], true
+	uid, ok := supportadmin.ParseTarget(parts[1])
+	return uid, parts[3], ok
 }

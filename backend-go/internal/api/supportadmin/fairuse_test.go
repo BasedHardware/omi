@@ -40,3 +40,10 @@ func TestReadTimeFairUseDecay(t *testing.T) {
 		})
 	}
 }
+
+func TestPythonDecimalRounding(t *testing.T) {
+	t.Parallel()
+	if hours(18000) != 0.01 || hours(54000) != 0.01 || percent(1, 2000) != 0.1 {
+		t.Fatal("usage differs from Python round")
+	}
+}

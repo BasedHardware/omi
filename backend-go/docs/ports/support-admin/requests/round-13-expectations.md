@@ -8,7 +8,6 @@ The IDs below omit the common `support-admin-` prefix. Each Go error body is `{"
 
 | Case | Go status | Detail value | Design |
 | --- | ---: | --- | --- |
-| `supportadmin-missing-key`, `supportadmin-secret-key-refused` | 403 | `Invalid admin key` | C1–C2, SA-D1–D2 |
 | `supportadmin-operator-required` | 403 | `operator_required` | C3, SA-D3 |
 | `fair-use-case-unverified` | 403 | `operator_verification_required` | C3, P2 |
 | `supportadmin-ticket-required` | 422 | `X-Support-Ticket is required` | C5, SA-D5 |

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -22,12 +22,29 @@ func invalid(detail string) *apix.Error     { return fault(422, apix.ReasonInval
 func missing(detail string) *apix.Error     { return fault(404, reasonNotFound, detail) }
 func unavailable(detail string) *apix.Error { return fault(503, reasonUnavailable, detail) }
 
+type issue struct {
+	Type    string         `json:"type"`
+	Loc     []any          `json:"loc"`
+	Msg     string         `json:"msg"`
+	Input   any            `json:"input"`
+	Context map[string]any `json:"ctx,omitempty"`
+}
+
 func validationError(source, field, kind, msg string, input any, bounds map[string]any) *apix.Error {
-	detail := map[string]any{"loc": []string{source, field}, "type": kind, "msg": msg, "input": input}
-	if bounds != nil {
-		detail["ctx"] = bounds
+	return fault(422, apix.ReasonInvalidRequest, []issue{{kind, []any{source, field}, msg, input, bounds}})
+}
+
+func requiredQuery(in apix.Input, keys ...string) *apix.Error {
+	var missing []apix.Issue
+	for _, key := range keys {
+		if len(in.Query(key)) == 0 {
+			missing = append(missing, apix.Issue{Type: "missing", Loc: []any{"query", key}, Msg: "Field required"})
+		}
 	}
-	return fault(422, apix.ReasonInvalidRequest, []map[string]any{detail})
+	if len(missing) > 0 {
+		return apix.Invalid(missing...)
+	}
+	return nil
 }
 
 func operatorField(raw, name string, limit int, optional bool) (string, *apix.Error) {
@@ -67,6 +84,13 @@ func query(in apix.Input, name string) string {
 func emptyRequest(apix.Input) (request, *apix.Error) { return request{}, nil }
 
 func decodeLookup(in apix.Input) (request, *apix.Error) {
+	if refusal := requiredQuery(in, "email"); refusal != nil {
+		return request{}, refusal
+	}
+	return lookupEmail(in)
+}
+
+func lookupEmail(in apix.Input) (request, *apix.Error) {
 	email := strings.ToLower(strings.TrimSpace(query(in, "email")))
 	local, domain, ok := strings.Cut(email, "@")
 	if !ok || local == "" || len(local) > 64 || len(email) > 254 || !validEmailDomain(domain) ||
@@ -93,7 +117,10 @@ func validEmailDomain(domain string) bool {
 }
 
 func decodeTrace(in apix.Input) (request, *apix.Error) {
-	req, refusal := decodeLookup(in)
+	if refusal := requiredQuery(in, "email", "from", "to"); refusal != nil {
+		return request{}, refusal
+	}
+	req, refusal := lookupEmail(in)
 	if refusal != nil {
 		return request{}, refusal
 	}
@@ -159,9 +186,13 @@ func queryLimit(in apix.Input, fallback, low, high int, clamp bool) (int, *apix.
 	if raw == "" && len(in.Query("limit")) == 0 {
 		return fallback, nil
 	}
-	n, err := strconv.Atoi(raw)
+	value := strings.TrimSpace(raw)
+	if whole, fraction, ok := strings.Cut(value, "."); ok && fraction != "" && strings.Trim(fraction, "0") == "" {
+		value = whole
+	}
+	n, err := strconv.Atoi(value)
 	switch {
-	case err != nil:
+	case err != nil && !errors.Is(err, strconv.ErrRange):
 		return 0, validationError("query", "limit", "int_parsing", "Input should be a valid integer, unable to parse string as an integer", raw, nil)
 	case n > high:
 		return 0, validationError("query", "limit", "less_than_equal", "Input should be less than or equal to "+strconv.Itoa(high), raw, map[string]any{"le": high})
@@ -172,7 +203,7 @@ func queryLimit(in apix.Input, fallback, low, high int, clamp bool) (int, *apix.
 }
 
 func reportDate(input string) (string, *apix.Error) {
-	if date, err := time.Parse("2006-1-2", input); err == nil && len(input) >= 8 {
+	if date, err := time.Parse("2006-1-2", input); err == nil && date.Year() > 0 {
 		return date.Format(time.DateOnly), nil
 	}
 	return "", fault(400, apix.ReasonInvalidRequest, "date must be YYYY-MM-DD")
@@ -219,45 +250,90 @@ func allIn(value, alphabet string) bool {
 	return !strings.ContainsFunc(value, func(r rune) bool { return !strings.ContainsRune(alphabet, r) })
 }
 
+func chunkBody(in apix.Input) (map[string]any, *apix.Error) {
+	var body any
+	if len(in.Body) > 0 {
+		decoder := json.NewDecoder(bytes.NewReader(in.Body))
+		decoder.UseNumber()
+		if err := decoder.Decode(&body); err != nil || !json.Valid(in.Body) {
+			if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
+				return nil, apix.BadJSON(syntax.Offset - 1)
+			}
+			return nil, apix.BadJSON(decoder.InputOffset())
+		}
+	}
+	if body == nil {
+		return nil, apix.Invalid(apix.Issue{Loc: []any{"body"}, Type: "missing", Msg: "Field required"})
+	}
+	input, ok := body.(map[string]any)
+	if !ok {
+		return nil, apix.Invalid(apix.Issue{Loc: []any{"body"}, Type: "model_attributes_type", Msg: "Input should be a valid dictionary or object to extract fields from", Input: body})
+	}
+	return input, nil
+}
+
 func decodeChunk(in apix.Input) (request, *apix.Error) {
-	var input struct {
-		UID    string  `json:"uid"`
-		Window *int64  `json:"window"`
-		After  *string `json:"after"`
+	input, refusal := chunkBody(in)
+	if refusal != nil {
+		return request{}, refusal
 	}
-	decoder := json.NewDecoder(bytes.NewReader(in.Body))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
-		return request{}, invalid("Invalid recording diagnostics lookup")
+	var issues []issue
+	add := func(field, kind, msg string, bounds map[string]any) {
+		value, present := input[field]
+		if !present {
+			value = input
+		}
+		issues = append(issues, issue{kind, []any{"body", field}, msg, value, bounds})
 	}
-	uid, ok := ParseTarget(input.UID)
-	if !ok && input.UID == "" {
-		return request{}, validationError("body", "uid", "string_too_short", "String should have at least 1 character", input.UID, map[string]any{"min_length": 1})
-	}
-	if utf8.RuneCountInString(input.UID) > 128 {
-		return request{}, validationError("body", "uid", "string_too_long", "String should have at most 128 characters", input.UID, map[string]any{"max_length": 128})
-	}
-	if !ok || !allIn(input.UID, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") {
-		const pattern = "^[A-Za-z0-9_-]+$"
-		return request{}, validationError("body", "uid", "string_pattern_mismatch", "String should match pattern '"+pattern+"'", input.UID, map[string]any{"pattern": pattern})
-	}
-	const maxWindow = 2147483647
+	raw, present := input["uid"]
+	name, isString := raw.(string)
+	uid, valid := ParseTarget(name)
 	switch {
-	case input.Window == nil:
-		return request{}, validationError("body", "window", "missing", "Field required", nil, nil)
-	case *input.Window < 0:
-		return request{}, validationError("body", "window", "greater_than_equal", "Input should be greater than or equal to 0", *input.Window, map[string]any{"ge": 0})
-	case *input.Window > maxWindow:
-		return request{}, validationError("body", "window", "less_than_equal", "Input should be less than or equal to 2147483647", *input.Window, map[string]any{"le": maxWindow})
-	case input.After != nil && !digest(*input.After):
-		const pattern = "^[0-9a-f]{64}$"
-		return request{}, validationError("body", "after", "string_pattern_mismatch", "String should match pattern '"+pattern+"'", *input.After, map[string]any{"pattern": pattern})
+	case !present:
+		add("uid", "missing", "Field required", nil)
+	case !isString:
+		add("uid", "string_type", "Input should be a valid string", nil)
+	case name == "":
+		add("uid", "string_too_short", "String should have at least 1 character", map[string]any{"min_length": 1})
+	case utf8.RuneCountInString(name) > 128:
+		add("uid", "string_too_long", "String should have at most 128 characters", map[string]any{"max_length": 128})
+	case !valid || !allIn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"):
+		const pattern = "^[A-Za-z0-9_-]+$"
+		add("uid", "string_pattern_mismatch", "String should match pattern '"+pattern+"'", map[string]any{"pattern": pattern})
 	}
-	chunk := ChunkQuery{Window: int32(*input.Window)}
-	if input.After != nil {
-		chunk.After = *input.After
+	raw, present = input["window"]
+	number, isNumber := raw.(json.Number)
+	window, parseErr := number.Int64()
+	var count int32
+	switch {
+	case !present:
+		add("window", "missing", "Field required", nil)
+	case !isNumber || (parseErr != nil && !errors.Is(parseErr, strconv.ErrRange)):
+		add("window", "int_type", "Input should be a valid integer", nil)
+	case window < 0:
+		add("window", "greater_than_equal", "Input should be greater than or equal to 0", map[string]any{"ge": 0})
+	case window > 2147483647:
+		add("window", "less_than_equal", "Input should be less than or equal to 2147483647", map[string]any{"le": 2147483647})
+	default:
+		count = int32(window)
 	}
-	return request{target: uid, chunk: chunk, attributes: Attributes{Window: strconv.Itoa(int(*input.Window))}}, nil
+	rawAfter, isString := input["after"].(string)
+	after, valid := ParseChunkCursor(rawAfter)
+	if input["after"] != nil {
+		if !isString {
+			add("after", "string_type", "Input should be a valid string", nil)
+		} else if !valid {
+			const pattern = "^[0-9a-f]{64}$"
+			add("after", "string_pattern_mismatch", "String should match pattern '"+pattern+"'", map[string]any{"pattern": pattern})
+		}
+	}
+	for _, key := range extraFields(input, in.Body) {
+		add(key, "extra_forbidden", "Extra inputs are not permitted", nil)
+	}
+	if len(issues) > 0 {
+		return request{}, fault(422, apix.ReasonInvalidRequest, issues)
+	}
+	return request{target: uid, chunk: ChunkQuery{Window: count, After: after}, attributes: Attributes{Window: strconv.FormatInt(window, 10)}}, nil
 }
 
 func digest(value string) bool {
@@ -266,4 +342,38 @@ func digest(value string) bool {
 	}
 	_, err := hex.DecodeString(value)
 	return err == nil
+}
+
+// FastAPI emits extra fields in request order after the schema errors.
+// The second pass is needed only for an otherwise valid JSON object with extras.
+func extraFields(input map[string]any, body []byte) []string {
+	extra := make(map[string]bool)
+	for key := range input {
+		if key != "uid" && key != "window" && key != "after" {
+			extra[key] = true
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if _, err := decoder.Token(); err != nil {
+		return nil
+	}
+	var keys []string
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return keys
+		}
+		key, ok := token.(string)
+		if ok && extra[key] {
+			keys = append(keys, key)
+			delete(extra, key)
+		}
+		if err := decoder.Decode(new(json.RawMessage)); err != nil {
+			return keys
+		}
+	}
+	return keys
 }

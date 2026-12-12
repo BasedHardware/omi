@@ -75,7 +75,7 @@ type Operator struct {
 | C6 Explicit target | A target uid from the path, query or body is parsed once into `TargetUID`: 1–128 bytes of valid UTF-8 with no `/`, whitespace or control characters. It is not trimmed. Row 12 keeps Python's stricter rule: 1–128 bytes matching `^[A-Za-z0-9_-]+$` (`models/chunk_diagnostics.py:140`), with 422 on a mismatch, as Python does. Then `TargetState` is read in two parts. The deletion marker (`account_deletions/{uid}`) and the legal hold (`legal_holds/{uid}`) are always read through the pinned data-plane client. Python pins them there (`database/account_deletion_marker.py:15-26`; `database/legal_holds.py:26,204`), and Go's `apigate` and `docstore` read the marker from that same store (`internal/adapters/apigate/gate.go:1-3`, `internal/platform/docstore/docstore.go:159-162`). Only the user-document existence check and other `users/{uid}/...` reads use the target's directory plane (P6). A marker read on the directory plane would be a clean miss for an account whose plane is not the data plane. Inspection reads serve and report the deletion state. Content reads (decrypted chat, diagnostics bundles, chunk pages, fair-use evidence) on a target with a blocking marker answer 409 `target_deleting`. Writes refuse a missing target (404) or a blocking marker (409), and never create `users/{uid}` or any document under it. When the target's directory plane is the data plane, the write transaction re-reads the marker and writes the state in one transaction. When it is another plane, no single Firestore transaction spans both databases. Slice 2 then answers 503 `target_plane_unsupported` until G2's port names a cross-plane write fence (`requests/account-deletion-custody.md` §2). |
 | C6a Target from a stored record | Rows 5, 6, 10 and 11 get the target uid from a stored record, not from the request. Row 5 takes it from the case event's document path (`users/{uid}/fair_use_events/...`). Row 6 does the same through its case status lookup. Row 10 takes it from the feedback event's `uid` field. Row 11 takes it from the ticket index object `diagnostics/tickets/{ticket}.json`. These routes run in this order. (1) Rows 5, 10 and 11 commit the C4 `started` record with `target_uid` unset and `target_source` set to `case_ref`, `feedback_event` or `diagnostics_ticket`. Row 6 is not an operator route and writes no audit record. (2) Read the stored record, then parse only its owner into `TargetUID`. No other field is returned or retained yet. (3) Run the C6 `TargetState` fence. (4) Only then read further, decrypt (row 10 chat, after the fence) or fetch the bundle (row 11, after the fence), then project and return. A record that does not resolve answers 404 and leaves `target_uid` unset. A record whose owner fails `TargetUID` parsing answers 404 and is counted. The finishing write stamps `target_uid` on every outcome where an owner was resolved, including a 409 `target_deleting` refusal. Row 6 is unauthenticated and has no actor: its fence result changes only whether its conditional write runs (P5). |
 | C7 Hygiene | Logs carry route, mechanism, outcome and `action_id` only: never a uid, email, ticket, key material or a hash of the key. Refusal bodies carry no content. Audit records hold no unsalted digest of an email, uid or other identifier. There is no `args_digest` (C4), and summary values never contain a uid or email, so `_content_free_summary` never digests one. The `support_audit_log` row the two `support.py` routes write keeps Python's fields except `email_sha256`, an unsalted email hash (`database/support.py:38-44`). Go omits it, and `target_uid` stays in clear. The remaining fields stay until the row's readers are named (request). |
-| C8 Refusals | Bad key: 403 `Invalid admin key`. Bad support token: 401 `Invalid support authentication`. No support role, or an expired one: 403 `Support access denied`. Role store unreadable: 503 `Support authorization unavailable`. These are Python's bodies. A missing `X-Admin-Key` answers 403 (departure SA-D2). |
+| C8 Refusals | Bad key: 403 `Invalid admin key`. Bad support token: 401 `Invalid support authentication`. No support role, or an expired one: 403 `Support access denied`. Role store unreadable: 503 `Support authorization unavailable`. These are Python's bodies. A missing `X-Admin-Key` answers FastAPI's 422. A present empty key answers 403. |
 
 The key id in `Principal` is a configured label, `ADMIN_KEY_ID`, not derived from the key. Stored actor fields (`resolved_by`, `reset_by`) become `admin:<key id>/<actor>`.
 
@@ -83,7 +83,9 @@ The key id in `Principal` is a configured label, `ADMIN_KEY_ID`, not derived fro
 
 Auth column: M1–M6 as above, or `Firebase`/`none`. Python business reads and writes (R/W) exclude authentication.
 
-### Slice 1: read-only inspection (12)
+### Slice 1 inspection routes with write effects (12)
+
+All ten operator routes write an audit. Rows 6 and 7 may normalize state and invalidate the stage cache. The staged API declares these effects in the route table.
 
 | # | Method | Path | Python | Auth → Go | State read | PII returned | Depends on |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -98,7 +100,7 @@ Auth column: M1–M6 as above, or `Firebase`/`none`. Python business reads and w
 | 9 | GET | `/v1/admin/feedback/reports/{report_date}` | `feedback_admin.py:92` | M2 | one `feedback_reports/{date}` (≤800 KiB, ≤500 entries; `database/feedback.py:61-77`) | uids, user free-text `comment`, pointer windows (`models/feedback.py:136-182,271-291`) | — |
 | 10 | GET | `/v1/admin/feedback/events/{event_id}/context` | `feedback_admin.py:149` | M2 | event 1R, optional report 1R, chat messages around the target. **Decrypts** (`utils/feedback_context.py:237-265`) | decrypted chat turns | chat-decrypt port; C3 verified; C6a owner from the event's `uid`, fenced before decrypt |
 | 11 | GET | `/v1/admin/device-diagnostics/{ticket}` | `device_diagnostics.py:129` | M3 | GCS `diagnostics/tickets/{ticket}.json`, then the bundle ≤4 MiB (`utils/other/device_diagnostics_storage.py:25-40`) | device bundle | GCS port; C3 verified; C6a owner from the ticket index, fenced before the bundle read |
-| 12 | POST | `/v1/admin/chunk-diagnostics/lookup` | `device_diagnostics.py:158` | M3 + named operator | `users/{uid}/chunk_diagnostics` page plus ledger/job evidence via `get_all` (`database/chunk_diagnostics.py:41-95`) | per-owner recording diagnostics | sync-ledger read port; C3 verified |
+| 12 | POST | `/v1/admin/chunk-diagnostics/lookup` | `device_diagnostics.py:158` | M3 + named operator | `users/{uid}/mobile_chunk_diagnostics` page plus ledger/job evidence via `get_all` (`database/chunk_diagnostics.py:41-95`) | per-owner recording diagnostics | sync-ledger read port; C3 verified |
 
 Rows 1–2 serve the same need as support-service rows 21–23, with weaker audit ordering. They stay in Slice 1 until the support owner names their callers (request `captain.md`).
 
@@ -169,13 +171,13 @@ No route of the 35 is proven dead at `a09850cd62d`. None calls Intercom or an LL
 | `users/{uid}/fair_use_events/*` | 4, 5–6 (group by `case_ref`) | 13 |
 | `feedback_events/*`, `feedback_reports/*` | 8–10, 16–17 | 16–17 |
 | `users/{uid}/messages/*` | 10, 16–17 (pointer resolution) | — |
-| `users/{uid}/chunk_diagnostics/*` + ledger/jobs | 12 | 19 |
+| `users/{uid}/mobile_chunk_diagnostics/*` + ledger/jobs | 12 | 19 |
 | `account_deletions/{uid}`, `legal_holds/{uid}` (data plane) | C6, C6a | — |
 | Redis `fair_use:speech:*`, `fair_use:bucket:*` | 4, 7 | — |
 | Redis `fair_use:stage:{uid}` | — | 14, 15, conditional on 6–7 (DEL) |
 | GCS private bucket `diagnostics/**` | 11 | 18 |
 
-Cost per request in Go, business I/O only: each operator request adds 2 audit writes. Target routes add 2–3 point reads (user document, deletion marker, legal hold). Verified-actor routes add 1 `adminData` read, one Firebase token verification and one Firebase Auth user read for the revocation check (C3). Bounded maxima come from Python: row 3 ≤200 reads, row 4 ≤51, row 8 ≤90, rows 16–17 ≤2000 event reads plus pointer reads and one write of up to 800 KiB, row 11 ≤4 MiB egress. No paid API calls. Row 6 is the only unauthenticated route with a database read; it also writes, and its limiter moves to the shared Redis counter. Metrics: `omi_api_requests_total` and `omi_api_request_seconds` per route, plus audit outcomes by `mechanism`/`actor_verified`.
+Cost per request in Go, business I/O only: each operator request adds 2 audit writes. Target routes add 2–3 point reads (user document, deletion marker, legal hold). Verified-actor routes add 1 `adminData` read, one Firebase token verification and one Firebase Auth user read for the revocation check (C3). Bounded maxima come from Python: row 3 ≤200 documents per configured plane plus directory resolution for multiple planes, row 4 ≤51, row 8 ≤90, rows 16–17 ≤2000 event reads plus pointer reads and one write of up to 800 KiB, row 11 ≤4 MiB egress. No paid API calls. Row 6 is the only unauthenticated route with a database read; it also writes, and its limiter moves to the shared Redis counter. Metrics: `omi_api_requests_total` and `omi_api_request_seconds` per route, plus audit outcomes by `mechanism`/`actor_verified`.
 
 ## Implicit state
 
@@ -207,7 +209,7 @@ Cost per request in Go, business I/O only: each operator request adds 2 audit wr
 | Id | Departure | Oracle case |
 | --- | --- | --- |
 | SA-D1 | `X-Admin-Key` only. `Secret-Key` refused on this unit | `supportadmin-secret-key-refused` |
-| SA-D2 | Missing `X-Admin-Key` → 403 (apix) instead of FastAPI's 422 | `supportadmin-missing-key` |
+| SA-D2 | Retired by B7. Missing `X-Admin-Key` returns 422 | `supportadmin-missing-key` |
 | SA-D3 | `X-Admin-User` required on every admin-key route. No `unattributed` | `supportadmin-operator-required` |
 | SA-D4 | Durable `support_actions` record before access on every operator route | `supportadmin-audit-unavailable` |
 | SA-D5 | Ticket and reason required on target, case, event and content routes | `supportadmin-ticket-required` |

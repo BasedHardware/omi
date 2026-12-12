@@ -155,7 +155,9 @@ func (p *backends) Speech(context.Context, apix.Call, supportadmin.TargetUID) su
 	return supportadmin.Speech{Daily: 3600000, ThreeDay: 7200000, Weekly: 10800000}
 }
 
-func (p *backends) DGBudget(context.Context, apix.Call, supportadmin.TargetUID) int64 { return 10 }
+func (p *backends) DGBudget(context.Context, apix.Call, supportadmin.TargetUID) (int64, bool) {
+	return 10, true
+}
 
 func (p *backends) Invalidate(context.Context, apix.Call, supportadmin.TargetUID) error {
 	p.step("invalidate cache")
@@ -323,11 +325,12 @@ func TestAuditFailuresAndUnresolvedOwners(t *testing.T) {
 func TestOperatorRefusals(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ name, header, value, path, detail string }{
-		{"supportadmin-secret-key-refused", "Secret-Key", testKey, "flagged", "Invalid admin key"},
 		{"supportadmin-missing-key", "X-Admin-Key", "", "flagged", "Invalid admin key"},
 		{"wrong key", "X-Admin-Key", "wrong", "flagged", "Invalid admin key"},
 		{"oversized key", "X-Admin-Key", strings.Repeat("x", 1025), "flagged", "Invalid admin key"},
 		{"supportadmin-operator-required", "X-Admin-User", "", "flagged", "operator_required"},
+		{"anonymous actor", "X-Admin-User", "unattributed", "flagged", "operator_required"},
+		{"redacted actor", "X-Admin-User", "person@example.test", "flagged", "operator_required"},
 		{"oversized actor", "X-Admin-User", strings.Repeat("é", 33), "flagged", "operator_required"},
 		{"wrong actor", "X-Admin-Assertion", "other-admin", "user/" + owner, "operator_verification_required"},
 		{"revoked assertion", "X-Admin-Assertion", "revoked", "user/" + owner, "operator_verification_required"},
@@ -337,9 +340,6 @@ func TestOperatorRefusals(t *testing.T) {
 			p := &backends{owner: owner}
 			h, _ := staged(t, p, testKey, apitest.Unlimited{})
 			headers := adminHeaders()
-			if c.header == "Secret-Key" {
-				delete(headers, "X-Admin-Key")
-			}
 			headers[c.header] = c.value
 			res := send(t, h, "GET", "/v1/admin/fair-use/"+c.path, "", headers)
 			if res.Code != 403 || res.Body.String() != "{\"detail\":\""+c.detail+"\"}" || len(p.steps) != 0 {

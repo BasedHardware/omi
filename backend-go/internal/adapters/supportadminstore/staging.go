@@ -77,8 +77,8 @@ func (pendingSupportPorts) Speech(context.Context, apix.Call, supportadmin.Targe
 	return supportadmin.Speech{}
 }
 
-func (pendingSupportPorts) DGBudget(context.Context, apix.Call, supportadmin.TargetUID) int64 {
-	return 0
+func (pendingSupportPorts) DGBudget(context.Context, apix.Call, supportadmin.TargetUID) (int64, bool) {
+	return 0, false
 }
 
 func (pendingSupportPorts) Invalidate(context.Context, apix.Call, supportadmin.TargetUID) error {

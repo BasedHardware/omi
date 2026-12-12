@@ -14,9 +14,9 @@ func (s *Store) ReportDates(ctx context.Context, call apix.Call, limit int) ([]s
 	if err := call.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := s.pinned.ScanCollection(ctx, docstore.GroupScan{
+	rows, err := s.pinned.ScanGlobal(ctx, docstore.GroupScan{
 		Collection: "feedback_reports", Fields: []string{"date"},
-		Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, Limit: limit,
+		Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}, DocumentIDDescending: true, Limit: limit,
 	})
 	if err != nil {
 		return nil, err

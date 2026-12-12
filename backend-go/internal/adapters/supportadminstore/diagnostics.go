@@ -105,7 +105,7 @@ func (s *Store) ChunkPage(ctx context.Context, call apix.Call, uid supportadmin.
 	path := "users/" + uid.String() + "/" + chunkCollection + "/" + prefix
 	scan := docstore.GroupScan{Collection: chunkCollection, Fields: []string{"expires_at", "payload"}, StartPath: path + "0", Limit: 2}
 	if query.After != "" {
-		scan.StartPath, scan.AfterPath = "", path+query.After
+		scan.StartPath, scan.AfterPath = "", path+string(query.After)
 	}
 	rows, err := plane.Owners.ScanChildren(ctx, call, uid, scan)
 	if err != nil {
@@ -119,9 +119,14 @@ func decodePage(rows []docstore.ScanRow, path string, now time.Time) (supportadm
 	if len(rows) == 0 || !strings.HasPrefix(rows[0].Path, path) {
 		return page, nil
 	}
+	cursor, valid := supportadmin.ParseChunkCursor(strings.TrimPrefix(rows[0].Path, path))
+	if !valid {
+		return page, errors.New("supportadmin: invalid chunk page id")
+	}
 	if len(rows) > 1 && strings.HasPrefix(rows[1].Path, path) {
-		next := strings.TrimPrefix(rows[0].Path, path)
-		page.Next = &next
+		if _, ok := supportadmin.ParseChunkCursor(strings.TrimPrefix(rows[1].Path, path)); ok {
+			page.Next = &cursor
+		}
 	}
 	if expires, ok := rows[0].Fields["expires_at"].(time.Time); !ok || !expires.After(now) {
 		return page, nil

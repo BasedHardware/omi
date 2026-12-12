@@ -46,7 +46,7 @@ Keeping this in the shell means a second admin unit cannot reintroduce an unattr
 
 ## 4. Missing-header status
 
-Python answers 422 for a missing `X-Admin-Key` (FastAPI header validation). `apix` answers 403 (`rules/respond.go:128-133`). The unit records this as departure SA-D2. Confirm that 403 stays.
+Python answers 422 for a missing `X-Admin-Key` (FastAPI header validation). `apix` answers 403 (`rules/respond.go:128-133`). Preserve the dedicated unit's 422 for an absent header when moving it to the shared shell. Present invalid keys remain 403.
 
 ## 5. Where the audit port lives
 

@@ -49,7 +49,7 @@ func NewIdentity(key, id string, tokens FirebaseTokens, roles Roles, c clock.Clo
 	if len(key) < 16 {
 		return auth, nil
 	}
-	if len(key) > 1024 || !singleLine(id, 64) || strings.Contains(id, "@") {
+	if !singleLine(key, 1024) || !singleLine(id, 64) || strings.Contains(id, "@") {
 		return nil, errors.New("supportadmin: invalid admin key configuration")
 	}
 	if _, err := rand.Read(auth.randomKey[:]); err != nil {
@@ -117,6 +117,7 @@ func (a *Identity) Authenticate(ctx context.Context, class apix.AuthClass, in ap
 	if !ok || slot.source != a {
 		return apix.Principal{}, authError(503, apix.ReasonAuthUnavailable, "Support authorization unavailable")
 	}
+	*slot = identitySlot{source: a}
 	var op supportadmin.Operator
 	var refusal *apix.Error
 	switch class {
@@ -127,6 +128,8 @@ func (a *Identity) Authenticate(ctx context.Context, class apix.AuthClass, in ap
 		op, refusal = a.support(ctx, in)
 	case apix.AuthNone, apix.AuthFirebaseUser, apix.AuthAdminKeyUID, apix.AuthDevAPIKey,
 		apix.AuthMCPKey, apix.AuthMCPOAuth, apix.AuthInternalOIDC, apix.AuthSignedToken:
+		fallthrough
+	default:
 		return apix.Principal{}, authError(403, apix.ReasonForbidden, "Support access denied")
 	}
 	if refusal == nil {
@@ -138,7 +141,10 @@ func (a *Identity) Authenticate(ctx context.Context, class apix.AuthClass, in ap
 func (a *Identity) admin(in apix.Input) (supportadmin.Operator, *apix.Error) {
 	key := in.Header("X-Admin-Key")
 	rejected := authError(403, apix.ReasonForbidden, "Invalid admin key")
-	if !a.AdminConfigured() || len(key) > 1024 {
+	if a.AdminConfigured() && len(in.HeaderValues("X-Admin-Key")) == 0 {
+		return supportadmin.Operator{}, apix.Invalid(apix.Issue{Loc: []any{"header", "X-Admin-Key"}, Type: "missing", Msg: "Field required"})
+	}
+	if !a.AdminConfigured() || len(in.HeaderValues("X-Admin-Key")) != 1 || len(key) > 1024 {
 		return supportadmin.Operator{}, rejected
 	}
 	presented := a.mac(key)
@@ -146,10 +152,10 @@ func (a *Identity) admin(in apix.Input) (supportadmin.Operator, *apix.Error) {
 		return supportadmin.Operator{}, rejected
 	}
 	actor := in.Header("X-Admin-User")
-	if !singleLine(actor, 64) {
+	if len(in.HeaderValues("X-Admin-User")) != 1 || len(in.HeaderValues("X-Admin-Assertion")) > 1 || !singleLine(actor, 64) || actor == "unattributed" || strings.Contains(actor, "@") {
 		return supportadmin.Operator{}, authError(403, apix.ReasonForbidden, "operator_required")
 	}
-	return supportadmin.Operator{Mechanism: "admin_key", Principal: "admin_key:" + a.adminID, Actor: actor}, nil
+	return supportadmin.Operator{Mechanism: supportadmin.AdminKey, Principal: "admin_key:" + a.adminID, Actor: actor}, nil
 }
 
 func (a *Identity) verifyActor(ctx context.Context, actor, assertion string) bool {
@@ -168,7 +174,7 @@ func (a *Identity) verifyActor(ctx context.Context, actor, assertion string) boo
 func (a *Identity) support(ctx context.Context, in apix.Input) (supportadmin.Operator, *apix.Error) {
 	parts := strings.Fields(in.Header("Authorization"))
 	bad := authError(401, apix.ReasonUnauthenticated, "Invalid support authentication")
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") {
+	if len(in.HeaderValues("Authorization")) != 1 || len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") {
 		return supportadmin.Operator{}, bad
 	}
 	if a.tokens == nil || a.roles == nil || a.clock == nil {
@@ -185,7 +191,7 @@ func (a *Identity) support(ctx context.Context, in apix.Input) (supportadmin.Ope
 	if !allowed {
 		return supportadmin.Operator{}, authError(403, apix.ReasonForbidden, "Support access denied")
 	}
-	return supportadmin.Operator{Mechanism: "support_role", Principal: uid, Actor: uid, ActorVerified: true}, nil
+	return supportadmin.Operator{Mechanism: supportadmin.SupportRole, Principal: uid, Actor: uid, ActorVerified: true}, nil
 }
 
 func authError(status int, reason apix.Reason, detail string) *apix.Error {

@@ -30,9 +30,23 @@ func ParseTarget(raw string) (TargetUID, bool) {
 
 func (uid TargetUID) String() string { return uid.raw }
 
+// Mechanism identifies the authority behind a persisted operator.
+type Mechanism string
+
+// Supported operator mechanisms.
+const (
+	AdminKey    Mechanism = "admin_key"
+	SupportRole Mechanism = "support_role"
+)
+
+func (op Operator) matches(class apix.AuthClass) bool {
+	return op.Principal != "" && ((class == apix.AuthAdminKey && op.Mechanism == AdminKey) ||
+		(class == apix.AuthSupportCaller && op.Mechanism == SupportRole && op.ActorVerified && op.Principal == op.Actor))
+}
+
 // Operator is the identity the single route authenticator proved.
 type Operator struct {
-	Mechanism     string
+	Mechanism     Mechanism
 	Principal     string
 	Actor         string
 	ActorVerified bool
@@ -178,7 +192,7 @@ type Speech struct {
 // FairMeter reads the shared Redis meters and invalidates a committed stage.
 type FairMeter interface {
 	Speech(context.Context, apix.Call, TargetUID) Speech
-	DGBudget(context.Context, apix.Call, TargetUID) int64
+	DGBudget(context.Context, apix.Call, TargetUID) (used int64, available bool)
 	Invalidate(context.Context, apix.Call, TargetUID) error
 }
 
@@ -226,16 +240,27 @@ type Diagnostics interface {
 	Bundle(context.Context, apix.Call, TargetUID, string) (map[string]any, error)
 }
 
+// ChunkCursor is the lowercase digest suffix of a stored page ID.
+type ChunkCursor string
+
+// ParseChunkCursor validates both client cursors and stored document suffixes.
+func ParseChunkCursor(raw string) (ChunkCursor, bool) {
+	if !digest(raw) {
+		return "", false
+	}
+	return ChunkCursor(raw), true
+}
+
 // ChunkQuery is the bounded recording diagnostics page selector.
 type ChunkQuery struct {
 	Window int32
-	After  string
+	After  ChunkCursor
 }
 
 // ChunkPage is one stored report with an optional next cursor.
 type ChunkPage struct {
 	Report map[string]any
-	Next   *string
+	Next   *ChunkCursor
 }
 
 // ChunkPages reads a directory-plane page without redriving sync.

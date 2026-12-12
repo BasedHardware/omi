@@ -36,12 +36,22 @@ type service struct {
 
 type handler func(context.Context, apix.Call, request) (apix.Output, error)
 
+// Every route can write. Operator reads persist an audit, and both
+// status reads may normalize the stage and invalidate Redis.
+type mutation uint8
+
+const (
+	auditAggregate mutation = iota + 1
+	auditInspection
+	auditContent
+	normalizeStage
+)
+
 type route struct {
 	method, path string
 	auth         apix.AuthClass
 	domain       apix.DataDomain
-	content      bool
-	aggregate    bool
+	effect       mutation
 	decode       func(apix.Input) (request, *apix.Error)
 	run          handler
 }
@@ -85,14 +95,14 @@ func (s service) operatorRoutes() []route {
 		return nil
 	}
 	var routes []route
-	if p.Targets != nil && p.Directory != nil && p.FairUse != nil {
-		if p.Accounts != nil {
+	if p.Targets != nil && p.Directory != nil {
+		if p.Accounts != nil && p.FairUse != nil {
 			routes = append(routes, route{"GET", "/v1/support/lookup", apix.AuthSupportCaller, apix.DomainUserProfile,
-				false, false, decodeLookup, s.lookup})
+				auditInspection, decodeLookup, s.lookup})
 		}
 		if p.Conversations != nil {
 			routes = append(routes, route{"GET", "/v1/support/trace", apix.AuthSupportCaller, apix.DomainConversations,
-				false, false, decodeTrace, s.trace})
+				auditInspection, decodeTrace, s.trace})
 		}
 	}
 	if s.cfg.AdminConfigured {
@@ -107,32 +117,32 @@ func (s service) adminRoutes() []route {
 	var routes []route
 	if p.FairUse != nil {
 		routes = append(routes, route{"GET", "/v1/admin/fair-use/flagged", a, apix.DomainBilling,
-			false, true, decodeFlagged, s.flagged})
+			auditAggregate, decodeFlagged, s.flagged})
 	}
 	if p.FairUse != nil && p.Targets != nil {
 		routes = append(routes, route{"GET", "/v1/admin/fair-use/case/{case_ref}", a, apix.DomainBilling,
-			true, false, decodeCase, s.caseDetail})
+			auditContent, decodeCase, s.caseDetail})
 		if p.Meter != nil {
 			routes = append(routes, route{"GET", "/v1/admin/fair-use/user/{uid}", a, apix.DomainBilling,
-				true, false, decodeTarget, s.userDetail})
+				auditContent, decodeTarget, s.userDetail})
 		}
 	}
 	if p.Feedback != nil {
 		routes = append(routes,
-			route{"GET", "/v1/admin/feedback/reports", a, apix.DomainChat, false, true, decodeReportDates, s.reportDates},
-			route{"GET", "/v1/admin/feedback/reports/{report_date}", a, apix.DomainChat, false, true, decodeReport, s.report})
+			route{"GET", "/v1/admin/feedback/reports", a, apix.DomainChat, auditAggregate, decodeReportDates, s.reportDates},
+			route{"GET", "/v1/admin/feedback/reports/{report_date}", a, apix.DomainChat, auditAggregate, decodeReport, s.report})
 		if p.Targets != nil && p.Chat != nil {
 			routes = append(routes, route{"GET", "/v1/admin/feedback/events/{event_id}/context", a, apix.DomainChat,
-				true, false, decodeContext, s.feedbackContext})
+				auditContent, decodeContext, s.feedbackContext})
 		}
 	}
 	if p.Targets != nil && p.Diagnostics != nil {
 		routes = append(routes, route{"GET", "/v1/admin/device-diagnostics/{ticket}", a, apix.DomainSyncAudio,
-			true, false, decodeTicket, s.diagnostics})
+			auditContent, decodeTicket, s.diagnostics})
 	}
 	if p.Targets != nil && p.Chunks != nil && p.Ledger != nil {
 		routes = append(routes, route{"POST", "/v1/admin/chunk-diagnostics/lookup", a, apix.DomainSyncAudio,
-			true, false, decodeChunk, s.chunkLookup})
+			auditContent, decodeChunk, s.chunkLookup})
 	}
 	return routes
 }
@@ -143,8 +153,8 @@ func (s service) fairStatusRoutes() []route {
 		return nil
 	}
 	return []route{
-		{"GET", "/v1/fair-use/case/{case_ref}/status", apix.AuthNone, apix.DomainBilling, false, false, decodeCase, s.publicCase},
-		{"GET", "/v1/fair-use/status", apix.AuthFirebaseUser, apix.DomainBilling, false, false, emptyRequest, s.userStatus},
+		{"GET", "/v1/fair-use/case/{case_ref}/status", apix.AuthNone, apix.DomainBilling, normalizeStage, decodeCase, s.publicCase},
+		{"GET", "/v1/fair-use/status", apix.AuthFirebaseUser, apix.DomainBilling, normalizeStage, emptyRequest, s.userStatus},
 	}
 }
 
@@ -175,27 +185,27 @@ func (s service) mount(r route) apix.Route {
 func (r route) parse(in apix.Input) (request, *apix.Error) {
 	req, refusal := r.decode(in)
 	req.attributes.Route = r.path
-	if refusal != nil || r.auth == apix.AuthNone || r.auth == apix.AuthFirebaseUser {
+	if refusal != nil || r.effect == normalizeStage {
 		return req, refusal
 	}
-	req.ticket, refusal = operatorField(in.Header("X-Support-Ticket"), "X-Support-Ticket", 128, r.aggregate)
+	req.ticket, refusal = operatorField(in.Header("X-Support-Ticket"), "X-Support-Ticket", 128, r.effect == auditAggregate)
 	if refusal != nil {
 		return req, refusal
 	}
-	req.reason, refusal = operatorField(in.Header("X-Support-Reason"), "X-Support-Reason", 300, r.aggregate)
+	req.reason, refusal = operatorField(in.Header("X-Support-Reason"), "X-Support-Reason", 300, r.effect == auditAggregate)
 	return req, refusal
 }
 
 func (s service) handle(r route) handler {
-	if r.auth == apix.AuthNone || r.auth == apix.AuthFirebaseUser {
+	if r.effect == normalizeStage {
 		return r.run
 	}
 	return func(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
-		op, ok := s.ports.Identity.Operator(ctx, call, r.content)
-		if !ok || op.Actor == "" {
+		op, ok := s.ports.Identity.Operator(ctx, call, r.effect == auditContent)
+		if !ok || op.Actor == "" || !op.matches(r.auth) {
 			return apix.Output{}, fault(403, apix.ReasonForbidden, "operator_required")
 		}
-		if r.content && !op.ActorVerified {
+		if r.effect == auditContent && !op.ActorVerified {
 			return apix.Output{}, fault(403, apix.ReasonForbidden, "operator_verification_required")
 		}
 		op.Ticket, op.Reason = req.ticket, req.reason

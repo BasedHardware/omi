@@ -1,6 +1,8 @@
 package supportadminstore
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/supportadmin"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
@@ -51,17 +54,78 @@ func TestEnforcementMetersOnRedis(t *testing.T) {
 	if err := client.SetEX(t.Context(), "fair_use:dg_budget:"+uid.String()+":20261211", "74", time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if used := meter.DGBudget(t.Context(), call, uid); used != 74 {
+	if used, ok := meter.DGBudget(t.Context(), call, uid); !ok || used != 74 {
 		t.Fatalf("daily budget spent %d", used)
+	}
+	if err := client.SetEX(t.Context(), "fair_use:dg_budget:"+uid.String()+":20261211", "invalid", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := meter.DGBudget(t.Context(), call, uid); ok {
+		t.Fatal("invalid budget was reported as a fresh counter")
 	}
 	key := "fair_use:stage:" + uid.String()
 	if err := client.SetEX(t.Context(), key, "restrict", time.Minute); err != nil {
 		t.Fatal(err)
 	}
+	otherKey := key + "-other"
+	if err := client.SetEX(t.Context(), otherKey, "warning", time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	if err := meter.Invalidate(t.Context(), call, uid); err != nil {
 		t.Fatal(err)
 	}
+	if got, found, err := client.Get(t.Context(), otherKey); err != nil || !found || got != "warning" {
+		t.Fatalf("other tenant cache %q %v", got, err)
+	}
 	if _, found, err := client.Get(t.Context(), key); err != nil || found {
 		t.Fatalf("state cache exists %v, err %v", found, err)
+	}
+}
+
+func TestStatusExpiryAndRedisOnEmulators(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	client := redistest.Open(t, os.Getenv)
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	clk := clock.Fixed{T: now}
+	ports, err := ParityPorts(bench.Store, client, clk, func() string { return "unused" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports.Identity = nil
+	unit := supportadmin.Unit(supportadmin.Config{DecayEnabled: true, QuietPeriod: 24 * time.Hour}, ports)
+	kit := apitest.Open(t, unit, apitest.Deps{Clock: clk, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	uid := redistest.Unique(t, "expiry")
+	root := "users/" + uid
+	put(t, bench, root, map[string]any{"exists": true})
+	path := root + "/fair_use_state/current"
+	key := "fair_use:stage:" + uid
+	for _, stage := range []string{"warning", "restrict"} {
+		put(t, bench, path, map[string]any{"stage": stage})
+		if err := client.SetEX(t.Context(), key, stage, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/fair-use/status", nil)
+		req.Header.Set("Authorization", apitest.Bearer(uid))
+		res := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("status %d %s", res.Code, res.Body)
+		}
+		snap, err := bench.Raw.Doc(path).Get(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cached, found, err := client.Get(t.Context(), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stage == "warning" {
+			if !found || cached != stage || snap.Data()["warning_until"] == nil {
+				t.Fatalf("deadline update: %v cache %q", snap.Data(), cached)
+			}
+		} else if found || snap.Data()["stage"] != "throttle" {
+			t.Fatalf("transition: %v cache %q", snap.Data(), cached)
+		}
 	}
 }

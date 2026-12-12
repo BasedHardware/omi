@@ -2,6 +2,7 @@ package supportadminstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -64,7 +65,11 @@ func (d emulatorUsers) ScanChildren(ctx context.Context, _ apix.Call, uid suppor
 			query = query.OrderBy(order.Field, 1)
 		}
 	}
-	query = query.OrderBy("__name__", 1)
+	if scan.DocumentIDDescending {
+		query = query.OrderBy("__name__", 2)
+	} else {
+		query = query.OrderBy("__name__", 1)
+	}
 	if scan.AfterPath != "" {
 		query = query.StartAfter(d.bench.Raw.Doc(scan.AfterPath))
 	}
@@ -221,7 +226,7 @@ func TestOwnerAndAggregateQueriesOnEmulator(t *testing.T) {
 	event := "users/" + fixtureOwner + "/fair_use_events/event-1"
 	put(t, directory, event, map[string]any{"case_ref": "FU-012345ABCDEF", "created_at": now, "classifier": map[string]any{"score": 1}})
 	path := "users/" + fixtureOwner + "/fair_use_state/current"
-	put(t, pinned, path, map[string]any{"stage": "warning", "updated_at": now.Add(-time.Hour)})
+	put(t, pinned, path, map[string]any{"stage": "warning", "updated_at": now.Add(time.Hour)})
 	put(t, directory, path, map[string]any{"stage": "restrict", "updated_at": now})
 	locator, err := store.FindCase(t.Context(), call, "FU-012345ABCDEF")
 	if err != nil || locator != (supportadmin.CaseLocator{Owner: fixtureOwner, EventID: "event-1"}) {
@@ -282,13 +287,44 @@ func TestRolesAndChunkPageOnEmulator(t *testing.T) {
 	base := "users/" + fixtureOwner + "/mobile_chunk_diagnostics/"
 	put(t, directory, base+"3_"+first, map[string]any{"expires_at": now, "payload": []byte("expired")})
 	put(t, directory, base+"3_"+second, map[string]any{"expires_at": now.Add(time.Hour), "payload": []byte(`{"version":1,"chunks":[]}`)})
+	put(t, directory, base+"3_z", map[string]any{"expires_at": now.Add(time.Hour)})
 	put(t, directory, base+"4_"+first, map[string]any{"expires_at": now.Add(time.Hour), "payload": []byte(`{"version":1,"chunks":[]}`)})
 	page, err := store.ChunkPage(t.Context(), call, uid, supportadmin.ChunkQuery{Window: 3}, now)
-	if err != nil || page.Report != nil || page.Next == nil || *page.Next != first {
+	if err != nil || page.Report != nil || page.Next == nil || string(*page.Next) != first {
 		t.Fatalf("first page %+v, err %v", page, err)
 	}
-	page, err = store.ChunkPage(t.Context(), call, uid, supportadmin.ChunkQuery{Window: 3, After: first}, now)
+	page, err = store.ChunkPage(t.Context(), call, uid, supportadmin.ChunkQuery{Window: 3, After: supportadmin.ChunkCursor(first)}, now)
 	if err != nil || page.Report == nil || page.Next != nil {
 		t.Fatalf("second page %+v, err %v", page, err)
+	}
+}
+
+func TestRoleAndOwnerIsolation(t *testing.T) {
+	t.Parallel()
+	store, pinned, directory, uid, call := fixture(t)
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	put(t, directory, "supportData/operator", map[string]any{"role": "support:read"})
+	for _, role := range []any{nil, "admin", "support", "support:read", 42, "support:write"} {
+		put(t, pinned, "supportData/operator", map[string]any{"role": role})
+		allowed, err := store.SupportAccess(t.Context(), "operator", now)
+		if err != nil || allowed != (role == "support:read") {
+			t.Fatalf("role %v: %v %v", role, allowed, err)
+		}
+	}
+	for _, id := range []string{"a", "z"} {
+		put(t, directory, "users/"+uid.String()+"/fair_use_events/"+id, map[string]any{"case_ref": "same", "created_at": now})
+		put(t, directory, "users/"+id+"/fair_use_state/current", map[string]any{"stage": "warning", "updated_at": now})
+	}
+	put(t, directory, "users/other/fair_use_events/foreign", map[string]any{"case_ref": "another", "created_at": now})
+	if _, err := store.FindCase(t.Context(), call, "same"); !errors.Is(err, supportadmin.ErrNotFound) {
+		t.Fatalf("ambiguous case: %v", err)
+	}
+	events, err := store.Events(t.Context(), call, uid)
+	if err != nil || len(events) != 2 || events[0]["id"] != "z" || events[1]["id"] != "a" {
+		t.Fatalf("events %v %v", events, err)
+	}
+	rows, err := store.Flagged(t.Context(), call, "", 1)
+	if err != nil || len(rows) != 1 || rows[0]["uid"] != "z" {
+		t.Fatalf("flagged %v %v", rows, err)
 	}
 }

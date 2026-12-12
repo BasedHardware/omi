@@ -41,7 +41,7 @@ func (s service) inspectTarget(ctx context.Context, call apix.Call, r route, req
 		return apix.Output{}, err
 	}
 	if req.target.String() != "" {
-		state, err := s.readTarget(ctx, call, req.target, r.content)
+		state, err := s.readTarget(ctx, call, req.target, r.effect == auditContent)
 		if err != nil {
 			return apix.Output{}, err
 		}
@@ -77,7 +77,6 @@ func (s service) resolve(ctx context.Context, call apix.Call, req *request) erro
 	default:
 		return nil
 	}
-	message := recordMissing(req.attributes.TargetSource)
 	if errors.Is(err, ErrNotFound) {
 		return missing(absentRecordMessage(req.attributes))
 	}
@@ -86,7 +85,7 @@ func (s service) resolve(ctx context.Context, call apix.Call, req *request) erro
 	}
 	uid, ok := ParseTarget(owner)
 	if !ok {
-		return missing(message)
+		return missing(recordMissing(req.attributes.TargetSource))
 	}
 	req.target = uid
 	return nil

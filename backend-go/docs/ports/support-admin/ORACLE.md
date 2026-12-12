@@ -1,5 +1,49 @@
 # Support Admin Slice 1 oracle
 
+## Track B7 verification, 2026-12-12
+
+Reviewed the 12 staged routes at `13db2e3e7a0` against Python on `origin/main` at
+`b02d9b1cba6284985e6f42fb797dd66a87afb812`. The four public router files match
+the recorder revision. The seven Slice 2 routes remain gated and the sixteen
+IAM service routes remain in Python. All support providers used synthetic
+credentials and local fixtures. No live Intercom or support requests were made.
+
+| Python source under backend | Staged routes and effects checked |
+| --- | --- |
+| routers/support.py, utils/support_auth.py, database/support.py, utils/support_trace.py | Lookup and trace check supportData for every bearer. Both write support_actions and support_audit_log. Trace reads at most 51 metadata rows and returns 50. |
+| routers/fair_use_admin.py, database/fair_use.py, database/serving_query_reads.py, utils/fair_use.py | Flagged, user and case write audits. Both status GETs can update state and delete a Redis stage key. The public lookup spends an IP limit. The aggregate reads at most 200 rows per plane. Case resolution projects at most two matches per plane to refuse ambiguous owners. Python takes the first match. |
+| routers/feedback_admin.py, database/feedback.py, models/feedback.py | Report dates, report and context write audits. Dates have a 1–90 limit. Context resolves the owner before the deletion check and hydration. |
+| routers/device_diagnostics.py, utils/other/device_diagnostics_storage.py, models/chunk_diagnostics.py, database/chunk_diagnostics.py | Both lookups write audits. Bundle reads recheck the ticket owner and path. Chunk reads inspect at most two documents, preserve expired-page cursors and expose only valid digest suffixes. |
+
+| Check | B7 result |
+| --- | --- |
+| make vet, make arch, golangci-lint run ./... | Passed all three, zero lint issues |
+| Race tests with local Firestore and Redis | 5 packages, 67 top-level tests, 122 passes including subtests, 0 skips and 0 failures |
+| make parity-rerecord UNIT=support-admin | 35 recorded, 0 failures, 36/36 files byte-identical including the manifest |
+| make parity UNIT=support-admin | 13/35 passed, 22 failed, 387 comparisons, 35 unexplained differences, 19 cases over cost, 0 errors, 0 uncovered rules and 0 stale sources |
+| make parity-selftest UNIT=support-admin | 147/147 mutations and 8/8 token mutations detected |
+| make parity-mutate UNIT=support-admin | Seed 1 generated 20 compiling mutants. The stock baseline stopped replay before any execution. |
+| make parity-faults UNIT=support-admin | Inapplicable because the registry marks this unit non-recoverable |
+
+Run the race command from backend-go. Package serialization isolates the Redis
+fixture reset in cmd/parityd. The detector remains enabled inside every package.
+
+```sh
+./scripts/with-cloud.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -p 1 -count=1 -v ./internal/api/supportadmin ./internal/adapters/supportadminstore ./cmd/parityd ./tools/parity/...
+```
+
+HTTP status and body matched in 31/35 cases. The two missing-key cases now
+match Python's 422, up from 11 to 13 complete matches. Four response differences
+remain for required attribution, verified content access, required ticket and
+deletion refusal. Fifteen more failures involve audit documents and cost alone,
+and three involve only read budgets. One deletion refusal also incurs audit and
+read costs. See the [pending expectations](requests/round-13-expectations.md).
+No corpus or comparator changes were made. Production wiring remains gated as
+described in [WIRING.md](WIRING.md). The shared corpus covers support bearer
+refusal. Successful authenticated lookup and trace use local test ports.
+
+## Historical Round 12 results
+
 Round 12 base `1961f51dd5922cf59c8846f17ddfb2c3e11849f0`.
 The lane fast-forwarded from `67d6cc0e650b1d8c9f2cc8a9e9cf8335b8042ef4`.
 The recorder used Python source revision `47fed0a74c1be249ce67079dd9b46cd5310af4a7`,

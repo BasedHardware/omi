@@ -2,8 +2,7 @@ package supportadmin
 
 import (
 	"context"
-	"math"
-	"strings"
+	"strconv"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -113,9 +112,10 @@ func (s service) statusBody(ctx context.Context, call apix.Call, uid TargetUID, 
 	dg := map[string]any{"daily_limit_ms": cfg.DGBudgetMS, "used_ms": 0, "remaining_ms": cfg.DGBudgetMS,
 		"exhausted": false, "resets_at": nil}
 	if cfg.FairUseEnabled && cfg.DGBudgetMS > 0 {
-		used := s.ports.Meter.DGBudget(ctx, call, uid)
-		day := s.ports.Clock.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
-		dg["used_ms"], dg["remaining_ms"], dg["exhausted"], dg["resets_at"] = used, max(0, cfg.DGBudgetMS-used), used >= cfg.DGBudgetMS, day
+		if used, ok := s.ports.Meter.DGBudget(ctx, call, uid); ok {
+			day := s.ports.Clock.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+			dg["used_ms"], dg["remaining_ms"], dg["exhausted"], dg["resets_at"] = used, max(0, cfg.DGBudgetMS-used), used >= cfg.DGBudgetMS, day
+		}
 	}
 	return map[string]any{
 		"stage": stage(fair), "case_ref": ref, "message": fairMessage(stage(fair), ref),
@@ -127,13 +127,23 @@ func (s service) statusBody(ctx context.Context, call apix.Call, uid TargetUID, 
 	}
 }
 
-func hours(ms int64) float64 { return math.RoundToEven(float64(ms)/36000) / 100 }
+// Python rounds the binary quotient directly to decimal places. Scaling
+// before rounding changes half-way results such as 0.005 hours.
+func rounded(value float64, places int) float64 {
+	result, err := strconv.ParseFloat(strconv.FormatFloat(value, 'f', places, 64), 64)
+	if err != nil {
+		return value
+	}
+	return result
+}
+
+func hours(ms int64) float64 { return rounded(float64(ms)/3600000, 2) }
 
 func percent(used, limit int64) float64 {
 	if limit <= 0 {
 		return 0
 	}
-	return math.RoundToEven(float64(used)/float64(limit)*1000) / 10
+	return rounded(float64(used)/float64(limit)*100, 1)
 }
 
 func (s service) effectiveState(ctx context.Context, call apix.Call, uid TargetUID, target TargetState) (FairState, apix.Reason, error) {
@@ -152,8 +162,10 @@ func (s service) effectiveState(ctx context.Context, call apix.Call, uid TargetU
 	if err != nil {
 		return FairState{}, "", unavailable("Fair-use state unavailable")
 	}
-	// A compare miss may also discover an escalation behind the cached stage.
-	if changed || stage(result) != stage(state) {
+	// A legacy warning deadline alone does not change the cached stage.
+	// Python invalidates on a decay compare miss, even after a renewal.
+	_, transition := patch["stage"]
+	if stage(result) != stage(state) || (transition && (changed || stage(state) != "restrict")) {
 		return result, s.invalidate(ctx, call, uid), nil
 	}
 	return result, "", nil
@@ -205,7 +217,7 @@ func fairMessage(current, ref string) string {
 	if ref != "" {
 		note = " Your case reference is " + ref + "."
 	}
-	switch strings.ToLower(current) {
+	switch current {
 	case "warning":
 		return "Your usage is higher than typical. Omi is designed for personal conversations. If non-personal content transcription continues, your service may be adjusted." + note
 	case "throttle":
