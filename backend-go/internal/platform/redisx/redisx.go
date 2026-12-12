@@ -3,7 +3,8 @@
 // message reaches a log.
 //
 // It speaks to the same Redis the Python backend uses (REDIS_DB_HOST/PORT/PASSWORD, user
-// "default", no TLS). It is not a general client: no pub/sub, no cluster, no RESP3.
+// "default", no TLS). It is not a general client: no cluster, no RESP3, and pub/sub only as
+// one channel per dedicated connection (Subscribe).
 package redisx
 
 import (
@@ -63,6 +64,10 @@ type Config struct {
 	MaxActive int
 	// MaxIdle bounds connections kept open between calls. Default 8.
 	MaxIdle int
+	// MaxSubscriptions bounds open Subscribe connections, which sit outside the call pool so
+	// a long poll never holds a call slot. A Subscribe over it waits for one or its context.
+	// Default 256.
+	MaxSubscriptions int
 }
 
 // Client is a pooled Redis connection. It is safe for concurrent use.
@@ -70,6 +75,7 @@ type Client struct {
 	cfg    Config
 	dialer net.Dialer
 	slots  chan struct{}
+	subs   chan struct{}
 	idle   chan *conn
 	closed chan struct{}
 	poolMu sync.Mutex // Serializes shutdown with returning idle connections.
@@ -101,9 +107,12 @@ func New(cfg Config) (*Client, error) {
 	if cfg.MaxIdle <= 0 || cfg.MaxIdle > cfg.MaxActive {
 		cfg.MaxIdle = min(8, cfg.MaxActive)
 	}
+	if cfg.MaxSubscriptions <= 0 {
+		cfg.MaxSubscriptions = 256
+	}
 	return &Client{
 		cfg: cfg, dialer: net.Dialer{Timeout: cfg.DialTimeout},
-		slots: make(chan struct{}, cfg.MaxActive), idle: make(chan *conn, cfg.MaxIdle),
+		slots: make(chan struct{}, cfg.MaxActive), subs: make(chan struct{}, cfg.MaxSubscriptions), idle: make(chan *conn, cfg.MaxIdle),
 		closed: make(chan struct{}),
 	}, nil
 }
@@ -216,6 +225,11 @@ func (c *Client) get(ctx context.Context) (*conn, error) {
 		return cn, nil
 	default:
 	}
+	return c.dial(ctx)
+}
+
+// dial opens and authenticates a new connection.
+func (c *Client) dial(ctx context.Context) (*conn, error) {
 	nc, err := c.dialer.DialContext(ctx, "tcp", c.cfg.Addr)
 	if err != nil {
 		return nil, transient("dial", err)

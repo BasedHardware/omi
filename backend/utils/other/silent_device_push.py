@@ -27,6 +27,9 @@ is read again and its plan, period, cancellation, notification setting, local ho
 are judged on the pass's clock at that moment; a worker that gets there after the pass's cutoff
 takes nothing; and the clock is read once more between the claim and the send.
 
+An account the first-week experiment (utils/other/first_week_silence_push.py) holds in its test
+arm gets that rule's daily push during its first week and never this one.
+
 At most one push per silent spell and per 7 days: one Redis claim that lasts 7 days, longer than
 the spell's window. At most ``MAX_SENDS_PER_DAY`` accounts per UTC day, counted in Redis against
 the UTC date at the moment the push is taken (an account's push goes to every phone it is signed
@@ -55,6 +58,7 @@ from prometheus_client import REGISTRY, Counter as PrometheusCounter
 
 import database.notifications as notification_db
 import database.silent_device_push_claims as claims
+import utils.other.first_week_silence_push as first_week
 from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
@@ -227,6 +231,10 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     refusal = account_refusal(fresh, at) or silence_refusal(newest, at)
     if refusal is not None:
         return refusal
+    # A test-arm account of the first-week experiment gets that rule's daily push in its first
+    # week, never this one as well (utils/other/first_week_silence_push.py).
+    if first_week.handles(uid, fresh.get('time_zone'), at):
+        return 'first_week_rule'
     silent_for = at - newest.last_activity_at
     if dry_run:
         logger.info(

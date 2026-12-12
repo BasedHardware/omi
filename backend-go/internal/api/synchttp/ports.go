@@ -94,6 +94,13 @@ type SyncProcessor interface {
 	Admit(context.Context, apix.Call, Batch) (Status, error)
 	Lookup(context.Context, apix.Call, string, bool) (Status, bool, error)
 	Release(context.Context, apix.Call, string) error
+}
+
+// ReceiptWaiter long-polls for worker completion notes. Wait subscribes before it reads the
+// notes of jobs that already finished, then returns the named jobs that have a note or the
+// first one published within its window. An empty answer means none finished in time, or the
+// request or instance is ending. ErrTransportDown sends every job to the status poll.
+type ReceiptWaiter interface {
 	Wait(context.Context, apix.Call, []string) ([]string, error)
 }
 
@@ -153,6 +160,7 @@ type Ports struct {
 	Cache                               Cache
 	Blobs                               BlobStager
 	Processor                           SyncProcessor
+	Receipts                            ReceiptWaiter
 	Aux                                 Auxiliary
 	Clock                               clock.Clock
 	Secret                              []byte

@@ -32,9 +32,7 @@ UserSubscriptionResponse _subscription(
         transcriptionSecondsUsed: 18000,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         trialEligible: trialEligible,
         transcriptionAllowance: allowance);
 

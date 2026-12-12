@@ -24,6 +24,12 @@ const (
 	day     = 24 * time.Hour
 	lease   = 5 * time.Minute
 	pending = "pending_deletion"
+	// maxAttempts bounds Go claims of one job, including attempts whose worker
+	// died before Finish. At the bound the Go unit refuses the job for good
+	// (ErrDeadLettered) and records go_dead_lettered_at. The shared wipe_status
+	// stays "failed", so the owner stays fenced and Python's reconciler, which
+	// never makes an accepted deletion terminal, keeps its backoff retries.
+	maxAttempts = 5
 )
 
 // Request joins existing grace without extending it or reviving a stale job.
@@ -143,21 +149,53 @@ func (s Store) Claim(ctx context.Context, c apix.Call, job string) (api.Claim, e
 	if err := s.Mirror.Acquire(ctx, uid, a.Token); err != nil {
 		return api.Claim{}, err
 	}
+	var deadLettered bool
 	err := s.DB.ChangeDeletion(ctx, deletionLive{c, uid}, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
 		now := s.Clock.Now()
+		deadLettered = false
 		if err := eligible(d, uid, job, now); err != nil {
-			return nil, nil, err
+			if !errors.Is(err, api.ErrDeadLettered) || d.Marker["go_dead_lettered_at"] != nil {
+				return nil, nil, err
+			}
+			// The last attempt died before Finish: record it as failed here, so
+			// the job reaches the state Python's failed-lane reconciler retries.
+			deadLettered = true
+			return deadLetter(d, now)
 		}
 		m := d.Marker
+		m["go_wipe_attempts"] = field[int64](m["go_wipe_attempts"]) + 1
 		m["wipe_status"] = "running"
 		m["go_lease"] = a.Token
 		m["wipe_updated_at"] = now
 		return m, map[string]any{"schema_version": "legal_hold_deletion_gate.v1", "kind": "account_deletion", "uid": uid, "state": "running", "token": a.Token, "started_at": now, "expires_at": now.Add(lease)}, nil
 	})
+	if err == nil && deadLettered {
+		err = api.ErrDeadLettered
+	}
 	if err != nil {
 		return api.Claim{}, errors.Join(err, s.Mirror.Release(ctx, uid, a.Token))
 	}
 	return a, nil
+}
+
+// deadLetter closes an expired final attempt as failed: the marker carries the
+// fields Python's reconciler backs off on and the gate stops claiming the run.
+func deadLetter(d docstore.DeletionState, now time.Time) (map[string]any, map[string]any, error) {
+	m, g := d.Marker, d.Gate
+	if m["wipe_status"] == "running" {
+		m["wipe_attempts"] = field[int64](m["wipe_attempts"]) + 1
+		m["wipe_failed_at"] = now
+		m["wipe_status"] = "failed"
+		delete(m, "go_lease")
+		if g != nil {
+			g["state"] = "failed"
+			g["finished_at"] = now
+			g["expires_at"] = now
+		}
+	}
+	m["wipe_updated_at"] = now
+	m["go_dead_lettered_at"] = now
+	return m, g, nil
 }
 
 func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
@@ -165,9 +203,10 @@ func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
 	if !valid(m, uid) || m["wipe_job_id"] != job {
 		return api.ErrInactive
 	}
-	switch m["wipe_status"] {
-	case "completed":
+	if m["wipe_status"] == "completed" {
 		return api.ErrCompleted
+	}
+	switch m["wipe_status"] {
 	case pending, "failed":
 		if g != nil && (g["uid"] != uid || g["schema_version"] != "legal_hold_deletion_gate.v1" || g["remote_inflight"] == true || (g["state"] != "completed" && g["state"] != "failed")) {
 			return api.ErrBusy
@@ -179,6 +218,10 @@ func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
 		}
 	default:
 		return api.ErrInactive
+	}
+	// After the busy checks, so a live final attempt is never closed under its worker.
+	if field[int64](m["go_wipe_attempts"]) >= maxAttempts {
+		return api.ErrDeadLettered
 	}
 	due := field[time.Time](m["wipe_due_at"])
 	if now.Before(due) {
@@ -210,6 +253,14 @@ func (s Store) update(ctx context.Context, c apix.Call, a api.Claim, phase strin
 		if phase != "running" {
 			d.Gate["finished_at"] = now
 			delete(d.Marker, "go_lease")
+		}
+		if phase == "failed" {
+			// Python's reconciler backs off on these two fields.
+			d.Marker["wipe_failed_at"] = now
+			d.Marker["wipe_attempts"] = field[int64](d.Marker["wipe_attempts"]) + 1
+			if field[int64](d.Marker["go_wipe_attempts"]) >= maxAttempts {
+				d.Marker["go_dead_lettered_at"] = now
+			}
 		}
 		return d.Marker, d.Gate, nil
 	})
