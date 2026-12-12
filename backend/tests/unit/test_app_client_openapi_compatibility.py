@@ -309,6 +309,56 @@ def test_released_status_restoration_record_is_narrow():
     assert ('/v1/conversations/{conversation_id}', 'delete', '204') in checker_module.RELEASED_STATUS_RESTORES
 
 
+def test_shadowed_operation_correction_is_pinned_to_the_shadowed_base_operation():
+    """A recorded shadowed-handler correction skips body/response drift only while
+    the base still documents that exact shadowed operationId; security and
+    parameters are still compared, and no other operation borrows it."""
+    checker = load_checker()
+    route = '/v1/conversations/{conversation_id}/action-items'
+    shadowed = checker_module.SHADOWED_OPERATION_CORRECTIONS[(route, 'delete')]
+    path_param = {'name': 'conversation_id', 'in': 'path', 'required': True, 'schema': {'type': 'string'}}
+    base = contract()
+    base['paths'][route] = {
+        'delete': {
+            'operationId': shadowed,
+            'parameters': [path_param],
+            'responses': {
+                '200': {
+                    'content': {
+                        'application/json': {
+                            'schema': {
+                                'type': 'object',
+                                'properties': {'deleted_count': {'type': 'integer'}},
+                                'required': ['deleted_count'],
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    }
+    head = copy.deepcopy(base)
+    head['paths'][route]['delete'] = {
+        'operationId': 'delete_action_item_v1_conversations__conversation_id__action_items_delete',
+        'parameters': [path_param],
+        'requestBody': {'required': True, 'content': {'application/json': {'schema': {'type': 'object'}}}},
+        'responses': {'200': {'content': {'application/json': {'schema': {'type': 'object'}}}}},
+    }
+    assert checker.compare_specs(base, head) == []
+
+    # Once the corrected operation is the base, the same drift is breaking again.
+    rebased = copy.deepcopy(base)
+    rebased['paths'][route]['delete']['operationId'] = 'something_else'
+    assert any('requestBody' in item for item in messages(checker, rebased, head))
+
+    # Parameters are still compared under the correction.
+    narrowed = copy.deepcopy(head)
+    narrowed['paths'][route]['delete']['parameters'].append(
+        {'name': 'confirm', 'in': 'query', 'required': True, 'schema': {'type': 'string'}}
+    )
+    assert messages(checker, base, narrowed)
+
+
 def test_response_media_types_follow_response_direction():
     checker = load_checker()
     base = contract()

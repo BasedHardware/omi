@@ -76,6 +76,25 @@ RELEASED_STATUS_RESTORES: frozenset[tuple[str, str, str]] = frozenset(
 )
 
 
+# Spec-only corrections for an operation whose published contract documented an
+# unreachable (shadowed) handler. FastAPI serves the first-mounted route, so a
+# later duplicate (method, path) is dead code while the export still describes
+# it. Removing the dead handler moves the spec to the handler clients actually
+# reach, with zero wire change. Each entry maps (route, method) to the base
+# spec's shadowed operationId, so the exception applies only to that one
+# transition and expires once the corrected spec is the base. Each entry must
+# cite the approving decision; never add speculatively.
+SHADOWED_OPERATION_CORRECTIONS: dict[tuple[str, str], str] = {
+    # conversations.delete_action_item is mounted before action_items
+    # (app_roles.py), so action_items.delete_conversation_action_items never
+    # served a request. Approved by David Zhang, ANX ev-42888036e38b2549a229.
+    (
+        '/v1/conversations/{conversation_id}/action-items',
+        'delete',
+    ): 'delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete',
+}
+
+
 class OpenAPICompatibilityError(RuntimeError):
     """The contracts cannot be compared safely."""
 
@@ -156,6 +175,8 @@ class CompatibilityChecker:
                     head_operation,
                     operation_path,
                 )
+                if _shadowed_operation_correction(route, method, base_operation):
+                    continue
                 self._check_request_body(base_operation, head_operation, operation_path)
                 if not self._unreleased_storefront_v1_to_v2(route, method, base_operation, head_operation):
                     self._check_responses(base_operation, head_operation, operation_path)
@@ -678,6 +699,12 @@ def _schema_types(schema: Schema) -> set[str] | None:
     if schema.get('nullable') is True:
         result.add('null')
     return result
+
+
+def _shadowed_operation_correction(route: str, method: str, base_op: Schema) -> bool:
+    """True only while the base spec still documents the recorded shadowed handler."""
+    shadowed = SHADOWED_OPERATION_CORRECTIONS.get((route, method))
+    return shadowed is not None and base_op.get('operationId') == shadowed
 
 
 def _type_is_subset(actual: str, accepted: str) -> bool:
