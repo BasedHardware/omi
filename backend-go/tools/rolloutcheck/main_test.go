@@ -10,8 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +145,11 @@ func TestPinning(t *testing.T) {
 }
 
 func TestStartupOutput(t *testing.T) {
+	if !jsonLogs([]byte(`{"message":"err","time":"t","severity":"ERROR"}`)) ||
+		jsonLogs([]byte(`{"message":"err","severity":"ERROR"}`)) ||
+		jsonLogs([]byte(`{"message":"err","time":"t","level":"ERROR"}`)) {
+		t.Fatal("expected complete Cloud Logging fields")
+	}
 	for _, out := range []string{"panic: broken", "fatal error: deadlock", "goroutine 1 [running]:", "file.go:12 +0x9", "runtime stack:"} {
 		if validate([]byte(out), 2, 1, 2) == nil {
 			t.Error(out)
@@ -271,5 +278,40 @@ func TestRolloutAuditProbeCoverage(t *testing.T) {
 	}
 	if !strings.Contains(matrix, "| listend | /healthz | /readyz |") {
 		t.Error("relay probe contract missing")
+	}
+}
+
+func TestRelayAuditCitations(t *testing.T) {
+	audit, err := os.ReadFile("../../docs/ports/rollout-readiness-audit.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile("../../cmd/listend/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(source), "\n")
+	// Every cited range must cover the relay code the audit describes.
+	anchors := []string{`mux.Handle("/metrics"`, "drainJitter", "func (s *server) serve(", "func newServer(", "os.ReadFile(cfg.modelPath)", "registry.MustRegister("}
+	ranges := regexp.MustCompile(`cmd/listend/main.go:([0-9,-]+)`)
+	var cited []string
+	for _, match := range ranges.FindAllStringSubmatch(string(audit), -1) {
+		for span := range strings.SplitSeq(match[1], ",") {
+			start, end, _ := strings.Cut(span, "-")
+			first, e := strconv.Atoi(start)
+			last, e2 := strconv.Atoi(end)
+			if e != nil || e2 != nil || first < 1 || last < first || last > len(lines) {
+				t.Fatal(span)
+			}
+			cited = append(cited, strings.Join(lines[first-1:last], "\n"))
+		}
+	}
+	if len(cited) != len(anchors) {
+		t.Fatalf("got %d relay citation ranges, expected %d", len(cited), len(anchors))
+	}
+	for i, anchor := range anchors {
+		if !strings.Contains(cited[i], anchor) {
+			t.Errorf("relay citations miss %q", anchor)
+		}
 	}
 }

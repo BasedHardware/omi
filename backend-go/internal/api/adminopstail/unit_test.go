@@ -36,6 +36,15 @@ func TestInventory(t *testing.T) {
 		t.Fatal(len(u.Routes))
 	}
 	for _, r := range u.Routes {
+		if strings.HasSuffix(r.Pattern, "-diagnostics") {
+			name, count := "memories:modify", 120
+			if strings.Contains(r.Pattern, "chunk") {
+				name, count = "diagnostics:chunk-upload", 96
+			}
+			if r.Policy.RateLimit != (apix.RateLimit{Name: name, Subject: apix.SubjectUID, Max: count, Window: time.Hour, Outage: apix.OutageAllow}) {
+				t.Fatal(r.Pattern, r.Policy.RateLimit)
+			}
+		}
 		key := r.Method + " " + r.Pattern
 		if seen[key] || r.Handle != nil {
 			t.Fatal(key)

@@ -11,11 +11,9 @@ import (
 
 // Transport bounds and names shared by the HTTP and socket contracts.
 const (
-	MaxEnvelope    = (1<<20)*4/3 + 32768
-	SocketProtocol = "omi.pendant.journal.v1"
-	SocketIdle     = 90 * time.Second
-	Upload         = "upload"
-	Socket         = "socket"
+	MaxEnvelope = (1<<20)*4/3 + 32768
+	Upload      = "upload"
+	Socket      = "socket"
 )
 
 // Custody errors map to distinct journal responses.

@@ -108,7 +108,12 @@ func startup(ctx context.Context, r *row, dir string, p policy) {
 func jsonLogs(out []byte) bool {
 	for line := range strings.Lines(strings.TrimSpace(string(out))) {
 		var fields map[string]any
-		if json.Unmarshal([]byte(line), &fields) != nil || fields["msg"] == nil || fields["level"] == nil || fields["time"] == nil {
+		if json.Unmarshal([]byte(line), &fields) != nil || fields["time"] == nil {
+			return false
+		}
+		standard := fields["msg"] != nil && fields["level"] != nil
+		cloud := fields["message"] != nil && fields["severity"] != nil
+		if !standard && !cloud {
 			return false
 		}
 	}

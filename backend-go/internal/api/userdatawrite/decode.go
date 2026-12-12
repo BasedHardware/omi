@@ -186,9 +186,6 @@ func deletes(c Command, d Document) (Command, *apix.Error) {
 
 func creates(c Command, d Document) (Command, *apix.Error) {
 	key := "memories"
-	if c.Op == "single" {
-		d = Document{key: []any{d}}
-	}
 	if c.Op == "import" {
 		key = "items"
 		if err := importHeader(c.Fields, d); err != nil {

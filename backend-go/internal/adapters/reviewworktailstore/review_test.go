@@ -139,3 +139,18 @@ func TestLeaseTakeover(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestCacheOutageAfterCommit(t *testing.T) {
+	f := live(t)
+	failures := 0
+	f.store.CacheFailure = func() { failures++ }
+	if err := f.store.cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+	task := f.call(t, "POST /v1/candidates", proposal, "review", 200)
+	f.call(t, "GET /v1/review/items", "", "", 200)
+	d := f.call(t, "POST /v1/review/items/task:"+str(task["candidate_id"])+"/answer", `{"task":{"decision":"accept"}}`, "", 200)
+	if failures != 4 || d["applied"] != true {
+		t.Fatal(failures, d)
+	}
+}
