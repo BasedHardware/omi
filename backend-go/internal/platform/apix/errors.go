@@ -96,6 +96,8 @@ type Issue struct {
 	Msg string
 	// Input is the offending value as FastAPI echoes it; nil is sent as null.
 	Input any
+	// Context is optional Pydantic validation metadata.
+	Context map[string]string
 }
 
 // Invalid is a 422 in FastAPI's list shape, for a decode function to return.
@@ -106,7 +108,7 @@ func Invalid(issues ...Issue) *Error {
 		if loc == nil {
 			loc = []any{}
 		}
-		wire = append(wire, issueWire{Type: issue.Type, Loc: loc, Msg: issue.Msg, Input: issue.Input})
+		wire = append(wire, issueWire{Type: issue.Type, Loc: loc, Msg: issue.Msg, Input: issue.Input, Context: issue.Context})
 	}
 	return &Error{Status: 422, Reason: ReasonInvalidRequest, Detail: wire}
 }
@@ -120,8 +122,9 @@ func BadJSON(offset int64) *Error {
 }
 
 type issueWire struct {
-	Type  string `json:"type"`
-	Loc   []any  `json:"loc"`
-	Msg   string `json:"msg"`
-	Input any    `json:"input"`
+	Type    string            `json:"type"`
+	Loc     []any             `json:"loc"`
+	Msg     string            `json:"msg"`
+	Input   any               `json:"input"`
+	Context map[string]string `json:"ctx,omitempty"`
 }

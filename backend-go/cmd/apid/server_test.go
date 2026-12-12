@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -186,5 +187,14 @@ func TestServeDrains(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("shutdown stalled")
+	}
+}
+
+func TestRegistryFixtureRequiresEmulator(t *testing.T) {
+	keys, _ := firebaseFixture(t, "demo-apid", "fixture")
+	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
+	var b batch
+	if err := b.configureAuth(make(apix.Authenticators), "demo-apid", ""); err == nil {
+		t.Fatal("accepted local fixture without an emulator")
 	}
 }

@@ -128,3 +128,8 @@ The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
 and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
 loopback addresses, including inside the container. No production traffic
 is routed here.
+
+For the local registry proof, setting `APID_FIREBASE_JWKS_FILE` requires a
+loopback emulator and demo project. The registry uses the same public key
+snapshot as candidate control. The release reader stays on loopback in this
+mode. See [the parity runner](../../scripts/parity/run.sh).

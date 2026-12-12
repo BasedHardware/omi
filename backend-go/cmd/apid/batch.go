@@ -228,7 +228,24 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: &http.Client{Timeout: 3 * time.Second}})
+	return b.configureAuth(auth, project, emulator)
+}
+
+func (b *batch) configureAuth(auth apix.Authenticators, project, emulator string) error {
+	client := &http.Client{Timeout: 3 * time.Second}
+	if path := os.Getenv("APID_FIREBASE_JWKS_FILE"); path != "" {
+		if emulator == "" {
+			return errors.New("fixture keys require the loopback demo emulator")
+		}
+		keys, loadErr := loadFixture(path)
+		if loadErr != nil {
+			return loadErr
+		}
+		client.Transport = keys
+		// Keep the release reader offline in the local fixture proof.
+		b.githubConfig.Base = "http://127.0.0.1:1"
+	}
+	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
 	if err != nil {
 		return err
 	}
@@ -240,8 +257,18 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = admin, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
 	return nil
+}
+
+// The desktop release endpoint declares secret-key as a required FastAPI header.
+type registryAdmin struct{ apix.Authenticator }
+
+func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
+		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
+	}
+	return a.Authenticator.Authenticate(ctx, class, in)
 }
 
 type denyAdmin struct{}

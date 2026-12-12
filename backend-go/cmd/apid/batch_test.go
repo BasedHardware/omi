@@ -275,6 +275,8 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("ADMIN_KEY", admin)
 	t.Setenv("ADMIN_KEY_AUTH_ENABLED", "true")
 	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	keys, token := firebaseFixture(t, os.Getenv("FIRESTORE_PROJECT"), uid)
+	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
 			if mode == "all" {
@@ -304,6 +306,17 @@ func TestCombinedHTTP(t *testing.T) {
 				if !bytes.Contains(metrics, []byte("apid_emulator_activity_total 1\n")) {
 					t.Fatal("expected one activity admission")
 				}
+			}
+			if mode == "all" {
+				if got := apidRequest(t, client, "GET", base+"/v1/action-items/search?query=fixture", token, 200); strings.TrimSpace(string(got)) != `{"action_items":[]}` {
+					t.Fatalf("offline search: %s", got)
+				}
+				if got := apidRequest(t, client, "GET", base+"/v1/messaging/links", token, 200); bytes.Count(got, []byte("channel_disabled")) != 3 || !bytes.Contains(got, []byte(`"links":[]`)) {
+					t.Fatalf("disabled channels: %s", got)
+				}
+			}
+			if got := apidRequest(t, client, "GET", base+"/v2/desktop/releases/example", "", 422); !bytes.Contains(got, []byte(`"loc":["header","secret-key"]`)) {
+				t.Fatalf("required release header: %s", got)
 			}
 			apidRequest(t, client, "POST", base+"/v1/candidates/example/reject", "", want)
 		})

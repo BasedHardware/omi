@@ -236,10 +236,8 @@ func recapFields(row record, public bool) (record, bool) {
 		if public && (name == "created_at" || strings.HasPrefix(name, "window_")) {
 			value = nil
 		}
-		if value != nil {
-			if _, ok := value.(string); !ok && !isTimestamp(name, value) {
-				return nil, false
-			}
+		if !validRecapValue(name, value) {
+			return nil, false
 		}
 		result[name] = value
 	}
@@ -390,7 +388,21 @@ func recapMatches(row record, terms []string, fold cases.Caser) bool {
 	return len(terms) > 0
 }
 
-func isTimestamp(name string, value any) bool {
-	_, ok := value.(time.Time)
-	return ok && (name == "created_at" || name == "window_start" || name == "window_end")
+func validRecapValue(name string, value any) bool {
+	if value == nil {
+		return true
+	}
+	text, isText := value.(string)
+	if name != "created_at" && !strings.HasPrefix(name, "window_") {
+		return isText
+	}
+	if _, ok := value.(time.Time); ok {
+		return true
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.DateOnly, "2006-01-02T15:04:05", time.DateTime} {
+		if _, err := time.Parse(layout, text); err == nil {
+			return true
+		}
+	}
+	return false
 }

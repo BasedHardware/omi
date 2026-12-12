@@ -15,11 +15,12 @@ import (
 
 // Response contains only the metadata safe to retain and a transient body.
 type Response struct {
-	Status int    `json:"status"`
-	Media  string `json:"media_type"`
-	Error  string `json:"error,omitempty"`
-	Body   []byte `json:"-"`
-	Micros int64  `json:"-"`
+	CacheControl string `json:"-"`
+	Status       int    `json:"status"`
+	Media        string `json:"media_type"`
+	Error        string `json:"error,omitempty"`
+	Body         []byte `json:"-"`
+	Micros       int64  `json:"-"`
 }
 
 // Compare reports differences at JSON pointers without recording payload values.
@@ -30,6 +31,9 @@ func Compare(a, b Response) []string {
 	}
 	if a.Status != b.Status {
 		diffs = append(diffs, "status")
+	}
+	if a.CacheControl != b.CacheControl {
+		diffs = append(diffs, "cache_control")
 	}
 	if a.Media != b.Media {
 		diffs = append(diffs, "media_type")
