@@ -266,7 +266,7 @@ func TestAManaged429IsRetriedAfterItsBackoffAndEveryAttemptIsPriced(t *testing.T
 		outcome{fault: &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}},
 	)
 	out, err := f.post(t, RouteChat, input(nil, `{"model":"lane"}`))
-	if err != nil || out.Status != 200 || !strings.Contains(text(t, out), `"model":"lane"`) {
+	if err != nil || out.Reason != apix.ReasonOK || out.Status != 200 || !strings.Contains(text(t, out), `"model":"lane"`) {
 		t.Fatalf("chat: %+v %v", out, err)
 	}
 	if len(f.rec.waits) != 1 || f.rec.waits[0] != 7*time.Second {
@@ -288,7 +288,7 @@ func TestARequestPastItsDeadlineCallsNoProvider(t *testing.T) {
 	f := build(plan, outcome{fault: &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}}, outcome{fault: &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}})
 	f.rec.step = time.Second
 	out, err := f.post(t, RouteChat, input(nil, `{"model":"lane"}`))
-	if err != nil || out.Status != 502 || !strings.Contains(text(t, out), "provider request deadline exhausted") {
+	if err != nil || out.Reason != ReasonProviderFailed || out.Status != 502 || !strings.Contains(text(t, out), "provider request deadline exhausted") {
 		t.Fatalf("chat: %+v %v", out, err)
 	}
 	if len(f.provider.steps) >= 5 {
@@ -469,5 +469,14 @@ func TestCancellationInterruptsManagedBackoff(t *testing.T) {
 	u := unit{ports: Ports{Clock: cancelClock{rec, cancel}, Entropy: rec}}
 	if u.pause(ctx, apixtest.NewCall(t.Context(), t, apixtest.Spec{}), rules.ProviderFault{Class: rules.Provider429OmiPaid}, 1, 2, testNow.Add(time.Minute)) {
 		t.Fatal("retry after cancellation")
+	}
+}
+
+func TestMissingProactivityIdentity(t *testing.T) {
+	t.Parallel()
+	f := build(ChatPlan{})
+	out, err := f.post(t, RouteChat, input(map[string]string{headerFeature: "proactivity_v2_summary"}, "{}"))
+	if err != nil || out.Status != 400 || out.Reason != ReasonInvalidRequest || !strings.Contains(text(t, out), "invalid proactivity identity") || len(f.provider.steps) != 0 {
+		t.Fatalf("unexpected reply %+v %v", out, err)
 	}
 }

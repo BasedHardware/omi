@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -74,7 +75,11 @@ func (u *unit) chat(ctx context.Context, call apix.Call, in apix.Input) (apix.Ou
 	if failure != nil {
 		return u.refuse(RouteChat, *failure, headers)
 	}
-	if len(proactivityPresent(in)) > 0 {
+	envelope := proactivityPresent(in)
+	if len(envelope) > 0 || strings.HasPrefix(caller.UsageFeature, "proactivity_v2_") {
+		if len(envelope) != len(proactivityHeaders()) {
+			return u.refuse(RouteChat, rules.InvalidRequest("invalid proactivity identity", ""), headers)
+		}
 		// The proactivity budget is not ported; dispatching without it would spend
 		// outside the budget, so the request is refused.
 		return u.refuse(RouteChat, notPorted("proactivity budget"), headers)

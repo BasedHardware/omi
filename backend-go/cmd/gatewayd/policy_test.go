@@ -65,6 +65,8 @@ func TestCompiledShellRejectsInvalidCredentialsBeforeDispatch(t *testing.T) {
 	}{
 		{"Authorization", "Bearer wrong", http.StatusUnauthorized},
 		{"X-Omi-Byok-OpenAI-Key", "synthetic", http.StatusForbidden},
+		{"x-omi-byok-Gemini-key", "synthetic", http.StatusForbidden},
+		{"X-Omi-Byok-New-Provider-Key", "synthetic", http.StatusForbidden},
 	} {
 		got := g.do(http.MethodPost, "/v1/chat/completions", structured, tc.header, tc.value)
 		if got.status != tc.status || len(g.provider.Calls()) != 0 || g.ledgerSize() != 0 {
@@ -228,6 +230,22 @@ func TestCompiledFlexRetryWithinWindow(t *testing.T) {
 	for i, c := range calls {
 		if strings.Contains(c.Body, `"service_tier":"flex"`) != (i < 2) {
 			t.Fatalf("wrong tier for call %d", i)
+		}
+	}
+}
+
+func TestCompiledProviderSchemaOrder(t *testing.T) {
+	t.Parallel()
+	g := compiledRig(t, nil)
+	const schema = `{"type":"object","properties":{"reasoning":{"type":"string"},"answer":{"type":"string"}}}`
+	for i, body := range []string{
+		strings.TrimSuffix(structured, "}") + `,"response_format":{"type":"json_schema","json_schema":{"name":"result","schema":` + schema + `}}}`,
+		`{"model":"omi:auto:chat-agent","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"result","parameters":` + schema + `}}]}`,
+	} {
+		got := g.do("POST", "/v1/chat/completions", body)
+		calls := g.provider.Calls()
+		if got.status != 200 || len(calls) != i+1 || !strings.Contains(calls[i].Body, schema) {
+			t.Fatalf("reply %+v calls %+v", got, calls)
 		}
 	}
 }

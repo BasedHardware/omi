@@ -38,3 +38,11 @@ func TestPercentiles(t *testing.T) {
 		t.Fatal(r.Routes)
 	}
 }
+
+func TestTextNumbersCompareAsBytes(t *testing.T) {
+	a := Response{Media: "text/plain", Body: []byte("1.0")}
+	b := Response{Media: "text/plain", Body: []byte("1e0")}
+	if got := Compare(a, b); !slices.Equal(got, []string{"body"}) {
+		t.Fatal(got)
+	}
+}
