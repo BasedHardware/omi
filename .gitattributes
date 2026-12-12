@@ -1,0 +1,2 @@
+# These immutable cards are pinned by their exact LF-encoded bytes.
+backend/config/rate_card_v*.json text eol=lf

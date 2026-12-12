@@ -247,27 +247,45 @@ class ManifestContractTests(unittest.TestCase):
                         self.assertEqual(runner.main(), 2)
                     self.assertIn('environment setup failed', output.getvalue())
                     self.assertIn(runner.GUIDE, output.getvalue())
-                for status in (0, 1):
-                    with patch.object(
-                        runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], status)
-                    ) as run:
-                        output = StringIO()
-                        with redirect_stderr(output), redirect_stdout(output):
-                            self.assertEqual(runner.main(), status)
-                        args, kwargs = run.call_args
-                        self.assertEqual(args[0], ['bash', 'test.sh'])
-                        self.assertEqual(kwargs['cwd'], backend)
-                        env = kwargs['env']
-                        self.assertEqual(
-                            Path(env['BACKEND_UNIT_TEST_FILE_LIST']).read_text().splitlines(),
-                            list(runner.FIRESTORE_INDEX_GUARD_TESTS),
-                        )
-                        self.assertEqual(env['PYTEST_DISABLE_PLUGIN_AUTOLOAD'], '1')
-                        self.assertEqual(env['BACKEND_PYTEST_MARK_EXPR'], 'not integration')
-                        self.assertEqual(env['BACKEND_FAST_UNIT_FAIL_SECONDS'], 'inf')
-                        if status:
-                            self.assertIn('Declare the required index', output.getvalue())
-                            self.assertIn(runner.GUIDE, output.getvalue())
+                with (
+                    patch.object(runner, 'bash_command', return_value=['git-bash.exe', 'test.sh']) as command,
+                    patch.object(
+                        runner, 'bash_path', side_effect=lambda path, **_: f'/shell/{path.name}'
+                    ) as shell_path,
+                ):
+                    for status in (0, 1):
+                        command.reset_mock()
+                        shell_path.reset_mock()
+                        with patch.object(
+                            runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], status)
+                        ) as run:
+                            output = StringIO()
+                            with redirect_stderr(output), redirect_stdout(output):
+                                self.assertEqual(runner.main(), status)
+                            args, kwargs = run.call_args
+                            self.assertEqual(args[0], ['git-bash.exe', 'test.sh'])
+                            self.assertEqual(kwargs['cwd'], backend)
+                            command.assert_called_once_with('test.sh', cwd=backend)
+                            self.assertEqual(shell_path.call_count, 2)
+                            test_list = next(
+                                call.args[0] for call in shell_path.call_args_list if call.args[0].name == 'tests.txt'
+                            )
+                            python = next(
+                                call.args[0] for call in shell_path.call_args_list if call.args[0].name != 'tests.txt'
+                            )
+                            self.assertEqual(
+                                test_list.read_bytes(),
+                                ('\n'.join(runner.FIRESTORE_INDEX_GUARD_TESTS) + '\n').encode('utf-8'),
+                            )
+                            env = kwargs['env']
+                            self.assertEqual(env['PYTHON'], f'/shell/{python.name}')
+                            self.assertEqual(env['BACKEND_UNIT_TEST_FILE_LIST'], '/shell/tests.txt')
+                            self.assertEqual(env['PYTEST_DISABLE_PLUGIN_AUTOLOAD'], '1')
+                            self.assertEqual(env['BACKEND_PYTEST_MARK_EXPR'], 'not integration')
+                            self.assertEqual(env['BACKEND_FAST_UNIT_FAIL_SECONDS'], 'inf')
+                            if status:
+                                self.assertIn('Declare the required index', output.getvalue())
+                                self.assertIn(runner.GUIDE, output.getvalue())
 
     def test_manifest_is_valid(self) -> None:
         manifest = load_manifest(MANIFEST_PATH)

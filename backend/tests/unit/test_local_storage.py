@@ -4,6 +4,7 @@ import pytest
 
 from utils.other.local_storage import LocalStorageClient, local_storage_root_from_env
 from google.api_core.exceptions import PreconditionFailed
+from utils.other import local_storage as local_storage_module
 from utils.other import storage as storage_helpers
 
 
@@ -16,6 +17,26 @@ def _configure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv('FIREBASE_PROJECT_ID', 'demo-omi-local')
     monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8085')
     return storage_root
+
+
+@pytest.mark.skipif(not hasattr(local_storage_module, 'msvcrt'), reason='Windows file locking only')
+def test_windows_file_lock_keeps_waiting_after_crt_retry_window(monkeypatch, tmp_path):
+    attempts = []
+
+    def lock(fd, mode, size):
+        attempts.append((fd, mode, size))
+        if len(attempts) == 1:
+            raise PermissionError(13, 'Permission denied')
+
+    monkeypatch.setattr(local_storage_module.msvcrt, 'locking', lock)
+    state = tmp_path / 'session-state'
+    state.write_text('{}', encoding='utf-8')
+
+    with state.open('r+') as file:
+        local_storage_module._lock_file(file)
+
+    assert len(attempts) == 2
+    assert all(mode == local_storage_module.msvcrt.LK_LOCK and size == 1 for _, mode, size in attempts)
 
 
 def test_local_storage_round_trip_and_http_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
