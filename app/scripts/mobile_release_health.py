@@ -21,7 +21,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
    - When `CRASHLYTICS_BQ_PROJECT` is unset, reports `not_enabled` without blocking.
    - When `CRASHLYTICS_BQ_PROJECT` is set, queries the exported `firebase_crashlytics`
      / `firebase_sessions` tables for per-build crash-free session rate (halting on
-     breach, holding if the dataset/metrics are unreadable or not yet populated).
+     breach, holding on query errors, allowing thin hop samples).
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
@@ -761,9 +761,8 @@ def check_crashlytics_bq(
     Once `CRASHLYTICS_BQ_PROJECT` is configured, queries exported Crashlytics
     sessions & fatal crashes by build_number:
     - halts on crash-rate breach (> max(2x baseline, 2.5%) with >= 20 sessions),
-    - holds if the dataset/table is missing, unreadable, or lacks usable metrics
-      on `stage="hop"`,
-    - never returns `proceed` from dataset existence alone.
+    - holds on query errors, but a thin sample alone never holds a hop,
+    - compares hops with the nearest sampled older build.
     """
     env = os.environ if env is None else env
     project = (env.get("CRASHLYTICS_BQ_PROJECT") or "").strip()
@@ -1229,7 +1228,8 @@ def evaluate_build(
 
     # Preserve capture telemetry for operators. Only crash/ANR checks
     # govern exposure after admission.
-    worst = checks[0].action if stage == "hop" else max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
+    store_result = checks[0]
+    worst = store_result.action if stage == "hop" else max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
     if worst != "proceed" and unified_override:

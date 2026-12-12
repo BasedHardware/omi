@@ -2422,11 +2422,11 @@ class MainTests(unittest.TestCase):
 
 
 class CaptureHealthWiringTests(unittest.TestCase):
-    """The two exposure-expanding hops wait on capture health (mobile_capture_health.py)."""
+    """Verify store health decisions on exposure-expanding hops."""
 
     def test_the_ios_jump_queries_unified_health_once_for_the_exact_build(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog unavailable", ())
+        verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "Crashlytics unavailable", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ) as lookup, patch.object(train, "evaluate_rollout_health", return_value=verdict) as evaluate:
@@ -2434,7 +2434,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
                 "live-id", now=datetime(2026, 1, 1, 13, tzinfo=timezone.utc)
             )
         self.assertEqual(action, "hold")
-        self.assertIn("PostHog unavailable", reason)
+        self.assertIn("Crashlytics unavailable", reason)
         lookup.assert_called_once_with("live-id")
         evaluate.assert_called_once_with("ios", build="1360", stage="hop")
 
@@ -2517,7 +2517,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
     def test_ios_phased_rollout_auto_pauses_on_confirmed_health_breach_even_inside_window(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        halt_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "halt", "capture wedge 3x baseline", ())
+        halt_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "halt", "crash rate 3x baseline", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ), patch.object(train, "evaluate_rollout_health", return_value=halt_verdict):
@@ -2529,7 +2529,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
 
     def test_ios_phased_rollout_holds_on_unavailable_metrics_at_six_hours(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
-        hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "PostHog HTTP 503", ())
+        hold_verdict = train.release_health.HealthVerdict("ios", "1360", "hop", "hold", "Crashlytics HTTP 503", ())
         with patch.object(train, "ios_phased_release", return_value=phased), patch.object(
             train, "ios_version_build_number", return_value="1360"
         ), patch.object(train, "evaluate_rollout_health", return_value=hold_verdict):
@@ -2537,7 +2537,7 @@ class CaptureHealthWiringTests(unittest.TestCase):
             action, reason = train.ios_phased_release_action("live-id", now=datetime(2026, 1, 1, 6, tzinfo=timezone.utc))
         self.assertEqual(before, "hold")
         self.assertEqual(action, "hold")
-        self.assertIn("PostHog HTTP 503", reason)
+        self.assertIn("Crashlytics HTTP 503", reason)
 
     def test_promote_ios_beta_assigns_newest_build_and_is_idempotent(self):
         def fake_asc(method, path):

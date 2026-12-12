@@ -367,13 +367,13 @@ existing releases:
 
 - On iOS, complete only an active phase after six hours. Pause immediately
   for a confirmed crash regression versus the nearest sampled older build.
-  A thin sample alone never delays the jump. A failed metrics read holds.
+  A thin sample alone never delays the jump. A failed Crashlytics read holds.
 - Android: the staged rollout hops one ladder step
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
   gate. Later hops wait up to 12 hours on thin Play Vitals data alone.
-  Crash or ANR breaches and failed reads do not expire. A `halted` rollout always waits for a human.
+  Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
   Older minute-precision and date-only receipts still parse.
@@ -414,7 +414,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Transient read error or unexpired Android thin sample (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or unexpired Android thin sample (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.
@@ -431,12 +431,18 @@ endpoint. The operator submits held changes and advances exposure in Play
 Console. For the default automatic mode, the train checks the release
 lifecycle before starting each observation window.
 
+PostHog capture health gates admission. On subsequent hops its result is
+diagnostic only, including breaches and unavailable reads. Check the
+`capture_health` entry in the log separately from the overall verdict.
+Without `CRASHLYTICS_BQ_PROJECT`, the iOS crash check reports disabled and
+cannot auto-pause a rollout.
+
 The Android watch reconciles the observed staged version code into PostHog
 `canaryBuilds` before evaluating advancement, including when health holds the
 rollout. A PostHog sync error is logged and the health check still runs.
 
 On the fallback route, the daily train and watch poll their exact Codemagic build every 15 seconds,
-with wait limits of 35 and 25 minutes respectively. GitHub Actions succeeds
+with a 120-minute limit for each build. GitHub Actions succeeds
 only on Codemagic `finished`. The dispatchers copy the train summary and a
 bounded script log tail when available.
 

@@ -377,6 +377,27 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         self.assertTrue(verdict.overridden)
         self.assertIn("TRAIN_HEALTH_OVERRIDE", verdict.summary)
 
+    def test_capture_read_failure_blocks_admission_but_is_advisory_on_hops(self):
+        client = FakePlayVitalsClient(daily_crash_rows=[_vitals_row("1700", "userPerceivedCrashRate", 0.01, 200)])
+        for platform in ("ios", "android"):
+            with self.subTest(platform=platform):
+                admit = health.evaluate_build(platform, "1700", stage="admit", env={}, vitals_client=client)
+                hop = health.evaluate_build(platform, "1700", stage="hop", env={}, vitals_client=client)
+                self.assertEqual(admit.action, "hold")
+                self.assertEqual(hop.action, "proceed")
+                self.assertIn("[capture_health:hold]", hop.summary)
+
+    def test_capture_breach_still_blocks_admission_and_is_reported_on_hops(self):
+        runner = FakePostHog(
+            pendant=[["iOS", "1700", "1.0.606", 600.0, 600], ["iOS", "1695", "1.0.605", 800.0, 800]],
+            wedges=[["iOS", "1700", 40.0, 40], ["iOS", "1695", 8.0, 8]],
+        )
+        admit = health.evaluate_build("ios", "1700", stage="admit", env={}, posthog_runner=runner)
+        hop = health.evaluate_build("ios", "1700", stage="hop", env={}, posthog_runner=runner)
+        self.assertEqual(admit.action, "halt")
+        self.assertEqual(hop.action, "proceed")
+        self.assertIn("[capture_health:halt]", hop.summary)
+
     def test_ios_jump_requires_comparable_regression_and_uses_nearest_older_build(self):
         def judge(rows):
             return health.evaluate_build("ios", "1700", stage="hop", env={"CRASHLYTICS_BQ_PROJECT": "test"},

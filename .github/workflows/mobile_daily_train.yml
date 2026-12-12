@@ -77,13 +77,13 @@ jobs:
       idle: ${{ steps.check.outputs.idle }}
     steps:
       - id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Public workflow metadata. No Actions token scope is needed.
           for workflow in mobile_daily_train.yml mobile_rollout_watch.yml; do
-            busy=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&per_page=20" \
-              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .status != \"completed\")] | length")
+            busy=$(curl -fsSL --max-time 15 --retry 1 \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&per_page=20" | \
+              jq -er --argjson self "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id != $self and .status != "completed")] | length')
             if [[ "$busy" != 0 ]]; then exit 0; fi
           done
           echo 'idle=true' >> "$GITHUB_OUTPUT"

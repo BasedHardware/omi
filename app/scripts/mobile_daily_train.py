@@ -160,8 +160,9 @@ def evaluate_rollout_health(
 
     Returns a HealthVerdict with action in ("proceed", "hold", "halt"):
     - proceed: healthy (or admitted under the thin-sample rule on stage="admit").
-    - hold:    unreadable API / missing telemetry; hold exposure, do not halt.
+    - hold:    required telemetry unreadable or a Play sample still waiting.
     - halt:    confirmed regression breach; block admission or auto-halt/pause.
+    Capture health is diagnostic after admission. Only crash/ANR checks govern hops.
     """
     env = None
     if not allow_override:
@@ -1664,7 +1665,7 @@ def run_ios(
     )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
-    if scoped_pin is not None or os.environ.get("TRAIN_MODE") == "ios-cycle":
+    if scoped_pin is not None:
         check_ios_replacement(candidate)
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
