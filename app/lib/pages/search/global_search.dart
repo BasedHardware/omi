@@ -689,8 +689,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _buildBody(BuildContext context) {
     final scope = _scope;
-    if (_hasTasks)
+    if (_hasTasks) {
       return ConversationsWithTasksPage(filter: (query: _searchedQuery, start: _activeStart, end: _activeEnd));
+    }
     if (scope != null) return _buildScope(context, scope);
     if (_query.text.trim().isEmpty && _activeStart == null) return _buildBrowse(context);
     return _buildResults(context);

@@ -117,10 +117,9 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(l10n.selectedCount(preview.length), style: OmiType.subhead),
-          ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 120),
+          SizedBox(
+              height: preview.length == 1 ? 60 : 120,
               child: ListView.builder(
-                  shrinkWrap: true,
                   primary: false,
                   itemCount: preview.length,
                   itemBuilder: (context, index) => Text(preview[index].text,
