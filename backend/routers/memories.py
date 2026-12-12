@@ -235,6 +235,8 @@ def _decode_ledger_history_cursor(cursor: str, uid: str) -> tuple[datetime, str]
     if len(parts) != 3 or parts[0] != _LEDGER_HISTORY_CURSOR_PREFIX:
         raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
     _, segment, signature = parts
+    if not segment.isascii() or not signature.isascii():
+        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
     expected = (
         base64.urlsafe_b64encode(hmac.new(secret, segment.encode('ascii'), hashlib.sha256).digest())
         .decode('ascii')
