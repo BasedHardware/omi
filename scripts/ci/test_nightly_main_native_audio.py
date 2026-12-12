@@ -20,7 +20,9 @@ WORKFLOW = ROOT / ".github/workflows/backend-unit-tests.yml"
 
 class NativeAudioTests(unittest.TestCase):
     def run_setup(self, *, cached=False, replay_fails=False, download_failures=0, exhaust=False):
-        text = WORKFLOW.read_text()
+        if os.name == "nt":
+            self.skipTest("Ubuntu apt shell fixture requires POSIX process and timer semantics")
+        text = WORKFLOW.read_text(encoding="utf-8")
         step = text.split("      - name: Install native audio replay dependencies\n", 1)[1]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      # Seed before tests", 1)[0])
         # Supply the Linux distro fixture on macOS too. All privileged commands
@@ -146,7 +148,7 @@ sudo() {
         self.assertFalse(any("--no-download" in call for call in calls))
 
     def test_cache_key_survives_image_rolls_and_only_main_seeds_it(self):
-        text = WORKFLOW.read_text()
+        text = WORKFLOW.read_text(encoding="utf-8")
         cache = text.split("      - name: Restore native audio replay packages\n", 1)[1].split(
             "      - name: Install native audio replay dependencies\n", 1)[0]
         self.assertIn("native-audio-apt-v2-", cache)
@@ -158,7 +160,7 @@ sudo() {
         self.assertIn("matrix.shard == 1", save)
 
     def test_cold_step_leaves_cache_save_and_cleanup_headroom(self):
-        text = WORKFLOW.read_text().split("  backend-unit-shard:\n", 1)[1]
+        text = WORKFLOW.read_text(encoding="utf-8").split("  backend-unit-shard:\n", 1)[1]
         job_minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)", text)[1])
         step = text.split("      - name: Install native audio replay dependencies\n", 1)[1]
         step_minutes = int(re.search(r"timeout-minutes: (\d+)", step)[1])
