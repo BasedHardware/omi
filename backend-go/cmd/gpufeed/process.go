@@ -22,13 +22,13 @@ func (g *group) start(ctx context.Context, n int, baseline bool, python, script 
 	if err != nil {
 		return err
 	}
-	defer os.Remove(dir)
+	defer func() { _ = os.Remove(dir) }()
 	path := filepath.Join(dir, "feed.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	if err = listener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return err
 	}

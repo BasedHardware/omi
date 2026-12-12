@@ -25,7 +25,7 @@ lifetime. A real adapter must recheck the lease inside its publication transacti
 
 | Rule | Test |
 | --- | --- |
-| Denied and canceled attempts cannot publish. Drain before returning credit. | `TestLeaseLossDrainsBeforeReuse` |
+| Denied and canceled attempts cannot publish. Drain before returning credit. | `TestLeaseLossDrainsBeforeReuse`, `TestPythonLeaseCancellation` |
 | Quarantine only the poisoned process. | `TestFatalRetiresOnlyOneConsumer` |
 | Truncation, mismatched IDs, oversized or unknown frames retire a slot. | `TestInvalidReplyRetiresSlot` |
 

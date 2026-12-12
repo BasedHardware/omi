@@ -47,7 +47,7 @@ func (r replay) pcm(u gpufeed.Unit) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	body, err := io.ReadAll(io.LimitReader(f, int64(u.Samples)*2+45))
 	if err != nil {
 		return nil, err

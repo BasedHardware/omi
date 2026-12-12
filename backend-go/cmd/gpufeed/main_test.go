@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"testing"
+	"time"
+)
 
 func TestTrace(t *testing.T) {
 	r, err := inputs(36, nil)
@@ -13,5 +20,44 @@ func TestTrace(t *testing.T) {
 	}
 	if seconds != 1890 || jitter(1) != 1800 || jitter(2) != 374 {
 		t.Fatal("benchmark trace drifted")
+	}
+}
+
+// Drop the lease exactly when the last PCM bytes have entered the socket.
+type cancelOnPCM struct {
+	net.Conn
+	lose context.CancelFunc
+}
+
+func (c cancelOnPCM) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n == 32000 {
+		c.lose()
+	}
+	return n, err
+}
+
+func TestPythonLeaseCancellation(t *testing.T) {
+	const python = "../../../backend/.venv/bin/python"
+	if _, err := os.Stat(python); errors.Is(err, os.ErrNotExist) {
+		t.Skip("requires backend venv")
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	var g group
+	defer g.close()
+	if err := g.start(ctx, 1, false, python, "../../../backend/diarizer/inference_worker.py"); err != nil {
+		t.Fatal(err)
+	}
+	lease, lose := context.WithCancel(ctx)
+	defer lose()
+	c := g.clients[0]
+	c.Conn = cancelOnPCM{c.Conn, lose}
+	if _, retire, err := c.Infer(lease, 1, make([]byte, 32000), 0); retire || !errors.Is(err, context.Canceled) {
+		t.Fatalf("lease loss: retire=%v err=%v", retire, err)
+	}
+	reply, retire, err := g.clients[0].Infer(ctx, 2, make([]byte, 16000), 0)
+	if retire || err != nil || string(reply.Result) != `{"samples": 8000}` {
+		t.Fatalf("reuse after drain: retire=%v err=%v", retire, err)
 	}
 }

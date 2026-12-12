@@ -48,7 +48,7 @@ type Feed struct {
 
 // New validates the window before making any claim.
 func New(units []Unit, consumers int, limits Limits) (*Feed, error) {
-	if consumers < 1 || limits.AheadPerConsumer < 1 || limits.MaxAge <= 0 {
+	if consumers < 1 || limits.AheadPerConsumer < 1 || limits.MaxAge <= 0 || limits.AudioSeconds < 1 || limits.AudioSeconds > 1800 || limits.Bytes < 2 {
 		return nil, errors.New("invalid credits")
 	}
 	seen := make(map[uint64]bool)
