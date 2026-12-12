@@ -138,14 +138,18 @@ def check(uid, rows, existing, *, multipart=False):
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
+        row.pop(transcript_multipart.INLINE_OVERFLOW, None)
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
         row.pop(SUPPRESSED, None)
         chosen, expected = row.pop(CHOICE, None) or ((), set())
         encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
-        if multipart and not kept and not failed:
-            row[transcript_multipart.EVIDENCE_OVERFLOW] = True
+        locked = prior is not None and not planner.is_unlocked(prior)
+        # A locked row cannot be recut. Carry the measured overflow to prepare_write even when
+        # the transcript alone fits inline and every speaker placement survived.
+        if multipart and not failed and (not kept or (locked and document > HARD_DOCUMENT_LIMIT)):
+            row[transcript_multipart.INLINE_OVERFLOW] = True
         if multipart and encoded is not None and transcript_multipart.should_partition(row, prior, encoded):
             # Part encoding verifies placement before commit. Inline rows
             # still use the ordinary readback and fallback below.
@@ -158,7 +162,6 @@ def check(uid, rows, existing, *, multipart=False):
                     if segment.get('id') in chosen:
                         strip_grouping_internal_fields(segment)
                 encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
-        locked = prior is not None and not planner.is_unlocked(prior)
         # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
         if encoded is not None and (kept or locked) and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded
