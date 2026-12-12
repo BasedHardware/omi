@@ -1,3 +1,4 @@
+import base64
 import json
 from datetime import datetime, timezone
 from io import StringIO
@@ -501,6 +502,66 @@ def test_json_default_raises_type_error_for_unsupported_types():
         data_export._json_default(set())
 
 
+@pytest.mark.parametrize("value", [b"\x00\x01\xff", bytearray(b"\x00\x01\xff"), memoryview(b"\x00\x01\xff")])
+def test_json_default_encodes_bytes_losslessly_with_marker(value):
+    encoded = data_export._json_default(value)
+
+    assert encoded == {"$bytes_base64": "AAH/"}
+    assert base64.b64decode(encoded["$bytes_base64"]) == b"\x00\x01\xff"
+
+
+def test_iter_user_data_export_completes_for_bytes_valued_conversation_field(monkeypatch):
+    """A legacy bytes-valued conversation field must not abort the export."""
+    raw_segments = b'[{"text": "legacy segments"}]'
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv-bytes", "transcript_segments": raw_segments}, {"id": "conv-next"}])),
+    )
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    first, second = payload["conversations"]
+    assert first["id"] == "conv-bytes"
+    marked = first["transcript_segments"]
+    assert isinstance(marked["$bytes_base64"], str)
+    assert base64.b64decode(marked["$bytes_base64"]) == raw_segments
+    assert second == {"id": "conv-next"}
+
+
+def test_iter_user_data_export_marks_unencodable_field_without_aborting_later_records(monkeypatch):
+    """One record with a structurally unencodable value must not fail the export."""
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv-opaque", "tags": {"alpha", "beta"}}, {"id": "conv-next"}])),
+    )
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    first, second = payload["conversations"]
+    assert first["tags"] == {"$unserializable_type": "set"}
+    assert second == {"id": "conv-next"}
+
+
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
 def test_dumps_aborts_instead_of_emitting_invalid_json_token(value):
     with pytest.raises(data_export.PortabilityExportIncomplete, match="non-finite numeric value"):
@@ -673,6 +734,24 @@ def test_memory_spool_is_streamed_in_bounded_chunks(monkeypatch):
     assert len(chunks) >= 3
     assert max(map(len, chunks)) <= 64 * 1024
     assert json.loads("".join(chunks)) == [{"id": "large", "content": large_content}]
+
+
+def test_memory_spool_encodes_bytes_from_python_values(monkeypatch):
+    memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-bytes", "arguments": {"raw": b"\xff"}}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([memory])))),
+    )
+
+    spool = data_export._spool_export_memories_json("uid1")
+    try:
+        payload = json.loads(spool.read())
+    finally:
+        spool.close()
+
+    memory.model_dump.assert_called_once_with(mode="python")
+    assert payload == [{"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}]
 
 
 def test_frame_export_pulls_incrementally_instead_of_materializing_collection(monkeypatch):

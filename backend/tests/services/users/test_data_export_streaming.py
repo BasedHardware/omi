@@ -152,6 +152,34 @@ def test_streaming_non_finite_late_record_yields_no_completion_marker(monkeypatc
     assert not "".join(parts).endswith(',\n  "export_complete": true\n}\n')
 
 
+def test_streaming_export_completes_for_bytes_valued_conversation_field(monkeypatch):
+    raw_segments = b'[{"text": "legacy segments"}]'
+    _stub_all_sections(
+        monkeypatch,
+        iter_all_conversations=MagicMock(
+            return_value=iter([{"id": "conv-bytes", "transcript_segments": raw_segments}])
+        ),
+    )
+
+    payload = json.loads("".join(data_export.iter_user_data_export_streaming("uid1")))
+
+    assert payload["export_complete"] is True
+    marked = payload["conversations"][0]["transcript_segments"]
+    assert base64.b64decode(marked["$bytes_base64"]) == raw_segments
+
+
+def test_streaming_export_encodes_bytes_from_python_memory_values(monkeypatch):
+    memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-bytes", "arguments": {"raw": b"\xff"}}))
+    memory_service = MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([memory])))
+    _stub_all_sections(monkeypatch, MemoryService=MagicMock(return_value=memory_service))
+
+    payload = json.loads("".join(data_export.iter_user_data_export_streaming("uid1")))
+
+    memory.model_dump.assert_called_once_with(mode="python")
+    assert payload["export_complete"] is True
+    assert payload["memories"] == [{"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}]
+
+
 def test_streaming_late_memory_iteration_failure_yields_no_completion_marker(monkeypatch):
     def _memories(_uid, *, include_archive=True):
         yield MagicMock(model_dump=MagicMock(return_value={"id": "mem-ok"}))
