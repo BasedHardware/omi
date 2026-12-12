@@ -1692,16 +1692,27 @@ export function headlineFrames(
         )
       : [];
     const fixedCloud = ledgerFixedCloudByDay(legs.ledger);
-    const lastFc = Array.from(fixedCloud.keys()).sort().at(-1);
+    const lastLedgerDay = ledgerThrough(legs.ledger);
+    const expectedLedgerDay = isoDay(shiftDay(now, -1));
+    // Never let an older fixed-cloud value stand in for the freshest expected
+    // ledger day when that day's cloud amount is unavailable.
+    const lastFc = lastLedgerDay
+      ? fixedCloud.has(lastLedgerDay) || lastLedgerDay >= expectedLedgerDay
+        ? lastLedgerDay
+        : expectedLedgerDay
+      : null;
     const priorFcDay = lastFc && isoDay(shiftDay(new Date(ts(lastFc)), -1));
-    frames.fixedCloud = lastFc
-      ? pair(
+    const currentFixedCloud = lastFc ? fixedCloud.get(lastFc) : undefined;
+    frames.fixedCloud = !lastFc
+      ? []
+      : currentFixedCloud == null
+      ? [{ date: ts(lastFc), value: null }]
+      : pair(
           priorFcDay && fixedCloud.has(priorFcDay)
             ? { date: priorFcDay, value: fixedCloud.get(priorFcDay)! }
             : undefined,
-          { date: lastFc, value: fixedCloud.get(lastFc)! }
-        )
-      : [];
+          { date: lastFc, value: currentFixedCloud }
+        );
   } else {
     // Legacy rollback mode (OMI_TV_COST_SOURCE=legacy): feed Health's cost stat
     // and delta strip from netCost so rollback retains the legacy All-in/day figure.
