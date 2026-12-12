@@ -128,3 +128,10 @@ The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
 and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
 loopback addresses, including inside the container. No production traffic
 is routed here.
+
+For the local parity cohort, use `scripts/parity/run.sh` as described in
+[the comparison report](../../docs/ports/parity/parity-2.md). Batch mode
+accepts `APID_FIREBASE_JWKS_FILE` only with a loopback Firestore emulator
+and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
+Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
+flag does not connect a Spaces directory or cell database.

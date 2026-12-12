@@ -148,6 +148,12 @@ func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer,
 		"motivation": v.Motivation, "use_case": v.UseCase, "job": v.Job, "company": v.Company,
 		"data_protection_level": v.DataProtectionLevel, "migration_status": v.MigrationStatus,
 	}
+	if v.Language != nil {
+		result["language"] = *v.Language
+	}
+	if v.StoreRecordingPermission != nil {
+		result["store_recording_permission"] = *v.StoreRecordingPermission
+	}
 	if v.Onboarding != nil {
 		result["onboarding"] = v.Onboarding
 	}

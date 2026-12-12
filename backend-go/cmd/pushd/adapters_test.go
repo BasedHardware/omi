@@ -24,6 +24,16 @@ func liveEnv(extra map[string]string) lookupEnv {
 	return env(values)
 }
 
+func liveAppIntegrations() map[string]string {
+	return map[string]string{
+		"PUSHD_APP_INTEGRATIONS":                        "live",
+		"PUSHD_APP_INTEGRATIONS_URL":                    "https://backend-sync.example/internal/pushd/realtime-integrations",
+		"PUSHD_APP_INTEGRATIONS_AUDIENCE":               "https://backend-sync.example",
+		"PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED": "true",
+		"PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED":      "true",
+	}
+}
+
 func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	t.Parallel()
 	for _, extra := range []map[string]string{{"PUSHD_SETTINGS": "fixed"}, {}} {
@@ -40,7 +50,20 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
 		t.Fatalf("serve without live custody: %v", err)
 	}
-	_, err = readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})))
+	appIntegrations := liveAppIntegrations()
+	maps.Copy(appIntegrations, map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})
+	base := custodyEnv(appIntegrations)
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_SPEAKER_LEARNING=live") {
+		t.Fatalf("serve without speaker learning: %v", err)
+	}
+	maps.Copy(base, map[string]string{
+		"PUSHD_SPEAKER_LEARNING":             "live",
+		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
+		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
+		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
+	})
+	_, err = readConfig(liveEnv(base))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}
@@ -55,7 +78,8 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 func custodyEnv(extra map[string]string) map[string]string {
 	values := map[string]string{
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
-		"ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef",
+		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
+		producerProofCoverageKey: "pusher,pushd",
 	}
 	maps.Copy(values, extra)
 	return values
@@ -83,6 +107,36 @@ func TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey(t *testing.T) {
 	var a adapterConfig
 	if err := a.readCustody(env(custodyEnv(nil))); err != nil || a.privateBucket != "private" {
 		t.Fatalf("custody config = %+v, %v", a, err)
+	}
+}
+
+func TestAppIntegrationsStayOffByDefaultAndRequireServeOIDCConfig(t *testing.T) {
+	t.Parallel()
+	if cfg, err := readConfig(env(nil)); err != nil || cfg.adapters.appIntegrations != adapterOff {
+		t.Fatalf("app integrations must default off: %+v, %v", cfg.adapters, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"live in shadow":   {"PUSHD_APP_INTEGRATIONS": "live"},
+		"missing endpoint": {"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live"},
+		"missing audience": {
+			"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live",
+			"PUSHD_APP_INTEGRATIONS_URL": "https://backend-sync.example/internal/pushd/realtime-integrations",
+		},
+	} {
+		_, err := readConfig(liveEnv(extra))
+		if err == nil || strings.Contains(err.Error(), "production adapter for") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	cfg, err := readConfig(liveEnv(map[string]string{
+		"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live",
+		"PUSHD_APP_INTEGRATIONS_URL":                    "https://backend-sync.example/internal/pushd/realtime-integrations",
+		"PUSHD_APP_INTEGRATIONS_AUDIENCE":               "https://backend-sync.example",
+		"PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED": "true",
+		"PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED":      "true",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_DEV_WEBHOOKS=live") {
+		t.Fatalf("live adapter config should pass its own gate before the remaining serve gates: %+v, %v", cfg.adapters, err)
 	}
 }
 

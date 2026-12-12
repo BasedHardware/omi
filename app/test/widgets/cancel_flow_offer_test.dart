@@ -300,8 +300,10 @@ void main() {
     await tester.tap(find.text(l10n.cancelOfferConfirmKeep));
     await tester.pumpAndSettle();
     expect(find.text(l10n.justAMoment), findsOneWidget);
-    await tester.pump(const Duration(seconds: 10)); // the error toast sits over the buttons until it times out
-    await tester.pumpAndSettle();
+    // The failure is a line above the buttons, so Cancel Subscription is reachable at once.
+    expect(find.byKey(const ValueKey('cancel_step_error')), findsOneWidget);
+    expect(find.text(l10n.anErrorOccurredTryAgain), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
     expect((await events(tester, 'Subscription Cancel Offer Accepted')).single,
         {'offer': 'first_year_199', 'outcome': 'failed'});
     await tester.tap(_button(l10n.cancelSubscription));

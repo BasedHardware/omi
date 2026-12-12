@@ -29,14 +29,15 @@ const writeGrace = 10 * time.Second
 
 // exchange is one request moving through the pipeline. It lives on the request goroutine.
 type exchange struct {
-	s         *Server
-	m         *mounted
-	w         http.ResponseWriter
-	r         *http.Request
-	requestID string
-	start     time.Time
-	principal Principal
-	authed    bool
+	s            *Server
+	m            *mounted
+	w            http.ResponseWriter
+	r            *http.Request
+	requestID    string
+	start        time.Time
+	principal    Principal
+	authed       bool
+	cancelStream context.CancelFunc
 
 	status     int
 	reason     Reason
@@ -159,6 +160,12 @@ func (x *exchange) run(request context.Context) {
 	if refusal != nil {
 		x.write(x.orInterrupted(ctx, *refusal))
 		return
+	}
+	if policy.Timeout == TimeoutStream {
+		upstream, stop := context.WithCancel(request)
+		defer stop()
+		x.cancelStream = stop
+		ctx = context.WithValue(ctx, streamContextKey{}, upstream)
 	}
 	call := x.requestCall(ctx)
 	out, err := x.m.route.Handle(ctx, call, x.input(body))

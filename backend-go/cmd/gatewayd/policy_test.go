@@ -249,3 +249,39 @@ func TestCompiledProviderSchemaOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestRefusalCorrelation(t *testing.T) {
+	g := compiledRig(t, nil)
+	for _, header := range []string{"Authorization", "X-Omi-Service-Caller"} {
+		got := g.do("POST", "/v1/chat/completions", structured, header, "", "X-Omi-Request-Id", reqA)
+		if got.status < 400 || got.header.Get("X-Omi-Request-Id") != reqA {
+			t.Errorf("%s: %+v", header, got)
+		}
+	}
+}
+
+func TestCompiledStreamReceipt(t *testing.T) {
+	const chunk = `{"id":"test","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}`
+	g := compiledRig(t, nil, providertest.Reply{Status: 200, Body: "data: " + chunk + "\r\n\r\ndata: [DONE]\n\n"})
+	body := strings.Replace(structured, "chat-structured", "conv-structure", 1)
+	got := g.do("POST", "/v1/chat/completions", strings.TrimSuffix(body, "}")+`,"stream":true}`, "X-Omi-Request-Id", reqA)
+	want := "data: " + strings.TrimSuffix(chunk, "}") + `,"_gateway_cache_receipt":{"lane":"omi:auto:conv-structure","mode":"none","prefix_tokens":0}}` + "\n\ndata: [DONE]\n\n"
+	if got.status != 200 || got.header.Get("Content-Type") != "text/event-stream; charset=utf-8" || got.body != want {
+		t.Fatalf("stream %+v", got)
+	}
+	calls := g.provider.Calls()
+	if len(calls) != 1 || !strings.Contains(calls[0].Body, `"stream_options":{"include_usage":true}`) {
+		t.Fatalf("calls %+v", calls)
+	}
+	if entries := g.attempts(reqA); len(entries) != 1 || entries[0]["total_tokens"] != int64(18) {
+		t.Fatalf("ledger %+v", entries)
+	}
+}
+
+func TestCompiledReadiness(t *testing.T) {
+	t.Parallel()
+	g := compiledRig(t, nil)
+	if got := g.do("GET", "/ready", ""); got.status != 503 || !strings.Contains(got.body, "active provider is not configured") {
+		t.Fatalf("ready: %+v", got)
+	}
+}

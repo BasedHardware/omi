@@ -166,7 +166,7 @@ def test_initial_frontier_preserves_both_discovery_legs_and_bounds_fresh_share(m
     monkeypatch.setattr(config, 'settings', lambda: (8, 270, 1500, 'plan'))
     monkeypatch.setattr(config, 'jobs_enabled', lambda: True)
     monkeypatch.setattr(config, 'fresh_enabled', lambda: True)
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', lambda: {})
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', lambda: {})
     monkeypatch.setattr(record_seal_sweeper, 'require_fresh_proof', lambda _: None)
 
     def jobs(*args, **kwargs):

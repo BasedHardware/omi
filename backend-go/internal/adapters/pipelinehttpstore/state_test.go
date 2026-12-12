@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 func TestNamedTaskAndBackfill(t *testing.T) {
@@ -138,4 +139,25 @@ func TestComputePolicy(t *testing.T) {
 	if len(as[[]string](run()["allowed"])) != 1 {
 		t.Fatal("lost admitted funding")
 	}
+}
+
+func TestParkedRetention(t *testing.T) {
+	const now = 59*86400 + 100
+	m := row{"state": "quarantine_parked", "recovery_state": "parked", "merge_pending": false, "quarantine_reason": "worker_failed", "audio_uri": "gs://based-hardware-batch-pipeline-staging/a"}
+	check := func(want bool) {
+		t.Helper()
+		patch, ok := redrive(m, "requeue-quarantined", now)
+		if ok != want || ok && (patch["quarantine_parked_at"] != docstore.DeleteField || patch["recovery_state"] != docstore.DeleteField) {
+			t.Fatal(m, patch, ok)
+		}
+	}
+	check(false)
+	m["enqueued_at"] = int64(101)
+	check(true)
+	m["audio_staged_at"] = 100.0
+	check(false)
+	m["audio_staged_at"] = 100.1
+	check(true)
+	delete(m, "audio_uri")
+	check(false)
 }

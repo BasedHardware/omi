@@ -180,6 +180,25 @@ As built, three details of the admission:
 
 `actionitemstore` holds admission and vector reconciliation. Parity wires it to a local vector fixture and drains the real queue before measuring Firestore. The remaining production worker wiring is in [the effects request](requests/effects-job-family.md).
 
+### Action-item vector effects
+
+The optional Pinecone adapter has no production binding.
+
+The index uses namespace `ns4`, IDs of the form `<uid>-ai-<item>`, and Unix seconds
+for creation time. Queries request metadata and keep matching owner IDs with scores
+of at least 0.3. An injected embedder receives an operation ID and the text.
+
+#### Vector recovery
+
+| Interruption | Recovery |
+| --- | --- |
+| Embedding fails before upsert | The worker receives an error and can retry the same operation ID. |
+| A batch fails after some writes | Reconciliation reads current state under the guard and replaces or deletes the same vector IDs. |
+| A lease has ended | Reconciliation refuses the call before asking for an embedding. |
+
+Before enabling writes, the deployment must provide the owner deletion fence for
+late remote commits and an embedding source that honors operation IDs.
+
 ## Crash and race table
 
 | Step or interleaving | Durable at that point | Who finishes | What a retry sees | What a concurrent account deletion sees |

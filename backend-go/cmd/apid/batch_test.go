@@ -212,7 +212,13 @@ func testBatchHTTP(t *testing.T, wantAuth []string, wantSHA string) {
 	apidRequest(t, client, "GET", base+feed, admin+uid, 200)
 	bench.Mark(t, uid, map[string]any{"wipe_status": "running"})
 	apidRequest(t, client, "GET", base+feed, admin+uid, 403)
-	apidRequest(t, client, "GET", base+"/v1/apps", "", 401)
+	// backend/utils/other/endpoints.py distinguishes absent and invalid credentials.
+	for token, detail := range map[string]string{"": "Authorization header not found", "malformed": "Invalid authorization token"} {
+		body := apidRequest(t, client, "GET", base+"/v1/apps", token, 401)
+		if string(bytes.TrimSpace(body)) != `{"detail":"`+detail+`"}` {
+			t.Errorf("unexpected authorization refusal: %s", body)
+		}
+	}
 	apidRequest(t, client, "GET", base+"/v1/candidates/control", "", 404)
 	apidRequest(t, client, "POST", base+"/v1/apps", "", 405)
 	apidRequest(t, client, "DELETE", base+"/v1/apps/example", "", 405)
@@ -276,6 +282,10 @@ func TestCombinedHTTP(t *testing.T) {
 	t.Setenv("ADMIN_KEY", admin)
 	t.Setenv("ADMIN_KEY_AUTH_ENABLED", "true")
 	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	keys, token := firebaseFixture(t, os.Getenv("FIRESTORE_PROJECT"), uid)
+	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
+	t.Setenv("REVIEW_SURFACE_MODE", "off")
+	t.Setenv("SPACES_SYNC_API_ENABLED", "false")
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
 			if mode == "all" {
@@ -295,6 +305,22 @@ func TestCombinedHTTP(t *testing.T) {
 			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)
 			base := "http://" + api.String()
 			apidRequest(t, client, "GET", base+"/v1/candidates/control", "", 401)
+			for _, tc := range []struct {
+				path   string
+				status int
+				want   string
+			}{
+				{"/v1/users/me/llm-usage/total", 200, `"total_cost_usd":0.0`},
+				{"/v1/entities?type=project", 404, `"detail":"review_surface_disabled"`},
+				{"/v1/review/changes", 404, `"detail":"review_surface_disabled"`},
+				{"/v1/review/open-loops", 404, `"detail":"review_surface_disabled"`},
+				{"/v1/spaces/demo/changes", 503, `"code":"spaces_sync_api_disabled"`},
+			} {
+				got := apidRequest(t, client, "GET", base+tc.path, token, tc.status)
+				if !bytes.Contains(got, []byte(tc.want)) {
+					t.Errorf("%s: got %s", tc.path, got)
+				}
+			}
 			want, readStatus := 401, 200
 			if mode == "read-only" {
 				want, readStatus = 404, 404
@@ -306,6 +332,17 @@ func TestCombinedHTTP(t *testing.T) {
 				if !bytes.Contains(metrics, []byte("apid_emulator_activity_total 1\n")) {
 					t.Fatal("expected one activity admission")
 				}
+			}
+			if mode == "all" {
+				if got := apidRequest(t, client, "GET", base+"/v1/action-items/search?query=fixture", token, 200); strings.TrimSpace(string(got)) != `{"action_items":[]}` {
+					t.Fatalf("offline search: %s", got)
+				}
+				if got := apidRequest(t, client, "GET", base+"/v1/messaging/links", token, 200); bytes.Count(got, []byte("channel_disabled")) != 3 || !bytes.Contains(got, []byte(`"links":[]`)) {
+					t.Fatalf("disabled channels: %s", got)
+				}
+			}
+			if got := apidRequest(t, client, "GET", base+"/v2/desktop/releases/example", "", 422); !bytes.Contains(got, []byte(`"loc":["header","secret-key"]`)) {
+				t.Fatalf("required release header: %s", got)
 			}
 			apidRequest(t, client, "POST", base+"/v1/candidates/example/reject", "", want)
 		})
@@ -360,6 +397,22 @@ func TestFirestoreOnlyReadinessWithoutRedis(t *testing.T) {
 			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)
 			if (b.redis != nil) != (port != "") {
 				t.Error("unexpected optional rate limiter configuration")
+			}
+		})
+	}
+}
+func TestFixtureRequiresDemoEmulator(t *testing.T) {
+	keys, _ := firebaseFixture(t, "demo-proof", "owner")
+	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
+	for name, tc := range map[string]struct{ project, host string }{
+		"no emulator": {"demo-proof", ""}, "non-demo project": {"ordinary", "127.0.0.1:18089"}, "remote emulator": {"demo-proof", "192.0.2.1:18089"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("FIRESTORE_PROJECT", tc.project)
+			t.Setenv("FIRESTORE_EMULATOR_HOST", tc.host)
+			_, err := new(batch).server(t.Context(), options{}, nil)
+			if err == nil || !strings.Contains(err.Error(), "APID_FIREBASE_JWKS_FILE") {
+				t.Fatalf("fixture startup error = %v", err)
 			}
 		})
 	}

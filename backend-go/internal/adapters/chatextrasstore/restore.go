@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -121,8 +122,8 @@ func restoreSnapshot(tx *docstore.Tx, uid string, ref docstore.Ref, data row, i 
 			return false, e
 		}
 	}
-	if i.Kind == "conversation" && (before["user_title"] != nil || before["user_overview"] != nil) {
-		data["summary_due_at"] = nil
+	if i.Kind == "conversation" {
+		restoreSummary(data)
 	}
 	return true, tx.Set(ref, data)
 }
@@ -198,4 +199,69 @@ func normalizeTask(data row) {
 			data[k] = stamp.UTC().Format(layout + "-07:00")
 		}
 	}
+}
+
+// restoreSummary runs after the reversible fields have been restored. Undo
+// preserves the original acceptance clock, even when its deadline has passed.
+func restoreSummary(d row) {
+	if d["user_title"] != nil || d["user_overview"] != nil {
+		d["summary_due_at"] = nil
+		return
+	}
+	if d["summary_due_at"] != nil || !summaryEligible(d) {
+		return
+	}
+	switch d["summary_first_pending_at"].(type) {
+	case int64, float64:
+		accepted := number(d["summary_first_pending_at"])
+		deadline := number(value[row](d["first_summary_policy"])["first_summary_deadline_seconds"])
+		if !(deadline > 0) {
+			deadline = 120
+		}
+		if due := accepted + deadline; !math.IsNaN(due) && !math.IsInf(due, 0) {
+			d["summary_due_at"] = due
+		}
+	}
+}
+
+func summaryEligible(d row) bool {
+	if d["status"] != "completed" || d["processing_state"] == "local_pending" || d["summary_completed_at"] != nil {
+		return false
+	}
+	for _, k := range []string{"deleted", "discarded", "is_locked", "deferred", "terminal_no_derived_effects", "client_processing", "summary_output_present"} {
+		if d[k] == true {
+			return false
+		}
+	}
+	if level, ok := d["data_protection_level"]; ok && level != "standard" && level != "enhanced" {
+		return false
+	}
+	if d["summary_title_provenance"] != "server_minimum" {
+		return false
+	}
+	decision := value[row](d["relevance_decision"])
+	if decision["verdict"] == "keep" && decision["decided_by"] == "rule" && decision["reason"] == "content_below_floor" {
+		return false
+	}
+	switch d["summary_blocked_reason"] {
+	case "blocked_byok", "empty_output_exhausted", "empty_output_lifetime_exhausted":
+		return false
+	}
+	return summaryOwner(d)
+}
+
+func summaryOwner(d row) bool {
+	switch d["finalization_status"] {
+	case "queued", "leased", "blocked_byok":
+		return false
+	}
+	engine, pinned := d["finalization_engine"]
+	_, epoch := d["finalization_owner_epoch"]
+	if pinned || epoch {
+		if engine != "python" || value[int64](d["finalization_owner_epoch"]) <= 0 {
+			return false
+		}
+	}
+	// Do not enroll debt owned by a finalizer.
+	return d["finalization_job_id"] == nil || d["finalization_job_id"] == ""
 }

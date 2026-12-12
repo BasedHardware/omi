@@ -96,13 +96,14 @@ void main() {
     wire.GeneratedCancelFlowOfferResponse? answer, {
     Brightness brightness = Brightness.light,
     String Function(AppLocalizations l10n)? reason,
+    bool acceptOk = true,
   }) async {
     await pumpRenderApp(
       tester,
       CancelSubscriptionFlow(
         loadOffer: () async => null,
         loadTestOffer: (_) async => answer,
-        acceptTestOffer: (_) async => true,
+        acceptTestOffer: (_) async => acceptOk,
       ),
       brightness: brightness,
       includeDefaultProviders: false,
@@ -151,18 +152,30 @@ void main() {
       await captureRenderFrame(tester, 'cancel-flow-confirm-paid-yearly-$tone');
     });
 
+    final moreDays = wire.GeneratedCancelFlowOfferResponse(
+      experiment: 'cancel-flow-offer',
+      arm: 'offer',
+      offer: 'trial_extension',
+      group: 'monthly_trial',
+      extensionDays: 14,
+      trialEnd: _s(_trialEnd.add(const Duration(days: 14))),
+      currency: 'usd',
+    );
+
     testWidgets('trial, another reason, $tone', (tester) async {
-      final answer = wire.GeneratedCancelFlowOfferResponse(
-        experiment: 'cancel-flow-offer',
-        arm: 'offer',
-        offer: 'trial_extension',
-        group: 'monthly_trial',
-        extensionDays: 14,
-        trialEnd: _s(_trialEnd.add(const Duration(days: 14))),
-        currency: 'usd',
-      );
-      await lastStep(tester, _trial(), answer, brightness: brightness, reason: (l) => l.cancelReasonNotUsing);
+      await lastStep(tester, _trial(), moreDays, brightness: brightness, reason: (l) => l.cancelReasonNotUsing);
       await captureRenderFrame(tester, 'cancel-flow-offer-more-days-$tone');
+    });
+
+    testWidgets('trial, another reason, the accept fails, $tone', (tester) async {
+      await lastStep(tester, _trial(), moreDays,
+          brightness: brightness, reason: (l) => l.cancelReasonNotUsing, acceptOk: false);
+      await tester.tap(find.byKey(const ValueKey('cancel_flow_offer_accept')));
+      await settleRenderFrames(tester, frames: 10);
+      // The failure is a line above the buttons; nothing floats over Cancel Subscription.
+      expect(find.byKey(const ValueKey('cancel_step_error')), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await captureRenderFrame(tester, 'cancel-flow-offer-failed-$tone');
     });
   }
 }

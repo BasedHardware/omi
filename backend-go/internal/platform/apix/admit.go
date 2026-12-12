@@ -181,6 +181,17 @@ func (x *exchange) limitKey(subject RateSubject) string {
 	return ""
 }
 
+type streamContextKey struct{}
+
+// StreamContext is the lifetime of an upstream opened before committing headers.
+// The opener must still honor the handler context until the first event arrives.
+func StreamContext(ctx context.Context) context.Context {
+	if stream, ok := ctx.Value(streamContextKey{}).(context.Context); ok {
+		return stream
+	}
+	return ctx
+}
+
 // stream writes a streamed response. Its headers go out first; from then on the status
 // cannot change, so a failure is recorded in the reason alone.
 func (x *exchange) stream(request context.Context, out Output, status int, reason Reason) {
@@ -193,6 +204,10 @@ func (x *exchange) stream(request context.Context, out Output, status int, reaso
 
 	ctx, cancel := context.WithTimeout(request, x.s.cfg.StreamMax)
 	defer cancel()
+	if x.cancelStream != nil {
+		stop := context.AfterFunc(ctx, x.cancelStream)
+		defer stop()
+	}
 	x.connectionDeadline(ctx, 0)
 	controller := http.NewResponseController(x.w)
 	writer := streamWriter{w: x.w, flush: controller.Flush}

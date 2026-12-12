@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -75,6 +76,19 @@ func TestParseFrameDecodesEveryInboundOpcode(t *testing.T) {
 	f, err = ParseFrame(opFrame(OpSpeakerSample, `{"person_id":"p","conversation_id":"c"}`))
 	if err != nil || f.SpeakerSample.Queued {
 		t.Fatalf("speaker without segments must parse and not queue: %+v, %v", f, err)
+	}
+}
+
+func TestTranscriptBoundsMatchBackendSyncRoute(t *testing.T) {
+	t.Parallel()
+	validSegments := `{"segments":[` + strings.TrimSuffix(strings.Repeat(`{},`, maxTranscriptSegments), ",") + `]}`
+	frame, err := ParseFrame(opFrame(OpTranscript, validSegments))
+	if err != nil || len(frame.Transcript.Segments) != maxTranscriptSegments {
+		t.Fatalf("max-size transcript = %d segments, %v", len(frame.Transcript.Segments), err)
+	}
+	tooMany := `{"segments":[` + strings.TrimSuffix(strings.Repeat(`{},`, maxTranscriptSegments+1), ",") + `]}`
+	if _, err := ParseFrame(opFrame(OpTranscript, tooMany)); !errors.Is(err, ErrProtocol) {
+		t.Fatalf("transcript with %d segments: err = %v, want ErrProtocol", maxTranscriptSegments+1, err)
 	}
 }
 

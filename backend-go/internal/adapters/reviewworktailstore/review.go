@@ -185,9 +185,9 @@ func (s *Store) answer(ctx context.Context, c apix.Call, q request) (doc, error)
 	}
 	if decision == nil {
 		if strings.HasPrefix(q.ID, "task:") {
-			err = s.invalidate(ctx, c)
+			s.invalidate(ctx, c)
 		}
-		return out, err
+		return out, nil
 	}
 	applied, applyErr := s.effects.Resolve(ctx, c, *decision)
 	failed := applyErr != nil

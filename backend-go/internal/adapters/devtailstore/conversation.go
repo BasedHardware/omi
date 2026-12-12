@@ -21,6 +21,8 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 	}
 	now := s.Clock.Now().UTC()
 	var result doc
+	initial := c.Operation("cleanup-" + w.ID)
+	var cleanupID string
 	owner := c.Tenant()
 	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		var row, marker doc
@@ -32,6 +34,10 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 		if e != nil {
 			return e
 		}
+		if gone && !found && w.Method == remove && text(marker["cleanup_pending"]) != "" {
+			cleanupID = text(marker["cleanup_pending"])
+			return nil
+		}
 		if !found || gone || row["deleted"] == true {
 			return devtail.Refuse(404, "Conversation not found")
 		}
@@ -39,11 +45,8 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 			return devtail.Refuse(402, "A paid plan is required to access this conversation.")
 		}
 		if w.Method == remove {
-			payload := doc{"conversation_id": w.ID, "deleted_at": now, "created_at": row["created_at"], "client_session_id": nested(row, "external_data")["from_segments_client_session_id"]}
-			if e = tx.Create(tomb, payload); e != nil {
-				return e
-			}
-			return tx.Delete(ref)
+			cleanupID = initial
+			return tombstoneConversation(tx, ref, tomb, row, w.ID, cleanupID, now)
 		}
 		result, e = patchConversation(tx, owner, ref, row, w, now)
 		return e
@@ -54,18 +57,30 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 	if w.Method != remove {
 		return result, nil
 	}
-	return s.cleanup(ctx, c, w.ID)
+	if err = s.cleanup(ctx, c, w.ID, cleanupID); err != nil {
+		return nil, err
+	}
+	return s.finishDelete(ctx, c, tomb, cleanupID, true)
 }
-func (s *Store) cleanup(ctx context.Context, c apix.Call, id string) (doc, error) {
+
+func tombstoneConversation(tx *docstore.Tx, ref, tomb docstore.Ref, row doc, id, op string, now time.Time) error {
+	payload := doc{"cleanup_pending": op, "conversation_id": id, "deleted_at": now, "created_at": row["created_at"], "client_session_id": nested(row, "external_data")["from_segments_client_session_id"]}
+	if err := tx.Create(tomb, payload); err != nil {
+		return err
+	}
+	return tx.Delete(ref)
+}
+
+func (s *Store) cleanup(ctx context.Context, c apix.Call, id, op string) error {
 	for i, step := range []func(context.Context, apix.Call, string, string) error{s.Objects.DeleteEvidence, s.Index.DeleteConversation, s.Index.DeleteTranscriptChunks} {
 		if err := c.Err(); err != nil {
-			return nil, err
+			return err
 		}
-		if err := step(ctx, c, c.Operation([]string{"evidence", "summary", "chunks"}[i]), id); err != nil {
-			return nil, err
+		if err := step(ctx, c, op+[]string{"-evidence", "-summary", "-chunks"}[i], id); err != nil {
+			return err
 		}
 	}
-	return success(), nil
+	return nil
 }
 
 func patchConversation(tx *docstore.Tx, uid string, ref docstore.Ref, row doc, w devtail.Change, now time.Time) (doc, error) {
