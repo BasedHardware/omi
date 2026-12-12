@@ -49,7 +49,10 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  /// Firebase's auth client. Tests stand in for it here.
+  @visibleForTesting
+  FirebaseAuth get firebaseAuth => FirebaseAuth.instance;
+  FirebaseAuth get _auth => firebaseAuth;
 
   User? user;
   String? authToken;
@@ -313,9 +316,13 @@ class AuthenticationProvider extends BaseProvider {
     }
   }
 
+  /// Asks for the signed-in user's ID token. Tests stand in for the token service here.
+  @visibleForTesting
+  Future<String?> requestIdToken() => AuthService.instance.getIdToken();
+
   Future<String?> _getIdToken() async {
     try {
-      final token = await AuthService.instance.getIdToken();
+      final token = await requestIdToken();
 
       Logger.debug('Firebase token retrieved successfully');
       return token;
@@ -339,7 +346,7 @@ class AuthenticationProvider extends BaseProvider {
     if (token != null) {
       User currentUser;
       try {
-        currentUser = FirebaseAuth.instance.currentUser!;
+        currentUser = _auth.currentUser!;
       } catch (e, stackTrace) {
         AppSnackbar.showSnackbarError(
           globalNavigatorKey.currentContext?.l10n.authUnexpectedErrorFirebase ??
@@ -374,6 +381,8 @@ class AuthenticationProvider extends BaseProvider {
       }
       notifyListeners();
       onSignIn();
+      // The one success signal for a sign-in: the Firebase user, the token and the app's own step are all done.
+      reportSignInCompleted(authProvider);
     } else {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.authUnexpectedError ?? 'Unexpected error signing in, please try again',

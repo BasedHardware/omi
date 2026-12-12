@@ -254,6 +254,22 @@ final class SignInFailureDetail extends RegisteredEvent {
   Map<String, Object> get properties => {"provider": provider.wireName, "error_code": errorCode.wireName};
 }
 
+enum SignInCompletedProvider {
+  apple("apple"),
+  google("google");
+  const SignInCompletedProvider(this.wireName);
+  final String wireName;
+}
+
+final class SignInCompleted extends RegisteredEvent {
+  const SignInCompleted({required this.provider});
+  final SignInCompletedProvider provider;
+  @override
+  String get wireName => "Sign In Completed";
+  @override
+  Map<String, Object> get properties => {"provider": provider.wireName};
+}
+
 enum OnboardingPermissionResultPermission {
   notifications("notifications"),
   location("location"),

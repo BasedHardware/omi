@@ -9,6 +9,7 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Sign In Started',
     'Sign In Failed',
     'Sign In Failure Detail',
+    'Sign In Completed',
     'Onboarding Permission Result',
     'Device Pairing Blocked',
     'Device Scan Empty',

@@ -4,6 +4,7 @@ import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
@@ -136,6 +137,21 @@ void main() {
     expect(adapter.propertiesAt(12), containsPair('permanently_denied', false));
     expect(adapter.propertiesAt(13), containsPair('reason', 'no_adapter'));
     expect(adapter.propertiesAt(14), containsPair('reason', 'scanner_unavailable'));
+  });
+
+  test('a completed sign-in reports its provider; a provider outside the registry reports nothing', () async {
+    final adapter = _RecordingAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+
+    reportSignInCompleted('apple');
+    reportSignInCompleted('google');
+    reportSignInCompleted('local_dev');
+    await AnalyticsManager.flushPending(force: true);
+
+    expect(adapter.names, ['Sign In Completed', 'Sign In Completed']);
+    expect(adapter.propertiesAt(0), containsPair('provider', 'apple'));
+    expect(adapter.propertiesAt(1), containsPair('provider', 'google'));
   });
 
   test('a real Apple failure reports its class and its Apple code; a plain cancel reports only the class', () async {

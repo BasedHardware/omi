@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 
 SignInStartedProvider? signInProvider(String provider) {
   return switch (provider) {
@@ -12,6 +13,17 @@ SignInStartedProvider? signInProvider(String provider) {
     'google' => SignInStartedProvider.google,
     _ => null,
   };
+}
+
+/// Sends `Sign In Completed`. Call only after the sign-in has finished. Providers outside the
+/// registry (local dev) send nothing.
+void reportSignInCompleted(String provider) {
+  final value = switch (provider) {
+    'apple' => SignInCompletedProvider.apple,
+    'google' => SignInCompletedProvider.google,
+    _ => null,
+  };
+  if (value != null) const TypedEvents().emit(SignInCompleted(provider: value));
 }
 
 SignInFailedProvider? signInFailedProvider(String provider) {
