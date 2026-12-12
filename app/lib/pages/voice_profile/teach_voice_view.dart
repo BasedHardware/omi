@@ -98,6 +98,17 @@ class TeachVoiceView extends StatefulWidget {
   /// How long "Got your voice" shows before the step moves on by itself.
   static const autoAdvanceDelay = Duration(milliseconds: 1200);
 
+  static const _demoScript = 'Hey Omi, so this week I am mostly fixing our onboarding flow, starting with pairing, '
+      'and on the weekend I play a lot of Hearthstone Battlegrounds with friends.';
+
+  /// The shared capture factory used by the classic and guided first-memory steps.
+  static ActivationCapture createDefaultCapture(BuildContext context, {bool standalone = false}) {
+    if (DemoActivationCapture.enabled) {
+      return DemoActivationCapture(script: _demoScript, result: const ActivationResult(transcript: ''));
+    }
+    return PipelineActivationCapture(context, expectDevice: true, standalone: standalone);
+  }
+
   @override
   State<TeachVoiceView> createState() => _TeachVoiceViewState();
 }
@@ -108,14 +119,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   late final ActivationCapture _capture = widget.capture ?? _defaultCapture();
 
   ActivationCapture _defaultCapture() {
-    if (DemoActivationCapture.enabled) {
-      return DemoActivationCapture(script: _demoScript, result: const ActivationResult(transcript: ''));
-    }
-    return PipelineActivationCapture(
-      context,
-      expectDevice: true,
-      standalone: widget.standalone,
-    );
+    return TeachVoiceView.createDefaultCapture(context, standalone: widget.standalone);
   }
 
   _Phase _phase = _Phase.starting;
@@ -126,9 +130,6 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   late final ValueListenable<double>? _voiceGoal =
       _learnsVoice && _capture is VoiceSampleProgress ? (_capture as VoiceSampleProgress).voiceProgress : null;
   Timer? _autoAdvance;
-
-  static const _demoScript = 'Hey Omi, so this week I am mostly fixing our onboarding flow, starting with pairing, '
-      'and on the weekend I play a lot of Hearthstone Battlegrounds with friends.';
 
   @override
   void initState() {

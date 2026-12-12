@@ -30500,6 +30500,198 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Project'**
   String get taskProjectPickerTitle;
+
+  /// Small label above the guided first-memory welcome title: how long the 3 questions take
+  ///
+  /// In en, this message translates to:
+  /// **'About a minute'**
+  String get guidedFirstMemoryAboutMinute;
+
+  /// Welcome title of the guided first memory in onboarding; Omi is the product name
+  ///
+  /// In en, this message translates to:
+  /// **'Let’s see Omi remember you.'**
+  String get guidedFirstMemoryWelcomeTitle;
+
+  /// Welcome body: two questions are answered by speaking to the Omi pendant, one by tapping
+  ///
+  /// In en, this message translates to:
+  /// **'3 quick questions: two out loud to your Omi, one tap. Then see what Omi saved.'**
+  String get guidedFirstMemoryWelcomeBody;
+
+  /// Welcome list item 2 (short form of the chips question)
+  ///
+  /// In en, this message translates to:
+  /// **'What should Omi help with?'**
+  String get guidedFirstMemoryListHelp;
+
+  /// Welcome list item 3
+  ///
+  /// In en, this message translates to:
+  /// **'One thing for Omi to remember'**
+  String get guidedFirstMemoryListRemember;
+
+  /// Small tag next to a welcome list item answered by speaking
+  ///
+  /// In en, this message translates to:
+  /// **'Say it'**
+  String get guidedFirstMemoryTagSay;
+
+  /// Small tag next to a welcome list item answered by tapping
+  ///
+  /// In en, this message translates to:
+  /// **'Tap'**
+  String get guidedFirstMemoryTagTap;
+
+  /// Welcome note; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo
+  ///
+  /// In en, this message translates to:
+  /// **'Omi starts listening when you tap Let’s Go.'**
+  String get guidedFirstMemoryStartsListening;
+
+  /// Primary button on the welcome screen; starts listening
+  ///
+  /// In en, this message translates to:
+  /// **'Let’s Go'**
+  String get guidedFirstMemoryLetsGo;
+
+  /// Question progress, e.g. 1 of 3
+  ///
+  /// In en, this message translates to:
+  /// **'{current} of {total}'**
+  String guidedFirstMemoryStepCount(int current, int total);
+
+  /// Question 1 title and welcome list item 1: Omi asking the person's preferred name; friendly, informal
+  ///
+  /// In en, this message translates to:
+  /// **'What should I call you?'**
+  String get guidedFirstMemoryNameQuestion;
+
+  /// Guided first memory, question 1: reassurance under the example sentence.
+  ///
+  /// In en, this message translates to:
+  /// **'Any name or nickname works.'**
+  String get guidedFirstMemoryNameHint;
+
+  /// Label above the live words while Omi listens; calm, no pressure
+  ///
+  /// In en, this message translates to:
+  /// **'Listening… take your time.'**
+  String get guidedFirstMemoryListening;
+
+  /// Question 2 title, answered by tapping chips
+  ///
+  /// In en, this message translates to:
+  /// **'What should Omi help you with?'**
+  String get guidedFirstMemoryHelpQuestion;
+
+  /// Question 2 hint
+  ///
+  /// In en, this message translates to:
+  /// **'Pick as many as you like, then tap Next.'**
+  String get guidedFirstMemoryPickHint;
+
+  /// Chip: upcoming plans
+  ///
+  /// In en, this message translates to:
+  /// **'Plans'**
+  String get guidedFirstMemoryChipPlans;
+
+  /// Chip: things the person does not want to forget
+  ///
+  /// In en, this message translates to:
+  /// **'Things to remember'**
+  String get guidedFirstMemoryChipRemember;
+
+  /// Lead-in before two spoken example answers
+  ///
+  /// In en, this message translates to:
+  /// **'Say it out loud, like:'**
+  String get guidedFirstMemorySayItLike;
+
+  /// Reassurance under the examples
+  ///
+  /// In en, this message translates to:
+  /// **'Anything small works.'**
+  String get guidedFirstMemoryAnythingSmall;
+
+  /// Question 3 when the person picked Tasks
+  ///
+  /// In en, this message translates to:
+  /// **'What’s one thing you need to do?'**
+  String get guidedFirstMemoryTasksQuestion;
+
+  /// Two example spoken answers, each on its own line, in the locale's quotation marks; adapt to everyday local equivalents if needed
+  ///
+  /// In en, this message translates to:
+  /// **'“I need to call the plumber.”\n“I need to buy milk.”'**
+  String get guidedFirstMemoryTasksExamples;
+
+  /// Question 3 when the person picked Plans
+  ///
+  /// In en, this message translates to:
+  /// **'What’s one plan coming up?'**
+  String get guidedFirstMemoryPlansQuestion;
+
+  /// Two example spoken answers, each on its own line; Maya is a person's name, keep it
+  ///
+  /// In en, this message translates to:
+  /// **'“I’m meeting a friend for coffee on Tuesday.”\n“Dinner with Maya on Saturday.”'**
+  String get guidedFirstMemoryPlansExamples;
+
+  /// Question 3 when the person picked Things to remember
+  ///
+  /// In en, this message translates to:
+  /// **'What’s one thing you don’t want to forget?'**
+  String get guidedFirstMemoryRememberQuestion;
+
+  /// Two example spoken answers, each on its own line; level 3 of a parking garage
+  ///
+  /// In en, this message translates to:
+  /// **'“Maya’s birthday is on Sunday.”\n“I parked on level 3.”'**
+  String get guidedFirstMemoryRememberExamples;
+
+  /// Question 3 when the person picked Goals
+  ///
+  /// In en, this message translates to:
+  /// **'What’s one goal you’re working on?'**
+  String get guidedFirstMemoryGoalsQuestion;
+
+  /// Two example spoken answers, each on its own line
+  ///
+  /// In en, this message translates to:
+  /// **'“I want to read more this month.”\n“I want to learn to cook.”'**
+  String get guidedFirstMemoryGoalsExamples;
+
+  /// Question 3 when the person picked no chip
+  ///
+  /// In en, this message translates to:
+  /// **'What’s one thing you’re doing this week?'**
+  String get guidedFirstMemoryWeekQuestion;
+
+  /// Two example spoken answers, each on its own line
+  ///
+  /// In en, this message translates to:
+  /// **'“I’m visiting my sister on Saturday.”\n“I have a test on Friday.”'**
+  String get guidedFirstMemoryWeekExamples;
+
+  /// Backup question shown once if the person skips question 3; light and easy
+  ///
+  /// In en, this message translates to:
+  /// **'Quick one instead: what’s your favorite food?'**
+  String get guidedFirstMemoryFoodQuestion;
+
+  /// Two example spoken answers, each on its own line
+  ///
+  /// In en, this message translates to:
+  /// **'“I love pizza.”\n“Anything spicy.”'**
+  String get guidedFirstMemoryFoodExamples;
+
+  /// Guided first memory, question 1: an example sentence the user can say out loud, in the locale's quote marks. {name} is the account's first name, or a blank line (___) when there is none.
+  ///
+  /// In en, this message translates to:
+  /// **'“You can call me {name}.”'**
+  String guidedFirstMemoryNameExample(String name);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

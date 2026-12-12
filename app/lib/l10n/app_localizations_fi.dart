@@ -17495,4 +17495,106 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekti';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Noin minuutti';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Katsotaan, miten Omi muistaa sinut.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 nopeaa kysymystä: kaksi ääneen Omillesi, yksi napauttamalla. Sitten näet, mitä Omi tallensi.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Missä Omi auttaa?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Yksi asia Omin muistettavaksi';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Sano';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Napauta';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi alkaa kuunnella, kun napautat ”Aloitetaan”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Aloitetaan';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current/$total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Miksi saan kutsua sinua?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Mikä tahansa nimi tai lempinimi käy.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Kuuntelee… ota rauhassa.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Missä Omi auttaa sinua?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Valitse niin monta kuin haluat ja napauta ”Seuraava”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Suunnitelmat';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Muistettavat asiat';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Sano se ääneen, esimerkiksi:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Pienikin asia käy.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Mikä on yksi asia, joka sinun pitää tehdä?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '”Minun pitää soittaa putkimiehelle.”\n”Minun pitää ostaa maitoa.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Mikä suunnitelma sinulla on tulossa?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '”Tiistaina menen kahville ystävän kanssa.”\n”Illallinen Mayan kanssa lauantaina.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Mikä on yksi asia, jota et halua unohtaa?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '”Mayan syntymäpäivä on sunnuntaina.”\n”Pysäköin tasolle 3.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Mitä tavoitetta kohti teet töitä?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '”Haluan lukea enemmän tässä kuussa.”\n”Haluan oppia kokkaamaan.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Mitä teet tällä viikolla?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '”Lauantaina käyn siskoni luona.”\n”Perjantaina minulla on koe.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Sitten nopea kysymys: mikä on lempiruokasi?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '”Rakastan pizzaa.”\n”Kaikki tulinen.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '”Voit kutsua minua nimellä $name.”';
+  }
 }

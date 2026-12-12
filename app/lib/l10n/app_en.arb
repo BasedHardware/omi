@@ -21774,5 +21774,146 @@
     "taskProjectPickerTitle": "Project",
     "@taskProjectPickerTitle": {
         "description": "Title of project picker used from task editor."
+    },
+    "guidedFirstMemoryAboutMinute": "About a minute",
+    "@guidedFirstMemoryAboutMinute": {
+        "description": "Small label above the guided first-memory welcome title: how long the 3 questions take"
+    },
+    "guidedFirstMemoryWelcomeTitle": "Let’s see Omi remember you.",
+    "@guidedFirstMemoryWelcomeTitle": {
+        "description": "Welcome title of the guided first memory in onboarding; Omi is the product name"
+    },
+    "guidedFirstMemoryWelcomeBody": "3 quick questions: two out loud to your Omi, one tap. Then see what Omi saved.",
+    "@guidedFirstMemoryWelcomeBody": {
+        "description": "Welcome body: two questions are answered by speaking to the Omi pendant, one by tapping"
+    },
+    "guidedFirstMemoryListHelp": "What should Omi help with?",
+    "@guidedFirstMemoryListHelp": {
+        "description": "Welcome list item 2 (short form of the chips question)"
+    },
+    "guidedFirstMemoryListRemember": "One thing for Omi to remember",
+    "@guidedFirstMemoryListRemember": {
+        "description": "Welcome list item 3"
+    },
+    "guidedFirstMemoryTagSay": "Say it",
+    "@guidedFirstMemoryTagSay": {
+        "description": "Small tag next to a welcome list item answered by speaking"
+    },
+    "guidedFirstMemoryTagTap": "Tap",
+    "@guidedFirstMemoryTagTap": {
+        "description": "Small tag next to a welcome list item answered by tapping"
+    },
+    "guidedFirstMemoryStartsListening": "Omi starts listening when you tap Let’s Go.",
+    "@guidedFirstMemoryStartsListening": {
+        "description": "Welcome note; 'Let’s Go' must match the translation of guidedFirstMemoryLetsGo"
+    },
+    "guidedFirstMemoryLetsGo": "Let’s Go",
+    "@guidedFirstMemoryLetsGo": {
+        "description": "Primary button on the welcome screen; starts listening"
+    },
+    "guidedFirstMemoryStepCount": "{current} of {total}",
+    "@guidedFirstMemoryStepCount": {
+        "description": "Question progress, e.g. 1 of 3",
+        "placeholders": {
+            "current": {
+                "type": "int"
+            },
+            "total": {
+                "type": "int"
+            }
+        }
+    },
+    "guidedFirstMemoryNameQuestion": "What should I call you?",
+    "@guidedFirstMemoryNameQuestion": {
+        "description": "Question 1 title and welcome list item 1: Omi asking the person's preferred name; friendly, informal"
+    },
+    "guidedFirstMemoryNameHint": "Any name or nickname works.",
+    "@guidedFirstMemoryNameHint": {
+        "description": "Guided first memory, question 1: reassurance under the example sentence."
+    },
+    "guidedFirstMemoryListening": "Listening… take your time.",
+    "@guidedFirstMemoryListening": {
+        "description": "Label above the live words while Omi listens; calm, no pressure"
+    },
+    "guidedFirstMemoryHelpQuestion": "What should Omi help you with?",
+    "@guidedFirstMemoryHelpQuestion": {
+        "description": "Question 2 title, answered by tapping chips"
+    },
+    "guidedFirstMemoryPickHint": "Pick as many as you like, then tap Next.",
+    "@guidedFirstMemoryPickHint": {
+        "description": "Question 2 hint"
+    },
+    "guidedFirstMemoryChipPlans": "Plans",
+    "@guidedFirstMemoryChipPlans": {
+        "description": "Chip: upcoming plans"
+    },
+    "guidedFirstMemoryChipRemember": "Things to remember",
+    "@guidedFirstMemoryChipRemember": {
+        "description": "Chip: things the person does not want to forget"
+    },
+    "guidedFirstMemorySayItLike": "Say it out loud, like:",
+    "@guidedFirstMemorySayItLike": {
+        "description": "Lead-in before two spoken example answers"
+    },
+    "guidedFirstMemoryAnythingSmall": "Anything small works.",
+    "@guidedFirstMemoryAnythingSmall": {
+        "description": "Reassurance under the examples"
+    },
+    "guidedFirstMemoryTasksQuestion": "What’s one thing you need to do?",
+    "@guidedFirstMemoryTasksQuestion": {
+        "description": "Question 3 when the person picked Tasks"
+    },
+    "guidedFirstMemoryTasksExamples": "“I need to call the plumber.”\n“I need to buy milk.”",
+    "@guidedFirstMemoryTasksExamples": {
+        "description": "Two example spoken answers, each on its own line, in the locale's quotation marks; adapt to everyday local equivalents if needed"
+    },
+    "guidedFirstMemoryPlansQuestion": "What’s one plan coming up?",
+    "@guidedFirstMemoryPlansQuestion": {
+        "description": "Question 3 when the person picked Plans"
+    },
+    "guidedFirstMemoryPlansExamples": "“I’m meeting a friend for coffee on Tuesday.”\n“Dinner with Maya on Saturday.”",
+    "@guidedFirstMemoryPlansExamples": {
+        "description": "Two example spoken answers, each on its own line; Maya is a person's name, keep it"
+    },
+    "guidedFirstMemoryRememberQuestion": "What’s one thing you don’t want to forget?",
+    "@guidedFirstMemoryRememberQuestion": {
+        "description": "Question 3 when the person picked Things to remember"
+    },
+    "guidedFirstMemoryRememberExamples": "“Maya’s birthday is on Sunday.”\n“I parked on level 3.”",
+    "@guidedFirstMemoryRememberExamples": {
+        "description": "Two example spoken answers, each on its own line; level 3 of a parking garage"
+    },
+    "guidedFirstMemoryGoalsQuestion": "What’s one goal you’re working on?",
+    "@guidedFirstMemoryGoalsQuestion": {
+        "description": "Question 3 when the person picked Goals"
+    },
+    "guidedFirstMemoryGoalsExamples": "“I want to read more this month.”\n“I want to learn to cook.”",
+    "@guidedFirstMemoryGoalsExamples": {
+        "description": "Two example spoken answers, each on its own line"
+    },
+    "guidedFirstMemoryWeekQuestion": "What’s one thing you’re doing this week?",
+    "@guidedFirstMemoryWeekQuestion": {
+        "description": "Question 3 when the person picked no chip"
+    },
+    "guidedFirstMemoryWeekExamples": "“I’m visiting my sister on Saturday.”\n“I have a test on Friday.”",
+    "@guidedFirstMemoryWeekExamples": {
+        "description": "Two example spoken answers, each on its own line"
+    },
+    "guidedFirstMemoryFoodQuestion": "Quick one instead: what’s your favorite food?",
+    "@guidedFirstMemoryFoodQuestion": {
+        "description": "Backup question shown once if the person skips question 3; light and easy"
+    },
+    "guidedFirstMemoryFoodExamples": "“I love pizza.”\n“Anything spicy.”",
+    "@guidedFirstMemoryFoodExamples": {
+        "description": "Two example spoken answers, each on its own line"
+    },
+    "guidedFirstMemoryNameExample": "“You can call me {name}.”",
+    "@guidedFirstMemoryNameExample": {
+        "description": "Guided first memory, question 1: an example sentence the user can say out loud, in the locale's quote marks. {name} is the account's first name, or a blank line (___) when there is none.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
     }
 }

@@ -17195,4 +17195,104 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => '项目';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => '大约一分钟';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => '来看看 Omi 如何记住你。';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody => '3 个小问题：两个对你的 Omi 说出来，一个点一下。然后看看 Omi 保存了什么。';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Omi 该帮你做什么？';
+
+  @override
+  String get guidedFirstMemoryListRemember => '一件让 Omi 记住的事';
+
+  @override
+  String get guidedFirstMemoryTagSay => '说出来';
+
+  @override
+  String get guidedFirstMemoryTagTap => '点一下';
+
+  @override
+  String get guidedFirstMemoryStartsListening => '点“开始吧”后，Omi 就开始听。';
+
+  @override
+  String get guidedFirstMemoryLetsGo => '开始吧';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '第 $current 个，共 $total 个';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => '我该怎么称呼你？';
+
+  @override
+  String get guidedFirstMemoryNameHint => '真名或昵称都可以。';
+
+  @override
+  String get guidedFirstMemoryListening => '正在听……慢慢说。';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => '你希望 Omi 帮你做什么？';
+
+  @override
+  String get guidedFirstMemoryPickHint => '想选几个都行，然后点“下一步”。';
+
+  @override
+  String get guidedFirstMemoryChipPlans => '计划';
+
+  @override
+  String get guidedFirstMemoryChipRemember => '要记住的事';
+
+  @override
+  String get guidedFirstMemorySayItLike => '大声说出来，比如：';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => '小事也可以。';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => '你有什么需要做的事？';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“我得给水管工打电话。”\n“我得买牛奶。”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => '你最近有什么安排？';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '“周二和朋友去喝咖啡。”\n“周六和 Maya 吃晚饭。”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => '有什么你不想忘记的事？';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Maya 的生日在周日。”\n“我把车停在 3 层。”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => '你最近在努力实现什么目标？';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“这个月我想多读点书。”\n“我想学做饭。”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => '你这周有什么安排？';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“周六去看我姐姐。”\n“周五我有个考试。”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => '那换个简单的：你最喜欢吃什么？';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“我爱吃披萨。”\n“辣的都行。”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“你可以叫我$name。”';
+  }
 }

@@ -17527,4 +17527,108 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projek';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Kira-kira seminit';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Mari lihat Omi mengingati anda.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 soalan ringkas: dua disebut kepada Omi anda, satu dengan ketik. Kemudian lihat apa yang disimpan Omi.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Omi patut bantu apa?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Satu perkara untuk diingati Omi';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Sebut';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Ketik';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi mula mendengar apabila anda ketik “Jom mula”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Jom mula';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current daripada $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Saya patut panggil anda apa?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Apa-apa nama atau nama panggilan pun boleh.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Sedang mendengar… ambil masa anda.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Omi patut bantu anda dengan apa?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Pilih seberapa banyak yang anda mahu, kemudian ketik “Seterusnya”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Rancangan';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Perkara untuk diingat';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Sebut dengan kuat, contohnya:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Apa-apa yang kecil pun boleh.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Apakah satu perkara yang perlu anda lakukan?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“Saya perlu telefon tukang paip.”\n“Saya perlu beli susu.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Apakah satu rancangan anda tidak lama lagi?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '“Selasa ini saya minum kopi dengan kawan.”\n“Makan malam dengan Maya pada hari Sabtu.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Apakah satu perkara yang anda tidak mahu lupa?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Hari jadi Maya pada hari Ahad.”\n“Saya letak kereta di aras 3.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Apakah satu matlamat yang sedang anda usahakan?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples =>
+      '“Saya mahu lebih banyak membaca bulan ini.”\n“Saya mahu belajar memasak.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Apa yang anda buat minggu ini?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples =>
+      '“Saya melawat kakak pada hari Sabtu.”\n“Saya ada ujian pada hari Jumaat.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Kalau begitu, soalan ringkas: apakah makanan kegemaran anda?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“Saya suka piza.”\n“Apa-apa yang pedas.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“Panggil saya $name.”';
+  }
 }

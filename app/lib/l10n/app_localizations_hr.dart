@@ -17528,4 +17528,105 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Otprilike minutu';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Da vidimo kako te Omi pamti.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 brza pitanja: dva naglas tvom Omiju, jedno dodirom. Zatim pogledaj što je Omi spremio.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'U čemu da Omi pomaže?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Jedna stvar koju Omi treba zapamtiti';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Reci';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Dodirni';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi počinje slušati kad dodirneš „Krenimo”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Krenimo';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current od $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Kako da te zovem?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Bilo koje ime ili nadimak je u redu.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Slušam… polako.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'U čemu da ti Omi pomaže?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Odaberi koliko želiš, pa dodirni „Dalje”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Planovi';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Stvari za zapamtiti';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Reci naglas, npr.:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Bilo što malo je u redu.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Koja je jedna stvar koju trebaš napraviti?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Moram nazvati vodoinstalatera.”\n„Moram kupiti mlijeko.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Koji plan ti je uskoro?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„U utorak idem na kavu s prijateljem.”\n„Večera s Mayom u subotu.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Koja je jedna stvar koju ne želiš zaboraviti?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Mayin rođendan je u nedjelju.”\n„Parkirao sam na razini 3.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Na kojem cilju radiš?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Želim više čitati ovaj mjesec.”\n„Želim naučiti kuhati.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Što radiš ovaj tjedan?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„U subotu idem k sestri.”\n„U petak imam test.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Onda brzo pitanje: koja ti je omiljena hrana?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Volim pizzu.”\n„Sve što je ljuto.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Možeš me zvati $name.”';
+  }
 }

@@ -17397,4 +17397,105 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'โปรเจกต์';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'ประมาณหนึ่งนาที';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'มาดูกันว่า Omi จำคุณได้อย่างไร';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 คำถามสั้นๆ: สองข้อพูดกับ Omi ของคุณ หนึ่งข้อแตะเลือก แล้วดูว่า Omi บันทึกอะไรไว้';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'ให้ Omi ช่วยเรื่องอะไร?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'หนึ่งเรื่องให้ Omi จำไว้';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'พูด';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'แตะ';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi จะเริ่มฟังเมื่อคุณแตะ “เริ่มกันเลย”';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'เริ่มกันเลย';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current จาก $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'ให้เรียกคุณว่าอะไรดี?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'จะเป็นชื่อจริงหรือชื่อเล่นก็ได้';
+
+  @override
+  String get guidedFirstMemoryListening => 'กำลังฟัง… ค่อยๆ พูดได้เลย';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'อยากให้ Omi ช่วยคุณเรื่องอะไร?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'เลือกได้มากเท่าที่ต้องการ แล้วแตะ “ถัดไป”';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'แผน';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'เรื่องที่ต้องจำ';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'พูดออกมา เช่น:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'เรื่องเล็กๆ ก็ได้';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'มีอะไรสักอย่างที่คุณต้องทำ?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“ต้องโทรหาช่างประปา”\n“ต้องซื้อนม”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'มีแผนอะไรที่กำลังจะมาถึง?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '“วันอังคารจะไปกินกาแฟกับเพื่อน”\n“ดินเนอร์กับมายาวันเสาร์”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'มีอะไรสักอย่างที่คุณไม่อยากลืม?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“วันเกิดมายาวันอาทิตย์”\n“จอดรถไว้ชั้น 3”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'ตอนนี้คุณมีเป้าหมายอะไรอยู่?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“เดือนนี้อยากอ่านหนังสือให้มากขึ้น”\n“อยากหัดทำอาหาร”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'สัปดาห์นี้คุณจะทำอะไรบ้าง?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“วันเสาร์จะไปหาพี่สาว”\n“วันศุกร์มีสอบ”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'งั้นถามสั้นๆ: อาหารโปรดของคุณคืออะไร?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“ชอบพิซซ่า”\n“อะไรเผ็ดๆ ก็ได้”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“เรียกฉันว่า $name ได้เลย”';
+  }
 }

@@ -17516,4 +17516,105 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekts';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Apmēram minūte';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Paskatīsimies, kā Omi tevi atceras.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 īsi jautājumi: divi skaļi savam Omi, viens ar pieskārienu. Pēc tam redzēsi, ko Omi saglabāja.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Kur Omi palīdzēt?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Viena lieta, ko Omi atcerēties';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Saki';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Pieskaries';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi sāk klausīties, kad pieskaries “Sākam”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Sākam';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current no $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Kā lai tevi saucu?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Der jebkurš vārds vai iesauka.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Klausos… nesteidzies.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Kur Omi tev palīdzēt?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Izvēlies, cik vēlies, tad pieskaries “Tālāk”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plāni';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Lietas, ko atcerēties';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Saki skaļi, piemēram:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Der jebkas mazs.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Kāda ir viena lieta, kas tev jāizdara?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“Man jāpiezvana santehniķim.”\n“Man jānopērk piens.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Kāds plāns tev drīzumā?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '“Otrdien tiekos ar draugu uz kafiju.”\n“Vakariņas ar Maju sestdien.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Kāda ir viena lieta, ko nevēlies aizmirst?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Majas dzimšanas diena ir svētdien.”\n“Es noparkojos 3. stāvā.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Pie kāda mērķa tu strādā?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“Šomēnes gribu vairāk lasīt.”\n“Gribu iemācīties gatavot.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Ko tu dari šonedēļ?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“Sestdien braucu ciemos pie māsas.”\n“Piektdien man ir kontroldarbs.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Tad ātrs jautājums: kāds ir tavs mīļākais ēdiens?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“Man garšo pica.”\n“Jebkas ass.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“Vari mani saukt par $name.”';
+  }
 }

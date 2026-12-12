@@ -1,0 +1,505 @@
+import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/pages/voice_profile/live_transcript_box.dart';
+import 'package:omi/pages/voice_profile/teach_voice_view.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+
+/// What the reader can ask Omi to help with on the second question. The first one picked chooses the
+/// third question.
+enum GuidedHelp { tasks, plans, remember, goals }
+
+/// The questions of the guided first memory.
+enum GuidedQuestion { name, help, oneThing, food }
+
+/// How the reader went through the questions, for the screens after them.
+@immutable
+class GuidedAnswers {
+  const GuidedAnswers({required this.help, required this.answered, required this.skipped, required this.heardAnything});
+
+  /// The chips picked, in the order they were picked.
+  final List<GuidedHelp> help;
+  final Set<GuidedQuestion> answered;
+  final Set<GuidedQuestion> skipped;
+
+  /// Omi heard words, or steady voice on a question, at any point of the recording.
+  final bool heardAnything;
+}
+
+/// Onboarding's first-memory step as a guided first recording: a welcome, then three short questions
+/// (two spoken, one tapped) over ONE recording, the same [ActivationCapture] [FirstMemoryStep] uses.
+/// Pendant only; the flow decides when to show it ([GuidedFirstMemoryGate]).
+class GuidedFirstMemoryStep extends StatefulWidget {
+  const GuidedFirstMemoryStep({
+    super.key,
+    required this.deviceConnected,
+    required this.onDone,
+    this.capture,
+    this.onAnswered,
+  });
+
+  /// An Omi is paired and should be streaming.
+  final bool deviceConnected;
+
+  /// [made] is true when the reader's talk was handed over to become a conversation.
+  final void Function({required bool made}) onDone;
+
+  /// Tests and the visual audit pass a fake; otherwise the app's capture pipeline.
+  final ActivationCapture? capture;
+
+  /// The questions are done and the recording is still running: the caller owns it from here.
+  /// Without it the step closes the recording itself, as [FirstMemoryStep] does.
+  final ValueChanged<GuidedAnswers>? onAnswered;
+
+  /// Steady voice on a spoken question that counts as an answer when no live words come back.
+  static const voiceToGo = Duration(seconds: 1);
+
+  /// How often the sound meter is sampled while a spoken question is open.
+  static const voiceTick = Duration(milliseconds: 100);
+
+  /// Meter level (0–1) that counts as speaking rather than room noise.
+  static const speechLevel = 0.15;
+
+  @override
+  State<GuidedFirstMemoryStep> createState() => GuidedFirstMemoryStepState();
+}
+
+enum _Screen { welcome, name, help, oneThing }
+
+class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
+  late final ActivationCapture _capture = widget.capture ?? TeachVoiceView.createDefaultCapture(context);
+
+  _Screen _screen = _Screen.welcome;
+
+  /// The third question was skipped once: the favorite-food question stands in for it.
+  bool _food = false;
+  bool _starting = false;
+
+  /// The recording could not start (busy, microphone, failed): today's step handles that.
+  bool _fallBack = false;
+
+  /// The capture was handed on (finished, cancelled or given to the caller or today's step).
+  bool _left = false;
+
+  final List<GuidedHelp> _help = [];
+  final Set<GuidedQuestion> _answered = {};
+  final Set<GuidedQuestion> _skipped = {};
+
+  /// Where the live words stood when the current question opened: each question shows only its own.
+  int _questionStart = 0;
+  final ValueNotifier<String> _questionWords = ValueNotifier('');
+
+  /// Batch-only sessions send no live words (#27555), so steady voice on a question also lets it move on.
+  final ValueNotifier<bool> _questionVoice = ValueNotifier(false);
+  Timer? _voiceTimer;
+  int _voicedTicks = 0;
+
+  /// Any question heard [GuidedFirstMemoryStep.voiceToGo] of voice, so the recording is worth keeping.
+  bool _heardVoice = false;
+
+  late final String _accountName = _readAccountName();
+
+  @override
+  void initState() {
+    super.initState();
+    _capture.liveText.addListener(_onWords);
+  }
+
+  @override
+  void dispose() {
+    _capture.liveText.removeListener(_onWords);
+    _voiceTimer?.cancel();
+    _questionWords.dispose();
+    _questionVoice.dispose();
+    // System back or a relaunch mid-step: never leave a recording behind.
+    if (!_left) unawaited(_capture.cancel());
+    super.dispose();
+  }
+
+  /// The saved given name, else the first word of the account's display name (as the name step reads it).
+  static String _readAccountName() {
+    final given = SharedPreferencesUtil().givenName.trim();
+    if (given.isNotEmpty) return given;
+    try {
+      final display = FirebaseAuth.instance.currentUser?.displayName?.trim() ?? '';
+      return display.isEmpty ? '' : display.split(RegExp(r'\s+')).first;
+    } catch (_) {
+      return ''; // Firebase not set up (tests).
+    }
+  }
+
+  void _onWords() {
+    final text = _capture.liveText.value;
+    _questionWords.value = text.length <= _questionStart ? '' : text.substring(_questionStart).trimLeft();
+  }
+
+  void _openQuestion(_Screen screen, {bool food = false}) {
+    _questionStart = _capture.liveText.value.length;
+    _questionWords.value = '';
+    _listenForVoice(screen != _Screen.help);
+    setState(() {
+      _screen = screen;
+      _food = food;
+    });
+  }
+
+  /// Counts sound-meter samples at speaking level; [GuidedFirstMemoryStep.voiceToGo] of them is an answer.
+  void _listenForVoice(bool spoken) {
+    _voiceTimer?.cancel();
+    _voiceTimer = null;
+    _voicedTicks = 0;
+    _questionVoice.value = false;
+    if (!spoken) return;
+    const tick = GuidedFirstMemoryStep.voiceTick;
+    _voiceTimer = Timer.periodic(tick, (timer) {
+      if (_capture.level.value < GuidedFirstMemoryStep.speechLevel) return;
+      _voicedTicks++;
+      if (tick * _voicedTicks < GuidedFirstMemoryStep.voiceToGo) return;
+      timer.cancel();
+      _heardVoice = true;
+      _questionVoice.value = true;
+    });
+  }
+
+  GuidedQuestion get _current => switch (_screen) {
+        _Screen.name => GuidedQuestion.name,
+        _Screen.help => GuidedQuestion.help,
+        _ => _food ? GuidedQuestion.food : GuidedQuestion.oneThing,
+      };
+
+  /// One screen back; false on the welcome, where the flow's own back applies.
+  bool goBack() {
+    if (_left || _screen == _Screen.welcome) return false;
+    switch (_screen) {
+      case _Screen.oneThing when _food:
+        _openQuestion(_Screen.oneThing);
+      case _Screen.oneThing:
+        _openQuestion(_Screen.help);
+      case _Screen.help:
+        _openQuestion(_Screen.name);
+      case _Screen.name:
+      case _Screen.welcome:
+        return false;
+    }
+    return true;
+  }
+
+  void _notNow() {
+    if (_left) return;
+    _left = true;
+    OmiHaptics.selection();
+    widget.onDone(made: false);
+  }
+
+  Future<void> _start() async {
+    if (_starting || _left) return;
+    OmiHaptics.selection();
+    setState(() => _starting = true);
+    final result = await _capture.start();
+    if (!mounted || _left) return;
+    if (result != ActivationStart.listening) {
+      // Today's step owns this same capture from here and explains what is wrong.
+      _left = true;
+      _voiceTimer?.cancel();
+      setState(() => _fallBack = true);
+      return;
+    }
+    _starting = false;
+    _openQuestion(_Screen.name);
+  }
+
+  void _next() {
+    OmiHaptics.selection();
+    // Back then a new choice: only the latest choice for a question counts.
+    _skipped.remove(_current);
+    _answered.add(_current);
+    _advance();
+  }
+
+  void _skip() {
+    OmiHaptics.selection();
+    _answered.remove(_current);
+    _skipped.add(_current);
+    // Skip means no pick: the third question then asks about the week.
+    if (_screen == _Screen.help) _help.clear();
+    if (_screen == _Screen.oneThing && !_food) return _openQuestion(_Screen.oneThing, food: true);
+    _advance();
+  }
+
+  void _advance() {
+    switch (_screen) {
+      case _Screen.name:
+        _openQuestion(_Screen.help);
+      case _Screen.help:
+        _openQuestion(_Screen.oneThing);
+      case _Screen.oneThing:
+        unawaited(_complete());
+      case _Screen.welcome:
+        break;
+    }
+  }
+
+  Future<void> _complete() async {
+    if (_left) return;
+    _left = true;
+    _voiceTimer?.cancel();
+    final heard =
+        _heardVoice || _capture.heardText.value.trim().isNotEmpty || _capture.liveText.value.trim().isNotEmpty;
+    final onAnswered = widget.onAnswered;
+    if (onAnswered != null) {
+      onAnswered(GuidedAnswers(
+        help: List.unmodifiable(_help),
+        answered: Set.unmodifiable(_answered),
+        skipped: Set.unmodifiable(_skipped),
+        heardAnything: heard,
+      ));
+      return;
+    }
+    if (!heard) {
+      unawaited(_capture.cancel());
+      widget.onDone(made: false);
+      return;
+    }
+    // Closes the recording so it is summarized now, in the background, as today's step does.
+    unawaited(_capture.finish(timeout: const Duration(seconds: 60)));
+    widget.onDone(made: true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_fallBack) {
+      return FirstMemoryStep(deviceConnected: widget.deviceConnected, onDone: widget.onDone, capture: _capture);
+    }
+    final (content, footer) = switch (_screen) {
+      _Screen.welcome => _welcome(context),
+      _Screen.name => _spoken(
+          context,
+          step: 1,
+          title: context.l10n.guidedFirstMemoryNameQuestion,
+          hint: [
+            // A whole sentence to say, not a single word: it is easier to start, makes a clearer memory,
+            // and is long enough to count as voice when no live words come back.
+            _hint(context.l10n.guidedFirstMemorySayItLike),
+            _example(
+              context.l10n.guidedFirstMemoryNameExample(_accountName.isEmpty ? '___' : _accountName),
+              // A screen reader would spell out the blank; a pause reads better.
+              semanticsLabel: _accountName.isEmpty ? context.l10n.guidedFirstMemoryNameExample('…') : null,
+            ),
+            _hint(context.l10n.guidedFirstMemoryNameHint),
+          ],
+          primary: context.l10n.nextButton,
+        ),
+      _Screen.help => _helpChips(context),
+      _Screen.oneThing => _oneThing(context),
+    };
+    return OnboardingStep(
+      card: OnboardingCard(
+        key: ValueKey('guided_first_memory_${_screen.name}${_food ? '_food' : ''}'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        content: content,
+        footer: footer,
+      ),
+    );
+  }
+
+  (List<Widget>, List<Widget>) _welcome(BuildContext context) {
+    final l10n = context.l10n;
+    return (
+      [
+        Text(l10n.guidedFirstMemoryAboutMinute, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+        const SizedBox(height: OmiSpacing.xs),
+        Semantics(header: true, child: Text(l10n.guidedFirstMemoryWelcomeTitle, style: OmiType.title1)),
+        const SizedBox(height: OmiSpacing.xs),
+        _hint(l10n.guidedFirstMemoryWelcomeBody),
+        const SizedBox(height: OmiSpacing.xs),
+        _hint(l10n.guidedFirstMemoryStartsListening),
+        const SizedBox(height: OmiSpacing.lg),
+        _ListItem(number: 1, text: l10n.guidedFirstMemoryNameQuestion, tag: l10n.guidedFirstMemoryTagSay),
+        _ListItem(number: 2, text: l10n.guidedFirstMemoryListHelp, tag: l10n.guidedFirstMemoryTagTap),
+        _ListItem(number: 3, text: l10n.guidedFirstMemoryListRemember, tag: l10n.guidedFirstMemoryTagSay),
+      ],
+      [
+        const SizedBox(height: OmiSpacing.md),
+        OmiButton(
+          key: const Key('guided_first_memory_start'),
+          label: l10n.guidedFirstMemoryLetsGo,
+          expand: true,
+          isLoading: _starting,
+          onPressed: _starting ? null : _start,
+        ),
+        const SizedBox(height: OmiSpacing.xxs),
+        OmiButton.tertiary(
+          key: const Key('guided_first_memory_not_now'),
+          label: l10n.notNow,
+          expand: true,
+          onPressed: _starting ? null : _notNow,
+        ),
+      ],
+    );
+  }
+
+  (List<Widget>, List<Widget>) _helpChips(BuildContext context) {
+    final l10n = context.l10n;
+    Widget chip(GuidedHelp help, String label) => OmiFilterChip(
+          key: Key('guided_first_memory_help_${help.name}'),
+          label: label,
+          selected: _help.contains(help),
+          multiSelect: true,
+          onSelected: () => setState(() => _help.contains(help) ? _help.remove(help) : _help.add(help)),
+        );
+    return (
+      [
+        _stepCount(2),
+        Semantics(header: true, child: Text(l10n.guidedFirstMemoryHelpQuestion, style: OmiType.title1)),
+        const SizedBox(height: OmiSpacing.xs),
+        _hint(l10n.guidedFirstMemoryPickHint),
+        const SizedBox(height: OmiSpacing.md),
+        Wrap(spacing: OmiSpacing.sm, children: [
+          chip(GuidedHelp.tasks, l10n.tasks),
+          chip(GuidedHelp.plans, l10n.guidedFirstMemoryChipPlans),
+        ]),
+        Wrap(spacing: OmiSpacing.sm, children: [
+          chip(GuidedHelp.remember, l10n.guidedFirstMemoryChipRemember),
+          chip(GuidedHelp.goals, l10n.goals),
+        ]),
+      ],
+      _buttons(context, primary: l10n.nextButton, canGo: _help.isNotEmpty),
+    );
+  }
+
+  (List<Widget>, List<Widget>) _oneThing(BuildContext context) {
+    final l10n = context.l10n;
+    final (title, examples) = _food
+        ? (l10n.guidedFirstMemoryFoodQuestion, l10n.guidedFirstMemoryFoodExamples)
+        : switch (_help.firstOrNull) {
+            GuidedHelp.tasks => (l10n.guidedFirstMemoryTasksQuestion, l10n.guidedFirstMemoryTasksExamples),
+            GuidedHelp.plans => (l10n.guidedFirstMemoryPlansQuestion, l10n.guidedFirstMemoryPlansExamples),
+            GuidedHelp.remember => (l10n.guidedFirstMemoryRememberQuestion, l10n.guidedFirstMemoryRememberExamples),
+            GuidedHelp.goals => (l10n.guidedFirstMemoryGoalsQuestion, l10n.guidedFirstMemoryGoalsExamples),
+            null => (l10n.guidedFirstMemoryWeekQuestion, l10n.guidedFirstMemoryWeekExamples),
+          };
+    return _spoken(
+      context,
+      step: 3,
+      title: title,
+      hint: [
+        _hint(l10n.guidedFirstMemorySayItLike),
+        _example(examples),
+        if (!_food) _hint(l10n.guidedFirstMemoryAnythingSmall),
+      ],
+      primary: l10n.done,
+    );
+  }
+
+  /// Example answers stand out a little from the hints: they show the shape of an answer.
+  Widget _example(String text, {String? semanticsLabel}) => Text(
+        text,
+        semanticsLabel: semanticsLabel,
+        style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500, color: OmiColors.textPrimary, height: 1.45),
+      );
+
+  /// A spoken question: its words appear live below it, and the primary button waits for them (or for voice).
+  (List<Widget>, List<Widget>) _spoken(
+    BuildContext context, {
+    required int step,
+    required String title,
+    required List<Widget> hint,
+    required String primary,
+  }) {
+    return (
+      [
+        _stepCount(step),
+        Semantics(header: true, child: Text(title, style: OmiType.title1)),
+        const SizedBox(height: OmiSpacing.xs),
+        ...hint,
+        const SizedBox(height: OmiSpacing.lg),
+        LiveTranscriptBox(
+          text: _questionWords,
+          level: _capture.level,
+          listening: true,
+          source: context.l10n.guidedFirstMemoryListening,
+        ),
+      ],
+      [
+        ListenableBuilder(
+          listenable: Listenable.merge([_questionWords, _questionVoice]),
+          builder: (context, _) => Column(
+            children: _buttons(
+              context,
+              primary: primary,
+              canGo: _questionWords.value.trim().isNotEmpty || _questionVoice.value,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _buttons(BuildContext context, {required String primary, required bool canGo}) => [
+        const SizedBox(height: OmiSpacing.md),
+        OmiButton(
+          key: const Key('guided_first_memory_next'),
+          label: primary,
+          expand: true,
+          onPressed: canGo ? _next : null,
+        ),
+        const SizedBox(height: OmiSpacing.xxs),
+        OmiButton.tertiary(
+          key: const Key('guided_first_memory_skip'),
+          label: context.l10n.skip,
+          expand: true,
+          onPressed: _skip,
+        ),
+      ];
+
+  Widget _stepCount(int step) => Padding(
+        padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
+        child: Text(
+          context.l10n.guidedFirstMemoryStepCount(step, 3),
+          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+        ),
+      );
+
+  static Widget _hint(String text) =>
+      Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45));
+}
+
+/// One row of the welcome's list: number, question, and how it is answered.
+class _ListItem extends StatelessWidget {
+  const _ListItem({required this.number, required this.text, required this.tag});
+
+  final int number;
+  final String text;
+  final String tag;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: Container(
+              width: 24,
+              height: 24,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: OmiColors.chipSurface, shape: BoxShape.circle),
+              child: Text('$number', style: OmiType.footnote),
+            ),
+          ),
+          const SizedBox(width: OmiSpacing.sm),
+          Expanded(child: Text(text, style: OmiType.subhead)),
+          const SizedBox(width: OmiSpacing.sm),
+          Text(tag, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+        ],
+      ),
+    );
+  }
+}

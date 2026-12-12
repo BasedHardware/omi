@@ -17478,4 +17478,106 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Cirka et minut';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Lad os se Omi huske dig.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 hurtige spørgsmål: to højt til din Omi, ét med et tryk. Se derefter, hvad Omi har gemt.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Hvad skal Omi hjælpe med?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Én ting, Omi skal huske';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Sig det';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Tryk';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi begynder at lytte, når du trykker på “Lad os gå i gang”.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Lad os gå i gang';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current af $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Hvad skal jeg kalde dig?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Ethvert navn eller kælenavn duer.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Lytter… tag dig god tid.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Hvad skal Omi hjælpe dig med?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Vælg så mange, du vil, og tryk så på “Næste”.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Planer';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Ting at huske';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Sig det højt, fx:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Alt småt duer.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Hvad er én ting, du skal gøre?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '“Jeg skal ringe til blikkenslageren.”\n“Jeg skal købe mælk.”';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Hvilken plan har du snart?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples =>
+      '“Jeg skal på kaffe med en ven på tirsdag.”\n“Middag med Maya på lørdag.”';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Hvad er én ting, du ikke vil glemme?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '“Maya har fødselsdag på søndag.”\n“Jeg parkerede på niveau 3.”';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Hvilket mål arbejder du hen imod?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '“Jeg vil læse mere denne måned.”\n“Jeg vil lære at lave mad.”';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Hvad laver du i denne uge?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '“Jeg besøger min søster på lørdag.”\n“Jeg har en prøve på fredag.”';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Så et hurtigt et: Hvad er din yndlingsmad?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '“Jeg elsker pizza.”\n“Alt, der er stærkt.”';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '“Du kan kalde mig $name.”';
+  }
 }

@@ -6,6 +6,9 @@ import 'package:omi/ui/omi_tokens.dart';
 /// [selected]; it is filled with the neutral accent (INV-UI-1), the others sit on
 /// [OmiColors.chipSurface].
 ///
+/// With [multiSelect], any number of chips in the row can be on and a tap turns a chip off again
+/// (a "pick as many as you like" choice rather than a filter).
+///
 /// [count], when given, is drawn after the label; [semanticsLabel] must then say what it counts
 /// ("Needs Voice, 3 people"). [icon], when given, leads the label (the "+" of "Add Person"); with
 /// an empty label the chip is that icon alone, named by [semanticsLabel]. The visual chip is 32pt;
@@ -19,6 +22,7 @@ class OmiFilterChip extends StatelessWidget {
     this.count,
     this.semanticsLabel,
     this.icon,
+    this.multiSelect = false,
   });
 
   final String label;
@@ -27,6 +31,7 @@ class OmiFilterChip extends StatelessWidget {
   final int? count;
   final String? semanticsLabel;
   final IconData? icon;
+  final bool multiSelect;
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +44,7 @@ class OmiFilterChip extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          if (selected) return;
+          if (selected && !multiSelect) return;
           OmiHaptics.selection();
           onSelected();
         },

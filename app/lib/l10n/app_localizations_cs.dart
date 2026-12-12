@@ -17477,4 +17477,105 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Asi minuta';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Podívejme se, jak si tě Omi zapamatuje.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 rychlé otázky: dvě nahlas do tvého Omi, jedna klepnutím. Pak uvidíš, co si Omi uložil.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'S čím má Omi pomáhat?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Jedna věc, kterou si Omi zapamatuje';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Řekni';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Klepni';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi začne poslouchat, když klepneš na „Jdeme na to“.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Jdeme na to';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current z $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Jak ti mám říkat?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Stačí jakékoli jméno nebo přezdívka.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Poslouchám… v klidu.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'S čím ti má Omi pomáhat?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Vyber, kolik chceš, a klepni na „Další“.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plány';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Věci k zapamatování';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Řekni to nahlas, třeba:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Stačí cokoli malého.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Jakou jednu věc potřebuješ udělat?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Musím zavolat instalatérovi.“\n„Musím koupit mléko.“';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Jaký plán tě brzy čeká?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„V úterý jdu s kamarádem na kafe.“\n„Večeře s Mayou v sobotu.“';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Jakou jednu věc nechceš zapomenout?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Maya má v neděli narozeniny.“\n„Parkuju ve 3. patře.“';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Na jakém cíli teď pracuješ?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Tento měsíc chci víc číst.“\n„Chci se naučit vařit.“';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Co děláš tento týden?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„V sobotu jedu za sestrou.“\n„V pátek píšu test.“';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Tak rychlá otázka: jaké je tvoje oblíbené jídlo?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Miluju pizzu.“\n„Cokoli pálivého.“';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Můžeš mi říkat $name.“';
+  }
 }

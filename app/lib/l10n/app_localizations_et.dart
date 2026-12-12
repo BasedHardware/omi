@@ -17478,4 +17478,105 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Projekt';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Umbes minut';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Vaatame, kuidas Omi sind mäletab.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 kiiret küsimust: kaks valjult oma Omile, üks puudutusega. Siis vaata, mida Omi salvestas.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'Millega Omi aitab?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Üks asi, mida Omi meeles peab';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Ütle';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Puuduta';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi hakkab kuulama, kui puudutad „Alustame“.';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Alustame';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current/$total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Kuidas ma sind kutsun?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Sobib iga nimi või hüüdnimi.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Kuulan… võta aega.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'Millega peaks Omi sind aitama?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Vali nii palju kui soovid ja puuduta „Järgmine“.';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Plaanid';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Asjad meeles pidada';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Ütle see valjult, näiteks:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Sobib ükskõik mis väike asi.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Mis on üks asi, mida pead tegema?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '„Pean torumehele helistama.“\n„Pean piima ostma.“';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Mis plaan sul tulemas on?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '„Teisipäeval lähen sõbraga kohvile.“\n„Õhtusöök Mayaga laupäeval.“';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Mis on üks asi, mida sa ei taha unustada?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '„Maya sünnipäev on pühapäeval.“\n„Parkisin 3. korrusele.“';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Mis eesmärgi kallal töötad?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '„Tahan sel kuul rohkem lugeda.“\n„Tahan süüa tegema õppida.“';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Mida sa sel nädalal teed?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '„Laupäeval lähen õele külla.“\n„Reedel on mul test.“';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Siis üks kiire: mis on su lemmiktoit?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '„Ma armastan pitsat.“\n„Kõik vürtsikas.“';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '„Võid mind kutsuda $name.“';
+  }
 }

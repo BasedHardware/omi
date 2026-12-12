@@ -17520,4 +17520,105 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get taskProjectPickerTitle => 'Проєкт';
+
+  @override
+  String get guidedFirstMemoryAboutMinute => 'Близько хвилини';
+
+  @override
+  String get guidedFirstMemoryWelcomeTitle => 'Подивімося, як Omi вас запам’ятає.';
+
+  @override
+  String get guidedFirstMemoryWelcomeBody =>
+      '3 короткі запитання: два вголос вашому Omi, одне дотиком. Потім подивіться, що зберіг Omi.';
+
+  @override
+  String get guidedFirstMemoryListHelp => 'З чим допомагати Omi?';
+
+  @override
+  String get guidedFirstMemoryListRemember => 'Одна річ, яку Omi запам’ятає';
+
+  @override
+  String get guidedFirstMemoryTagSay => 'Скажіть';
+
+  @override
+  String get guidedFirstMemoryTagTap => 'Торкніться';
+
+  @override
+  String get guidedFirstMemoryStartsListening => 'Omi почне слухати, коли ви торкнетеся «Почнімо».';
+
+  @override
+  String get guidedFirstMemoryLetsGo => 'Почнімо';
+
+  @override
+  String guidedFirstMemoryStepCount(int current, int total) {
+    return '$current з $total';
+  }
+
+  @override
+  String get guidedFirstMemoryNameQuestion => 'Як мені вас називати?';
+
+  @override
+  String get guidedFirstMemoryNameHint => 'Підійде будь-яке ім’я чи прізвисько.';
+
+  @override
+  String get guidedFirstMemoryListening => 'Слухаю… не поспішайте.';
+
+  @override
+  String get guidedFirstMemoryHelpQuestion => 'З чим Omi вам допомагати?';
+
+  @override
+  String get guidedFirstMemoryPickHint => 'Виберіть скільки завгодно й торкніться «Далі».';
+
+  @override
+  String get guidedFirstMemoryChipPlans => 'Плани';
+
+  @override
+  String get guidedFirstMemoryChipRemember => 'Що запам’ятати';
+
+  @override
+  String get guidedFirstMemorySayItLike => 'Скажіть уголос, наприклад:';
+
+  @override
+  String get guidedFirstMemoryAnythingSmall => 'Підійде будь-яка дрібниця.';
+
+  @override
+  String get guidedFirstMemoryTasksQuestion => 'Яку одну справу вам треба зробити?';
+
+  @override
+  String get guidedFirstMemoryTasksExamples => '«Мені треба подзвонити сантехніку.»\n«Мені треба купити молоко.»';
+
+  @override
+  String get guidedFirstMemoryPlansQuestion => 'Який у вас найближчий план?';
+
+  @override
+  String get guidedFirstMemoryPlansExamples => '«У вівторок іду на каву з другом.»\n«Вечеря з Маєю в суботу.»';
+
+  @override
+  String get guidedFirstMemoryRememberQuestion => 'Яку одну річ ви не хочете забути?';
+
+  @override
+  String get guidedFirstMemoryRememberExamples => '«У Маї день народження в неділю.»\n«Я припаркувався на 3-му рівні.»';
+
+  @override
+  String get guidedFirstMemoryGoalsQuestion => 'Над якою метою ви працюєте?';
+
+  @override
+  String get guidedFirstMemoryGoalsExamples => '«Хочу більше читати цього місяця.»\n«Хочу навчитися готувати.»';
+
+  @override
+  String get guidedFirstMemoryWeekQuestion => 'Що ви робите цього тижня?';
+
+  @override
+  String get guidedFirstMemoryWeekExamples => '«У суботу їду до сестри.»\n«У п’ятницю в мене тест.»';
+
+  @override
+  String get guidedFirstMemoryFoodQuestion => 'Тоді швидке запитання: яка ваша улюблена їжа?';
+
+  @override
+  String get guidedFirstMemoryFoodExamples => '«Обожнюю піцу.»\n«Усе гостре.»';
+
+  @override
+  String guidedFirstMemoryNameExample(String name) {
+    return '«Можеш звати мене $name.»';
+  }
 }
