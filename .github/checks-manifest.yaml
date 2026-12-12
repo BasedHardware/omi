@@ -274,6 +274,11 @@ checks:
     triggers: ["plugins/omi-open-meteo-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "optional tool parameters sent as JSON null must take defaults and validation errors must return ChatToolResponse HTTP 200"
+  - id: mind-app-tests
+    command: ["python3", "plugins/omi-mind-app/test_main.py"]
+    triggers: ["plugins/omi-mind-app/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "MIND memory-trigger app must require the webhook secret, only accept allowlisted Omi uids, skip discarded or empty conversations, convert timestamps to UTC, dedupe retried deliveries, and reject malformed MIND responses; stdlib-only so it runs hermetically (HTTP tests run when requirements are installed)"
   - id: launch-library-app-tests
     command: ["python3", "plugins/omi-launch-library-app/test_main.py"]
     triggers: ["plugins/omi-launch-library-app/**", ".github/checks-manifest.yaml"]
