@@ -12,10 +12,10 @@ import (
 // Record is a portable JSON object.
 type Record = map[string]any
 
-// Snapshot keeps private plugin fields apart from portable rows.
+// Snapshot contains the portable profile and rows.
 type Snapshot struct {
-	Profile, Plugins Record
-	Rows             map[string][]Record
+	Profile Record
+	Rows    map[string][]Record
 }
 
 // Source supplies owner-scoped portable records and retained image bytes.
@@ -34,10 +34,7 @@ func Export(ctx context.Context, c apix.Call, src Source, stream bool) ([]byte, 
 	if snap.Profile == nil {
 		snap.Profile = Record{}
 	}
-	if snap.Plugins == nil {
-		snap.Plugins = Record{}
-	}
-	doc := Record{"profile": snap.Profile, "plugin_integrations": snap.Plugins}
+	doc := Record{"profile": snap.Profile}
 	groups := map[string]Record{}
 	for _, t := range Inventory() {
 		if t.Key == "" {

@@ -38,7 +38,7 @@ func TestExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := source{Snapshot{Plugins: Record{}, Rows: map[string][]Record{}}}
+	src := source{Snapshot{Rows: map[string][]Record{}}}
 	data, err := Export(ctx, c, src, false)
 	if err != nil {
 		t.Fatal(err)

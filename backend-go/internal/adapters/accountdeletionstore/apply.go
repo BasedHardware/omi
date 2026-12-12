@@ -21,14 +21,14 @@ func (s Store) Apply(ctx context.Context, c apix.Call, a api.Claim, t api.Target
 			defer cancel()
 			return e.Erase(bounded, c, a, t.Name)
 		case "mirror":
-			if err := s.Mirror.Clear(ctx, c.Tenant(), a.Token); err != nil {
+			if err := s.Mirror.Clear(ctx, a.Owner, a.Token); err != nil {
 				return err
 			}
 		case "owned":
 		default:
 			return errors.New("unknown deletion target")
 		}
-		more, err := s.DB.EraseAccountPage(ctx, c, docstore.DeletionPage{Job: a.Job, Token: a.Token, Collection: t.Name, Clock: s.Clock})
+		more, err := s.DB.EraseAccountPage(ctx, deletionLive{c, a.Owner}, docstore.DeletionPage{Job: a.Job, Token: a.Token, Collection: t.Name, Clock: s.Clock})
 		if err != nil || !more {
 			return err
 		}

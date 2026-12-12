@@ -24,25 +24,31 @@ const (
 	ErrHeld      RefusalError = "legal hold or invalid authority"
 )
 
-// Schedule identifies one durable, revocable request.
+// Admission combines route flags with the configured grace window.
+type Admission struct {
+	Grace, EraseNow bool
+	WindowDays      int
+}
+
+// Schedule identifies one durable request and its restore deadline.
 type Schedule struct {
 	Job string
 	Due time.Time
 }
 
 // Claim binds each destructive operation to a single worker attempt.
-type Claim struct{ Job, Token string }
+type Claim struct{ Owner, Job, Token string }
 
 // Store owns the marker, gate, lease and bounded deletion transactions.
 type Store interface {
-	Request(context.Context, apix.Call) (Schedule, error)
+	Request(context.Context, apix.Call, Admission) (Schedule, error)
 	Cancel(context.Context, apix.Call, string) error
 	Claim(context.Context, apix.Call, string) (Claim, error)
 	Apply(context.Context, apix.Call, Claim, Target, Effects) error
 	Finish(context.Context, apix.Call, Claim, bool) error
 }
 
-// Effects must erase the specified owner scope idempotently by job and target.
+// Effects must erase the data of Claim.Owner idempotently by job and target.
 // A nil result certifies completion, including required provider verification.
 type Effects interface {
 	Erase(context.Context, apix.Call, Claim, string) error

@@ -14,7 +14,6 @@ type Mirror interface {
 	Renew(context.Context, string, string) error
 	Release(context.Context, string, string) error
 	Clear(context.Context, string, string) error
-	Plugins(context.Context, string) (map[string]any, error)
 }
 
 // Redis implements the Python run lock and plugin mirror.
@@ -61,24 +60,4 @@ func (r Redis) Clear(ctx context.Context, uid, token string) error {
 		return api.ErrBusy
 	}
 	return err
-}
-
-// Plugins supplies pre-backfill gaps only. Omit hook values.
-func (r Redis) Plugins(ctx context.Context, uid string) (map[string]any, error) {
-	out := map[string]any{}
-	for _, k := range scalars() {
-		v, ok, err := r.Client.Get(ctx, k+":"+uid)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			out[k] = v
-		}
-	}
-	hooks, err := r.Client.SMembers(ctx, "zapier_subscribes:"+uid)
-	if err != nil {
-		return nil, err
-	}
-	out["zapier_subscribes"] = hooks
-	return out, nil
 }

@@ -98,3 +98,16 @@ func (t *Tx) PortabilityParents(collection string) ([]string, error) {
 	}
 	return ids, nil
 }
+
+// DeletionOwner resolves only a unique marker. ChangeDeletion rechecks the
+// owner, job and eligibility transactionally after the worker obtains its lock.
+func (s *Store) DeletionOwner(ctx context.Context, job string) (string, error) {
+	rows, err := s.client.Collection(MarkerCollection).Where("wipe_job_id", "==", job).Limit(2).Documents(ctx).GetAll()
+	if err != nil {
+		return "", classify(err)
+	}
+	if len(rows) != 1 || rows[0].Data()["uid"] != rows[0].Ref.ID {
+		return "", nil
+	}
+	return rows[0].Ref.ID, nil
+}

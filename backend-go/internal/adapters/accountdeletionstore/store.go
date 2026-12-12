@@ -21,20 +21,28 @@ type Store struct {
 }
 
 const (
-	grace   = 14 * 24 * time.Hour
+	day     = 24 * time.Hour
 	lease   = 5 * time.Minute
 	pending = "pending_deletion"
 )
 
 // Request joins existing grace without extending it or reviving a stale job.
-func (s Store) Request(ctx context.Context, c apix.Call) (api.Schedule, error) {
+func (s Store) Request(ctx context.Context, c apix.Call, in api.Admission) (api.Schedule, error) {
 	uid := c.Tenant()
+	days := in.WindowDays
+	if !in.Grace || in.EraseNow {
+		days = 0
+	}
+	if days < 0 || days > 365 {
+		return api.Schedule{}, api.ErrInactive
+	}
 	var out api.Schedule
 	job := rand.Text()
 	err := s.DB.ChangeDeletion(ctx, c, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
 		if !d.HoldClear() {
 			return nil, nil, api.ErrHeld
 		}
+		now := s.Clock.Now().UTC().Truncate(time.Microsecond)
 		m := d.Marker
 		if m != nil && m["wipe_status"] != "cancelled" {
 			if !valid(m, uid) || m["wipe_status"] != pending {
@@ -42,11 +50,23 @@ func (s Store) Request(ctx context.Context, c apix.Call) (api.Schedule, error) {
 			}
 			out.Job = field[string](m["wipe_job_id"])
 			out.Due = field[time.Time](m["wipe_due_at"])
-			return nil, nil, nil
+			if days > 0 || !now.Before(out.Due) {
+				return nil, nil, nil
+			}
+			// Promote a pending grace request without invalidating its scheduled job.
+			out.Due = now
+			m["wipe_due_at"] = now
+			m["wipe_queued_at"] = now
+			m["wipe_requested_erase_now"] = true
+			m["go_window_days"] = int64(0)
+			return m, nil, nil
 		}
-		now := s.Clock.Now().UTC().Truncate(time.Microsecond)
-		out = api.Schedule{Job: job, Due: now.Add(grace)}
-		return map[string]any{"uid": uid, "wipe_status": pending, "wipe_job_id": job, "wipe_due_at": out.Due, "wipe_intent_at": now, "wipe_queued_at": now, "wipe_requested_erase_now": false, "go_grace": true}, nil, nil
+		out = api.Schedule{Job: job, Due: now.Add(time.Duration(days) * day)}
+		return map[string]any{
+			"uid": uid, "wipe_status": pending, "wipe_job_id": job, "wipe_due_at": out.Due,
+			"wipe_intent_at": now, "wipe_queued_at": now, "wipe_requested_erase_now": days == 0,
+			"go_grace": true, "go_window_days": int64(days),
+		}, nil, nil
 	})
 	if err != nil {
 		return api.Schedule{}, err
@@ -58,7 +78,14 @@ func valid(m map[string]any, uid string) bool {
 	job := field[string](m["wipe_job_id"])
 	due := field[time.Time](m["wipe_due_at"])
 	start := field[time.Time](m["wipe_intent_at"])
-	return m["go_grace"] == true && m["uid"] == uid && job != "" && !start.IsZero() && due.Equal(start.Add(grace))
+	days, ok := m["go_window_days"].(int64)
+	if !ok || days < 0 || days > 365 || m["go_grace"] != true || m["uid"] != uid || job == "" || start.IsZero() {
+		return false
+	}
+	if days == 0 {
+		return m["wipe_requested_erase_now"] == true && !due.Before(start) && due.Equal(field[time.Time](m["wipe_queued_at"]))
+	}
+	return m["wipe_requested_erase_now"] == false && due.Equal(start.Add(time.Duration(days)*day))
 }
 
 // Cancel can win only before the scheduled instant.
@@ -80,23 +107,43 @@ func (s Store) Cancel(ctx context.Context, c apix.Call, job string) error {
 	})
 }
 
+// deletionLive scopes only deletion transactions to the resolved owner.
+// The original call still controls cancellation and retains its principal.
+type deletionLive struct {
+	docstore.Live
+	owner string
+}
+
+func (l deletionLive) Tenant() string { return l.owner }
+
+func taskCall(c apix.Call) bool {
+	return c.Tenant() == "" && c.Principal().Class == apix.AuthInternalOIDC
+}
+
 // Claim serializes with Python workers via Redis and binds a fresh Firestore gate.
 func (s Store) Claim(ctx context.Context, c apix.Call, job string) (api.Claim, error) {
 	uid := c.Tenant()
 	if err := c.Err(); err != nil {
 		return api.Claim{}, err
 	}
+	if taskCall(c) && job != "" {
+		owner, err := s.DB.DeletionOwner(ctx, job)
+		if err != nil {
+			return api.Claim{}, err
+		}
+		uid = owner
+	}
 	if uid == "" || job == "" {
 		return api.Claim{}, api.ErrInactive
 	}
-	a := api.Claim{Job: job, Token: rand.Text()}
+	a := api.Claim{Owner: uid, Job: job, Token: rand.Text()}
 	if s.Mirror == nil {
 		return api.Claim{}, errors.New("missing redis mirror")
 	}
 	if err := s.Mirror.Acquire(ctx, uid, a.Token); err != nil {
 		return api.Claim{}, err
 	}
-	err := s.DB.ChangeDeletion(ctx, c, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
+	err := s.DB.ChangeDeletion(ctx, deletionLive{c, uid}, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
 		now := s.Clock.Now()
 		if err := eligible(d, uid, job, now); err != nil {
 			return nil, nil, err
@@ -144,11 +191,14 @@ func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
 }
 
 func (s Store) update(ctx context.Context, c apix.Call, a api.Claim, phase string) error {
-	uid := c.Tenant()
+	uid := a.Owner
+	if uid == "" || (c.Tenant() != uid && !taskCall(c)) {
+		return api.ErrInactive
+	}
 	if err := s.Mirror.Renew(ctx, uid, a.Token); err != nil {
 		return err
 	}
-	return s.DB.ChangeDeletion(ctx, c, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
+	return s.DB.ChangeDeletion(ctx, deletionLive{c, uid}, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
 		now := s.Clock.Now()
 		if !valid(d.Marker, uid) || !d.OwnsDeletion(uid, a.Job, a.Token, now) {
 			return nil, nil, api.ErrBusy
@@ -172,7 +222,7 @@ func (s Store) Finish(ctx context.Context, c apix.Call, a api.Claim, success boo
 		phase = "completed"
 	}
 	err := s.update(ctx, c, a, phase)
-	return errors.Join(err, s.Mirror.Release(ctx, c.Tenant(), a.Token))
+	return errors.Join(err, s.Mirror.Release(ctx, a.Owner, a.Token))
 }
 
 func field[T any](v any) T {

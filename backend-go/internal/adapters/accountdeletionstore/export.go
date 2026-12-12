@@ -15,7 +15,7 @@ type Blobs interface {
 	Pixels(context.Context, apix.Call, string) ([]byte, error)
 }
 
-// Exporter composes a fenced document snapshot with the Redis mirror and blobs.
+// Exporter composes a fenced document snapshot with retained images.
 type Exporter struct {
 	Store
 	Images Blobs
@@ -27,14 +27,12 @@ func (e Exporter) Snapshot(ctx context.Context, c apix.Call) (api.Snapshot, erro
 	var out api.Snapshot
 	err := e.DB.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
 		out = api.Snapshot{Rows: map[string][]api.Record{}}
-		for name, dst := range map[string]*api.Record{"users": &out.Profile, "plugin_user_state": &out.Plugins} {
-			ref, err := docstore.Doc(name, uid)
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Get(ref, dst); err != nil {
-				return err
-			}
+		ref, err := docstore.Doc("users", uid)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Get(ref, &out.Profile); err != nil {
+			return err
 		}
 		for _, t := range api.Inventory() {
 			if t.Key == "" {
@@ -50,55 +48,6 @@ func (e Exporter) Snapshot(ctx context.Context, c apix.Call) (api.Snapshot, erro
 	})
 	if err != nil {
 		return api.Snapshot{}, err
-	}
-	if e.Mirror == nil {
-		return api.Snapshot{}, errors.New("missing plugin mirror")
-	}
-	legacy, err := e.Mirror.Plugins(ctx, uid)
-	if err != nil {
-		return api.Snapshot{}, err
-	}
-	out.Plugins, err = redact(out.Plugins, legacy)
-	if err != nil {
-		return api.Snapshot{}, err
-	}
-	return out, nil
-}
-
-func redact(stored, legacy api.Record) (api.Record, error) {
-	const hidden = "[redacted credential]"
-	out := api.Record{}
-	for _, key := range append(scalars(), "zapier_subscribes") {
-		val := stored[key]
-		if val == nil {
-			val = legacy[key]
-		}
-		if val == nil {
-			continue
-		}
-		switch key {
-		case "notion_crm_api_key":
-			out[key] = hidden
-		case "zapier_subscribes":
-			var count int
-			switch hooks := val.(type) {
-			case []any:
-				count = len(hooks)
-			case []string:
-				count = len(hooks)
-			default:
-				return nil, errors.New("invalid hook list")
-			}
-			if count > 0 {
-				masks := make([]string, count)
-				for i := range masks {
-					masks[i] = hidden
-				}
-				out[key] = masks
-			}
-		default:
-			out[key] = val
-		}
 	}
 	return out, nil
 }

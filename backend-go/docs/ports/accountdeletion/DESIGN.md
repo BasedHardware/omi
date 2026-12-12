@@ -2,10 +2,16 @@
 
 ## Implicit state
 
-The authenticated tenant selects the owner. A marker outside users is the schedule
-and shared write fence. A scheduler can deliver its opaque job ID at or after
-wipe_due_at. No scheduler or route is installed here. Grace lasts the Python
-default of 14 days. Admission does no billing, credential or provider work.
+The authenticated tenant selects the owner for admission and restore.
+A marker outside users is the schedule and shared write fence.
+A scheduler can deliver its opaque job ID at or after
+wipe_due_at. Tenantless internal OIDC deliveries require a unique matching
+marker whose document ID matches its uid. The claim transaction rechecks the
+job and binds the owner for all subsequent effects. No scheduler or route is
+installed here. Admission uses ACCOUNT_DELETION_GRACE_WINDOW_DAYS (default 14,
+clamped to 0–365) when grace is enabled and requested. A zero window, disabled
+grace, omitted grace or erase_now makes the job due immediately.
+Admission does no billing, credential or provider work.
 Only markers created by this unit can be claimed. Ordinary writers must use
 docstore.Fenced. Hold placement and destructive work serialize on the same
 legal hold gate. Each page checks the running job, lease and gate in its commit.
@@ -17,7 +23,7 @@ implement owner-scoped idempotent operations, including verified absence and
 durable receipts for remote calls with uncertain outcomes. They must honor
 cancellation and the supplied deadline. Provider implementations, cross-plane
 delivery, reconciliation and production wiring remain cutover prerequisites.
-The dark store assumes one Firestore plane. Redis is required for mirrored data.
+The dark store assumes one Firestore plane. Only erasure requires the Redis mirror.
 Export builds a complete in-memory document for the dark caller.
 
 ## Crash and race table
