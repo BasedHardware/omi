@@ -80,7 +80,7 @@ func (s *Store) collection(ctx context.Context, scan docstore.GroupScan) ([]docs
 	}
 	// No tenant path or caller-selected collection may enter a global scan.
 	switch scan.Collection {
-	case announcements, shardCollection, rosterCollection:
+	case announcements, rosterCollection:
 	default:
 		return nil, docstore.ErrPath
 	}
@@ -178,7 +178,7 @@ func (s *Store) global(ctx context.Context, collection, id string) (doc map[stri
 		return nil, false, nil
 	}
 	switch collection {
-	case announcements, dayCollection, rosterCollection:
+	case announcements, rosterCollection:
 	case csatConfigCollection:
 		if id != "product" {
 			return nil, false, docstore.ErrPath

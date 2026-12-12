@@ -31,7 +31,7 @@ inside the discovered owner's `ReadTenant` snapshot.
 
 Pending GET prunes expired requests. Treat it as a write alongside sync, create, state, upload, promote, both settings and sharing patches, and both deletes. Adjudication remains on Python.
 
-Keep uploads on Python for WebP, EXIF orientation and Pillow resampling. Go only accepts lifecycle metadata on the state endpoint and reserves upload and attachment for dedicated routes. The deletion receipts below add storage operations compared with Python.
+Go accepts PNG and JPEG uploads and returns HTTP 415 for WebP. Keep uploads on Python for WebP, EXIF orientation and Pillow resampling. Go only accepts lifecycle metadata on the state endpoint and reserves upload and attachment for dedicated routes. The deletion receipts below add storage operations compared with Python.
 
 ## Implicit state
 
