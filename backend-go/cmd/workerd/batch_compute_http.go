@@ -30,6 +30,7 @@ type batchGPUCompute interface {
 	Pull(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
 	Heartbeat(context.Context, batch.ExternalLease) (batch.ExternalLease, error)
 	Authorize(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
+	Recheck(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
 	Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error)
 }
 
@@ -62,7 +63,8 @@ func (e batchComputeEndpoint) routes() *http.ServeMux {
 	}
 	add("pull", batchRequest(e.pull))
 	add("heartbeat", batchRequest(e.heartbeat))
-	add("authorize", batchRequest(e.authorizeLeases))
+	add("authorize", e.batchGrantHandler(batchGPUCompute.Authorize))
+	add("recheck", e.batchGrantHandler(batchGPUCompute.Recheck))
 	add("complete", batchRequest(e.complete))
 	add("fail", batchRequest(e.fail))
 	add("defer", batchRequest(e.deferWork))
@@ -287,32 +289,34 @@ type batchAuthorizeWire struct {
 	Leases []batchIdentityWire `json:"leases"`
 }
 
-func (e batchComputeEndpoint) authorizeLeases(w http.ResponseWriter, r *http.Request, body *batchAuthorizeWire) {
-	leases, ok := body.identities()
-	if !ok {
-		batchComputeError(w, http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-	allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
-	for _, lease := range leases {
-		grant, err := e.compute.Authorize(ctx, lease)
-		if err != nil {
-			continue // Missing decisions fail closed. Preserve grants already sealed.
+func (e batchComputeEndpoint) batchGrantHandler(check func(batchGPUCompute, context.Context, batch.ExternalLease) (batch.ComputeGrant, error)) http.HandlerFunc {
+	return batchRequest(func(w http.ResponseWriter, r *http.Request, body *batchAuthorizeWire) {
+		leases, ok := body.identities()
+		if !ok {
+			batchComputeError(w, http.StatusBadRequest)
+			return
 		}
-		segment := lease.Key.SegmentID
-		if grant.Allowed {
-			allowed = append(allowed, segment)
-			continue
+		ctx := r.Context()
+		allowed, retry, held := []string{}, map[string]float64{}, map[string]string{}
+		for _, lease := range leases {
+			grant, err := check(e.compute, ctx, lease)
+			if err != nil {
+				continue // Missing decisions fail closed. Preserve grants already sealed.
+			}
+			segment := lease.Key.SegmentID
+			if grant.Allowed {
+				allowed = append(allowed, segment)
+				continue
+			}
+			if grant.RetryAfter > 0 {
+				retry[segment] = grant.RetryAfter.Seconds()
+			}
+			if grant.Reason != "" {
+				held[segment] = grant.Reason
+			}
 		}
-		if grant.RetryAfter > 0 {
-			retry[segment] = grant.RetryAfter.Seconds()
-		}
-		if grant.Reason != "" {
-			held[segment] = grant.Reason
-		}
-	}
-	writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "allowed": allowed, "retry_after": retry, "held_reason": held})
+		writeBatchCompute(w, http.StatusOK, map[string]any{"version": batchComputeVersion, "allowed": allowed, "retry_after": retry, "held_reason": held})
+	})
 }
 
 func (w batchAuthorizeWire) identities() ([]batch.ExternalLease, bool) {

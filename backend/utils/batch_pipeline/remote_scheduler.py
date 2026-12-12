@@ -222,7 +222,13 @@ class RemoteScheduler:
         uri = audio['uri']
         if '#' not in uri:
             uri += f"#{audio['generation']}"
-        session_language = item.get('language') if f"/sessions/{item['segment_id']}/audio#" in uri else None
+        path = urlsplit(uri).path
+        segment = item['segment_id']
+        owner = hashlib.sha256(identity['owner_id'].encode()).hexdigest()
+        staged = re.fullmatch(r'[0-9a-f]{64}', segment) and re.fullmatch(
+            rf'/batch-pipeline/[^/]+/session-staging/owners/{owner}/{segment}/audio', path
+        )
+        session_language = item.get('language') if staged or path.endswith(f'/sessions/{segment}/audio') else None
         work = RemoteWorkItem.from_dict(
             {
                 **item,
@@ -309,10 +315,16 @@ class RemoteScheduler:
         return True
 
     def authorize(self, leases):
+        return self._admission('authorize', leases)
+
+    def recheck(self, leases):
+        return self._admission('recheck', leases)
+
+    def _admission(self, action, leases):
         if not 1 <= len(leases) <= 4:
-            raise ValueError('authorize requires 1–4 leases')
+            raise ValueError('admission requires 1–4 leases')
         identities = [self._wire_identity(self._identity(lease.item.segment_id, lease.token)) for lease in leases]
-        reply = self._call('authorize', {'leases': identities})
+        reply = self._call(action, {'leases': identities})
         if reply is None:
             raise InvalidReceipt('missing Go spend admission receipt')
         segments = {v['segment_id'] for v in identities}
@@ -434,7 +446,12 @@ class MixedSchedulerPump(Pump):
         self._authorize_local = value
 
     @property
+    def recheck_compute(self):
+        return self._remote.recheck if self._in_go_flight.get() else self._authorize_local
+
+    @property
     def shadow(self):
+
         return None if self._in_go_flight.get() else self._shadow_local
 
     @shadow.setter

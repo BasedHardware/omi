@@ -106,6 +106,13 @@ func (s *Store) Heartbeat(ctx context.Context, a queue.Admitting, key session.Id
 	return until, err
 }
 
+// Admission and dispatch must check the same lease and current policy.
+const activeComputeReservation = `c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
+		  AND c.lease_until>statement_timestamp()
+		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
+		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
+          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`
+
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
 func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
@@ -113,13 +120,23 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 		return false, err
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
-		  AND c.lease_until>statement_timestamp() AND c.authorized_at IS NULL
-		  AND s.uid=c.uid AND s.session_id=c.session_id AND s.deleted_at IS NULL
-		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-          AND (c.route<>'gpu' OR COALESCE(c.metadata->>'funding'='byok',false) OR EXISTS (SELECT FROM queue_tenants t WHERE t.uid=c.uid AND t.entitlement_check_at IS NULL))`,
+		FROM sessions s WHERE c.authorized_at IS NULL AND `+activeComputeReservation,
 		a.Tenant(), key, token)
 	return tag.RowsAffected() == 1, err
+}
+
+// RecheckGPU validates a previously granted reservation without granting,
+// renewing or settling it. Unpaid reservations cannot dispatch.
+func (s *Store) RecheckGPU(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	var valid bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (
+        SELECT FROM session_chunks c, sessions s
+        WHERE c.route='gpu' AND c.authorized_at IS NOT NULL AND `+activeComputeReservation+`)`,
+		a.Tenant(), key, token).Scan(&valid)
+	return valid, err
 }
 
 // ExpireAuthorized settles abandoned paid reservations once, even if no
