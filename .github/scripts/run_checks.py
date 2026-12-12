@@ -49,6 +49,18 @@ def detect_platform() -> str:
     return system.lower()
 
 
+def configure_output_streams() -> None:
+    """Keep direct Windows check output UTF-8 and non-fatal."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        options = {"errors": "backslashreplace"}
+        if os.name == "nt":
+            options["encoding"] = "utf-8"
+        reconfigure(**options)
+
+
 @dataclass(frozen=True)
 class Check:
     id: str
@@ -723,6 +735,8 @@ def execute_parallel_checks(
     running: dict[str, tuple[subprocess.Popen[bytes], Any, float]] = {}
     failures: list[str] = []
     failed_block: str | None = None
+    child_env = os.environ.copy()
+    child_env["PYTHONIOENCODING"] = "utf-8:backslashreplace"
 
     def collect(check_id: str) -> tuple[int, str]:
         process, log, started = running.pop(check_id)
@@ -745,6 +759,7 @@ def execute_parallel_checks(
                 process = subprocess.Popen(
                     commands[check.id],
                     cwd=root,
+                    env=child_env,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     start_new_session=os.name != "nt",
@@ -1029,6 +1044,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    configure_output_streams()
     args = parse_args()
     if args.metadata_only and (args.skip_pr_body_checks or args.check_id):
         print("FAIL: --metadata-only cannot combine with --skip-pr-body-checks or --check-id", file=sys.stderr)
