@@ -152,5 +152,9 @@ func replyError(body string) error {
 	if code == "" || len(code) > 32 {
 		code = "ERR"
 	}
+	switch code {
+	case "LOADING", "TRYAGAIN", "MASTERDOWN", "CLUSTERDOWN":
+		return &CallError{Kind: KindTransient, Code: code}
+	}
 	return &CallError{Kind: KindRejected, Code: code}
 }
