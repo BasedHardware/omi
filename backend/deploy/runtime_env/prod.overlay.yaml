@@ -2252,6 +2252,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-7791: progressive stuck-defer backoff, step 1 of the registry ramp (backend-integration only;
+          # backend-sync follows after a clean 6 h window at <=32k/h peak deferred/not_due). Rollback: 'false'.
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'true', category: rollout}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
