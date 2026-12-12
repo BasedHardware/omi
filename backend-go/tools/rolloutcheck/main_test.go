@@ -162,11 +162,6 @@ func TestStartupOutput(t *testing.T) {
 	}
 }
 
-func TestMain(m *testing.M) {
-	isolate()
-	os.Exit(m.Run())
-}
-
 func TestIsolatedExecution(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ROLLOUT_TEST", "must not leak")

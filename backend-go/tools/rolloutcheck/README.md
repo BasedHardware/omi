@@ -1,6 +1,6 @@
 # rolloutcheck
 
-Run from `backend-go` with Go on Linux amd64 or arm64, or on macOS with
+Run from `backend-go` with Go on Linux amd64 or arm64 with system Python 3, or on macOS with
 `/usr/bin/sandbox-exec`. `make check` includes this gate.
 
 ```sh

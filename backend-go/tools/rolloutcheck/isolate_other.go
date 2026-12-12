@@ -7,8 +7,6 @@ import (
 	"runtime"
 )
 
-func isolate() {}
-
 func isolatedCommand(service string) ([]string, error) {
 	if runtime.GOOS != "darwin" {
 		return nil, fmt.Errorf("network isolation unavailable on %s", runtime.GOOS)

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,15 @@ func execute(ctx context.Context, dir string, args []string, allowed ...int) ([]
 	}
 	if cmd.ProcessState == nil || bytes.Contains(out, []byte("sandbox-exec:")) || (err != nil && cmd.ProcessState.Success()) {
 		return nil, fmt.Errorf("isolated execution failed: %w", err)
+	}
+	if runtime.GOOS == "linux" {
+		// Interpreter startup failures can also exit 1 or 2. Only the
+		// launcher past both successful prctl calls emits this marker.
+		var ready bool
+		out, ready = bytes.CutPrefix(out, []byte("rolloutcheck: isolated\n"))
+		if !ready {
+			return nil, fmt.Errorf("socket filter did not start on Linux")
+		}
 	}
 	if !cmd.ProcessState.Exited() {
 		return nil, fmt.Errorf("terminated by signal (possible network attempt)")

@@ -115,7 +115,6 @@ func report(w io.Writer, rows []row, machine bool) int {
 }
 
 func main() {
-	isolate()
 	bins := flag.String("bins", "", "comma-separated cmd package names (default all main packages)")
 	machine := flag.Bool("json", false, "emit JSON")
 	flag.Parse()
