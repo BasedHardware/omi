@@ -822,14 +822,15 @@ def modulate_prerecorded_from_bytes_with_soniox(
             raise
         duration = _wav_duration_seconds(audio_bytes)
         try:
-            words, detected_language = soniox_transcribe(
-                audio_bytes,
-                duration,
-                language=language,
-                failover=True,
-                diarize=diarize,
-                retry_rate_limits=False,
-            )
+            with long_finish_metrics.fallback_scope():
+                words, detected_language = soniox_transcribe(
+                    audio_bytes,
+                    duration,
+                    language=language,
+                    failover=True,
+                    diarize=diarize,
+                    retry_rate_limits=False,
+                )
         except Exception as soniox_error:
             if isinstance(soniox_error, SonioxBatchError) and soniox_error.kind != 'refused':
                 # Local surface/duration authorization has not attempted a vendor POST.
