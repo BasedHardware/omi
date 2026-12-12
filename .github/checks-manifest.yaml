@@ -2106,6 +2106,11 @@ checks:
     triggers: ["plugins/oauth/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "oauth notion-crm callback used the raw uid as OAuth state, letting an attacker bind their own Notion grant under a victim uid (login CSRF); state must be HMAC-signed at issuance and verified before the token exchange"
+  - id: plugin-db-notion-state-token-consume-tests
+    command: ["python3", "plugins/test_db_notion_state_token_consume.py"]
+    triggers: ["plugins/db.py", "plugins/test_db_notion_state_token_consume.py"]
+    lanes: ["local", "ci"]
+    reason: "the state-token helper rename moved the record's Redis key prefix, so a linking attempt issued before a rolling deploy would be rejected; consume must still redeem records under the retired prefix, exactly once"
   - id: hive-update-task-status-tests
     command: ["python3", "plugins/omi-hive-app/test_update_task_status.py"]
     triggers: ["plugins/omi-hive-app/**", ".github/checks-manifest.yaml"]

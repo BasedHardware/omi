@@ -560,8 +560,16 @@ def store_notion_state_token(state: str, signed_record: str, ttl: int):
     r.setex(f'notion_state_token:{state}', ttl, signed_record)
 
 
+# Key prefix written by the previous release's state store, retired by the
+# helper rename. Kept read-only: an in-flight linking attempt issued before a
+# rolling deploy lands on records under this prefix, and the consume below
+# must still redeem it. Never written here — each token exists under exactly
+# one prefix, so redemption stays single-use.
+_RETIRED_NOTION_STATE_KEY_PREFIX = 'notion_oauth_state:'
+
+
 def consume_notion_state_token(state: str) -> Optional[str]:
-    """Consume a single-use Notion OAuth state, returning its record exactly once.
+    """Consume a single-use Notion state, returning its record exactly once.
 
     A state is redeemable once, so the read and the removal must be one atomic
     operation: a separate GET then DELETE lets concurrent callbacks carrying the
@@ -570,6 +578,8 @@ def consume_notion_state_token(state: str) -> Optional[str]:
     sees None.
     """
     val = r.getdel(f'notion_state_token:{state}')
+    if not val:
+        val = r.getdel(f'{_RETIRED_NOTION_STATE_KEY_PREFIX}{state}')
     return val.decode('utf-8') if val else None
 
 
