@@ -269,6 +269,14 @@ capacity tradeoff, not a distributed projection fence (revision overlap remains 
 
 ## Batch worker admission refusals
 
+For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
+flight admission. Every enforced ASR microbatch and recovery dispatch uses
+`POST /internal/batch/compute/recheck` with the same lease identity. A missing
+decision holds the work. A recheck cannot authorize an unpaid reservation.
+The worker reads the lease language for generation-pinned session WAVs under
+`batch-pipeline/<namespace>/session-staging/owners/<sha256(owner)>/<segment>/audio`
+and the legacy `sessions/<segment>/audio` suffix.
+
 GPU admission refusals use a durable per-unit backoff of 30, 60, 120, 240 then 300
 seconds, while honoring longer policy retry delays through 24 hours. Both the
 initial admission and the pre-ASR recheck retain those delays. A successful

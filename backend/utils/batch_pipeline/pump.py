@@ -417,8 +417,18 @@ class Pump:
             await self.sample_metrics()
             self._last_metrics = sampled_at
 
+    @property
+    def recheck_compute(self):
+        return self.authorize_compute
+
     def _authorize_call(
-        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
+        self,
+        leases: list[LeasedWork],
+        expired: threading.Event | None = None,
+        observed=None,
+        waits=None,
+        *,
+        recheck=False,
     ) -> dict:
         """One fail-closed HTTP leaf; serialize shared owners across all flights."""
         waiting = waits.begin('lock') if waits is not None else None
@@ -438,7 +448,7 @@ class Pump:
                 if expired is not None and expired.is_set():
                     return {}
                 try:
-                    authorize = self.authorize_compute
+                    authorize = self.recheck_compute if recheck else self.authorize_compute
                     asking = waits.begin('http') if waits is not None else None
                     try:
                         part = (authorize(leases) or {}) if authorize else {}
@@ -558,7 +568,7 @@ class Pump:
                 return result
             return self._merge_admission(
                 [
-                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL], waits=waits)
+                    self._authorize_call(leases[start : start + ADMISSION_LEASES_PER_CALL], waits=waits, recheck=True)
                     for start in range(0, len(leases), ADMISSION_LEASES_PER_CALL)
                 ]
             )
@@ -570,7 +580,7 @@ class Pump:
         expired = threading.Event()
         observed: dict[str, float] = {}
         pending = asyncio.run_coroutine_threadsafe(
-            self._authorize_flight(leases, expired, observed if candidate else None, waits), loop
+            self._authorize_flight(leases, expired, observed if candidate else None, waits, recheck=True), loop
         )
         try:
             run_vad = getattr(self.worker, 'run_prepared_vad', None)
@@ -602,7 +612,13 @@ class Pump:
             return await self._authorize_flight(leases, observed=observed)
 
     async def _authorize_flight(
-        self, leases: list[LeasedWork], expired: threading.Event | None = None, observed=None, waits=None
+        self,
+        leases: list[LeasedWork],
+        expired: threading.Event | None = None,
+        observed=None,
+        waits=None,
+        *,
+        recheck=False,
     ) -> dict:
         """Pack first-seen owners; run only owner-disjoint calls together.
 
@@ -635,7 +651,9 @@ class Pump:
             parts.extend(
                 await asyncio.gather(
                     *(
-                        run_blocking(admission_executor, self._authorize_call, call, expired, observed, waits)
+                        run_blocking(
+                            admission_executor, self._authorize_call, call, expired, observed, waits, recheck=recheck
+                        )
                         for call in wave
                     )
                 )

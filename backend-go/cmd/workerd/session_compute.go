@@ -100,6 +100,16 @@ func (s sessionGPU) Authorize(ctx context.Context, lease batch.ExternalLease) (b
 	return grant, err
 }
 
+func (s sessionGPU) Recheck(ctx context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
+	var grant batch.ComputeGrant
+	err := s.scoped(ctx, lease, func(a queue.Admitting, key session.IdempotencyKey, token string) error {
+		var err error
+		grant.Allowed, err = s.store.RecheckGPU(ctx, a, key, token)
+		return err
+	})
+	return grant, err
+}
+
 func (s sessionGPU) scoped(ctx context.Context, lease batch.ExternalLease, fn func(queue.Admitting, session.IdempotencyKey, string) error) error {
 	key := session.IdempotencyKey(lease.Key.SegmentID)
 	if !sessionstore.ValidKey(key) || lease.Token <= 0 {
