@@ -53,6 +53,7 @@ func TestShutdownClosesOpenSocketsWith1012(t *testing.T) {
 	t.Parallel()
 	h := startHarness(t, testConfig(), newRecorder(pushd.Settings{}).sinks())
 	ws := h.dial(t, "uid=u")
+	eventually(t, "open socket registration", func() bool { return h.srv.sessions() == 1 })
 	ended := make(chan error, 1)
 	go func() { ended <- h.srv.shutdown(t.Context()) }()
 	if _, code := readUntilClose(t, ws); code != pushd.CloseServiceRestart {
