@@ -358,23 +358,27 @@ def test_rendered_key_union_includes_removed_and_added_keys():
 
 @pytest.mark.parametrize('references', [False, True, 'image-only', 'digest', 'observed'])
 @pytest.mark.parametrize(
-    'fault, break_glass_lock',
+    'fault, break_glass_lock, blank_inputs',
     [
-        (None, 'false'),
-        (None, False),
-        ('dispatch-binding', True),
-        ('dispatch-binding', 0),
-        ('live-movement', 'false'),
-        ('wrong-source', 'false'),
-        ('wrong-image', 'false'),
-        ('wrong-attempt', 'false'),
-        ('helm-movement', 'false'),
-        ('missing-runtime', 'false'),
-        ('foreign-image-reference', 'false'),
+        (None, 'false', 'empty'),
+        (None, False, 'empty'),
+        (None, False, 'omitted'),
+        (None, False, 'null'),
+        ('unknown-input', 'false', 'omitted'),
+        ('nonempty-revision', 'false', 'null'),
+        ('dispatch-binding', True, 'empty'),
+        ('dispatch-binding', 0, 'empty'),
+        ('live-movement', 'false', 'empty'),
+        ('wrong-source', 'false', 'empty'),
+        ('wrong-image', 'false', 'empty'),
+        ('wrong-attempt', 'false', 'empty'),
+        ('helm-movement', 'false', 'empty'),
+        ('missing-runtime', 'false', 'empty'),
+        ('foreign-image-reference', 'false', 'empty'),
     ],
 )
 def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(
-    tmp_path, fault, break_glass_lock, references
+    tmp_path, fault, break_glass_lock, blank_inputs, references
 ):
     digest_only = references == 'digest'
     observed = references == 'observed'
@@ -545,6 +549,14 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(
         if fault == 'foreign-image-reference'
         else req['image'] if digest_only else ''
     )
+    if blank_inputs == 'omitted':
+        event['inputs'] = {key: value for key, value in event['inputs'].items() if value != ''}
+    elif blank_inputs == 'null':
+        event['inputs'] = {key: None if value == '' else value for key, value in event['inputs'].items()}
+    if fault == 'unknown-input':
+        event['inputs']['evidence_unknown'] = ''
+    elif fault == 'nonempty-revision':
+        event['inputs']['helm_revision'] = '42'
     event_file.write_text(json.dumps(event))
     values = tmp_path / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
     values.parent.mkdir(parents=True)
@@ -560,7 +572,9 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(
         evidence, 'serving_pods', return_value={'pod': 'bound'}
     ) as pods:
         if fault:
-            match = '^dispatch_binding$' if fault == 'dispatch-binding' else None
+            match = (
+                '^dispatch_binding$' if fault in {'dispatch-binding', 'unknown-input', 'nonempty-revision'} else None
+            )
             with pytest.raises(evidence.Refused, match=match):
                 evidence.produce(req, reader, environment, tmp_path, private_file, overrides, 200)
         else:
