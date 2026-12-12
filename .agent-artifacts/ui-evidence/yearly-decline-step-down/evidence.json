@@ -4,7 +4,7 @@
     {
       "file": "001-mobile-ios-home-row-notice.png",
       "platform": "mobile-ios",
-      "description": "auto_monthly arm, after the advance notice: the Home payment row says the yearly payment of US$269.91 failed, that on or after Dec 14 the plan moves to monthly at US$29.99, and the two ways out (update the card, cancel in Settings > Plan & Usage). Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
+      "description": "auto_monthly arm, after the advance notice: the Home payment row says the yearly payment of US$269.91 failed, that on or after Dec 14 the plan moves to monthly at US$29.99, and the two ways out (update the card, or cancel in Update > Manage Payment Method, the Stripe page the row opens). Flutter render of the real widgets in the real Home shell with the app fonts, iPhone 390x844, light, English (not a device capture); amounts are the configured Omi Pro prices.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -46,7 +46,7 @@
     {
       "file": "007-mobile-ios-push-advance-notice.png",
       "platform": "mobile-ios",
-      "description": "The advance notice push, sent at least 48 hours before the automatic monthly charge. Drawing of a notification banner around the exact title and body the server sends (backend/utils/auto_monthly_push.py); not a device capture.",
+      "description": "The advance notice push, sent at least 48 hours before the automatic monthly charge; it names Update in the app and the support address. Drawing of a notification banner around the exact title and body the server sends (backend/utils/auto_monthly_push.py); not a device capture.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
