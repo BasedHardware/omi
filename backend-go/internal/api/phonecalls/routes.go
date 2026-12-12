@@ -21,7 +21,7 @@ const (
 func userPolicy(maxBody int64, limit apix.RateLimit) apix.Policy {
 	return apix.Policy{Effect: apix.EffectMutation, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: limit, Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile}
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile}
 }
 
 // verifyLimit bounds how often one account may ask Twilio to place a validation call. Each

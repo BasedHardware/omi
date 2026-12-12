@@ -48,8 +48,8 @@ func (u unit) lookup(ctx context.Context, call apix.Call, token string) (Share, 
 }
 
 // granted reads the sharer's rows a share names.
-func (u unit) granted(ctx context.Context, call apix.Call, share Share) ([]rules.Fields, error) {
-	rows, err := u.p.Shares.ReadGranted(ctx, call, share)
+func (u unit) granted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
+	rows, err := u.p.Shares.ReadGranted(ctx, call, token, share)
 	if errors.Is(err, ErrGrantReadUnavailable) {
 		return nil, errShareReadUnavailable()
 	}
@@ -64,7 +64,7 @@ func (u unit) shared(ctx context.Context, call apix.Call, token string) (sharedW
 	if err != nil {
 		return sharedWire{}, err
 	}
-	rows, err := u.granted(ctx, call, share)
+	rows, err := u.granted(ctx, call, token, share)
 	if err != nil {
 		return sharedWire{}, err
 	}
@@ -93,7 +93,7 @@ func (u unit) accept(ctx context.Context, call apix.Call, token string) (accepte
 	if share.UID == call.Tenant() { // backend/routers/action_items.py:1159-1160
 		return acceptedWire{}, &apix.Error{Status: 400, Reason: ReasonShareOwn, Detail: "Cannot accept your own shared tasks"}
 	}
-	rows, err := u.granted(ctx, call, share)
+	rows, err := u.granted(ctx, call, token, share)
 	if err != nil {
 		return acceptedWire{}, err
 	}

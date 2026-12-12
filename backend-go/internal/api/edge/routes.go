@@ -128,6 +128,7 @@ func metricsPolicy() apix.Policy {
 func outcomePolicy() apix.Policy {
 	policy := user(apix.DomainUserProfile, true, proactivityLimit())
 	policy.MaxBodyBytes = outcomeBodyLimit
+	policy.JSONBody = true
 	policy.Headers = []string{"Content-Type"}
 	return policy
 }

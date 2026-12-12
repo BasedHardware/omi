@@ -1,0 +1,314 @@
+package main
+
+import (
+	"crypto/rand"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatsessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/entitlementstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/folderstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/insightstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/usernotificationstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/userstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/workstreamstore"
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
+	"github.com/BasedHardware/omi/backend-go/internal/api/authsession"
+	authrules "github.com/BasedHardware/omi/backend-go/internal/api/authsession/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements"
+	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
+	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
+	"github.com/BasedHardware/omi/backend-go/internal/api/insights"
+	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
+	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
+	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
+	"github.com/BasedHardware/omi/backend-go/internal/api/review"
+	"github.com/BasedHardware/omi/backend-go/internal/api/screenframes"
+	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
+	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry"
+	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
+	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
+	"github.com/BasedHardware/omi/backend-go/internal/api/users"
+	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+)
+
+type constructor func(*batch) (apix.Unit, error)
+
+// A zero batch declares routes without clients, environment or listeners.
+// Only bindings returned by the selected live constructor can be served.
+func declaration(build constructor) apix.Unit {
+	u, err := build(&batch{})
+	if err != nil {
+		panic(err)
+	}
+	for i := range u.Routes {
+		applyManifestPolicy(&u.Routes[i])
+		u.Routes[i].Handle = nil
+		u.Routes[i].Verify = nil
+	}
+	return u
+}
+
+func reads(build constructor) UnitDescriptor { return readUnit(declaration(build), build) }
+
+func full(build constructor) UnitDescriptor {
+	d := reads(build)
+	d.Mode = ModeFull
+	return d
+}
+
+// Mixed units opt in explicitly. Filter both the inventory and live bindings,
+// then let MountReadOnly recheck the selected declaration before installation.
+func mixed(build constructor, cached ...string) UnitDescriptor {
+	d := full(build)
+	approvals := readUnit(d.Declaration, build, cached...)
+	project := func(u apix.Unit) apix.Unit {
+		u.Routes = slices.DeleteFunc(slices.Clone(u.Routes), func(r apix.Route) bool { return !approvals.readOnly(r) })
+		return u
+	}
+	read := readUnit(project(d.Declaration), func(b *batch) (apix.Unit, error) {
+		u, err := build(b)
+		return project(u), err
+	}, cached...)
+	// Only goal writes invalidate task caches and only task resolution uses Redis.
+	if read.Declaration.Name == "goals" || read.Declaration.Name == "staged-tasks" {
+		read.needsRedis = false
+	}
+	d.Reads = &read
+	return d
+}
+
+func newID() (string, error) { return rand.Text(), nil }
+
+func (b *batch) entitlements() (apix.Unit, error) {
+	return entitlements.Unit(entitlements.Ports{Store: entitlementstore.NewUsage(b.docs), Clock: clock.System{}}), nil
+}
+
+func (b *batch) integrations() (apix.Unit, error) {
+	if b.docs == nil {
+		return integrations.UserUnit(integrations.Handlers{}), nil
+	}
+	store, err := integrationsstore.New(b.docs, b.redis)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return integrations.UserUnit(integrationsstore.Bind(store, nil, integrationsstore.ChannelConfig{}, integrationsstore.Views{})), nil
+}
+
+func (b *batch) memories() (apix.Unit, error) { return memories.Unit(memorystore.New(b.docs)), nil }
+
+func (b *batch) review() (apix.Unit, error) {
+	c := clock.System{}
+	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), true, true)
+	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), true, true)
+	u.Routes = append(u.Routes, changes.Routes...)
+	u.Reasons = review.Reasons()
+	return u, nil
+}
+
+func (b *batch) chats() (apix.Unit, error) {
+	codec := crypt.New(b.secret)
+	s := chatsessionstore.New(b.docs, clock.System{}, rand.Text, &codec)
+	return chatsessions.Unit(s, s), nil
+}
+
+func (b *batch) conversations() (apix.Unit, error) {
+	return conversations.Unit(conversationviews.New(b.docs, crypt.New(b.secret)), clock.System{}), nil
+}
+
+func (b *batch) folders() (apix.Unit, error) {
+	s := folderstore.New(b.docs, newID)
+	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: conversationviews.New(b.docs, crypt.New(b.secret)), Clock: clock.System{}}), nil
+}
+
+func (b *batch) itemStore() *actionitemstore.Store {
+	return actionitemstore.New(b.docs, b.redis, b.jobs, clock.System{}, actionitemstore.Config{})
+}
+
+func (b *batch) goals() (apix.Unit, error) {
+	return goals.Unit(goalstore.New(b.docs, clock.System{}, rand.Text, b.itemStore().Invalidator()))
+}
+
+func (b *batch) insights() (apix.Unit, error) {
+	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, time.Hour)), nil
+}
+
+func (b *batch) tasks() (apix.Unit, error) {
+	c := clock.System{}
+	u, err := stagedtasks.Unit(stagedtaskstore.New(b.docs), c)
+	if err != nil || b.mode == ModeReadOnly {
+		return u, err
+	}
+	if b.mode == 0 {
+		return stagedtasks.WithResolution(u, &stagedtaskstore.ResolutionStore{})
+	}
+	s, err := stagedtaskstore.NewResolution(b.docs, b.redis, c)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return stagedtasks.WithResolution(u, s)
+}
+
+func (b *batch) users() (apix.Unit, error) {
+	return users.Unit(users.Ports{Store: userstore.New(b.docs, b.redis, "1", slog.Default()), Clock: clock.System{}}), nil
+}
+
+func (b *batch) pilot() (apix.Unit, error) {
+	return pilot.Unit(pilotstore.New(b.docs, b.redis, clock.System{})), nil
+}
+
+func (b *batch) notifications() (apix.Unit, error) {
+	s := usernotificationstore.New(b.docs)
+	return usernotifications.Unit(s, s, usernotificationstore.NewActivity(s, b.redis, clock.System{}, slog.Default())), nil
+}
+
+func (b *batch) content() (apix.Unit, error) {
+	c := clock.System{}
+	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
+	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
+	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
+	v := usercontent.SliceBUnit(extra, extra)
+	u.Routes = append(u.Routes, v.Routes...)
+	for _, reason := range v.Reasons {
+		if !slices.Contains(u.Reasons, reason) {
+			u.Reasons = append(u.Reasons, reason)
+		}
+	}
+	return u, nil
+}
+
+func (b *batch) frames() (apix.Unit, error) {
+	s := screenframestore.Store{Docs: b.docs, Clock: clock.System{}, Codec: crypt.New(b.secret)}
+	return screenframes.Unit(screenframes.Ports{Activity: s, Requests: s, Promotions: s, Screenshots: s, NewID: rand.Text}), nil
+}
+
+func (b *batch) workstreams() (apix.Unit, error) {
+	c := clock.System{}
+	s := workstreamstore.New(b.docs, c, newID)
+	return workstreams.Unit(workstreams.Ports{
+		Focus:       s,
+		Attention:   s,
+		Events:      s,
+		Checkpoints: s,
+		Artifacts:   s,
+		Workstreams: s,
+		Association: darkProviders{},
+	}, c), nil
+}
+
+func (b *batch) actionItems() (apix.Unit, error) {
+	c := clock.System{}
+	s := b.itemStore()
+	return actionitems.Unit(actionitems.Ports{
+		Reader:        s,
+		Conversations: s,
+		Writer:        s,
+		Cache:         s,
+		Shares:        s,
+		Search:        darkProviders{},
+		Directory:     darkProviders{},
+		Throttle:      b,
+		Links:         darkProviders{},
+	}, actionitems.Config{
+		Clock:            c,
+		ShareBaseURL:     actionitems.DefaultShareBaseURL,
+		ListBudget:       actionitems.DefaultListBudget,
+		ListMaxDocuments: actionitems.DefaultListMaxDocuments,
+	})
+}
+
+func (b *batch) telemetry() (apix.Unit, error) {
+	c := clock.System{}
+	s, err := telemetrystore.New(b.docs, c)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	m := &telemetrystore.Metrics{}
+	if b.metrics != nil {
+		registry, _, e := telemetry.FleetContract()
+		if e != nil {
+			return apix.Unit{}, e
+		}
+		m, err = telemetrystore.NewMetrics(b.metrics, registry)
+		if err != nil {
+			return apix.Unit{}, err
+		}
+	}
+	events, err := telemetrystore.NewProductEvents(nil, m)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	activity := usernotificationstore.NewActivity(usernotificationstore.New(b.docs), b.redis, c, slog.Default())
+	return telemetry.Unit(telemetry.Ports{
+		Batches:           s,
+		Aggregates:        s,
+		Operations:        s,
+		FleetLimiter:      telemetrystore.NewLimiter(b.redis),
+		Metrics:           m,
+		Feedback:          s,
+		FeedbackActivity:  telemetrystore.NewFeedbackActivity(activity),
+		ProductEvents:     events,
+		CSAT:              s,
+		Preferences:       s,
+		Announcements:     s,
+		AnnouncementAdmin: s,
+		Notices:           telemetrystore.NoNotices{},
+	}, telemetry.Config{
+		UnsubscribeKey: b.unsubscribe,
+	}, c)
+}
+
+func (b *batch) sessions() (apix.Unit, error) {
+	schemes := authrules.DefaultSchemes()
+	s, err := authsessionstore.New(b.redis, schemes)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	off := darkProviders{}
+	return authsession.Unit(authsession.Ports{
+		Store:     s,
+		Providers: off,
+		Identity:  off,
+		Minter:    off,
+		Referrals: authsession.NoReferrals{},
+		IDs:       authsessionstore.IDs{},
+		Clock:     clock.System{},
+		Schemes:   schemes,
+	}), nil
+}
+
+func (b *batch) phone() (apix.Unit, error) {
+	s := phonecallstore.New(b.docs, crypt.New(b.secret), newID)
+	c := clock.System{}
+	off := darkProviders{}
+	return phonecalls.Unit(phonecalls.Ports{
+		Numbers:      s,
+		Claims:       s,
+		Overrides:    s,
+		Provider:     off,
+		Signer:       off,
+		Usage:        phonecallstore.NewUsage(b.redis),
+		Entitlements: entitlementstore.NewPlans(b.docs, c, entitlementstore.PlanConfig{}),
+		Clock:        c,
+	}), nil
+}

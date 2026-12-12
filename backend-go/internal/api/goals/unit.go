@@ -45,6 +45,7 @@ func policy(effect apix.Effect, body, canonical bool) apix.Policy {
 	}
 	if body {
 		p.MaxBodyBytes = 1 << 20
+		p.JSONBody = true
 	}
 	if canonical {
 		p.Headers = []string{"Idempotency-Key", "X-Account-Generation"}
