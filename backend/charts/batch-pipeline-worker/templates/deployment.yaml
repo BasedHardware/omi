@@ -293,7 +293,9 @@ spec:
             {{- end }}
             - {name: BATCH_PIPELINE_ENABLED, value: "false"}
             - {name: BATCH_PIPELINE_PERCENT, value: "0"}
+            {{- if not (has "BATCH_PIPELINE_SHADOW_PERCENT" $preserveLiveEnv) }}
             - {name: BATCH_PIPELINE_SHADOW_PERCENT, value: {{ .Values.worker.shadowPercent | quote }}}
+            {{- end }}
             - {name: BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR, value: {{ .Values.worker.shadowPaidRecoveryPerHour | quote }}}
             - {name: BATCH_PIPELINE_SHADOW_RECOVERY_API_URL, value: {{ .Values.worker.shadowRecoveryApiUrl | quote }}}
             {{- if .Values.worker.flagStoreProject }}
@@ -403,7 +405,7 @@ spec:
           emptyDir: {sizeLimit: 30Gi}
 {{- end }}
 {{- end }}
-{{- if .Values.enabled }}
+{{- if and .Values.enabled (not .Values.rollout.primaryOnlyPreview) }}
 {{- $root := . }}
 {{- range $instance := (include "batch-pipeline-worker.instances" . | fromYamlArray) }}
 {{ include "batch-pipeline-worker.deployment" (dict "Values" $root.Values "Release" $root.Release "instance" $instance) }}

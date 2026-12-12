@@ -1318,6 +1318,7 @@ LIVE_PRIMARY_ENV = {
     'BATCH_PIPELINE_UID_ALLOWLIST': {
         'valueFrom': {'secretKeyRef': {'name': 'live-allowlist-secret', 'key': 'BATCH_PIPELINE_UID_ALLOWLIST_LIVE'}}
     },
+    'BATCH_PIPELINE_SHADOW_PERCENT': {'value': '25'},
     'FIRESTORE_READ_LEVERS': {'value': '{"conversation_list_bookmark":0}'},
     'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST': {'value': 'fixture-uid'},
     'RECORD_SEAL_REPAIR_FRESH_ENABLED': {'value': 'false'},

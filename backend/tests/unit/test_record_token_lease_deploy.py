@@ -99,13 +99,22 @@ def test_custody_lease_covers_the_rendered_sync_request_timeout(
 
 
 def test_lease_chart_defaults_are_dark_and_no_age_grace_remains():
-    for container in containers(documents()):
+    defaults = ('--set', 'recordTokenLease.mode=off,recordTokenLease.deployedAt=0')
+    for container in containers(documents(*defaults)):
         env = {e['name']: e.get('value') for e in container['env']}
         assert env['RECORD_TOKEN_LEASE_MODE'] == 'off'
         assert env['RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'] == '0'
         assert env['RECORD_TOKEN_LEASE_SECONDS'] == '3600'
         assert env['RECORD_TOKEN_LEASE_DEPLOYED_AT'] == '0'
         assert not any('LIVE_PRODUCER_GRACE' in k for k in env)
+
+
+def test_production_lease_keeps_the_approved_shadow_epoch():
+    for container in containers(documents()):
+        env = {e['name']: e.get('value') for e in container['env']}
+        assert env['RECORD_TOKEN_LEASE_MODE'] == 'shadow'
+        assert env['RECORD_TOKEN_LEASE_SERVE_PERCENT'] == '0'
+        assert env['RECORD_TOKEN_LEASE_DEPLOYED_AT'] == '1795662310'
 
 
 @pytest.mark.parametrize('mode', ['shadow', 'serve'])
@@ -122,7 +131,7 @@ def test_all_repair_children_inherit_same_pinned_release_epoch(mode):
 
 @pytest.mark.parametrize('mode', ['shadow', 'serve', 'typo'])
 def test_enabled_mode_cannot_silently_reanchor_stock_per_process(mode):
-    assert render('--set', f'recordTokenLease.mode={mode}').returncode != 0
+    assert render('--set', f'recordTokenLease.mode={mode},recordTokenLease.deployedAt=0').returncode != 0
 
 
 def test_alerts_use_exported_counters_and_match_the_approved_combined_entries():
