@@ -560,32 +560,31 @@ def _process_chat_tools_manifest(external_integration: dict, app_dict: dict) -> 
     if not manifest_result:
         return app_dict
 
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        # Resolve relative endpoints to absolute URLs
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        app_dict['chat_tools'] = fetched_tools
-
-    # Store chat_messages config in external_integration
-    chat_messages = manifest_result.get('chat_messages')
-    if 'external_integration' not in app_dict:
-        app_dict['external_integration'] = {}
-    if chat_messages:
-        app_dict['external_integration']['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        app_dict['external_integration']['chat_messages_target'] = chat_messages.get('target', 'app')
-        app_dict['external_integration']['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        # Reset all chat_messages fields to defaults when not in manifest
-        app_dict['external_integration']['chat_messages_enabled'] = False
-        app_dict['external_integration']['chat_messages_target'] = 'app'
-        app_dict['external_integration']['chat_messages_notify'] = False
-
+    _apply_manifest_tools(external_integration, manifest_result, app_dict)
+    app_dict.setdefault('external_integration', {}).update(_manifest_message_settings(manifest_result))
     return app_dict
+
+
+def _apply_manifest_tools(external_integration: dict, manifest_result: dict, updates: dict) -> None:
+    tools = manifest_result.get('tools')
+    if not tools:
+        return
+    base_url = (external_integration.get('app_home_url') or '').rstrip('/')
+    if base_url:
+        for tool in tools:
+            endpoint = tool.get('endpoint', '')
+            if endpoint.startswith('/') and not endpoint.startswith('//'):
+                tool['endpoint'] = f"{base_url}{endpoint}"
+    updates['chat_tools'] = tools
+
+
+def _manifest_message_settings(manifest_result: dict) -> dict:
+    messages = manifest_result.get('chat_messages') or {}
+    return {
+        'chat_messages_enabled': messages.get('enabled', False),
+        'chat_messages_target': messages.get('target', 'app'),
+        'chat_messages_notify': messages.get('notify', False),
+    }
 
 
 def _get_categories():
@@ -1336,35 +1335,15 @@ def refresh_app_manifest(app_id: str, uid: str = Depends(auth.get_current_user_u
         raise HTTPException(status_code=502, detail='Failed to fetch manifest from external URL')
 
     update_dict = {'id': app_id, 'updated_at': datetime.now(timezone.utc)}
-
-    fetched_tools = manifest_result.get('tools')
-    if fetched_tools:
-        base_url = (external_integration.get('app_home_url') or '').rstrip('/')
-        if base_url:
-            for tool in fetched_tools:
-                endpoint = tool.get('endpoint', '')
-                if endpoint.startswith('/') and not endpoint.startswith('//'):
-                    tool['endpoint'] = f"{base_url}{endpoint}"
-        update_dict['chat_tools'] = fetched_tools
-
-    chat_messages = manifest_result.get('chat_messages')
-    ext_int_update = {}
-    if chat_messages:
-        ext_int_update['chat_messages_enabled'] = chat_messages.get('enabled', False)
-        ext_int_update['chat_messages_target'] = chat_messages.get('target', 'app')
-        ext_int_update['chat_messages_notify'] = chat_messages.get('notify', False)
-    else:
-        ext_int_update['chat_messages_enabled'] = False
-        ext_int_update['chat_messages_target'] = 'app'
-        ext_int_update['chat_messages_notify'] = False
-    update_dict.update({f'external_integration.{key}': value for key, value in ext_int_update.items()})
+    _apply_manifest_tools(external_integration, manifest_result, update_dict)
+    for key, value in _manifest_message_settings(manifest_result).items():
+        update_dict[f'external_integration.{key}'] = value
 
     _prepare_catalog_tool_review(app, update_dict)
     update_app_in_db(update_dict)
     _invalidate_catalog_update(app, update_dict)
 
-    tools_count = len(fetched_tools) if fetched_tools else 0
-    return {'status': 'ok', 'tools_count': tools_count}
+    return {'status': 'ok', 'tools_count': len(update_dict.get('chat_tools', []))}
 
 
 @router.delete('/v1/apps/{app_id}', tags=['v1'], response_model=AppMutationResponse)

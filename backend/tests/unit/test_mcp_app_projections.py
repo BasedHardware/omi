@@ -403,7 +403,8 @@ def test_manifest_tool_review_after_endpoint_resolution(marketplace, app_doc, mo
     )
     if changed:
         tool['description'] = 'Read upcoming events'
-    monkeypatch.setattr(apps_router, 'fetch_app_chat_tools_from_manifest', lambda *a, **kw: {'tools': [tool]})
+    manifest = {'tools': [tool], 'chat_messages': {'enabled': True, 'target': 'main'}}
+    monkeypatch.setattr(apps_router, 'fetch_app_chat_tools_from_manifest', Mock(return_value=manifest))
     write, approved, popular, detail = Mock(), Mock(), Mock(), Mock()
     monkeypatch.setattr(apps_router, 'update_app_in_db', write)
     monkeypatch.setattr(apps_router, 'upsert_app_payment_link', Mock())
@@ -420,6 +421,12 @@ def test_manifest_tool_review_after_endpoint_resolution(marketplace, app_doc, mo
     write.assert_called_once()
     updates = write.call_args.args[0]
     assert updates['chat_tools'][0]['endpoint'] == 'https://calendar.example.test/events'
+    if route == 'patch':
+        assert updates['external_integration']['chat_messages_target'] == 'main'
+    else:
+        assert response.json()['tools_count'] == 1
+        assert 'external_integration' not in updates
+        assert updates['external_integration.chat_messages_target'] == 'main'
     if changed and not private:
         assert updates['approved'] is False
         assert updates['status'] == 'under-review'
