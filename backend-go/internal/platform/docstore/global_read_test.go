@@ -271,7 +271,8 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 func TestGlobalRootDeniedBeforeIO(t *testing.T) {
 	t.Parallel()
 	var store docstore.Store
-	for _, root := range []string{"batch_pipeline_privacy", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
+	for _, root := range []string{"batch_pipeline_privacy", "desktop_releases", "legal_holds", "supportData", "adminData",
+		"feedback_reports", "feedback_events", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
 		parent := ref(t, root, "id")
 		found, readErr := store.ReadGlobal(t.Context(), parent, &catalogEntry{})
 		rows, scanErr := store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1})
@@ -298,5 +299,24 @@ func TestGlobalReadableRoots(t *testing.T) {
 		if rows, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1}); err != nil || len(rows) != 0 {
 			t.Errorf("%s: rows=%v err=%v", root, rows, err)
 		}
+	}
+}
+
+func TestSupportAndReleaseReadsStayScoped(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	if _, _, err := b.Store.ReadSupportRecord(ctx, "users", "owner"); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("unexpected support root: %v", err)
+	}
+	if _, err := b.Raw.Doc("feedback_events/event").Set(ctx, map[string]any{"uid": "owner", "body": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	row, found, err := b.Store.ReadSupportRecord(ctx, "feedback_events", "event")
+	if err != nil || !found || len(row) != 1 || row["uid"] != "owner" {
+		t.Fatalf("event projection: %v %v", row, err)
+	}
+	if _, err := b.Store.DesktopReleases(ctx, 1, docstore.ScanRow{Path: "users/other", Fields: map[string]any{"build_number": 1}}); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("foreign release cursor: %v", err)
 	}
 }
