@@ -348,15 +348,17 @@ def project(
         failed=receipt_failed,
         now=now,
     )
+    transcription_wait = None
+    if receipt_failed and pending_retry_enabled():
+        transcription_wait = 'failed'
+    elif status == 'failed' and not receipt_failed:
+        transcription_wait = 'overdue'
     return {
         **row,
         'status': 'completed' if status == 'failed' else status,
         'structured': {**(row.get('structured') or {}), 'title': title},
         **({'summary_retryable': False} if home_transcription_queue_hold_enabled() and not receipt_failed else {}),
-        # The wait ran out with no failure receipt: the audio is kept and still waiting for
-        # transcription (for example held by the free allowance). Clients that know the owner's
-        # allowance is spent say so instead of offering a retry; older clients ignore the field.
-        **({'transcription_wait': 'overdue'} if status == 'failed' and not receipt_failed else {}),
+        **({'transcription_wait': transcription_wait} if transcription_wait is not None else {}),
         **({'transcription_admission': admission} if admission is not None else {}),
     }
 

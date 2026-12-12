@@ -42,6 +42,16 @@ void main() {
       expect(TranscriptionPendingConversations.contains(row.id), isTrue, reason: 'the row proves nothing settled');
     });
 
+    test('a server failure receipt suppresses summary retry before any 409', () {
+      final row = ServerConversation.fromJson({...heldListRowJson(), 'transcription_wait': 'failed'});
+      final detail = ServerConversation.fromJson({...heldDetailJson(), 'transcription_wait': 'failed'});
+      expect(TranscriptionPendingConversations.shows(row), isTrue);
+      expect(TranscriptionPendingConversations.replacesTitle(row), isTrue);
+      expect(TranscriptionPendingConversations.shows(detail), isTrue);
+      expect(summaryRetrySlotApplies(detail), isTrue);
+      expect(TranscriptionPendingConversations.ids.value, isEmpty);
+    });
+
     test('a settled copy without the field no longer shows the status', () {
       final row = ServerConversation.fromJson({
         ...withoutTranscriptionWait(heldListRowJson()),

@@ -157,9 +157,18 @@ def test_route_200_pending_wire_matches_build_1563_and_main(monkeypatch, no_paid
         call.assert_not_called()
 
 
-@pytest.mark.parametrize('changes', [{}, {'record_upload_failed': True}, {'finalization_status': 'dead_letter'}])
-def test_expired_or_explicit_failure_is_clear_non200_without_model(monkeypatch, no_paid_path, changes):
-    row = capture(**changes)
+@pytest.mark.parametrize(
+    'changes,wait',
+    [({}, 'overdue'), ({'record_upload_failed': True}, 'failed'), ({'finalization_status': 'dead_letter'}, 'failed')],
+)
+def test_expired_or_explicit_failure_is_clear_non200_without_model(monkeypatch, no_paid_path, changes, wait):
+    started = datetime.now(timezone.utc) - timedelta(hours=25)
+    row = capture(
+        home_transcription_pending_at=started,
+        home_transcription_deadline_at=started + timedelta(hours=2),
+        **changes,
+    )
+    assert transcribing_hold.project(row)['transcription_wait'] == wait
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda *a: row)
     with pytest.raises(HTTPException) as caught:
         routes.reprocess_conversation('capture', uid='synthetic')
