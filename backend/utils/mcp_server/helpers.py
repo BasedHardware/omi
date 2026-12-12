@@ -13,7 +13,7 @@ from utils.mcp_data import parse_date_only_utc
 from utils.mcp_server.errors import ToolExecutionError
 
 
-def parse_mcp_date(value: Optional[str], field: str) -> Optional[datetime]:
+def parse_mcp_date(value: Any, field: str) -> Optional[datetime]:
     """Parse a yyyy-mm-dd MCP argument into a UTC-anchored datetime, or None when absent.
 
     Data stores (Firestore conversation ``created_at``/action-item ``due_at``, the vector
@@ -21,11 +21,11 @@ def parse_mcp_date(value: Optional[str], field: str) -> Optional[datetime]:
     interpreted in the server's local timezone and shift the filter window by the UTC
     offset, so anchor to UTC midnight (matching the integration-router convention).
     """
-    if not value:
+    if value is None or value == '':
         return None
     try:
         return parse_date_only_utc(value)
-    except ValueError:
+    except (TypeError, ValueError):
         raise ToolExecutionError(f"Invalid {field} format: '{value}'. Expected YYYY-MM-DD.", code=-32602)
 
 
