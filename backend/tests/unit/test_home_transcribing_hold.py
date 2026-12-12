@@ -242,6 +242,8 @@ def test_shared_detail_uses_same_wire_projection(api, monkeypatch):
     monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
     result = client.get('/v1/conversations/capture/shared')
     assert result.status_code == 200, result.text
+    assert result.headers['cache-control'] == 'no-store, private'
+    assert result.headers['vary'] == 'Authorization'
     assert result.json()['structured']['title'] == 'Transcribing…'
 
 

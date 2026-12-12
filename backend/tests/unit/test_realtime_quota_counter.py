@@ -25,6 +25,7 @@ import json
 import os
 from datetime import datetime, timezone
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -391,10 +392,8 @@ async def _run_relay(
     validated = {provider: 'sk-user'} if byok else {}
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _s: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
-    monkeypatch.setattr(omni_relay, '_verify_ws_auth', lambda _authz: UID)
-    monkeypatch.setattr(omni_relay, 'extract_byok_from_websocket', lambda _ws: dict(validated))
-    monkeypatch.setattr(omni_relay, 'validate_byok_websocket_keys', lambda _uid, keys: (dict(keys), None))
-    monkeypatch.setattr(omni_relay, 'set_validated_byok_keys', lambda _keys, _uid: None)
+    monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(omni_relay.users_db, 'is_byok_active', lambda _uid: byok)
     monkeypatch.setattr(omni_relay, 'get_chat_quota_snapshot', snapshot)
     monkeypatch.setattr(omni_relay, 'get_customer_firestore_client', lambda: store)
@@ -635,10 +634,8 @@ async def test_a_cancelled_handler_drains_its_pumps_and_releases_its_slot(monkey
     upstream = HoldingUpstream([], drained)
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _s: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
-    monkeypatch.setattr(omni_relay, '_verify_ws_auth', lambda _authz: UID)
-    monkeypatch.setattr(omni_relay, 'extract_byok_from_websocket', lambda _ws: {})
-    monkeypatch.setattr(omni_relay, 'validate_byok_websocket_keys', lambda _uid, keys: ({}, None))
-    monkeypatch.setattr(omni_relay, 'set_validated_byok_keys', lambda _keys, _uid: None)
+    monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: {})
     monkeypatch.setattr(omni_relay.users_db, 'is_byok_active', lambda _uid: False)
     monkeypatch.setattr(omni_relay, 'get_chat_quota_snapshot', lambda *_a, **_k: _allowed(PlanType.basic))
     monkeypatch.setattr(omni_relay, 'get_customer_firestore_client', lambda: _Store())

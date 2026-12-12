@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 from typing import cast
@@ -8,13 +9,7 @@ from uuid import uuid4
 import websockets
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketException
 
-from utils.byok import (
-    BYOK_HEADERS,
-    extract_byok_from_websocket,
-    get_byok_key,
-    set_validated_byok_keys,
-    validate_byok_websocket_keys,
-)
+from utils.byok import BYOK_HEADERS, get_byok_key, get_byok_keys
 from utils.async_tasks import drain_tasks
 from utils.executors import db_executor, run_blocking
 from utils.generated_compute import generated_compute_allowed, generated_compute_configured
@@ -34,7 +29,7 @@ from utils.llm.realtime_usage import (
     realtime_turn_metadata,
 )
 from utils.observability.fallback import record_fallback
-from utils.other.endpoints import _verify_ws_auth, run_critical_ws  # type: ignore[reportPrivateUsage]  # shared WS auth helper, intentionally reused cross-module
+from utils.other.endpoints import get_current_user_uid_ws_listen
 import database.llm_usage as llm_usage_db
 import database.user_usage as user_usage_db
 import database.users as users_db
@@ -49,15 +44,15 @@ logger = logging.getLogger(__name__)
 # Realtime "omni" relay.
 #
 # The desktop floating bar connects here (authenticated, like /v4/listen) and we
-# pipe every frame, verbatim, to the chosen provider's realtime WebSocket. This
+# relay frames to the chosen provider's realtime WebSocket. This
 # exists because:
 #   1) Apple's WebSocket stacks (URLSessionWebSocketTask / Network.framework)
 #      cannot hold a direct connection to Gemini's Live endpoint (Google's
 #      frontend resets them); a server-side `websockets` client connects fine.
 #   2) Provider API keys stay server-side instead of shipping in the client.
 #
-# Protocol is provider-native and opaque to the relay — the desktop speaks raw
-# OpenAI Realtime / Gemini Live JSON; we just forward bytes both ways.
+# The desktop speaks provider-native JSON. Managed sessions check the selected
+# model before forwarding setup. Audio stays on the pass-through path.
 
 # Leftover AI Studio Live websocket. Vertex Live is not wired here; this is
 # not the $1k/day Flash text bill. See backend/docs/vertex-pt-flash.md.
@@ -66,7 +61,10 @@ GEMINI_URL = (
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={key}"
 )
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
-OPENAI_DEFAULT_MODEL = DEFAULT_REALTIME_MODELS["openai"]
+MANAGED_REALTIME_MODELS = {
+    "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"]}),
+    "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
+}
 # Decision 8 (2026-08-29): a push-to-talk turn is one chat question on every
 # plan. The relay is the voice shell only — the desktop client sends the
 # transcript through desktop chat, and THAT request debits the question
@@ -202,7 +200,7 @@ def _relay_turn_attempt(
     )
 
 
-def _upstream(provider: str, model: str | None) -> tuple[tuple[str, dict[str, str]], None] | tuple[None, str]:
+def _upstream(provider: str, model: str) -> tuple[tuple[str, dict[str, str]], None] | tuple[None, str]:
     """Return (url, headers) for the chosen provider, or (None, reason).
 
     Prefers the caller's BYOK key (so BYOK users pay their own way, same as the
@@ -218,7 +216,7 @@ def _upstream(provider: str, model: str | None) -> tuple[tuple[str, dict[str, st
         if not key:
             return None, "no OpenAI key (BYOK or platform)"
         # URL-encode the client-supplied model so it can't inject extra query params.
-        url = OPENAI_URL.format(model=quote(model or "gpt-realtime-2", safe=""))
+        url = OPENAI_URL.format(model=quote(model, safe=""))
         return (url, {"Authorization": f"Bearer {key}"}), None
     return None, f"unsupported provider: {provider}"
 
@@ -231,8 +229,8 @@ async def omni_relay(websocket: WebSocket):
         await websocket.close(code=1013, reason=str(exc)[:120])
         return
 
-    # Manual auth (read the header directly so we control logging and avoid any
-    # WS header-DI surprises). Token first, then BYOK validate, then the gate.
+    # Use listen's async admission path so account fences and request-plane
+    # resolution precede BYOK validation in this socket's context.
     authz = websocket.headers.get("authorization")
     byok_present = [p for p, h in BYOK_HEADERS.items() if websocket.headers.get(h)]
     logger.info(
@@ -240,27 +238,18 @@ async def omni_relay(websocket: WebSocket):
         f"provider={websocket.query_params.get('provider')}"
     )
     try:
-        uid = await run_critical_ws(_verify_ws_auth, cast(str, authz))
+        uid = await get_current_user_uid_ws_listen(websocket=websocket, authorization=cast(str, authz))
     except WebSocketException as e:
         logger.warning(f"omni relay auth rejected: code={e.code} reason={e.reason}")
         await websocket.close(code=e.code, reason=e.reason or "unauthorized")
         return
 
-    # BYOK: validate forwarded keys (same as /v4/listen). Keys then resolve via get_byok_key.
-    byok = extract_byok_from_websocket(websocket)
-    validated_byok, byok_err = await run_critical_ws(validate_byok_websocket_keys, uid, byok)
-    if byok_err:
-        logger.warning(f"omni relay BYOK invalid uid={uid}: {byok_err}")
-        await websocket.close(code=4003, reason=byok_err)
-        return
-    set_validated_byok_keys(validated_byok, uid)
-
     provider = websocket.query_params.get("provider", "gemini")
-    if provider not in {"gemini", "openai"}:
+    if provider not in MANAGED_REALTIME_MODELS:
         await websocket.close(code=1011, reason=f"unsupported provider: {provider}"[:120])
         return
 
-    await _relay_entitled(websocket, uid, provider, validated_byok)
+    await _relay_entitled(websocket, uid, provider, get_byok_keys())
 
 
 async def _relay_entitled(websocket: WebSocket, uid: str, provider: str, validated_byok: dict[str, str]) -> None:
@@ -342,8 +331,15 @@ async def _relay_session(
     """
     enrolled = capped
     try:
-
-        model = websocket.query_params.get("model")
+        requested_model = websocket.query_params.get("model")
+        model = requested_model or DEFAULT_REALTIME_MODELS[provider]
+        payer = "byok" if validated_byok.get(provider) else "omi"
+        if payer == "omi":
+            if provider == "gemini":
+                model = model.removeprefix("models/")
+            if model not in MANAGED_REALTIME_MODELS[provider]:
+                await websocket.close(code=1008, reason="unsupported_model")
+                return
         upstream_cfg, err = _upstream(provider, model)
         if err:
             await websocket.close(code=1011, reason=err)
@@ -354,14 +350,7 @@ async def _relay_session(
         # becomes one `llm_gateway_attempts` row (best-effort, never on the audio
         # path's critical section). BYOK sessions are recorded as not Omi cost.
         session_id = str(uuid4())
-        # Who the provider bills is decided by the credential `_upstream` actually
-        # selects — a validated key for this provider — not by enrollment. An
-        # unenrolled user with a valid key still pays the provider directly, and
-        # the quota policy above is a separate question from the payer.
-        payer = "byok" if validated_byok.get(provider) else "omi"
-        observer = RealtimeRelayObserver(
-            provider, model=(model or OPENAI_DEFAULT_MODEL) if provider == "openai" else model
-        )
+        observer = RealtimeRelayObserver(provider, model=model)
 
         class QuotaStop(Exception):
             """Raised inside the pump when the session may no longer be served on Omi's key."""
@@ -413,7 +402,7 @@ async def _relay_session(
                     session_id=session_id,
                     uid=uid,
                     provider=provider,
-                    model=observer.model,
+                    model=observer.model if payer == "byok" else model,
                     payer=payer,
                     ordinal=turn.ordinal,
                     turn=turn,
@@ -450,16 +439,36 @@ async def _relay_session(
             ) as upstream:
 
                 async def client_to_upstream():
+                    nonlocal model
+                    # Gemini selects its model in the mandatory first setup frame, not the URL.
+                    needs_setup = provider == "gemini" and payer == "omi"
                     while True:
                         msg = await websocket.receive()
                         if msg.get("type") == "websocket.disconnect":
                             return
-                        if (text := msg.get("text")) is not None:
-                            await upstream.send(text)
-                            observer.observe_client_frame(text)
-                        elif (data := msg.get("bytes")) is not None:
-                            await upstream.send(data)
-                            observer.observe_client_frame(data)
+                        frame = msg.get("text")
+                        if frame is None:
+                            frame = msg.get("bytes")
+                        if frame is None:
+                            continue
+                        if needs_setup:
+                            try:
+                                payload = json.loads(frame)
+                                selected = payload["setup"]["model"].removeprefix("models/")
+                            except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+                                raise QuotaStop("unsupported_model") from None
+                            if selected not in MANAGED_REALTIME_MODELS[provider] or (
+                                requested_model and selected != model
+                            ):
+                                raise QuotaStop("unsupported_model")
+                            model = selected
+                            needs_setup = False
+                            # Forward the same parsed setup we authorized, including for binary JSON.
+                            setup = json.dumps(payload, separators=(",", ":"))
+                            frame = setup if isinstance(frame, str) else setup.encode()
+                        await upstream.send(frame)
+                        if payer == "byok":
+                            observer.observe_client_frame(frame)
 
                 async def upstream_to_client():
                     async for message in upstream:
