@@ -147,6 +147,10 @@ def _safe_action_item_responses(items, *, uid: str = '', context: str = '') -> L
     validation so one malformed or legacy item cannot 500 a whole list endpoint."""
     responses: List[ActionItemResponse] = []
     for item in items:
+        if isinstance(item, dict) and item.get('is_locked', False):
+            description = item.get('description') or ''
+            if isinstance(description, str):
+                item = {**item, 'description': description[:70] + '...' if len(description) > 70 else description}
         try:
             responses.append(ActionItemResponse(**item))
         except ValidationError:
@@ -652,11 +656,6 @@ def get_action_items(
     # the aggregate scan before the lookahead resolved.
     has_more = truncated or len(action_items) > limit
     action_items = action_items[:limit]
-
-    for item in action_items:
-        if item.get('is_locked', False):
-            description = item.get('description') or ''
-            item['description'] = (description[:70] + '...') if len(description) > 70 else description
 
     response_items = _safe_action_item_responses(action_items, uid=uid)
     if truncated and response is not None:
