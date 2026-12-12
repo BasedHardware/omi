@@ -48,8 +48,7 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
 
 | Command | Does |
 | --- | --- |
-| `make verify-pr` | Check PR scope against `origin/main`, production dependencies, Docker COPY inputs, static checks and both race suites. Use `./scripts/verify-pr-ready.sh --fast` for static checks or `--pkg ./cmd/jobd` to narrow the live suite. |
-| `make check` | vet, lint, structural rules, every test with the race detector. Starts its own Postgres and Firestore emulator; fails if Postgres is missing. |
+| `make check` | Vet, lint, arch and race tests with Postgres, Firestore and Redis. `make verify-pr` adds PR guards and a Redis-free run. |
 | `make quick` | The tests that need no database, for a fast loop. Not a substitute. |
 | `make test-public KIT=/path/to/kit` | The conformance kit's public suite against `bin/jobd`. |
 | `make fmt` | Format. |
