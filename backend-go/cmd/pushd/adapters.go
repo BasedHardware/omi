@@ -29,7 +29,6 @@ const (
 // revision that cannot finalize. README.md says what each one needs.
 func unported() []string {
 	return []string{
-		"realtime app integrations (trigger_realtime_integrations)",
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
 		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
 	}
@@ -37,14 +36,17 @@ func unported() []string {
 
 // adapterConfig selects the production adapters and says how to reach their stores.
 type adapterConfig struct {
-	settings        string
-	devWebhooks     string
-	fcm             string
-	custody         string
-	speakerLearning string
-	speakerTasks    pushdlearn.Config
-	redis           redisx.Config
-	firestore       docstore.Config
+	settings                string
+	devWebhooks             string
+	appIntegrations         string
+	appIntegrationsURL      string
+	appIntegrationsAudience string
+	fcm                     string
+	custody                 string
+	speakerLearning         string
+	speakerTasks            pushdlearn.Config
+	redis                   redisx.Config
+	firestore               docstore.Config
 	// privateBucket and encryptionSecret are read only when PUSHD_CUSTODY=live.
 	privateBucket    string
 	encryptionSecret string
@@ -58,11 +60,15 @@ var projectID = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
 const prodFirestoreProject = "based-hardware"
 
 func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
-	a := adapterConfig{settings: adapterFixed, devWebhooks: adapterShadow, fcm: adapterShadow, custody: adapterOff, speakerLearning: adapterShadow}
+	a := adapterConfig{
+		settings: adapterFixed, devWebhooks: adapterShadow, appIntegrations: adapterOff,
+		fcm: adapterShadow, custody: adapterOff, speakerLearning: adapterShadow,
+	}
 	for key, selection := range map[string]*string{
 		"PUSHD_SETTINGS": &a.settings, "PUSHD_DEV_WEBHOOKS": &a.devWebhooks,
-		"PUSHD_FCM": &a.fcm, "PUSHD_CUSTODY": &a.custody,
+		"PUSHD_APP_INTEGRATIONS": &a.appIntegrations,
 		"PUSHD_SPEAKER_LEARNING": &a.speakerLearning,
+		"PUSHD_FCM":              &a.fcm, "PUSHD_CUSTODY": &a.custody,
 	} {
 		if v, ok := lookup(key); ok && v != "" {
 			*selection = v
@@ -83,6 +89,9 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 		"delivers to users' endpoints"); err != nil {
 		return adapterConfig{}, err
 	}
+	if err := a.readAppIntegrations(lookup, mode); err != nil {
+		return adapterConfig{}, err
+	}
 	if err := a.checkServeOnly("PUSHD_CUSTODY", a.custody, adapterOff, mode, "writes users' audio"); err != nil {
 		return adapterConfig{}, err
 	}
@@ -100,9 +109,10 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 	if mode != modeServe {
 		return a, nil
 	}
-	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.fcm != adapterLive || a.custody != adapterLive {
+	if a.settings != adapterLive || a.devWebhooks != adapterLive || a.appIntegrations != adapterLive ||
+		a.fcm != adapterLive || a.custody != adapterLive {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SETTINGS=live, PUSHD_DEV_WEBHOOKS=live, " +
-			"PUSHD_FCM=live and PUSHD_CUSTODY=live")
+			"PUSHD_APP_INTEGRATIONS=live, PUSHD_FCM=live and PUSHD_CUSTODY=live")
 	}
 	if a.speakerLearning != adapterLive {
 		return adapterConfig{}, errors.New("PUSHD_MODE=serve needs PUSHD_SPEAKER_LEARNING=live")
@@ -112,6 +122,30 @@ func readAdapterConfig(lookup lookupEnv, mode string) (adapterConfig, error) {
 			strings.Join(missing, "; ") + ". See cmd/pushd/README.md; this build serves shadow only")
 	}
 	return a, nil
+}
+
+func (a *adapterConfig) readAppIntegrations(lookup lookupEnv, mode string) error {
+	if err := a.checkServeOnly("PUSHD_APP_INTEGRATIONS", a.appIntegrations, adapterOff, mode,
+		"delegates user app integrations to backend-sync"); err != nil {
+		return err
+	}
+	if a.appIntegrations != adapterLive {
+		return nil
+	}
+	a.appIntegrationsURL, _ = lookup("PUSHD_APP_INTEGRATIONS_URL")
+	a.appIntegrationsAudience, _ = lookup("PUSHD_APP_INTEGRATIONS_AUDIENCE")
+	authorization, _ := lookup("PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED")
+	headroom, _ := lookup("PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED")
+	if authorization != "true" {
+		return errors.New("PUSHD_APP_INTEGRATIONS=live needs authorization approval")
+	}
+	if headroom != "true" {
+		return errors.New("PUSHD_APP_INTEGRATIONS=live needs backend-sync headroom approval")
+	}
+	if strings.TrimSpace(a.appIntegrationsURL) == "" || strings.TrimSpace(a.appIntegrationsAudience) == "" {
+		return errors.New("PUSHD_APP_INTEGRATIONS=live needs URL and OIDC audience")
+	}
+	return nil
 }
 
 // checkServeOnly accepts off (the shadow value) or live for a selection whose live adapter

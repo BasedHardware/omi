@@ -39,6 +39,7 @@ func Unit(ports Ports) (apix.Unit, error) {
 	write.Effect = apix.EffectMutation
 	write.Headers = []string{"Content-Type"}
 	write.MaxBodyBytes = 1 << 20
+	write.JSONBody = true
 	public := apix.Policy{
 		Effect: apix.EffectReadWithCache,
 		Auth:   []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone,

@@ -18,7 +18,10 @@ construction): those must not re-buy anything.
 
 from __future__ import annotations
 
-NOTES_PROMPT_VERSION = 'notes-16'
+NOTES_PROMPT_VERSION = 'notes-17'
+# notes-17 applies the normalized response language to one-shot and agentic notes, on top of notes-16.
+# Keep validated notes-16 and earlier checkpoints for identical inputs reusable: new instructions govern
+# new model calls, without rewriting saved titles or re-buying completed notes.
 # notes-16 adds a single-subject title rule to OUTPUT_RULES (utils/llm/notes_output_contract.py). It shapes new
 # titles only; validated notes-15 checkpoints for identical inputs stay reusable, so nothing is re-bought.
 # notes-15 adds the voice-work task rule and the unattributed "Follow-ups mentioned" section to the volatile
@@ -52,6 +55,7 @@ NOTES_PROMPT_VERSION = 'notes-16'
 # Unchanged notes-4 checkpoints are filtered locally, not invalidated by the
 # quality prompt. Retain the earlier unscaled notes-3 alias.
 NOTES_REUSABLE_PREVIOUS_VERSIONS = (
+    'notes-16',
     'notes-15',
     'notes-14',
     'notes-13',

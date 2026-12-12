@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,5 +190,56 @@ func TestErrAccountErasedIs410(t *testing.T) {
 	}
 	if n := b.requests(t, "things", "/v1/things/{id}", "POST", "4xx", apix.ReasonAccountErased); n != 1 {
 		t.Fatalf("account_erased counted %v times", n)
+	}
+}
+
+func TestJSONSyntaxBeforeDependenciesAndSchemaAfterGate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body, media      string
+		raw, anonymous, outage bool
+		status, reads          int
+		location               string
+	}{
+		{name: "syntax", body: "{", status: 422},
+		{name: "BOM", body: "\ufeff{}", status: 403, reads: 1},
+		{name: "BOM and multibyte", body: "\ufeff" + `{"é":1,}`, anonymous: true, status: 422, location: `"loc":["body",7]`},
+		{name: "multibyte EOF", body: `{"é":`, anonymous: true, status: 422, location: `"loc":["body",5]`},
+		{name: "invalid UTF-8", body: "\"\xff\"", anonymous: true, status: 400},
+		{name: "before auth", body: "{", media: "application/json", anonymous: true, status: 422},
+		{name: "vendor", body: "{}{}", media: "Application/Problem+Json; charset=utf-8", outage: true, status: 422},
+		{name: "whitespace", body: "  ", media: "application/json", status: 422},
+		{name: "schema", body: "{}", status: 403, reads: 1},
+		{name: "missing", status: 403, reads: 1},
+		{name: "null", body: "null", status: 403, reads: 1},
+		{name: "non JSON", body: "{", media: "text/plain", status: 403, reads: 1},
+		{name: "raw", body: "{", media: "application/json", raw: true, status: 403, reads: 1},
+		{name: "unavailable", body: "[]", outage: true, status: 503, reads: 1},
+		{name: "bounded", body: strings.Repeat("{", 1025), status: 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := userPolicy()
+			p.JSONBody = !tc.raw
+			b := newBench(t, unitOf(route("POST", "/v1/things", p, func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
+				t.Error("handler ran before refusal")
+				return apix.Output{}, nil
+			})))
+			b.gate.set(testUID, apix.Marker{Exists: true, Status: "pending_deletion"})
+			if tc.outage {
+				b.gate.err = errors.New("unavailable")
+			}
+			req := request{method: "POST", path: "/v1/things", uid: testUID, body: tc.body, headers: map[string]string{"Content-Type": tc.media}}
+			if tc.anonymous {
+				req.uid = ""
+			}
+			got := b.do(t, req)
+			if got.Code != tc.status || b.gate.reads != tc.reads {
+				t.Fatalf("status %d, reads %d, body %s", got.Code, b.gate.reads, got.Body)
+			}
+			if tc.status == 422 && (!strings.Contains(got.Body.String(), `"type":"json_invalid"`) || !strings.Contains(got.Body.String(), tc.location)) {
+				t.Fatal(got.Body)
+			}
+		})
 	}
 }

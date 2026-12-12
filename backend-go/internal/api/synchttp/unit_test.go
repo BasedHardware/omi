@@ -1,0 +1,227 @@
+package synchttp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+)
+
+const instant = 1800000000
+
+func TestFilename(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		stamp float64
+	}{
+		{"x_1800000000123.bin", 1800000000.123}, {"a_b_1800000000.75.bin", 1800000000.75}, {"x_1.8e9.bin", instant},
+		{"x_10000000000.bin", 1e10}, {"x_10000000001.bin", 10000000.001}, {"x_0.bin", 0}, {"x_+1.bin", 1},
+		{"x_NaN.bin", 0}, {"x_Inf.bin", 0}, {"x_1e999.bin", 0}, {"x_-1.bin", 0}, {"x_.bin", 0}, {"x_0x10p1.bin", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, ok := timestamp(test.name)
+			if ok != (test.stamp != 0) || ok && got != test.stamp {
+				t.Fatalf("%v %v", got, ok)
+			}
+		})
+	}
+}
+
+func TestMultipart(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		names  []string
+		status int
+		code   string
+	}{
+		{"missing", nil, 422, "Field required"},
+		{"extension", []string{"x_1800000000.wav"}, 400, "invalid_file"},
+		{"traversal", []string{"../x_1800000000.bin"}, 400, "invalid_file"},
+		{"backslash", []string{`a\b_1800000000.bin`}, 400, "invalid_file"},
+		{"missing timestamp", []string{"x.bin"}, 400, "invalid_file"},
+		{"invalid timestamp", []string{"x_broken.bin"}, 400, "invalid_capture_time"},
+		{"future", []string{"x_1800000601.bin"}, 400, "invalid_capture_time"},
+		{"lookback", []string{"x_1704067200.bin"}, 422, "backfill_lookback_exceeded"},
+		{"duplicate", []string{"a_1800000000.bin", "a_1800000000.bin"}, 400, "invalid_file"},
+		{"unsupported opus", []string{"a_fs7_1800000000.bin"}, 413, "Historical sync"},
+		{"unsupported PCM", []string{"a_pcm8_50000_1800000000.bin"}, 413, "Historical sync"},
+		{"count", make([]string, 21), 413, "Historical sync"},
+		{"parts", make([]string, 1001), 400, "too_many_parts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := multipartInput(t, tc.names, []byte{1, 0, 0, 0, 8})
+			c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+			p := Ports{Clock: clock.Fixed{T: time.Unix(instant, 0)}}
+			o := p.upload(t.Context(), c, in, false)
+			if o.Status != tc.status || !strings.Contains(fmt.Sprint(o.Body), tc.code) {
+				t.Fatal(o)
+			}
+		})
+	}
+}
+
+func multipartInput(t *testing.T, names []string, data []byte) apix.Input {
+	t.Helper()
+	var b bytes.Buffer
+	w := multipart.NewWriter(&b)
+	for _, name := range names {
+		f, err := w.CreateFormFile("files", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h := http.Header{}
+	h.Set("Content-Type", w.FormDataContentType())
+	return apix.Input{Body: b.Bytes(), Header: h.Get, HeaderValues: h.Values, Query: func(string) []string { return nil }}
+}
+
+func TestBoundsAndOffsets(t *testing.T) {
+	data := []byte{1, 0, 0, 0, 8}
+	f := func(s string) clip { return clip{Name: s, original: s, data: data} }
+	files := canonical([]clip{f("phone_clkeabc_1800000123_u2.bin"), f("phone_1800000000.bin")})
+	if files[0].Name != "phone_u2_clkeabc_1800000123.bin" {
+		t.Fatal(files)
+	}
+	start, end := 1800000010.0, 1800001000.0
+	b := Batch{Start: &start, End: &end}
+	if o := validate(files, &b, instant, false); o.Status != 0 || start != 1799999887 || end != 1800000060 {
+		t.Fatal(o, b)
+	}
+	if o := validate([]clip{f("a_42.bin")}, &b, instant, true); o.Status != 0 || b.Start != nil || b.End != nil || b.Lane != "backfill" {
+		t.Fatal(o, b)
+	}
+	if withinBounds([]clip{{data: make([]byte, 64<<20+1)}}) {
+		t.Fatal("encoded bound")
+	}
+	if withinBounds([]clip{{data: bytes.Repeat(data, 360001)}}) {
+		t.Fatal("frame bound")
+	}
+	if withinBounds([]clip{{Name: "a_fs1920_1.bin", data: bytes.Repeat(data, 31000)}}) {
+		t.Fatal("expansion bound")
+	}
+	if !withinBounds([]clip{{data: []byte{0xff, 0xff, 0xff, 0xff, 1}}}) {
+		t.Fatal("torn tail")
+	}
+}
+
+func TestEmpty(t *testing.T) {
+	for n := 0; n <= 4; n++ {
+		in := multipartInput(t, []string{"malformed"}, make([]byte, n))
+		p := Ports{Clock: clock.Fixed{T: time.Unix(instant, 0)}}
+		c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "user"}})
+		o := p.upload(t.Context(), c, in, false)
+		data, err := json.Marshal(o.Body)
+		if err != nil || o.Status != 200 || string(data) != `{"new_memories":[],"updated_memories":[]}` {
+			t.Fatal(o)
+		}
+		in.Query = func(key string) []string {
+			if key == "repair_job_id" {
+				return []string{"j"}
+			}
+			return nil
+		}
+		if got := p.upload(t.Context(), c, in, false); got.Status != 409 {
+			t.Fatal(got)
+		}
+	}
+}
+
+type unused struct {
+	Metadata
+	Cache
+	BlobStager
+	SyncProcessor
+	Auxiliary
+}
+
+func TestRouteAuth(t *testing.T) {
+	u, err := Unit(Ports{Clock: clock.System{}, Store: unused{}, Cache: unused{}, Blobs: unused{}, Processor: unused{}, Aux: unused{}, Secret: []byte("test")})
+	if err != nil || len(u.Routes) != 16 {
+		t.Fatal(err, len(u.Routes))
+	}
+	kit := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	for _, r := range u.Routes {
+		path := strings.NewReplacer("{job_id}", "job", "{conversation_id}", "conv", "{audio_file_id}", "file").Replace(r.Pattern)
+		w := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), r.Method, path, nil))
+		if w.Code != 401 && w.Code != 403 {
+			t.Errorf("%s %d", path, w.Code)
+		}
+	}
+	for _, tc := range []struct {
+		path, body, expected string
+		status               int
+	}{
+		{"/v1/sync-local-files", "", "sync_v1_retired", 410}, {jobs, "{}", "legacy_retired", 200},
+		{jobs, `{"kind":"batch_final_pass"}`, "invalid_speaker_task", 400}, {merge, "{}", "invalid_payload", 200},
+		{wait, `{"job_ids":["j"]}`, "Not Found", 404},
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), "POST", tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", apitest.Bearer("owner"))
+		if tc.path == jobs || tc.path == merge {
+			req.Header.Set("Authorization", "Bearer "+apitest.TestOIDCIdentity)
+		}
+		kit.Handler().ServeHTTP(w, req)
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.expected) {
+			t.Error(tc.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestLivePollAndFence(t *testing.T) {
+	redis := redistest.Open(t, os.Getenv)
+	bench := docstoretest.Open(t)
+	uid := redistest.Unique(t, "sync")
+	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: uid}})
+	cache := RedisCache{Eval: func(ctx context.Context, c apix.Call, script, key string, args ...string) (int64, error) {
+		if err := c.Err(); err != nil {
+			return 0, err
+		}
+		v, err := redis.Do(ctx, append([]string{"EVAL", script, "1", key}, args...)...)
+		return v.Int, err
+	}}
+	for i := range 41 {
+		ok, err := cache.Poll(t.Context(), c)
+		if err != nil || ok != (i < 40) {
+			t.Fatal(i, ok, err)
+		}
+	}
+	for _, hash := range []string{"a", "a", "b"} {
+		ok, err := cache.Manifest(t.Context(), c, "conversation", hash)
+		if err != nil || ok != (hash == "a") {
+			t.Fatal(ok, err)
+		}
+	}
+	if err := bench.Store.FencedRead(t.Context(), c, uid, nilCallback(bench.Store.FencedRead)); err != nil {
+		t.Fatal(err)
+	}
+	bench.Mark(t, uid, fields{"wipe_status": "pending"})
+	if err := bench.Store.Fenced(t.Context(), c, uid, nilCallback(bench.Store.Fenced)); err == nil {
+		t.Fatal("deletion fence")
+	}
+}
+
+func nilCallback[L, T any](_ func(context.Context, L, string, func(T) error) error) func(T) error {
+	return func(T) error { return nil }
+}

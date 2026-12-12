@@ -11,6 +11,12 @@ mode: shadow
 # fixed: shadow settings below, no store reads. live: Python's Redis keys and Firestore
 # documents once per socket; needs redisSecret and firestoreServiceAccount.
 settings: fixed
+appIntegrations:
+  mode: "off"
+  url: ""
+  audience: ""
+  authorizationApproved: false
+  headroomApproved: false
 shadowSettings:
   audioApps: false
   webhookSeconds: ""

@@ -51,6 +51,7 @@ from utils.observability import listen_rollout
 from app_roles import AppRole, mount_routers, role_from_env
 from database.batch_account_authority import ErasedAccountMutationRefused
 from routers import messaging  # also used directly for the adapter runtime below
+from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import mcp_daily_rollup
@@ -293,6 +294,7 @@ async def startup_event():
     if not directory:
         start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
+    validate_pushd_app_integrations_config()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
     if directory:

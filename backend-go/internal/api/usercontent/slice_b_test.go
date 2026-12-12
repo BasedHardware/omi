@@ -83,7 +83,7 @@ func (closedGate) Status(context.Context, string) (apix.Marker, error) {
 
 func mountSliceB(t *testing.T, ports *stagedPorts, gate apix.Gate) *apitest.Kit {
 	t.Helper()
-	kit, err := apitest.Mount(usercontent.SliceBUnit(ports, ports), apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}})
+	kit, err := apitest.Mount(usercontent.SliceBUnit(ports, ports), apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: gate, Limiter: apitest.Unlimited{}})
 	if err != nil {
 		t.Fatal(err)
 	}

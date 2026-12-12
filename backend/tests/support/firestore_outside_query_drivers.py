@@ -29,6 +29,7 @@ BODY_DIGEST = {
     'utils.llm.desktop_proxy_lifetime.read_body': '2c4a2dc281f1af068e6d0da229683697afbdb29d97fc250628fc03e1955be2b9',
     'utils.multipart._size_limited_stream': '9d743f14fb64633072a7b3e213236643e3bd74825c4bc73221f1fdbd867fc7b6',
     'utils.multipart.parse_multipart_form': 'bf33b0fe208c6ed0fceb935908a2396c47596bc730543543b4c0bb3c10435495',
+    'routers.pushd_app_integrations._read_bounded_body': '2a00b09179f9cb8041485c3bde5885872c5b69ddbc19ba435477c8f4fde548de',
     'utils.memory.canonical_graph._build_canonical_graph_items_query': '55a8b4ccfc9b7e98d6482495590fdf15f04a6f325485b2345043419846862bbd',
 }
 LIMIT = (25, 'bounds the read window, not filters or ordering')
@@ -531,6 +532,7 @@ for key, reason in {
     'utils.llm.desktop_proxy_lifetime.read_body': 'AST false positive: Request.stream reads the incoming HTTP body',
     'utils.multipart._size_limited_stream': 'AST false positive: Request.stream reads the incoming multipart HTTP body',
     'utils.multipart.parse_multipart_form': 'AST false positive: Request.stream reads the incoming multipart HTTP body',
+    'routers.pushd_app_integrations._read_bounded_body': 'AST false positive: Request.stream reads the bounded incoming HTTP body',
 }.items():
     SKIPS[key] = SkipEntry(key, reason, BODY_DIGEST[key])
 

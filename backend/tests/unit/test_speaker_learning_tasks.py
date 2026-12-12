@@ -37,7 +37,7 @@ def client(monkeypatch):
     monkeypatch.setenv('SPEAKER_LEARNING_TASKS_ENABLED', 'true')
     monkeypatch.setenv('SPEAKER_LEARNING_TASKS_INVOKER_SA', INVOKER)
     monkeypatch.setenv('SPEAKER_LEARNING_TASKS_HANDLER_URL', URL)
-    monkeypatch.setenv('PUSHD_PROACTIVE_CALLER_SA', APP)
+    monkeypatch.setenv('PUSHD_APP_INTEGRATIONS_INVOKER_SA', APP)
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', LEGACY)
     monkeypatch.setenv('SYNC_TASKS_OIDC_AUDIENCE', 'https://sync.example.test')
     monkeypatch.setattr(cloud_tasks, '_get_auth_request', object)
@@ -79,12 +79,14 @@ def test_dark_handler_defaults_to_disabled(client, monkeypatch):
 
 def test_new_callers_cannot_reuse_any_legacy_pin():
     env = dict.fromkeys(LEGACY_CALLER_ENVS, LEGACY)
-    validate_pushd_callers({**env, 'PUSHD_PROACTIVE_CALLER_SA': APP, 'SPEAKER_LEARNING_TASKS_INVOKER_SA': INVOKER})
+    validate_pushd_callers(
+        {**env, 'PUSHD_APP_INTEGRATIONS_INVOKER_SA': APP, 'SPEAKER_LEARNING_TASKS_INVOKER_SA': INVOKER}
+    )
     for key in LEGACY_CALLER_ENVS:
         with pytest.raises(RuntimeError):
             validate_pushd_callers({key: LEGACY, 'SPEAKER_LEARNING_TASKS_INVOKER_SA': LEGACY})
     with pytest.raises(RuntimeError):
-        validate_pushd_callers({'PUSHD_PROACTIVE_CALLER_SA': APP, 'SPEAKER_LEARNING_TASKS_INVOKER_SA': APP})
+        validate_pushd_callers({'PUSHD_APP_INTEGRATIONS_INVOKER_SA': APP, 'SPEAKER_LEARNING_TASKS_INVOKER_SA': APP})
 
 
 @pytest.mark.parametrize('identity', [INVOKER, APP])

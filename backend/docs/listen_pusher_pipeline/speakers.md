@@ -1233,7 +1233,7 @@ identity and execution.
 Backend-sync accepts `POST /v1/speaker-learning-jobs/run` only with `SPEAKER_LEARNING_TASKS_ENABLED=true`, a
 verified OIDC identity equal to `SPEAKER_LEARNING_TASKS_INVOKER_SA`, the exact
 `SPEAKER_LEARNING_TASKS_HANDLER_URL` audience, and the `speaker-learning` queue header. The proactive app route
-uses `PUSHD_PROACTIVE_CALLER_SA`. Both new identities must be dedicated, and legacy routes may share theirs.
+uses `PUSHD_APP_INTEGRATIONS_INVOKER_SA`. Both new identities must be dedicated, and legacy routes may share theirs.
 Cloud Run must also accept the handler URL as an audience before activation.
 
 A version 1 `learn` body has `v`, `kind`, `uid`, `conversation_id`, `person_id`, `segment_ids` and `sample_rate`.

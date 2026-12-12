@@ -21,7 +21,7 @@ func TestSliceRoutes(t *testing.T) {
 			t.Fatalf("DELETE mounted for %s", route.Pattern)
 		}
 	}
-	kit, err := apitest.Mount(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	kit, err := apitest.Mount(unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	if err != nil {
 		t.Fatal(err)
 	}

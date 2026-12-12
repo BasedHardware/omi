@@ -3,7 +3,7 @@
 import os
 from collections.abc import Mapping
 
-PROACTIVE_CALLER_ENV = 'PUSHD_PROACTIVE_CALLER_SA'
+APP_INTEGRATIONS_CALLER_ENV = 'PUSHD_APP_INTEGRATIONS_INVOKER_SA'
 LEARNING_CALLER_ENV = 'SPEAKER_LEARNING_TASKS_INVOKER_SA'
 
 # Existing pins may share an account. Keep this inventory aligned with the
@@ -17,6 +17,8 @@ LEGACY_CALLER_ENVS = (
     'PLAY_RTDN_PUSH_SA',
     'PLAY_RECONCILE_INVOKER_SA',
     'PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA',
+    'FRONTEND_INVOKER_SA',
+    'COMMITMENT_FOLLOWUP_TASKS_INVOKER_SA',
 )
 
 
@@ -25,7 +27,7 @@ def validate_pushd_callers(environ: Mapping[str, str] | None = None) -> None:
     if env.get('SPEAKER_LEARNING_TASKS_ENABLED') == 'true' and not env.get(LEARNING_CALLER_ENV, '').strip():
         raise RuntimeError('Speaker learning task delivery requires its dedicated caller')
     legacy = {env.get(name, '').strip().casefold() for name in LEGACY_CALLER_ENVS} - {''}
-    new = [env.get(name, '').strip().casefold() for name in (PROACTIVE_CALLER_ENV, LEARNING_CALLER_ENV)]
+    new = [env.get(name, '').strip().casefold() for name in (APP_INTEGRATIONS_CALLER_ENV, LEARNING_CALLER_ENV)]
     configured = [identity for identity in new if identity]
     if len(configured) != len(set(configured)) or legacy.intersection(configured):
         raise RuntimeError('Pushd caller identities must be dedicated to their routes')

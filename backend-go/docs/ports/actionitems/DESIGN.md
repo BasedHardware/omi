@@ -4,14 +4,11 @@ Lane `gp-16-actionitems`, unit `action-items`. Python read at `origin/main` `e9e
 
 D4 audit against `a4d6bca7aa414e2e053e3770e411cfd0c07fb91c` found one relevant change in the Python sources. After an update, toggle or reminder sync commits a completion field, a separate fenced transaction updates the source conversation’s linked and matching legacy rows. A changed array gets a fresh `user_action_items_revision`, invalidates the people stats generation and invokes the configured `SyncConversation` search hook. The task remains committed if the mirror fails. Wire the hook before enabling those writes. The 90 synthetic request fixtures live in the adapter’s `testdata` directory for standalone testing.
 
-## D4 admission at bc6ed5f363
+## [Admission](../apix/readonly-unlock-inventory.md)
 
-Only the public share preview has a pure policy. It still returns 503 for a valid
-share until the platform supports a grant-scoped read. Keep it on Python.
-All seven authenticated GETs use `get_current_user_uid` directly or through
-`with_rate_limit`. In `backend/utils/other/endpoints.py` this can record the
-platform and device and trigger recovery before the handler runs. This also
-applies to list cache hits. All 17 authenticated routes require the write gate.
+Six owner GETs are pure reads and the list maintains a cache. All seven
+require activity hooks, including on list cache hits. The public share
+preview and acceptance use `ReadGrantedActionItems` after verifying the Redis share.
 
 Point reads and ordinary scans use `ReadTenant`. List bucket detection and
 conversation counts use `FencedRead` with the caller's tenant because
@@ -182,6 +179,25 @@ As built, three details of the admission:
 - **A keyed create retry.** The creation transaction returns the saved row. Admission uses that row's original job key, so a missing job is started and an existing job keeps custody of the same vector operation. Other writes may record a fresh job if an earlier request with the same key already left admission.
 
 `actionitemstore` holds admission and vector reconciliation. Parity wires it to a local vector fixture and drains the real queue before measuring Firestore. The remaining production worker wiring is in [the effects request](requests/effects-job-family.md).
+
+### Action-item vector effects
+
+The optional Pinecone adapter has no production binding.
+
+The index uses namespace `ns4`, IDs of the form `<uid>-ai-<item>`, and Unix seconds
+for creation time. Queries request metadata and keep matching owner IDs with scores
+of at least 0.3. An injected embedder receives an operation ID and the text.
+
+#### Vector recovery
+
+| Interruption | Recovery |
+| --- | --- |
+| Embedding fails before upsert | The worker receives an error and can retry the same operation ID. |
+| A batch fails after some writes | Reconciliation reads current state under the guard and replaces or deletes the same vector IDs. |
+| A lease has ended | Reconciliation refuses the call before asking for an embedding. |
+
+Before enabling writes, the deployment must provide the owner deletion fence for
+late remote commits and an embedding source that honors operation IDs.
 
 ## Crash and race table
 

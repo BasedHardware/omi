@@ -1,6 +1,7 @@
 package pushd
 
 import (
+	"strconv"
 	"time"
 )
 
@@ -56,6 +57,8 @@ type Session struct {
 	generation     int
 	lastEnd        float64
 	hasLastEnd     bool
+	sessionID      string
+	transcriptSeq  uint64
 	appBuffer      []byte
 	webhookBuffer  []byte
 
@@ -66,7 +69,7 @@ type Session struct {
 }
 
 // NewSession starts a session for an admitted socket.
-func NewSession(p Params, timelineV2 bool, settings Settings, obs Observer) *Session {
+func NewSession(p Params, sessionID string, timelineV2 bool, settings Settings, obs Observer) *Session {
 	return &Session{
 		sampleRate:   p.SampleRate,
 		settings:     settings,
@@ -75,6 +78,7 @@ func NewSession(p Params, timelineV2 bool, settings Settings, obs Observer) *Ses
 		Speakers:     NewRing[SpeakerItem](SpeakerQueueMax, QueueSpeaker, obs),
 		SpeakerReady: make(chan struct{}, 1),
 		Audio:        NewOptionalAudio(obs),
+		sessionID:    sessionID,
 	}
 }
 
@@ -95,12 +99,17 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 		s.hasLastEnd = false
 		return Action{}
 	case OpTranscript:
+		s.transcriptSeq++
 		memoryID := f.Transcript.MemoryID
 		if memoryID == "" {
 			// A transcript never rebinds the session; it only routes by its own id.
 			memoryID = s.conversationID
 		}
-		s.Transcripts.Push(TranscriptItem{Segments: f.Transcript.Segments, MemoryID: memoryID})
+		s.Transcripts.Push(TranscriptItem{
+			RequestID: s.sessionID + ":" + strconv.FormatUint(s.transcriptSeq, 10),
+			Segments:  f.Transcript.Segments,
+			MemoryID:  memoryID,
+		})
 		return Action{}
 	case OpProcess:
 		return s.process(f.Process)

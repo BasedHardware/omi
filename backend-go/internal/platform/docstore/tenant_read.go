@@ -1,6 +1,10 @@
 package docstore
 
-import "context"
+import (
+	"context"
+
+	"cloud.google.com/go/firestore"
+)
 
 // TenantReadTx is valid only inside ReadTenant. Paths are collection/id
 // pairs below users/{tenant}. An empty path selects the tenant root.
@@ -56,4 +60,42 @@ func (t TenantReadTx) CountChildren(subcollection string, filters ...Filter) (in
 		return 0, err
 	}
 	return t.countChildren(parent, subcollection, filters...)
+}
+
+// GetMany reads a direct subcollection in the fenced snapshot. Accounting
+// meters one read per distinct ID (including misses) in the single batch.
+// Results follow ids, including duplicates. Missing documents are zero Snapshots.
+func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, error) {
+	if !validSegment(collection) {
+		return nil, ErrPath
+	}
+	if len(ids) == 0 {
+		return []Snapshot{}, nil
+	}
+	positions := make(map[string]int, len(ids))
+	docs := make([]*firestore.DocumentRef, 0, len(ids))
+	for _, id := range ids {
+		if _, seen := positions[id]; seen {
+			continue
+		}
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		positions[id] = len(docs)
+		docs = append(docs, t.tx.store.client.Doc(ref.path))
+	}
+	batch, err := t.tx.tx.GetAll(docs)
+	if err != nil {
+		return nil, classifyMarkerRead(err)
+	}
+	if len(batch) != len(docs) {
+		return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
+	}
+	// Decode duplicate positions independently so callers can edit their maps.
+	ordered := make([]*firestore.DocumentSnapshot, len(ids))
+	for i, id := range ids {
+		ordered[i] = batch[positions[id]]
+	}
+	return decodeSnapshots(ordered, len(ids))
 }

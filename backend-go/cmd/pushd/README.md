@@ -81,13 +81,18 @@ delivery adapters below.
 2. **Developer webhooks** (`transcript_webhook`, `audio_webhook`): done, `devwebhook`.
    Its push notifications (`message` replies and auto-disable) go through `pushdfcm`
    (`send_notification`). See the DESIGN notes below for their writes.
-3. **App delivery** (`realtime_integrations`, `audio_app`): `trigger_realtime_integrations`
-   and `trigger_realtime_audio_bytes`. Not started. They need `get_available_apps` (Redis
-   and Firestore app catalogue, private apps, personas), the account-deletion gate,
-   per-app transport signing (`plugin_transport`), app webhook health in Redis with the
-   graduated warn/disable actions, `record_app_usage`, `add_app_message` and the
-   `proactive_message:listen` publish, and proactive notifications, which call an LLM,
-   embeddings and the vector index. This is the second-largest piece after custody.
+3. **Realtime app integrations** (`realtime_integrations`): pushd sends transcript
+   batches to backend-sync's dedicated OIDC route. Python retains app lookup, signed
+   webhook delivery, health, usage, proactive processing and accepted message effects.
+   Redis request tokens suppress duplicate work, refresh while accepted work runs, and
+   fence processor effects; account deletion is freshly checked before processing and
+   user-visible writes. A disconnected Go caller does not cancel accepted Python work.
+   The route is disabled by default and contributes no traffic until both the backend-sync
+   route gate and `PUSHD_APP_INTEGRATIONS=live` are enabled. Production identity and
+   backend-sync headroom readbacks remain activation gates: the rolling 7-day p99.9 peak
+   concurrency must stay at or below 50% of measured free backend-sync capacity before
+   approval. **Audio-bytes apps** (`audio_app`)
+   remain unported and keep serve refused.
 4. **Finalization** (opcode `104`): Python retains the live-capture job. pushd
    counts external close notices. Unexpected legacy requests get Python's
    `job_queued` response (or `durable_job_required` when coordinates are missing).
