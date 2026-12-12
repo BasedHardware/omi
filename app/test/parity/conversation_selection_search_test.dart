@@ -53,7 +53,7 @@ void main() {
         case 'toggle':
           provider.toggleConversationSelection(step['id']);
         case 'cancel':
-          provider.exitSelectionMode();
+          await tester.tap(find.text('Cancel'));
         default:
           fail('Unknown selection action $step');
       }
