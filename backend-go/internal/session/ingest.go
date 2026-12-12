@@ -48,8 +48,18 @@ type UploadDetails struct {
 	Kind         Kind
 	RecordRanges []RecordRange
 	Finish       *Finish
-	// Keys is the complete manifest when an upload arrives in several requests.
+	// Keys lists the complete upload, including single-request native records.
 	Keys []IdempotencyKey
+}
+
+// ValidManifest keeps multipart receipts external-only. Staged parts carry
+// no record evidence, so a later request cannot supply it on their behalf.
+func (d UploadDetails) ValidManifest() bool {
+	if d.ContentID == "" {
+		return true
+	}
+	kind, _ := d.Kind.Normalize()
+	return kind == ExternalUpload && len(d.RecordRanges) == 0 && d.Finish == nil
 }
 
 // UploadReceipt identifies an admitted upload and reports whether it inserted a chunk.
@@ -71,9 +81,20 @@ func (s Intake) Admit(ctx context.Context, uid string, in Audio) (Chunk, bool, e
 // AdmitUpload stages speech at deterministic, create-only keys and commits
 // all resulting chunks in one transaction under the tenant's erasure barrier.
 func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, details UploadDetails) (UploadReceipt, error) {
+	if !details.ValidManifest() {
+		return UploadReceipt{}, ErrInvalid
+	}
 	chunks, keys, err := prepareUpload(uid, input, details.Keys)
 	if err != nil {
 		return UploadReceipt{}, err
+	}
+	// Records must arrive in one request. A manifest cannot name missing chunks.
+	if details.Kind != "" && details.Kind != ExternalUpload {
+		for _, key := range details.Keys {
+			if !slices.ContainsFunc(chunks, func(c Chunk) bool { return c.Key == key }) {
+				return UploadReceipt{}, ErrInvalid
+			}
+		}
 	}
 	handle := uploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}
@@ -139,6 +160,8 @@ func (s Intake) stage(ctx context.Context, a queue.Admitting, chunk *Chunk, audi
 	if s.Objects == nil {
 		return ErrInvalid
 	}
+	// A concurrent admission can reuse this generation. Leave abandoned
+	// objects to the staging lifecycle even if our transaction fails.
 	chunk.Object, err = s.Objects.Stage(ctx, a, chunk.Key, audio)
 	return err
 }

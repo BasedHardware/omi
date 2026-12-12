@@ -49,6 +49,29 @@ func (s *Store) ScanGlobal(ctx context.Context, scan GroupScan) ([]ScanRow, erro
 	if !globalReadable(scan.Collection) {
 		return nil, &GlobalPathError{}
 	}
+	return s.scanRootPage(ctx, scan)
+}
+
+// DesktopReleases projects only legacy feed fields without opening other
+// documents or subcollections to global reads.
+func (s *Store) DesktopReleases(ctx context.Context, limit int, after ScanRow) ([]ScanRow, error) {
+	scan := GroupScan{
+		Collection: "desktop_releases", Limit: limit, DocumentIDDescending: true,
+		Orders: []ScanOrder{{Field: "build_number", Descending: true}},
+		Fields: []string{"version", "build_number", "download_url", "manual_download_url", "ed_signature",
+			"published_at", "changelog", "is_live", "is_critical", "channel"},
+	}
+	if after.Path != "" {
+		var err error
+		scan, err = scan.AfterRow(after)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return s.scanRootPage(ctx, scan)
+}
+
+func (s *Store) scanRootPage(ctx context.Context, scan GroupScan) ([]ScanRow, error) {
 	if scan.AfterPath == "" && len(scan.After) != 0 {
 		return nil, ErrPath
 	}
@@ -111,7 +134,7 @@ func (s *Store) ScanGlobalChildren(ctx context.Context, parent Ref, scan GroupSc
 // CountGlobalChildren counts the documents of a collection directly under a document that
 // belongs to no account, such as plugins/{id}/usage_history, that match every filter. It runs
 // one aggregation query and transfers no document: Firestore bills one read per batch of up
-// to 1000 matched index entries. The parent must have a globally readable root.
+// to 1000 scanned index entries. The parent must have a globally readable root.
 func (s *Store) CountGlobalChildren(ctx context.Context, parent Ref, collection string, filters ...Filter) (int64, error) {
 	if !globalTreeReadable(parent.path) {
 		return 0, &GlobalPathError{}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -52,8 +53,8 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 	if err != nil || !ready {
 		return err
 	}
-	disposition, err := outbox.EnqueueSession(ctx, a, row, now)
-	if errors.Is(err, session.ErrDeleted) {
+	disposition, dispatchErr := outbox.EnqueueSession(ctx, a, row, now)
+	if errors.Is(dispatchErr, session.ErrDeleted) {
 		_, writeErr := tx.Exec(ctx, `UPDATE sessions SET deleted_at=clock_timestamp()
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
 		if writeErr != nil {
@@ -61,8 +62,15 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 		}
 		return tx.Commit(ctx)
 	}
-	if err != nil {
-		return err
+	if dispatchErr != nil {
+		if disposition != session.SummaryDeferred {
+			return dispatchErr
+		}
+		// Dispatch can exhaust the poller's deadline. The tenant and session
+		// locks still protect this transaction until we return.
+		var cancel context.CancelFunc
+		ctx, cancel = pg.Cleanup(ctx, 3*time.Second)
+		defer cancel()
 	}
 	if disposition.Terminal() {
 		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(), summary_retry_at=NULL
@@ -71,8 +79,12 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, id string, now
 		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_retry_at=$3
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, now.Add(summaryBackoff))
 	}
-	if err != nil {
-		return err
+	// Commit the retry window before surfacing a failed dispatch to the poller.
+	if err == nil {
+		err = tx.Commit(ctx)
 	}
-	return tx.Commit(ctx)
+	if err != nil {
+		return errors.Join(dispatchErr, err)
+	}
+	return dispatchErr
 }

@@ -36,7 +36,7 @@ func sample(name string, mode SelectionMode, effect apix.Effect, built *int) Uni
 	return UnitDescriptor{
 		Mode:        mode,
 		Declaration: apix.Unit{Name: name, Reasons: []apix.Reason{"sample_missing"}, Routes: []apix.Route{route}},
-		Build: func(context.Context) (map[RouteKey]Binding, error) {
+		Build: func(*batch) (map[RouteKey]Binding, error) {
 			(*built)++
 			handle := func(context.Context, apix.Call, apix.Input) (apix.Output, error) {
 				return apix.Output{Status: http.StatusNoContent}, nil
@@ -55,7 +55,7 @@ func TestPositiveSelection(t *testing.T) {
 	}
 	checkRegistry(t, reg)
 	s := selectionServer(t)
-	if err := reg.mount(t.Context(), s, ModeReadOnly, []string{"read"}); err != nil {
+	if err := reg.mount(&batch{}, s, ModeReadOnly, []string{"read"}); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]int{"read": 204, "activity": 404, "unused": 404} {
@@ -68,7 +68,7 @@ func TestPositiveSelection(t *testing.T) {
 	if reads != 1 || writes != 0 || unused != 0 {
 		t.Fatalf("read=%d write=%d unused=%d", reads, writes, unused)
 	}
-	if err := reg.mount(t.Context(), selectionServer(t), ModeFull, []string{"read", "activity"}); err != nil {
+	if err := reg.mount(&batch{}, selectionServer(t), ModeFull, []string{"read", "activity"}); err != nil {
 		t.Fatal(err)
 	}
 	if reads != 2 || writes != 1 || unused != 0 {
@@ -90,17 +90,17 @@ func TestRejectBeforeConstruction(t *testing.T) {
 		sample("invalid", ModeReadOnly, apix.Effect(255), &builds),
 		sample("unsupported", SelectionMode(99), apix.EffectPureRead, &builds)}
 	for _, name := range []string{"unknown", "*", "read", "write", "full", "implicit", "cache", "legacy", "invalid", "unsupported", "other"} {
-		if err := reg.mount(t.Context(), selectionServer(t), ModeReadOnly, []string{"read", name}); err == nil {
+		if err := reg.mount(&batch{}, selectionServer(t), ModeReadOnly, []string{"read", name}); err == nil {
 			t.Errorf("accepted %s", name)
 		}
 	}
 	for _, mode := range []SelectionMode{0, 99} {
-		if err := reg.mount(t.Context(), selectionServer(t), mode, []string{"read"}); err == nil {
+		if err := reg.mount(&batch{}, selectionServer(t), mode, []string{"read"}); err == nil {
 			t.Errorf("accepted mode %d", mode)
 		}
 	}
 	for _, names := range [][]string{nil, {"legacy"}, {"unsupported"}, {"invalid"}} {
-		if err := reg.mount(t.Context(), selectionServer(t), ModeFull, names); err == nil {
+		if err := reg.mount(&batch{}, selectionServer(t), ModeFull, names); err == nil {
 			t.Errorf("accepted %v", names)
 		}
 	}
@@ -113,7 +113,7 @@ func TestRejectDeclarationDrift(t *testing.T) {
 	var builds int
 	d := sample("read", ModeReadOnly, apix.EffectPureRead, &builds)
 	d.Declaration.Routes[0].Pattern = "/different"
-	if err := (registry{d}).mount(t.Context(), selectionServer(t), ModeReadOnly, []string{"read"}); err == nil || builds != 1 {
+	if err := (registry{d}).mount(&batch{}, selectionServer(t), ModeReadOnly, []string{"read"}); err == nil || builds != 1 {
 		t.Fatalf("drift: builds=%d err=%v", builds, err)
 	}
 }
@@ -139,7 +139,7 @@ func TestRegistryStartup(t *testing.T) {
 			reader, writer := io.Pipe()
 			done := make(chan error, 1)
 			go func() {
-				err := run(ctx, []string{"--mode=" + tc.mode, "--allowlist=" + tc.names, "--listen=127.0.0.1:0"}, writer, reg)
+				err := run(ctx, []string{"--mode=" + tc.mode, "--allowlist=" + tc.names, "--listen=127.0.0.1:0", "--ops-listen=127.0.0.1:0"}, writer, reg)
 				done <- errors.Join(err, writer.Close())
 			}()
 			defer func() {
@@ -162,7 +162,7 @@ func TestRegistryStartup(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	if err := run(ctx, []string{"--mode=read-only", "--allowlist=read,legacy", "--listen=127.0.0.1:0"}, io.Discard, reg); err == nil {
+	if err := run(ctx, []string{"--mode=read-only", "--allowlist=read,legacy", "--listen=127.0.0.1:0", "--ops-listen=127.0.0.1:0"}, io.Discard, reg); err == nil {
 		t.Error("read-only startup accepted legacy unit")
 	}
 	if reads != 2 || legacy != 1 || unused != 0 {

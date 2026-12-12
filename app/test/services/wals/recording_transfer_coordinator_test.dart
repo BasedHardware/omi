@@ -285,6 +285,21 @@ void main() {
       expect(harness.liveCaptureDrainPasses, 1);
     });
 
+    test('reviewed historical audio gets a backlog pass without a manual retry or ring read', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      var manualReads = 0;
+      harness.coordinator.onManualRingWake = () async {
+        manualReads++;
+        return true;
+      };
+      await harness.coordinator.wake(WakeTrigger.phoneBacklogReady);
+      expect(harness.drainPasses, 1);
+      expect(harness.liveCaptureDrainPasses, 0);
+      expect(harness.retryBudgetResets, 0);
+      expect(manualReads, 0);
+    });
+
     test('the watchdog wakes a backlog pass only while recordings are pending', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);

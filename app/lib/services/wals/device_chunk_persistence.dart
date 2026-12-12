@@ -6,21 +6,31 @@ part of 'local_wal_sync.dart';
 /// after a restart the window is closed, which keeps audio on the phone (the safe side).
 abstract final class DrainedAudioCustody {
   static const cloudSyncWindow = Duration(minutes: 15);
-  static DateTime? _cloudUntil;
+  static ({DateTime until, String owner, int revision})? _approval;
 
   @visibleForTesting
   static DateTime Function() now = DateTime.now;
 
-  static void confirmCloudSync() => _cloudUntil = now().add(cloudSyncWindow);
+  static void confirmCloudSync() {
+    final prefs = SharedPreferencesUtil();
+    _approval = (until: now().add(cloudSyncWindow), owner: prefs.uid, revision: prefs.sttRevision);
+  }
+
+  static void clearApproval() => _approval = null;
 
   static bool phoneOnlyAtPersist() {
-    final until = _cloudUntil;
-    return SharedPreferencesUtil().onDeviceSttSelected && (until == null || !now().isBefore(until));
+    final prefs = SharedPreferencesUtil();
+    final approval = _approval;
+    return prefs.onDeviceSttSelected &&
+        (approval == null ||
+            approval.owner != prefs.uid ||
+            approval.revision != prefs.sttRevision ||
+            !now().isBefore(approval.until));
   }
 
   @visibleForTesting
   static void debugReset() {
-    _cloudUntil = null;
+    clearApproval();
     now = DateTime.now;
   }
 }

@@ -17268,4 +17268,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'This deletes all $count audio files in this recording.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration on this phone without confirmed transcription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Review recordings';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Send $duration of recordings from this phone to Omi for transcription? This uses cloud minutes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Send to cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Keep on phone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'These recordings aren’t available for cloud transcription right now. Try again later.';
 }

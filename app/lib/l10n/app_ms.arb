@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Inilah yang anda dapat dengan Omi Pro.",
     "syncWaitingAutoRetry": "Audio anda disimpan pada telefon ini. Omi akan terus cuba memuat naiknya secara automatik.",
     "syncBackupChecking": "Omi sedang menyemak sama ada pelayan menerima semua audio yang dirakam secara langsung.",
-    "syncDeleteWholeRecording": "Ini akan memadam semua {count} fail audio dalam rakaman ini."
+    "syncDeleteWholeRecording": "Ini akan memadam semua {count} fail audio dalam rakaman ini.",
+    "syncPhonePending": "{duration} pada telefon ini tanpa transkripsi yang disahkan",
+    "syncReviewRecordings": "Semak rakaman",
+    "syncPhoneReviewBody": "Hantar {duration} rakaman daripada telefon ini kepada Omi untuk transkripsi? Ini menggunakan minit awan.",
+    "syncSendToCloud": "Hantar ke awan",
+    "syncKeepOnPhone": "Kekalkan dalam telefon",
+    "syncPhoneReviewFailed": "Rakaman ini tidak tersedia untuk transkripsi awan buat masa ini. Sila cuba lagi kemudian."
 }

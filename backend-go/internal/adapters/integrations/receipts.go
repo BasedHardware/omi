@@ -25,27 +25,71 @@ type storedReceipt struct {
 }
 
 // Read returns the terminal dispositions for a batch and checks the owner fence.
-func (s Receipts) Read(ctx context.Context, g queue.Guarded, ids []integrationfanout.Receipt) (map[integrationfanout.Receipt]integrationfanout.Settlement, error) {
-	refs := make([]docstore.Ref, len(ids))
-	for i, id := range ids {
-		ref, err := receiptRef(g.Tenant(), id)
-		if err != nil {
-			return nil, storeError(err)
-		}
-		refs[i] = ref
-	}
+func (s Receipts) Read(ctx context.Context, g queue.Guarded, event integrationfanout.Event, ids []integrationfanout.Receipt) (map[integrationfanout.Receipt]integrationfanout.Settlement, error) {
+	owner := g.Tenant()
 	var dispositions map[integrationfanout.Receipt]integrationfanout.Settlement
 	err := s.Store.Fenced(ctx, g, g.Tenant(), func(tx *docstore.Tx) error {
-		var readErr error
-		dispositions, readErr = readReceipts(tx, ids, refs)
+		pending, readErr := pendingIDs(tx, owner, event)
+		if readErr != nil {
+			return readErr
+		}
+		dispositions, readErr = readReceipts(tx, owner, append(pending, ids...))
 		return readErr
 	})
 	return dispositions, storeError(err)
 }
 
-func readReceipts(tx *docstore.Tx, ids []integrationfanout.Receipt, refs []docstore.Ref) (map[integrationfanout.Receipt]integrationfanout.Settlement, error) {
+// Destination settings can disappear between settlement and bookkeeping.
+// Discover only this revision's pending keys, then verify the typed receipts
+// against their canonical paths in the same owner-fenced transaction.
+func pendingIDs(tx *docstore.Tx, owner string, event integrationfanout.Event) ([]integrationfanout.Receipt, error) {
+	if event.ConversationID == "" {
+		return nil, nil
+	}
+	parent, err := docstore.Doc("users", owner)
+	if err != nil {
+		return nil, err
+	}
+	scan := docstore.GroupScan{Collection: "integration_delivery_receipts", Fields: []string{"pending.AppID"}, Limit: 100,
+		Filters: []docstore.Filter{
+			{Field: "pending.ConversationID", Operator: "==", Value: event.ConversationID},
+			{Field: "pending.Revision", Operator: "==", Value: event.Revision},
+		}}
+	var ids []integrationfanout.Receipt
+	for {
+		rows, err := tx.ScanChildren(parent, scan)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			pending, ok := row.Fields["pending"].(map[string]any)
+			if !ok {
+				return nil, docstore.ErrOwnerMismatch
+			}
+			app, ok := pending["AppID"].(string)
+			id := integrationfanout.Receipt{ConversationID: event.ConversationID, Revision: event.Revision, AppID: app}
+			if !ok || row.Path != "users/"+owner+"/"+scan.Collection+"/"+receiptKey(id) {
+				return nil, docstore.ErrOwnerMismatch
+			}
+			ids = append(ids, id)
+		}
+		if len(rows) < scan.Limit {
+			return ids, nil
+		}
+		scan.AfterPath = rows[len(rows)-1].Path
+	}
+}
+
+func readReceipts(tx *docstore.Tx, owner string, ids []integrationfanout.Receipt) (map[integrationfanout.Receipt]integrationfanout.Settlement, error) {
 	dispositions := make(map[integrationfanout.Receipt]integrationfanout.Settlement)
-	for i, ref := range refs {
+	for _, id := range ids {
+		if _, seen := dispositions[id]; seen {
+			continue
+		}
+		ref, err := receiptRef(owner, id)
+		if err != nil {
+			return nil, err
+		}
 		var receipt storedReceipt
 		found, err := tx.Get(ref, &receipt)
 		if err != nil {
@@ -56,10 +100,10 @@ func readReceipts(tx *docstore.Tx, ids []integrationfanout.Receipt, refs []docst
 			if receipt.Delivered {
 				disposition = integrationfanout.Accepted
 			}
-			if a := receipt.Pending; a != nil && (a.Receipt != ids[i] || a.Disposition != disposition) {
+			if a := receipt.Pending; a != nil && (a.Receipt != id || a.Disposition != disposition) {
 				return nil, docstore.ErrOwnerMismatch
 			}
-			dispositions[ids[i]] = integrationfanout.Settlement{Disposition: disposition, Pending: receipt.Pending}
+			dispositions[id] = integrationfanout.Settlement{Disposition: disposition, Pending: receipt.Pending}
 		}
 	}
 	return dispositions, nil

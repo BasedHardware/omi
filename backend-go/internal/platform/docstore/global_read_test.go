@@ -2,6 +2,7 @@ package docstore_test
 
 import (
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -271,7 +272,8 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 func TestGlobalRootDeniedBeforeIO(t *testing.T) {
 	t.Parallel()
 	var store docstore.Store
-	for _, root := range []string{"batch_pipeline_privacy", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
+	for _, root := range []string{"batch_pipeline_privacy", "desktop_releases", "legal_holds", "supportData", "adminData",
+		"feedback_reports", "feedback_events", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
 		parent := ref(t, root, "id")
 		found, readErr := store.ReadGlobal(t.Context(), parent, &catalogEntry{})
 		rows, scanErr := store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1})
@@ -320,5 +322,43 @@ func TestGlobalTelemetryReadsStayBounded(t *testing.T) {
 		if _, err := store.ReadGlobal(t.Context(), doc, &dst); !errors.Is(err, docstore.ErrPath) {
 			t.Errorf("unexpected global read: %v", err)
 		}
+	}
+}
+
+func TestSupportAndReleaseReadsStayScoped(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	if _, _, err := b.Store.ReadSupportRecord(ctx, "users", "owner"); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("unexpected support root: %v", err)
+	}
+	if _, err := b.Raw.Doc("feedback_events/event").Set(ctx, map[string]any{"uid": "owner", "body": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	row, found, err := b.Store.ReadSupportRecord(ctx, "feedback_events", "event")
+	if err != nil || !found || len(row) != 1 || row["uid"] != "owner" {
+		t.Fatalf("event projection: %v %v", row, err)
+	}
+	if _, err := b.Store.DesktopReleases(ctx, 1, docstore.ScanRow{Path: "users/other", Fields: map[string]any{"build_number": 1}}); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("foreign release cursor: %v", err)
+	}
+}
+
+func TestDesktopReleasesProjectsOnlyFeedFields(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	want := map[string]any{
+		"version": "1.0", "build_number": int64(42), "download_url": "download", "manual_download_url": "manual",
+		"ed_signature": "signature", "published_at": "2026-12-01", "changelog": "changes", "is_live": true, "is_critical": false, "channel": "stable",
+	}
+	fields := maps.Clone(want)
+	fields["private_notes"] = "internal"
+	if _, err := b.Raw.Doc("desktop_releases/build42").Set(ctx, fields); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := b.Store.DesktopReleases(ctx, 1, docstore.ScanRow{})
+	if err != nil || len(rows) != 1 || !maps.Equal(rows[0].Fields, want) {
+		t.Fatalf("release projection: %v %v", rows, err)
 	}
 }

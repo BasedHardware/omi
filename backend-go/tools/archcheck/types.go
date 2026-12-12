@@ -21,6 +21,8 @@ import (
 )
 
 type buildPackage struct {
+	Name       string   `json:"Name"`
+	Deps       []string `json:"Deps"`
 	ImportPath string   `json:"ImportPath"`
 	Dir        string   `json:"Dir"`
 	Export     string   `json:"Export"`
@@ -29,7 +31,7 @@ type buildPackage struct {
 }
 
 func checkTypes(ctx context.Context, root, module string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-export", "-json=ImportPath,Dir,Export,GoFiles,DepOnly", "./...")
+	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-export", "-json=Name,Deps,ImportPath,Dir,Export,GoFiles,DepOnly", "./...")
 	cmd.Dir = root
 	cmd.Stderr = os.Stderr
 	data, err := cmd.Output()
@@ -61,6 +63,7 @@ func checkTypes(ctx context.Context, root, module string) ([]string, error) {
 	paths := capabilityPaths{queue: module + "/" + queuePackage, apix: module + "/" + apixPackage}
 	for _, pkg := range local {
 		dir := strings.TrimPrefix(pkg.ImportPath, module+"/")
+		problems = append(problems, commandTesting(dir, pkg)...)
 		found, err := checkPackage(pkg, fset, &cfg, paths, dir)
 		if err != nil {
 			return nil, err
