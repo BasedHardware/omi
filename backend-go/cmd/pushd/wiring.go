@@ -27,13 +27,7 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 	s := shadowSinks(cfg.shadowSettings)
 	s.speaker = shadowSpeakerLearning{m: m}
 	var closers []func() error
-	closeAll := func() error {
-		var errs []error
-		for _, closeOne := range slices.Backward(closers) {
-			errs = append(errs, closeOne())
-		}
-		return errors.Join(errs...)
-	}
+	closeAll := func() error { return closeSinks(closers) }
 	if cfg.adapters.settings != adapterLive {
 		return s, closeAll, nil
 	}
@@ -93,6 +87,15 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.speaker = learning
 	}
 	return s, closeAll, nil
+}
+
+// closeSinks releases connections in reverse acquisition order.
+func closeSinks(closers []func() error) error {
+	var errs []error
+	for _, closeOne := range slices.Backward(closers) {
+		errs = append(errs, closeOne())
+	}
+	return errors.Join(errs...)
 }
 
 // timedSettings records the outcome and latency of each settings read.
