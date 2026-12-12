@@ -1,0 +1,208 @@
+"""GET /v1/mcp/conversations answers a truncated 200 when its read cannot start or finish.
+
+The residual bodyless 30 s 504s on this route are requests that never reached the
+handler: the endpoint was synchronous, so it needed a token from the shared
+thread pool before any code ran, and long batch-pipeline work on the same
+container held those tokens past the GET cutoff (measured on
+backend-integration-p118351b-61949, 2026-12-10: no `get_conversations` handler
+log for the 03:14:49Z and 04:36:08Z 504s, while `get_conversations` ran 30 s
+in-handler for the 01:15:26Z one).
+
+The route is now async and runs its page read on the conversation-list
+bulkhead inside the request's list budget. These tests pin the three outcomes:
+
+* a budget already spent at entry returns the contract's empty truncated page
+  without touching Firestore or the pool,
+* a page that cannot finish inside the budget returns the truncated page
+  instead of dying at the middleware wall,
+* a normal page still returns the released body and `X-Next-Cursor`.
+"""
+
+import asyncio
+import concurrent.futures
+import time
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import dependencies
+import routers.mcp as rest
+
+
+class _StampRequestStart:
+    """Stamp the middleware's monotonic request start, as TimeoutMiddleware does."""
+
+    def __init__(self, app, seconds_ago):
+        self.app = app
+        self.seconds_ago = seconds_ago
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http':
+            scope.setdefault('state', {})['omi_request_started_monotonic'] = time.monotonic() - self.seconds_ago
+        await self.app(scope, receive, send)
+
+
+class _ImmediateExecutor:
+    def __init__(self):
+        self.calls = 0
+
+    def submit(self, fn, *args, **kwargs):
+        self.calls += 1
+        future = concurrent.futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except BaseException as error:  # noqa: BLE001 - surface the read's own failure
+            future.set_exception(error)
+        return future
+
+
+class _NeverFinishesExecutor:
+    def __init__(self):
+        self.calls = 0
+
+    def submit(self, fn, *args, **kwargs):
+        self.calls += 1
+        return concurrent.futures.Future()  # never resolved, like a page stuck in a batch-starved pool
+
+
+@pytest.fixture
+def client_factory(monkeypatch):
+    clients = []
+
+    def build(*, seconds_ago, executor, budget_seconds=2.0, override_auth=True):
+        monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', str(budget_seconds))
+        monkeypatch.setattr(rest, 'conversation_list_executor', executor)
+        app = FastAPI()
+        app.add_middleware(_StampRequestStart, seconds_ago=seconds_ago)
+        app.include_router(rest.router)
+        if override_auth:
+            app.dependency_overrides[rest.get_uid_with_mcp_conversations_list_read] = lambda: 'synthetic-owner'
+        client = TestClient(app)
+        client.__enter__()
+        clients.append(client)
+        return client
+
+    yield build
+    for client in clients:
+        client.__exit__(None, None, None)
+
+
+@pytest.mark.parametrize('offset', [0, 20])
+def test_spent_budget_returns_empty_truncated_page_without_reading(client_factory, monkeypatch, offset):
+    def _must_not_read(*args, **kwargs):
+        raise AssertionError('a spent budget must not start a page read')
+
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'conversation_cards_page_core', _must_not_read)
+    executor = _ImmediateExecutor()
+    client = client_factory(seconds_ago=5.0, executor=executor)
+
+    response = client.get('/v1/mcp/conversations', params={'limit': 25, 'offset': offset})
+
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Next-Cursor'] == rest.mcp_conversation_handlers.rest_conversation_retry_cursor(
+        'synthetic-owner', offset, None, None, []
+    )
+    # The pool is never asked for a worker when the budget is already gone.
+    assert executor.calls == 0
+
+
+def test_spent_budget_echoes_the_callers_cursor(client_factory, monkeypatch):
+    monkeypatch.setattr(
+        rest.mcp_conversation_handlers,
+        'conversation_cards_page_core',
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError('no read with a spent budget')),
+    )
+    client = client_factory(seconds_ago=5.0, executor=_ImmediateExecutor())
+
+    response = client.get('/v1/mcp/conversations', params={'limit': 25, 'cursor': 'opaque-position'})
+
+    assert response.status_code == 200, response.text
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert response.headers['X-Next-Cursor'] == 'opaque-position'
+
+
+def test_page_that_cannot_finish_in_budget_returns_truncated_page(client_factory, monkeypatch):
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'conversation_cards_page_core', lambda *a, **k: ([], None))
+    executor = _NeverFinishesExecutor()
+    client = client_factory(seconds_ago=0.5, executor=executor)
+
+    started = time.monotonic()
+    response = client.get('/v1/mcp/conversations', params={'limit': 25, 'offset': 0})
+    elapsed = time.monotonic() - started
+
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+    assert response.headers['X-Omi-List-Truncated'] == 'true'
+    assert executor.calls == 1
+    # Bounded by the remaining budget (0.5 s), never by the middleware's 30 s wall.
+    assert elapsed < 5.0
+
+
+def test_normal_page_reads_on_the_bulkhead_and_keeps_headers(client_factory, monkeypatch):
+    captured = {}
+
+    def _page(uid, limit, *, offset, budget, **kwargs):
+        captured['uid'] = uid
+        captured['limit'] = limit
+        captured['offset'] = offset
+        captured['budget'] = budget
+        return [], 'next-position'
+
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'conversation_cards_page_core', _page)
+    executor = _ImmediateExecutor()
+    client = client_factory(seconds_ago=0.0, executor=executor)
+
+    response = client.get('/v1/mcp/conversations', params={'limit': 10, 'offset': 20})
+
+    assert response.status_code == 200, response.text
+    assert response.json() == []
+    assert response.headers['X-Next-Cursor'] == 'next-position'
+    assert 'X-Omi-List-Truncated' not in response.headers
+    assert executor.calls == 1
+    assert captured['uid'] == 'synthetic-owner'
+    assert captured['offset'] == 20
+    assert captured['budget'].truncated is False
+
+
+def test_bulkhead_wait_is_bounded_by_the_budget_not_the_middleware(client_factory, monkeypatch):
+    monkeypatch.setattr(rest.mcp_conversation_handlers, 'conversation_cards_page_core', lambda *a, **k: ([], None))
+    executor = _NeverFinishesExecutor()
+    client = client_factory(seconds_ago=0.8, executor=executor)
+
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '2.0')
+    budget = rest.list_read_budget_for_request(
+        type(
+            'Request', (), {'state': type('State', (), {'omi_request_started_monotonic': time.monotonic() - 0.5})()}
+        )(),
+        route='mcp_conversations',
+    )
+    with pytest.raises(rest.ListReadBudgetExhausted):
+        asyncio.run(rest._list_page_within_budget(lambda: ([], None), budget))
+    assert budget.truncated is True
+    assert budget.exhaustion_reason == 'deadline'
+
+
+def test_auth_wait_is_bounded_by_the_request_budget(client_factory, monkeypatch):
+    async def _slow_auth(**kwargs):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(dependencies, 'get_mcp_api_key_auth', _slow_auth)
+    monkeypatch.setattr(
+        rest.mcp_conversation_handlers,
+        'conversation_cards_page_core',
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('no page read after auth timeout')),
+    )
+    client = client_factory(seconds_ago=0.0, executor=_ImmediateExecutor(), budget_seconds=0.5, override_auth=False)
+
+    response = client.get(
+        '/v1/mcp/conversations',
+        params={'limit': 25, 'offset': 0},
+        headers={'Authorization': 'Bearer test-key'},
+    )
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '1'
+    assert response.json()['detail'] == 'Authentication temporarily unavailable. Try again shortly.'

@@ -7,6 +7,8 @@ validates each record into SimpleConversation individually and skips the bad one
 Heavy deps are stubbed following the proven pattern in test_mcp_data_endpoints.py.
 """
 
+import asyncio
+import concurrent.futures
 from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock
 import os
@@ -26,6 +28,18 @@ class _AutoMockModule(ModuleType):
         mock = MagicMock()
         setattr(self, name, mock)
         return mock
+
+
+class _ImmediateExecutor:
+    """A completed worker future for the route's blocking list-page seam."""
+
+    def submit(self, fn, *args, **kwargs):
+        future = concurrent.futures.Future()
+        try:
+            future.set_result(fn(*args, **kwargs))
+        except BaseException as error:  # noqa: BLE001 - surface the read's own failure
+            future.set_exception(error)
+        return future
 
 
 def _ensure_package_path(name, path):
@@ -181,8 +195,8 @@ class TestGetConversationsPoisonPage:
             _conversation('conv-good', category='technology'),
             _conversation('conv-poison', category='not_a_real_category'),
         ]
-        with _card_page(conversations):
-            result = rest.get_conversations(_response(), uid=UID)
+        with _card_page(conversations), patch.object(rest, 'conversation_list_executor', _ImmediateExecutor()):
+            result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         # Without the per-record guard, response_model coercion would 500 the page.
         assert len(result) == 1
         assert result[0].id == 'conv-good'
@@ -193,8 +207,8 @@ class TestGetConversationsPoisonPage:
             _conversation('conv-1', category='technology'),
             _conversation('conv-2', category='work'),
         ]
-        with _card_page(conversations):
-            result = rest.get_conversations(_response(), uid=UID)
+        with _card_page(conversations), patch.object(rest, 'conversation_list_executor', _ImmediateExecutor()):
+            result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         assert [c.id for c in result] == ['conv-1', 'conv-2']
 
 
@@ -209,8 +223,8 @@ class TestV3RowWithoutCategory:
     """A v3 row written before its summary must not be dropped or 404'd on the MCP read paths."""
 
     def test_list_keeps_the_row(self):
-        with _card_page([_v3_row()]):
-            result = rest.get_conversations(_response(), uid=UID)
+        with _card_page([_v3_row()]), patch.object(rest, 'conversation_list_executor', _ImmediateExecutor()):
+            result = asyncio.run(rest.get_conversations(_response(), uid=UID))
         assert [c.id for c in result] == ['conv-v3']
         assert result[0].structured.category.value == 'other'
 
