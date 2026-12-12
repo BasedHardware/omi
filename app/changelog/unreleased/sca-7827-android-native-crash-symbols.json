@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Build configuration only: Android release builds add the Crashlytics NDK handler and upload native debug symbols. Nothing users see changes."
+}

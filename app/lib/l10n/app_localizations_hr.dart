@@ -14653,6 +14653,16 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Godišnje: $monthly/mj. prve godine';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Naplata godišnje: $price za prvu godinu, zatim $yearly godišnje';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Isti plan, plaćanje jednom godišnje';
 
   @override
@@ -14664,10 +14674,23 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Prva godina';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mj., $price godišnje';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Za plaćanje danas';
 
   @override
   String get yearlySwitchRenews => 'Obnavlja se';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date po cijeni $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Uključuje kredit za ostatak ovog mjeseca.';
@@ -15629,6 +15652,12 @@ class AppLocalizationsHr extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Narudžba je poslana. Potvrdu potražite u e-pošti.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Iskoristi unaprijed plaćeni kod';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Ovdje se mogu iskoristiti samo potpuno unaprijed plaćeni kodovi.';
+
+  @override
   String get prepaidCodeEntry => 'Imate kôd?';
 
   @override
@@ -16063,7 +16092,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get homeLockedSubtitle => 'Sigurno spremljeno · otključaj za čitanje';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Sigurno spremljeno dok se ne obnovi tvoja kvota';
+  String get homeLockedSubtitleNoPlans => 'Sigurno sačuvane · nadogradi za obradu';
 
   @override
   String get homeTakingLonger => 'Traje dulje nego obično';
@@ -16293,7 +16322,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nije na popisu? Uključi uređaj, približi ga telefonu pa ga upari kao novi uređaj.';
+      'Uređaji koji su već postavljeni na ovom telefonu nalaze se na gornjem popisu i neće se prikazati kad upariš novi. Nije na popisu? Uključi ga, drži ga blizu telefona i upari ga.';
 
   @override
   String get voiceSetupTitle => 'Nauči Omi prepoznavati glasove';
@@ -16467,6 +16496,18 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Čeka obradu';
+
+  @override
+  String get heldAudioWaitingStatus => 'Čeka obradu';
+
+  @override
+  String get heldAudioKeptNotice => 'Spremljeno na tvom telefonu. Na našim serverima se čuva 60 dana.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Nadogradi za trenutačnu obradu';
+
+  @override
   String get cloudHeldAudioBody => 'Obrada odmah koristi minute ovog mjeseca, prvo najnovije snimke.';
 
   @override
@@ -16489,16 +16530,8 @@ class AppLocalizationsHr extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Ništa ne čeka obradu';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Čeka se obnova tvojih minuta';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Besplatno se obrađuje nakon obnove tvojih minuta $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Besplatno se obrađuje nakon $date';
   }
 
   @override
@@ -17194,4 +17227,142 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Može. Petak u 10 je slobodan. Nazovite do srijede i zadržat ćemo ga.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Preuzmi sve';
+
+  @override
+  String get captureCheckSttKey => 'Provjeri API ključ';
+
+  @override
+  String get captureSttAudioRefused => 'Dio audia nije transkribiran';
+
+  @override
+  String get capturePhoneWarm => 'Telefon topao, pauza';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Uzmite još $days dana besplatno. Vaše probno razdoblje sada traje do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Uzmite još $days dana besplatno';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gotovo. Vaše besplatno probno razdoblje sada traje do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mj. prve godine';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mj. sljedeće godine';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Godišnja naplata: $amount dana $date, zatim $renewal godišnje. Danas se ništa ne naplaćuje.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Vaš plan prelazi na godišnji. Godišnja naplata: $amount dana $date, zatim $renewal godišnje. Danas se ništa ne naplaćuje.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Ostanite za $price/mj.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gotovo. Naplatit ćemo vam $amount dana $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bit će naplaćeno $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To je $price/mj. tijekom godine, zatim $renewal godišnje. Danas se ništa ne naplaćuje.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Vaš plan prelazi na godišnji. To je $price/mj. tijekom godine, zatim $renewal godišnje. Danas se ništa ne naplaćuje.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Zadrži moj plan';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendar uređaja';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinkronizirajte kalendare s ovog uređaja za bilješke sa sastanaka i chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Pristup kalendaru je isključen. Uključite ga u Postavkama.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nema kalendara na ovom uređaju.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na ovom uređaju';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendar je sinkroniziran';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez besplatnog probnog razdoblja';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, naplaćuje se danas';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Evo što dobivate uz Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Tvoj audio spremljen je na ovom telefonu. Omi će ga i dalje pokušavati automatski učitati.';
+
+  @override
+  String get syncBackupChecking => 'Omi provjerava je li poslužitelj primio sav audio snimljen uživo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ovo će obrisati sve audio datoteke u ovoj snimci ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na ovom telefonu bez potvrđene transkripcije';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Pregledaj snimke';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Poslati $duration snimaka s ovog telefona u Omi za transkripciju? Ovo troši minute u oblaku.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Pošalji u oblak';
+
+  @override
+  String get syncKeepOnPhone => 'Zadrži na telefonu';
+
+  @override
+  String get syncPhoneReviewFailed => 'Ovi snimci trenutačno nisu dostupni za transkripciju u oblaku. Pokušaj kasnije.';
 }

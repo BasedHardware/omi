@@ -123,10 +123,20 @@ func conversationRef(ref finalization.Ref) (docstore.Ref, error) {
 	return docstore.Doc("users", ref.Owner, "conversations", ref.ID)
 }
 
+// A deletion marker can precede removal of the source document. Read both
+// in the transaction so a marker also invalidates an unchanged source version.
+func readConversationVersion(tx *docstore.Tx, ref finalization.Ref, path docstore.Ref, row *document) (time.Time, error) {
+	deleted, err := conversationTombstoned(tx, ref)
+	if err != nil || deleted {
+		return time.Time{}, err
+	}
+	return tx.GetVersion(path, row)
+}
+
 func (s Store) admit(tx *docstore.Tx, ref docstore.Ref, req finalization.AdmissionRequest, now time.Time, decide func(rules.AdmissionFacts) rules.AdmissionAction) (finalization.Intent, error) {
 	var row document
-	found, err := tx.Get(ref, &row)
-	if err != nil || !found {
+	version, err := readConversationVersion(tx, req.Ref, ref, &row)
+	if err != nil || version.IsZero() {
 		return finalization.Intent{}, err
 	}
 	binding := field[string](row, "finalization_job_id")

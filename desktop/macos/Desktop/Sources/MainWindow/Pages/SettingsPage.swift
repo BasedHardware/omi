@@ -301,9 +301,8 @@ struct SettingsContentView: View {
   @State var recordingPermissionEnabled: Bool = false
   @State var savedRecordingPermissionEnabled: Bool?
   @State var recordingPermissionError: String?
-  @State var privateCloudSyncEnabled: Bool = true
-  @State var savedPrivateCloudSyncEnabled: Bool?
-  @State var privateCloudSyncError: String?
+  @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
+  @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false
 
   // Transcription settings (from backend)

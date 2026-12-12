@@ -3,14 +3,17 @@ environment: prod
 compute_project: based-hardware
 data_plane_project: based-hardware
 overlay:
-  # Arm after the protected listener and executor recovery route pass readback.
-  go_queue_erase_required: false
+  # SCA-3883 / SCA-3551: Armed after 5-phase synthetic drill (erase-drill-20261209-a) + 0/0/0 cleanup + WI allow/deny.
+  # Rollback: set false and deploy the four Cloud Run deletion runtimes.
+  go_queue_erase_required: true
   # v3 kill switch on every writer: 'off' stops new v3 admission (marked rows keep draining), 'on' admits
   # by stage. Re-enabled 2026-11-18 after the v3-app admission gate (#25658) and commit hardening (#25661).
   conversations_v3: 'on'
   llm_gateway:
     env:
-      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
+      # SCA-6906: ships off. Release turns it on (here and in prod_omi_llm_gateway_values.yaml) only after
+      # Margin GO and the paired replay in docs/runbooks/conversation-flex-replay.md.
+      LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'off', category: rollout}
       # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
       FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
       OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
@@ -669,6 +672,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
             version: '1'
@@ -722,6 +730,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: &batch_workerd_url {value: 'https://workerd-intake.internal.omi.me', category: service_discovery}
           GO_BATCH_WORKERD_AUDIENCE: &batch_workerd_audience {value: 'https://workerd-intake.internal.omi.me', category: service_auth}
+          GO_QUEUE_ERASE_URL: &go_queue_erase_url {value: 'https://workerd-erase.internal.omi.me/internal/v1/tenant-erase', category: service_discovery}
+          GO_QUEUE_ERASE_AUDIENCE: &go_queue_erase_audience {value: 'https://workerd-erase.internal.omi.me', category: service_auth}
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: &go_queue_erase_recovery_schema {value: public, category: service_discovery}
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: &go_queue_erase_recovery_queue_id {value: bc63e993453db16f561636213492641441614cc3334787ceca1c2d2bad530cda, category: service_auth}
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -761,7 +773,7 @@ overlay:
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -1233,6 +1245,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1251,6 +1268,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -1280,7 +1301,7 @@ overlay:
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -1326,6 +1347,9 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h) -> 25% (48 h) -> 100% on
+          # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
+          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -1714,6 +1738,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -1763,6 +1792,10 @@ overlay:
         env:
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
@@ -1803,7 +1836,7 @@ overlay:
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -2183,6 +2216,11 @@ overlay:
           CONVERSATIONS_V3_SETTLE_OLDER_OWNERS:
             secret: CONVERSATIONS_V3_SETTLE_OLDER_OWNERS
             version: '1'
+          # SCA-2918 / #27655: locked-closure allowance owner list (owner tags, never in Git). Version 1 is `none`;
+          # version 2 admits the first measured owner (David 2026-12-09: one owner first, then the rest).
+          CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS:
+            secret: CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS
+            version: '2'
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
             version: latest
@@ -2219,6 +2257,10 @@ overlay:
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           GO_BATCH_WORKERD_URL: *batch_workerd_url
           GO_BATCH_WORKERD_AUDIENCE: *batch_workerd_audience
+          GO_QUEUE_ERASE_URL: *go_queue_erase_url
+          GO_QUEUE_ERASE_AUDIENCE: *go_queue_erase_audience
+          GO_QUEUE_ERASE_RECOVERY_SCHEMA: *go_queue_erase_recovery_schema
+          GO_QUEUE_ERASE_RECOVERY_QUEUE_ID: *go_queue_erase_recovery_queue_id
           OMI_OUTLINE_CACHE_PREFIX: {value: 'on', category: rollout}
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
@@ -2238,7 +2280,7 @@ overlay:
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '16', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
-          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
+          # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is a Secret Manager binding under secrets.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
           CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
           CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
@@ -2316,6 +2358,16 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
+          # Provider backlog release authority (#27639; David Zhang 2026-12-09):
+          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
+          # affected accounts (private sha256 owner digests carried via live_only.yaml
+          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
@@ -2593,84 +2645,6 @@ overlay:
           # marker for the notifications job (10:00 local). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
-      # SCA-3120: dedicated projection pump, prod only (never dev, auto-dev or staging).
-      # Deployed only by gcp_backend.yml cloud_run_service=backend-projection-pump through
-      # .github/actions/deploy-projection-pump; `all` keeps the four services above.
-      # Starts from backend-integration's composed contract (env, secrets incl. the
-      # SONIOX_API_KEY that main.py's validate_streaming_stt_env requires, identity,
-      # forbidden_env, --timeout) and overrides only the keys below. Ships dark: both
-      # batch loops off. OMI_PROCESS_ROLE=projection_pump keeps main.py startup to the
-      # pump's set (no FSR reconcilers, messaging or cohort pollers); see config/process_role.py.
-      # Ramp and rollback: docs/listen_pusher_pipeline/changes/2026-11-19-projection-pump-deploy-target.md.
-      backend-projection-pump:
-        derive_from: backend-integration
-        # These logging controls are carried by integration only; strip them from the inherited pump env.
-        forbidden_env:
-        - GO_QUEUE_ERASE_RECOVERY_DATABASE_URL
-        - GO_BATCH_SESSION_EDGE_KEY
-        - GO_BATCH_SESSION_UID_ALLOWLIST
-        - GO_BATCH_WORKERD_URL
-        - GO_BATCH_WORKERD_AUDIENCE
-        - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
-        - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
-        - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
-        # SCA-3508 (c'): the pump has no certificate site; the binding would only widen the epoch drain.
-        - BPP_CERT_MODE
-        - FIRESTORE_MIGRATION_EPOCH
-        env:
-          # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
-          FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
-          # SCA-4790 (David 2026-12-04): PR1 is activated on backend-integration and backend-sync only;
-          # the derived pump keeps its current off state.
-          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
-          # Keep the pump's existing pins when Integration preserves its serving settings.
-          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
-          BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
-          BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
-          CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
-          # Owner decision 2026-12-02: a short automatic conversation stays on Home after it ends.
-          CONVERSATIONS_V3_HOME_LIST_SHORT: {value: 'on', category: config}
-          # The pump derives from integration; keep its own fast finish at the code default (cohort).
-          CONVERSATIONS_V3_FAST_FINISH: {value: 'cohort', category: ops_kill}
-          # Retain the pump's pre-widening values independently of Integration.
-          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
-          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
-          CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
-            value: 'off'
-            category: rollout
-          # The two custody switches (BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED, BATCH_PROJECTION_OUTBOX)
-          # are inherited from integration's false pins: David 2026-11-21 ~03:45Z (SCA-3318) keeps
-          # both off for the pump split; enabling either is its own custody admission.
-          # Startup isolation, independent of the pump flag: stopping the pump keeps the
-          # reconcilers off. Never unset here while the service runs (unset = full startup).
-          OMI_PROCESS_ROLE:
-            value: projection_pump
-          # Kill switches stay off on first deploy. Enable the pump on this service only,
-          # never on backend-integration (the selector is service-wide). Rollback: 'false'.
-          # SCA-3318 (2026-11-22): back to dark. Four replicas could not carry the sweep (14k/h vs ~500/h)
-          # and integration's sweep does the work, so the pump only added reads. Dark = no loops start.
-          # Rollback: set only this flag back to 'true'. Keep integration's sweep 'true' (a full revert
-          # would restore sweep-off on integration, the state that cut completions by ~14k/h).
-          BATCH_PIPELINE_SERVING_ENABLED: {value: 'false', category: rollout}
-          BATCH_PIPELINE_PROJECTION_PUMP_ENABLED: {value: 'false', category: rollout}
-          # The pump's loop runs in 'pump' mode, which ignores this switch (projection_drain.py); pin the
-          # inherited value back to the default so the pump's env keeps its meaning.
-          BATCH_PIPELINE_SERVING_PROJECTION_SWEEP: {value: 'true', category: ops_kill}
-          # SCA-3318 one-key activation: keep the serving dark successor's silence-skip value (false);
-          # widening the skip to the pump is a separate later change. Rollback for the pump key: 'false'.
-          BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}
-          # Bundle (ii) safe start: one page per tick, 2 s post-work sleep, 8 owner drains.
-          BATCH_PIPELINE_PUMP_SWEEP_PAGES: {value: '1', category: rollout}
-          BATCH_PIPELINE_PUMP_TICK_SECONDS: {value: '2', category: rollout}
-          BATCH_PIPELINE_MAX_OWNER_DRAINS: {value: '8', category: rollout}
-          # Bill this service's Firestore reads to itself, not to backend-integration.
-          FIRESTORE_READ_LEDGER_SERVICE:
-            value: backend-projection-pump
-          # Empty-ASR settlement runs on the integration recovery handler.
-          BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
-          BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED: {value: 'false', category: rollout}
-          # Independent language recovery stays on the recovery role (backend-integration) only.
-          BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED: {value: 'false', category: ops_kill}
     jobs:
       notifications-job:
         flags:
@@ -2749,6 +2723,13 @@ overlay:
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           DAY3_REENGAGEMENT_EMAIL_ENABLED:
+            value: 'true'
+          # EXP-001 killed by David 2026-12-10 without a confirmatory readout
+          # (backend/docs/experiments/EXP-001-day3-reengagement.md). The kill
+          # switch closes Day3Authority.may_send, so the job exits before
+          # candidate selection: no enrollment, no assignment, no send.
+          # Rollback: set 'false'.
+          DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
             value: 'true'
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware

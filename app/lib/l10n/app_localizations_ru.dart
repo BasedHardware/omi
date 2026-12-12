@@ -14664,6 +14664,16 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Годовой: $monthly/мес в первый год';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Оплата раз в год: $price за первый год, затем $yearly в год';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Тот же план, оплата раз в год';
 
   @override
@@ -14675,10 +14685,23 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Первый год';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/мес, $price в год';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'К оплате сегодня';
 
   @override
   String get yearlySwitchRenews => 'Продление';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date за $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Включает кредит за остаток этого месяца.';
@@ -15643,6 +15666,12 @@ class AppLocalizationsRu extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Заказ оформлен. Подтверждение придёт на вашу почту.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Активировать предоплаченный код';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Здесь можно активировать только полностью предоплаченные коды.';
+
+  @override
   String get prepaidCodeEntry => 'Есть код?';
 
   @override
@@ -16077,7 +16106,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get homeLockedSubtitle => 'Надёжно сохранено · разблокируйте, чтобы прочитать';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Надёжно сохранено до обновления лимита';
+  String get homeLockedSubtitleNoPlans => 'Надёжно сохранены · перейдите на тариф выше для обработки';
 
   @override
   String get homeTakingLonger => 'Занимает больше времени, чем обычно';
@@ -16307,7 +16336,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Нет в списке? Включите его, поднесите к телефону, затем подключите как новое устройство.';
+      'Устройства, уже настроенные на этом телефоне, перечислены выше и не появятся при подключении нового устройства. Его нет в списке? Включите его, поднесите вплотную к телефону и выполните сопряжение.';
 
   @override
   String get voiceSetupTitle => 'Научите Omi распознавать голоса';
@@ -16482,6 +16511,18 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Ожидает обработки';
+
+  @override
+  String get heldAudioWaitingStatus => 'Ожидает обработки';
+
+  @override
+  String get heldAudioKeptNotice => 'Сохранено на вашем телефоне. Наши серверы хранят его 60 дней.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Улучшите план, чтобы обработать сейчас';
+
+  @override
   String get cloudHeldAudioBody => 'Обработка сейчас расходует минуты этого месяца, начиная с самых новых записей.';
 
   @override
@@ -16504,16 +16545,8 @@ class AppLocalizationsRu extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Нет ожидающих записей для обработки';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Ожидание обновления минут';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Бесплатная обработка после обновления минут $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Бесплатная обработка после $date';
   }
 
   @override
@@ -17198,4 +17231,143 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Хорошо. В пятницу в 10 свободно. Перезвоните до среды, и мы оставим это время за вами.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Скачать всё';
+
+  @override
+  String get captureCheckSttKey => 'Проверьте API-ключ';
+
+  @override
+  String get captureSttAudioRefused => 'Часть аудио не расшифрована';
+
+  @override
+  String get capturePhoneWarm => 'Телефон нагрелся, пауза';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Получите ещё $days дней бесплатно. Теперь ваш пробный период длится до $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Получить ещё $days дней бесплатно';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Готово. Теперь ваш бесплатный пробный период длится до $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/мес. в первый год';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/мес. в следующий год';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Оплата раз в год: $amount $date, затем $renewal в год. Сегодня ничего не списывается.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Ваш тариф переходит на годовую оплату. Оплата раз в год: $amount $date, затем $renewal в год. Сегодня ничего не списывается.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Остаться за $price/мес.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Готово. Сумма $amount будет списана $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount будет списано $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Это $price/мес. в течение года, затем $renewal в год. Сегодня ничего не списывается.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Ваш тариф переходит на годовую оплату. Это $price/мес. в течение года, затем $renewal в год. Сегодня ничего не списывается.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Сохранить мой тариф';
+
+  @override
+  String get deviceCalendarTitle => 'Календарь устройства';
+
+  @override
+  String get deviceCalendarConnectBody => 'Синхронизируйте календари с этого устройства для заметок о встречах и чата.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Доступ к календарю отключён. Включите его в настройках.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'На этом устройстве нет календарей.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На этом устройстве';
+
+  @override
+  String get deviceCalendarSynced => 'Календарь синхронизирован';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бесплатного пробного периода';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, списание сегодня';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Вот что даёт Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ваше аудио сохранено на этом телефоне. Omi продолжит попытки загрузить его автоматически.';
+
+  @override
+  String get syncBackupChecking => 'Omi проверяет, получил ли сервер всё аудио, записанное в реальном времени.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Это удалит все аудиофайлы этой записи ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на этом телефоне без подтверждённой транскрипции';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Просмотреть записи';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Отправить $duration записей с этого телефона в Omi для транскрипции? Это израсходует облачные минуты.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Отправить в облако';
+
+  @override
+  String get syncKeepOnPhone => 'Оставить на телефоне';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Эти записи сейчас недоступны для облачной транскрипции. Пожалуйста, попробуйте позже.';
 }

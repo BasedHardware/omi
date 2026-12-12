@@ -799,24 +799,14 @@ def upload_audio_chunk(
     timestamp: float,
     data_protection_level: Optional[str] = None,
     playback_start: Optional[float] = None,
+    strict: bool = False,
 ) -> str:
-    """
-    Upload an audio chunk to Google Cloud Storage with optional encryption.
+    """Upload one PCM16 chunk (opus, optionally encrypted) keyed by its raw capture-clock ``timestamp``; returns the path.
 
-    Args:
-        chunk_data: Raw audio bytes (PCM16)
-        uid: User ID
-        conversation_id: Conversation ID
-        timestamp: Unix timestamp when chunk was recorded (raw capture clock)
-        data_protection_level: Optional cached protection level. When provided,
-            skips the per-chunk Firestore read. Falls back to DB read when None.
-        playback_start: Optional server-clock (skew-normalized) start for
-            playback wall math. Persisted beside the span metadata so a skewed
-            capture's wall offsets stay truthful while the blob key keeps the
-            raw capture-clock timestamp.
-
-    Returns:
-        GCS path of the uploaded chunk
+    A cached ``data_protection_level`` skips the per-chunk Firestore read. ``playback_start`` is the
+    server-clock (skew-normalized) start persisted beside the span metadata for playback wall math.
+    ``strict`` (batch playback): differing bytes under the key raise ``StoredChunkConflict`` instead of
+    overwriting, and a failed verification read propagates for the caller's bounded retry.
     """
     bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
     protection_level = (
@@ -852,7 +842,7 @@ def upload_audio_chunk(
             # (the batch writer holds the same precondition).
             blob.upload_from_string(payload, content_type='application/octet-stream', if_generation_match=0)
         except PreconditionFailed:
-            verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data)
+            verified_generation = _stored_chunk_generation(blob, uid, protection_level, upload_data, strict=strict)
             if verified_generation is not None:
                 # The committed generation already holds these exact bytes; an
                 # object written before SYNC admission may still lack the span
@@ -861,8 +851,9 @@ def upload_audio_chunk(
                 _backfill_chunk_metadata(blob, verified_generation, wanted_metadata)
                 del upload_data
                 return path
-            # Genuinely different bytes: keep the historical update-in-place
-            # semantics for this writer rather than fail the sync path.
+            if strict:  # A confirmed conflict: never overwrite the committed object.
+                raise StoredChunkConflict('stored chunk holds different bytes')
+            # Genuinely different bytes: keep the historical update-in-place semantics for legacy writers.
             blob.upload_from_string(payload, content_type='application/octet-stream')
 
     del upload_data
@@ -891,14 +882,19 @@ def _backfill_chunk_metadata(blob, generation: int, wanted: Optional[dict]) -> N
         return
 
 
-def _stored_chunk_generation(blob, uid: str, protection_level: str, plain_payload: bytes) -> Optional[int]:
+class StoredChunkConflict(RuntimeError):
+    """A strict chunk upload found different bytes already committed under its key."""
+
+
+def _stored_chunk_generation(
+    blob, uid: str, protection_level: str, plain_payload: bytes, *, strict: bool = False
+) -> Optional[int]:
     """The generation whose bytes are exactly this plaintext rendition, else None.
 
     Enhanced-protection objects are ciphertext with a random nonce, so identity
-    is decided on the decrypted plaintext digest. Any read failure is None:
-    uncertainty falls back to the writer's overwrite semantics, never to a
-    silent skip. The generation is pinned by reloading before the pinned read,
-    so the returned generation is the one the digest was verified against.
+    is decided on the decrypted plaintext digest. Any read failure is None
+    (overwrite semantics) unless ``strict``, which re-raises it. The generation
+    is pinned by reloading before the pinned read.
     """
     try:
         blob.reload(timeout=10, retry=None)
@@ -910,6 +906,8 @@ def _stored_chunk_generation(blob, uid: str, protection_level: str, plain_payloa
             return None
         return generation
     except Exception:
+        if strict:
+            raise
         return None
 
 

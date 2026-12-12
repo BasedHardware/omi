@@ -99,7 +99,10 @@ def test_outline_context_is_stretch_bound_today_earlier_and_small():
 
 
 @pytest.mark.asyncio
-async def test_effective_outline_cache_invalidates_prompt_and_context(builder, monkeypatch):
+@pytest.mark.parametrize('policy, after_context', [('key', 2), ('off', 3)])
+async def test_effective_outline_cache_invalidates_prompt_and_context(builder, monkeypatch, policy, after_context):
+    # OMI_V3_OUTLINE_POLICY=key: the account background is not part of the key, so it alone asks nothing.
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', policy)
     committed, calls = builder
     cache = []
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, cache))
@@ -113,11 +116,11 @@ async def test_effective_outline_cache_invalidates_prompt_and_context(builder, m
     cache[:] = committed[-1][5]
     monkeypatch.setattr(context, 'outline_sources', lambda *a: ({'profile_text': 'Changed context'}, [], []))
     await service.reconcile('u')
-    assert len(calls) == 3
+    assert len(calls) == after_context
     cache[:] = committed[-1][5]
     monkeypatch.setattr(context, 'CONTEXT_VERSION', 'next-context-version')
     await service.reconcile('u')
-    assert len(calls) == 4
+    assert len(calls) == after_context + 1
 
 
 def test_outline_kill_switch_and_fail_empty(monkeypatch):
@@ -195,7 +198,9 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('text', ['greenhouse plan ' * 160, '温室計画' * 80], ids=['latin', 'cjk'])
-async def test_context_change_alone_never_schedules_summary_rewrite(builder, monkeypatch, text):
+@pytest.mark.parametrize('policy, asked', [('key', 1), ('off', 2)])
+async def test_context_change_alone_never_schedules_summary_rewrite(builder, monkeypatch, text, policy, asked):
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', policy)
     committed, calls = builder
     existing, cache = {}, []
     recording = source(transcript_segments=[{'text': text, 'start': 0, 'end': 10}])
@@ -209,7 +214,7 @@ async def test_context_change_alone_never_schedules_summary_rewrite(builder, mon
     cache[:] = committed[-1][5]
     monkeypatch.setattr(context, 'outline_sources', lambda *a: ({'profile_text': 'Updated life context'}, [], []))
     await service.reconcile('u')
-    assert len(calls) == 2  # a changed outline context is evaluated
+    assert len(calls) == asked  # off: a changed outline context is evaluated; key: it is not in the key
     rebuilt = committed[-1][4][0]
     assert rebuilt['v3_process_pending'] is False and rebuilt['tile_state'] == 'done'
     assert rebuilt.get('v3_rewrites', 0) == 0

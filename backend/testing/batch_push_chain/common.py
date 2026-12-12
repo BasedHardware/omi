@@ -10,6 +10,7 @@ Cloud Task, the usage-plan lookup, artifact storage. The GPU and its stored resu
 """
 
 from contextlib import ExitStack
+from functools import lru_cache
 import json
 import logging
 import os
@@ -92,6 +93,17 @@ def production_batch_settings(service: str) -> dict[str, str]:
             continue  # a deploy-time input, not a literal
         picked[name] = value
     return picked
+
+
+@lru_cache(maxsize=1)
+def serving_page_rows() -> int:
+    """The assignment page the harness's writing instances run with.
+
+    They take production's own literals (``base_environment``), so this is the page a stock read covers,
+    not the plugin's fallback when the variable is unset.
+    """
+    settings = production_batch_settings('backend-integration')
+    return int(settings.get('BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS', '100'))
 
 
 def base_environment(service: str) -> dict[str, str]:

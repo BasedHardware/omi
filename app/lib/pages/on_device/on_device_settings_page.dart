@@ -131,10 +131,22 @@ class OnDeviceSettingsView extends StatelessWidget {
           final sherpa = controller.model is SherpaOnDeviceModel ? controller.model as SherpaOnDeviceModel : null;
           final showSpeechProgress =
               modelKnown && controller.model.isOsManaged && status.phase == OnDeviceModelPhase.downloading;
+          // The overflow opt-in (the switch, summaries, keep everything, save live hours) and the
+          // usage meter are the held at-cap product. Without it the page keeps the schedule and the
+          // model for audio phone-first already transcribes here.
+          final optIn = controller.storefrontActive;
+          final whenRow = OmiSettingsRow(
+            key: const Key('on_device_settings_when'),
+            leading: const Icon(Icons.schedule),
+            title: l10n.onDeviceWhen,
+            value: onDeviceScheduleLabel(l10n, settings.schedule),
+            onTap: () => unawaited(routeToPage(context, OnDeviceSchedulePage(controller: this.controller))),
+            showChevron: true,
+          );
           return ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
-              if (showMeter || showMore) ...[
+              if (optIn && (showMeter || showMore)) ...[
                 OmiSettingsGroup(
                   children: [
                     if (showMeter) StorefrontUsageMeter(usage: meter.withMeterLine(meterLine), embedded: true),
@@ -175,57 +187,53 @@ class OnDeviceSettingsView extends StatelessWidget {
                 ),
                 const SizedBox(height: OmiSpacing.lg),
               ],
-              OmiSettingsGroup(
-                header: l10n.onDeviceAfterLiveHours,
-                children: [
-                  OmiSettingsRow.toggle(
-                    key: const Key('on_device_settings_enabled'),
-                    leading: Icon(onDevicePhoneIcon),
-                    title: l10n.onDeviceTranscribeOnPhone,
-                    value: settings.enabled,
-                    onChanged: (value) {
-                      unawaited(() async {
-                        await controller.updateSettings(settings.copyWith(enabled: value));
-                        if (!context.mounted || !value) return;
-                        final model = controller.model;
-                        if (!model.engineResolved) await model.refresh();
-                        if (!context.mounted || !model.isOsManaged) return;
-                        if (!model.status.isInstalled && model.status.isSupported) {
-                          await openOnDeviceSetup(context, controller: this.controller);
-                        }
-                      }());
-                    },
-                  ),
-                  if (settings.enabled) ...[
-                    OmiSettingsRow(
-                      key: const Key('on_device_settings_when'),
-                      leading: const Icon(Icons.schedule),
-                      title: l10n.onDeviceWhen,
-                      value: onDeviceScheduleLabel(l10n, settings.schedule),
-                      onTap: () => unawaited(routeToPage(context, OnDeviceSchedulePage(controller: this.controller))),
-                      showChevron: true,
-                    ),
-                    OmiSettingsRow(
-                      leading: const Icon(Icons.notes),
-                      title: l10n.onDeviceSummaries,
-                      value: settings.keepEverythingOnDevice
-                          ? l10n.off
-                          : controller.canSummarizeOnPhone
-                              ? l10n.onDeviceSummariesOnIphone
-                              : l10n.onDeviceSummariesCloud,
-                    ),
+              if (optIn) ...[
+                OmiSettingsGroup(
+                  header: l10n.onDeviceAfterLiveHours,
+                  children: [
                     OmiSettingsRow.toggle(
-                      key: const Key('on_device_settings_keep'),
-                      leading: const Icon(Icons.lock_outline),
-                      title: l10n.onDeviceKeepEverything,
-                      subtitle: l10n.onDeviceKeepEverythingSubtitle,
-                      value: settings.keepEverythingOnDevice,
-                      onChanged: (value) => controller.updateSettings(settings.copyWith(keepEverythingOnDevice: value)),
+                      key: const Key('on_device_settings_enabled'),
+                      leading: Icon(onDevicePhoneIcon),
+                      title: l10n.onDeviceTranscribeOnPhone,
+                      value: settings.enabled,
+                      onChanged: (value) {
+                        unawaited(() async {
+                          await controller.updateSettings(settings.copyWith(enabled: value));
+                          if (!context.mounted || !value) return;
+                          final model = controller.model;
+                          if (!model.engineResolved) await model.refresh();
+                          if (!context.mounted || !model.isOsManaged) return;
+                          if (!model.status.isInstalled && model.status.isSupported) {
+                            await openOnDeviceSetup(context, controller: this.controller);
+                          }
+                        }());
+                      },
                     ),
+                    if (settings.enabled) ...[
+                      whenRow,
+                      OmiSettingsRow(
+                        leading: const Icon(Icons.notes),
+                        title: l10n.onDeviceSummaries,
+                        value: settings.keepEverythingOnDevice
+                            ? l10n.off
+                            : controller.canSummarizeOnPhone
+                                ? l10n.onDeviceSummariesOnIphone
+                                : l10n.onDeviceSummariesCloud,
+                      ),
+                      OmiSettingsRow.toggle(
+                        key: const Key('on_device_settings_keep'),
+                        leading: const Icon(Icons.lock_outline),
+                        title: l10n.onDeviceKeepEverything,
+                        subtitle: l10n.onDeviceKeepEverythingSubtitle,
+                        value: settings.keepEverythingOnDevice,
+                        onChanged: (value) =>
+                            controller.updateSettings(settings.copyWith(keepEverythingOnDevice: value)),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-              if (showSaveUsage) ...[
+                ),
+              ],
+              if (optIn && showSaveUsage) ...[
                 const SizedBox(height: OmiSpacing.lg),
                 OmiSettingsGroup(
                   children: [
@@ -239,10 +247,11 @@ class OnDeviceSettingsView extends StatelessWidget {
                   ],
                 ),
               ],
-              const SizedBox(height: OmiSpacing.lg),
+              if (optIn) const SizedBox(height: OmiSpacing.lg),
               OmiSettingsGroup(
                 header: l10n.onDeviceOnThisPhone,
                 children: [
+                  if (!optIn) whenRow,
                   if (showModelRows)
                     OmiSettingsRow(
                       key: const Key('on_device_settings_model'),
@@ -272,7 +281,9 @@ class OnDeviceSettingsView extends StatelessWidget {
                     title: l10n.onDeviceAudioWaiting,
                     value: onDeviceSizeLabel(l10n, pendingBytes),
                   ),
-                  if (status.isInstalled && showModelRows)
+                  // Without the opt-in, kept audio waiting here sends the runner straight back to
+                  // downloading the model, so Remove waits until that audio is transcribed.
+                  if (status.isInstalled && showModelRows && (optIn || pendingSeconds == 0))
                     OmiSettingsRow(
                       key: const Key('on_device_settings_remove'),
                       leading: const Icon(Icons.delete_outline),
@@ -303,8 +314,9 @@ class OnDeviceSettingsView extends StatelessWidget {
   }
 }
 
-/// The row on the Transcription settings page that opens [OnDeviceSettingsPage]. Nothing while the
-/// on-device flag is off.
+/// The row on the Transcription settings page that opens [OnDeviceSettingsPage], shown while
+/// [OnDeviceTranscriptionController.settingsEntryVisible]. The opt-in subtitle and On/Off value are
+/// the held at-cap product's and appear only with [OnDeviceTranscriptionController.storefrontActive].
 class OnDeviceSettingsEntry extends StatefulWidget {
   const OnDeviceSettingsEntry({super.key, this.controller});
 
@@ -329,8 +341,8 @@ class _OnDeviceSettingsEntryState extends State<OnDeviceSettingsEntry> {
     return ListenableBuilder(
       listenable: _controller,
       builder: (context, _) {
-        // The overflow opt-in (enable, save live hours) is the held at-cap product.
-        if (!_controller.storefrontActive) return const SizedBox.shrink();
+        if (!_controller.settingsEntryVisible) return const SizedBox.shrink();
+        final optIn = _controller.storefrontActive;
         return Padding(
           padding: const EdgeInsets.only(top: OmiSpacing.sm),
           child: OmiSettingsGroup(
@@ -339,8 +351,8 @@ class _OnDeviceSettingsEntryState extends State<OnDeviceSettingsEntry> {
                 key: const Key('on_device_settings_entry'),
                 leading: Icon(onDevicePhoneIcon),
                 title: l10n.onDeviceTranscription,
-                subtitle: l10n.onDeviceEntrySubtitle,
-                value: _controller.settings.enabled ? l10n.on : l10n.off,
+                subtitle: optIn ? l10n.onDeviceEntrySubtitle : null,
+                value: optIn ? (_controller.settings.enabled ? l10n.on : l10n.off) : null,
                 onTap: () => unawaited(routeToPage(context, const OnDeviceSettingsPage())),
                 showChevron: true,
               ),

@@ -36,3 +36,31 @@ type ObjectStore interface {
 	Open(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) ([]byte, error)
 	Delete(context.Context, queue.Admitting, IdempotencyKey, ObjectRef) error
 }
+
+// SummaryDisposition describes custody of a published session's summary.
+// The zero value leaves the obligation pending.
+type SummaryDisposition uint8
+
+// Summary outcomes returned by the outbox.
+const (
+	SummaryDeferred SummaryDisposition = iota
+	SummaryUnconfigured
+	SummaryAccepted
+	SummaryAlreadyAccepted
+)
+
+// Terminal permits handback only on positive evidence of acceptance.
+func (d SummaryDisposition) Terminal() bool {
+	switch d {
+	case SummaryAccepted, SummaryAlreadyAccepted:
+		return true
+	case SummaryDeferred, SummaryUnconfigured:
+		return false
+	}
+	return false
+}
+
+// SummaryOutbox must confirm dispatch on retries. A staged row alone is insufficient.
+type SummaryOutbox interface {
+	EnqueueSession(context.Context, queue.Admitting, Session, time.Time) (SummaryDisposition, error)
+}

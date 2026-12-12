@@ -9,7 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func initialPinAuthority() document {
@@ -56,7 +56,7 @@ func TestSyncBindUsesAdmissionPrivacyAndLiveErasure(t *testing.T) {
 				put(t, bench, user+"/deleted_conversations/"+req.Ref.ID, document{"deleted": true})
 			}
 			reserved := false
-			intent, err := store.AdmitFoldedSync(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req,
+			intent, err := store.AdmitFoldedSync(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req,
 				func(finalization.Intent, bool) error { reserved = true; return nil })
 			row := read(t, bench, conversationPath)
 			switch change {

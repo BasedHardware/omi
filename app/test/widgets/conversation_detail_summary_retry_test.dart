@@ -174,14 +174,17 @@ void main() {
     final processed = <String?>[];
     final usage = minutesLeft(processed);
     addTearDown(usage.dispose);
-    // Captured Nov 16; on Nov 20 it waits for the Dec 1 renewal (contract v5).
+    // Captured Nov 16; on Nov 20 its capture month is still open.
     await withClock(Clock.fixed(DateTime.utc(2026, 11, 20)), () async {
       await tester.pumpWidget(_app(detail, _summary, usage: usage));
     });
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
 
     expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-    expect(find.text(l10n.heldConversationBody('Dec 1')), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingTitle), findsOneWidget);
+    expect(find.text(l10n.heldAudioKeptNotice), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     await tester.tap(find.text(l10n.processNow));
     await tester.pump();
     await tester.pump();
@@ -202,6 +205,7 @@ void main() {
     expect(find.text(l10n.cloudHeldAudioProcessing), findsOneWidget);
     expect(find.text(l10n.processNow), findsNothing);
     expect(find.text(l10n.upgrade), findsNothing);
+    expect(find.text(l10n.heldAudioUpgradeToProcess), findsNothing);
   });
 
   testWidgets('a confirmed hold becomes processing and then shows its transcript and summary', (tester) async {
@@ -219,7 +223,9 @@ void main() {
     final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
 
     expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
-    expect(find.text(l10n.cloudHeldAudioStatus('Dec 1')), findsOneWidget);
+    expect(find.text(l10n.heldAudioWaitingTitle), findsOneWidget);
+    expect(find.text(l10n.heldAudioKeptNotice), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
     expect(find.text(l10n.retry), findsNothing);
     expect(find.text(l10n.upgrade), findsNothing);
 

@@ -2,7 +2,8 @@
 
 Rules, all applied to every entity:
 1. **Cut**: rows created at or after ``day_start`` are removed (conversations by
-   ``created_at``/``started_at``; daily summaries also by their ``date``). Edits made
+   ``created_at``/``started_at``). A daily summary is cut by its ``date`` alone: an earlier
+   day's recap stays even when it was written after ``day_start``. Edits made
    after the day start cannot be undone from a later snapshot, so the result is
    always labelled ``start_state: approximate``.
 2. **Strip** stored LLM input/output hashes (``notes_llm_input_hash`` and friends) so
@@ -162,7 +163,11 @@ def created_at(kind: str, row: Mapping[str, Any]) -> datetime | None:
 
 
 def _keep(kind: str, row: Mapping[str, Any], day_start: datetime, day_date: str, report: StartStateReport) -> bool:
-    if kind == 'daily_summaries' and isinstance(row.get('date'), str) and row['date'] >= day_date:
+    if kind == 'daily_summaries' and isinstance(row.get('date'), str):
+        # The recap for an earlier day is often written after this day starts; cutting it by
+        # ``created_at`` pushed the recap window back a day.
+        if row['date'] < day_date:
+            return True
         report.cut[kind] = report.cut.get(kind, 0) + 1
         return False
     when = created_at(kind, row)

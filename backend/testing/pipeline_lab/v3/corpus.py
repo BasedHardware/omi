@@ -54,6 +54,47 @@ def read_day_recordings(store: Any, day_id: str) -> list[dict[str, Any]]:
     return list(read_jsonl(path))
 
 
+# Production's final speaker identity per transcript segment (its v3 conversations' copy of the segment).
+SPEAKER_LABEL_FIELDS = ('is_user', 'person_id', 'speaker_identity_status', 'speaker_label_source')
+
+
+def read_day_derived(store: Any, day_id: str) -> list[dict[str, Any]]:
+    from testing.pipeline_lab.store import read_jsonl
+
+    path = store.day_dir(day_id) / V3_DIR / 'derived.jsonl'
+    return list(read_jsonl(path)) if path.is_file() else []
+
+
+def apply_stored_speaker_labels(
+    recordings: Iterable[dict[str, Any]], derived: Iterable[Mapping[str, Any]]
+) -> dict[str, int]:
+    """Put production's stored speaker labels on the day's recording segments, matched by segment id.
+
+    Production resolves speakers on its v3 conversations, after the recordings were written, so a
+    recording's own segments mostly say ``unknown``. The lab has no voiceprints to repeat that
+    resolution; without this, a replayed day has almost no owner speech. A live conversation's label
+    wins over a deleted one's. Segments without a stored match, and days without ``derived.jsonl``
+    (synthetic scenarios), are left as they are."""
+    labels: dict[str, dict[str, Any]] = {}
+    for row in sorted(derived, key=lambda r: not r.get('deleted')):  # deleted rows first, so live rows win
+        for segment in row.get('transcript_segments') or []:
+            fields = {k: segment[k] for k in SPEAKER_LABEL_FIELDS if k in segment}
+            if segment.get('id') and fields:
+                labels[str(segment['id'])] = fields
+    counts = {'segments': 0, 'labelled': 0, 'owner': 0, 'person': 0}
+    for row in recordings:
+        for segment in row.get('transcript_segments') or []:
+            counts['segments'] += 1
+            label = labels.get(str(segment.get('id') or ''))
+            if label is None:
+                continue
+            segment.update(label)
+            counts['labelled'] += 1
+            counts['owner'] += label.get('is_user') is True
+            counts['person'] += bool(label.get('person_id'))
+    return counts
+
+
 def day_has_v3(store: Any, day_id: str) -> bool:
     return (store.day_dir(day_id) / V3_DIR / 'recordings.jsonl').is_file()
 

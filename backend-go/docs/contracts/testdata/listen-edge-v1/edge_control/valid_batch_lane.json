@@ -1,0 +1,10 @@
+{
+  "description": "Python moved the session to the 200 ms batch lane with VAD on from session sample 0.",
+  "text": "{\"type\": \"edge_control\", \"version\": 1, \"coalesce_ms\": 200, \"vad\": true, \"vad_from_sample\": 0}",
+  "result": "control",
+  "control": {
+    "coalesce_ms": 200,
+    "vad": true,
+    "vad_from_sample": 0
+  }
+}

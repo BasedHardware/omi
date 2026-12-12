@@ -274,6 +274,23 @@ def rules() -> list[dict]:
             'The paid redrive owner cannot verify held content.',
         )
     )
+    # The fleet oldest age includes parked and free stock, so a paid hold can age
+    # there without meaning anything. This rule reads the age the sweep actually
+    # measured for an eligible paid owner. The sample rotates across owners, so it
+    # is read with max_over_time; the observed-at clock stops a replica that
+    # stopped sweeping from paging for a hold it has since drained.
+    paid_age = 'omi_held_content_paid_oldest_age_seconds{project_id="based-hardware",cluster="__run__",namespace="backend-sync"}'
+    paid_clock = 'omi_held_content_paid_observed_at_seconds{project_id="based-hardware",cluster="__run__",namespace="backend-sync"}'
+    paid_hold_age = _flow_rule(
+        'omi-flow-cap-paid-hold-age',
+        'Actionable paid hold older than seven days',
+        f'(max(max_over_time({paid_age}[2h])) > 604800) and ' f'(time() - max(max_over_time({paid_clock}[2h])) < 1800)',
+        'A paid owner has held audio the redrive can act on that is more than seven days old.',
+    )
+    # A seven-day condition is sustained, so the page waits like every other age
+    # rule in this folder instead of reacting to one scrape.
+    paid_hold_age['for'] = '10m'
+    rendered.append(paid_hold_age)
     rendered.append(
         _blind_rule(
             SNAPSHOT_BLIND_UID,

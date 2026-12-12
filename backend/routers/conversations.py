@@ -160,6 +160,7 @@ from utils.conversations.search import (
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
 from utils.llm.gateway_error_contract import (
+    BYOK_INVALID_KEY_ERROR_DETAIL,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -220,6 +221,9 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
+from utils.conversations.v3 import first_open as v3_first_open
+from utils.conversations.v3 import service as v3_service
+from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
@@ -1817,6 +1821,25 @@ def get_conversations_count(
     return {'count': count}
 
 
+async def _reconcile_detail_open(uid, conversation_id, *, promote_llm=True, retry_outline=False):
+    outcome = await v3_service.reconcile(uid, on_open=True, promote_llm=promote_llm, conversation_id=conversation_id)
+    if outcome == 'busy' and retry_outline:
+        await run_blocking(
+            db_executor, v3_triggers.enqueue, uid, source='outline_open', outline_open_id=conversation_id
+        )
+    return outcome
+
+
+async def _recover_detail_outline(uid: str, conversation_id: str) -> None:
+    try:
+        await run_blocking(
+            db_executor, require_generated_compute, uid, 'conversation_v3_outline', provider='openai', allow_byok=False
+        )
+        await _reconcile_detail_open(uid, conversation_id, retry_outline=True)
+    except Exception as exc:
+        logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
+
+
 @router.get(
     "/v1/conversations/{conversation_id}",
     response_model=Conversation,
@@ -1835,6 +1858,7 @@ def get_conversation_by_id(
     translation_cursor: Optional[str] = Query(None),
     response: Response = None,
     request: Request = None,
+    background_tasks: BackgroundTasks = None,
 ):
     logger.info(f'get_conversation_by_id {uid} {conversation_id}')
     if source is None and conversation_id == v3_pending_audio.card_id(uid) and _pending_audio_served(uid, request):
@@ -1855,10 +1879,22 @@ def get_conversation_by_id(
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if explicit_open and not polling:
+        v3_first_open.note(uid, conversation)
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:
             raise HTTPException(status_code=404, detail="Conversation not found")
+    if (
+        background_tasks is not None
+        and explicit_open
+        and not polling
+        and v3_policy.outline_recovery_target(conversation)
+        and background_outline_flex_enabled()
+    ):
+        # A failed tile can open without starting the summary stream. Serve the
+        # stored detail while the builder retries the outline under its lease.
+        background_tasks.add_task(_recover_detail_outline, uid, conversation['id'])
     if include_translations is True:
         try:
             conversation, translation_status, next_cursor = translate_open_page(uid, conversation, translation_cursor)
@@ -3132,12 +3168,15 @@ async def generate_conversation_topic_endpoint(
     # in at import time.
     from utils.llm import conversation_topic as conversation_topic_llm
 
-    topic = await run_blocking(
-        llm_executor,
-        lambda: conversation_topic_llm.generate_conversation_topic(
-            uid, body.transcript, conversation_language=body.conversation_language
-        ),
-    )
+    try:
+        topic = await run_blocking(
+            llm_executor,
+            lambda: conversation_topic_llm.generate_conversation_topic(
+                uid, body.transcript, conversation_language=body.conversation_language
+            ),
+        )
+    except conversation_topic_llm.ConversationTopicByokInvalidKeyError:
+        raise HTTPException(status_code=429, detail=BYOK_INVALID_KEY_ERROR_DETAIL) from None
     if topic is None:
         raise HTTPException(status_code=502, detail="conversation_topic_failed")
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")
@@ -3604,25 +3643,36 @@ async def conversation_summary_stream(
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    if detail_intent == '1':
+        v3_first_open.note(uid, conversation)
     first_open_gating = v3_summary_first_open_gating_enabled()
     promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
     allow_generation = not first_open_gating or detail_intent != '0'
-    if allow_generation and v3_summary.needs_open_reconcile(conversation):
-        from utils.conversations.v3.service import reconcile
-
+    if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
+        retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
+        reconcile_pending = True
         try:
             from utils.executors import start_background_task
 
             work = start_background_task(
-                reconcile(uid, on_open=True, promote_llm=promote_llm, conversation_id=conversation_id),
+                _reconcile_detail_open(uid, conversation_id, promote_llm=promote_llm, retry_outline=retry_outline),
                 name='v3-reconcile-open',
                 bounded_provider_failure=True,
             )
-            await asyncio.wait_for(asyncio.shield(work), timeout=8)
+            reconcile_pending = await asyncio.wait_for(asyncio.shield(work), timeout=8) == 'busy'
         except Exception as exc:
             logger.warning('event=v3_on_open_reconcile outcome=stored exception_type=%s', type(exc).__name__)
         conversation = await run_blocking(db_executor, _get_valid_conversation_by_id, uid, conversation_id)
         reject_live_target(conversation)
+        if (
+            reconcile_pending
+            and promote_llm
+            and not first_open_gating
+            and conversation.get('v3_process_failure_reason') == 'outline'
+        ):
+            # The builder may still be recovering the outline after the wait above. A notes write
+            # on the fallback could clear the failure marker before the builder publishes.
+            allow_generation = False
     token = await v3_summary.prepare(uid, conversation, promote_llm=promote_llm) if allow_generation else None
     return StreamingResponse(
         v3_summary.stream(uid, conversation, token=token, allow_generation=allow_generation),

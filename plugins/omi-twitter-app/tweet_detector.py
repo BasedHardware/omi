@@ -95,7 +95,7 @@ class TweetDetector:
         
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o-mini",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -129,8 +129,8 @@ Respond with ONLY a number 0.0-1.0"""
                         "content": f"Text: \"{cleaned}\"\n\nCompleteness (0.0-1.0):"
                     }
                 ],
-                temperature=0.2,
-                max_tokens=5
+                reasoning_effort="none",
+                max_completion_tokens=5
             )
             
             result = response.choices[0].message.content.strip()
@@ -159,7 +159,7 @@ Respond with ONLY a number 0.0-1.0"""
         """
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o-mini",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -194,8 +194,8 @@ Respond with ONLY the cleaned tweet text. No quotes, no explanations."""
                         "content": f"Voice transcript after 'Tweet Now': {all_segments_text}\n\nExtract the tweet:"
                     }
                 ],
-                temperature=0.3,
-                max_tokens=150
+                reasoning_effort="none",
+                max_completion_tokens=150
             )
             
             cleaned = response.choices[0].message.content.strip()
@@ -229,7 +229,7 @@ Respond with ONLY the cleaned tweet text. No quotes, no explanations."""
         """
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o-mini",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -251,8 +251,8 @@ Respond with ONLY the cleaned tweet text. No quotes, no explanations, just the t
                         "content": f"Full transcript: {full_text}\n\nExtracted after trigger: {extracted_content}\n\nClean this into a perfect tweet:"
                     }
                 ],
-                temperature=0.3,
-                max_tokens=100
+                reasoning_effort="none",
+                max_completion_tokens=100
             )
             
             cleaned = response.choices[0].message.content.strip()

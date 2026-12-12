@@ -6,7 +6,12 @@ summary window ends), feeds voice work as compact titles only, and runs ``DAILY_
 the existing ``daily_summary`` model: no extra hop. ``summary_fields`` maps the reply onto the stored DailySummary
 shape and validates it against ``DailySummaryResponse``; None (off, nothing admitted, an unusable reply or a
 provider error) sends the caller to the legacy generator, and a failure is counted as a fallback. Over
-``MAX_EPISODES``, the newest episodes are kept.
+``MAX_EPISODES``, the newest episodes are kept. A card under the Home word minimum stays out unless it carries an
+action item, and the reply names at most ``MAX_THREADS`` threads (each one or more episodes) as highlights. Each
+episode carries its rounded duration, and a conversation id is kept only in the first thread that names it.
+
+Rows from before the local day are not a window bug here: the caller reads the since-last-recap window
+(``utils.other.recap_window``), which starts where the previous stored recap ended.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from config.conversations_v3 import daily_synthesis_enabled
 from models.daily_summary import DailySummaryResponse
 from utils.conversations import admission
 from utils.conversations.summary_selection import select_primary_summary
+from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.observability.fallback import record_fallback
@@ -30,6 +36,11 @@ logger = logging.getLogger(__name__)
 
 CLOCK_ANOMALY = timedelta(hours=4)
 MAX_EPISODES = 80
+MAX_THREADS = 10
+MAJOR_EPISODE_MINUTES = 30
+MAJOR_CLUSTER_COUNT = 3
+MAJOR_CLUSTER_MINUTES = 20
+CLUSTER_GAP = timedelta(minutes=30)
 # ``database.auth.get_user_name``'s default for an account with no name.
 UNNAMED_OWNER = 'the user'
 
@@ -43,13 +54,24 @@ Return strictly valid JSON:
   "key_decisions_and_facts": ["deduplicated durable facts/decisions about the owner from today"],
   "open_action_items": ["deduplicated owner-committed action items across today's episodes"],
   "voice_work_summary": "optional 1-2 sentence footnote summarizing coding/AI dictation if any voice_work episodes were provided, else null",
-  "episodes": [{"id": "episode_id", "local_time": "HH:MM", "title": "short title", "one_liner": "<= 20 words"}]
+  "threads": [{"ids": ["episode_id", "..."], "local_time": "HH:MM", "title": "short title", "one_liner": "<= 20 words"}]
 }
 
 Rules:
+- "threads": up to 8-10 of the day's most consequential threads, targeting about 8, in time order. Merge the episodes
+  of one thread into one entry listing all their ids; never list every episode, and leave out passing fragments.
+  Each episode id belongs to at most one thread.
+- Merge episodes only when they share the same actual subject, never because they happened close together in time.
+  Keep unrelated subjects (for example a database migration and app visuals, or personal taxes and a company
+  wind-down) in separate threads.
+- "duration" is each episode's length. Never omit a major real conversation (30 minutes or longer), a cluster of 3 or
+  more real conversation episodes on one theme or event, or any concrete decision or discussion about money, spend,
+  pricing, budgets, contracts, or hiring. Every money/spend/budget decision MUST appear in a thread or explicitly in
+  "day_narrative". When the thread limit is tight, at minimum name any omitted cluster in "day_narrative".
 - Deduplicate themes that recur across multiple episodes into one coherent thread.
 - Keep owner vs other people's facts strictly distinct; omit uncertain identity guesses rather than inventing names.
-- Never include media, bystander, or noise artifacts (they are already excluded upstream)."""
+- Media exclusion overrides the cluster rule: NEVER include media, film, TV, movie, podcast, bystander, or noise
+  clips — even when 3 or more media clips appear in a row."""
 
 
 def _field(row: Any, name: str, default: Any = None) -> Any:
@@ -83,6 +105,13 @@ def select(conversations: Sequence[Any], start: datetime | None, end: datetime |
             continue
         if clock_anomaly(conversation, start, end):
             continue
+        if (
+            _field(conversation, 'home_hidden_reason') in BELOW_MINIMUM_REASONS
+            and not _structured(conversation, 'action_items')
+            and not admission.user_curated(conversation)
+            and not admission.protected_from_stored_media(conversation)
+        ):
+            continue  # a fragment under the Home word minimum, unless action-item or user-curated
         (voice_work if _field(conversation, 'kind') == 'voice_work' else episodes).append(conversation)
     order = lambda row: _utc(_field(row, 'started_at')) or datetime.min.replace(tzinfo=timezone.utc)
     # The newest MAX_EPISODES, still in time order (as ``daily_summary_budget`` keeps them).
@@ -118,6 +147,12 @@ def messages(
 ) -> list[tuple[str, str]]:
     """The prompt. Episodes carry short positional ids ("1", "2", ...) that ``summary_fields`` maps back."""
 
+    def minutes(row: Any) -> str:
+        began, ended = _utc(_field(row, 'started_at')), _utc(_field(row, 'finished_at'))
+        if began is None or ended is None or ended < began:
+            return ''
+        return f'{round((ended - began).total_seconds() / 60)}m'
+
     def local(row: Any) -> str:
         began = _utc(_field(row, 'started_at'))
         return f'{began.astimezone(tz):%H:%M}' if began else '--:--'
@@ -129,6 +164,7 @@ def messages(
             {
                 'id': str(number),
                 'local_time': local(row),
+                'duration': minutes(row),
                 'title': str(_structured(row, 'title') or ''),
                 # The canonical body (app result, overview or sections), as ``conversations_to_string`` reads it.
                 'overview': select_primary_summary(row).content,
@@ -150,16 +186,25 @@ def parse(content: str) -> dict[str, Any]:
     if not isinstance(data, dict) or not str(data.get('headline') or '').strip():
         raise ValueError('daily_synthesis_invalid')
     strings = lambda key: [' '.join(str(item).split()) for item in data.get(key) or [] if str(item).strip()]
-    episodes = [
-        {
-            'id': str(item.get('id') or ''),
-            'local_time': str(item.get('local_time') or ''),
-            'title': str(item.get('title') or ''),
-            'one_liner': ' '.join(str(item.get('one_liner') or '').split()[:20]),
-        }
-        for item in data.get('episodes') or []
-        if isinstance(item, Mapping)
-    ]
+    # "threads" (ids lists); an "episodes" reply (one id each) is read the same way.
+    rows = data.get('threads') if isinstance(data.get('threads'), list) else data.get('episodes')
+    ids_of = lambda item: item['ids'] if isinstance(item.get('ids'), list) else [item.get('id')]
+    seen: set[str] = set()
+    threads = []
+    for item in rows if isinstance(rows, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        # One id, one thread: the first thread that names an episode keeps it; a later thread drops it.
+        ids = [i for i in dict.fromkeys(str(i) for i in ids_of(item) if i) if i not in seen]
+        seen.update(ids)
+        threads.append(
+            {
+                'ids': ids,
+                'local_time': str(item.get('local_time') or ''),
+                'title': str(item.get('title') or ''),
+                'one_liner': ' '.join(str(item.get('one_liner') or '').split()[:20]),
+            }
+        )
     voice = data.get('voice_work_summary')
     return {
         'headline': ' '.join(str(data['headline']).split()),
@@ -167,7 +212,7 @@ def parse(content: str) -> dict[str, Any]:
         'key_decisions_and_facts': list(dict.fromkeys(strings('key_decisions_and_facts'))),
         'open_action_items': list(dict.fromkeys(strings('open_action_items'))),
         'voice_work_summary': str(voice).strip() if isinstance(voice, str) and voice.strip() else None,
-        'episodes': episodes,
+        'threads': threads,
     }
 
 
@@ -179,28 +224,108 @@ def default_invoke(prompt: Sequence[tuple[str, str]], uid: str | None = None) ->
     return content if isinstance(content, str) else str(content)
 
 
+def _episode_minutes(row: Any) -> int:
+    began, ended = _utc(_field(row, 'started_at')), _utc(_field(row, 'finished_at'))
+    if began is None or ended is None or ended <= began:
+        return 0
+    return round((ended - began).total_seconds() / 60)
+
+
+def _missing_major_runs(episodes: Sequence[Any], covered_ids: set[str]) -> list[tuple[int, int, list[Any]]]:
+    """Uncovered admitted runs that represent a major event (>=30m episode or >=3 contiguous episodes >=20m)."""
+    runs: list[tuple[int, list[Any]]] = []
+    prev_end: datetime | None = None
+    for index, row in enumerate(episodes):
+        cid = str(_field(row, 'id') or '')
+        if not cid or cid in covered_ids:
+            prev_end = None
+            continue
+        began = _utc(_field(row, 'started_at'))
+        ended = _utc(_field(row, 'finished_at')) or began
+        if runs and prev_end is not None and began is not None and began - prev_end <= CLUSTER_GAP:
+            runs[-1][1].append(row)
+        else:
+            runs.append((index, [row]))
+        prev_end = ended if prev_end is None or (ended is not None and ended > prev_end) else prev_end
+    major: list[tuple[int, int, list[Any]]] = []
+    for first_index, run in runs:
+        durations = [_episode_minutes(row) for row in run]
+        total_minutes = sum(durations)
+        if any(m >= MAJOR_EPISODE_MINUTES for m in durations) or (
+            len(run) >= MAJOR_CLUSTER_COUNT and total_minutes >= MAJOR_CLUSTER_MINUTES
+        ):
+            major.append((total_minutes, first_index, run))
+    return sorted(major, key=lambda item: (-item[0], item[1]))
+
+
+def _highlight_for_run(run: Sequence[Any], total_minutes: int) -> dict[str, Any]:
+    anchor = max(run, key=_episode_minutes)
+    topic = (
+        str(_structured(anchor, 'title') or '').strip()
+        or next(
+            (str(_structured(r, 'title') or '').strip() for r in run if str(_structured(r, 'title') or '').strip()), ''
+        )
+        or 'Conversation'
+    )
+    raw_summary = select_primary_summary(anchor).content.strip()
+    summary = ' '.join(raw_summary.split()[:20]) if raw_summary else f'{len(run)} conversations ({total_minutes}m)'
+    return {
+        'topic': topic,
+        'emoji': '💡',
+        'summary': summary,
+        'conversation_ids': list(dict.fromkeys(str(_field(r, 'id') or '') for r in run if _field(r, 'id'))),
+    }
+
+
 def to_summary_fields(synthesis: Mapping[str, Any], episodes: Sequence[Any]) -> dict[str, Any]:
     """The DailySummary fields this synthesis fills (headline, overview, highlights, decisions).
 
-    An episode whose id is not one of the supplied positional ids is omitted: it names nothing that happened."""
+    An id that is not one of the supplied positional ids is dropped, and a thread left with none is omitted: it
+    names nothing that happened. At most ``MAX_THREADS`` highlights; any omitted major episode (>=30m) or
+    contiguous cluster (>=3 episodes, >=20m) fills an unused highlight slot or is named in ``overview``."""
     ids = {str(number): str(_field(row, 'id') or '') for number, row in enumerate(episodes, 1)}
+    order_of = {str(_field(row, 'id') or ''): idx for idx, row in enumerate(episodes) if _field(row, 'id')}
+    linked = [(item, list(dict.fromkeys(ids[i] for i in item['ids'] if ids.get(i)))) for item in synthesis['threads']]
+    highlights = [
+        {
+            'topic': item['title'] or item['local_time'],
+            'emoji': '💡',
+            'summary': item['one_liner'],
+            'conversation_ids': conversation_ids,
+        }
+        for item, conversation_ids in linked
+        if conversation_ids
+    ][:MAX_THREADS]
     overview = synthesis['day_narrative']
+    covered = {cid for h in highlights for cid in h['conversation_ids']}
+    overflow_lines: list[str] = []
+    for total_minutes, first_index, run in _missing_major_runs(episodes, covered):
+        rescued = _highlight_for_run(run, total_minutes)
+        if len(highlights) < MAX_THREADS:
+            pos = next(
+                (
+                    i
+                    for i, existing in enumerate(highlights)
+                    if min(
+                        (order_of.get(cid, len(episodes)) for cid in existing['conversation_ids']),
+                        default=len(episodes),
+                    )
+                    > first_index
+                ),
+                len(highlights),
+            )
+            highlights.insert(pos, rescued)
+        elif rescued['topic'].casefold() not in overview.casefold():
+            overflow_lines.append(f"- {rescued['topic']} ({total_minutes}m)")
+    if overflow_lines:
+        overview = (overview + '\n\n' + '\n'.join(overflow_lines)).strip()
     if synthesis.get('voice_work_summary'):
         overview = (overview + '\n\n' + synthesis['voice_work_summary']).strip()
     return {
         'headline': synthesis['headline'],
         'overview': overview,
         'day_emoji': '📅',
-        'highlights': [
-            {
-                'topic': item['title'] or item['local_time'],
-                'emoji': '💡',
-                'summary': item['one_liner'],
-                'conversation_ids': [ids[item['id']]],
-            }
-            for item in synthesis['episodes']
-            if ids.get(item['id'])
-        ],
+        'highlights': highlights,
         'decisions_made': [
             {'decision': fact, 'conversation_id': None} for fact in synthesis['key_decisions_and_facts']
         ],

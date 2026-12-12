@@ -52,10 +52,13 @@ from utils.batch_pipeline.projection import (
     error_site_field,
     error_type,
     fence_reason_field,
+    head_retry_bound_exceeded,
     projection_block_reason,
+    projection_exception_transient,
     projection_phase,
 )
 from utils.batch_pipeline.scheduler import owner_key
+from utils.sync.merge_audio import retry_owed
 from utils.executors import db_executor, postprocess_executor, run_blocking, start_background_task
 from utils.batch_pipeline.projection_closing_retry import (
     RETRIED,
@@ -1085,7 +1088,12 @@ class ProjectionFollowups:
                 sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
             ):
                 await self.finish_part(
-                    item, binding, receipt, int(index) if index is not None else None, **policy_options
+                    item,
+                    binding,
+                    receipt,
+                    int(index) if index is not None else None,
+                    head=(job, entry),
+                    **policy_options,
                 )
             _READY.set(True)
             # Usage is resolved only when every sibling has ready receipts;
@@ -1167,11 +1175,39 @@ class ProjectionFollowups:
                         if probe_page == self.pages.get(segment) and not self.closed:
                             self.completed_probes.setdefault(probe_page, {})[binding] = proof
 
+    async def playback_retry_closed(self, segment_id, job, entry, error) -> bool:
+        """The walk's poison-head rule for a failed playback step, so the async retry is bounded.
+
+        Retryability is the playback store's own test (``retry_owed``: the error, its cause, or an
+        exhausted SDK retry's last attempt), so a failure the store re-raised is never closed as poison.
+        A retryable failure stamps the head's first failure time (one write per episode) and keeps
+        retrying. Anything else, or a failure past the existing 24 h head bound, closes this playback
+        attempt so the committed receipt can finish. No disposition is written: the receipt is already
+        committed, and the walk's hold on it is at best a replay.
+        """
+        projector = self.projector
+        now = projector.clock()
+        if not retry_owed(projection_exception_transient, error) or head_retry_bound_exceeded(entry, now):
+            logger.warning(
+                'event=batch_projection_followup action=playback outcome=closed unit=%s exception_type=%s',
+                self.unit_key(segment_id),
+                error_type(error),
+            )
+            return True
+        try:
+            await run_blocking(db_executor, projector.store.note_head_blocked, segment_id, now, error_type(error))
+        except Exception as note_error:  # The stamp only starts the bound; the retry stands without it.
+            logger.warning(
+                'event=batch_projection_followup action=head_block_note outcome=error exception_type=%s',
+                error_type(note_error),
+            )
+        return False
+
     async def step(self, segment_id, phase_policy, phase, executor, function, *args, **kwargs):
         with projection_phase(phase, phase_policy, unit_key=segment_id):
             return await run_blocking(executor, function, *args, **kwargs)
 
-    async def finish_part(self, item, binding, receipt, index, *, policy=None):
+    async def finish_part(self, item, binding, receipt, index, *, policy=None, head=None):
         if receipt['state'] in {'ready', 'quarantined'}:
             return
         policy_options = {'policy': policy} if policy is not None else {}
@@ -1196,28 +1232,36 @@ class ProjectionFollowups:
                         **({'silent': True} if receipt.get('silent_redrive') else {}),
                     )
                 if receipt.get('audio_required') and not binding.native_record:
-                    if self.projector.playback is not None:
-                        await self.step(
-                            item.segment_id,
-                            policy,
-                            'playback',
-                            postprocess_executor,
-                            self.projector.playback,
-                            item,
-                            canonical,
-                        )
-                    else:
-                        await self.step(
-                            item.segment_id,
-                            policy,
-                            'playback',
-                            postprocess_executor,
-                            self.projector.persist_playback,
-                            item,
-                            binding,
-                            canonical,
-                            receipt,
-                        )
+                    try:
+                        if self.projector.playback is not None:
+                            await self.step(
+                                item.segment_id,
+                                policy,
+                                'playback',
+                                postprocess_executor,
+                                self.projector.playback,
+                                item,
+                                canonical,
+                            )
+                        else:
+                            await self.step(
+                                item.segment_id,
+                                policy,
+                                'playback',
+                                postprocess_executor,
+                                self.projector.persist_playback,
+                                item,
+                                binding,
+                                canonical,
+                                receipt,
+                            )
+                    except (ProjectionBlocked, BatchPrivacyBlocked):
+                        raise
+                    except Exception as error:
+                        if head is None or not await self.playback_retry_closed(
+                            item.segment_id, head[0], head[1], error
+                        ):
+                            raise
                     if not binding.record_origin:
                         # A later assignment can bridge this target while audio is
                         # being stored. Follow its redirect and recopy late donor

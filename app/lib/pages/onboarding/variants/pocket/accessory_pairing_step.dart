@@ -237,6 +237,17 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               expand: true,
               onPressed: _flow.isBusy ? null : () => unawaited(_flow.pairNew()),
             ),
+            // Apple's sheet never shows a device listed above: say so before it opens.
+            if (!_flow.isBusy)
+              Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                child: Text(
+                  l10n.pairingNewDeviceHint,
+                  key: const Key('pairing_accessory_new_hint'),
+                  textAlign: TextAlign.center,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                ),
+              ),
             const SizedBox(height: OmiSpacing.xxs),
           ] else if (_flow.canRetrySame) ...[
             OmiButton(

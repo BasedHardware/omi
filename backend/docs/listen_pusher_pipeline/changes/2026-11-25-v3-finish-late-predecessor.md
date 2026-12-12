@@ -97,4 +97,4 @@ previous cut and silence rules and skip the predecessor read. Rows already writt
   Finish recording's cut is stored can still lock by the ordinary lock rule. The hold starts only
   once the cut is stored.
 
-See the [v3 pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [v3 pipeline contract](../conversations-v3.md#recording-derived-conversations-v3).

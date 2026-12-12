@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/settings/profile.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/settings/settings_groups.dart';
 import 'package:omi/providers/device_provider.dart';
+import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/app_update/app_update_notice.dart';
 
 import '../fakes.dart';
@@ -102,6 +104,31 @@ final settingsScenarios = <AuditScenario>[
     run: (a) async {
       await a.pump(const PrivacyDataGroupPage());
       await a.scrollSeries('Open Data & Privacy');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-cloud-audio',
+    title: 'Store audio on cloud',
+    page: 'lib/pages/conversations/private_cloud_sync_page.dart (PrivateCloudSyncPage)',
+    state: 'First setting read fails, retry finds On, and disabling succeeds',
+    run: (a) async {
+      var readCount = 0;
+      await a.pump(
+        const PrivateCloudSyncPage(),
+        providers: [
+          ChangeNotifierProvider(
+            create: (_) => UserProvider(
+              privateCloudSyncFetcher: () async => ++readCount == 1 ? null : true,
+              privateCloudSyncSetter: (_) async => true,
+            ),
+          ),
+        ],
+      );
+      await a.shot('The initial read failed and the setting is unknown', step: 'unavailable');
+      await a.tap(find.text('Try Again'));
+      await a.shot('Retry loads the enabled setting', step: 'on');
+      await a.tap(find.text('Enable Cloud Storage'));
+      await a.shot('The successful write shows cloud storage off', step: 'off');
     },
   ),
   AuditScenario(

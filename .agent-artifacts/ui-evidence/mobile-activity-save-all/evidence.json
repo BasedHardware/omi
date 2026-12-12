@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-activity-save-all.png",
+      "platform": "mobile-ios",
+      "description": "Activity's On this phone with only recordings too old to transcribe: the header now offers Download all (new string phoneOnlyDownloadAll; David's label), the phone's one audio export",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

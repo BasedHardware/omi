@@ -10,6 +10,9 @@ from decimal import ROUND_HALF_UP, Decimal
 VARIABLE_COMPONENT = "ledger_variable_total"
 ALL_IN_COMPONENT = "ledger_all_in_total"
 UNATTRIBUTED = "unattributed"
+# assemble_unit_cost.SYSTEM_SEGMENT: ledger rows with no owning user. They keep their measured
+# drivers (LLM, audio) but are not a head, so headcount-split lines never land on them.
+SYSTEM = "system"
 MAX_DATES = 7
 MAX_BYTES = 200 * 1024 * 1024
 DRIVERS = {
@@ -122,7 +125,7 @@ def allocate(rows: list[dict], settlement: dict, run_id: str, computed_at: str) 
     revenue = {row["plan"]: Decimal(row["mrr_usd"] or "0") for row in settlement["book"]}
     if len(revenue) != len(settlement["book"]):
         raise ValueError("duplicate settled plan revenue")
-    headcount = {plan: Decimal(count) for plan, count in users.items()}
+    headcount = {plan: Decimal(count) for plan, count in users.items() if plan != SYSTEM}
     by_component["revenue"] = revenue
     variable: dict[str, int] = defaultdict(int)
     all_in: dict[str, int] = defaultdict(int)

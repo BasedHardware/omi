@@ -74,6 +74,9 @@ func (m *Modulate) upload(
 		return m.uploadTransportFailure(ctx, g, claim, err, preConn)
 	}
 	body, tooLarge, readErr := readReply(resp)
+	if readErr != nil && ctx.Err() != nil {
+		return Transcript{}, ctx.Err()
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		cause := rejection(resp.StatusCode, body, in.UseOwnerKey)
 		if cause == CauseProviderRateLimit && (tooLarge || readErr != nil) {
@@ -124,7 +127,10 @@ func (m *Modulate) uploadTransportFailure(ctx context.Context, g queue.Guarded, 
 // Post-connection write and read errors stay unresolved: the body may already
 // have been sent.
 func classifyUploadTransport(ctx context.Context, err error, preConn bool) (bool, error) {
-	if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, queue.ErrLease) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, queue.ErrLease) {
 		return false, err
 	}
 	if preConn || requestNotSent(err) {
@@ -150,8 +156,8 @@ func readReply(resp *http.Response) ([]byte, bool, error) {
 		limit = maxErrorReplyBytes
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
-	if closeErr := resp.Body.Close(); err == nil {
-		err = closeErr
+	if closeErr := resp.Body.Close(); closeErr != nil && err != nil {
+		err = errors.Join(err, closeErr)
 	}
 	return body, len(body) > limit, err
 }

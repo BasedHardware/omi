@@ -375,11 +375,11 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1,
         'elected cap-hold gauge tick',
         'Publish aged hold distribution from owner transitions',
-        '9b73d3a7e7db01b46cc127fbd91b43cb0554335aef0f8f378491372f6e69983c',
+        'ad0c4d77ced2cff670a3de55eaecf24d3c62407dfb22528636e41fa5f6821067',
     ),
     'database.cap_hold_redrive.page': _legacy(
-        'Compatibility bounded state page rechecks owner in the handler',
-        50,
+        'Paid-first probe examines 64 rows so a free-owner page cannot take every work slot',
+        64,
         'cap-hold recovery pass',
         'Select only actionable due holds',
         'c85ff7dbd8ed51bed8d8cb08021320807e3e19e11fa01c95fa0dcee13c5c8325',
@@ -396,7 +396,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         1000,
         'lifecycle gauge refresh',
         'Publish age distribution from enrichment transitions',
-        '69cddf42201bc5d800614992ada8c09126d377eef3734f1c842a08de989e5cbc',
+        '01125eef12ecc04c7484893460b0ba21ce8986da02a1be0fdf0dd447fb392fbb',
     ),
     'database.lifecycle_metrics_queries.nojob': _legacy(
         'Bounded no-job audit reconciles recorded custody by keyed existence',
@@ -480,7 +480,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         32,
         'serving recovery tick',
         'Use native due seal repair clock',
-        '3d1a55e35828c27c9b23d4a86901a6b69b4f740b5bf043b36a468e50ff019d34',
+        'a47997770fc19dd5b18b8ee00855874ce558bc426cfed565097269115b95a08b',
     ),
     'utils.processing_backlog_worker._page': _legacy(
         'Hold cursor advances under a bounded recovery budget',

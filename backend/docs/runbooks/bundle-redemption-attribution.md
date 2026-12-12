@@ -43,3 +43,9 @@ cannot reconstruct all rejected/unknown redemptions or optional-write failures.
 SCA-2313 stays open for approved aggregate evidence and independent production
 READBACK; source tests, a merge or a deployment do not satisfy that requirement.
 SCA-1872 remains the credential-path prerequisite for the existing producer.
+
+Stripe's invoice void and uncollectible handlers can end grace on the same
+canceled subscription. The write also checks the account deletion marker and
+the stored entitlement in its transaction. A replacement already projected to
+Firestore is preserved. A materially changed term on the same subscription
+requires a fresh decision.

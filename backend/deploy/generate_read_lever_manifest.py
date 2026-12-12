@@ -62,6 +62,8 @@ PROD_WORKER_RETAINED_LEVERS = {
     'bpp_decision_cache': 0,
     'privacy_checks_shadow': 0,
     'bpp_owner_memo_enforce': 0,
+    # SCA-6348: the worker runs no late-sweep reconciler or purge consumer; it stays closed.
+    'bpp_late_erasure_execute': 0,
 }
 README_TRAIN_LEVERS = ('memory_list_index_window', 'people_scan_dedupe', 'finjob_candidate_queries')
 README_TRIPLE_NOTE_PREFIX = 'UNRESOLVED: README-vs-base triple:'
@@ -332,9 +334,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--output', type=Path, default=OUTPUT)
+    parser.add_argument('--today', type=date.fromisoformat, help='UTC date for expiry checks; defaults to today')
     args = parser.parse_args()
     try:
-        rendered = json.dumps(build_manifest(), indent=2, sort_keys=True) + '\n'
+        rendered = json.dumps(build_manifest(today=args.today), indent=2, sort_keys=True) + '\n'
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1

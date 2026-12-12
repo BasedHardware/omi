@@ -170,3 +170,46 @@ def test_render_sets_the_nav_before_it_awaits_anything():
     assert render.index('setNav(route)') < render.index('await ')
     verdicts = _function_source(text, 'verdictHref')
     assert 'conversation_id' not in verdicts  # links come from the server-resolved ``open``
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
+def test_daily_summary_highlights_align_row_by_row():
+    """The daily summary table pairs highlights by topic, then by word overlap; leftovers stay one-sided."""
+    text = (STATIC / 'app.js').read_text()
+    script = (
+        "const h = (tag, attrs, ...kids) => ({tag, kids});\n"
+        "function tokens(text) { return (text || '').match(/\\S+\\s*/g) || []; }\n"
+        + ''.join(
+            _function_source(text, name)
+            for name in ('diffTokens', 'highlightText', 'alignHighlights', 'wordsChanged', 'dailyRows')
+        )
+        + """
+const prod = [
+  {emoji: 'A', topic: 'Launch', summary: 'moved to Sunday'},
+  'Corner plot at the community garden',
+  "Dad's 70th birthday picnic planned for the 28th",
+];
+const rep = [
+  {emoji: 'A', topic: 'Launch', summary: 'moved to Sunday 9:00'},
+  "Dad's 70th: Gull Island picnic on the 28th",
+  'Learn the alto line by Thursday',
+];
+const rows = dailyRows({title: 'T', overview: 'O', highlights: prod}, {title: 'T', overview: 'O2', highlights: rep});
+console.log(JSON.stringify(rows.map((r) => [r.label, r.prod, r.rep, r.changed, r.note])));
+"""
+    )
+    result = subprocess.run(['node', '-e', script], capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(result.stdout) == [
+        ['Title', 'T', 'T', False, 'same'],
+        ['Overview', 'O', 'O2', True, '+1 −1 words'],
+        ['Highlights', 'A Launch — moved to Sunday', 'A Launch — moved to Sunday 9:00', True, '+1 −0 words'],
+        ['', 'Corner plot at the community garden', None, True, 'only in production'],
+        [
+            '',
+            "Dad's 70th birthday picnic planned for the 28th",
+            "Dad's 70th: Gull Island picnic on the 28th",
+            True,
+            '+4 −4 words',
+        ],
+        ['', None, 'Learn the alto line by Thursday', True, 'only in replay'],
+    ]

@@ -585,7 +585,7 @@ def _sync_incoming(key: str, timestamp: int, segment: dict) -> dict:
 def _wire_sync_store(monkeypatch, store):
     from database import conversations as conversations_db
     from utils.conversations import lifecycle
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     assign = conversations_db.assign_sync_conversation
     monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *args, **kwargs: None)

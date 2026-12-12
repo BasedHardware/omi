@@ -37,6 +37,21 @@ class AudioPollingConfig {
   });
 }
 
+/// Why a polling socket is buffering, as the recording screen names it.
+enum SttBufferingReason {
+  /// The endpoint did not answer, or answered with a server error. Audio is kept and retried.
+  unreachable,
+
+  /// The endpoint said the key or address is wrong (401, 402, 403, 404). Audio is kept.
+  checkKey,
+
+  /// The provider refused a piece of audio, which is not sent again.
+  refused,
+
+  /// The phone is too warm to transcribe on device right now. Audio is kept.
+  phoneWarm,
+}
+
 /// What polling does with the audio of a failed provider call.
 enum SttFailureKind {
   /// Send the same audio again later: a server error, a rate limit, a phone too hot to decode.
@@ -68,6 +83,9 @@ class SttProviderFailure implements Exception {
     return SttProviderFailure(kind, 'http_$statusCode', statusCode: statusCode, retryAfter: retryAfter);
   }
 
+  /// [reason] of an on-device decode deferred because the phone is hot.
+  static const phoneHotReason = 'phone_hot';
+
   final SttFailureKind kind;
   final String reason;
   final int? statusCode;
@@ -75,6 +93,18 @@ class SttProviderFailure implements Exception {
 
   @override
   String toString() => 'Transcription request failed ($reason, ${kind.name})';
+}
+
+/// The reason the recording screen shows for [failure]. Anything not classified (a network error,
+/// a timeout) reads as unreachable.
+SttBufferingReason bufferingReasonFor(SttProviderFailure? failure) {
+  if (failure == null) return SttBufferingReason.unreachable;
+  if (failure.reason == SttProviderFailure.phoneHotReason) return SttBufferingReason.phoneWarm;
+  return switch (failure.kind) {
+    SttFailureKind.needsAttention => SttBufferingReason.checkKey,
+    SttFailureKind.rejected => SttBufferingReason.refused,
+    SttFailureKind.retryable => SttBufferingReason.unreachable,
+  };
 }
 
 abstract class ISttProvider {
@@ -135,7 +165,12 @@ class PurePollingSocket implements IPureSocket {
   DateTime? _nextAttemptAt;
   final DateTime Function() _now;
 
+  SttBufferingReason _bufferingReason = SttBufferingReason.unreachable;
+
   DateTime? get bufferingSince => _bufferingSince;
+
+  /// Why the latest attempt failed, while [isBuffering]; null otherwise.
+  SttBufferingReason? get bufferingReason => _bufferingSince == null ? null : _bufferingReason;
   int get consecutiveFailures => _consecutiveFailures;
   bool get isBuffering => _bufferingSince != null;
   int get bufferedBytes => _totalBufferBytes;
@@ -299,6 +334,7 @@ class PurePollingSocket implements IPureSocket {
       _consecutiveFailures++;
       _bufferingSince ??= _now();
       final failure = e is SttProviderFailure ? e : null;
+      _bufferingReason = bufferingReasonFor(failure);
       if (failure?.kind == SttFailureKind.rejected) {
         _dropRejectedFrames(frames, failure!);
       } else {

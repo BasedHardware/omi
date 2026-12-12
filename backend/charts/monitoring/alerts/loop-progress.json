@@ -1,0 +1,615 @@
+[
+  {
+    "uid": "omi-batch-overflow-pump-stalled",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Loop progress",
+    "title": "Batch overflow pump - nothing moved while vendor slots are free and the GPU ring waits",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "((sum(increase(omi_batch_pipeline_vendor_overflow_diverted_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[5m])) or vector(0)) < bool 1) * on () (min_over_time((sum(max by (provider) (omi_batch_pipeline_vendor_in_flight_limit{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}) - max by (provider) (omi_batch_pipeline_vendor_in_flight{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"})))[5m:1m]) >= bool 8) * on () clamp_max((max(omi_batch_pipeline_admissible_ready_units{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",priority=\"deep\"}) >= bool 500) + (max(omi_batch_pipeline_admissible_ready_units{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",job=\"prod-omi-batch-pipeline-worker\",priority=\"fresh\"}) >= bool 300), 1)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-09T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "2m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The GPU-to-vendor overflow pump moved no unit in 5 minutes while at least 8 vendor slots stayed free and the GPU ring holds waiting work",
+      "threshold": "increase(omi_batch_pipeline_vendor_overflow_diverted_total{backend-integration}[5m]) < 1 AND min over 5m of free vendor slots (sum of in_flight_limit - in_flight) >= 8 AND (admissible_ready_units{deep} >= 500 OR {fresh} >= 300), for 2m. The counter reaches GMP 5-8 min after the move, so this fires about 13 min after the last move.",
+      "user_impact": "Recordings waiting on the GPU ring are not overflowing to the batch vendors, so transcripts and summaries for new conversations fall behind by the length of the stall.",
+      "scope": "gmp-cloud-run: the overflow pump in Cloud Run backend-integration (diverted counter, vendor in-flight gauges) and the prod-omi-gke batch-pipeline-worker ready-unit gauges.",
+      "verification": "Read backend-integration logs for event=batch_vendor_overflow_pump: rows_scanned=100 moved=0 settled=0 on every pass is the stall; then event=batch_vendor_overflow_move outcome=error exception_type=... names what the head rows fail on. Backtest 2026-12-03..12-10 (ro-prod GMP, 1-minute replay): fires only on the 12-09 stall, 15:03Z (13 min after 14:50Z).",
+      "safe_next_action": "Find the rows that hold the pump's scan page (privacy-blocked owners on 12-09). BATCH_VENDOR_OVERFLOW_ENABLED=false stops the pump; units then wait for the GPU. Do not raise vendor slots: they are already free.",
+      "dashboard_url": "https://monitor.omi.me/d/6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
+      "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
+    },
+    "labels": {
+      "severity": "critical",
+      "instatus_component": "api",
+      "component": "sync",
+      "impact": "product",
+      "tier": "page",
+      "audience": "human",
+      "owner": "two-lane-lead",
+      "alert_identity": "omi-batch-overflow-pump-stalled"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h"
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-scan-loop-no-progress",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Loop progress",
+    "title": "Scan loop - rows stay in the scan and nothing progressed for 10 minutes",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum by (loop) (increase(omi_scan_loop_rows_total{project_id=\"based-hardware\",outcome=~\"stayed|error\"}[10m])) > 0) and on (loop) ((time() - max by (loop) (omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\"})) > 600) and on (loop) ((time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"})) < 600)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-09T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A bounded scan loop kept rows in its scan or failed on them for 10 minutes and made no progress in that time",
+      "threshold": "increase(omi_scan_loop_rows_total{outcome=~stayed|error}[10m]) > 0 by loop AND time() - max(omi_scan_loop_last_progress_timestamp_seconds) by loop > 600 AND time() - max(omi_scan_loop_last_pass_timestamp_seconds) by loop < 600, for 5m",
+      "user_impact": "Work the loop owns (overflow moves, artifact cleanup, redrives) is not advancing; depending on the loop, transcripts fall behind or stored objects outlive their retention.",
+      "scope": "gmp-cloud-run: every loop that exports the SCA-7909 guarded-scan metrics, in any service. Silent (NoData OK) until those metrics ship.",
+      "verification": "Read the loop's own pass log line (rows scanned, moved, stayed, error) in the service named by the alert's namespace label. Not backtested: the metrics are new (SCA-7909). Promotion to page needs 7 days of the series and a replay with no firing outside a real stall.",
+      "safe_next_action": "Find why the rows at the head of the loop's scan cannot leave it (exception type in the loop's error line). Do not mute; fix or settle the head rows.",
+      "dashboard_url": "https://monitor.omi.me/d/5be48038-a72b-4938-99ed-7a8747655294",
+      "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "api",
+      "component": "sync",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "alert_identity": "omi-scan-loop-no-progress"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-scan-loop-pass-stale",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Loop progress",
+    "title": "Scan loop - no pass for 30 minutes",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(1801 * max by (loop) (absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"artifact_cleanup\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"staging_reaper\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_lease_recovery\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_retry_recovery\"}[30m])) and on () (max_over_time(omi_batch_leader_lease_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",role=\"upload_coalescing_scan\",outcome=\"attempt\"}[10m]) and on (instance) max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m])) and on () max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m] offset 30m)) or on (loop) (time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"}))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1800
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-09T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "A bounded scan has a stale pass timestamp or an expected Integration scan has stopped reporting",
+      "threshold": "Last pass age > 1800s or no samples for an expected Integration loop for 30m, pending 5m. The missing branch returns 1801 to signal absence.",
+      "user_impact": "Cleanup or recovery may be falling behind. Missing telemetry can also mean a scrape failure.",
+      "scope": "Existing pass gauges across the project. Missing samples are checked per loop only for artifact cleanup, staging reaping, lease recovery and retry recovery on backend-integration.",
+      "verification": "Check event=scan_loop_pass by loop, Integration revision and GMP scrape health. Verify the serving supervisor and its maintenance lease before treating silence as a stalled worker.",
+      "safe_next_action": "Restore the failed scrape or loop driver. Check intentional pauses and deployment status first.",
+      "dashboard_url": "https://monitor.omi.me/d/5be48038-a72b-4938-99ed-7a8747655294",
+      "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "api",
+      "component": "sync",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "alert_identity": "omi-scan-loop-pass-stale"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-error-loop-repeating",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Loop progress",
+    "title": "Error loop - the same event and exception type in 11 of 12 five-minute buckets",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 4500,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "count_over_time((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total{project_id=\"based-hardware\",event!=\"_other\"}[5m])) > 0)[1h:5m])",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "B"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "B",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  10
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "updated": "2026-12-09T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "One service logged the same event= and exception_type= pair in at least 11 of the last 12 five-minute buckets",
+      "threshold": "count_over_time((sum by (namespace, job, event, exception_type) (increase(omi_log_exception_events_total[5m])) > 0)[1h:5m]) >= 11, for 5m",
+      "user_impact": "A loop is failing the same way on every pass; whatever it maintains (cleanup, projection, admission) is not getting done while the service looks healthy.",
+      "scope": "gmp-cloud-run: processes that import utils.metrics (Cloud Run backend, backend-sync, backend-sync-backfill, backend-integration; GKE backend-listen and pusher). The batch-pipeline-worker uses its own registry and is not covered. Counts only WARNING+ lines whose format string has a literal event= and an exception_type=.",
+      "verification": "Read the service's logs for event=<event> ... exception_type=<type> (labels on the alert). Agent tier for 48 hours from deploy, then promote with an allowlist of expected contention pairs (see the SCA-7910 backtest table).",
+      "safe_next_action": "Fix the failing step or, if the pair is expected contention, add it to this rule's allowlist in source. Do not mute the rule.",
+      "dashboard_url": "https://monitor.omi.me/d/d2d782ef-f537-46b8-969d-f73561ec7d07",
+      "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "api",
+      "component": "api",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead",
+      "alert_identity": "omi-error-loop-repeating"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  }
+]

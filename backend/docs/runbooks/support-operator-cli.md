@@ -2,8 +2,9 @@
 
 Not the read-only support harness (`omi-support`, [support-harness.md](support-harness.md)),
 which a support person runs with their own Firebase session. This CLI runs on operator
-cloud credentials and is the only path for holds, retention checks, DSAR exports and
-account operations.
+cloud credentials and is the audited operator path for holds, retention checks, DSAR exports and
+account operations. The support bot reaches the same commands over HTTP through the
+internal `omi-support-api` Cloud Run service ([support-api-cloud-run.md](support-api-cloud-run.md)).
 
 The one audited path for support work that touches customer data: legal holds,
 retention checks, DSAR exports and allowlisted account operations. Support staff
@@ -43,8 +44,8 @@ flight falls through to the normal delete.
 | Command | Effect |
 | --- | --- |
 | `hold status <uid>` | Hold document, deletion gate, account-deletion state, hold events, deletes made while held |
-| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards |
-| `hold release <uid> --apply` | Releases; verifies deletion is permitted again; reports follow-up |
+| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold on the account's batch staging objects (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
+| `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the staging holds `place` set; reports follow-up |
 | `hold list [--all]` | Active holds, with `review_overdue` and `missing_audit` flags |
 
 Placement contends on the same per-account gate as deletion: it is refused

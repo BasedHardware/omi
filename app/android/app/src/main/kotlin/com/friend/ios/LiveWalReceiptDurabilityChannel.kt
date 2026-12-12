@@ -3,6 +3,7 @@ package com.friend.ios
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import java.io.File
@@ -13,8 +14,6 @@ import io.flutter.plugin.common.MethodChannel
 
 /** Directory fsync bridge shared by UI and headless Flutter engines. */
 object LiveWalReceiptDurabilityChannel {
-    // Android's OsConstants omits this Linux ABI flag on some SDK stubs.
-    private const val O_DIRECTORY = 0x10000
     private val ioExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "omi-live-wal-durability").apply { isDaemon = true }
     }
@@ -42,8 +41,14 @@ object LiveWalReceiptDurabilityChannel {
             override(directory)
             return
         }
-        val fd = Os.open(directory.path, OsConstants.O_RDONLY or O_DIRECTORY, 0)
+        // O_DIRECTORY is ABI-specific and absent from the public SDK. Check the opened fd
+        // and avoid following a symlink or blocking on a FIFO swapped in after validation.
+        val flags = OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK
+        val fd = Os.open(directory.path, flags, 0)
         try {
+            if (!OsConstants.S_ISDIR(Os.fstat(fd).st_mode)) {
+                throw ErrnoException("open", OsConstants.ENOTDIR)
+            }
             Os.fsync(fd)
         } finally {
             Os.close(fd)

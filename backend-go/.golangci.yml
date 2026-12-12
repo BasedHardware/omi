@@ -83,6 +83,9 @@ linters:
       min-complexity: 20
     interfacebloat:
       max: 6
+    misspell:
+      # listend is the listen edge binary (cmd/listend), not a misspelling of "listened".
+      ignore-rules: [listend]
     revive:
       rules:
         - name: context-as-argument
@@ -152,6 +155,16 @@ linters:
               desc: "use the standard testing package and pgregory.net/rapid"
   exclusions:
     rules:
+      # PostHog specifies SHA-1 for deterministic rollout buckets. Match only
+      # the import and allocation expression, never other uses in this file.
+      - path: ^internal/adapters/paymentstore/access\.go$
+        linters: [gosec]
+        text: '^G505: Blocklisted import crypto/sha1:'
+        source: '^\s*"crypto/sha1"$'
+      - path: ^internal/adapters/paymentstore/access\.go$
+        linters: [gosec]
+        text: '^G401:'
+        source: '^\s*hash := sha1\.Sum\(\[\]byte\(key \+ "\." \+ uid\)\)$'
       - path: _test\.go
         linters: [funlen, gocognit, gochecknoglobals, gosec, containedctx, interfacebloat, contextcheck]
       - path: _test\.go

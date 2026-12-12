@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Hardens the Android background token renewal from android-background-token-renewal before its first release; that fragment already describes the user-visible change."
+}

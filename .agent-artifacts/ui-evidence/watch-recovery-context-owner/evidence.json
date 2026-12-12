@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-watch-pending-on-reopen.png",
+      "platform": "mobile-ios",
+      "description": "Apple Watch Ultra 3 simulator shows the signed-in account's pending transfer and Retry after reopening Omi.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-watch-account-switch.png",
+      "platform": "mobile-ios",
+      "description": "The same recording remains stored and the transfer prompt is absent after switching to another account.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}

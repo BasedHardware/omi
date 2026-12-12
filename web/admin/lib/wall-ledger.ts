@@ -58,9 +58,11 @@ export type LedgerGroup =
 const VARIABLE = new Set<string>(VARIABLE_GROUPS);
 
 /** Named non-GCP-service lines → their TV group (contract table). `gcp:*`
- * service lines go by class: variable = GCP usage, fixed = GCP fixed; every
- * all-in `saas_*` class line (product runtime, engineering tooling, unknown,
- * PostHog, …) is SaaS & infra. */
+ * service lines go by class: variable = GCP usage, fixed = GCP fixed. The
+ * `saasInfra` group (legend "Non-GCP infra") holds infra_non_gcp only: under
+ * Option A (2026-12-06) every `saas_*` line is memo, and a `saas_*` line still
+ * flagged into all-in is not infra, so it falls back to Other fixed by its
+ * flags (counted, never dropped). */
 const LINE_GROUP: Record<string, LedgerGroup> = {
   gcp_vertex_ai: "llm",
   gcp_gemini_api: "llm",
@@ -73,14 +75,6 @@ const LINE_GROUP: Record<string, LedgerGroup> = {
   stripe_fees_subscription: "feesPinecone",
   pinecone: "feesPinecone",
   infra_non_gcp: "saasInfra",
-  // Basis 2026-11-28.1 (the serving writer) flags these four SaaS lines fixed
-  // and in_all_in. They stack in SaaS & infra and count in the totals, exactly
-  // as the writer sums them; a basis that makes them memo (Option A writer)
-  // returns them through lineClass = memo and never reaches this table.
-  saas_product_runtime: "saasInfra",
-  saas_engineering_tooling: "saasInfra",
-  saas_unknown: "saasInfra",
-  saas_posthog: "saasInfra",
 };
 
 /** Per-vendor tooltip fields (never stacked). Memo lines are in no total. */
@@ -97,6 +91,8 @@ export const LEDGER_DETAIL: Record<string, string> = {
   saas_coding_plans: "codingPlansMemo",
   gcp_vertex_provisioned_throughput: "ptMemo",
   gcp_dev: "devMemo",
+  // One-off GCP charges, memo: null on every day the ledger writes no such line.
+  gcp_one_time: "gcpOneTimeMemo",
   // basis_class `crosscheck`: a model beside a measured line, never a cost.
   stt_modulate_modelled: "modulateModelled",
 };
@@ -125,9 +121,8 @@ export function ledgerGroup(
   if (cls === "memo" || cls === "crosscheck") return null;
   if (l.line.startsWith("gcp:"))
     return cls === "variable" ? "gcpUsage" : "gcpFixed";
-  // The serving basis flags four saas_* lines fixed and in_all_in: they are
-  // SaaS & infra and count in the totals, matching the writer. A basis that
-  // makes all SaaS memo returns them from lineClass as memo before this point.
+  // Option A makes every saas_* line memo (null above); one still flagged
+  // all-in has no table entry and falls back to Other fixed/variable.
   const known = LINE_GROUP[l.line];
   if (known && VARIABLE.has(known) === (cls === "variable")) return known;
   return cls === "variable" ? "otherVariable" : "otherFixed";
@@ -367,7 +362,9 @@ const shortDay = (day: string) =>
 /**
  * The Variable margin tile (ruling, review r2): the headline is ALWAYS the
  * latest usable day's margin_daily `variable_margin_pct_7d` (reported, cash
- * MRR), usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
+ * MRR), beside that day's `trial_adjusted_variable_margin_pct_7d` (a labelled
+ * forecast; null while margin_daily has no trial credit for the window),
+ * usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
  * meter never supplies it and never adds a point. The series ends at that
  * day; its source line names the date, and a newer day that is not usable is
  * named as a gap. No usable day, or no readable ledger, is no headline.
@@ -426,7 +423,7 @@ export function ledgerVariableMargin(
     ? "Ledger unavailable"
     : !headline
     ? "No usable ledger day"
-    : `Settled · ${shortDay(headline.day)}${
+    : `7d settled · ${shortDay(headline.day)}${
         newerGap ? ` · ${shortDay(newerGap.m.day)} gap` : ""
       }`;
   const pct = (v: number | null | undefined) =>
@@ -440,6 +437,8 @@ export function ledgerVariableMargin(
         headline
           ? `headline ${headline.day}: variable ${pct(
               headline.variableMarginPct7d
+            )}, trial-adjusted ${pct(
+              headline.trialAdjustedVariableMarginPct7d
             )}, all-in ${pct(headline.allInMarginPct7d)}`
           : "no usable day",
         newerGap ? `${newerGap.m.day} not usable: ${newerGap.gap}` : null,

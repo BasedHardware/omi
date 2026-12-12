@@ -45,6 +45,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val RECONNECT_BACKOFF_MS = 3_000L
         private const val TOKEN_EXPIRY_MARGIN_MS = 5 * 60_000L
         private const val RENEW_TIMEOUT_MS = 15_000L
+        private const val EARLY_RENEW_WAIT_MS = 2_000L
         private const val RENEW_MIN_INTERVAL_MS = 30_000L
         private const val MAX_CACHED_TRANSCRIPT_MESSAGES = 200
         private val transcriptCacheLock = Any()
@@ -82,13 +83,14 @@ class OmiBackgroundAudioStreamer internal constructor(
     @Volatile
     private var lastFailureAtMs = 0L
 
-    private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long) {
+    private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long, val refused: Boolean) {
         var dispatched = false
     }
 
     // The ID token lasts an hour and only Dart renews it, so renew here when Flutter is gone.
     private var renewal: Renewal? = null
     private var nextRenewalAtMs = 0L
+    private var nextRefusedRenewalAtMs = 0L
 
     fun isConfiguredFor(address: String): Boolean {
         val config = settingsReader.config() ?: return false
@@ -113,6 +115,8 @@ class OmiBackgroundAudioStreamer internal constructor(
             connected = false
             activeSettings = null
             renewal = null
+            nextRenewalAtMs = 0L
+            nextRefusedRenewalAtMs = 0L
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -260,21 +264,27 @@ class OmiBackgroundAudioStreamer internal constructor(
     // Caller holds lock. True while the socket must wait for a fresh token.
     private fun awaitingRenewal(settings: NativeBleStreamSettings): Boolean {
         val now = nowMs()
+        val expiresAtMs = jwtExpiryMs(settings.token)
         val pending = renewal
         if (pending != null) {
-            if (pending.uid == settings.uid && now - pending.startedAtMs < RENEW_TIMEOUT_MS) return true
-            // Account changed or the call hung: its result is ignored and capture goes on.
+            // A token the server still accepts waits only briefly: a slow early renewal must not cost audio.
+            val usable = !pending.refused && expiresAtMs != null && expiresAtMs > now
+            val limit = if (usable) EARLY_RENEW_WAIT_MS else RENEW_TIMEOUT_MS
+            if (pending.uid == settings.uid && now - pending.startedAtMs < limit) return true
+            // Account changed or the call is slow: its result is ignored and capture goes on.
             renewal = null
         }
-        val expiresAtMs = jwtExpiryMs(settings.token) ?: return false
-        return expiresAtMs - now < TOKEN_EXPIRY_MARGIN_MS && requestRenewal(settings, now)
+        if (expiresAtMs == null) return false
+        return expiresAtMs - now < TOKEN_EXPIRY_MARGIN_MS && requestRenewal(settings, now, refused = false)
     }
 
-    // Caller holds lock. Rate limited so a refused account cannot hammer the token endpoint.
-    private fun requestRenewal(settings: NativeBleStreamSettings, now: Long): Boolean {
-        if (renewal != null || now < nextRenewalAtMs) return false
-        renewal = Renewal(settings.uid, settings.token, now)
+    // Caller holds lock. Rate limited so a refused account cannot hammer the token endpoint. A refusal
+    // has its own limit: the server rejecting the token must not wait out an early renewal's interval.
+    private fun requestRenewal(settings: NativeBleStreamSettings, now: Long, refused: Boolean): Boolean {
+        if (renewal != null || now < (if (refused) nextRefusedRenewalAtMs else nextRenewalAtMs)) return false
+        renewal = Renewal(settings.uid, settings.token, now, refused)
         nextRenewalAtMs = now + RENEW_MIN_INTERVAL_MS
+        if (refused) nextRefusedRenewalAtMs = nextRenewalAtMs
         return true
     }
 
@@ -368,7 +378,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 lastFailureAtMs = nowMs()
                 val refused = activeSettings
                 if (refused != null && (response?.code == 401 || response?.code == 403)) {
-                    requestRenewal(refused, lastFailureAtMs)
+                    requestRenewal(refused, lastFailureAtMs, refused = true)
                 }
             }
             dispatchRenewal()

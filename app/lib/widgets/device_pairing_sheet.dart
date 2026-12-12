@@ -1,8 +1,8 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/schema/device_guide.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -56,8 +56,7 @@ class DevicePairingSheet extends StatelessWidget {
             expand: true,
             onPressed: () async {
               PlatformManager.instance.analytics.connectionGuideReportIssue(product.id);
-              onDismissAll();
-              await IntercomManager.instance.intercom.displayMessenger();
+              await openSupportMessenger(context, onOpened: onDismissAll);
             },
           ),
         ],

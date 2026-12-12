@@ -43,13 +43,12 @@ _CLOUD_RUN_SERVICE_ORDER = (
     'backend-sync',
     'backend-sync-backfill',
     'backend-integration',
-    'backend-projection-pump',
 )
 # A service may declare ``derive_from: <service>`` to start from that service's fully
 # composed section (env, secrets, flags, identity, forbidden_env) and override keys.
 DERIVE_FROM_KEY = 'derive_from'
-# Prod-only services that staging never runs (SCA-3120): compose_staging drops them.
-STAGING_EXCLUDED_SERVICES = ('backend-projection-pump',)
+# Prod-only services that staging never runs: compose_staging drops them.
+STAGING_EXCLUDED_SERVICES: tuple[str, ...] = ()
 _GKE_SERVICE_ORDER = ('backend-listen', 'parakeet', 'pusher')
 
 
@@ -382,8 +381,8 @@ def compose_staging(
     merged = cast(
         ConfigDict, _deep_merge(_deep_merge(substituted, prod_doc.get('overlay', {})), staging_doc.get('overlay', {}))
     )
-    # Explicit exclusion: the prod-only projection pump (SCA-3120) never deploys to staging,
-    # whose deploy.sh and scale flags cover only the four shared services.
+    # Explicit exclusion: a prod-only service never deploys to staging, whose deploy.sh and
+    # scale flags cover only the four shared services.
     merged_services = _as_config_dict((_as_config_dict(merged.get('cloud_run')) or {}).get('services')) or {}
     for excluded in STAGING_EXCLUDED_SERVICES:
         merged_services.pop(excluded, None)

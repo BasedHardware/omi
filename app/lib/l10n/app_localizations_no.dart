@@ -14621,6 +14621,16 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Årlig: $monthly/md. det første året';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Faktureres årlig: $price det første året, deretter $yearly i året';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Samme abonnement, betalt én gang i året';
 
   @override
@@ -14632,10 +14642,23 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Første år';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/md., $price årlig';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Forfaller i dag';
 
   @override
   String get yearlySwitchRenews => 'Fornyes';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date til $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inkluderer kreditt for resten av denne måneden.';
@@ -15598,6 +15621,12 @@ class AppLocalizationsNo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Bestillingen er sendt. Sjekk e-posten din for bekreftelsen.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Løs inn en forhåndsbetalt kode';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Bare fullt forhåndsbetalte koder kan løses inn her.';
+
+  @override
   String get prepaidCodeEntry => 'Har du en kode?';
 
   @override
@@ -16029,7 +16058,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get homeLockedSubtitle => 'Trygt lagret · lås opp for å lese';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Trygt lagret til grensen din nullstilles';
+  String get homeLockedSubtitleNoPlans => 'Trygt lagret · oppgrader for å behandle';
 
   @override
   String get homeTakingLonger => 'Tar lenger tid enn vanlig';
@@ -16258,7 +16287,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.';
+      'Enheter som allerede er konfigurert på denne telefonen, står i listen ovenfor og dukker ikke opp når du kobler til en ny. Står den ikke i listen? Slå den på, hold den tett inntil telefonen din, og koble den deretter til.';
 
   @override
   String get voiceSetupTitle => 'Lær Omi å kjenne igjen stemmer';
@@ -16432,6 +16461,18 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Venter på behandling';
+
+  @override
+  String get heldAudioWaitingStatus => 'Venter på behandling';
+
+  @override
+  String get heldAudioKeptNotice => 'Lagret på telefonen din. Serverne våre beholder det i 60 dager.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Oppgrader for å behandle nå';
+
+  @override
   String get cloudHeldAudioBody => 'Behandle nå bruker månedens minutter, med de nyeste opptakene først.';
 
   @override
@@ -16454,16 +16495,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Ingenting venter på behandling';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Venter på at minuttene dine fornyes';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Behandles gratis når minuttene dine fornyes $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Behandles gratis etter $date';
   }
 
   @override
@@ -17145,4 +17178,143 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Greit. Fredag kl. 10 er ledig. Ring innen onsdag, så holder vi den av.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Last ned alle';
+
+  @override
+  String get captureCheckSttKey => 'Sjekk API-nøkkelen';
+
+  @override
+  String get captureSttAudioRefused => 'Noe lyd er ikke transkribert';
+
+  @override
+  String get capturePhoneWarm => 'Telefonen er varm, pauser';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Få $days dager til gratis. Prøveperioden din varer nå til $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Få $days dager til gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Ferdig. Den gratis prøveperioden din varer nå til $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mnd. det første året';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mnd. det neste året';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Faktureres årlig: $amount den $date, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Abonnementet ditt endres til årlig. Faktureres årlig: $amount den $date, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Bli for $price/mnd.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Ferdig. Du blir belastet $amount den $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount belastes den $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Det tilsvarer $price/mnd. i et år, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Abonnementet ditt endres til årlig. Det tilsvarer $price/mnd. i et år, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Behold abonnementet mitt';
+
+  @override
+  String get deviceCalendarTitle => 'Enhetskalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synkroniser kalendere fra denne enheten for møtenotater og chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendertilgang er slått av. Slå den på i Innstillinger.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Ingen kalendere på denne enheten.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'På denne enheten';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenderen er synkronisert';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis prøveperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, trekkes i dag';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Dette får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Lyden din er lagret på denne telefonen. Omi vil fortsette å prøve å laste den opp automatisk.';
+
+  @override
+  String get syncBackupChecking => 'Omi sjekker om serveren har mottatt all lyd som ble tatt opp live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Dette sletter alle $count lydfilene i dette opptaket.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på denne telefonen uten bekreftet transkripsjon';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Se gjennom opptak';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Send $duration med opptak fra denne telefonen til Omi for transkripsjon? Dette bruker skyminutter.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Send til skyen';
+
+  @override
+  String get syncKeepOnPhone => 'Behold på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Disse opptakene er ikke tilgjengelige for transkripsjon i skyen akkurat nå. Prøv igjen senere.';
 }

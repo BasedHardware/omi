@@ -1,6 +1,6 @@
 # 2026-11-18: a sealed recording no longer waits 60 s behind a starved merge head (canary)
 
-Behavior and switch: [stale merge head skip](../../listen_pusher_pipeline.mdx#stale-merge-head-skip-canary).
+Behavior and switch: [stale merge head skip](../batch-pipeline.md#stale-merge-head-skip-canary).
 
 ## Why
 

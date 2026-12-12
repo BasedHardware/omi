@@ -34,6 +34,7 @@ import routers.google_calendar as google_calendar_router
 import routers.integration as integration_router
 import routers.search as search_router
 import routers.support as support_router
+import routers.support_ops as support_ops_router
 import routers.users as users_router
 import utils.ai_profile_refresh as ai_profile_refresh
 import utils.apps as apps_utils
@@ -598,6 +599,28 @@ def _run_support_trace(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) 
     assert capture.calls[-1]['limit'] == 51 and capture.calls[-1]['metadata_only'] is True
 
 
+def _run_support_ops_metadata_rows(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
+    # The one helper behind the support API trace and its account-dossier health scan.
+    trial(
+        capture,
+        support_ops_router.metadata_rows,
+        'u1',
+        FROZEN_NOW,
+        FROZEN_LATER,
+        support_ops_router.TRACE_ROW_LIMIT + 1,
+    )
+    assert capture.calls[-1]['limit'] == 51 and capture.calls[-1]['metadata_only'] is True
+    trial(
+        capture,
+        support_ops_router.metadata_rows,
+        'u1',
+        FROZEN_NOW,
+        FROZEN_LATER,
+        support_ops_router.HEALTH_SCAN_LIMIT + 1,
+    )
+    assert capture.calls[-1]['limit'] == 201
+
+
 def _run_wrapped(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> None:
     _stub(monkeypatch, wrapped_2025, '_update_progress', lambda *a, **k: None)
     trial(capture, wrapped_2025.generate_wrapped_2025, 'u1')
@@ -606,6 +629,14 @@ def _run_wrapped(monkeypatch: pytest.MonkeyPatch, capture: HelperCapture) -> Non
 WITNESSES: dict[str, CallerWitness] = {
     witness.key: witness
     for witness in (
+        CallerWitness(
+            'routers/support_ops.py:metadata_rows:database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            'database.conversations.get_conversations',
+            ('support-trace',),
+            1,
+            _run_support_ops_metadata_rows,
+        ),
         CallerWitness(
             'routers/support.py:trace_support_recordings:database.conversations.get_conversations',
             'database.conversations.get_conversations',

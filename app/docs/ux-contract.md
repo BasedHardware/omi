@@ -108,6 +108,9 @@ There are exactly two ways out, and they mean different things.
 - A button label is a verb in Title Case ("Save", "Delete Task", "Try Again"). A button that is
   busy keeps its size and shows a spinner in place of or beside its label.
 - A disabled control looks disabled. A Send that cannot send is not white.
+- Cloud audio has one account-owned save across Settings and People. Voice setup and voice-blocker
+  buttons show the shared save as busy and cannot start another consent dialog or write until it
+  settles. A failed save leaves the confirmed state unchanged and the buttons available for retry.
 - The accent is neutral: white in dark mode, black in light mode (INV-UI-1, no purple). Colour is for state (danger, success), not
   decoration.
 

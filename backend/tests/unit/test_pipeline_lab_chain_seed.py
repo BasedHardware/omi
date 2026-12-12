@@ -52,6 +52,20 @@ def test_start_state_cuts_rows_at_or_after_day_start(snapshot):
     assert report.start_state == 'approximate'
 
 
+def test_start_state_keeps_an_earlier_recap_written_after_day_start(tmp_path):
+    root = write_synthetic_snapshot(tmp_path / 'snap', day=DAY, prior_days=2, per_day=3)
+    path = root / 'daily_summaries.json'
+    summaries = json.loads(path.read_text())
+    late = {'2026-03-13': '2026-03-14T06:30:00+00:00', DAY: '2026-03-13T23:00:00+00:00'}
+    for summary in summaries:
+        summary['created_at'] = late.get(summary['date'], summary['created_at'])
+    path.write_text(json.dumps(summaries))
+    state = build_start_state(SnapshotReader(root), DAY_START, day_date=DAY)
+    # The prior day's recap stays although written after day_start; the day's own is cut by date alone.
+    assert sorted(s['date'] for s in state.daily_summaries) == ['2026-03-12', '2026-03-13']
+    assert state.report.cut['daily_summaries'] == 1
+
+
 def test_start_state_strips_llm_hashes_and_byte_markers(snapshot):
     state = build_start_state(snapshot, DAY_START, day_date=DAY)
     for row in state.conversations + state.memories:

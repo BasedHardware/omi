@@ -155,13 +155,16 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
 
     # Imported lazily: this module is imported by the notes policy, which must
     # not pull the executor/metrics graph in at import time.
-    from utils.executors import ExecutorSaturatedError, auth_deadline_executor
+    from utils.executors import ExecutorSaturatedError, auth_deadline_executor, bind_privacy_worker
 
     context = contextvars.copy_context()
+    worker = bind_privacy_worker(context)
     try:
         future = auth_deadline_executor.submit(context.run, fn, *args, **kwargs)
     except ExecutorSaturatedError as error:
         raise RequestDeadlineExceeded('auth deadline pool saturated') from error
+    if worker is not None:
+        worker.track(future)  # an abandoned call keeps the privacy permit's drain count (SCA-3508)
     try:
         return future.result(timeout=remaining)
     except FuturesTimeoutError as error:
@@ -182,7 +185,7 @@ def call_from_segments_enrichment(fn: Callable[P, T], *args: P.args, **kwargs: P
     if not _from_segments.get():
         return fn(*args, **kwargs)
 
-    from utils.executors import ExecutorSaturatedError, from_segments_enrichment_executor
+    from utils.executors import ExecutorSaturatedError, bind_privacy_worker, from_segments_enrichment_executor
 
     require_request_budget()
     step_deadline = time.monotonic() + FROM_SEGMENTS_REQUEST_BUDGET_SECONDS
@@ -190,6 +193,7 @@ def call_from_segments_enrichment(fn: Callable[P, T], *args: P.args, **kwargs: P
     token = _deadline.set(min(step_deadline, parent_deadline) if parent_deadline is not None else step_deadline)
     try:
         context = contextvars.copy_context()
+        worker = bind_privacy_worker(context)
 
         def run() -> T:
             require_request_budget()
@@ -202,6 +206,8 @@ def call_from_segments_enrichment(fn: Callable[P, T], *args: P.args, **kwargs: P
             future = from_segments_enrichment_executor.submit(run_in_context)
         except ExecutorSaturatedError as error:
             raise FromSegmentsEnrichmentSaturated('from-segments enrichment pool saturated') from error
+        if worker is not None:
+            worker.track(future)  # an abandoned step keeps the privacy permit's drain count (SCA-3508)
         try:
             result = future_result_within_request_deadline(future)
             require_request_budget()

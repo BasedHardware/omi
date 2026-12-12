@@ -4,7 +4,7 @@
 
 `SYNC_PROCESSING_QUIET_SECONDS=120` is added to the prod shared ConfigMap (`prod-omi-backend-config`), which
 `backend-listen` and `pusher` load with `envFrom`. No code or chart change. Contract:
-[Sync full-processing settle window](../../listen_pusher_pipeline.mdx#sync-full-processing-settle-window-occasion-architecture-step-1).
+[Sync full-processing settle window](../sync-and-recovery.md#sync-full-processing-settle-window-occasion-architecture-step-1).
 It follows [2026-11-29-sync-notes-quiet-120.md](./2026-11-29-sync-notes-quiet-120.md), which set the value on the
 Cloud Run services.
 

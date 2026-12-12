@@ -14680,6 +14680,16 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/lună în primul an';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anual: $price primul an, apoi $yearly pe an';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Același plan, plătit o dată pe an';
 
   @override
@@ -14691,10 +14701,23 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primul an';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/lună, $price pe an';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'De plată azi';
 
   @override
   String get yearlySwitchRenews => 'Se reînnoiește';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date la $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Include credit pentru restul acestei luni.';
@@ -15659,6 +15682,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda a fost plasată. Verifică e-mailul pentru confirmare.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Valorifică un cod preplătit';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aici pot fi valorificate doar codurile plătite integral în avans.';
+
+  @override
   String get prepaidCodeEntry => 'Ai un cod?';
 
   @override
@@ -16096,7 +16125,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get homeLockedSubtitle => 'Păstrate în siguranță · deblochează pentru a citi';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Păstrate în siguranță până la reînnoirea limitei';
+  String get homeLockedSubtitleNoPlans => 'Păstrate în siguranță · treci la un plan superior pentru procesare';
 
   @override
   String get homeTakingLonger => 'Durează mai mult decât de obicei';
@@ -16325,7 +16354,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l ca dispozitiv nou.';
+      'Dispozitivele deja configurate pe acest telefon sunt enumerate mai sus și nu vor apărea când asociezi unul nou. Nu apare în listă? Pornește-l, ține-l aproape de telefon, apoi asociază-l.';
 
   @override
   String get voiceSetupTitle => 'Învață-o pe Omi să recunoască vocile';
@@ -16500,6 +16529,18 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'În așteptarea procesării';
+
+  @override
+  String get heldAudioWaitingStatus => 'În așteptarea procesării';
+
+  @override
+  String get heldAudioKeptNotice => 'Salvat pe telefonul tău. Serverele noastre îl păstrează 60 de zile.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Fă upgrade pentru a procesa acum';
+
+  @override
   String get cloudHeldAudioBody =>
       'Procesarea acum folosește minutele din această lună, începând cu cele mai noi înregistrări.';
 
@@ -16523,16 +16564,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nu există nimic în așteptare pentru procesare';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Se așteaptă reînnoirea minutelor';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Se procesează gratuit după reînnoirea minutelor pe $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Procesare gratuită după $date';
   }
 
   @override
@@ -17221,4 +17254,144 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => 'Sigur. Vineri la 10 e liber. Sunați-ne până miercuri și vi-l păstrăm.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Descarcă tot';
+
+  @override
+  String get captureCheckSttKey => 'Verifică cheia API';
+
+  @override
+  String get captureSttAudioRefused => 'O parte din audio nu a fost transcris';
+
+  @override
+  String get capturePhoneWarm => 'Telefon cald, pauză';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Primește încă $days zile gratuite. Perioada ta de probă durează acum până pe $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Primește încă $days zile gratuite';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gata. Perioada ta de probă gratuită durează acum până pe $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/lună în primul an';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/lună în anul următor';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturare anuală: $amount pe $date, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planul tău trece la facturare anuală. Facturare anuală: $amount pe $date, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Rămâi pentru $price/lună';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gata. Vei fi taxat cu $amount pe $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount, facturat pe $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Înseamnă $price/lună timp de un an, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planul tău trece la facturare anuală. Înseamnă $price/lună timp de un an, apoi $renewal pe an. Astăzi nu se percepe nimic.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Păstrează planul meu';
+
+  @override
+  String get deviceCalendarTitle => 'Calendarul dispozitivului';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronizează calendarele de pe acest dispozitiv pentru note de ședință și chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Accesul la calendar este dezactivat. Activează-l în Setări.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nu există calendare pe acest dispozitiv.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Pe acest dispozitiv';
+
+  @override
+  String get deviceCalendarSynced => 'Calendar sincronizat';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Fără perioadă de probă gratuită';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, se încasează azi';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Iată ce primești cu Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio-ul tău este salvat pe acest telefon. Omi va continua să încerce să îl încarce automat.';
+
+  @override
+  String get syncBackupChecking => 'Omi verifică dacă serverul a primit tot audio-ul înregistrat live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Aceasta șterge toate cele $count fișiere audio din această înregistrare.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration pe acest telefon fără transcriere confirmată';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revizuiește înregistrările';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Trimite $duration de înregistrări de pe acest telefon către Omi pentru transcriere? Aceasta folosește minute de cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Trimite în cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Păstrează pe telefon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aceste înregistrări nu sunt disponibile momentan pentru transcriere în cloud. Te rugăm să încerci din nou mai târziu.';
 }

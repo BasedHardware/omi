@@ -28,6 +28,12 @@ mixin WalDerivedSyncViews on ChangeNotifier implements SyncProvider {
   }
 
   @override
+  bool get hasPhoneOnlyPending => derivedWals.hasPhoneOnlyPending;
+  @override
+  int get phoneOnlyPendingSeconds => derivedWals.phoneOnlyPendingSeconds;
+  @override
+  bool get canReviewPhoneRecordings => false;
+  @override
   List<Wal> get uploadedWals => derivedWals.uploaded;
   @override
   List<Wal> get pendingSyncWals => derivedWals.syncing;

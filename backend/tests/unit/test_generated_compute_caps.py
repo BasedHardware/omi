@@ -165,7 +165,7 @@ def _title_client(module, *, legacy=False):
         get_llm=lambda *a, **k: model,
         track_usage=lambda *a: nullcontext(),
         Features=SimpleNamespace(CHAT='chat'),
-        chat_db=SimpleNamespace(update_chat_session=write),
+        chat_db=SimpleNamespace(update_chat_session=write, get_chat_session_by_id=lambda uid, sid: {'id': sid}),
         cast=cast,
         Any=Any,
     )
@@ -238,7 +238,6 @@ def test_new_feature_get_llm_cannot_bypass_uid_or_budget(gate, monkeypatch):
         ('utils/wrapped/generate_2025.py', 'generate_wrapped_2025', ('user',), None),
         ('utils/apps.py', 'update_personas_async', ('user',), None),
         ('utils/llm/knowledge_graph.py', 'extract_knowledge_from_memory', ('user', 'memory', 'id'), None),
-        ('utils/llm/trends.py', 'trends_extractor', ('user', [], []), []),
         ('utils/app_integrations.py', '_process_proactive_notification', ('user', None, {'prompt': 'hello'}), None),
     ],
 )

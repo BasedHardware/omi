@@ -14390,6 +14390,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '按年付费：首年每月 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '按年计费：首年 $price，之后每年 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '同一计划，每年付费一次';
 
   @override
@@ -14401,10 +14411,23 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '首年';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '每月 $monthly，按年 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '今日应付';
 
   @override
   String get yearlySwitchRenews => '续订日期';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date，$price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '已包含本月剩余天数的抵扣。';
@@ -15345,6 +15368,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '订单已提交。请查收确认邮件。';
 
   @override
+  String get prepaidCodeOnlyEntry => '兑换预付费代码';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '此处仅可兑换已全额预付的代码。';
+
+  @override
   String get prepaidCodeEntry => '有兑换码？';
 
   @override
@@ -15761,7 +15790,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitle => '已妥善保存 · 解锁后可阅读';
 
   @override
-  String get homeLockedSubtitleNoPlans => '已妥善保存，直到您的额度重置';
+  String get homeLockedSubtitleNoPlans => '已妥善保存 · 升级后处理';
 
   @override
   String get homeTakingLonger => '耗时比平时更长';
@@ -15984,7 +16013,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPairNewDevice => '配对新设备';
 
   @override
-  String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
+  String get pairingNewDeviceHint => '已在此手机上设置过的设备会列在上方，并且在您配对新设备时不会出现。列表中没有？请打开设备，将其靠近手机，然后进行配对。';
 
   @override
   String get voiceSetupTitle => '教 Omi 识别声音';
@@ -16155,6 +16184,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '等待处理';
+
+  @override
+  String get heldAudioWaitingStatus => '等待处理';
+
+  @override
+  String get heldAudioKeptNotice => '已保存在您的手机上。我们的服务器会保留 60 天。';
+
+  @override
+  String get heldAudioUpgradeToProcess => '升级以立即处理';
+
+  @override
   String get cloudHeldAudioBody => '立即处理将使用本月分钟数，并优先处理最新录音。';
 
   @override
@@ -16177,16 +16218,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get heldProcessNothingWaiting => '没有待处理内容';
 
   @override
-  String get onTheWayCloudHeldTitle => '等待分钟数续订';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '您的分钟数将于 $date 续订，之后录音会免费处理';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 后免费处理';
   }
 
   @override
@@ -16861,4 +16894,141 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
+
+  @override
+  String get phoneOnlyDownloadAll => '下载全部';
+
+  @override
+  String get captureCheckSttKey => '请检查 API 密钥';
+
+  @override
+  String get captureSttAudioRefused => '部分音频未转写';
+
+  @override
+  String get capturePhoneWarm => '手机发热，已暂停';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '再免费获得 $days 天。你的试用期现在持续到 $date。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '再免费获得 $days 天';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完成。你的免费试用期现在持续到 $date。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '第一年 $price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '下一年 $price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '按年计费：$amount（于 $date 收取），之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return '你的套餐将改为按年计费。按年计费：$amount（于 $date 收取），之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '以 $price/月 继续使用';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完成。$amount 将于 $date 收取。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（于 $date 收取）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '相当于一年内 $price/月，之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return '你的套餐将改为按年计费。相当于一年内 $price/月，之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => '保留我的套餐';
+
+  @override
+  String get deviceCalendarTitle => '设备日历';
+
+  @override
+  String get deviceCalendarConnectBody => '同步此设备上的日历，用于会议笔记和聊天。';
+
+  @override
+  String get deviceCalendarAccessOff => '日历访问权限已关闭。请在设置中开启。';
+
+  @override
+  String get deviceCalendarNoCalendars => '此设备上没有日历。';
+
+  @override
+  String get deviceCalendarOnThisDevice => '此设备上';
+
+  @override
+  String get deviceCalendarSynced => '日历已同步';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '无免费试用';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price，今天扣款';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
+
+  @override
+  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+
+  @override
+  String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '这将删除此录音中的全部 $count 个音频文件。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 在本手机上尚未确认转写';
+  }
+
+  @override
+  String get syncReviewRecordings => '查看录音';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '将本手机上的 $duration 录音发送到 Omi 进行转写？这将使用云端分钟数。';
+  }
+
+  @override
+  String get syncSendToCloud => '发送到云端';
+
+  @override
+  String get syncKeepOnPhone => '保留在手机上';
+
+  @override
+  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
 }

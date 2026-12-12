@@ -22,7 +22,7 @@ from utils.other import endpoints as auth
 from utils.log_sanitizer import sanitize
 from utils.llm.gateway_error_contract import BYOK_RATE_LIMIT_ERROR_DETAIL, is_byok_rate_limit_gateway_error
 from utils.executors import run_blocking, db_executor, llm_executor
-from utils.integrations_registry import oauth_authorization_query, resolve_integration_provider
+from utils.integrations_registry import oauth_authorization_query, resolve_integration_provider, scope_consent_pending
 from utils.retrieval.tools.google_utils import (
     GMAIL_READONLY_SCOPE,
     GOOGLE_INTEGRATION_KEY,
@@ -199,6 +199,7 @@ class IntegrationResponse(BaseModel):
     read_selection_configured: Optional[bool] = Field(
         default=None, description="Google Calendar has an explicit saved read scope, even if its grant is disconnected"
     )
+    available: Optional[bool] = Field(default=None, description="False when this integration cannot be connected yet")
 
 
 class IntegrationMutationResponse(BaseModel):
@@ -309,7 +310,8 @@ def get_integration(app_key: str, uid: str = Depends(auth.get_current_user_uid))
         source_key, required_scope = DERIVED_INTEGRATIONS[app_key]
         source = users_db.get_integration(uid, source_key)
         connected = bool(source and source.get('connected')) and google_integration_has_scope(source, required_scope)
-        return IntegrationResponse(connected=connected, app_key=app_key)
+        unavailable = not connected and scope_consent_pending(source_key, required_scope)
+        return IntegrationResponse(connected=connected, app_key=app_key, available=False if unavailable else None)
 
     integration = users_db.get_integration(uid, app_key)
 
@@ -469,7 +471,10 @@ def get_oauth_url(app_key: str, uid: str = Depends(auth.get_current_user_uid)):
     whole flow — state, provider config and callback — runs under the source key.
     """
     if app_key in DERIVED_INTEGRATIONS:
-        app_key = DERIVED_INTEGRATIONS[app_key][0]
+        app_key, required_scope = DERIVED_INTEGRATIONS[app_key]
+        # A consent screen that omits the scope would report success and leave this integration disconnected.
+        if scope_consent_pending(app_key, required_scope):
+            raise HTTPException(status_code=409, detail='integration_not_available')
 
     base_url = os.getenv('BASE_API_URL')
     if not base_url:

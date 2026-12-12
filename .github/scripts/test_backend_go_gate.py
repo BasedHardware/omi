@@ -1,0 +1,105 @@
+"""Backend Go gate: the one always-reporting context a ruleset can require.
+
+On 2026-12-12 47 merge groups in a row failed `make check` and merged anyway
+(SCA-8664): the Go check only signalled, because a path-filtered workflow
+cannot be required without blocking every pull request outside its paths.
+These tests pin the two halves of the fix: the workflow reports on every pull
+request and merge group, and the gate step passes only on a real pass or a
+decided out-of-scope change.
+"""
+
+import os
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+
+WORKFLOW = Path(__file__).resolve().parents[1] / "workflows" / "backend-go-checks.yml"
+# BaseLoader keeps the unquoted `on` key a string instead of YAML 1.1's True.
+DOC = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+GATE = DOC["jobs"]["gate"]
+
+
+def run_gate(scope_result, go_changed, check_result):
+    env = {
+        "PATH": os.environ["PATH"],
+        "SCOPE_RESULT": scope_result,
+        "GO_CHANGED": go_changed,
+        "CHECK_RESULT": check_result,
+    }
+    return subprocess.run(
+        ["bash", "-c", GATE["steps"][0]["run"]], env=env, capture_output=True, text=True, check=False
+    )
+
+
+class GateVerdict(unittest.TestCase):
+    def test_a_passing_make_check_passes(self):
+        self.assertEqual(run_gate("success", "true", "success").returncode, 0)
+
+    def test_a_decided_out_of_scope_change_passes_without_make_check(self):
+        result = run_gate("success", "false", "skipped")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Outside Go scope", result.stdout)
+
+    def test_a_failing_make_check_fails(self):
+        for check_result in ("failure", "cancelled"):
+            with self.subTest(check_result=check_result):
+                result = run_gate("success", "true", check_result)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("::error::make check ended", result.stdout)
+
+    def test_a_skipped_make_check_fails_unless_scope_said_false(self):
+        # In scope but skipped, and scope left unset: neither is a pass.
+        for go_changed in ("true", ""):
+            with self.subTest(go_changed=go_changed):
+                self.assertEqual(run_gate("success", go_changed, "skipped").returncode, 1)
+
+    def test_an_unknown_scope_fails_whatever_make_check_did(self):
+        for scope_result in ("failure", "cancelled", "skipped"):
+            for check_result in ("success", "skipped"):
+                with self.subTest(scope_result=scope_result, check_result=check_result):
+                    result = run_gate(scope_result, "false", check_result)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("Go scope is unknown", result.stdout)
+
+
+class GateReportsEverywhere(unittest.TestCase):
+    def test_pull_requests_and_merge_groups_start_the_workflow_unfiltered(self):
+        triggers = DOC["on"]
+        self.assertEqual(
+            {"types": ["opened", "synchronize", "reopened", "ready_for_review"]}, triggers["pull_request"]
+        )
+        self.assertEqual({"types": ["checks_requested"]}, triggers["merge_group"])
+
+    def test_the_gate_is_a_literal_named_job_over_scope_and_check(self):
+        self.assertEqual("Backend Go gate", GATE["name"])
+        self.assertEqual(["port-task-tests", "check"], GATE["needs"])
+        condition = GATE["if"]
+        # It must run after a failed or skipped need, and after a cancelled merge group.
+        self.assertIn("always()", condition)
+        self.assertIn("github.event_name == 'merge_group' ||", condition)
+        self.assertIn("github.event_name == 'pull_request' && !cancelled()", condition)
+        self.assertEqual(1, len(GATE["steps"]))
+        self.assertNotIn("if", GATE["steps"][0])
+
+    def test_both_scopes_write_an_explicit_verdict_from_git(self):
+        steps = {step.get("id"): step for step in DOC["jobs"]["port-task-tests"]["steps"]}
+        pull_request = steps["scope"]["run"]
+        self.assertIn('scripts/changed-files --null "origin/$BASE_REF...$HEAD_SHA"', pull_request)
+        self.assertIn('echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"', pull_request)
+        self.assertNotIn("gh api", pull_request)  # every pull request runs this: no API quota
+        self.assertIn('echo "go_changed=$go_changed" >> "$GITHUB_OUTPUT"', steps["merge-group-scope"]["run"])
+
+    def test_make_check_runs_in_scope_and_skips_only_on_a_literal_verdict(self):
+        condition = DOC["jobs"]["check"]["if"]
+        self.assertIn(
+            "github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true'", condition
+        )
+        self.assertIn(
+            "github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false'", condition
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

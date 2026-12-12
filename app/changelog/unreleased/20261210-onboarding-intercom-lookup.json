@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Handles a background Intercom identity lookup failure after sign-in without changing onboarding screens or routing."
+}

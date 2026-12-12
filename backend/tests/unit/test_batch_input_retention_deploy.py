@@ -54,7 +54,7 @@ def test_runtime_base_and_explicit_prod_overlay_bind_every_sweep_host(runtime_en
 def test_prod_allowance_switches_dark_on_serving_hosts(runtime_env_docs):
     prod = runtime_env_docs[2]['environments']['prod']
     services = prod['cloud_run']['services']
-    for role in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump'):
+    for role in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         for switch in DARK_ALLOWANCE_SWITCHES:
             assert services[role]['env'][switch] == {'value': 'off', 'category': 'ops_kill'}, (role, switch)
     for switch in DARK_ALLOWANCE_SWITCHES:

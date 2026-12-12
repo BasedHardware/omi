@@ -8,7 +8,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 var _ Reads = (*docstore.Reader)(nil)
@@ -65,7 +65,7 @@ func TestEmulatorLedgerScansOnlyTheScopedOwner(t *testing.T) {
 	first := ledgerFields(after.Add(2 * time.Second))
 	first["usage_committed_seconds"] = 0.0
 	seed("users/u"+collection+"first", first)
-	a := queue.AdmittingForTest(t, "u")
+	a := queuetest.Admitting(t, "u")
 	rows, err := src.Ledger(t.Context(), a, "u", after, 10)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("ledger count = %d, err=%v", len(rows), err)
@@ -99,7 +99,7 @@ func TestEmulatorDevLedgerUsesPythonStageSuffix(t *testing.T) {
 	at := time.Unix(10, 0).UTC()
 	seed("users/u/sync_content_ledger/prod-row", ledgerFields(at))
 	seed("users/u/sync_content_ledger_dev/dev-row", ledgerFields(at))
-	rows, err := src.Ledger(t.Context(), queue.AdmittingForTest(t, "u"), "u", at.Add(-time.Second), 10)
+	rows, err := src.Ledger(t.Context(), queuetest.Admitting(t, "u"), "u", at.Add(-time.Second), 10)
 	if err != nil || len(rows) != 1 || rows[0].ContentKey != "dev-row" {
 		t.Fatalf("dev ledger = %+v, err=%v", rows, err)
 	}
@@ -115,7 +115,7 @@ func TestEmulatorReadsCommitChainAndOwnerTail(t *testing.T) {
 	seed(speechNamespace+"_owners/0bfe935e70c321c7ca3afc75ce0d0ca2f98b5422e008bb31c00c6d7f1f1c0ad6", map[string]any{
 		"log_tail": "seg", "log_sequence": 17,
 	})
-	a := queue.AdmittingForTest(t, "u")
+	a := queuetest.Admitting(t, "u")
 	rows, err := src.Results(t.Context(), a, []string{"seg", "missing"})
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("result count = %d, err=%v", len(rows), err)
@@ -143,7 +143,7 @@ func TestEmulatorJobMappingRetainsTimingAndMeasuredZero(t *testing.T) {
 	fields["measured_held_vad_speech_seconds"] = 0
 	fields["capture_at"], fields["duration_seconds"] = 1234.25, 2.0
 	at := seed(speechNamespace+"_jobs/seg", fields)
-	jobs, err := src.Jobs(t.Context(), queue.AdmittingForTest(t, "u"), []string{"seg"})
+	jobs, err := src.Jobs(t.Context(), queuetest.Admitting(t, "u"), []string{"seg"})
 	if err != nil || len(jobs) != 1 {
 		t.Fatalf("job count = %d, err=%v", len(jobs), err)
 	}

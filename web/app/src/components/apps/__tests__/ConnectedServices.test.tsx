@@ -39,6 +39,30 @@ describe('ConnectedServices', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows server-unavailable Gmail as Soon without an OAuth control', async () => {
+    const open = vi.fn();
+    vi.stubGlobal('open', open);
+    api.getIntegrations.mockResolvedValue([{ ...disconnected, coming_soon: true }]);
+
+    render(<ConnectedServices />);
+    expect(await screen.findByText('Soon')).toBeVisible();
+    expect(
+      screen.queryByRole('button', { name: 'Gmail integration' }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Gmail'));
+    expect(open).not.toHaveBeenCalled();
+    expect(api.getIntegrationOAuthUrl).not.toHaveBeenCalled();
+  });
+
+  it('keeps an existing granted Gmail connection manageable', async () => {
+    api.getIntegrations.mockResolvedValue([connected]);
+    render(<ConnectedServices />);
+    expect(await screen.findByText('Connected')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Gmail integration' }));
+    expect(screen.getByText('Disconnect Gmail?')).toBeVisible();
+    expect(api.getIntegrationOAuthUrl).not.toHaveBeenCalled();
+  });
+
   it('preserves the current services and surfaces a polling refresh failure', async () => {
     const popup = createPopup();
     vi.stubGlobal(

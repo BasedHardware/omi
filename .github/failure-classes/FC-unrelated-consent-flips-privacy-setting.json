@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-unrelated-consent-flips-privacy-setting",
+  "family": "state-single-owner",
+  "violated_contract": "A user's privacy setting changes only through the user's own action on that setting, or a consent that names it. POST /v1/users/training-data-opt-in recorded a training-program opt-in and then silently set private_cloud_sync_enabled to true when the user had turned it off; the opt-in dialog never mentions audio storage, so a user's explicit 'store audio on cloud: off' was overridden.",
+  "canonical_prevention": "Endpoints that record a different consent never write a privacy setting unless the caller passes an explicit, named parameter the client only sends after the user agreed to that change; a unit test opts in with the setting off and no parameter and asserts the setting stays off.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_training_data_opt_in_cloud_sync.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/users.py"
+  ],
+  "status": "open"
+}

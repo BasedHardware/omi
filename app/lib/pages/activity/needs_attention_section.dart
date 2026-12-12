@@ -381,7 +381,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final title = c.structured.title.trim();
     final hasTitle = !c.isLocked && title.isNotEmpty && !TranscriptionPendingConversations.replacesTitle(c);
     final status = switch ((held, admitted, pending)) {
-      (true, _, _) => heldRecordingStatus(l, dates.localeName, at, now),
+      (true, _, _) => heldRecordingStatus(l, at, now),
       (_, true, _) => l.homeStepTranscribing,
       (_, _, true) => l.summaryTranscriptionPendingTitle,
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,

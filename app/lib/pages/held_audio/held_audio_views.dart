@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
@@ -17,24 +16,18 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 /// Contract v5 §5 (David 2026-12-01): cloud-held audio is processed free once its capture month has
 /// closed, that is from the 1st of the next UTC month, when the monthly minutes renew.
-DateTime heldFreeProcessingDate(DateTime capturedAt) {
+DateTime _heldFreeProcessingDate(DateTime capturedAt) {
   final utc = capturedAt.toUtc();
   return DateTime.utc(utc.year, utc.month + 1);
 }
 
-/// "Jan 1": the UTC calendar day of [date], in [localeName].
-String heldFreeDateLabel(String localeName, DateTime date) => DateFormat.MMMd(localeName).format(date.toUtc());
-
 /// Whether audio captured at [capturedAt] already waits in the free idle lane at [now].
 bool heldFreeProcessingStarted(DateTime capturedAt, DateTime now) =>
-    !now.toUtc().isBefore(heldFreeProcessingDate(capturedAt));
+    !now.toUtc().isBefore(_heldFreeProcessingDate(capturedAt));
 
-/// One-line status for a held recording captured at [capturedAt]: "Processes free after Jan 1", or
-/// "Processing" once its month has closed and the idle lane can take it.
-String heldRecordingStatus(AppLocalizations l, String localeName, DateTime capturedAt, DateTime now) =>
-    heldFreeProcessingStarted(capturedAt, now)
-        ? l.cloudHeldAudioProcessing
-        : l.heldProcessesFreeAfter(heldFreeDateLabel(localeName, heldFreeProcessingDate(capturedAt)));
+/// Short status for a held recording, without promising a processing date.
+String heldRecordingStatus(AppLocalizations l, DateTime capturedAt, DateTime now) =>
+    heldFreeProcessingStarted(capturedAt, now) ? l.cloudHeldAudioProcessing : l.heldAudioWaitingStatus;
 
 /// Same eligibility as the on-device overflow offer: this phone can run the engine.
 bool heldAudioPhoneEligible(OnDeviceTranscriptionController controller) {

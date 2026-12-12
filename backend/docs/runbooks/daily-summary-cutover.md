@@ -24,10 +24,18 @@ task retries and should be compared with Scheduler/audit execution counts.
   usable-conversation guards succeed, before generation/persistence. Token
   lookup failure releases the lock and leaves no undeliverable stored record.
   Tokenless owners still get a recap and webhook.
-- The cursor stores the cohort's UTC instant along with local hour and UID.
-  An unfinished cohort resumes its original timezone selection and display
-  date before the current cohort. The existing noon split remains unchanged:
-  morning delivery summarizes the previous local day.
+- One expiring Redis value holds the last admitted UTC tick and an ordered
+  queue of unfinished cohorts. Save both together before the first query.
+  Cold starts admit the current local hours. Subsequent runs admit each
+  timezone when its local hour changes, including missed quarter-hour ticks
+  within the two-hour window. A preference change after selection takes
+  effect at the next matching hour. Morning delivery still summarizes the
+  previous local day, using the original due instant across retries.
+- A cohort keeps its original UTC instant and unfinished indexed partitions
+  (hour and up to 30 timezones). Each partition saves its next UID as an
+  inclusive lower bound. If the UID disappears, resume with its successor.
+  Successful partitions leave the queue. Failed reads stay pending. A
+  legacy cursor gets one rotated walk because its completed prefix is unknown.
 - A query failure propagates to the cohort coordinator and retains the cursor.
   Failed/timed-out recipients also retain the original cohort across local-hour
   boundaries, even after later batches checkpoint progress. Generation errors
@@ -46,20 +54,26 @@ task retries and should be compared with Scheduler/audit execution counts.
   receipt write after FCM accepts the send can still cause a duplicate on retry.
   FCM acknowledgement does not prove device receipt; this is neither an
   exactly-once guarantee nor an unconditional retry queue through Redis outages.
-  A contended retry remains pending until its outstanding worker finishes.
+  Each recipient has one retry. While new recipients remain, retries can
+  use at most half a full batch unless the tail needs fewer slots.
   Successful timezone chunks still run. The run lock prevents concurrent
   notification sweeps; the per-user/day lock and durable existing-record check
   prevent repeat generation/push on subsequent ticks. Existing backfill creates
   historical records without sending historical pushes.
-- Each cohort retains the existing 480-second budget and eight-user batches.
-  A resumed cohort plus the current cohort can consume two such budgets. The
-  run lock is 55 minutes; the live Cloud Run timeout was 3,600 seconds. Redis
-  outage, worker timeout, persistent overload, and a crash between persistence
-  and FCM delivery retain the existing best-effort delivery limitations. The
-  two-hour cursor TTL is not a durable outage queue. Do not infer delivery
-  success from Cloud Run exit success or the worker `succeeded` counter.
-  A persistently incomplete saved cohort delays the current cohort until it
-  completes; monitor pending recipients and completion alongside budget skips.
+- All cohorts share the existing 480-second job budget and abandoned-worker
+  cutoff. Each gets one query or eight-user batch per turn. The next turn is
+  saved after every batch, including the last batch in a partition. The
+  original two-hour age limit applies even when Redis renews the key.
+  An unlocked sweep or failed checkpoint read can serve the current hour
+  without consuming retries or writing the queue. Redis outages and
+  persistent overload can still lose work. Check recap
+  generation and delivery receipts independently of job exit status.
+- Rollback to the previous image resumes current-hour selection immediately.
+  Its cursor reader ignores the queue and admission fields. It clears or
+  replaces the key on its first pass, losing historical tails and outstanding
+  retries. Existing day locks and receipts still apply. Prefer fixing forward.
+  Since-last recovery uses the normal capped window. Calendar-day recovery
+  retains its existing backfill caps and sends no historical pushes.
 
 ## Deploy after review
 
@@ -100,26 +114,17 @@ Aggregate these content-free log lines by Cloud Run execution:
   query count, `token_docs_read=0` for selection, and partial-query completion.
 - `daily_summary_job_summary`: selected recipients, attempted query chunks,
   owner sweeps, failures, timeouts, budget skips and cohort completion. A
-  catch-up execution can emit two summaries; do not count lines as executions.
+  catch-up execution can emit several summaries; do not count lines as executions.
 - `daily_summary_delivery_token_read`: owners needing a new recap and token
   count. Tokens are never logged. Token counts are not billed document reads.
 
-Steady selection is approximately **4N user-document reads/day**, where N is
-schedule-enabled owners with a valid indexed timezone, plus empty-query minimums
-and catch-up/retry reads. The minute schedule queried each due hour up to 60
-times/day (60N without overlap suppression). Token reads now scale with owners
-actually generating a recap rather than every selected owner. Generation,
-conversation, backfill and webhook reads remain separate.
-
-The incident's Oct 2 totals imply at least 1,581,792 selected owner documents
-(1,304,089 attempted + 277,703 budget-skipped) over 666 summary lines. Scaling
-that sample to 96 comparable completed cohorts gives roughly **228,000 selected
-owner reads/day**, about **1.35 million fewer/day (86%)**. This is a scenario,
-not a billed-read measurement: retries, multiple cohorts, partial reads,
-overlap suppression and cohort sizes change the result. The platform Firestore
-read metric is database-wide and cannot attribute reads to this job. Validate
-savings with the new job counters and database totals after deployment, alongside
-budget skips/timeouts and recap delivery health.
+For a stable schedule, each local-hour change selects its eligible owners
+once. Add empty-query minimums and the cost of re-reading unfinished or
+retrying partitions. Compare returned documents per attempt, generations,
+timeouts, abandoned cohorts and delivery receipts across equivalent hours.
+Token reads track delivery attempts. Generation, conversation, backfill
+and webhook reads remain separate. Database-wide read metrics cannot
+attribute billed reads to this job.
 
 ## Schedule fields
 

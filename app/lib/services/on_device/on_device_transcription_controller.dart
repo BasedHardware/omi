@@ -86,6 +86,18 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// phone choices and the Plus meter shortcut.
   bool get storefrontActive => _runnerOn && _storefront;
 
+  /// Settings › Transcription shows the On-Device Transcription row: the held storefront is on,
+  /// the reader chose on-device speech, or phone-first has audio waiting or a downloaded model on
+  /// this phone. The last two give readers whose audio is transcribed here the schedule and Remove
+  /// model without the storefront flag; the overflow opt-in stays behind [storefrontActive].
+  bool get settingsEntryVisible {
+    if (!_runnerOn) return false;
+    if (_storefront || SharedPreferencesUtil().onDeviceSttSelected) return true;
+    if (!_phoneFirst) return false;
+    final downloaded = model.engineResolved && !model.isOsManaged && model.status.isInstalled;
+    return downloaded || pendingSeconds > 0;
+  }
+
   /// Whether this phone can summarize with its built-in model (iPhone 15 Pro or later). False until
   /// the Apple Foundation Models bridge lands; summaries then come from Omi Cloud.
   final bool manageNativeCustody;

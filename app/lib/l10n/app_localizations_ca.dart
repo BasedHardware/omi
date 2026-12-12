@@ -14692,6 +14692,16 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Anual: $monthly/mes el primer any';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Facturat anualment: $price el primer any, després $yearly l\'any';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'El mateix pla, un sol pagament l\'any';
 
   @override
@@ -14703,10 +14713,23 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Primer any';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mes, $price anual';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'A pagar avui';
 
   @override
   String get yearlySwitchRenews => 'Es renova';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date per $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Inclou crèdit per a la resta d\'aquest mes.';
@@ -15673,6 +15696,12 @@ class AppLocalizationsCa extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Comanda feta. Consulta el correu per veure la confirmació.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Bescanvia un codi de prepagament';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Aquí només es poden bescanviar codis pagats íntegrament per avançat.';
+
+  @override
   String get prepaidCodeEntry => 'Tens un codi?';
 
   @override
@@ -16107,7 +16136,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get homeLockedSubtitle => 'Desada amb seguretat · desbloquegeu per llegir';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Desada amb seguretat fins que es restableixi el vostre límit';
+  String get homeLockedSubtitleNoPlans => 'Desades amb seguretat · milloreu el pla per processar-les';
 
   @override
   String get homeTakingLonger => 'Està trigant més del normal';
@@ -16336,7 +16365,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'No hi apareix? Encén-lo, mantén-lo a prop del telèfon i vincula\'l com a dispositiu nou.';
+      'Els dispositius que ja estan configurats en aquest telèfon apareixen a la llista de sobre i no es mostraran quan en aparelleu un de nou. No surt a la llista? Enceneu-lo, mantingueu-lo a prop del telèfon i aparelleu-lo.';
 
   @override
   String get voiceSetupTitle => 'Ensenya a Omi a reconèixer les veus';
@@ -16510,6 +16539,18 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Pendent de processar';
+
+  @override
+  String get heldAudioWaitingStatus => 'Pendent de processar';
+
+  @override
+  String get heldAudioKeptNotice => 'Desat al vostre telèfon. Els nostres servidors el conserven durant 60 dies.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Actualitzeu per processar-ho ara';
+
+  @override
   String get cloudHeldAudioBody =>
       'Processar ara fa servir els minuts d\'aquest mes, començant per les gravacions més recents.';
 
@@ -16533,16 +16574,8 @@ class AppLocalizationsCa extends AppLocalizations {
   String get heldProcessNothingWaiting => 'No hi ha res pendent de processar';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Esperant que es renovin els teus minuts';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Es processarà gratis després que es renovin els teus minuts el $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Es processarà gratis després del $date';
   }
 
   @override
@@ -17240,4 +17273,144 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'D\'acord. Divendres a les 10 està lliure. Truca\'ns abans de dimecres i te\'l guardem.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Descarregar-ho tot';
+
+  @override
+  String get captureCheckSttKey => 'Comproveu la clau API';
+
+  @override
+  String get captureSttAudioRefused => 'Part de l\'àudio sense transcriure';
+
+  @override
+  String get capturePhoneWarm => 'Telèfon calent, en pausa';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Aconsegueix $days dies més gratis. La teva prova ara dura fins al $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Aconsegueix $days dies més gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Fet. La teva prova gratuïta ara dura fins al $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes el primer any';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes l\'any vinent';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Facturació anual: $amount el $date i després $renewal a l\'any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'El teu pla passa a ser anual. Facturació anual: $amount el $date i després $renewal a l\'any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Queda\'t per $price/mes';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Fet. Se\'t cobraran $amount el $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount facturats el $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Són $price/mes durant l’any i després $renewal a l’any. Avui no es cobra res.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'El teu pla passa a ser anual. Són $price/mes durant l’any i després $renewal a l’any. Avui no es cobra res.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Mantenir el meu pla';
+
+  @override
+  String get deviceCalendarTitle => 'Calendari del dispositiu';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Sincronitza els calendaris d\'aquest dispositiu per a notes de reunions i xat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'L\'accés al calendari està desactivat. Activeu-lo a Configuració.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'No hi ha calendaris en aquest dispositiu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'En aquest dispositiu';
+
+  @override
+  String get deviceCalendarSynced => 'Calendari sincronitzat';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sense prova gratuïta';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, es cobra avui';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Això és el que obtens amb Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'El vostre àudio està desat en aquest telèfon. Omi seguirà intentant pujar-lo automàticament.';
+
+  @override
+  String get syncBackupChecking => 'Omi està comprovant si el servidor ha rebut tot l\'àudio enregistrat en directe.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Això eliminarà tots els $count fitxers d\'àudio d\'aquesta gravació.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration en aquest telèfon sense transcripció confirmada';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revisa els enregistraments';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Voleu enviar $duration d\'enregistraments d\'aquest telèfon a Omi per a la transcripció? Això utilitza minuts de núvol.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Envia al núvol';
+
+  @override
+  String get syncKeepOnPhone => 'Mantén al telèfon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aquests enregistraments no estan disponibles ara per ara per a la transcripció al núvol. Torneu-ho a provar més tard.';
 }

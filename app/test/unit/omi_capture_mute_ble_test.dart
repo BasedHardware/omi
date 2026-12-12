@@ -1,6 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/wals/legacy_pause_filter.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
@@ -77,6 +84,43 @@ class _MuteTransport extends DeviceTransport {
 
   @override
   Future<void> dispose() async {}
+}
+
+/// Answers CMD_RING_INFO with a 31-byte (3.0.20/3.0.21) or 41-byte INFO.
+class _InfoTransport extends _MuteTransport {
+  _InfoTransport({super.features});
+
+  int infoBytes = 31;
+  final _notify = StreamController<List<int>>.broadcast();
+
+  List<int> get _info {
+    final bd = ByteData(infoBytes)
+      ..setUint8(0, RingProtocol.notifyInfo)
+      ..setUint64(9, 100, Endian.big)
+      ..setUint32(17, 4096, Endian.big)
+      ..setUint16(29, 444, Endian.big);
+    if (infoBytes >= 41) {
+      bd
+        ..setUint8(31, 0x0F)
+        ..setUint8(32, 1)
+        ..setUint64(33, 42, Endian.big);
+    }
+    return bd.buffer.asUint8List();
+  }
+
+  int get muteWrites => writes.where((w) => w.$2 == OmiDeviceConnection.settingsMuteCharacteristicUuid).length;
+
+  @override
+  Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) => _notify.stream;
+
+  @override
+  Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {
+    if (data.length == 1 && data.single == RingProtocol.cmdInfo) {
+      scheduleMicrotask(() => _notify.add(_info));
+      return;
+    }
+    await super.writeCharacteristic(serviceUuid, characteristicUuid, data);
+  }
 }
 
 class _HostApi extends BleHostApi {
@@ -233,6 +277,92 @@ void main() {
     test('before discovery a missing characteristic is not mistaken for legacy firmware', () async {
       await expectLater(_connection(transport).setCaptureMuted(true), throwsStateError);
       expect(host.writes, isEmpty);
+    });
+  });
+
+  group('connection-scoped legacy evidence', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+
+    test('evidence from this connection needs no feature read, even on a busy link', () async {
+      final transport = _InfoTransport(features: OmiFeatures.micGain);
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      await connection.setCaptureMuted(true);
+      transport
+        ..featureReads = 0
+        ..featureReadFailures = 2;
+
+      await connection.setCaptureMuted(false);
+
+      expect(transport.featureReads, 0);
+      expect(transport.muteWrites, 0);
+    });
+
+    test('no cache, a 31-byte INFO and a known-legacy pendant survive two failed feature reads', () async {
+      final transport = _InfoTransport()..featureReadFailures = 2;
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      await LegacyPauseWindowStore.recordKnownLegacyDevice(SharedPreferencesUtil.rawPreferences, transport.deviceId,
+          isLegacy: true);
+      expect((await connection.performGetRingInfo())?.infoBytes, 31);
+
+      await connection.setCaptureMuted(true);
+
+      expect(transport.muteWrites, 0);
+    });
+
+    test('a 31-byte INFO alone is not enough: an unknown pendant still fails closed', () async {
+      final transport = _InfoTransport()..featureReadFailures = 2;
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      expect((await connection.performGetRingInfo())?.infoBytes, 31);
+
+      await expectLater(connection.setCaptureMuted(true), throwsStateError);
+      expect(transport.featureReads, 2);
+    });
+
+    test('a stale false and a 41-byte INFO after reconnect read live; a failed read throws', () async {
+      final transport = _InfoTransport(features: OmiFeatures.micGain);
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      expect(await connection.supportsCaptureMute(), isFalse);
+
+      // Updated to capture-mute firmware; the connection object survives the reconnect.
+      connection
+        ..onPhysicalConnectionLost()
+        ..onPhysicalConnectionEstablished();
+      transport
+        ..infoBytes = 41
+        ..featureReads = 0
+        ..featureReadFailures = 2;
+      expect((await connection.performGetRingInfo())?.infoBytes, 41);
+
+      await expectLater(connection.setCaptureMuted(true), throwsStateError);
+      expect(transport.featureReads, 2);
+      expect(transport.muteWrites, 0);
+    });
+
+    test('supportsCaptureMute ignores a cached false once this connection reports a non-legacy INFO', () async {
+      final transport = _InfoTransport(features: OmiFeatures.micGain);
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      expect(await connection.supportsCaptureMute(), isFalse);
+      connection
+        ..onPhysicalConnectionLost()
+        ..onPhysicalConnectionEstablished();
+      transport.infoBytes = 41;
+      await connection.performGetRingInfo();
+      transport.featureReads = 0;
+
+      await connection.supportsCaptureMute();
+
+      expect(transport.featureReads, 1, reason: 'the cached false from the old connection is re-read');
+    });
+
+    test('charging state is connection-scoped', () async {
+      final transport = _InfoTransport();
+      final connection = _connection(transport)..onPhysicalConnectionEstablished();
+      connection.lastChargingStatus = true;
+      connection.onPhysicalConnectionLost();
+      expect(connection.lastChargingStatus, isNull);
     });
   });
 }

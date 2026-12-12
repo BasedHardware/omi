@@ -1,0 +1,5 @@
+{
+  "description": "Any other Python text is forwarded to the client unchanged.",
+  "text": "[{\"text\": \"edge_control\", \"speaker\": \"SPEAKER_0\"}]",
+  "result": "forward"
+}

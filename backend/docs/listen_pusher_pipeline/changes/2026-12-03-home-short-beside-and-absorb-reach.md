@@ -1,6 +1,6 @@
 # Short fragments beside a listed conversation stay hidden; late speech joins a card only across short pauses
 
-Contract: [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3)
+Contract: [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3)
 (the `CONVERSATIONS_V3_HOME_LIST_SHORT` paragraph).
 
 ## Why

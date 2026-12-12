@@ -635,23 +635,49 @@ async def get_clickup_lists(space_id: str, uid: str = Depends(auth.get_current_u
     if not data.get('access_token'):
         raise HTTPException(status_code=401, detail="ClickUp not authenticated")
 
-    try:
+    async def fetch(path, key):
+        nonlocal data
 
         async def _request(client, token):
             return await client.get(
-                f'https://api.clickup.com/api/v2/space/{space_id}/list?archived=false',
+                f'https://api.clickup.com/api/v2/{path}?archived=false',
                 headers={'Authorization': token},
             )
 
         response, data, err = await perform_request_with_token_retry(uid, 'clickup', data, _request)
         if err:
             raise HTTPException(status_code=401, detail="ClickUp authentication expired. Please reconnect.")
-
-        if response.status_code == 200:
-            result = response.json()
-            return {'lists': result.get('lists', [])}
-        else:
+        if response.status_code != 200:
             raise HTTPException(status_code=response.status_code, detail="Failed to fetch ClickUp lists")
+        body = response.json()
+        if not isinstance(body, dict) or not isinstance(body.get(key), list):
+            raise HTTPException(status_code=502, detail="Invalid ClickUp response")
+        return body[key]
+
+    try:
+        lists = await fetch(f'space/{space_id}/list', 'lists')
+        folders = await fetch(f'space/{space_id}/folder', 'folders')
+        # Empty embedded lists are authoritative. Budget only distinct missing folders.
+        missing = {}
+        for folder in folders:
+            if not isinstance(folder.get('lists'), list):
+                if not folder.get('id'):
+                    raise HTTPException(status_code=502, detail="Missing ClickUp folder ID")
+                missing[str(folder['id'])] = None
+        if len(missing) > 10:
+            raise HTTPException(status_code=502, detail="Too many ClickUp folders missing lists")
+        for folder_id in missing:
+            missing[folder_id] = await fetch(f'folder/{folder_id}/list', 'lists')
+        for folder in folders:
+            embedded = folder.get('lists')
+            lists.extend(embedded if isinstance(embedded, list) else missing[str(folder['id'])])
+
+        unique = {}
+        for item in lists:
+            if not item.get('id'):
+                raise HTTPException(status_code=502, detail="Missing ClickUp list ID")
+            unique.setdefault(str(item['id']), item)
+        return {'lists': list(unique.values())}
     except HTTPException:
         raise
     except Exception as e:

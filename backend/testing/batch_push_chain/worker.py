@@ -34,6 +34,7 @@ from prometheus_client import CollectorRegistry
 from config.batch_pipeline import worker_pipeline_depth
 from database.batch_pipeline_intake import admit
 from testing.batch_push_chain.common import NAMESPACE, STAGE, connect, metrics_snapshot, write_json
+from testing.batch_push_chain.plans import stuck_upload_size
 from utils.batch_pipeline.capacity import PoolCapacity
 from utils.batch_pipeline.commit_wake_sender import CommitWakeSender
 from utils.batch_pipeline.contracts import FailedWork, HeldWork, Priority, ProjectionBinding, WorkItem, WorkResult
@@ -194,7 +195,7 @@ def seed(env, queue: Scheduler, plan: dict) -> dict:
             # finishes: the others are committed (the writing instances write them) and then stay
             # unfinished, so every scan keeps reading them.
             for index in range(int(owner.get('old', 1))):
-                size = max(2, int(owner.get('units', 2)))
+                size = stuck_upload_size(owner)
                 finished = [f's-{uuid4().hex[:12]}' for _ in range(size - 1)]
                 second = f'n-{uuid4().hex[:12]}'
                 new_upload(env, uid, (*finished, second), base + (60.0 if size == 2 else 600.0) * index)

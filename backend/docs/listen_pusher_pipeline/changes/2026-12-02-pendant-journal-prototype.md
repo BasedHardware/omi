@@ -1,0 +1,23 @@
+# Pendant journal v1, unmounted server prototype
+
+No application role mounts these routes. There is no server enrollment switch, released client change, background scan or phone release response in this patch. The two adapters run against the same data path in the emulator tests.
+
+A mono 16 kHz Opus leaf covers at most 50 frame ordinals in one 3,000-frame page. Its digest covers codec, device key, epoch, first ordinal, packet lengths, sample counts and exact bytes. The authenticated principal scopes the page separately. A sparse offer names each leaf. A gap stays missing even if both neighbors match.
+
+The test server registers an object intent before sending encrypted bytes to the storage writer. A Firestore transaction adds missing leaves and their processing obligation together. A competing socket and upload can both send the bytes. Only previously missing positions produce work. A worker can reclaim the obligation and reconstruct those original packets using a pinned generation. A changed epoch, conflict or revocation leaves the phone responsible for its copy. The independent local ring proof is unchanged.
+
+**Stored is nonterminal.** It can avoid a second transfer while the phone retains the original. It cannot authorize retirement, ring advancement, conversation publication, or usage charging. End can precede the bytes. Disconnect records no End.
+
+**Before serving**, the production adapters need account/entitlement and epoch enrollment authorities, a bounded worker wake and repair path, source cuts from actual processing, a backing-vector promotion transaction, a durable deletion-intent owner, complete purge wiring, source-based publication and usage deduplication. A global recordings deletion can precede assignment of a staged pack to any conversation. Its scope over those originals needs an explicit product decision. Do not release an original based on a shared pack, a local advisory lock, a completed transcript, an expired lease or a cached grant. Recheck sibling isolation and late conditional writes against the intended bucket settings before enrollment. Training requires its own authorization.
+
+The archive and backing tests use synthetic packets with the local storage adapter. It models create-only uploads but cannot qualify GCS retention or version semantics. The Firestore tests require a dedicated loopback emulator and a demo project. The test's injected checks do not establish production auth, billing or serving compatibility. See `tests/integration/test_pendant_journal_intake_emulator.py` and `tests/unit/test_pendant_journal_*.py`.
+
+For a combined rehearsal on an isolated machine running a fresh loopback Firestore emulator with a demo project, run `python -m scripts.qualify_pendant_journal` from `backend`. It returns one JSON receipt after the actual account privacy check, socket delivery, HTTP gap recovery and local sibling reconstruction all succeed. The script accepts no real audio, uses an anonymous Firestore client, an in-process HTTP client, temporary local files and a synthetic encryption key. The caller owns the emulator's lifetime.
+
+### Original readback and cost
+
+One full capture hour through Offer, reservation, original upload, committed coverage, worker claim and original readback costs **2,280 Firestore document reads and 600 document writes** in the emulator. The test sends 180,000 synthetic 20 ms packets over 60 pages, applies the account privacy check at each authority boundary and compares every returned packet. The journal collection-budget entries describe this same end-to-end workload. Retries, reclaim, source cuts, later publication and production billing require separate measurements.
+
+Firestore read time bounds active upload reservations to 120 seconds. Under admission pressure, a new request recovers expired slots by conditionally sealing an empty object name or recording the exact generation of an original that already exists. The durable intent keeps each prior object locator. Retrying the original manifest after reclaim uses a new physical name. A live upload can still apply backpressure. Only the bound owner and current logical attempt can commit coverage.
+
+A processing reader registers an expiring token on its owner before fetching the pinned object. The final Firestore transaction validates the same generation, current privacy policy, work claim and read token before handing bytes to processing. Account erasure moves an owner with active readers to draining and closes admission. Physical cleanup waits for a drained fence. A live reader that loses the race discards its buffer. A crashed reader loses eligibility at its Firestore-clock deadline.

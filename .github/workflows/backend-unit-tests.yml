@@ -22,7 +22,6 @@ on:
       - '.github/actions/detect-changes/**'
       - '.github/actions/ci-tier/**'
       - '.github/actions/deploy-backend-stack/**'
-      - '.github/actions/deploy-projection-pump/**'
       - '.github/actions/sync-backfill-lifecycle/**'
       - '.github/actions/firestore-readiness/**'
       - '.github/actions/release-eligibility/action.yml'
@@ -64,6 +63,14 @@ on:
       - 'scripts/pre-push'
       - 'scripts/pre-push-singleflight'
       - 'scripts/voice-provider-probe.sh'
+      # First-party client REST call sites checked by backend inventory tests
+      # (workflow_contracts.json *_rest_client_inventory). Pull-request scope
+      # reads these paths, so a client-only edit runs its inventory before the
+      # merge queue does (#27946).
+      - 'app/lib/backend/http/**'
+      - 'desktop/macos/Desktop/Sources/**'
+      - 'desktop/windows/src/**'
+      - 'docs/api-reference/app-client-openapi.json'
   # Draft pull requests defer the heavy jobs until `ready_for_review`; non-draft pull requests publish this
   # check and can require it. The ci-tier job decides from the push paths above whether the suite applies; when
   # it does not, the shards are skipped and the gate reports success (.github/actions/ci-tier/backend_unit_scope.py).
@@ -98,6 +105,10 @@ env:
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
   GIT_HTTP_LOW_SPEED_TIME: "60"
+  # `uv venv` provisions backend/.python-version (3.11.15) as a uv-managed
+  # interpreter. Never fall back to the runner image's preinstalled Python, so
+  # the interpreter restored from the cache-python cache is what runs the tests.
+  UV_PYTHON_PREFERENCE: only-managed
 
 jobs:
   ci-tier:
@@ -125,10 +136,13 @@ jobs:
           # eight (or fewer) test jobs use shallow checkouts below.
           fetch-depth: 0
           filter: blob:none
-      - name: Set up Python for test selection planning
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
+      # No setup-python: this job runs only the runner image's python3, which is
+      # enough for its stdlib-only planning scripts (ci_preflight_fast.py, the
+      # ci-tier composite, backend_unit_scope.py, and the manifest's fast-tier
+      # analyzers, which run_checks.py pins to sys.executable). Provisioning a
+      # pinned 3.11.15 here would reintroduce setup-python's untimed PyPI pip
+      # upgrade, and a failure in this job fails the required Backend unit suite
+      # before any shard starts (SCA-8641).
       # Stage 1 of the PR funnel: a diff that fails the manifest's fast tier
       # stops here, before any shard or guardrail runner starts. The Backend
       # unit suite gate fails closed on a failed tier job. Hygiene still runs
@@ -144,22 +158,11 @@ jobs:
         name: Read merge-group changed paths
         timeout-minutes: 3
         env:
-          MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
           MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_GROUP_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::merge-group base/head must be full commit SHAs"
-            exit 1
-          fi
-          if [[ "$(git rev-parse HEAD)" != "$MERGE_GROUP_HEAD_SHA" ]]; then
-            echo "::error::checkout does not match the merge-group head SHA"
-            exit 1
-          fi
-          git fetch --depth=1 --filter=blob:none --no-tags origin "$MERGE_GROUP_BASE_SHA"
-          changed_files="$RUNNER_TEMP/backend-unit-merge-group-files.nul"
-          scripts/changed-files --null "$MERGE_GROUP_BASE_SHA" "$MERGE_GROUP_HEAD_SHA" > "$changed_files"
-          printf 'changed_files_file=%s\n' "$changed_files" >> "$GITHUB_OUTPUT"
+        # Every path the group adds to the base branch, not only the last
+        # entry's own diff: this commit's checks merge the entries ahead of it.
+        run: bash .github/actions/ci-tier/merge_group_changed_files.sh "$RUNNER_TEMP/backend-unit-merge-group-files.nul"
       - id: resolve
         uses: ./.github/actions/ci-tier
       # Missing or failed scope output means the suite applies (see the job output above).
@@ -197,9 +200,8 @@ jobs:
         name: Resolve changed files and backend unit shard count
         env:
           APPLIES: ${{ steps.scope.outputs.applies || 'true' }}
-          # The group planner selects all tests independently of the
-          # full_ci tier that controls guardrails.
-          FULL_CI: ${{ github.event_name == 'merge_group' && 'false' || steps.resolve.outputs.full_ci }}
+          # The shard count follows the selection on every pull request and
+          # merge group; the full_ci tier only controls guardrails.
           BASE_REF: ${{ github.base_ref }}
           UNIT_MODE: ${{ steps.unit-plan.outputs.mode }}
           UNIT_MAIN_BASE: ${{ steps.unit-plan.outputs.main_base }}
@@ -230,10 +232,12 @@ jobs:
   # across files is blocked by dense sys.modules contamination (see the
   # BACKEND_PYTEST_PARALLEL_SESSION measurement in backend/test.sh). Each
   # shard uses weighted LPT dealing and per-file isolation; the union remains
-  # exactly the selection. Unlabeled fork PRs use the smallest 1..8 count
-  # whose estimated shard load is at most 60% of the 1200s wall gate (the
-  # same 720s planning wall the 0.8 x 900 pairing encoded). Main, nightly,
-  # ci:full, and full-CI tiers keep eight shards.
+  # exactly the selection. Pull requests and merge groups use the smallest
+  # 1..8 count whose estimated shard load is at most 60% of the 1200s wall
+  # gate (the same 720s planning wall the 0.8 x 900 pairing encoded). Main
+  # and nightly keep eight shards. Same-repository PRs kept eight until
+  # 2026-12-10, when ubuntu-latest jobs queued a median 21 minutes and four of
+  # six sampled backend PRs selected a one-shard load but started eight.
   # By 2026-11-03 the suite grew to ~2,540 files (+47% since the six-shard
   # sizing), and otherwise-green shard walls reached 729s against the 720s
   # regression gate (run 41672443401). Eight shards project ~555s at the
@@ -307,11 +311,15 @@ jobs:
           name: backend-unit-changed-files-${{ github.run_id }}-${{ needs.ci-tier.outputs.unit_artifact_attempt }}
           path: ${{ runner.temp }}/backend-unit-selection
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
+      # The interpreter comes from `uv venv` below, which reads
+      # backend/.python-version; actions/setup-python is deliberately absent.
+      # When its pinned interpreter is missing from the runner's toolcache, its
+      # installer runs `pip install --upgrade --force-reinstall pip` against
+      # PyPI with no retry, and a stalled wheel download (2 MB at 9.7 kB/s, a
+      # 20 s socket read timeout) failed a job's setup on 2026-12-11 (run
+      # 48891222615 attempt 1, green on attempt 2 of the same commit). uv
+      # installs the same 3.11.15 from GitHub releases, retries, and cache-python
+      # keeps it off the network entirely on a cache hit.
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
@@ -321,6 +329,7 @@ jobs:
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
 
       - name: Set up Helm
         uses: azure/setup-helm@v5
@@ -514,11 +523,8 @@ jobs:
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
+      # Same uv-managed interpreter as the shard jobs: no actions/setup-python,
+      # whose PyPI pip upgrade stalled this job's setup on 2026-12-11.
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
         with:
@@ -528,6 +534,7 @@ jobs:
           version: "0.11.13"
           enable-cache: true
           cache-dependency-glob: backend/pylock*.toml
+          cache-python: true
 
       - name: Install backend dependencies
         working-directory: backend

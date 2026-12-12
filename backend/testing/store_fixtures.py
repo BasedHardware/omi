@@ -407,6 +407,11 @@ def build_backend(name: str) -> StoreHarness:
 
 @pytest.fixture(params=BACKENDS)
 def store_backend(request) -> Iterator[StoreHarness]:
+    # Guarded-scan cursors are process-local (SCA-7909): a fresh store starts every scan at the head, so
+    # one backend's (due, id) cursor never carries into the next parametrized store.
+    from database import guarded_scan
+
+    guarded_scan.reset_all_cursors()
     harness = build_backend(request.param)
     try:
         yield harness

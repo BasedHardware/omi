@@ -80,7 +80,7 @@ import pytest
 
 from testing.batch_push_chain import collect as rows, report
 from testing.batch_push_chain.common import RULES
-from testing.batch_push_chain.plans import CLASSES, COMPRESSED, PRODUCTION
+from testing.batch_push_chain.plans import CLASSES, COMPRESSED, PRODUCTION, text_ceiling
 from testing.batch_push_chain.scenarios import QUIET, SCENARIOS, run_arms
 from testing.batch_push_chain.stack import Stack
 from utils.batch_pipeline.projection_closing_retry import RETRY_DELAYS, RETRY_JITTER
@@ -376,9 +376,13 @@ def test_accounts_outside_the_cohort_are_served_as_in_baseline(runs, arm):
 
     Tolerance (``TOLERANCE``): over all such accounts, the median wait from commit to text and from text
     to a closed upload may exceed baseline's by one serving pass plus three seconds. Bound: none of their
-    rows waits longer for its text than one stock interval plus two passes, or longer for its upload to
-    close than one follow-up interval plus two passes. Their order wait is not a scan's doing; it must
-    still be the whole head wait behind a unit that cannot arrive, as in baseline."""
+    rows waits longer for its text than the stock path allows (``plans.text_ceiling``), or longer for its
+    upload to close than one follow-up interval plus two passes. Where the scans are paced (``new``), the
+    text bound includes one newest-commits window and the stock reads the plan's pages can require: that
+    read samples a random half page inside the window on every pass, so a row it did not offer before its
+    window passed is carried by the paced stock scan instead (see ``ProjectionDiscovery.recent_page``).
+    Their order wait is not a scan's doing; it must still be the whole head wait behind a unit that cannot
+    arrive, as in baseline."""
     arms = {name: world for name, world in got(runs, 'arms').items() if name in ('baseline', arm)}
     off = {name: report.cell(world['rows']['units'], None, False) for name, world in arms.items()}
     problems = []
@@ -391,8 +395,15 @@ def test_accounts_outside_the_cohort_are_served_as_in_baseline(runs, arm):
             problems.append(f'{label}: median {after:.2f} s in the {arm} arm, {before:.2f} s in baseline')
     written = report.largest(off[arm], 'committed_at', 'written_at')
     closed = report.largest(off[arm], 'written_at', 'closed_at')
-    if written > TIMING.stock_interval + 2 * PASS + 2:
-        problems.append(f'a row waited {written:.1f} s for its text, past the stock interval')
+    # A row of an account without a wake is written by the newest-commits read or, when that read did not
+    # offer it, by a stock read. The newest-commits read samples a random point inside its window on every
+    # pass, so a pass of a loaded runner can land after a row's commit for that row's whole window; the row
+    # then waits for the stock scan. Paced (``new``) that is the window it waited out, then the stock reads
+    # the plan's pages need to reach it; unpaced (``accounts``) the stock scan runs on every pass, so one
+    # stock interval (the same ceiling as before) still covers the row.
+    text_bound = text_ceiling(arms[arm]['plan'], TIMING, paced=arm == 'new')
+    if written > text_bound:
+        problems.append(f'a row waited {written:.1f} s for its text, past {text_bound:.0f} s')
     if closed > TIMING.followup_interval + 2 * PASS + 2:
         problems.append(f'an upload waited {closed:.1f} s to close, past the follow-up interval')
     for name, world in arms.items():
@@ -524,7 +535,9 @@ def test_nothing_is_left_in_memory_once_everything_is_delivered(runs):
 
 
 def test_1_the_wake_endpoint_is_unreachable_for_the_whole_run(runs):
-    """Bound: every row is written within one stock interval plus two passes of its commit."""
+    """Bound: every row is written within the stock path of ``plans.text_ceiling`` of its commit, which
+    adds the newest-commits window a row the newest read missed waits out before the paced stock scan
+    carries it (the wake that would have been a hint is never sent, so every row is a scan's)."""
     result = got(runs, 'unreachable')
     assert_delivered(result)
     worker = result['workers'][-1]['state']
@@ -533,7 +546,7 @@ def test_1_the_wake_endpoint_is_unreachable_for_the_whole_run(runs):
     assert wake_outcomes(result, 'received') == 0
     assert instance_counter(result, 'omi_batch_projection_stock_passes_total', outcome='paced') > 0
     assert not any(path.startswith('wake/') for path in report.paths(result))
-    bound = TIMING.stock_interval + 2 * PASS + 3
+    bound = text_ceiling(result['plan'], TIMING)
     assert max(spans(result['rows']['units'], 'committed_at', 'written_at')) <= bound
 
 

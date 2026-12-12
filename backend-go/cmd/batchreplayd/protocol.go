@@ -53,17 +53,31 @@ func (p *protocol) routes() http.Handler {
 	return mux
 }
 
-func (p *protocol) step(w http.ResponseWriter, req *http.Request) {
+// Wait for in-flight mutations before closing the replay stores.
+func (p *protocol) result() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.failed || p.quiet == nil {
+		return errors.New("replay did not finish")
+	}
+	return nil
+}
+
+func (p *protocol) step(w http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), 28*time.Second)
+	defer cancel()
 	var input stepRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, req.Body, 4<<20))
-	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF || p.failed {
+	if err := decoder.Decode(&input); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
 		http.Error(w, "invalid replay request", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(req.Context(), 28*time.Second)
-	defer cancel()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failed || ctx.Err() != nil {
+		http.Error(w, "replay unavailable", http.StatusBadRequest)
+		return
+	}
 	err := p.apply(ctx, input)
 	if err != nil {
 		p.failed = true
@@ -126,6 +140,25 @@ func write(w http.ResponseWriter, media string, data []byte) {
 	}
 }
 
+func readFixture(file *os.File, limit int64) (data []byte, err error) {
+	defer func() { err = errors.Join(err, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, errors.New("invalid fixture size or type")
+	}
+	data = make([]byte, info.Size())
+	if _, err = io.ReadFull(file, data); err != nil {
+		return nil, err
+	}
+	if _, err = file.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("fixture changed while reading")
+	}
+	return data, nil
+}
+
 func loadFixture(dir, key string) (data []byte, err error) {
 	var expected string
 	switch key {
@@ -141,7 +174,11 @@ func loadFixture(dir, key string) (data []byte, err error) {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
-	data, err = root.ReadFile(key + ".json")
+	file, err := root.Open(key + ".json")
+	if err != nil {
+		return nil, err
+	}
+	data, err = readFixture(file, 64<<10)
 	if err != nil {
 		return nil, err
 	}

@@ -125,6 +125,25 @@ def test_remote_pull_uses_fresh_capacity_and_preserves_pinned_lease_identity():
         assert decoded['operation'] == 'stable-operation'
 
 
+@pytest.mark.parametrize('funding', ['platform', 'already_paid', 'byok'])
+def test_remote_pull_accepts_go_funding_labels(funding):
+    funded = claim()
+    funded['item']['funding'] = funding
+    with go_server(lambda action, body: (200, {'leases': [funded]})) as (client, _):
+        now = time.time()
+        (leased,) = client.pull(now, capacity=PoolCapacity(now, 1))
+        assert leased.item.segment_id == IDENTITY['segment_id']
+
+
+def test_remote_rejects_unknown_go_funding_label():
+    funded = claim()
+    funded['item']['funding'] = 'unfunded'
+    with go_server(lambda action, body: (200, {'leases': [funded]})) as (client, _):
+        now = time.time()
+        with pytest.raises(InvalidReceipt, match='invalid Go claim'):
+            client.pull(now, capacity=PoolCapacity(now, 1))
+
+
 def test_remote_rejects_disagreeing_generation_before_gpu():
     changed = claim()
     changed['item']['audio']['uri'] += '#4'

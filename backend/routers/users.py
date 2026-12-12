@@ -36,6 +36,7 @@ from database import (
     rpc_deadline,
     users as users_db,
 )
+from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from omi_logging import trace_context
 from database._client import get_customer_firestore_client
@@ -680,8 +681,7 @@ def get_store_recording_permission(uid: str = Depends(auth.get_current_user_uid)
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    set_user_store_recording_permission(uid, False)
-    delete_all_conversation_recordings(uid)
+    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
     return {'status': 'ok'}
 
 
@@ -1282,12 +1282,14 @@ def get_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid
 
 
 @router.post('/v1/users/training-data-opt-in', tags=['v1'], response_model=UserStatusResponse)
-def set_training_data_opt_in_status(uid: str = Depends(auth.get_current_user_uid)):
-    """Opt-in for training data program. User's request will be reviewed."""
+def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = Depends(auth.get_current_user_uid)):
+    """Opt-in for training data program. User's request will be reviewed.
+
+    Private cloud sync is only turned on when the client passes enable_cloud_sync=true after the user agreed to it.
+    """
     set_user_training_data_opt_in(uid, 'pending_review')
 
-    # Check if private cloud sync is enabled, if not, enable it
-    if not get_user_private_cloud_sync_enabled(uid):
+    if enable_cloud_sync and not get_user_private_cloud_sync_enabled(uid):
         set_user_private_cloud_sync_enabled(uid, True)
 
     # Send notification to user

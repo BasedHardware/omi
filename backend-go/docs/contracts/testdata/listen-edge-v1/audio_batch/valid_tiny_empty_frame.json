@@ -1,0 +1,19 @@
+{
+  "description": "An empty binary message is tiny too (raw_len 0). Python archives nothing for it.",
+  "batch": {
+    "kind": "tiny",
+    "flush_reason_gap": false,
+    "seq": 3,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "",
+        "claim": "",
+        "pcm_hex": ""
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310101030000000100803e0000000030718db17f180000000000000000"
+}

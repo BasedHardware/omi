@@ -409,6 +409,19 @@ def test_uncertain_or_unfinished_source_cannot_admit_alias(defect):
     assert store.client.rows == before
 
 
+def test_original_whose_receipts_cleanup_deleted_is_not_reused():
+    """SCA-8001 pins this: cleanup deletes the original's receipts with its objects 24 h after completion, so a
+    later exact copy is transcribed on its own (accepted; reuse totals about 547 events a day)."""
+    store, original = setup_store()
+    copy = replace(original, segment_id=COPY)
+    job = store.client.rows[store.ref('jobs', SOURCE).path]
+    for uri in (original.audio_uri, job['result']['result_uri']):
+        del store.client.rows[store.ref('artifacts', artifact_id(SOURCE, uri)).path]
+    before = deepcopy(store.client.rows)
+    assert reuse.current(FirestoreTransaction(store.client, NS, store.client.transaction()), copy, NOW) is None
+    assert store.client.rows == before
+
+
 @pytest.mark.parametrize('accepted', [True, False])
 def test_projection_refuses_second_copy_preserves_corrections_and_ancestry(accepted):
     store, original = setup_store(corrected=True)

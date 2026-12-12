@@ -1,0 +1,240 @@
+package goalstore
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, error) {
+	now := s.clock.Now().UTC()
+	var read func(docstore.TenantReadTx) (any, error)
+	switch req.Operation {
+	case goals.Scores:
+		return s.aggregate(ctx, call, req, now)
+	case goals.List, goals.Current:
+		read = func(tx docstore.TenantReadTx) (any, error) { return list(tx, req, now) }
+	case goals.DailyScore:
+		read = func(tx docstore.TenantReadTx) (any, error) { return dailyScore(tx, req, now) }
+	case goals.Get, goals.Detail, goals.Events, goals.History:
+		if _, err := goalRef(call.Tenant(), req.ID); err != nil {
+			return nil, missing()
+		}
+		read = func(tx docstore.TenantReadTx) (any, error) { return readGoal(tx, []string{"goals", req.ID}, req, now) }
+	default:
+		return nil, missing()
+	}
+	var result any
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var readErr error
+		result, readErr = read(tx)
+		return readErr
+	})
+	return result, unavailable(err)
+}
+
+func goalScan(includeEnded bool) docstore.GroupScan {
+	q := docstore.GroupScan{Collection: "goals", Fields: []string{
+		"title", "desired_outcome", "why_it_matters", "success_criteria", "horizon_at", "status", "focus_rank", "metric", "source",
+		"created_at", "updated_at", "ended_at", "latest_progress_sequence", "goal_type", "target_value", "current_value", "min_value",
+		"max_value", "unit", "is_active", "advice",
+	}}
+	if !includeEnded {
+		q.Filters = []docstore.Filter{equal("is_active", true)}
+	}
+	return q
+}
+
+func list(tx docstore.TenantReadTx, req goals.Read, now time.Time) (any, error) {
+	rows, err := scanAll(tx.ScanChildren, nil, goalScan(req.IncludeEnded))
+	if err != nil {
+		return nil, err
+	}
+	list := make([]goals.Document, 0, len(rows))
+	for _, row := range rows {
+		if v := row.Fields["success_criteria"]; v != nil {
+			if _, ok := v.([]any); !ok {
+				continue
+			}
+		}
+		g := normalized(rowID(row), row.Fields)
+		if req.IncludeEnded || g["is_active"] == true {
+			list = append(list, g)
+		}
+	}
+	if req.Operation == goals.Current {
+		if len(list) == 0 {
+			return (*goals.Document)(nil), nil
+		}
+		slices.SortStableFunc(list, compareCreated)
+		list = list[:min(100, len(list))]
+		slices.SortStableFunc(list, func(a, b goals.Document) int {
+			if c := cmp.Compare(focusPriority(a), focusPriority(b)); c != 0 {
+				return c
+			}
+			if c := cmp.Compare(number(a["focus_rank"], 5), number(b["focus_rank"], 5)); c != 0 {
+				return c
+			}
+			return compareCreated(a, b)
+		})
+		return goalResponse(list[0], now), nil
+	}
+	slices.SortStableFunc(list, func(a, b goals.Document) int { return compareCreated(b, a) })
+	for i, g := range list {
+		list[i] = goalResponse(g, now)
+	}
+	return list, nil
+}
+
+func compareCreated(a, b goals.Document) int {
+	return stamp(a["created_at"], time.Time{}).Compare(stamp(b["created_at"], time.Time{}))
+}
+
+func focusPriority(g goals.Document) int {
+	if g["status"] == "focused" {
+		return 0
+	}
+	return 1
+}
+
+func readGoal(tx docstore.TenantReadTx, ref []string, req goals.Read, now time.Time) (any, error) {
+	switch req.Operation {
+	case goals.Events:
+		return events(tx, ref, req.Limit)
+	case goals.History:
+		rows, err := tx.ScanChildren(ref, docstore.GroupScan{Collection: "goal_history", Limit: req.Limit,
+			Fields: []string{"date", "value", "recorded_at"}, Orders: []docstore.ScanOrder{{Field: "date", Descending: true}}})
+		if err != nil {
+			return nil, err
+		}
+		history := make([]goals.Document, 0, len(rows))
+		for _, row := range rows {
+			f := row.Fields
+			history = append(history, goals.Document{"date": text(f["date"]), "value": number(f["value"], 0), "recorded_at": stamp(f["recorded_at"], now)})
+		}
+		return history, nil
+	case goals.Get, goals.Detail, goals.Current, goals.List, goals.Scores, goals.DailyScore:
+	}
+	var data goals.Document
+	found, err := tx.Get(ref, &data)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, missing()
+	}
+	g := normalized(req.ID, data)
+	if req.Operation == goals.Detail {
+		return detail(tx, ref, req.ID, goalWire(g, now))
+	}
+	return goalResponse(g, now), nil
+}
+
+func events(tx docstore.TenantReadTx, ref []string, limit int) ([]goals.Document, error) {
+	rows, err := tx.ScanChildren(ref, docstore.GroupScan{Collection: "events", Limit: limit,
+		Fields: []string{"event_id", "goal_id", "sequence", "kind", "summary", "evidence_refs", "metric", "created_at"},
+		Orders: []docstore.ScanOrder{{Field: "sequence", Descending: true}}})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]goals.Document, 0, len(rows))
+	for _, row := range rows {
+		f := row.Fields
+		if f["event_id"] == nil || f["goal_id"] == nil || integer(f["sequence"]) < 1 || text(f["summary"]) == "" {
+			continue
+		}
+		if _, ok := goals.DateTime(f["created_at"]); !ok {
+			continue
+		}
+		out = append(out, eventWire(f))
+	}
+	return out, nil
+}
+
+func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document) (goals.Document, error) {
+	threads, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "workstreams", Limit: 100, Filters: []docstore.Filter{equal("goal_id", id)},
+		Fields: []string{"workstream_id", "goal_id", "title", "objective", "status", "current_state_summary",
+			"next_review_at", "last_meaningful_progress_at", "latest_event_sequence", "created_at", "updated_at"}})
+	if err != nil {
+		return nil, err
+	}
+	threadList := make([]goals.Document, 0, len(threads))
+	for _, row := range threads {
+		f := fields(row.Fields, "workstream_id", "goal_id", "title", "objective", "status", "current_state_summary", "next_review_at", "last_meaningful_progress_at", "latest_event_sequence", "created_at", "updated_at")
+		if f["status"] == "archived" || text(f["title"]) == "" || text(f["objective"]) == "" || f["created_at"] == nil || f["updated_at"] == nil {
+			continue
+		}
+		f["workstream_id"] = rowID(row)
+		f["current_state_summary"] = text(f["current_state_summary"])
+		f["latest_event_sequence"] = integer(f["latest_event_sequence"])
+		threadList = append(threadList, f)
+	}
+	slices.SortStableFunc(threadList, func(a, b goals.Document) int {
+		return stamp(b["updated_at"], time.Time{}).Compare(stamp(a["updated_at"], time.Time{}))
+	})
+	tasks, err := linkedTasks(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	progress, err := events(tx, ref, 100)
+	if err != nil {
+		return nil, err
+	}
+	return goals.Document{"goal": g, "active_threads": threadList, "tasks": tasks, "progress_events": progress}, nil
+}
+
+func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
+	keys := []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
+		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
+		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
+		"exported", "export_date", "export_platform", "apple_reminder_id"}
+	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal("goal_id", id)},
+		Fields: append(append([]string{}, keys...), "deleted")})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]goals.Document, 0, len(rows))
+	for _, row := range rows {
+		f := row.Fields
+		if truth(f["deleted"]) {
+			continue
+		}
+		if _, ok := f["description"].(string); !ok {
+			continue
+		}
+		if f["status"] == nil && f["completed"] == nil {
+			continue
+		}
+		v := fields(f, keys...)
+		v["id"] = rowID(row)
+		if _, exists := f["task_id"]; !exists {
+			v["task_id"] = v["id"]
+		}
+		if v["status"] == nil {
+			v["status"] = "active"
+			if truth(v["completed"]) {
+				v["status"] = "completed"
+			}
+		}
+		if v["completed"] == nil {
+			v["completed"] = v["status"] == "completed"
+		}
+		taskDefaults(v)
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func taskDefaults(v goals.Document) {
+	for key, fallback := range (goals.Document{"owner": "unknown", "source": "legacy", "provenance": []any{}, "sort_order": 0,
+		"indent_level": 0, "exported": false, "is_locked": false}) {
+		if v[key] == nil {
+			v[key] = fallback
+		}
+	}
+}

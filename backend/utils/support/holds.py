@@ -6,16 +6,29 @@ user's product access (P7 Decision 4). Placement and release go through
 ``database.legal_holds.place_legal_hold`` so they contend on the same gate as
 deletion and record ticket, actor, agent and reason on the hold and its event
 history.
+
+The batch staging bucket deletes every object at day 60 by lifecycle rule, which
+a Firestore hold cannot stop. ``place`` therefore also sets a GCS temporary hold
+and ``legal_hold_*`` custom metadata (the markers
+``account_deletion_operational_holds.assert_no_protected_object_hold`` protects)
+on the account's live staging objects; ``release`` clears only objects carrying
+this hold's marker and restores an operational hold that was there first.
+Re-running ``place`` on an active hold is the idempotent backfill. Objects
+staged after a ``place`` are not covered until ``place`` runs again.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 from datetime import datetime, time, timedelta, timezone
 from typing import Any
 
+from google.cloud import storage
+
 from database import legal_holds
 from database.account_deletion_marker import account_deletion_firestore_client
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.support_actions import ActionContext, ActionRecord, digest
 
 HOLD_ISSUER = "admin"
@@ -28,6 +41,22 @@ _EVENTS_SCAN = 2000
 _TOMBSTONE_SCAN_LIMIT = 50000
 _TOMBSTONE_PAGE = 500
 _HOLD_SCAN_LIMIT = 2000
+STAGING_BUCKET_ENV = "BUCKET_BATCH_PIPELINE"
+DEFAULT_STAGING_BUCKET = "based-hardware-batch-pipeline-staging"
+# Both namespaces' owner prefixes; one account's live staging objects only (no versions).
+STAGING_NAMESPACES = ("batch_pipeline_prod", "batch_pipeline_dev")
+# One account's staged audio; far above any real backlog. A capped scan refuses to report success.
+STAGING_SCAN_LIMIT = 50000
+STAGING_MARKER_KEY = "legal_hold_owner"
+STAGING_MARKER = "support_legal_hold"
+STAGING_PRIOR_HOLD_KEY = "legal_hold_prior_temporary_hold"
+STAGING_METADATA_KEYS = (
+    STAGING_MARKER_KEY,
+    "legal_hold_uid",
+    "legal_hold_ticket",
+    "legal_hold_placed_at",
+    STAGING_PRIOR_HOLD_KEY,
+)
 
 
 class HoldCommandError(RuntimeError):
@@ -36,6 +65,10 @@ class HoldCommandError(RuntimeError):
 
 def _firestore_client() -> Any:
     return account_deletion_firestore_client()
+
+
+def _storage_client() -> Any:
+    return storage.Client()
 
 
 def _now() -> datetime:
@@ -111,6 +144,108 @@ def _state(client: Any, uid: str) -> dict[str, Any]:
     }
 
 
+def _staging_bucket() -> str:
+    return (os.getenv(STAGING_BUCKET_ENV) or "").strip() or DEFAULT_STAGING_BUCKET
+
+
+def _staging_prefixes(uid: str) -> tuple[str, ...]:
+    owner = privacy_owner_key(uid)
+    return tuple(
+        prefix
+        for namespace in STAGING_NAMESPACES
+        for prefix in (
+            f"batch-pipeline/{namespace}/owners/{owner}/",
+            f"batch-pipeline/{namespace}/session-staging/owners/{owner}/",
+        )
+    )
+
+
+def _ours(blob: Any, uid: str) -> bool:
+    metadata = getattr(blob, "metadata", None) or {}
+    return metadata.get(STAGING_MARKER_KEY) == STAGING_MARKER and metadata.get("legal_hold_uid") == uid
+
+
+def _staging_scan(uid: str) -> dict[str, Any]:
+    """The account's live staging objects, by owner prefix, at most ``STAGING_SCAN_LIMIT``."""
+
+    client = _storage_client()
+    bucket = _staging_bucket()
+    blobs: list[Any] = []
+    capped = False
+    for prefix in _staging_prefixes(uid):
+        remaining = STAGING_SCAN_LIMIT - len(blobs)
+        page = list(client.list_blobs(bucket, prefix=prefix, max_results=remaining + 1))
+        if len(page) > remaining:
+            blobs.extend(page[:remaining])
+            capped = True
+            break
+        blobs.extend(page)
+    return {"bucket": bucket, "blobs": blobs, "capped": capped}
+
+
+def _staging_counts(uid: str, scan: dict[str, Any]) -> dict[str, Any]:
+    blobs = scan["blobs"]
+    ours = [blob for blob in blobs if _ours(blob, uid)]
+    return {
+        "bucket": scan["bucket"],
+        "objects": len(blobs),
+        "bytes": sum(int(getattr(blob, "size", 0) or 0) for blob in blobs),
+        "legal_held": sum(1 for blob in ours if getattr(blob, "temporary_hold", False)),
+        "marked_without_hold": sum(1 for blob in ours if not getattr(blob, "temporary_hold", False)),
+        "operational_temporary_holds": sum(
+            1 for blob in blobs if getattr(blob, "temporary_hold", False) and not _ours(blob, uid)
+        ),
+        "capped": scan["capped"],
+    }
+
+
+def _hold_staging(uid: str, ctx: ActionContext, scan: dict[str, Any], now: datetime) -> dict[str, int]:
+    """Set the temporary hold and markers; skips objects this hold already holds (idempotent backfill)."""
+
+    held = already = failed = 0
+    for blob in scan["blobs"]:
+        ours = _ours(blob, uid)
+        if ours and getattr(blob, "temporary_hold", False):
+            already += 1
+            continue
+        metadata = getattr(blob, "metadata", None) or {}
+        prior = metadata.get(STAGING_PRIOR_HOLD_KEY) if ours else str(bool(getattr(blob, "temporary_hold", False)))
+        blob.metadata = {
+            STAGING_MARKER_KEY: STAGING_MARKER,
+            "legal_hold_uid": uid,
+            "legal_hold_ticket": ctx.ticket,
+            "legal_hold_placed_at": now.isoformat(),
+            STAGING_PRIOR_HOLD_KEY: prior or "False",
+        }
+        blob.temporary_hold = True
+        try:
+            blob.patch(if_metageneration_match=blob.metageneration)
+        except Exception:  # noqa: BLE001 - counted and reported; a rerun of place retries it
+            failed += 1
+            continue
+        held += 1
+    return {"held": held, "already_held": already, "failed": failed}
+
+
+def _release_staging(uid: str, scan: dict[str, Any]) -> dict[str, int]:
+    """Clear only this hold's markers; an operational hold that predates it stays."""
+
+    released = failed = 0
+    for blob in scan["blobs"]:
+        if not _ours(blob, uid):
+            continue
+        prior = (getattr(blob, "metadata", None) or {}).get(STAGING_PRIOR_HOLD_KEY) == "True"
+        blob.metadata = {key: None for key in STAGING_METADATA_KEYS}
+        blob.temporary_hold = prior
+        try:
+            blob.patch(if_metageneration_match=blob.metageneration)
+        except Exception:  # noqa: BLE001 - counted and reported; a rerun of release retries it
+            failed += 1
+            continue
+        released += 1
+    return {"released": released, "failed": failed}
+
+
 def _audit(ctx: ActionContext, review_by: datetime | None) -> dict[str, Any]:
     return {"ticket": ctx.ticket, "reason": ctx.reason, "actor": ctx.actor, "agent": ctx.agent, "review_by": review_by}
 
@@ -119,8 +254,14 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
     client = _firestore_client()
     state = _state(client, args.uid)
     hold = state["hold"] or {}
-    record.summary = {"hold_exists": state["hold"] is not None, "active": hold.get("active") is True}
-    return {"uid": args.uid, **state}
+    staging = _staging_counts(args.uid, _staging_scan(args.uid))
+    record.summary = {
+        "hold_exists": state["hold"] is not None,
+        "active": hold.get("active") is True,
+        "staging_objects": staging["objects"],
+        "staging_legal_held": staging["legal_held"],
+    }
+    return {"uid": args.uid, **state, "staging": staging}
 
 
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
@@ -128,16 +269,22 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
     now = _now()
     review_by = _review_by(args.review_by, now)
     before = _state(client, args.uid)
+    scan = _staging_scan(args.uid)
+    staging = _staging_counts(args.uid, scan)
     record.before_digest = digest(before["hold"])
     record.summary = {
         "already_active": (before["hold"] or {}).get("active") is True,
         "review_days": (review_by - now).days,
+        "staging_objects": staging["objects"],
+        "staging_already_held": staging["legal_held"],
+        "staging_capped": staging["capped"],
     }
     if not ctx.apply:
         return {
             "uid": args.uid,
             "dry_run": True,
             "would_place": {"issuer": HOLD_ISSUER, "review_by": review_by},
+            "staging": {**staging, "would_hold": staging["objects"] - staging["legal_held"]},
             **before,
         }
     legal_holds.place_legal_hold(
@@ -148,27 +295,54 @@ def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) ->
     record.after_digest = digest(after["hold"])
     _assert_fence(args.uid, client, expect_active=True)
     record.summary["fence_verified"] = True
-    return {"uid": args.uid, "placed": True, **after}
+    applied = _hold_staging(args.uid, ctx, scan, now)
+    record.summary.update({f"staging_{key}": value for key, value in applied.items()})
+    if applied["failed"] or scan["capped"]:
+        raise HoldCommandError(
+            f"the account hold is placed but {applied['failed']} staging object(s) could not be held"
+            f"{' and the staging scan hit its cap' if scan['capped'] else ''}; rerun hold place (idempotent)"
+        )
+    return {"uid": args.uid, "placed": True, "staging": {**staging, **applied}, **after}
 
 
 def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     client = _firestore_client()
     before = _state(client, args.uid)
     hold = before["hold"]
-    if not hold or hold.get("active") is not True:
+    active = bool(hold) and hold.get("active") is True
+    scan = _staging_scan(args.uid)
+    staging = _staging_counts(args.uid, scan)
+    marked = staging["legal_held"] + staging["marked_without_hold"]
+    # A released hold whose staging cleanup did not finish can be released again for the cleanup alone.
+    if not active and not marked:
         raise HoldCommandError("no active legal hold to release")
     record.before_digest = digest(hold)
-    record.summary = {"was_active": True}
+    record.summary = {"was_active": active, "staging_marked": marked, "staging_capped": staging["capped"]}
     if not ctx.apply:
-        return {"uid": args.uid, "dry_run": True, "would_release": True, **before}
-    legal_holds.place_legal_hold(
-        args.uid, issuer=HOLD_ISSUER, active=False, firestore_client=client, now=_now(), audit=_audit(ctx, None)
-    )
-    record.summary["hold_written"] = True
+        return {
+            "uid": args.uid,
+            "dry_run": True,
+            "would_release": active,
+            "staging": {**staging, "would_release": marked},
+            **before,
+        }
+    if active:
+        legal_holds.place_legal_hold(
+            args.uid, issuer=HOLD_ISSUER, active=False, firestore_client=client, now=_now(), audit=_audit(ctx, None)
+        )
+        record.summary["hold_written"] = True
     after = _state(client, args.uid)
     record.after_digest = digest(after["hold"])
     _assert_fence(args.uid, client, expect_active=False)
     record.summary["fence_verified"] = True
+    # Account fence first: a staging object is never released while the account hold still stands.
+    cleared = _release_staging(args.uid, scan)
+    record.summary.update({f"staging_{key}": value for key, value in cleared.items()})
+    if cleared["failed"] or scan["capped"]:
+        raise HoldCommandError(
+            f"the account hold is released but {cleared['failed']} staging object(s) kept the legal hold"
+            f"{' and the staging scan hit its cap' if scan['capped'] else ''}; rerun hold release (idempotent)"
+        )
     deferred = after["held_deferred_deletes"]
     record.summary["held_deferred_without_erasure"] = deferred["without_armed_erasure"]
     notes = []
@@ -184,7 +358,7 @@ def release(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) 
             "Escalate on SCA-3339 before closing the ticket."
         )
     follow_up = " ".join(notes) or None
-    return {"uid": args.uid, "released": True, "follow_up": follow_up, **after}
+    return {"uid": args.uid, "released": True, "follow_up": follow_up, "staging": {**staging, **cleared}, **after}
 
 
 def list_holds(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:

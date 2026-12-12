@@ -1,0 +1,3073 @@
+[
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": false,
+      "SegmentIDs": [
+        "record-provisional-replace"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-provisional-replace",
+    "Obligations": [],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": [
+          {
+            "end": 5,
+            "speaker": "SPEAKER_02",
+            "start": 1
+          }
+        ]
+      },
+      "language": "en",
+      "words": [
+        {
+          "timestamp": [
+            1.25,
+            4.75
+          ],
+          "word": "Remember the quarterly planning discussion."
+        }
+      ],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "app_id": null,
+          "apps_results": [],
+          "arrival_at": null,
+          "audio_files": [],
+          "audio_timeline": null,
+          "backfilled": null,
+          "calendar_event": null,
+          "calendar_event_id": null,
+          "call_id": null,
+          "call_platform": null,
+          "capture_coverage": null,
+          "capture_evidence": {
+            "capability": "unknown",
+            "coverage": "unknown",
+            "origin": "sync_vad",
+            "reason": "missing_source_position",
+            "version": 1
+          },
+          "capture_group": null,
+          "capture_time_trust": null,
+          "capture_timezone": null,
+          "client_device_id": "fixture-device",
+          "client_platform": null,
+          "client_processing": null,
+          "clock": null,
+          "content_kind": null,
+          "conversation_audio": null,
+          "created_at": "2023-11-14T22:20:00+00:00",
+          "data_protection_level": "standard",
+          "deferred": false,
+          "discarded": false,
+          "episode_id": null,
+          "excluded_speakers": null,
+          "external_data": null,
+          "finished_at": "2023-11-14T22:20:04.750000+00:00",
+          "folder_id": null,
+          "geolocation": null,
+          "geolocation_scope": null,
+          "home_hidden": null,
+          "home_hidden_reason": null,
+          "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+          "imported": false,
+          "is_call": null,
+          "is_locked": false,
+          "kind": null,
+          "language": "en",
+          "manual_end": null,
+          "meeting_dedup_speech_s": null,
+          "meeting_duration_s": null,
+          "meeting_treatment_eligible": false,
+          "meeting_treatment_reason": null,
+          "other_participants_location": null,
+          "outline_kind": null,
+          "photos": [],
+          "plugins_results": [],
+          "private_cloud_sync_enabled": false,
+          "processing_conversation_id": null,
+          "processing_memory_id": null,
+          "processing_state": null,
+          "record_audio_partial": null,
+          "recorded_end": null,
+          "recorded_start": null,
+          "recording": null,
+          "recording_pieces": null,
+          "screenshot_sharing_enabled": true,
+          "source": "omi",
+          "speaker_resolution": null,
+          "starred": false,
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "status": "completed",
+          "structured": {
+            "action_items": [],
+            "category": "other",
+            "emoji": "💬",
+            "events": [],
+            "overview": "",
+            "sections": [],
+            "title": "Remember the quarterly planning discussion.",
+            "title_provenance": "server_minimum"
+          },
+          "suggested_summarization_apps": [],
+          "summary_covers_through": null,
+          "summary_retryable": null,
+          "sync_content_revision": null,
+          "sync_relevance": null,
+          "tile_state": null,
+          "title_locked": null,
+          "transcript_segments": [
+            {
+              "end": 4.75,
+              "id": "6acac60d-86d5-57f9-b0f1-b309365d2213",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-provisional-replace",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 2,
+              "speaker_id_scope": "final:batch:record-provisional-replace",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "transcript_segments_compressed": false,
+          "updated_at": null,
+          "user_corrections": [],
+          "user_overview": null,
+          "uses_custom_stt": false,
+          "v3_derived": null,
+          "v3_manual_cut_at": null,
+          "v3_process_pending": null,
+          "v3_recording_ids": null,
+          "v3_rewrites": null,
+          "visibility": "private"
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "finished_at": "2023-11-14T22:20:05+00:00",
+                "has_content": true,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "summary_title_provenance": "server_minimum",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": [
+                  {
+                    "end": 4.75,
+                    "id": "6acac60d-86d5-57f9-b0f1-b309365d2213",
+                    "is_user": false,
+                    "person_id": null,
+                    "provider_speaker": {
+                      "id": 2,
+                      "provider": "parakeet",
+                      "scope": "final:batch:record-provisional-replace",
+                      "timing_store": "batch"
+                    },
+                    "speaker": "SPEAKER_02",
+                    "speaker_id": 5,
+                    "speaker_id_scope": "final:batch:record-provisional-replace",
+                    "speaker_identity_status": "no_match",
+                    "speaker_label_source": null,
+                    "speaker_match_source": "batch_pyannote",
+                    "speech_profile_processed": true,
+                    "start": 1.25,
+                    "stt_provider": "parakeet",
+                    "text": "Remember the quarterly planning discussion.",
+                    "translations": []
+                  }
+                ]
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [
+            {
+              "end": 4.75,
+              "id": "6acac60d-86d5-57f9-b0f1-b309365d2213",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-provisional-replace",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-provisional-replace",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "Transcript": [
+            {
+              "end": 4.75,
+              "id": "6acac60d-86d5-57f9-b0f1-b309365d2213",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-provisional-replace",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-provisional-replace",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ]
+        },
+        "Firestore": {
+          "reads": 4,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "start": 1700000400,
+              "whole_native_record": true
+            },
+            "_batch_require_live_target": true,
+            "app_id": null,
+            "apps_results": [],
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "audio_files": [],
+            "audio_timeline": null,
+            "backfilled": null,
+            "calendar_event": null,
+            "calendar_event_id": null,
+            "call_id": null,
+            "call_platform": null,
+            "capture_coverage": null,
+            "capture_evidence": {
+              "capability": "unknown",
+              "coverage": "unknown",
+              "origin": "sync_vad",
+              "reason": "missing_source_position",
+              "version": 1
+            },
+            "capture_group": null,
+            "capture_time_trust": null,
+            "capture_timezone": null,
+            "client_device_id": "fixture-device",
+            "client_platform": null,
+            "client_processing": null,
+            "clock": "imported",
+            "content_kind": null,
+            "conversation_audio": null,
+            "created_at": "2023-11-14T22:20:00+00:00",
+            "data_protection_level": "standard",
+            "deferred": false,
+            "discarded": false,
+            "episode_id": null,
+            "excluded_speakers": null,
+            "external_data": null,
+            "finished_at": "2023-11-14T22:20:04.750000+00:00",
+            "folder_id": null,
+            "geolocation": null,
+            "geolocation_scope": null,
+            "home_hidden": null,
+            "home_hidden_reason": null,
+            "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+            "imported": false,
+            "is_call": null,
+            "is_locked": false,
+            "kind": null,
+            "language": "en",
+            "manual_end": null,
+            "meeting_dedup_speech_s": null,
+            "meeting_duration_s": null,
+            "meeting_treatment_eligible": false,
+            "meeting_treatment_reason": null,
+            "other_participants_location": null,
+            "outline_kind": null,
+            "photos": [],
+            "plugins_results": [],
+            "private_cloud_sync_enabled": false,
+            "processing_conversation_id": null,
+            "processing_memory_id": null,
+            "processing_state": null,
+            "record_audio_partial": null,
+            "recorded_end": "2023-11-14T22:20:04.750000+00:00",
+            "recorded_start": "2023-11-14T22:20:01.250000+00:00",
+            "recording": null,
+            "recording_pieces": null,
+            "screenshot_sharing_enabled": true,
+            "source": "omi",
+            "speaker_resolution": null,
+            "starred": false,
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "status": "completed",
+            "structured": {
+              "action_items": [],
+              "category": "other",
+              "emoji": "💬",
+              "events": [],
+              "overview": "",
+              "sections": [],
+              "title": "Remember the quarterly planning discussion.",
+              "title_provenance": "server_minimum"
+            },
+            "suggested_summarization_apps": [],
+            "summary_covers_through": null,
+            "summary_retryable": null,
+            "sync_content_revision": null,
+            "sync_relevance": null,
+            "tile_state": null,
+            "title_locked": null,
+            "transcript_segments": [
+              {
+                "end": 4.75,
+                "id": "6acac60d-86d5-57f9-b0f1-b309365d2213",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 2,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-provisional-replace",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_02",
+                "speaker_id": 2,
+                "speaker_id_scope": "final:batch:record-provisional-replace",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 1.25,
+                "stt_provider": "parakeet",
+                "text": "Remember the quarterly planning discussion.",
+                "translations": []
+              }
+            ],
+            "transcript_segments_compressed": false,
+            "updated_at": null,
+            "user_corrections": [],
+            "user_overview": null,
+            "uses_custom_stt": false,
+            "v3_derived": null,
+            "v3_manual_cut_at": null,
+            "v3_process_pending": null,
+            "v3_recording_ids": null,
+            "v3_rewrites": null,
+            "visibility": "private"
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "finished_at": "2023-11-14T22:20:05+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": [
+                {
+                  "end": 4.5,
+                  "id": "provisional-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 1.5,
+                  "text": "Remember the quarterly planing discussion"
+                }
+              ]
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "start": 1700000400,
+          "whole_native_record": true
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-provisional-replace",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  },
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": false,
+      "SegmentIDs": [
+        "record-manual-end"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-manual-end",
+    "Obligations": [],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": [
+          {
+            "end": 5,
+            "speaker": "SPEAKER_02",
+            "start": 1
+          }
+        ]
+      },
+      "language": "en",
+      "words": [
+        {
+          "timestamp": [
+            1.25,
+            4.75
+          ],
+          "word": "Remember the quarterly planning discussion."
+        }
+      ],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "app_id": null,
+          "apps_results": [],
+          "arrival_at": null,
+          "audio_files": [],
+          "audio_timeline": null,
+          "backfilled": null,
+          "calendar_event": null,
+          "calendar_event_id": null,
+          "call_id": null,
+          "call_platform": null,
+          "capture_coverage": null,
+          "capture_evidence": {
+            "capability": "unknown",
+            "coverage": "unknown",
+            "origin": "sync_vad",
+            "reason": "missing_source_position",
+            "version": 1
+          },
+          "capture_group": null,
+          "capture_time_trust": null,
+          "capture_timezone": null,
+          "client_device_id": "fixture-device",
+          "client_platform": null,
+          "client_processing": null,
+          "clock": null,
+          "content_kind": null,
+          "conversation_audio": null,
+          "created_at": "2023-11-14T22:20:00+00:00",
+          "data_protection_level": "standard",
+          "deferred": false,
+          "discarded": false,
+          "episode_id": null,
+          "excluded_speakers": null,
+          "external_data": null,
+          "finished_at": "2023-11-14T22:20:04.750000+00:00",
+          "folder_id": null,
+          "geolocation": null,
+          "geolocation_scope": null,
+          "home_hidden": null,
+          "home_hidden_reason": null,
+          "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+          "imported": false,
+          "is_call": null,
+          "is_locked": false,
+          "kind": null,
+          "language": "en",
+          "manual_end": null,
+          "meeting_dedup_speech_s": null,
+          "meeting_duration_s": null,
+          "meeting_treatment_eligible": false,
+          "meeting_treatment_reason": null,
+          "other_participants_location": null,
+          "outline_kind": null,
+          "photos": [],
+          "plugins_results": [],
+          "private_cloud_sync_enabled": false,
+          "processing_conversation_id": null,
+          "processing_memory_id": null,
+          "processing_state": null,
+          "record_audio_partial": null,
+          "recorded_end": null,
+          "recorded_start": null,
+          "recording": null,
+          "recording_pieces": null,
+          "screenshot_sharing_enabled": true,
+          "source": "omi",
+          "speaker_resolution": null,
+          "starred": false,
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "status": "completed",
+          "structured": {
+            "action_items": [],
+            "category": "other",
+            "emoji": "💬",
+            "events": [],
+            "overview": "",
+            "sections": [],
+            "title": "Remember the quarterly planning discussion.",
+            "title_provenance": "server_minimum"
+          },
+          "suggested_summarization_apps": [],
+          "summary_covers_through": null,
+          "summary_retryable": null,
+          "sync_content_revision": null,
+          "sync_relevance": null,
+          "tile_state": null,
+          "title_locked": null,
+          "transcript_segments": [
+            {
+              "end": 4.75,
+              "id": "fd875660-3c4f-5940-9fa4-e91fa1c52653",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-manual-end",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 2,
+              "speaker_id_scope": "final:batch:record-manual-end",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "transcript_segments_compressed": false,
+          "updated_at": null,
+          "user_corrections": [],
+          "user_overview": null,
+          "uses_custom_stt": false,
+          "v3_derived": null,
+          "v3_manual_cut_at": null,
+          "v3_process_pending": null,
+          "v3_recording_ids": null,
+          "v3_rewrites": null,
+          "visibility": "private"
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "finished_at": "2023-11-14T22:20:05+00:00",
+                "has_content": true,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "recording": true,
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "summary_title_provenance": "server_minimum",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": [
+                  {
+                    "end": 4.75,
+                    "id": "fd875660-3c4f-5940-9fa4-e91fa1c52653",
+                    "is_user": false,
+                    "person_id": null,
+                    "provider_speaker": {
+                      "id": 2,
+                      "provider": "parakeet",
+                      "scope": "final:batch:record-manual-end",
+                      "timing_store": "batch"
+                    },
+                    "speaker": "SPEAKER_02",
+                    "speaker_id": 5,
+                    "speaker_id_scope": "final:batch:record-manual-end",
+                    "speaker_identity_status": "no_match",
+                    "speaker_label_source": null,
+                    "speaker_match_source": "batch_pyannote",
+                    "speech_profile_processed": true,
+                    "start": 1.25,
+                    "stt_provider": "parakeet",
+                    "text": "Remember the quarterly planning discussion.",
+                    "translations": []
+                  }
+                ],
+                "v3_manual_end": true,
+                "v3_manual_end_requested": true,
+                "v3_pending": true,
+                "v3_pending_since": "2023-11-14T22:36:40+00:00",
+                "v3_speech_landed_at": "2023-11-14T22:36:40+00:00"
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [
+            {
+              "end": 4.75,
+              "id": "fd875660-3c4f-5940-9fa4-e91fa1c52653",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-manual-end",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-manual-end",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "Transcript": [
+            {
+              "end": 4.75,
+              "id": "fd875660-3c4f-5940-9fa4-e91fa1c52653",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-manual-end",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-manual-end",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ]
+        },
+        "Firestore": {
+          "reads": 4,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "start": 1700000400,
+              "whole_native_record": true
+            },
+            "_batch_require_live_target": true,
+            "app_id": null,
+            "apps_results": [],
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "audio_files": [],
+            "audio_timeline": null,
+            "backfilled": null,
+            "calendar_event": null,
+            "calendar_event_id": null,
+            "call_id": null,
+            "call_platform": null,
+            "capture_coverage": null,
+            "capture_evidence": {
+              "capability": "unknown",
+              "coverage": "unknown",
+              "origin": "sync_vad",
+              "reason": "missing_source_position",
+              "version": 1
+            },
+            "capture_group": null,
+            "capture_time_trust": null,
+            "capture_timezone": null,
+            "client_device_id": "fixture-device",
+            "client_platform": null,
+            "client_processing": null,
+            "clock": "imported",
+            "content_kind": null,
+            "conversation_audio": null,
+            "created_at": "2023-11-14T22:20:00+00:00",
+            "data_protection_level": "standard",
+            "deferred": false,
+            "discarded": false,
+            "episode_id": null,
+            "excluded_speakers": null,
+            "external_data": null,
+            "finished_at": "2023-11-14T22:20:04.750000+00:00",
+            "folder_id": null,
+            "geolocation": null,
+            "geolocation_scope": null,
+            "home_hidden": null,
+            "home_hidden_reason": null,
+            "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+            "imported": false,
+            "is_call": null,
+            "is_locked": false,
+            "kind": null,
+            "language": "en",
+            "manual_end": null,
+            "meeting_dedup_speech_s": null,
+            "meeting_duration_s": null,
+            "meeting_treatment_eligible": false,
+            "meeting_treatment_reason": null,
+            "other_participants_location": null,
+            "outline_kind": null,
+            "photos": [],
+            "plugins_results": [],
+            "private_cloud_sync_enabled": false,
+            "processing_conversation_id": null,
+            "processing_memory_id": null,
+            "processing_state": null,
+            "record_audio_partial": null,
+            "recorded_end": "2023-11-14T22:20:04.750000+00:00",
+            "recorded_start": "2023-11-14T22:20:01.250000+00:00",
+            "recording": null,
+            "recording_pieces": null,
+            "screenshot_sharing_enabled": true,
+            "source": "omi",
+            "speaker_resolution": null,
+            "starred": false,
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "status": "completed",
+            "structured": {
+              "action_items": [],
+              "category": "other",
+              "emoji": "💬",
+              "events": [],
+              "overview": "",
+              "sections": [],
+              "title": "Remember the quarterly planning discussion.",
+              "title_provenance": "server_minimum"
+            },
+            "suggested_summarization_apps": [],
+            "summary_covers_through": null,
+            "summary_retryable": null,
+            "sync_content_revision": null,
+            "sync_relevance": null,
+            "tile_state": null,
+            "title_locked": null,
+            "transcript_segments": [
+              {
+                "end": 4.75,
+                "id": "fd875660-3c4f-5940-9fa4-e91fa1c52653",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 2,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-manual-end",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_02",
+                "speaker_id": 2,
+                "speaker_id_scope": "final:batch:record-manual-end",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 1.25,
+                "stt_provider": "parakeet",
+                "text": "Remember the quarterly planning discussion.",
+                "translations": []
+              }
+            ],
+            "transcript_segments_compressed": false,
+            "updated_at": null,
+            "user_corrections": [],
+            "user_overview": null,
+            "uses_custom_stt": false,
+            "v3_derived": null,
+            "v3_manual_cut_at": null,
+            "v3_process_pending": null,
+            "v3_recording_ids": null,
+            "v3_rewrites": null,
+            "visibility": "private"
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "finished_at": "2023-11-14T22:20:05+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "recording": true,
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": [
+                {
+                  "end": 4.5,
+                  "id": "provisional-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 1.5,
+                  "text": "Remember the quarterly planing discussion"
+                }
+              ],
+              "v3_manual_end_requested": true,
+              "v3_pending_since": null
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "start": 1700000400,
+          "whole_native_record": true
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-manual-end",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  },
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": true,
+      "SegmentIDs": [
+        "record-partial-preserve"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-partial-preserve",
+    "Obligations": [],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": [
+          {
+            "end": 5,
+            "speaker": "SPEAKER_02",
+            "start": 1
+          },
+          {
+            "end": 6,
+            "speaker": "SPEAKER_03",
+            "start": 5.1
+          }
+        ]
+      },
+      "language": "en",
+      "words": [
+        {
+          "timestamp": [
+            1.25,
+            4.75
+          ],
+          "word": "Remember the quarterly planning discussion."
+        },
+        {
+          "timestamp": [
+            5.25,
+            5.9
+          ],
+          "word": "And review the budget too."
+        }
+      ],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "app_id": null,
+          "apps_results": [],
+          "arrival_at": null,
+          "audio_files": [],
+          "audio_timeline": null,
+          "backfilled": null,
+          "calendar_event": null,
+          "calendar_event_id": null,
+          "call_id": null,
+          "call_platform": null,
+          "capture_coverage": null,
+          "capture_evidence": {
+            "capability": "unknown",
+            "coverage": "unknown",
+            "origin": "sync_vad",
+            "reason": "missing_source_position",
+            "version": 1
+          },
+          "capture_group": null,
+          "capture_time_trust": null,
+          "capture_timezone": null,
+          "client_device_id": "fixture-device",
+          "client_platform": null,
+          "client_processing": null,
+          "clock": null,
+          "content_kind": null,
+          "conversation_audio": null,
+          "created_at": "2023-11-14T22:20:00+00:00",
+          "data_protection_level": "standard",
+          "deferred": false,
+          "discarded": false,
+          "episode_id": null,
+          "excluded_speakers": null,
+          "external_data": null,
+          "finished_at": "2023-11-14T22:20:05.900000+00:00",
+          "folder_id": null,
+          "geolocation": null,
+          "geolocation_scope": null,
+          "home_hidden": null,
+          "home_hidden_reason": null,
+          "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+          "imported": false,
+          "is_call": null,
+          "is_locked": false,
+          "kind": null,
+          "language": "en",
+          "manual_end": null,
+          "meeting_dedup_speech_s": null,
+          "meeting_duration_s": null,
+          "meeting_treatment_eligible": false,
+          "meeting_treatment_reason": null,
+          "other_participants_location": null,
+          "outline_kind": null,
+          "photos": [],
+          "plugins_results": [],
+          "private_cloud_sync_enabled": false,
+          "processing_conversation_id": null,
+          "processing_memory_id": null,
+          "processing_state": null,
+          "record_audio_partial": null,
+          "recorded_end": null,
+          "recorded_start": null,
+          "recording": null,
+          "recording_pieces": null,
+          "screenshot_sharing_enabled": true,
+          "source": "omi",
+          "speaker_resolution": null,
+          "starred": false,
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "status": "completed",
+          "structured": {
+            "action_items": [],
+            "category": "other",
+            "emoji": "💬",
+            "events": [],
+            "overview": "",
+            "sections": [],
+            "title": "Remember the quarterly planning discussion.",
+            "title_provenance": "server_minimum"
+          },
+          "suggested_summarization_apps": [],
+          "summary_covers_through": null,
+          "summary_retryable": null,
+          "sync_content_revision": null,
+          "sync_relevance": null,
+          "tile_state": null,
+          "title_locked": null,
+          "transcript_segments": [
+            {
+              "end": 4.75,
+              "id": "0609933a-696f-52b1-ab44-4d6b8e698238",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-partial-preserve",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 2,
+              "speaker_id_scope": "final:batch:record-partial-preserve",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            },
+            {
+              "end": 5.9,
+              "id": "ab937f60-92e0-5fe5-8bfe-35485cdb4474",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 3,
+                "provider": "parakeet",
+                "scope": "final:batch:record-partial-preserve",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_03",
+              "speaker_id": 3,
+              "speaker_id_scope": "final:batch:record-partial-preserve",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 5.25,
+              "stt_provider": "parakeet",
+              "text": "And review the budget too.",
+              "translations": []
+            }
+          ],
+          "transcript_segments_compressed": false,
+          "updated_at": null,
+          "user_corrections": [],
+          "user_overview": null,
+          "uses_custom_stt": false,
+          "v3_derived": null,
+          "v3_manual_cut_at": null,
+          "v3_process_pending": null,
+          "v3_recording_ids": null,
+          "v3_rewrites": null,
+          "visibility": "private"
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "finished_at": "2023-11-14T22:20:05.900000+00:00",
+                "has_content": true,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "summary_title_provenance": "server_minimum",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": [
+                  {
+                    "end": 4.9,
+                    "id": "kept-line",
+                    "is_user": false,
+                    "person_id": null,
+                    "speaker": "SPEAKER_00",
+                    "speaker_id": 4,
+                    "speaker_id_scope": "live:fixture",
+                    "start": 1.0,
+                    "text": "Live text the user saw."
+                  },
+                  {
+                    "end": 5.9,
+                    "id": "ab937f60-92e0-5fe5-8bfe-35485cdb4474",
+                    "is_user": false,
+                    "person_id": null,
+                    "provider_speaker": {
+                      "id": 3,
+                      "provider": "parakeet",
+                      "scope": "final:batch:record-partial-preserve",
+                      "timing_store": "batch"
+                    },
+                    "speaker": "SPEAKER_03",
+                    "speaker_id": 5,
+                    "speaker_id_scope": "final:batch:record-partial-preserve",
+                    "speaker_identity_status": "no_match",
+                    "speaker_label_source": null,
+                    "speaker_match_source": "batch_pyannote",
+                    "speech_profile_processed": true,
+                    "start": 5.25,
+                    "stt_provider": "parakeet",
+                    "text": "And review the budget too.",
+                    "translations": []
+                  }
+                ]
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [
+            {
+              "end": 5.9,
+              "id": "ab937f60-92e0-5fe5-8bfe-35485cdb4474",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 3,
+                "provider": "parakeet",
+                "scope": "final:batch:record-partial-preserve",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_03",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-partial-preserve",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 5.25,
+              "stt_provider": "parakeet",
+              "text": "And review the budget too.",
+              "translations": []
+            }
+          ],
+          "Transcript": [
+            {
+              "end": 4.9,
+              "id": "kept-line",
+              "is_user": false,
+              "person_id": null,
+              "speaker": "SPEAKER_00",
+              "speaker_id": 4,
+              "speaker_id_scope": "live:fixture",
+              "start": 1.0,
+              "text": "Live text the user saw."
+            },
+            {
+              "end": 5.9,
+              "id": "ab937f60-92e0-5fe5-8bfe-35485cdb4474",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 3,
+                "provider": "parakeet",
+                "scope": "final:batch:record-partial-preserve",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_03",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-partial-preserve",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 5.25,
+              "stt_provider": "parakeet",
+              "text": "And review the budget too.",
+              "translations": []
+            }
+          ]
+        },
+        "Firestore": {
+          "reads": 4,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "preserve_existing": true,
+              "start": 1700000400,
+              "whole_native_record": false
+            },
+            "_batch_require_live_target": true,
+            "app_id": null,
+            "apps_results": [],
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "audio_files": [],
+            "audio_timeline": null,
+            "backfilled": null,
+            "calendar_event": null,
+            "calendar_event_id": null,
+            "call_id": null,
+            "call_platform": null,
+            "capture_coverage": null,
+            "capture_evidence": {
+              "capability": "unknown",
+              "coverage": "unknown",
+              "origin": "sync_vad",
+              "reason": "missing_source_position",
+              "version": 1
+            },
+            "capture_group": null,
+            "capture_time_trust": null,
+            "capture_timezone": null,
+            "client_device_id": "fixture-device",
+            "client_platform": null,
+            "client_processing": null,
+            "clock": "imported",
+            "content_kind": null,
+            "conversation_audio": null,
+            "created_at": "2023-11-14T22:20:00+00:00",
+            "data_protection_level": "standard",
+            "deferred": false,
+            "discarded": false,
+            "episode_id": null,
+            "excluded_speakers": null,
+            "external_data": null,
+            "finished_at": "2023-11-14T22:20:05.900000+00:00",
+            "folder_id": null,
+            "geolocation": null,
+            "geolocation_scope": null,
+            "home_hidden": null,
+            "home_hidden_reason": null,
+            "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+            "imported": false,
+            "is_call": null,
+            "is_locked": false,
+            "kind": null,
+            "language": "en",
+            "manual_end": null,
+            "meeting_dedup_speech_s": null,
+            "meeting_duration_s": null,
+            "meeting_treatment_eligible": false,
+            "meeting_treatment_reason": null,
+            "other_participants_location": null,
+            "outline_kind": null,
+            "photos": [],
+            "plugins_results": [],
+            "private_cloud_sync_enabled": false,
+            "processing_conversation_id": null,
+            "processing_memory_id": null,
+            "processing_state": null,
+            "record_audio_partial": null,
+            "recorded_end": "2023-11-14T22:20:05.900000+00:00",
+            "recorded_start": "2023-11-14T22:20:01.250000+00:00",
+            "recording": null,
+            "recording_pieces": null,
+            "screenshot_sharing_enabled": true,
+            "source": "omi",
+            "speaker_resolution": null,
+            "starred": false,
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "status": "completed",
+            "structured": {
+              "action_items": [],
+              "category": "other",
+              "emoji": "💬",
+              "events": [],
+              "overview": "",
+              "sections": [],
+              "title": "Remember the quarterly planning discussion.",
+              "title_provenance": "server_minimum"
+            },
+            "suggested_summarization_apps": [],
+            "summary_covers_through": null,
+            "summary_retryable": null,
+            "sync_content_revision": null,
+            "sync_relevance": null,
+            "tile_state": null,
+            "title_locked": null,
+            "transcript_segments": [
+              {
+                "end": 4.75,
+                "id": "0609933a-696f-52b1-ab44-4d6b8e698238",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 2,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-partial-preserve",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_02",
+                "speaker_id": 2,
+                "speaker_id_scope": "final:batch:record-partial-preserve",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 1.25,
+                "stt_provider": "parakeet",
+                "text": "Remember the quarterly planning discussion.",
+                "translations": []
+              },
+              {
+                "end": 5.9,
+                "id": "ab937f60-92e0-5fe5-8bfe-35485cdb4474",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 3,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-partial-preserve",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_03",
+                "speaker_id": 3,
+                "speaker_id_scope": "final:batch:record-partial-preserve",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 5.25,
+                "stt_provider": "parakeet",
+                "text": "And review the budget too.",
+                "translations": []
+              }
+            ],
+            "transcript_segments_compressed": false,
+            "updated_at": null,
+            "user_corrections": [],
+            "user_overview": null,
+            "uses_custom_stt": false,
+            "v3_derived": null,
+            "v3_manual_cut_at": null,
+            "v3_process_pending": null,
+            "v3_recording_ids": null,
+            "v3_rewrites": null,
+            "visibility": "private"
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "finished_at": "2023-11-14T22:20:05+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": [
+                {
+                  "end": 4.9,
+                  "id": "kept-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 1.0,
+                  "text": "Live text the user saw."
+                }
+              ]
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "preserve_existing": true,
+          "start": 1700000400,
+          "whole_native_record": false
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-partial-preserve",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  },
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": false,
+      "SegmentIDs": [
+        "record-held-sibling",
+        "record-held-sibling-2"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-held-sibling",
+    "Obligations": [],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": [
+          {
+            "end": 5,
+            "speaker": "SPEAKER_02",
+            "start": 1
+          }
+        ]
+      },
+      "language": "en",
+      "words": [
+        {
+          "timestamp": [
+            1.25,
+            4.75
+          ],
+          "word": "Remember the quarterly planning discussion."
+        }
+      ],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "app_id": null,
+          "apps_results": [],
+          "arrival_at": null,
+          "audio_files": [],
+          "audio_timeline": null,
+          "backfilled": null,
+          "calendar_event": null,
+          "calendar_event_id": null,
+          "call_id": null,
+          "call_platform": null,
+          "capture_coverage": null,
+          "capture_evidence": {
+            "capability": "unknown",
+            "coverage": "unknown",
+            "origin": "sync_vad",
+            "reason": "missing_source_position",
+            "version": 1
+          },
+          "capture_group": null,
+          "capture_time_trust": null,
+          "capture_timezone": null,
+          "client_device_id": "fixture-device",
+          "client_platform": null,
+          "client_processing": null,
+          "clock": null,
+          "content_kind": null,
+          "conversation_audio": null,
+          "created_at": "2023-11-14T22:20:00+00:00",
+          "data_protection_level": "standard",
+          "deferred": false,
+          "discarded": false,
+          "episode_id": null,
+          "excluded_speakers": null,
+          "external_data": null,
+          "finished_at": "2023-11-14T22:20:04.750000+00:00",
+          "folder_id": null,
+          "geolocation": null,
+          "geolocation_scope": null,
+          "home_hidden": null,
+          "home_hidden_reason": null,
+          "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+          "imported": false,
+          "is_call": null,
+          "is_locked": false,
+          "kind": null,
+          "language": "en",
+          "manual_end": null,
+          "meeting_dedup_speech_s": null,
+          "meeting_duration_s": null,
+          "meeting_treatment_eligible": false,
+          "meeting_treatment_reason": null,
+          "other_participants_location": null,
+          "outline_kind": null,
+          "photos": [],
+          "plugins_results": [],
+          "private_cloud_sync_enabled": false,
+          "processing_conversation_id": null,
+          "processing_memory_id": null,
+          "processing_state": null,
+          "record_audio_partial": null,
+          "recorded_end": null,
+          "recorded_start": null,
+          "recording": null,
+          "recording_pieces": null,
+          "screenshot_sharing_enabled": true,
+          "source": "omi",
+          "speaker_resolution": null,
+          "starred": false,
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "status": "completed",
+          "structured": {
+            "action_items": [],
+            "category": "other",
+            "emoji": "💬",
+            "events": [],
+            "overview": "",
+            "sections": [],
+            "title": "Remember the quarterly planning discussion.",
+            "title_provenance": "server_minimum"
+          },
+          "suggested_summarization_apps": [],
+          "summary_covers_through": null,
+          "summary_retryable": null,
+          "sync_content_revision": null,
+          "sync_relevance": null,
+          "tile_state": null,
+          "title_locked": null,
+          "transcript_segments": [
+            {
+              "end": 4.75,
+              "id": "d3b0c7a4-f65b-5b83-8558-ffe7c6be644b",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-held-sibling",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 2,
+              "speaker_id_scope": "final:batch:record-held-sibling",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "transcript_segments_compressed": false,
+          "updated_at": null,
+          "user_corrections": [],
+          "user_overview": null,
+          "uses_custom_stt": false,
+          "v3_derived": null,
+          "v3_manual_cut_at": null,
+          "v3_process_pending": null,
+          "v3_recording_ids": null,
+          "v3_rewrites": null,
+          "visibility": "private"
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "finished_at": "2023-11-14T22:20:12+00:00",
+                "has_content": true,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "recording": true,
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "summary_title_provenance": "server_minimum",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": [
+                  {
+                    "end": 4.75,
+                    "id": "d3b0c7a4-f65b-5b83-8558-ffe7c6be644b",
+                    "is_user": false,
+                    "person_id": null,
+                    "provider_speaker": {
+                      "id": 2,
+                      "provider": "parakeet",
+                      "scope": "final:batch:record-held-sibling",
+                      "timing_store": "batch"
+                    },
+                    "speaker": "SPEAKER_02",
+                    "speaker_id": 5,
+                    "speaker_id_scope": "final:batch:record-held-sibling",
+                    "speaker_identity_status": "no_match",
+                    "speaker_label_source": null,
+                    "speaker_match_source": "batch_pyannote",
+                    "speech_profile_processed": true,
+                    "start": 1.25,
+                    "stt_provider": "parakeet",
+                    "text": "Remember the quarterly planning discussion.",
+                    "translations": []
+                  },
+                  {
+                    "end": 10.5,
+                    "id": "held-line",
+                    "is_user": false,
+                    "person_id": null,
+                    "speaker": "SPEAKER_00",
+                    "speaker_id": 4,
+                    "speaker_id_scope": "live:fixture",
+                    "start": 7.5,
+                    "text": "Second unit still waiting."
+                  }
+                ],
+                "v3_manual_end_requested": true,
+                "v3_speech_landed_at": "2023-11-14T22:36:40+00:00"
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [
+            {
+              "end": 4.75,
+              "id": "d3b0c7a4-f65b-5b83-8558-ffe7c6be644b",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-held-sibling",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-held-sibling",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "Transcript": [
+            {
+              "end": 4.75,
+              "id": "d3b0c7a4-f65b-5b83-8558-ffe7c6be644b",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-held-sibling",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-held-sibling",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            },
+            {
+              "end": 10.5,
+              "id": "held-line",
+              "is_user": false,
+              "person_id": null,
+              "speaker": "SPEAKER_00",
+              "speaker_id": 4,
+              "speaker_id_scope": "live:fixture",
+              "start": 7.5,
+              "text": "Second unit still waiting."
+            }
+          ]
+        },
+        "Firestore": {
+          "reads": 4,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "start": 1700000400,
+              "whole_native_record": false
+            },
+            "_batch_require_live_target": true,
+            "app_id": null,
+            "apps_results": [],
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "audio_files": [],
+            "audio_timeline": null,
+            "backfilled": null,
+            "calendar_event": null,
+            "calendar_event_id": null,
+            "call_id": null,
+            "call_platform": null,
+            "capture_coverage": null,
+            "capture_evidence": {
+              "capability": "unknown",
+              "coverage": "unknown",
+              "origin": "sync_vad",
+              "reason": "missing_source_position",
+              "version": 1
+            },
+            "capture_group": null,
+            "capture_time_trust": null,
+            "capture_timezone": null,
+            "client_device_id": "fixture-device",
+            "client_platform": null,
+            "client_processing": null,
+            "clock": "imported",
+            "content_kind": null,
+            "conversation_audio": null,
+            "created_at": "2023-11-14T22:20:00+00:00",
+            "data_protection_level": "standard",
+            "deferred": false,
+            "discarded": false,
+            "episode_id": null,
+            "excluded_speakers": null,
+            "external_data": null,
+            "finished_at": "2023-11-14T22:20:04.750000+00:00",
+            "folder_id": null,
+            "geolocation": null,
+            "geolocation_scope": null,
+            "home_hidden": null,
+            "home_hidden_reason": null,
+            "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+            "imported": false,
+            "is_call": null,
+            "is_locked": false,
+            "kind": null,
+            "language": "en",
+            "manual_end": null,
+            "meeting_dedup_speech_s": null,
+            "meeting_duration_s": null,
+            "meeting_treatment_eligible": false,
+            "meeting_treatment_reason": null,
+            "other_participants_location": null,
+            "outline_kind": null,
+            "photos": [],
+            "plugins_results": [],
+            "private_cloud_sync_enabled": false,
+            "processing_conversation_id": null,
+            "processing_memory_id": null,
+            "processing_state": null,
+            "record_audio_partial": null,
+            "recorded_end": "2023-11-14T22:20:04.750000+00:00",
+            "recorded_start": "2023-11-14T22:20:01.250000+00:00",
+            "recording": null,
+            "recording_pieces": null,
+            "screenshot_sharing_enabled": true,
+            "source": "omi",
+            "speaker_resolution": null,
+            "starred": false,
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "status": "completed",
+            "structured": {
+              "action_items": [],
+              "category": "other",
+              "emoji": "💬",
+              "events": [],
+              "overview": "",
+              "sections": [],
+              "title": "Remember the quarterly planning discussion.",
+              "title_provenance": "server_minimum"
+            },
+            "suggested_summarization_apps": [],
+            "summary_covers_through": null,
+            "summary_retryable": null,
+            "sync_content_revision": null,
+            "sync_relevance": null,
+            "tile_state": null,
+            "title_locked": null,
+            "transcript_segments": [
+              {
+                "end": 4.75,
+                "id": "d3b0c7a4-f65b-5b83-8558-ffe7c6be644b",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 2,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-held-sibling",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_02",
+                "speaker_id": 2,
+                "speaker_id_scope": "final:batch:record-held-sibling",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 1.25,
+                "stt_provider": "parakeet",
+                "text": "Remember the quarterly planning discussion.",
+                "translations": []
+              }
+            ],
+            "transcript_segments_compressed": false,
+            "updated_at": null,
+            "user_corrections": [],
+            "user_overview": null,
+            "uses_custom_stt": false,
+            "v3_derived": null,
+            "v3_manual_cut_at": null,
+            "v3_process_pending": null,
+            "v3_recording_ids": null,
+            "v3_rewrites": null,
+            "visibility": "private"
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "finished_at": "2023-11-14T22:20:12+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "recording": true,
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": [
+                {
+                  "end": 4.5,
+                  "id": "provisional-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 1.5,
+                  "text": "Remember the quarterly planing discussion"
+                },
+                {
+                  "end": 10.5,
+                  "id": "held-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 7.5,
+                  "text": "Second unit still waiting."
+                }
+              ],
+              "v3_manual_end_requested": true
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "start": 1700000400,
+          "whole_native_record": false
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-held-sibling",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  },
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": false,
+      "SegmentIDs": [
+        "record-restore-pending"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-restore-pending",
+    "Obligations": [
+      {
+        "registration_origin": "restore"
+      }
+    ],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": [
+          {
+            "end": 5,
+            "speaker": "SPEAKER_02",
+            "start": 1
+          }
+        ]
+      },
+      "language": "en",
+      "words": [
+        {
+          "timestamp": [
+            1.25,
+            4.75
+          ],
+          "word": "Remember the quarterly planning discussion."
+        }
+      ],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "app_id": null,
+          "apps_results": [],
+          "arrival_at": null,
+          "audio_files": [],
+          "audio_timeline": null,
+          "backfilled": null,
+          "calendar_event": null,
+          "calendar_event_id": null,
+          "call_id": null,
+          "call_platform": null,
+          "capture_coverage": null,
+          "capture_evidence": {
+            "capability": "unknown",
+            "coverage": "unknown",
+            "origin": "sync_vad",
+            "reason": "missing_source_position",
+            "version": 1
+          },
+          "capture_group": null,
+          "capture_time_trust": null,
+          "capture_timezone": null,
+          "client_device_id": "fixture-device",
+          "client_platform": null,
+          "client_processing": null,
+          "clock": null,
+          "content_kind": null,
+          "conversation_audio": null,
+          "created_at": "2023-11-14T22:20:00+00:00",
+          "data_protection_level": "standard",
+          "deferred": false,
+          "discarded": false,
+          "episode_id": null,
+          "excluded_speakers": null,
+          "external_data": null,
+          "finished_at": "2023-11-14T22:20:04.750000+00:00",
+          "folder_id": null,
+          "geolocation": null,
+          "geolocation_scope": null,
+          "home_hidden": null,
+          "home_hidden_reason": null,
+          "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+          "imported": false,
+          "is_call": null,
+          "is_locked": false,
+          "kind": null,
+          "language": "en",
+          "manual_end": null,
+          "meeting_dedup_speech_s": null,
+          "meeting_duration_s": null,
+          "meeting_treatment_eligible": false,
+          "meeting_treatment_reason": null,
+          "other_participants_location": null,
+          "outline_kind": null,
+          "photos": [],
+          "plugins_results": [],
+          "private_cloud_sync_enabled": false,
+          "processing_conversation_id": null,
+          "processing_memory_id": null,
+          "processing_state": null,
+          "record_audio_partial": null,
+          "recorded_end": null,
+          "recorded_start": null,
+          "recording": null,
+          "recording_pieces": null,
+          "screenshot_sharing_enabled": true,
+          "source": "omi",
+          "speaker_resolution": null,
+          "starred": false,
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "status": "completed",
+          "structured": {
+            "action_items": [],
+            "category": "other",
+            "emoji": "💬",
+            "events": [],
+            "overview": "",
+            "sections": [],
+            "title": "Remember the quarterly planning discussion.",
+            "title_provenance": "server_minimum"
+          },
+          "suggested_summarization_apps": [],
+          "summary_covers_through": null,
+          "summary_retryable": null,
+          "sync_content_revision": null,
+          "sync_relevance": null,
+          "tile_state": null,
+          "title_locked": null,
+          "transcript_segments": [
+            {
+              "end": 4.75,
+              "id": "15e7d357-4d6b-5996-b760-cd0c4c05cba4",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-restore-pending",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 2,
+              "speaker_id_scope": "final:batch:record-restore-pending",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "transcript_segments_compressed": false,
+          "updated_at": null,
+          "user_corrections": [],
+          "user_overview": null,
+          "uses_custom_stt": false,
+          "v3_derived": null,
+          "v3_manual_cut_at": null,
+          "v3_process_pending": null,
+          "v3_recording_ids": null,
+          "v3_rewrites": null,
+          "visibility": "private"
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "discarded": true,
+                "finished_at": "2023-11-14T22:20:05+00:00",
+                "has_content": true,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "relevance_decision": {
+                  "decided_by": "rule",
+                  "verdict": "discard"
+                },
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": [
+                  {
+                    "end": 4.75,
+                    "id": "15e7d357-4d6b-5996-b760-cd0c4c05cba4",
+                    "is_user": false,
+                    "person_id": null,
+                    "provider_speaker": {
+                      "id": 2,
+                      "provider": "parakeet",
+                      "scope": "final:batch:record-restore-pending",
+                      "timing_store": "batch"
+                    },
+                    "speaker": "SPEAKER_02",
+                    "speaker_id": 5,
+                    "speaker_id_scope": "final:batch:record-restore-pending",
+                    "speaker_identity_status": "no_match",
+                    "speaker_label_source": null,
+                    "speaker_match_source": "batch_pyannote",
+                    "speech_profile_processed": true,
+                    "start": 1.25,
+                    "stt_provider": "parakeet",
+                    "text": "Remember the quarterly planning discussion.",
+                    "translations": []
+                  }
+                ]
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [
+            {
+              "end": 4.75,
+              "id": "15e7d357-4d6b-5996-b760-cd0c4c05cba4",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-restore-pending",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-restore-pending",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "Transcript": [
+            {
+              "end": 4.75,
+              "id": "15e7d357-4d6b-5996-b760-cd0c4c05cba4",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-restore-pending",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-restore-pending",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ]
+        },
+        "Firestore": {
+          "reads": 5,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "start": 1700000400,
+              "whole_native_record": true
+            },
+            "_batch_require_live_target": true,
+            "app_id": null,
+            "apps_results": [],
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "audio_files": [],
+            "audio_timeline": null,
+            "backfilled": null,
+            "calendar_event": null,
+            "calendar_event_id": null,
+            "call_id": null,
+            "call_platform": null,
+            "capture_coverage": null,
+            "capture_evidence": {
+              "capability": "unknown",
+              "coverage": "unknown",
+              "origin": "sync_vad",
+              "reason": "missing_source_position",
+              "version": 1
+            },
+            "capture_group": null,
+            "capture_time_trust": null,
+            "capture_timezone": null,
+            "client_device_id": "fixture-device",
+            "client_platform": null,
+            "client_processing": null,
+            "clock": "imported",
+            "content_kind": null,
+            "conversation_audio": null,
+            "created_at": "2023-11-14T22:20:00+00:00",
+            "data_protection_level": "standard",
+            "deferred": false,
+            "discarded": false,
+            "episode_id": null,
+            "excluded_speakers": null,
+            "external_data": null,
+            "finished_at": "2023-11-14T22:20:04.750000+00:00",
+            "folder_id": null,
+            "geolocation": null,
+            "geolocation_scope": null,
+            "home_hidden": null,
+            "home_hidden_reason": null,
+            "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+            "imported": false,
+            "is_call": null,
+            "is_locked": false,
+            "kind": null,
+            "language": "en",
+            "manual_end": null,
+            "meeting_dedup_speech_s": null,
+            "meeting_duration_s": null,
+            "meeting_treatment_eligible": false,
+            "meeting_treatment_reason": null,
+            "other_participants_location": null,
+            "outline_kind": null,
+            "photos": [],
+            "plugins_results": [],
+            "private_cloud_sync_enabled": false,
+            "processing_conversation_id": null,
+            "processing_memory_id": null,
+            "processing_state": null,
+            "record_audio_partial": null,
+            "recorded_end": "2023-11-14T22:20:04.750000+00:00",
+            "recorded_start": "2023-11-14T22:20:01.250000+00:00",
+            "recording": null,
+            "recording_pieces": null,
+            "screenshot_sharing_enabled": true,
+            "source": "omi",
+            "speaker_resolution": null,
+            "starred": false,
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "status": "completed",
+            "structured": {
+              "action_items": [],
+              "category": "other",
+              "emoji": "💬",
+              "events": [],
+              "overview": "",
+              "sections": [],
+              "title": "Remember the quarterly planning discussion.",
+              "title_provenance": "server_minimum"
+            },
+            "suggested_summarization_apps": [],
+            "summary_covers_through": null,
+            "summary_retryable": null,
+            "sync_content_revision": null,
+            "sync_relevance": null,
+            "tile_state": null,
+            "title_locked": null,
+            "transcript_segments": [
+              {
+                "end": 4.75,
+                "id": "15e7d357-4d6b-5996-b760-cd0c4c05cba4",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 2,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-restore-pending",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_02",
+                "speaker_id": 2,
+                "speaker_id_scope": "final:batch:record-restore-pending",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 1.25,
+                "stt_provider": "parakeet",
+                "text": "Remember the quarterly planning discussion.",
+                "translations": []
+              }
+            ],
+            "transcript_segments_compressed": false,
+            "updated_at": null,
+            "user_corrections": [],
+            "user_overview": null,
+            "uses_custom_stt": false,
+            "v3_derived": null,
+            "v3_manual_cut_at": null,
+            "v3_process_pending": null,
+            "v3_recording_ids": null,
+            "v3_rewrites": null,
+            "visibility": "private"
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "discarded": true,
+              "finished_at": "2023-11-14T22:20:05+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "relevance_decision": {
+                "decided_by": "rule",
+                "verdict": "discard"
+              },
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": [
+                {
+                  "end": 4.5,
+                  "id": "provisional-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 1.5,
+                  "text": "Remember the quarterly planing discussion"
+                }
+              ]
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "start": 1700000400,
+          "whole_native_record": true
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-restore-pending",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  },
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": false,
+      "SegmentIDs": [
+        "record-automatic-discard-revived"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-automatic-discard-revived",
+    "Obligations": [
+      {
+        "registration_origin": "record"
+      }
+    ],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": [
+          {
+            "end": 5,
+            "speaker": "SPEAKER_02",
+            "start": 1
+          }
+        ]
+      },
+      "language": "en",
+      "words": [
+        {
+          "timestamp": [
+            1.25,
+            4.75
+          ],
+          "word": "Remember the quarterly planning discussion."
+        }
+      ],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "app_id": null,
+          "apps_results": [],
+          "arrival_at": null,
+          "audio_files": [],
+          "audio_timeline": null,
+          "backfilled": null,
+          "calendar_event": null,
+          "calendar_event_id": null,
+          "call_id": null,
+          "call_platform": null,
+          "capture_coverage": null,
+          "capture_evidence": {
+            "capability": "unknown",
+            "coverage": "unknown",
+            "origin": "sync_vad",
+            "reason": "missing_source_position",
+            "version": 1
+          },
+          "capture_group": null,
+          "capture_time_trust": null,
+          "capture_timezone": null,
+          "client_device_id": "fixture-device",
+          "client_platform": null,
+          "client_processing": null,
+          "clock": null,
+          "content_kind": null,
+          "conversation_audio": null,
+          "created_at": "2023-11-14T22:20:00+00:00",
+          "data_protection_level": "standard",
+          "deferred": false,
+          "discarded": false,
+          "episode_id": null,
+          "excluded_speakers": null,
+          "external_data": null,
+          "finished_at": "2023-11-14T22:20:04.750000+00:00",
+          "folder_id": null,
+          "geolocation": null,
+          "geolocation_scope": null,
+          "home_hidden": null,
+          "home_hidden_reason": null,
+          "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+          "imported": false,
+          "is_call": null,
+          "is_locked": false,
+          "kind": null,
+          "language": "en",
+          "manual_end": null,
+          "meeting_dedup_speech_s": null,
+          "meeting_duration_s": null,
+          "meeting_treatment_eligible": false,
+          "meeting_treatment_reason": null,
+          "other_participants_location": null,
+          "outline_kind": null,
+          "photos": [],
+          "plugins_results": [],
+          "private_cloud_sync_enabled": false,
+          "processing_conversation_id": null,
+          "processing_memory_id": null,
+          "processing_state": null,
+          "record_audio_partial": null,
+          "recorded_end": null,
+          "recorded_start": null,
+          "recording": null,
+          "recording_pieces": null,
+          "screenshot_sharing_enabled": true,
+          "source": "omi",
+          "speaker_resolution": null,
+          "starred": false,
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "status": "completed",
+          "structured": {
+            "action_items": [],
+            "category": "other",
+            "emoji": "💬",
+            "events": [],
+            "overview": "",
+            "sections": [],
+            "title": "Remember the quarterly planning discussion.",
+            "title_provenance": "server_minimum"
+          },
+          "suggested_summarization_apps": [],
+          "summary_covers_through": null,
+          "summary_retryable": null,
+          "sync_content_revision": null,
+          "sync_relevance": null,
+          "tile_state": null,
+          "title_locked": null,
+          "transcript_segments": [
+            {
+              "end": 4.75,
+              "id": "eecb8455-b547-5c11-9e9e-1212f7372907",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-automatic-discard-revived",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 2,
+              "speaker_id_scope": "final:batch:record-automatic-discard-revived",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "transcript_segments_compressed": false,
+          "updated_at": null,
+          "user_corrections": [],
+          "user_overview": null,
+          "uses_custom_stt": false,
+          "v3_derived": null,
+          "v3_manual_cut_at": null,
+          "v3_process_pending": null,
+          "v3_recording_ids": null,
+          "v3_rewrites": null,
+          "visibility": "private"
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "discarded": false,
+                "finished_at": "2023-11-14T22:20:05+00:00",
+                "has_content": true,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "relevance_decision": null,
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "summary_title_provenance": "server_minimum",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": [
+                  {
+                    "end": 4.75,
+                    "id": "eecb8455-b547-5c11-9e9e-1212f7372907",
+                    "is_user": false,
+                    "person_id": null,
+                    "provider_speaker": {
+                      "id": 2,
+                      "provider": "parakeet",
+                      "scope": "final:batch:record-automatic-discard-revived",
+                      "timing_store": "batch"
+                    },
+                    "speaker": "SPEAKER_02",
+                    "speaker_id": 5,
+                    "speaker_id_scope": "final:batch:record-automatic-discard-revived",
+                    "speaker_identity_status": "no_match",
+                    "speaker_label_source": null,
+                    "speaker_match_source": "batch_pyannote",
+                    "speech_profile_processed": true,
+                    "start": 1.25,
+                    "stt_provider": "parakeet",
+                    "text": "Remember the quarterly planning discussion.",
+                    "translations": []
+                  }
+                ]
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [
+            {
+              "end": 4.75,
+              "id": "eecb8455-b547-5c11-9e9e-1212f7372907",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-automatic-discard-revived",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-automatic-discard-revived",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ],
+          "Transcript": [
+            {
+              "end": 4.75,
+              "id": "eecb8455-b547-5c11-9e9e-1212f7372907",
+              "is_user": false,
+              "person_id": null,
+              "provider_speaker": {
+                "id": 2,
+                "provider": "parakeet",
+                "scope": "final:batch:record-automatic-discard-revived",
+                "timing_store": "batch"
+              },
+              "speaker": "SPEAKER_02",
+              "speaker_id": 5,
+              "speaker_id_scope": "final:batch:record-automatic-discard-revived",
+              "speaker_identity_status": "no_match",
+              "speaker_label_source": null,
+              "speaker_match_source": "batch_pyannote",
+              "speech_profile_processed": true,
+              "start": 1.25,
+              "stt_provider": "parakeet",
+              "text": "Remember the quarterly planning discussion.",
+              "translations": []
+            }
+          ]
+        },
+        "Firestore": {
+          "reads": 5,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "start": 1700000400,
+              "whole_native_record": true
+            },
+            "_batch_require_live_target": true,
+            "app_id": null,
+            "apps_results": [],
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "audio_files": [],
+            "audio_timeline": null,
+            "backfilled": null,
+            "calendar_event": null,
+            "calendar_event_id": null,
+            "call_id": null,
+            "call_platform": null,
+            "capture_coverage": null,
+            "capture_evidence": {
+              "capability": "unknown",
+              "coverage": "unknown",
+              "origin": "sync_vad",
+              "reason": "missing_source_position",
+              "version": 1
+            },
+            "capture_group": null,
+            "capture_time_trust": null,
+            "capture_timezone": null,
+            "client_device_id": "fixture-device",
+            "client_platform": null,
+            "client_processing": null,
+            "clock": "imported",
+            "content_kind": null,
+            "conversation_audio": null,
+            "created_at": "2023-11-14T22:20:00+00:00",
+            "data_protection_level": "standard",
+            "deferred": false,
+            "discarded": false,
+            "episode_id": null,
+            "excluded_speakers": null,
+            "external_data": null,
+            "finished_at": "2023-11-14T22:20:04.750000+00:00",
+            "folder_id": null,
+            "geolocation": null,
+            "geolocation_scope": null,
+            "home_hidden": null,
+            "home_hidden_reason": null,
+            "id": "d1f0adba-42f9-5e13-8074-38ad366ae0d5",
+            "imported": false,
+            "is_call": null,
+            "is_locked": false,
+            "kind": null,
+            "language": "en",
+            "manual_end": null,
+            "meeting_dedup_speech_s": null,
+            "meeting_duration_s": null,
+            "meeting_treatment_eligible": false,
+            "meeting_treatment_reason": null,
+            "other_participants_location": null,
+            "outline_kind": null,
+            "photos": [],
+            "plugins_results": [],
+            "private_cloud_sync_enabled": false,
+            "processing_conversation_id": null,
+            "processing_memory_id": null,
+            "processing_state": null,
+            "record_audio_partial": null,
+            "recorded_end": "2023-11-14T22:20:04.750000+00:00",
+            "recorded_start": "2023-11-14T22:20:01.250000+00:00",
+            "recording": null,
+            "recording_pieces": null,
+            "screenshot_sharing_enabled": true,
+            "source": "omi",
+            "speaker_resolution": null,
+            "starred": false,
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "status": "completed",
+            "structured": {
+              "action_items": [],
+              "category": "other",
+              "emoji": "💬",
+              "events": [],
+              "overview": "",
+              "sections": [],
+              "title": "Remember the quarterly planning discussion.",
+              "title_provenance": "server_minimum"
+            },
+            "suggested_summarization_apps": [],
+            "summary_covers_through": null,
+            "summary_retryable": null,
+            "sync_content_revision": null,
+            "sync_relevance": null,
+            "tile_state": null,
+            "title_locked": null,
+            "transcript_segments": [
+              {
+                "end": 4.75,
+                "id": "eecb8455-b547-5c11-9e9e-1212f7372907",
+                "is_user": false,
+                "person_id": null,
+                "provider_speaker": {
+                  "id": 2,
+                  "provider": "parakeet",
+                  "scope": "final:batch:record-automatic-discard-revived",
+                  "timing_store": "batch"
+                },
+                "speaker": "SPEAKER_02",
+                "speaker_id": 2,
+                "speaker_id_scope": "final:batch:record-automatic-discard-revived",
+                "speaker_identity_status": "no_match",
+                "speaker_label_source": null,
+                "speaker_match_source": "batch_pyannote",
+                "speech_profile_processed": true,
+                "start": 1.25,
+                "stt_provider": "parakeet",
+                "text": "Remember the quarterly planning discussion.",
+                "translations": []
+              }
+            ],
+            "transcript_segments_compressed": false,
+            "updated_at": null,
+            "user_corrections": [],
+            "user_overview": null,
+            "uses_custom_stt": false,
+            "v3_derived": null,
+            "v3_manual_cut_at": null,
+            "v3_process_pending": null,
+            "v3_recording_ids": null,
+            "v3_rewrites": null,
+            "visibility": "private"
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "discarded": true,
+              "finished_at": "2023-11-14T22:20:05+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "relevance_decision": {
+                "decided_by": "rule",
+                "verdict": "discard"
+              },
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": [
+                {
+                  "end": 4.5,
+                  "id": "provisional-line",
+                  "is_user": false,
+                  "person_id": null,
+                  "speaker": "SPEAKER_00",
+                  "speaker_id": 4,
+                  "speaker_id_scope": "live:fixture",
+                  "start": 1.5,
+                  "text": "Remember the quarterly planing discussion"
+                }
+              ]
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "start": 1700000400,
+          "whole_native_record": true
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-automatic-discard-revived",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  },
+  {
+    "Binding": {
+      "Native": true,
+      "Partial": false,
+      "SegmentIDs": [
+        "record-terminal-empty"
+      ],
+      "TargetID": "record"
+    },
+    "Name": "record-terminal-empty",
+    "Obligations": [],
+    "Payload": {
+      "audio_seconds": 6,
+      "diarization": {
+        "turns": []
+      },
+      "language": "en",
+      "words": [],
+      "words_provider": "parakeet"
+    },
+    "Steps": [
+      {
+        "Built": {
+          "data_protection_level": "standard",
+          "finished_at": "2023-11-14T22:20:06+00:00",
+          "id": "record",
+          "started_at": "2023-11-14T22:20:00+00:00",
+          "transcript_segments": []
+        },
+        "Expected": {
+          "Changes": {
+            "conversations/record": {
+              "Fields": {
+                "client_device_id": "fixture-device",
+                "created_at": "2023-11-14T22:20:00+00:00",
+                "data_protection_level": "standard",
+                "finished_at": "2023-11-14T22:20:06+00:00",
+                "has_content": false,
+                "id": "record",
+                "is_locked": false,
+                "manual_speaker_assignments": {},
+                "record_lane_owner": "batch_live_v1",
+                "record_projection_revision": 2,
+                "record_transcription_empty": {
+                  "pending_generation": [
+                    null,
+                    null
+                  ],
+                  "projection_revision": 2,
+                  "spans": [
+                    {
+                      "end": 1700000406,
+                      "start": 1700000400
+                    }
+                  ],
+                  "version": 1
+                },
+                "source": "omi",
+                "started_at": "2023-11-14T22:20:00+00:00",
+                "status": "completed",
+                "sync_content_revision": 4,
+                "sync_live_target": true,
+                "transcript_segments": []
+              },
+              "Operation": "update"
+            }
+          },
+          "ConversationID": "record",
+          "Created": false,
+          "Survivors": [],
+          "Transcript": []
+        },
+        "Firestore": {
+          "reads": 2,
+          "writes": 1
+        },
+        "Input": {
+          "Incoming": {
+            "_batch_replace_live": {
+              "end": 1700000406,
+              "start": 1700000400,
+              "terminal_empty_outcome": "silence"
+            },
+            "_batch_require_live_target": true,
+            "arrival_at": "2023-11-14T22:36:40+00:00",
+            "clock": "imported",
+            "data_protection_level": "standard",
+            "finished_at": "2023-11-14T22:20:06+00:00",
+            "id": "record",
+            "recorded_end": "2023-11-14T22:20:06+00:00",
+            "recorded_start": "2023-11-14T22:20:00+00:00",
+            "started_at": "2023-11-14T22:20:00+00:00",
+            "transcript_segments": []
+          },
+          "Now": "2023-11-14T22:36:40+00:00",
+          "OwnerID": "synthetic-owner",
+          "Policy": {
+            "ManualEndMarker": true,
+            "RecordedTime": true,
+            "RequireLiveTarget": true,
+            "VendorTurns": true
+          },
+          "Rows": {
+            "conversations/record": {
+              "client_device_id": "fixture-device",
+              "created_at": "2023-11-14T22:20:00+00:00",
+              "data_protection_level": "standard",
+              "finished_at": "2023-11-14T22:20:05+00:00",
+              "id": "record",
+              "is_locked": false,
+              "record_lane_owner": "batch_live_v1",
+              "record_projection_revision": 1,
+              "source": "omi",
+              "started_at": "2023-11-14T22:20:00+00:00",
+              "status": "completed",
+              "sync_content_revision": 3,
+              "transcript_segments": []
+            }
+          },
+          "TargetID": "record"
+        },
+        "PartIndex": 0,
+        "Span": {
+          "end": 1700000406,
+          "start": 1700000400,
+          "terminal_empty_outcome": "silence"
+        }
+      }
+    ],
+    "TerminalEmptyOutcome": "silence",
+    "Unit": {
+      "audio_uri": "encrypted:fixture",
+      "capture_at": 1700000400,
+      "conversation_id": null,
+      "duration_seconds": 6,
+      "owner_id": "synthetic-owner",
+      "priority": 0,
+      "privacy_generation": null,
+      "requires_compute_admission": false,
+      "segment_id": "record-terminal-empty",
+      "shadow": false,
+      "timing_store": "batch",
+      "unit_kind": "conversation"
+    }
+  }
+]

@@ -44,12 +44,12 @@ from utils.product_telemetry import emit_product_event
 from database.batch_pipeline_store import FirestoreStore
 from database.redis_db import create_bounded_redis_client
 from models.conversation import ConversationSpeakers
+from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline.contracts import projection_speech_spans
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.projection_parts import split_result, bounded_projection_words
 from utils.batch_pipeline.projection_segments import projection_segments
-from utils.conversations.final_pass_assignment import assign_words
 from utils.conversations.final_pass_errors import error_details
 from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
@@ -204,6 +204,8 @@ class IncompleteCoverage(ValueError):
 class UnitFailureContext:
     # Keep diagnostic ownership separate from third-party exception objects.
     unit: str | None = None
+    candidate_units: int = 0
+    phase: str = 'read_assembly'
 
 
 @dataclass
@@ -407,6 +409,7 @@ def _units(
     # Bound candidate lookups, including unproved/no-job scopes, before any IO.
     if len(units) > MAX_UNITS:
         raise OverflowError('unit limit')
+    failure_context.candidate_units = len(units)
     read_budget.timeout(3)
     store = FirestoreStore(f'batch_pipeline_{current_stage()}')
     artifacts = artifacts_for(store)
@@ -474,22 +477,22 @@ def decode_unit_evidence(
             reconstructed = {}
             local, mapped, output = None, None, None
             for part, output in parts:
-                segments = projection_segments(part, binding, output, batch_segment_id=unit, policy=policy)
+                mapped = {}
+                segments = projection_segments(
+                    part, binding, output, batch_segment_id=unit, policy=policy, owners=mapped
+                )
                 reconstructed.update((s.id, s) for s in segments)
                 # Projection uses the decoded result clock, which may differ
                 # from admitted metadata by the worker's decode tolerance.
                 local = bounded_projection_words(output['words'], float(output['audio_seconds']))
-                mapped = assign_words(
-                    local, [dict(start=s.start, end=s.end, speaker=s.id) for s in segments if s.end > s.start]
-                )
-                projection_voices = {s.id: s.speaker for s in segments}
-                for word in mapped:
-                    if word['speaker'] is not None and word['timestamp'][1] > word['timestamp'][0]:
+                for index, owner in mapped.items():
+                    word, segment = local[index], segments[owner]
+                    if word['timestamp'][1] > word['timestamp'][0]:
                         words.append(
                             dict(
                                 text=word['word'],
-                                segment_id=word['speaker'],
-                                projection_speaker=(unit, projection_voices[word['speaker']]),
+                                segment_id=segment.id,
+                                projection_speaker=(unit, segment.speaker),
                                 timestamp=[t + (part.capture_at - item.capture_at) for t in word['timestamp']],
                             )
                         )
@@ -653,7 +656,22 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
         return _defer(uid, conversation, requeue, 'deferred_slot_busy')
     failure_context = UnitFailureContext()
     try:
-        return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+        started = time.monotonic()
+        with leaf_timings.capture_downloads() as downloads:
+            try:
+                return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+            except ArtifactReadLimit as error:
+                if error.args == ('artifact read deadline',):
+                    logger.info(
+                        'event=batch_final_pass_artifact_deadline candidate_units=%d download_ms=%.3f '
+                        'download_metadata_ms=%.3f elapsed_ms=%.3f phase=%s',
+                        failure_context.candidate_units,
+                        downloads['download'] * 1000,
+                        downloads['download_metadata'] * 1000,
+                        (time.monotonic() - started) * 1000,
+                        failure_context.phase,
+                    )
+                raise
     except Exception as error:
         if transient_cause(error) is not None:
             final_pass_availability('dependency_unavailable')
@@ -698,6 +716,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         uid, conversation, read_budget, deadline=deadline, diagnostics=diagnostics, failure_context=failure_context
     )
     pcm, words, checks = _assemble(stream)
+    failure_context.phase = 'post_assembly'
     stored = {s.id: s for s in conversation.transcript_segments}
     covered = {s.id for s in conversation.transcript_segments if batch_unit_scope(s) and s.end > s.start}
     words[:] = (w for w in words if w['segment_id'] in covered)
@@ -764,8 +783,10 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         )
     if outcome.get('naming_outcome') == 'incompatible_space':
         return record_final_pass_failure('failed_incompatible_space')
+    failure_context.phase = 'revalidate'
     if not all(check() for check in checks) or not final_pass_enabled_for(uid, conversation.transcript_segments):
         return record_final_pass_failure('failed_revoked')
+    failure_context.phase = 'post_assembly'
     labels_by_voice = {s.speaker: s for s in passed if s.speaker is not None}
     by_segment = {}
     for word in outcome['assignments']:

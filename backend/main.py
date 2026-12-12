@@ -48,8 +48,6 @@ from utils.observability import listen_rollout
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
-from config.batch_pipeline import projection_pump_enabled
-from config.process_role import ProcessRole, SERVING_ENV, startup_process_role
 from database.batch_account_authority import ErasedAccountMutationRefused
 from routers import messaging  # also used directly for the adapter runtime below
 from routers.listen.registry import proactive_message_dispatcher
@@ -230,10 +228,6 @@ def _run_fsr_loop(loop_name, callback, interval_seconds):
     from database.firestore_read_origin import read_origin
     from database.durable_queue_age import withdraw_queue_oldest_ready_ages
     from utils.other.fsr_leader_lease import loop_lease
-    from config.process_role import is_projection_pump_process
-
-    if is_projection_pump_process():
-        return {}  # A projection pump never takes a reconciler lease (config/process_role.py).
 
     def attributed():
         with read_origin(f'job:{loop_name}'):
@@ -250,6 +244,7 @@ install_loop_lease_sigterm_handler()
 
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
+from utils.listen_finalization_local import drain_local_byok_finalizations
 
 install_drain_signal_marker()
 
@@ -260,12 +255,10 @@ async def startup_event():
     from database.pinecone_partition_state import start_mutations, drain_mutations
     from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
-    # OMI_PROCESS_ROLE=projection_pump keeps only the pump's set; an unknown role fails here.
-    full = startup_process_role() is ProcessRole.ALL
     directory = worker_directory()
     if directory:
-        if not full or projection_pump_enabled() or os.environ.get(SERVING_ENV, '').strip().lower() == 'true':
-            raise RuntimeError('The backend-sync two-worker profile requires the batch pump and serving loops off')
+        if os.environ.get('BATCH_PIPELINE_SERVING_ENABLED', '').strip().lower() == 'true':
+            raise RuntimeError('The backend-sync two-worker profile requires the batch serving loops off')
         # Starlette's sync work and asyncio.to_thread use independent pools.
         limiter = current_default_thread_limiter()
         limiter.total_tokens = worker_budget(int(limiter.total_tokens))
@@ -274,10 +267,9 @@ async def startup_event():
                 name='event_loop_default', max_workers=min(32, (os.cpu_count() or 1) + 4), thread_name_prefix='asyncio'
             )
         )
-    if full:
-        start_mutations()
-        app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
-        app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
+    start_mutations()
+    app.state.pinecone_restore_signal = install_shutdown_drain(drain_mutations)
+    app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     register_device_signal_metrics()
     install_month_shadow()
     if directory:
@@ -290,20 +282,17 @@ async def startup_event():
     if listen_rollout.ENABLED:
         start_background_task(listen_rollout.refresh_forever(), name='listen_rollout_accounting')
     start_background_task(refresh_stt_cap_cohort_forever(), name='stt_cap_cohort_refresh')
-    if full:
-        start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')
-        from utils.held_content_cohort import refresh_held_content_cohort_forever
+    start_background_task(live_stt_health.refresh_forever(), name='live_stt_fleet_health')
+    from utils.held_content_cohort import refresh_held_content_cohort_forever
 
-        start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
-        batch_pressure.start_from_env()
+    start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
+    batch_pressure.start_from_env()
     app.state.batch_pipeline_serving = start_serving_from_env()
-    if full and not directory:
+    if not directory:
         start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
-    if not full:
-        return
     if directory:
         from utils.sync.worker_maintenance import run_instance_maintenance
 
@@ -648,6 +637,7 @@ async def shutdown_event():
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
     await drain_on_shutdown(drain_mutations)
+    await drain_local_byok_finalizations()
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
 

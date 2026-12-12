@@ -10,3 +10,13 @@ meters returned documents and counts at least one read per query attempt.
 | A page contains projected, filtered rows from exactly one child collection. Ordered values and relative document paths form a stable cursor, including ties. | `TestTxScanChildrenPagesWithinTheOwnerAndProjectsFields` |
 | The parent must belong to the fenced owner. Root scans, foreign cursors, unprojected scans, and limits outside 1–500 are refused. | `TestTxScanChildrenRefusesInvalidScopesAndBounds` |
 | Discovery runs in the write transaction. A conflicting write to a scanned document causes Firestore to retry the transaction. | `TestTxScanChildrenRetriesWhenAScannedDocumentChanges` |
+
+# Fenced reads
+
+`Store.FencedRead` runs a read-only transaction that first reads the owner's deletion marker.
+It returns `ErrOwnerDeleting` before the callback runs when the marker forbids access, an
+error when the marker cannot be read, and takes no locks. A write inside it fails.
+
+| Rule | Test |
+| --- | --- |
+| Reads see documents only while the marker allows; a deleting owner is refused before the callback; a write fails and does not land; an ended guard is refused. | `TestFencedReadSeesDocumentsOnlyWhileTheMarkerAllowsAndNeverWrites` |
