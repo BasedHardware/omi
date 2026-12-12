@@ -1622,25 +1622,24 @@ def get_conversations(
                 cursor_page=page,
                 **budget_kwargs,
             )
-            has_more = len(conversations) > limit
+            over = len(conversations) > limit
+            # A long hidden run can end the read short while more rows remain (page['has_more']).
+            has_more = over or page.get('has_more') is True
             # `offset` counts storage rows and hidden rows are storage rows, so advance by the rows the
             # read consumed, not by the rows shown. The lookahead row was consumed but is not returned.
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
-                offset_advance = storage_rows - (1 if has_more else 0)
+                offset_advance = storage_rows - (1 if over else 0)
             conversations = conversations[:limit]
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
+        advance = len(conversations) if offset_advance is None else offset_advance
         pagination_headers(
             response,
             limit=limit,
             has_more=has_more,
-            next_offset=(
-                offset + (len(conversations) if offset_advance is None else offset_advance)
-                if next_cursor is None and conversations
-                else None
-            ),
+            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
             next_cursor=next_cursor,
         )
 
