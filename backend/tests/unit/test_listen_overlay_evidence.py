@@ -396,19 +396,24 @@ def test_rendered_key_union_includes_removed_and_added_keys():
 
 @pytest.mark.parametrize('references', [False, True, 'image-only', 'digest', 'observed'])
 @pytest.mark.parametrize(
-    'fault',
+    'fault, break_glass_lock',
     [
-        None,
-        'live-movement',
-        'wrong-source',
-        'wrong-image',
-        'wrong-attempt',
-        'helm-movement',
-        'missing-runtime',
-        'foreign-image-reference',
+        (None, 'false'),
+        (None, False),
+        ('dispatch-binding', True),
+        ('dispatch-binding', 0),
+        ('live-movement', 'false'),
+        ('wrong-source', 'false'),
+        ('wrong-image', 'false'),
+        ('wrong-attempt', 'false'),
+        ('helm-movement', 'false'),
+        ('missing-runtime', 'false'),
+        ('foreign-image-reference', 'false'),
     ],
 )
-def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(tmp_path, fault, references):
+def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(
+    tmp_path, fault, break_glass_lock, references
+):
     digest_only = references == 'digest'
     observed = references == 'observed'
     image_only = references in {'image-only', 'digest', 'observed'}
@@ -572,6 +577,7 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
         del req['bindings']['runtime_manifest_sha256']
     # The digest input is not one of the bound dispatch inputs: it may only repeat the request's image.
     event = json.loads(event_file.read_text())
+    event['inputs']['break_glass_lock'] = break_glass_lock
     event['inputs']['image_reference'] = (
         'gcr.io/based-hardware/backend@sha256:' + '9' * 64
         if fault == 'foreign-image-reference'
@@ -592,7 +598,8 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
         evidence, 'serving_pods', return_value={'pod': 'bound'}
     ) as pods:
         if fault:
-            with pytest.raises(evidence.Refused):
+            match = '^dispatch_binding$' if fault == 'dispatch-binding' else None
+            with pytest.raises(evidence.Refused, match=match):
                 evidence.produce(req, reader, environment, tmp_path, private_file, overrides, 200)
         else:
             result = evidence.produce(req, reader, environment, tmp_path, private_file, overrides, 200)

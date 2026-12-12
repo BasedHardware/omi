@@ -225,7 +225,11 @@ def finish(store, group, targets, now):
                 # now rather than relying on expiry to run a second time.
                 from utils.batch_pipeline.retention import RECEIPT_RETENTION, ARTIFACT_RETENTION
 
-                artifact['cleanup_after'] = completed['expires_at'] - RECEIPT_RETENTION + ARTIFACT_RETENTION
+                # Never behind the clock: cleanup scans forward from a moving bound (SCA-8001).
+                artifact['cleanup_after'] = max(
+                    completed['expires_at'] - RECEIPT_RETENTION + ARTIFACT_RETENTION,
+                    datetime.fromtimestamp(now, timezone.utc),
+                )
             tx.put('artifacts', artifact_key, artifact)
             source = tx.get('coalesce_sources', source_id)
             source['expires_at'] = datetime.fromtimestamp(now, timezone.utc) + timedelta(days=45)

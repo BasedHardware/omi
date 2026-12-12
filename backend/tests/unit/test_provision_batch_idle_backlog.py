@@ -74,20 +74,20 @@ def provisioner(monkeypatch):
 @pytest.fixture
 def scenario(provisioner, tmp_path):
     p = provisioner
-    desired = p.source_definitions(p.RULES)
+    desired, canaries = p.source_definitions(p.RULES)
     previous = desired[PROMOTED] | {'title': 'Original promoted alert', 'provenance': 'api', 'id': 17}
     neighbor = desired[HUMAN] | {'uid': 'neighbor', 'provenance': 'api', 'id': 18}
-    source = p.load_rules(p.RULES)
-    canaries = {uid: source[uid] for uid in p.CANARY_UIDS}
     api = FakeGrafana(canaries | {PROMOTED: previous, 'neighbor': neighbor})
     path = tmp_path / 'idle-backlog.json'
     identity = p.snapshot_identity('a' * 40, '123')
-    return SimpleNamespace(p=p, api=api, desired=desired, path=path, identity=identity, previous=previous)
+    return SimpleNamespace(
+        p=p, api=api, desired=desired, path=path, identity=identity, previous=previous, canaries=canaries
+    )
 
 
 def capture(scenario):
     s = scenario
-    s.p.prepare(s.api, s.desired, s.path, s.identity)
+    s.p.prepare(s.api, s.desired, s.path, s.identity, canaries=s.canaries)
     return s.p.load_snapshot(s.path, s.identity)
 
 
@@ -303,13 +303,59 @@ def test_prepare_refuses_invalid_live_datasource_canary(scenario, change):
     assert not s.api.writes
 
 
-def test_prepare_refuses_failed_datasource_probe(scenario):
+@pytest.mark.parametrize(
+    'case,expected_error',
+    [
+        ('matching', None),
+        ('drift', 'expected an active, source-matching datasource canary'),
+        ('missing', 'datasource canary is missing from the pinned rules export'),
+        ('failed-probe', 'query failed'),
+    ],
+)
+def test_prepare_cli_checks_canaries_from_pinned_export(scenario, tmp_path, monkeypatch, capsys, case, expected_error):
     s = scenario
-    s.api.query_sample = None
-    with pytest.raises(ValueError, match='omi-datasource-prometheus: query failed'):
-        capture(s)
-    assert ('POST', DATASOURCE_QUERY) in s.api.calls
-    assert not s.path.exists()
+    uid = s.p.CANARY_UIDS[0]
+    pinned = tmp_path / 'monitoring'
+    shutil.copytree(s.p.RULES.parent / 'alerts', pinned / 'alerts')
+    export = pinned / s.p.RULES.name
+    shutil.copyfile(s.p.RULES, export)
+    pinned_title = 'Pinned datasource canary'
+    for path in (export, pinned / 'alerts' / 'datasource-health.json'):
+        rules = json.loads(path.read_text())
+        canary = next(rule for rule in rules if rule['uid'] == uid)
+        if case == 'missing':
+            rules.remove(canary)
+        else:
+            canary['title'] = pinned_title
+        path.write_text(json.dumps(rules))
+    if case in ('matching', 'failed-probe'):
+        s.api.live[uid]['title'] = pinned_title
+    if case == 'failed-probe':
+        s.api.query_sample = None
+    monkeypatch.setattr(s.p, 'Grafana', lambda *_: s.api)
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'test-token')
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        [
+            'provision_batch_idle_backlog.py',
+            'prepare',
+            '--rules-file',
+            str(export),
+            '--backup-file',
+            str(s.path),
+            '--source-sha',
+            s.identity['source_sha'],
+            '--source-run-id',
+            s.identity['source_run_id'],
+        ],
+    )
+
+    assert s.p.main() == (1 if expected_error else 0)
+    if expected_error:
+        assert f'{uid}: {expected_error}' in capsys.readouterr().err
+    assert s.path.exists() == (expected_error is None)
+    assert (('POST', DATASOURCE_QUERY) in s.api.calls) == (case in ('matching', 'failed-probe'))
     assert not s.api.writes
 
 

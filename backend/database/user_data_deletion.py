@@ -30,7 +30,12 @@ from database.memory_collections import RELEASED_MEMORY_CHANGE_HEAD
 from database.people_generation import generation_ref
 from database import transcript_multipart
 from database.staged_promote_cache import invalidate_around_write
-from database.apps import apps_collection, PUBLIC_APPROVED_APPS_CACHE_KEY, search_apps_db
+from database.apps import (
+    apps_collection,
+    invalidate_public_approved_apps_cache,
+    PUBLIC_APPROVED_APPS_CACHE_KEY,
+    search_apps_db,
+)
 from database.redis_db import delete_app_cache_by_id, delete_generic_cache
 from utils.observability import speaker_evidence_erasure as metrics
 
@@ -133,7 +138,6 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
     cohort_ref.delete()
     # Creator-owned marketplace apps live outside users/{uid}; remove their
     # nested API keys/reviews too so final and immediate erasure share parity.
-    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
     for app in search_apps_db(uid, my_apps=True):
         app_id = app.get('id')
         if not isinstance(app_id, str) or not app_id:
@@ -143,6 +147,15 @@ def purge_user_subtree(uid: str, client: Any, delete_collection: Callable) -> di
             delete_collection(subcollection, client=client)
         app_ref.delete()
         delete_app_cache_by_id(app_id)
+    # After the deletes, so a concurrent reader cannot refill a catalog that still lists these apps.
+    # The shared invalidator also drops process copies here and on every other instance; the legacy
+    # key is for revisions that predate the compressed copy. Cache trouble never fails the wipe:
+    # the copies expire on their own TTL.
+    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
+    try:
+        invalidate_public_approved_apps_cache()
+    except Exception as e:
+        logger.warning(f"Public app catalog invalidation failed during account deletion: {e}")
     atomic_root = account_authority_writer_enabled()
     root_exists = user_ref.get().exists
 

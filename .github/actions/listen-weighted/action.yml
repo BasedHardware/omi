@@ -1,5 +1,0 @@
-name: Run the weighted Listen rollout
-description: Give the rollout process the Actions runtime used to upload stage requests.
-runs:
-  using: node24
-  main: index.js

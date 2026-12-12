@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from database import batch_pipeline_purge, user_data_deletion
 from utils.other import storage
@@ -91,6 +91,80 @@ def test_erasure_never_deletes_another_owners_object(artifacts):
     assert 'chunks/other/cap-held/foreign.enc' in objects
     snapshot.reference.delete.assert_not_called()
     snapshot.reference.set.assert_not_called()
+
+
+class _VersionedBucket:
+    """GCS with object versioning: a delete without a generation only makes the live copy noncurrent."""
+
+    def __init__(self, generations):
+        self.live = {(name, generation): live for name, generation, live in generations}
+        self.deletes = []
+        self.vanish_on_list = None
+
+    def blob(self, name):
+        return SimpleNamespace(name=name, delete=lambda **kwargs: self._delete(name, None, **kwargs))
+
+    def list_blobs(self, *, prefix, versions=False):
+        listed = [
+            SimpleNamespace(
+                name=name,
+                generation=generation,
+                delete=lambda name=name, generation=generation, **kwargs: self._delete(name, generation, **kwargs),
+            )
+            for (name, generation), live in sorted(self.live.items())
+            if name.startswith(prefix) and (versions or live)
+        ]
+        # Another eraser removes this generation between our listing and delete.
+        self.live.pop(self.vanish_on_list, None)
+        return listed
+
+    def _delete(self, name, generation, if_generation_match=None):
+        self.deletes.append((name, generation, if_generation_match))
+        if generation is None:
+            current = [key for key, live in self.live.items() if key[0] == name and live]
+            if not current:
+                raise NotFound('synthetic missing object')
+            self.live[current[0]] = False
+            return
+        if (name, generation) not in self.live:
+            raise NotFound('synthetic missing generation')
+        if if_generation_match is not None and if_generation_match != generation:
+            raise PreconditionFailed('synthetic generation mismatch')
+        del self.live[(name, generation)]
+
+
+@pytest.mark.parametrize('version', [3, 4])
+def test_erasure_deletes_every_stored_generation_not_only_the_live_copy(monkeypatch, version):
+    prefix = 'chunks/synthetic/cap-held/'
+    row = {
+        'live_custody_version': version,
+        'audio_path': prefix + 'source.enc',
+        'metadata_path': prefix + 'metadata.enc',
+        'piece_plan': {'piece': {'audio_path': prefix + 'frozen.enc'}},
+    }
+    sibling = prefix + 'source.enc.retry'
+    bucket = _VersionedBucket(
+        [
+            (prefix + 'source.enc', 1, False),
+            (prefix + 'source.enc', 2, True),
+            (prefix + 'metadata.enc', 3, True),
+            # Already hidden by an earlier plain delete; only versioned listing finds it.
+            (prefix + 'frozen.enc', 4, False),
+            (sibling, 5, False),
+            (sibling, 6, True),
+        ]
+    )
+    bucket.vanish_on_list = (prefix + 'metadata.enc', 3)
+    monkeypatch.setattr(recovery.cap_hold, 'get_private_cloud_sync_bucket', lambda: bucket)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _bucket: True)
+    reference = Mock()
+    reference.get.return_value.to_dict.side_effect = lambda: dict(row)
+
+    recovery._erase('synthetic', SimpleNamespace(reference=reference), row)
+
+    assert set(bucket.live) == {(sibling, 5), (sibling, 6)}
+    assert all(generation is not None and match == generation for _, generation, match in bucket.deletes)
+    assert not any(name == sibling for name, _, _ in bucket.deletes)
 
 
 def test_account_storage_purge_covers_held_orphans_and_preserves_neighbour(monkeypatch):

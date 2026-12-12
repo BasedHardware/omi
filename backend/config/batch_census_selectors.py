@@ -480,7 +480,7 @@ EXCEPTIONS: dict[str, SelectorException] = {
         32,
         'serving recovery tick',
         'Use native due seal repair clock',
-        '3d1a55e35828c27c9b23d4a86901a6b69b4f740b5bf043b36a468e50ff019d34',
+        'a47997770fc19dd5b18b8ee00855874ce558bc426cfed565097269115b95a08b',
     ),
     'utils.processing_backlog_worker._page': _legacy(
         'Hold cursor advances under a bounded recovery budget',

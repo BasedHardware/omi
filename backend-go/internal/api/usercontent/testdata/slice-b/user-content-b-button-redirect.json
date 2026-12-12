@@ -1,0 +1,56 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [
+      {
+        "lane": "devwebhook.button_event",
+        "match": {
+          "method": "POST",
+          "path": "/events",
+          "query": {
+            "uid": "uid-test-users"
+          }
+        },
+        "respond": {
+          "json": {},
+          "status": 302
+        }
+      }
+    ],
+    "redis": {
+      "users:uid-test-users:developer:webhook:WebhookType.button_event": "https://webhook.example.test/events",
+      "users:uid-test-users:developer:webhook_status:WebhookType.button_event": "true"
+    },
+    "redis_observe": [
+      "users:uid-test-users:developer:webhook_status:WebhookType.button_event"
+    ]
+  },
+  "id": "user-content-b-button-redirect",
+  "normalize": [],
+  "rules": [
+    "user-content.button-event"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "button_event": "double_tap",
+      "device_id": "synthetic-device",
+      "event_id": "248396fc-2c80-413b-a6f8-ed4693cc1295",
+      "session_id": "synthetic-session",
+      "timestamp": "2026-01-02T03:04:05+00:00"
+    },
+    "method": "POST",
+    "path": "/v1/users/developer/button-event",
+    "query": []
+  }
+}

@@ -215,6 +215,33 @@ def test_search_pages_past_the_newest_page_to_an_older_match(calendar_tools, sto
 
     assert 'Offsite with Riley' in result
     assert len(store.list_calls) == 2
+    assert 'Device calendar search is partial' not in result
+
+
+@pytest.mark.parametrize('google_connected', [False, True])
+@pytest.mark.parametrize('has_visible_match', [False, True])
+def test_capped_device_calendar_search_reports_partial_results(
+    calendar_tools, store, google_connected, has_visible_match
+):
+    if google_connected:
+        _google_connected(calendar_tools, [])
+    else:
+        _google_disconnected(calendar_tools)
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting(f'Sync {i}', _hour(-2 - i)) for i in range(2000)]
+    store.meetings.append(_meeting('Offsite with Riley', _hour(-24 * 100)))
+    if has_visible_match:
+        store.meetings.append(_meeting('Lunch with Riley', _hour(-1)))
+
+    result = _run(calendar_tools, search_query='Riley')
+
+    assert len(store.list_calls) == 10
+    assert 'Device calendar search is partial' in result
+    assert 'Offsite with Riley' not in result
+    if has_visible_match:
+        assert 'Lunch with Riley' in result
+    else:
+        assert 'No calendar events found in the scanned portion of the range' in result
 
 
 def test_events_removed_from_the_device_are_not_returned(calendar_tools, store):

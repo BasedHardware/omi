@@ -94,14 +94,19 @@ async def _builder_task(body: ReconcileRequest, seen: dict | None = None):
 
 @router.post('/v1/conversations-v3/reconcile', include_in_schema=False)
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
-    # SCA-6050 Phase 0: count each delivery by its task-name class, how it was answered, and whether it
+    # SCA-6050 Phase 0: count each delivery by its class, how it was answered, and whether it
     # committed no write, only lease bookkeeping, or work. Observation only; the answer is unchanged.
     seen = {'outcome': 'error'}
     with count_delivery_writes() as writes:
         try:
             return await _reconcile(body, request, _retry, seen)
         finally:
-            wake_attribution.delivered(request.headers.get('x-cloudtasks-taskname'), seen['outcome'], writes)
+            wake_attribution.delivered(
+                request.headers.get('x-cloudtasks-taskname'),
+                seen['outcome'],
+                writes,
+                outline_open=body.stage == 'outline_open',
+            )
 
 
 async def _reconcile(body: ReconcileRequest, request: Request, _retry: int, seen: dict):

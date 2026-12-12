@@ -15,6 +15,9 @@ dataPlaneProject: based-hardware
 # SCA-6184 cutover: the region-moved database. Rollback: "" ((default) nam5).
 firestoreDatabaseId: "omi-uc1"
 stage: prod
+podMonitoring:
+  # GMP only. Local Prometheus keeps all buckets and the worker_flight HPA input.
+  dropMetrics: 'omi_batch_pipeline_(stage_seconds_bucket|inter_upload_gap_seconds(_(bucket|sum|count|created))?)'
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
 # Floor 12 (2026-12-01, superseding floor 6 of 2026-11-20): the weekday peak
@@ -76,6 +79,9 @@ rollout:
 # to 0. Needs batch-pipeline-t4-pool (n1-standard-8 + T4, zones a/b/c/f).
 t4Fallback:
   enabled: true
+  # Before scaling a dormant live Deployment, verify the worker has FIRESTORE_DATABASE_ID
+  # from firestoreDatabaseId above and OMI_CUSTOMER_DATA_PROJECT from dataPlaneProject.
+  # Image-only rolls preserve stale env. Reconcile both bindings before scaling.
   # The fallback has its own live scope and read/backfill policy.
   preserveLiveEnv:
     - BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY

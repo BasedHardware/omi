@@ -1,150 +1,104 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:clock/clock.dart';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// Where first-run onboarding offers the trial paywall and its 30-day downsell: right after
-/// sign-up and consent (shipped), or after the Connect step, whether an Omi was paired or not.
+/// Where first-run onboarding offers the trial paywall (Test 3,
+/// `product/experiments/onboarding-trial-paywall-after-connect.md`): right after sign-up and consent
+/// (shipped), when the reader leaves the Connect step (paired or not), or both: at sign-up and again
+/// after Connect for a reader who did not start a trial there.
 ///
-/// Lifecycle: experiment, dormant. Two things must both be true to enroll an account: this build
-/// has [enrollmentBuilt], and a fresh answer from the active Omi flag rule [enabledFlag] says yes.
-/// The phone then splits enrolled accounts in two by a stable hash of the account id ([armFor]).
-/// No rule, an inactive rule, an account the rule leaves out, a failed or slow read all leave the
-/// account out: the shipped order, nothing stored, no exposure.
+/// The server enrolls and splits the account (`backend/utils/onboarding_paywall_tests.py`): its Omi flag
+/// rule [enabledFlag] says who is in, a hash of the account id says which arm, and the arm is stored
+/// with the account, so a second phone or a reinstall gets the same one. No rule, an inactive rule, an
+/// account the rule leaves out, a failed or slow read all leave the run out: the shipped order, nothing
+/// stored, no exposure.
 ///
 /// The lookup never sits on the path to the first step. [lookUp] runs while the reader is on the
 /// consent screen and hands the arm to `SignupOffers.assign`; [close] ends that window when the
 /// reader agrees, so an answer that arrives later moves nothing.
 abstract final class OnboardingTrialPaywallPlacement {
-  /// Omi flag store key. Registered in `config/feature-flags.yaml`.
+  /// Omi flag store key, read by the server. Registered in `config/feature-flags.yaml`.
   static const enabledFlag = 'onboarding-trial-paywall-after-connect';
 
-  /// The two arms, as stored for the run and as sent to analytics.
+  /// The three arms, as stored for the run and as sent to analytics.
   static const atSignup = 'signup';
   static const afterConnect = 'after_connect';
+  static const both = 'both';
+  static const arms = {atSignup, afterConnect, both};
 
-  /// Build-time gate, off. While it is false the rule alone cannot enroll anyone: the lookup does
-  /// not run, nothing is stored and onboarding is the shipped sequence.
-  ///
-  /// Not ready to enable. Turn it on only in the change that lands the blocking preconditions in
-  /// `product/experiments/onboarding-trial-paywall-after-connect.md`:
-  ///  - the first order and the offer history are kept per account, across devices and reinstalls;
-  ///  - outcomes come from the payment provider (trial start, length, cancellation);
-  ///  - eligibility is read again before each deferred offer, the 30-day downsell included;
-  ///  - the backend rejects ineligible trial requests before reactivation and keeps one
-  ///    completable trial checkout per account (`backend/routers/payment.py`).
-  static const enrollmentBuilt = false;
+  /// Debug builds only: `--dart-define=OMI_ONBOARDING_TRIAL_PAYWALL_PLACEMENT=after_connect|both`
+  /// puts every run in that arm without asking the server.
+  static const _debugOverride = String.fromEnvironment('OMI_ONBOARDING_TRIAL_PAYWALL_PLACEMENT');
 
-  /// Tests only: stands in for [enrollmentBuilt]. Ignored outside debug builds.
-  @visibleForTesting
-  static bool enrollmentForTesting = false;
-
-  /// Debug builds only: `--dart-define=OMI_ONBOARDING_TRIAL_PAYWALL_AFTER_CONNECT=1` puts every
-  /// run in the after-Connect arm.
-  static const _debugOverride = String.fromEnvironment('OMI_ONBOARDING_TRIAL_PAYWALL_AFTER_CONNECT');
-
-  static bool get debugOverrideActive => kDebugMode && _debugOverride == '1';
-
-  /// Whether this build can enroll anyone at all.
-  static bool get enrollmentEnabled =>
-      enrollmentBuilt || (kDebugMode && (enrollmentForTesting || _debugOverride == '1'));
+  static String? get debugOverride => kDebugMode && arms.contains(_debugOverride) ? _debugOverride : null;
 
   static Object? _window;
-  static ValueListenable<String?>? _watched;
-  static VoidCallback? _watcher;
 
-  /// True only after a successful reload for the signed-in identity that answers enabled; a failed
-  /// reload is false, never the answer kept from an earlier one. The same read
-  /// `SyncBacklogFleetGate` makes: the app has no shared sign-in flag fetch to take a receipt from.
-  static Future<bool> _readFresh(String key) =>
-      AnalyticsManager().refreshBooleanFeatureFlag(key, requireSuccessfulReload: true);
+  static Future<String?> _readServer() async => (await OnboardingPaywallTests.read(assign: true))?.placement;
 
-  /// The arm of an enrolled account: half after the Connect step, half at sign-up (the measured
-  /// control). A pure function of the account id, independent of the rule's own rollout hash.
-  static String armFor(String uid) =>
-      sha256.convert(utf8.encode('$enabledFlag:arm:$uid')).bytes.first.isEven ? afterConnect : atSignup;
-
-  /// Asks, off the critical path, whether an active rule enrolls [uid], and hands the arm to
-  /// [assign] when it does. Does nothing, and returns null, unless [enrollmentEnabled]. Waits for
-  /// the analytics identity to settle on [uid] first, and drops the answer when the identity
-  /// changed, or the window was [close]d or replaced, while the read was running. Returns the
-  /// window to [close]. [identity] and [readFresh] are injectable for tests.
+  /// Asks the server, off the critical path, which arm [uid] is in, and hands it to [assign] when it
+  /// has one. Returns the window to [close]; an answer that arrives after it closed, or after a newer
+  /// lookup replaced it, assigns nothing. [readArm] is injectable for tests.
   static Object? lookUp(
     String uid, {
     required Future<void> Function(String uid, String arm) assign,
-    ValueListenable<String?>? identity,
-    Future<bool> Function(String key)? readFresh,
+    Future<String?> Function()? readArm,
   }) {
-    if (!enrollmentEnabled || uid.isEmpty) return null;
-    _stopWatching();
+    if (uid.isEmpty) return null;
     final window = _window = Object();
-    if (debugOverrideActive) {
-      unawaited(assign(uid, afterConnect));
+    final override = debugOverride;
+    if (override != null) {
+      unawaited(assign(uid, override));
       return window;
     }
-    final settled = identity ?? AnalyticsManager.settledIdentity;
-    var asked = false;
-    void ask() {
-      if (asked || !identical(_window, window) || settled.value != uid) return;
-      asked = true;
-      _stopWatching();
-      unawaited(_enroll(uid, window, settled, readFresh ?? _readFresh, assign));
-    }
-
-    _watched = settled;
-    _watcher = ask;
-    settled.addListener(ask);
-    ask();
+    unawaited(_enroll(uid, window, readArm ?? _readServer, assign));
     return window;
   }
 
-  /// Ends the enrollment [window]: the reader agreed, or left the consent screen. A lookup still
-  /// waiting for the identity stops listening, and an answer still in flight is dropped. A window
-  /// that was already replaced by a newer lookup is left alone.
+  /// Ends the enrollment [window]: the reader agreed, or left the consent screen. An answer still in
+  /// flight is dropped. A window that was already replaced by a newer lookup is left alone.
   static void close(Object? window) {
     if (window == null || !identical(_window, window)) return;
-    _stopWatching();
     _window = null;
   }
 
   static Future<void> _enroll(
     String uid,
     Object window,
-    ValueListenable<String?> settled,
-    Future<bool> Function(String key) readFresh,
+    Future<String?> Function() readArm,
     Future<void> Function(String uid, String arm) assign,
   ) async {
-    bool enrolled;
+    String? arm;
     try {
-      enrolled = await readFresh(enabledFlag);
+      arm = await readArm();
     } catch (_) {
       return;
     }
-    // One fence: the window is still open, and its account is still the settled identity.
-    if (!enrolled || !identical(_window, window) || settled.value != uid) return;
-    await assign(uid, armFor(uid));
+    if (arm == null || !arms.contains(arm) || !identical(_window, window)) return;
+    await assign(uid, arm);
   }
 
-  static void _stopWatching() {
-    final watcher = _watcher;
-    if (watcher != null) _watched?.removeListener(watcher);
-    _watched = null;
-    _watcher = null;
+  /// Whether the server still has [uid] in [arm] (the rule is active and the stored arm is the same),
+  /// asked before an offer that was deferred past Connect. Switching the rule off stops those offers on
+  /// the next one. False when it cannot be read: a deferred offer is never shown on a guess.
+  static Future<bool> stillIn(String arm, {Future<String?> Function()? readArm}) async {
+    if (debugOverride != null) return debugOverride == arm;
+    try {
+      return await (readArm ?? () async => (await OnboardingPaywallTests.read(assign: false))?.placement)() == arm;
+    } catch (_) {
+      return false;
+    }
   }
-
-  /// Whether a lookup is still listening for the identity to settle.
-  @visibleForTesting
-  static bool get watchingForTesting => _watcher != null;
 
   static final Set<String> _exposed = {};
   static ValueListenable<String?>? _exposureIdentity;
   static VoidCallback? _exposureWatcher;
 
-  /// Records the arm of an enrolled run: `$feature_flag_called` with the arm as the response, once
+  /// Records the arm of an enrolled run: `$feature_flag_called` with [exposureVariant] as the response, once
   /// per account and arm, and `$feature/onboarding-trial-paywall-after-connect` on the session's
   /// later events. An exposure that happens before the analytics identity has settled on [uid]
   /// waits for it and keeps the time it happened ([at]); it is dropped when another identity
@@ -168,7 +122,7 @@ abstract final class OnboardingTrialPaywallPlacement {
       if (current == null) return;
       _dropPendingExposure();
       if (current != uid) return;
-      if (send(enabledFlag, placement, occurredAt)) _exposed.add('$uid:$placement');
+      if (send(enabledFlag, exposureVariant(placement), occurredAt)) _exposed.add('$uid:$placement');
     }
 
     _exposureIdentity = settled;
@@ -176,6 +130,9 @@ abstract final class OnboardingTrialPaywallPlacement {
     settled.addListener(deliver);
     deliver();
   }
+
+  /// The arm as PostHog's experiment sees it: the sign-up order is its `control`.
+  static String exposureVariant(String placement) => placement == atSignup ? 'control' : placement;
 
   static void _dropPendingExposure() {
     final watcher = _exposureWatcher;
@@ -186,10 +143,8 @@ abstract final class OnboardingTrialPaywallPlacement {
 
   @visibleForTesting
   static void resetForTesting() {
-    _stopWatching();
     _window = null;
     _dropPendingExposure();
     _exposed.clear();
-    enrollmentForTesting = false;
   }
 }

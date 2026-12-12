@@ -19,6 +19,7 @@ from testing.pipeline_sim.store import CustomerData, SimStore
 from utils.batch_pipeline import admission  # noqa: F401  # warm its fair-use/backfill imports
 from utils.batch_pipeline import overflow_pump as pump
 from utils.batch_pipeline import vendor_health as vh
+from utils.batch_pipeline import vendor_route_contracts as contracts
 from utils.batch_pipeline import vendor_route_metrics as metrics
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.provider_stt import ProviderSttStage, SLOT_RETRY_SECONDS
@@ -50,6 +51,7 @@ def _env(monkeypatch):
         health_config.THRESHOLDS_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
+    pump.PUMP_SCAN.reset()  # The resume cursor is process-local; each test starts at the head.
 
 
 def health(clock=None, *, shared=None, limits=None, enabled=True):
@@ -315,9 +317,8 @@ def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
     in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
     h = health()
     first = run(store, Outbox(), h, in_cohort=in_cohort)
-    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT, AGED_READY_SCAN_LIMIT, 0)
-    second = run(store, Outbox(), h, in_cohort=in_cohort)
-    assert (second.settled, second.moved) == (20, 1)
+    # SCA-7909: rows that left the scan do not end the pass; it reads on within STUCK_SCAN_PAGES.
+    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT + 21, AGED_READY_SCAN_LIMIT + 20, 1)
     assert store.get('jobs', 'included')['state'] == PENDING
     assert run(store, Outbox(), h, in_cohort=in_cohort).scanned == 0  # nothing left to re-read
     assert store.get('jobs', 'excluded-0')['state'] == 'ready'  # still the GPU's
@@ -349,19 +350,73 @@ def test_a_pass_reads_one_page_unless_a_move_raised(store, monkeypatch):
     monkeypatch.setattr(
         store, 'aged_ready', lambda now, limit, **cursor: pages.append(cursor) or real(now, limit, **cursor)
     )
-    # Slots run out first: the rows left behind wait for a slot, they are not stuck.
-    assert run(store, Outbox(), health(limits={'modulate': 2}), vendors=('modulate',)).moved == 2
+    h = health(limits={'modulate': 2})
+    for service in sorted(contracts.VENDOR_SERVICES - {'modulate'}):
+        for slot in range(1000):
+            if h.reserve_slot(service, f'elsewhere-{slot}') is None:
+                break
+    # Every slot runs out first: the rows left behind wait for a slot, they are not stuck.
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 2
     assert pages == [{}]
 
 
-def test_the_stuck_scan_is_bounded(store, monkeypatch):
-    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)
+def test_rows_held_for_a_full_vendor_do_not_hide_rows_another_vendor_can_take(store):
+    # SCA-7909: a candidate whose vendor is full is held, and the pass reads on for the vendor with a slot.
+    for index in range(AGED_READY_SCAN_LIMIT + 5):
+        gpu_unit(
+            store, f'a-held-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
+        )
+    gpu_unit(store, 'b-english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    vendors = {'es': ('soniox',), 'en': ('modulate',)}
+    h = health(limits={'soniox': 1, 'modulate': 4})
+    assert h.reserve_slot('soniox', 'elsewhere') is not None  # Soniox is full.
+    result = pump.run_pass(store, Outbox(), h, now=NOW, vendors_for=vendors.get, in_cohort=lambda job: True)
+    assert (result.moved, result.scanned) == (1, AGED_READY_SCAN_LIMIT + 6)
+    assert store.get('jobs', 'b-english')['state'] == PENDING
+
+
+def test_the_stuck_scan_is_bounded_and_the_next_pass_resumes_past_it(store, monkeypatch):
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
+    monkeypatch.setattr(pump, 'STUCK_SCAN_PAGES', 2)  # Read at pass time, like the page size.
     for index in range(2 * AGED_READY_SCAN_LIMIT + 5):
         gpu_unit(store, f'blocked-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
     gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
     store.customer.block_privacy(OWNERS[1])
     result = run(store, Outbox(), health())
     assert (result.scanned, result.moved) == (2 * AGED_READY_SCAN_LIMIT, 0)
+    # SCA-7909: #27885 restarted every pass at the head; the cursor now carries past the stuck rows.
+    second = run(store, Outbox(), health())
+    assert (second.scanned, second.moved) == (6, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+
+
+def test_a_page_of_fenced_rows_whose_settle_fails_never_holds_the_scan(store, monkeypatch):
+    """SCA-7909: non-candidates go to settle; a fenced settle raised, was not counted, and the pass stopped."""
+    monkeypatch.setenv('RECORD_DRAIN_PRIVACY_DEFER_SECONDS', '0')  # The stuck path: rows that stay.
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'fenced-{index:03d}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'behind', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    store.customer.block_privacy(OWNERS[1])
+    in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
+    result = run(store, Outbox(), health(), in_cohort=in_cohort)
+    assert (result.scanned, result.settled, result.moved) == (AGED_READY_SCAN_LIMIT + 21, 0, 1)
+    assert store.get('jobs', 'behind')['state'] == PENDING
+    assert store.get('jobs', 'fenced-000')['state'] == 'ready'
+
+
+def test_a_unit_waiting_for_its_vendor_is_held_first_in_line(store):
+    for index in range(3):
+        gpu_unit(
+            store, f'spanish-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index), stamp='es'
+        )
+    gpu_unit(store, 'english', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    vendors = {'es': ('soniox',), 'en': ('modulate',)}
+    h = health(limits={'soniox': 1, 'modulate': 4})
+    assert h.reserve_slot('soniox', 'elsewhere') is not None  # Soniox is full.
+    result = pump.run_pass(store, Outbox(), h, now=NOW, vendors_for=vendors.get, in_cohort=lambda job: True)
+    assert result.moved == 1 and store.get('jobs', 'english')['state'] == PENDING
+    assert pump.PUMP_SCAN.cursor is None  # The held Spanish units are first again on the next pass.
+    assert all(store.get('jobs', f'spanish-{index}')['state'] == 'ready' for index in range(3))
 
 
 def test_the_scan_cursor_splits_rows_due_at_the_same_instant(store):

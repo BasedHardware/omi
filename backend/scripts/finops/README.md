@@ -149,6 +149,10 @@ Each entry is injected as the first branch of the component CASE by `pull_gcp.py
 row gets its own component, is reported with `method='one_time'` at `segment_type='total'`, and is
 excluded from every pool (for example, a large one-time bucket lifecycle transition sweep that would
 otherwise distort the daily per-user run rate).
+The same rules are rendered as one boolean (`one_time_predicate`) into the spend ledger's two
+inputs, `gcp_day_service_sku.json` and `gcp_day_margin_class.json`, as `is_one_time`. A matched
+prod row lands in the `gcp_one_time` memo line of `spend_daily` (outside both margins), never in a
+`gcp:<group>:usage` or `gcp:<service>` line; a matched dev row stays `gcp_dev`.
 Add a rule only with a date bound, a resource or SKU scope, a reason and an owner. Never widen a
 rule to a whole SKU with no date bound: that would hide a real, recurring regression.
 
@@ -838,6 +842,7 @@ projection version; readers must not mix versions within a day.
 | `gcp_vertex_ai`, `gcp_gemini_api` | billing_export / billed | yes | yes | variable |
 | `gcp_vertex_provisioned_throughput` | billing_export / billed | no | no | memo (a) |
 | `gcp_dev` | billing_export / billed | no | no | memo |
+| `gcp_one_time` (prod rows matched by `one_time_events.json`) | billing_export / billed | no | no | memo |
 | `llm_openai` | openai_admin_api / measured | yes | yes | variable |
 | `llm_anthropic_api` | anthropic_admin_api / measured | yes | yes | variable (b) |
 | `openrouter_run_rate` | mercury / estimate (30-day cash ÷ 30) | yes | yes | variable (f) |
@@ -871,10 +876,16 @@ retired rows are replaced by nothing on rerun.
 
 **GCP usage split.** `pull_gcp.py` writes `gcp_day_margin_class.json` with
 `MARGIN_CLASS_SQL`: Firestore read/write/delete ops, GCS Class A/B ops, Cloud Run
-`backend`/`backend-integration`/`backend-sync`/`desktop-backend`/`backend-projection-pump`,
+`backend`/`backend-integration`/`backend-sync`/`desktop-backend`,
 and CPU/RAM SKUs of the audio GKE node pools (`batch-pipeline|parakeet|nllb|engine-|diarizer|vad-|backend-listen|pusher`)
 are variable; GPU SKUs stay fixed (the busy share is not in billing). Its prod
 total must match the service/SKU extract within $0.05 per day or assembly fails.
+Both extracts carry `is_one_time` (the `one_time_events.json` rules); prod rows so
+flagged go to `gcp_one_time` and leave both the usage and the fixed remainder, and
+the two extracts' one-time totals must agree within $0.05 per day. Artifacts
+pulled before the flag existed read it as false. Until the private
+`spend_basis.json` is re-projected with `gcp_one_time`, assembly writes the line
+with the memo flags (`ONE_TIME_RULE`); a basis that names it decides.
 
 **Prepaid vendors (f).** OpenRouter and Modulate have no usage feed, so they use the
 trailing 30-day Mercury cash ÷ 30, never the payment day's cash. Soniox and
@@ -904,7 +915,15 @@ invoice's line periods; the fee leg reaches back `RECOGNITION_HISTORY_DAYS` (366
 for subscription charges so earlier annual periods land their slices in the window.
 The artifact carries `subscription_fee_recognized_usd` beside the cash
 `subscription_fee_usd`, and `stripe_fees_subscription` takes the recognized figure.
-Billing fees and charges whose invoice has no line period stay on their day. The
+Standalone monthly Stripe Billing fees posted on or after `BILLING_RECOGNITION_FROM`
+(2027-01-01) whose description names their cycle (`(YYYY-MM-DD - YYYY-MM-DD)` or
+`(YYYY-MM)`, at most 31 days) are spread evenly forward from their posting day over
+that cycle length so they do not spike a single day or drop onto already-assembled
+past days. Earlier Billing fees (whose posting days already settled full cash in
+`spend_daily`), Billing fees without a usable cycle, and charges whose invoice has no
+line period stay on their day, so deploying mid-month never double-counts a previously
+settled Billing fee and requires no Billing-fee backfill (a revert mid-cycle after
+`BILLING_RECOGNITION_FROM` would under-recognize the remainder of that cycle). The
 expanded-source fallback has no periods, so the line stays on cash timing and its
 `note` says so. `stripe_fees_other` (memo) stays cash: all fees minus cash subscription fees.
 A paid invoice whose line period exceeds 400 days (not a plan interval) is booked

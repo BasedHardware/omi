@@ -540,6 +540,7 @@ async def _get_selected_calendar_events(
 
 
 DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
+DEVICE_CALENDAR_PARTIAL_NOTE = "Device calendar search is partial. Some matching device events may have been omitted."
 
 
 async def _read_device_events(
@@ -549,7 +550,7 @@ async def _read_device_events(
     search_query: Optional[str],
     *,
     device_only: bool,
-) -> Optional[List[Dict[str, Any]]]:
+) -> "Optional[device_calendar_events.DeviceCalendarResult]":
     """Synced phone-calendar events, or None when not connected or unreadable (never raises)."""
     try:
         return await run_blocking(
@@ -597,18 +598,21 @@ async def _device_calendar_events_response(
     if time_max is None:
         time_max = time_min + timedelta(days=7)
 
-    events = await _read_device_events(uid, time_min, time_max, search_query, device_only=False)
-    if events is None:
+    device_result = await _read_device_events(uid, time_min, time_max, search_query, device_only=False)
+    if device_result is None:
         return None
+    events = device_result.events
+    partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_result.truncated else ""
     clock = clock_for_config(config, uid)
     max_results = ensure_capped(max_results, 50, "⚠️ get_calendar_events_tool - max_results capped from {} to {}")
     newest_first = bool(search_query)
     events.sort(key=device_calendar_events.event_start, reverse=newest_first)
     shown = events[:max_results]
     if not shown:
+        scope = " in the scanned portion of the range" if device_result.truncated else ""
         return (
-            f"No calendar events found between {format_date(time_min, clock)} and {format_date(time_max, clock)}."
-            f"\n{DEVICE_CALENDAR_SOURCE_NOTE}"
+            f"No calendar events found{scope} between {format_date(time_min, clock)} and {format_date(time_max, clock)}."
+            f"\n{DEVICE_CALENDAR_SOURCE_NOTE}{partial_note}"
         )
     result = (
         count_header(
@@ -619,6 +623,7 @@ async def _device_calendar_events_response(
         )
         + "\n"
         + DEVICE_CALENDAR_SOURCE_NOTE
+        + partial_note
         + "\n\n"
     )
     for i, event in enumerate(shown, 1):
@@ -898,15 +903,17 @@ async def get_calendar_events_tool(
 
         # Phone calendars connected alongside Google add the events Google does not have.
         device_window_start = time_min or datetime.now(timezone.utc)
-        device_events = await _read_device_events(
+        device_result = await _read_device_events(
             uid,
             device_window_start,
             time_max or device_window_start + timedelta(days=7),
             search_query,
             device_only=True,
         )
-        if device_events:
-            events = device_calendar_events.merge_events(events, device_events)
+        device_search_partial = device_result is not None and device_result.truncated
+        partial_note = f"\n{DEVICE_CALENDAR_PARTIAL_NOTE}" if device_search_partial else ""
+        if device_result is not None and device_result.events:
+            events = device_calendar_events.merge_events(events, device_result.events)
             events.sort(key=device_calendar_events.event_start, reverse=order == "newest first")
             events = events[:max_results]
 
@@ -921,7 +928,8 @@ async def get_calendar_events_tool(
 
             emit_sync_succeeded(telemetry_context, item_count=0)
             searched_range = f"\n{search_range_label}" if search_range_label else ""
-            return f"No calendar events found{date_info}.{searched_range}"
+            scope = " in the scanned portion of the range" if device_search_partial else ""
+            return f"No calendar events found{scope}{date_info}.{searched_range}{partial_note}"
 
         # Format events
         # Render event times in the turn's clock so the chat model sees the same zone as the prompt.
@@ -936,6 +944,8 @@ async def get_calendar_events_tool(
         )
         if search_range_label:
             result += search_range_label + "\n"
+        if device_search_partial:
+            result += DEVICE_CALENDAR_PARTIAL_NOTE + "\n"
         result += "\n"
         for i, event in enumerate(events, 1):
             result += render_calendar_event(event, i, clock)

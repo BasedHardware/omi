@@ -5,6 +5,7 @@
 // state rather than the stored flag (the OS may have revoked a granted
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -159,6 +160,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (usage.subscription?.subscription.plan.isPaid == true) return;
     if (usage.subscription?.trialEligible != true) return;
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
+    if (!mounted) return;
+    if (await PaywallRouter.openSuperwallInstead(context, source: 'home_next_launch')) return;
     if (!mounted) return;
     final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
     if (bought != true && mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'home_next_launch');

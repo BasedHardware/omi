@@ -145,6 +145,18 @@ int transport_bulk_tx_acquire(k_timeout_t timeout)
     return 0;
 }
 void transport_bulk_tx_release(void) {}
+int transport_bulk_tx_acquire_gen(k_timeout_t timeout, uint32_t *out_gen)
+{
+    (void) timeout;
+    if (out_gen) {
+        *out_gen = 1U;
+    }
+    return 0;
+}
+void transport_bulk_tx_release_gen(uint32_t token_gen)
+{
+    (void) token_gen;
+}
 
 static sd_ring_info_t z_sd;
 static bool z_sd_ready;
@@ -159,10 +171,14 @@ bool sd_is_ready(void)
 }
 static int z_info_flush_calls;
 static int z_info_peek_calls;
+static int z_info_err;
 
 int sd_ring_get_info(sd_ring_info_t *info)
 {
     z_info_flush_calls++;
+    if (z_info_err) {
+        return z_info_err;
+    }
     *info = z_sd;
     return 0;
 }
@@ -273,6 +289,7 @@ static void z_reset_all(void)
     z_clear_calls = 0;
     z_info_flush_calls = 0;
     z_info_peek_calls = 0;
+    z_info_err = 0;
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
     k_sem_init(&storage_wake_sem, 0, 1);
 #endif
@@ -613,6 +630,40 @@ static void test_idle_worker_waits_for_wake(void)
     CHECK(info_requested == 0);
     printf("idle_wait ok\n");
 }
+
+static void test_read_error_ack_retries_on_nomem(void)
+{
+    z_reset_all();
+    z_connect(&z_conn_b);
+    z_info_err = -EIO;
+    z_notify_err = -ENOMEM;
+
+    uint8_t rd[9] = {CMD_RING_READ};
+    sys_put_be64(0, rd + 1);
+    z_send_cmd(&z_conn_b, rd, sizeof(rd));
+    z_run(1);
+    /* Error ACK got -ENOMEM: pending read must not be dropped. */
+    CHECK(read_request_pending == 1);
+    CHECK(z_find_notify(NOTIFY_ACK, &z_conn_b, 0) < 0);
+
+    /* Once BLE TX buffers free up, the error ACK is sent and the request clears. */
+    z_notify_err = 0;
+    z_run(1);
+    CHECK(read_request_pending == 0);
+    int ack = z_find_notify(NOTIFY_ACK, &z_conn_b, 0);
+    CHECK(ack >= 0 && z_notifies[ack].data[1] == STORAGE_NOT_READY);
+
+    /* Persistent -ENOMEM eventually expires the pending read at read_deadline. */
+    z_notify_err = -ENOMEM;
+    z_send_cmd(&z_conn_b, rd, sizeof(rd));
+    z_run(1);
+    CHECK(read_request_pending == 1);
+    z_stub_now_ms += STORAGE_SD_READY_TIMEOUT_MS + 1;
+    z_run(1);
+    CHECK(read_request_pending == 0);
+    CHECK(z_conn_b.refs == 0);
+    printf("read_error_ack_nomem_retry ok\n");
+}
 #endif
 
 int main(void)
@@ -629,6 +680,7 @@ int main(void)
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
     test_empty_read_and_stop_profile();
     test_idle_worker_waits_for_wake();
+    test_read_error_ack_retries_on_nomem();
 #endif
     printf("storage harness: %d failures\n", failures);
     return failures ? 1 : 0;

@@ -68,7 +68,7 @@ def _install_real_gcs_write_fence(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('PROVIDER_MODE', 'gcp')
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client())
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda bucket: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda bucket: True)
     monkeypatch.setattr(storage_mod, 'external_write_fence', blocked_fence)
     return fence_uids, uploads
 

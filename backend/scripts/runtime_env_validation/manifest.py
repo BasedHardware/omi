@@ -686,9 +686,6 @@ def _validate_directory_routing_bindings(env: str, env_config: ConfigDict) -> li
     return errors
 
 
-PUMP_ONLY_SELECTOR = 'backend-projection-pump'
-
-
 def validate_runtime_env(
     *,
     env: str,
@@ -738,11 +735,7 @@ def validate_runtime_env(
     errors.extend(
         _validate_llm_gateway_chart_env(env, env_config, strict_provisional=strict_provisional, chart_root=chart_root)
     )
-    # A pump-only run (the declared selector, never a skip flag) mutates no GKE workload,
-    # so listen chart-vs-manifest drift is not its target's drift (SCA-3318). Every other
-    # selector, including 'all', still checks every GKE workload.
-    if cloud_run_service != PUMP_ONLY_SELECTOR:
-        errors.extend(_validate_gke(env_config, strict_provisional=strict_provisional, chart_root=chart_root))
+    errors.extend(_validate_gke(env_config, strict_provisional=strict_provisional, chart_root=chart_root))
     errors.extend(validate_conversation_finalization_capabilities(env, env_config))
     errors.extend(validate_speaker_embedding_hosts(env, env_config))
     errors.extend(validate_voice_transcription_storage(env, env_config))

@@ -302,29 +302,18 @@ supervisor (20-second wait after each pass, 60-second maintenance lease TTL).
 Pending jobs and result receipts remain the durable retry owner across process
 loss. [Details and verification](changes/2026-11-03-recovery-owner-only.md).
 
-### Dedicated projection pump
+### Projection sweep controls
 
-`BATCH_PIPELINE_PROJECTION_PUMP_ENABLED` defaults to `false`; only `true`
-selects one projection-only loop in place of the serving runtime's three loops,
-even when `BATCH_PIPELINE_SERVING_ENABLED` is unset/false. It uses the same
-stage/store/artifact construction and never calls reconcile, maintenance or
-recovery dispatch. `BATCH_PIPELINE_PUMP_SWEEP_PAGES` defaults to 1 (clamped
-1-4) and `BATCH_PIPELINE_PUMP_TICK_SECONDS` to 20 seconds (clamped 2-60).
-Malformed numeric values use those defaults. Each tick sweeps pages through
-`sync_executor`, schedules discovered or owed projection follow-ups with
-`start_followups()` and schedules the owed index flush after each sweep, starts
-owed owner drains on the event loop after the pages, and sleeps. Each completed
-tick, including an error tick, updates the Unix timestamp gauge
-`omi_batch_projection_pump_last_tick_seconds`; zero means never observed.
-Scope the missing/stale alert to the dedicated pump service.
+The dedicated projection pump (`backend-projection-pump`,
+`BATCH_PIPELINE_PROJECTION_PUMP_ENABLED`) was retired on 2026-12-09; projection
+discovery runs only in the serving loops on backend-integration. History:
+[change and ramp](changes/2026-11-05-projection-pump.md).
 
 `BATCH_PIPELINE_SERVING_PROJECTION_SWEEP` defaults on; only `off` (after
 trimming and lowercasing) skips the serving reconcile sweep. Owner wakes, held
 drains, metrics refresh, maintenance and recovery dispatch keep their existing
-behavior. The pump ignores this
-serving-only switch. `BATCH_PIPELINE_MAX_OWNER_DRAINS` sets the process's
+behavior. `BATCH_PIPELINE_MAX_OWNER_DRAINS` sets the process's
 owner drain capacity at import (default 8, clamped 1-16; malformed uses 8).
-[Change and ramp](changes/2026-11-05-projection-pump.md).
 
 
 

@@ -33,10 +33,17 @@ can include the full set of chunk keys as `chunk_keys` to append to the same
 upload handle. Workerd verifies that the request's chunks belong to that set.
 The handle uses the sorted, unique keys and the edge returns it after every
 request has a receipt. Replaying a part reuses the committed chunks.
+Only external uploads may supply `content_id` or nonempty `chunk_keys`.
+Native and WAL uploads must send their chunks and sealed evidence together
+in one request. Manifest fields on record uploads return HTTP 422.
 
 Use the GPU worker's artifact bucket and namespace for
-`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE`. The bucket's
-session prefix lifecycle is the cleanup backstop. Vendor routes use the
+`GO_BATCH_SESSION_BUCKET` and `GO_BATCH_SESSION_NAMESPACE`. Preflight needs `storage.buckets.get` to verify
+a GCS Delete rule at age seven days for
+`batch-pipeline/<namespace>/session-staging/` across all versions, without
+other filters. Failed admission leaves deterministic generations intact
+because another request may share them. The lifecycle rule cleans up
+abandoned generations. Vendor routes use the
 configured managed Modulate or Soniox credential. Summary wakes reuse the
 sync enrichment handler and its full Cloud Tasks queue name, handler and
 invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`

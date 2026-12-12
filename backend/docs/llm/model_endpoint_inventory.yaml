@@ -158,6 +158,7 @@ surfaces:
   - utils/screen_frames/judge.py::feature:<dynamic>
   - utils/translation_core/providers.py::feature:translation
   - utils/llm/clients.py::host:openrouter.ai
+  - utils/llm/provider_route_errors.py::host:openrouter.ai
   - utils/llm/providers.py::host:generativelanguage.googleapis.com
   - utils/llm/providers.py::host:openrouter.ai
   - llm_gateway/gateway/providers.py::host:api.openai.com

@@ -77,7 +77,7 @@ INTENTIONAL_BUDGET_CHANGES = {
     # #26303 adds the advisory Pipeline Lab Scenarios job to the hermetic workflow: the committed lab
     # scenarios twice each on a local emulator and a Redis service. Budgeted in ci-budget.yaml (p50 7).
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
     ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
@@ -86,6 +86,10 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
     ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
+    # of shell on pull requests and merge groups, skipped on the pinned nightly.
+    ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
+    ("backend-go-checks.yml", "gate", "timeout-minutes"): "2",
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
@@ -146,17 +150,26 @@ INTENTIONAL_BUDGET_CHANGES = {
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
     # with exactly five extra job minutes; unit shard hang caps are pinned
     # above at 35.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "20",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "25",
+    # 2026-12-10 truncated lazy blob pack (run 48612694343 attempt 1, job
+    # 149401504096: "fatal: early EOF" / "could not fetch a599ea2... from
+    # promisor remote", green on attempt 2): each blobless checkout keeps the
+    # job alive and retries its hydration in a 5-minute recovery step, so every
+    # ceiling here also carries those five minutes. Five more keeps the
+    # pre-recovery work budget intact and out of the job ceiling: a job killed
+    # by its own timeout reports as `cancelled`, which the PR merge gate reads
+    # as superseded work rather than a failure.
+    ("backend-hermetic-e2e.yml", "scope", "timeout-minutes"): "15",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
     # These merge-group-only lanes self-scope so the queue path skips the
     # separate detector runner. They are excluded from the pinned nightly graph.
     ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "20",
+    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "25",
+    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     # Mobile merge-group lanes use their own scope resolution after checkout.
     ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",

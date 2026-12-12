@@ -55,7 +55,6 @@ CLOUD_RUN = {
     "backend-sync": "backend-sync",
     "backend-sync-backfill": "backend-sync-backfill",
     "backend-integration": "backend-integration",
-    "backend-projection-pump": "backend-projection-pump",
 }
 GKE = {
     "prod-omi-backend-listen": "backend-listen",

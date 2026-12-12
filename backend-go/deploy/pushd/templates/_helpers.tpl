@@ -35,6 +35,18 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (has .Values.settings (list "fixed" "live")) -}}
 {{- fail "settings must be fixed or live" -}}
 {{- end -}}
+{{- if not (has .Values.appIntegrations.mode (list "off" "live")) -}}
+{{- fail "appIntegrations.mode must be off or live" -}}
+{{- end -}}
+{{- if and (eq .Values.appIntegrations.mode "live") (or (not .Values.appIntegrations.url) (not .Values.appIntegrations.audience)) -}}
+{{- fail "live app integrations need URL and OIDC audience" -}}
+{{- end -}}
+{{- if and (eq .Values.appIntegrations.mode "live") (not .Values.appIntegrations.authorizationApproved) -}}
+{{- fail "live app integrations need authorization approval" -}}
+{{- end -}}
+{{- if and (eq .Values.appIntegrations.mode "live") (not .Values.appIntegrations.headroomApproved) -}}
+{{- fail "live app integrations need backend-sync headroom approval" -}}
+{{- end -}}
 {{- if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
 {{- fail "live settings need redisSecret and firestoreServiceAccount" -}}
 {{- end -}}
@@ -47,5 +59,5 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}
-{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) (int .Values.finalizeTimeoutSeconds) 20 -}}
+{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 20 -}}
 {{- end -}}

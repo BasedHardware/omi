@@ -1,5 +1,6 @@
 """Synthetic SDK and playback coverage for operation-scoped GCS discovery and reads."""
 
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -16,7 +17,7 @@ from requests import Response
 import yaml
 
 from utils.other import gcs_read_reuse as reuse
-from utils.other import storage
+from utils.other import raw_audio_read, storage
 from utils.other.playback_identity import PlaybackSourceChanged, source_fingerprint
 from utils.other.private_sync_get_metrics import GCS_READ_HTTP, instrument_storage_session
 from utils.sync import playback
@@ -292,7 +293,6 @@ def test_real_sdk_counts_successful_pages_and_retry_attempts_without_identifiers
     'profile',
     [
         'cloud_run_gmp_backend_sync.yaml',
-        'cloud_run_gmp_projection_pump.yaml',
         'cloud_run_gmp_sidecar.yaml',
         'cloud_run_gmp_sync.yaml',
     ],
@@ -313,3 +313,84 @@ def test_wave1_counters_pass_gmp_keep_rules(profile):
         'omi_gcs_wave1_events_total',
     ):
         assert any(re.fullmatch(pattern, name) for pattern in filters), name
+
+
+def test_discovery_fields_across_sdk_pages_buckets_and_rollback(monkeypatch):
+    client = gcs.Client(project='synthetic', credentials=AnonymousCredentials())
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', PRIVATE)
+    monkeypatch.setenv('BUCKET_AUDIO_DERIVED', DERIVED)
+    monkeypatch.delenv('PRIVATE_SYNC_LIST_FIELDS_ENABLED', raising=False)
+    calls = []
+    mask = 'nextPageToken,prefixes,items(name,bucket,generation,metageneration,size,metadata,timeCreated,md5Hash,crc32c,storageClass)'
+
+    def send(request, **kwargs):
+        url = urlsplit(request.url)
+        query = parse_qs(url.query)
+        bucket = url.path.split('/b/')[1].split('/')[0]
+        page = query.get('pageToken', ['one'])[0]
+        calls.append((bucket, page, query.get('fields')))
+        assert query['prefix'] == [PREFIX]
+        ts = (1 if bucket == PRIVATE else 3) + int(page == 'two')
+        obj = {
+            'name': f'{PREFIX}{ts}.bin',
+            'bucket': bucket,
+            'generation': str(ts),
+            'metageneration': '5',
+            'size': '123',
+            'metadata': {'custom': 'retained'},
+            'md5Hash': 'hash',
+            'crc32c': 'crc',
+            'storageClass': 'STANDARD',
+            'timeCreated': '2026-01-01T00:00:00Z',
+        }
+        body = {'items': [obj]}
+        if page == 'one':
+            body['nextPageToken'] = 'two'
+        response = Response()
+        response.request = request
+        response.status_code = 200
+        response._content = json.dumps(body).encode()
+        response._content_consumed = True
+        return response
+
+    client._http.send = send
+    opts = dict(source_identity=True, source_metadata=True, include_archive=False, listing_memo=reuse.ReadMemo())
+    projected = storage.list_audio_chunks(OWNER, CONVERSATION, **opts)
+    assert [c['generation'] for c in projected] == [1, 2, 3, 4]
+    assert all(
+        c['size'] == 123 and c['metageneration'] == 5 and c['metadata']['custom'] == 'retained' for c in projected
+    )
+    assert all(c['crc32c'] == 'crc' and c['md5_hash'] == 'hash' for c in projected)
+    assert [c.get('bucket', PRIVATE) for c in projected] == [PRIVATE, PRIVATE, DERIVED, DERIVED]
+    monkeypatch.setenv('PRIVATE_SYNC_LIST_FIELDS_ENABLED', 'false')
+    full = storage.list_audio_chunks(OWNER, CONVERSATION, **opts)
+    assert full == projected and source_fingerprint(full) == source_fingerprint(projected)
+    assert calls == [(b, p, f) for f in ([mask], None) for b in (PRIVATE, DERIVED) for p in ('one', 'two')]
+
+
+@pytest.mark.parametrize('disabled', [False, True])
+def test_raw_and_custody_discovery_keep_capture_clocks_and_full_metadata(buckets, monkeypatch, disabled):
+    private, _ = buckets
+    monkeypatch.setenv('PRIVATE_SYNC_LIST_FIELDS_ENABLED', 'off' if disabled else 'true')
+    prefix = f'{OWNER}/{CONVERSATION}/'
+    media = f'raw-live/{prefix}pack/media.bin'
+    manifest = f'audio-outbox/{prefix}pack/manifest.bin'
+    private.objects[media] = SimpleNamespace(
+        name=media,
+        generation=2,
+        metageneration=3,
+        size=42,
+        time_created=datetime.fromisoformat('2026-01-01T00:00:00+00:00'),
+        metadata={'capture_start': '100', 'capture_end': '101', 'channels': '1', 'codec': 'opus', 'gap_count': '0'},
+    )
+    private.objects[manifest] = SimpleNamespace(name=manifest, metadata={'format': 'audio-custody-manifest-v1'})
+    packs = raw_audio_read.list_packs(private, OWNER, CONVERSATION, fresh=True, source_metadata=True)
+    assert packs[0]['raw_created_at'] == 1767225600 and packs[0]['metadata']['capture_start'] == '100'
+    assert raw_audio_read._custody_manifests(private, OWNER, CONVERSATION) == {
+        f'{CONVERSATION}/pack': private.objects[manifest]
+    }
+    assert [prefix for prefix, _ in private.lists] == [f'raw-live/{prefix}', f'audio-outbox/{prefix}']
+    for _, kwargs in private.lists:
+        assert kwargs.get('fields') == (None if disabled else reuse._DISCOVERY_FIELDS)
+        assert kwargs['retry'] is None and kwargs['timeout'] == 10

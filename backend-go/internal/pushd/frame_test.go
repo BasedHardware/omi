@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -78,13 +79,24 @@ func TestParseFrameDecodesEveryInboundOpcode(t *testing.T) {
 	}
 }
 
+func TestTranscriptBoundsMatchBackendSyncRoute(t *testing.T) {
+	t.Parallel()
+	validSegments := `{"segments":[` + strings.TrimSuffix(strings.Repeat(`{},`, maxTranscriptSegments), ",") + `]}`
+	frame, err := ParseFrame(opFrame(OpTranscript, validSegments))
+	if err != nil || len(frame.Transcript.Segments) != maxTranscriptSegments {
+		t.Fatalf("max-size transcript = %d segments, %v", len(frame.Transcript.Segments), err)
+	}
+	tooMany := `{"segments":[` + strings.TrimSuffix(strings.Repeat(`{},`, maxTranscriptSegments+1), ",") + `]}`
+	if _, err := ParseFrame(opFrame(OpTranscript, tooMany)); !errors.Is(err, ErrProtocol) {
+		t.Fatalf("transcript with %d segments: err = %v, want ErrProtocol", maxTranscriptSegments+1, err)
+	}
+}
+
 func TestProcessFrameValidatesLikePython(t *testing.T) {
 	t.Parallel()
 	invalid := []string{
 		`{"conversation_id":1}`,
 		`{"conversation_id":"c","language":null}`,
-		`{"conversation_id":"c","byok_keys":"k"}`,
-		`{"conversation_id":"c","byok_keys":{"a":1}}`,
 		`{"conversation_id":"c","finalization_job_id":5}`,
 		`{"conversation_id":"c","dispatch_generation":true}`,
 		`{"conversation_id":"c","dispatch_generation":1.0}`,
@@ -104,7 +116,7 @@ func TestProcessFrameValidatesLikePython(t *testing.T) {
 	f, err := ParseFrame(opFrame(OpProcess, `{"conversation_id":"c","byok_keys":{},"dispatch_generation":7,`+
 		`"finalization_job_id":"j","finalization_result_protocol":2,"record_close_only":1}`))
 	p := f.Process
-	if err != nil || p.Language != "en" || p.BYOKKeys != nil || *p.DispatchGeneration != 7 ||
+	if err != nil || p.Language != "en" || p.HasBYOK || *p.DispatchGeneration != 7 ||
 		p.FinalizationJobID != "j" || p.ResultProtocol != 2 || p.CloseOnly {
 		t.Fatalf("process = %+v, %v", p, err)
 	}

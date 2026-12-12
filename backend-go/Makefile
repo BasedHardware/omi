@@ -14,7 +14,9 @@ PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check deps linter test-public test-transcript-parity
 build:
+	$(GO) build -o bin/apid ./cmd/apid
 	$(GO) build -o bin/jobd ./cmd/jobd
+	$(GO) build -o bin/maintd ./cmd/maintd
 
 image:
 	docker build --platform "$(PLATFORM)" --tag "$(IMAGE)" .
@@ -62,6 +64,10 @@ quick: deps
 
 check: vet lint arch test
 
+.PHONY: verify-pr
+verify-pr:
+	./scripts/verify-pr-ready.sh
+
 test-public: build
 	@test -n "$(KIT)" || { echo "set KIT=/path/to/kit" >&2; exit 2; }
 	KIT="$(KIT)" GO="$(GO)" ./scripts/conformance.sh public
@@ -70,3 +76,12 @@ test-public: build
 test-transcript-parity:
 	cd ../backend && bash test.sh tests/unit/test_enrichment_route.py::test_wrong_key_transcript_keeps_ciphertext_and_retries
 	TEST_FIRESTORE_REQUIRED=1 ./scripts/with-postgres.sh ./scripts/with-firestore.sh $(GO) test -race -count=1 ./cmd/workerd
+
+# Needs the pinned libopus and ONNX Runtime used by Dockerfile.listend.
+.PHONY: test-listend-native
+test-listend-native:
+	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
+
+.PHONY: verify-rollout-contracts
+verify-rollout-contracts:
+	$(GO) run ./tools/rolloutcheck

@@ -985,6 +985,8 @@ NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
 # classified. Collection-scoped result and request-lane documents stay out of
 # the job census entirely.
 NON_JOB_STATE_MODULES = {
+    'utils/batch_pipeline/pendant_journal_service.py': 'journal owner generation opened by epoch registration',
+    'utils/batch_pipeline/pendant_journal_worker.py': 'journal dispatch obligation handed to the batch job ledger',
     'utils/batch_pipeline/pendant_journal_transport.py': 'range storage status returned to the phone, never a job state',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',

@@ -1,4 +1,4 @@
-"""Pin the five import-paused alarms to active source rules with a daily repeat."""
+"""Pin the SCA-2116 import-paused alarms: four active with a daily repeat, one retired again."""
 
 import json
 import re
@@ -16,8 +16,10 @@ ACTIVE = {
     'omi-batch-unit-unpublished-2h': ('($A > 7200 && $B < 1200) || ($C > 7200 && $F < 120)', '5m', '7200s'),
     'omi-record-pending-dwell': (7200, '10m', '7200s'),
     'omi-enrichment-fresh-dwell': (3600, '10m', '3600s'),
-    'omi-pipeline-projection-drain-stall': ('($A > 0.5 || $B < 10) && $C > 0', '15m', '10 rows/s'),
 }
+# SCA-7910 (David Zhang, 2026-12-09): paused while the projection pump is off; returns with the pump
+# once its two progress log metrics exist. The definition otherwise stays as SCA-2116 left it.
+RETIRED = {'omi-pipeline-projection-drain-stall': ('($A > 0.5 || $B < 10) && $C > 0', '15m')}
 
 
 @pytest.mark.parametrize('uid', ACTIVE)
@@ -44,8 +46,20 @@ def test_known_backlog_pages_are_active_with_unchanged_thresholds_and_owned_disp
     assert disposition in runbook.split(f'### `{uid}`', 1)[1].split('### ', 1)[0]
 
 
+@pytest.mark.parametrize('uid', RETIRED)
+def test_retired_backlog_page_is_paused_with_its_hold_and_unchanged_definition(uid):
+    rule = SPLIT[uid]
+    assert COMBINED[uid] == rule
+    assert rule['isPaused'] is True
+    inventory = json.loads((MON / 'metric-inventory.prod.json').read_text())
+    assert inventory['admission_holds'][uid] == rule['annotations']['retired']
+    threshold, pending = RETIRED[uid]
+    assert next(n['model']['expression'] for n in rule['data'] if n['refId'] == 'D') == threshold
+    assert rule['for'] == pending
+
+
 def test_no_target_page_tier_rule_lands_paused():
-    """SCA-2116 owns these five dispositions; other rules retain their own contracts."""
+    """SCA-2116 owns these dispositions; other rules retain their own contracts."""
     for name, rules in (('split', SPLIT), ('combined', COMBINED)):
         paused = sorted(uid for uid in ACTIVE if rules[uid].get('isPaused'))
         assert paused == [], f'{name} export pauses target page-tier rules: {paused}'

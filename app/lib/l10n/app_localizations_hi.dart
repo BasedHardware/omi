@@ -16266,7 +16266,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'सूची में नहीं है? इसे चालू करें, फ़ोन के पास रखें, फिर नए डिवाइस के रूप में पेयर करें।';
+      'इस फ़ोन पर पहले से सेट अप किए गए डिवाइस ऊपर की सूची में हैं और नया डिवाइस पेयर करते समय नहीं दिखेंगे। सूची में नहीं है? डिवाइस चालू करें, उसे अपने फ़ोन के पास रखें, फिर उसे पेयर करें।';
 
   @override
   String get voiceSetupTitle => 'Omi को आवाज़ें पहचानना सिखाएं';
@@ -17174,6 +17174,69 @@ class AppLocalizationsHi extends AppLocalizations {
   String get capturePhoneWarm => 'फ़ोन गर्म, रुका हुआ';
 
   @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days दिन और मुफ़्त पाएं। आपका ट्रायल अब $date तक चलेगा।';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days दिन और मुफ़्त पाएं';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'हो गया। आपका मुफ़्त ट्रायल अब $date तक चलेगा।';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'पहले साल $price/माह';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'अगले साल $price/माह';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'साल में एक बार बिल: $amount ($date को), फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'आपकी योजना सालाना हो जाएगी। साल में एक बार बिल: $amount ($date को), फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/माह पर बने रहें';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'हो गया। $amount का शुल्क $date को लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount का बिल $date को';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'यानी साल भर $price/माह, फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'आपकी योजना सालाना हो जाएगी। यानी साल भर $price/माह, फिर हर साल $renewal। आज आपसे कुछ नहीं लिया जाएगा।';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'मेरी योजना रखें';
+
+  @override
   String get deviceCalendarTitle => 'डिवाइस कैलेंडर';
 
   @override
@@ -17190,4 +17253,50 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'कैलेंडर सिंक हो गया';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'कोई फ्री ट्रायल नहीं';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, आज चार्ज होगा';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro के साथ आपको यह मिलता है।';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'आपका ऑडियो इस फ़ोन पर सहेजा गया है। Omi इसे स्वतः अपलोड करने की कोशिश करता रहेगा।';
+
+  @override
+  String get syncBackupChecking => 'Omi जाँच कर रहा है कि सर्वर को लाइव रिकॉर्ड किया गया सारा ऑडियो मिला है या नहीं।';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'इससे इस रिकॉर्डिंग की सभी $count ऑडियो फ़ाइलें हटा दी जाएंगी।';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration इस फ़ोन पर बिना पुष्ट ट्रांसक्रिप्शन के';
+  }
+
+  @override
+  String get syncReviewRecordings => 'रिकॉर्डिंग की समीक्षा करें';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'इस फ़ोन की $duration रिकॉर्डिंग ट्रांसक्रिप्शन के लिए Omi को भेजें? इससे क्लाउड मिनट खर्च होंगे।';
+  }
+
+  @override
+  String get syncSendToCloud => 'क्लाउड पर भेजें';
+
+  @override
+  String get syncKeepOnPhone => 'फ़ोन पर रखें';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ये रिकॉर्डिंग अभी क्लाउड ट्रांसक्रिप्शन के लिए उपलब्ध नहीं हैं। कृपया बाद में पुनः प्रयास करें।';
 }

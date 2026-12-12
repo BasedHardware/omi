@@ -1,6 +1,7 @@
 package pushd
 
 import (
+	"strconv"
 	"time"
 )
 
@@ -32,8 +33,8 @@ const (
 	ActNone ActionKind = iota
 	// ActReply: send Reply to listen now.
 	ActReply
-	// ActFinalize: start Finalize at process scope. It must outlive this socket.
-	ActFinalize
+	// ActProcessClose: an external or legacy process frame signals the end of recording.
+	ActProcessClose
 	// ActCustody: the frame needed durable audio custody, which is not ported. The binary
 	// counts it; a serving binary never admits such a session.
 	ActCustody
@@ -41,9 +42,9 @@ const (
 
 // Action is the result of one frame.
 type Action struct {
-	Kind     ActionKind
-	Reply    []byte
-	Finalize Process
+	Kind  ActionKind
+	Reply []byte
+	Close Process
 }
 
 // Session is one /v1/trigger/listen connection's state. Handle is called only from the
@@ -56,23 +57,28 @@ type Session struct {
 	generation     int
 	lastEnd        float64
 	hasLastEnd     bool
+	sessionID      string
+	transcriptSeq  uint64
 	appBuffer      []byte
 	webhookBuffer  []byte
 
-	Transcripts *Ring[TranscriptItem]
-	Speakers    *Ring[SpeakerItem]
-	Audio       *OptionalAudio
+	Transcripts  *Ring[TranscriptItem]
+	Speakers     *Ring[SpeakerItem]
+	SpeakerReady chan struct{}
+	Audio        *OptionalAudio
 }
 
 // NewSession starts a session for an admitted socket.
-func NewSession(p Params, timelineV2 bool, settings Settings, obs Observer) *Session {
+func NewSession(p Params, sessionID string, timelineV2 bool, settings Settings, obs Observer) *Session {
 	return &Session{
-		sampleRate:  p.SampleRate,
-		settings:    settings,
-		timelineV2:  timelineV2,
-		Transcripts: NewRing[TranscriptItem](TranscriptQueueMax, QueueTranscript, obs),
-		Speakers:    NewRing[SpeakerItem](SpeakerQueueMax, QueueSpeaker, obs),
-		Audio:       NewOptionalAudio(obs),
+		sampleRate:   p.SampleRate,
+		settings:     settings,
+		timelineV2:   timelineV2,
+		Transcripts:  NewRing[TranscriptItem](TranscriptQueueMax, QueueTranscript, obs),
+		Speakers:     NewRing[SpeakerItem](SpeakerQueueMax, QueueSpeaker, obs),
+		SpeakerReady: make(chan struct{}, 1),
+		Audio:        NewOptionalAudio(obs),
+		sessionID:    sessionID,
 	}
 }
 
@@ -93,12 +99,17 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 		s.hasLastEnd = false
 		return Action{}
 	case OpTranscript:
+		s.transcriptSeq++
 		memoryID := f.Transcript.MemoryID
 		if memoryID == "" {
 			// A transcript never rebinds the session; it only routes by its own id.
 			memoryID = s.conversationID
 		}
-		s.Transcripts.Push(TranscriptItem{Segments: f.Transcript.Segments, MemoryID: memoryID})
+		s.Transcripts.Push(TranscriptItem{
+			RequestID: s.sessionID + ":" + strconv.FormatUint(s.transcriptSeq, 10),
+			Segments:  f.Transcript.Segments,
+			MemoryID:  memoryID,
+		})
 		return Action{}
 	case OpProcess:
 		return s.process(f.Process)
@@ -108,6 +119,10 @@ func (s *Session) Handle(f Frame, now time.Time) Action {
 				PersonID: f.SpeakerSample.PersonID, ConversationID: f.SpeakerSample.ConversationID,
 				SegmentIDs: f.SpeakerSample.SegmentIDs, QueuedAt: now,
 			})
+			select {
+			case s.SpeakerReady <- struct{}{}:
+			default:
+			}
 		}
 		return Action{}
 	case OpAudio:
@@ -126,7 +141,11 @@ func (s *Session) process(p Process) Action {
 		// close_protocol is None and every control answers unsupported at watermark 0.
 		return Action{Kind: ActReply, Reply: RecordCloseResultFrame(p.ConversationID, p.RequestID, p.Phase, "unsupported", 0)}
 	}
-	return Action{Kind: ActFinalize, Finalize: p}
+	action := Action{Kind: ActProcessClose, Close: p}
+	if !p.External {
+		action.Reply = legacyFinalizationReply(p)
+	}
+	return action
 }
 
 // audio applies audio-timeline v2 continuity, then feeds the optional consumers.

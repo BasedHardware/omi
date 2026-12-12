@@ -7,8 +7,16 @@ FIELD_SITES = {
         ('routes.answer', 'status', "'held'", ('status', 'version')),
         ('routes.answer', 'status', "'invalid'", ('status', 'version')),
         ('routes.answer', 'status', "'retry'", ('status', 'version')),
+        ('routes.answer', 'status', "'retry'", ('status', 'version')),
         ('routes.upload', 'status', "'retry'", ('status', 'version')),
         ('routes.upload', 'status', "'too_large'", ('status', 'version')),
+    ],
+    # Epoch registration opens the owner generation; admission completes a journal dispatch obligation.
+    'utils/batch_pipeline/pendant_journal_service.py': [
+        ('capability.lookup', 'state', "'open'", ('generation', 'registrations', 'state')),
+    ],
+    'utils/batch_pipeline/pendant_journal_worker.py': [
+        ('process.complete', 'state', "'admitted'", ('batch_job', 'state')),
     ],
     # Each returned state describes a source range in the response payload.
     'utils/batch_pipeline/pendant_journal_transport.py': [

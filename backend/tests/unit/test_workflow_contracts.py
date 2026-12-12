@@ -383,6 +383,58 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
     assert missing == set()
 
 
+@pytest.mark.parametrize(
+    ('changed_path', 'inventory'),
+    [
+        # #27946: this edit passed pull-request CI without the Flutter inventory,
+        # then failed it in the merge queue and evicted every group behind it.
+        ('app/lib/backend/http/api/payment.dart', 'tests/unit/test_flutter_rest_inventory.py'),
+        ('backend/docs/api/dream-openapi.json', 'tests/unit/test_flutter_rest_inventory.py'),
+        ('desktop/macos/Desktop/Sources/APIClient.swift', 'tests/unit/test_desktop_rest_inventory.py'),
+        (
+            'desktop/macos/Desktop/Sources/Services/APIClient/APIClient+Apps.swift',
+            'tests/unit/test_desktop_rest_inventory.py',
+        ),
+        ('desktop/windows/src/api/client.ts', 'tests/unit/test_windows_rest_inventory.py'),
+    ],
+)
+def test_client_rest_call_site_selects_its_inventory(selector_and_all_tests, changed_path, inventory):
+    selector, all_tests = selector_and_all_tests
+
+    selected, _ = selector.tests_for_changed_paths([changed_path], all_tests)
+
+    assert inventory in selected
+    assert selected != all_tests
+
+
+def test_every_rest_inventory_runs_when_the_app_client_spec_changes(selector_and_all_tests):
+    """Each `*_rest_inventory.py` checks a client tree against the app-client spec.
+
+    A new inventory must join a workflow contract, or its client tree and the
+    spec it reads can drift with no pull-request run, as #27946 did.
+    """
+    selector, all_tests = selector_and_all_tests
+    inventories = {test for test in all_tests if re.fullmatch(r'tests/unit/test_\w+_rest_inventory\.py', test)}
+
+    selected, _ = selector.tests_for_changed_paths(['docs/api-reference/app-client-openapi.json'], all_tests)
+
+    assert len(inventories) >= 3
+    assert inventories <= set(selected)
+    assert selected != all_tests
+
+    # The spec alone is not enough: each inventory also declares the client tree it reads.
+    specs = {'docs/api-reference/app-client-openapi.json', 'backend/docs/api/dream-openapi.json'}
+    for inventory in inventories:
+        trees = {
+            source
+            for contract in selector.load_workflow_contracts()
+            if inventory in (contract.get('tests') or [])
+            for source in contract.get('sources') or []
+            if source not in specs
+        }
+        assert trees, f'{inventory} has no workflow contract for its client call-site tree'
+
+
 def test_registered_deployment_workflows_have_exact_discovered_tests(selector_and_all_tests):
     selector, all_tests = selector_and_all_tests
     registry = json.loads(selector.RUNTIME_IMAGES_PATH.read_text(encoding='utf-8'))
@@ -944,7 +996,11 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
         assert "needs" not in job
         checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
         scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
-        assert scope == checkout + 1
+        # Checkout hygiene only (the hydration recovery) may sit between the
+        # checkout and the self-scoping step; no real work may run first.
+        between = job["steps"][checkout + 1 : scope]
+        assert [step.get("name") for step in between] == ["Recover checkout after a truncated blob fetch"]
+        assert job["steps"][checkout].get("continue-on-error") is True
         assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
         assert job["steps"][scope].get("continue-on-error") is True
         assert any(

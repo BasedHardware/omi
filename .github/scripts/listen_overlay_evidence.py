@@ -1076,8 +1076,11 @@ def produce(request, reader, environ, root, private_file, overrides, now):
     require(actual_bindings['cluster_context'] == 'gke_based-hardware_us-central1_prod-omi-gke', 'cluster_binding')
     event = json_read(Path(environ['GITHUB_EVENT_PATH']).read_bytes())
     inputs = event.get('inputs', {})
+    # Keep the ledger's string representation for the exact dispatch comparison.
+    if inputs.get('break_glass_lock') is False:
+        inputs['break_glass_lock'] = 'false'
     require(inputs.get('mode') == 'evidence' and inputs.get('environment') == 'prod'
-            and str(inputs.get('break_glass_lock', 'false')) == 'false'
+            and inputs.get('break_glass_lock', 'false') == 'false'
             and inputs.get('evidence_request_id') == request['request_id']
             and inputs.get('expected_sha') == request['candidate_sha']
             and inputs.get('image_tag') == request['image_tag']
