@@ -31,6 +31,15 @@ WAVE1_EVENTS = Counter(
     ('change', 'event'),
 )
 
+# Only for audio discovery. Erasure, holds and version scans require their own full metadata.
+_LIST_FIELDS_FLAG_KEY = 'PRIVATE_SYNC_LIST_FIELDS_ENABLED'
+_DISCOVERY_FIELDS = 'nextPageToken,prefixes,items(name,bucket,generation,metageneration,size,metadata,timeCreated,md5Hash,crc32c,storageClass)'
+
+
+def discovery_fields() -> dict[str, str]:
+    return {'fields': _DISCOVERY_FIELDS} if default_on(_LIST_FIELDS_FLAG_KEY) else {}
+
+
 LIST_PROOF_SECONDS = 15
 MAX_MEMO_LIST_ENTRIES = 1024
 
@@ -71,7 +80,7 @@ def completed_listing(bucket, uid, conversation_id, prefix, *, bounds, kwargs, m
     bucket_key = getattr(bucket, 'name', None)
     if not isinstance(bucket_key, str) or not bucket_key:
         bucket_key = id(bucket)
-    key = ('list', bucket_key, uid, conversation_id, prefix, bounds) if memo is not None else None
+    key = ('list', bucket_key, uid, conversation_id, prefix, bounds, kwargs.get('fields')) if memo is not None else None
     observed = memo.get(key) if memo is not None else None
     if observed is not None:
         expires, entries = observed

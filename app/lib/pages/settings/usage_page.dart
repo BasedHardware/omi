@@ -22,6 +22,7 @@ import 'package:omi/models/user_usage.dart';
 import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/settings/fair_use_page.dart';
+import 'package:omi/pages/settings/transcription/cloud_balance.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
@@ -759,7 +760,10 @@ class _UsagePageState extends State<UsagePage> with TickerProviderStateMixin, Wi
     // Enforcement can be unlimited while an older snapshot carries Free's BYOK cap.
     final allowance = subscription.transcriptionAllowance;
     final unlimited = allowance != null && allowance.remainingSeconds == null;
-    if (!unlimited && subscription.transcriptionSecondsLimit > 0) {
+    final balance = cloudBalanceOutsidePlan(context, subscription);
+    if (balance != null) {
+      rows.add(Text(balance, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)));
+    } else if (!unlimited && subscription.transcriptionSecondsLimit > 0) {
       final used = (subscription.transcriptionSecondsUsed / 60).round();
       final limit = (subscription.transcriptionSecondsLimit / 60).round();
       final ratio = (subscription.transcriptionSecondsUsed / subscription.transcriptionSecondsLimit).clamp(0.0, 1.0);

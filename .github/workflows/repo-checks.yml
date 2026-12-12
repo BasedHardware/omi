@@ -51,7 +51,17 @@ jobs:
       has_workflows: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.changes.outputs.has_workflows) }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # A blobless checkout hydrates the working tree with one on-demand blob
+        # pack inside this step, and actions/checkout retries only its ref fetch,
+        # never that hydration, so a truncated pack aborts the job. Repo Checks
+        # run 48610481610 attempt 1 (Formatting job 149401078012) died here with
+        # "fatal: early EOF" / "fatal: fetch-pack: invalid index-pack output" /
+        # "could not fetch 0dfa0dd8... from promisor remote"; the same commit
+        # passed on attempt 2. This job gates every other one through `needs`,
+        # so keep it alive and recover in the next step.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
@@ -66,6 +76,51 @@ jobs:
             /desktop/macos/scripts/desktop_flow_contract.py
           sparse-checkout-cone-mode: false
 
+      - name: Recover checkout after a truncated blob fetch
+        # The recovery pair for every blobless checkout in this workflow: re-fetch
+        # the target, re-apply the job's sparse cone when it has one, check out
+        # again, and require a tree that matches HEAD before the checks run. A
+        # tree that still differs after three attempts fails the job instead of
+        # reaching the checks below. The body is YAML-anchored so the other three
+        # jobs run exactly this recipe.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          # Space-separated cone this checkout materializes; empty for a full tree.
+          SPARSE_PATTERNS: /.github/actions/detect-changes/ /scripts/changed-files /scripts/pre_push_ci_prediction.py /.github/scripts/plan-desktop-release.py /desktop/macos/scripts/desktop_flow_contract.py
+        run: &recover_blobless_checkout |
+          hydrate() {
+            if [ -n "$SPARSE_PATTERNS" ]; then
+              read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+              git sparse-checkout init --no-cone \
+                && git sparse-checkout set --no-cone "${sparse_paths[@]}" \
+                || return 1
+            fi
+            git checkout --progress --force "$TARGET_SHA" || return 1
+            # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+            # (errors) both retry rather than reading as complete.
+            git diff --quiet HEAD --
+          }
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            # The SHA is its own refspec: a pull_request checkout targets the
+            # synthetic merge commit, which no branch or tag carries, while a
+            # failed ref fetch leaves even an ordinary SHA absent.
+            if git -c protocol.version=2 fetch --no-tags --prune \
+                 --no-recurse-submodules --filter=blob:none origin \
+                 '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' "$TARGET_SHA" \
+               && hydrate; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
+
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
         shell: bash
@@ -79,15 +134,30 @@ jobs:
     name: Main-push deterministic manifest
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The 7-minute manifest p50 plus a checkout that stalls, fails and recovers
+    # inside its own 10-minute step cap; a job killed at the ceiling reports
+    # cancelled, which the PR gate reads as superseded work rather than a failure.
+    timeout-minutes: 30
     needs: changes
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Full-tree blobless hydration has no retry inside actions/checkout; see
+        # the recovery step in the Detect Changes job.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: *recover_blobless_checkout
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -137,11 +207,23 @@ jobs:
     needs: changes
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Full-tree blobless hydration has no retry inside actions/checkout; see
+        # the recovery step in the Main-push deterministic manifest job.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: *recover_blobless_checkout
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''
@@ -158,6 +240,12 @@ jobs:
         env:
           DIFF_BASE: ${{ needs.changes.outputs.diff_base }}
         run: python3 .github/scripts/check_ui_evidence_bloat.py --base "$DIFF_BASE"
+
+      - name: Check one open PR per issue
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_issue_pr_duplicates.py
 
       - name: Set up uv
         uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
@@ -247,11 +335,23 @@ jobs:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.has_format == 'true' && github.event_name != 'push'
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Full-tree blobless hydration has no retry inside actions/checkout; see
+        # the recovery step in the Main-push deterministic manifest job.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
+
+      - name: Recover checkout after a truncated blob fetch
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 10
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+        run: *recover_blobless_checkout
 
       - name: Inventory all nightly paths
         if: inputs.nightly_main_sha != ''

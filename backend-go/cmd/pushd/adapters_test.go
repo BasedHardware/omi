@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -19,6 +24,16 @@ func liveEnv(extra map[string]string) lookupEnv {
 	return env(values)
 }
 
+func liveAppIntegrations() map[string]string {
+	return map[string]string{
+		"PUSHD_APP_INTEGRATIONS":                        "live",
+		"PUSHD_APP_INTEGRATIONS_URL":                    "https://backend-sync.example/internal/pushd/realtime-integrations",
+		"PUSHD_APP_INTEGRATIONS_AUDIENCE":               "https://backend-sync.example",
+		"PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED": "true",
+		"PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED":      "true",
+	}
+}
+
 func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	t.Parallel()
 	for _, extra := range []map[string]string{{"PUSHD_SETTINGS": "fixed"}, {}} {
@@ -27,11 +42,28 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 			t.Fatalf("serve without every live adapter: %v", err)
 		}
 	}
-	if _, err := readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"})); err == nil ||
-		!strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
+	_, err := readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"})))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_FCM=live") {
+		t.Fatalf("serve without live FCM: %v", err)
+	}
+	_, err = readConfig(liveEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
 		t.Fatalf("serve without live custody: %v", err)
 	}
-	_, err := readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live"})))
+	appIntegrations := liveAppIntegrations()
+	maps.Copy(appIntegrations, map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})
+	base := custodyEnv(appIntegrations)
+	_, err = readConfig(liveEnv(base))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_SPEAKER_LEARNING=live") {
+		t.Fatalf("serve without speaker learning: %v", err)
+	}
+	maps.Copy(base, map[string]string{
+		"PUSHD_SPEAKER_LEARNING":             "live",
+		"SPEAKER_LEARNING_TASKS_INVOKER_SA":  "learning@example.iam.gserviceaccount.com",
+		"SPEAKER_LEARNING_TASKS_HANDLER_URL": "https://backend-sync.example/v1/speaker-learning-jobs/run",
+		"PUSHD_SPEAKER_LEARNING_READBACK":    "approved",
+	})
+	_, err = readConfig(liveEnv(base))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}
@@ -46,7 +78,8 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 func custodyEnv(extra map[string]string) map[string]string {
 	values := map[string]string{
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
-		"ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef",
+		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
+		producerProofCoverageKey: "pusher,pushd",
 	}
 	maps.Copy(values, extra)
 	return values
@@ -77,6 +110,36 @@ func TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey(t *testing.T) {
 	}
 }
 
+func TestAppIntegrationsStayOffByDefaultAndRequireServeOIDCConfig(t *testing.T) {
+	t.Parallel()
+	if cfg, err := readConfig(env(nil)); err != nil || cfg.adapters.appIntegrations != adapterOff {
+		t.Fatalf("app integrations must default off: %+v, %v", cfg.adapters, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"live in shadow":   {"PUSHD_APP_INTEGRATIONS": "live"},
+		"missing endpoint": {"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live"},
+		"missing audience": {
+			"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live",
+			"PUSHD_APP_INTEGRATIONS_URL": "https://backend-sync.example/internal/pushd/realtime-integrations",
+		},
+	} {
+		_, err := readConfig(liveEnv(extra))
+		if err == nil || strings.Contains(err.Error(), "production adapter for") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	cfg, err := readConfig(liveEnv(map[string]string{
+		"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live",
+		"PUSHD_APP_INTEGRATIONS_URL":                    "https://backend-sync.example/internal/pushd/realtime-integrations",
+		"PUSHD_APP_INTEGRATIONS_AUDIENCE":               "https://backend-sync.example",
+		"PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED": "true",
+		"PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED":      "true",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_DEV_WEBHOOKS=live") {
+		t.Fatalf("live adapter config should pass its own gate before the remaining serve gates: %+v, %v", cfg.adapters, err)
+	}
+}
+
 func TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase(t *testing.T) {
 	t.Parallel()
 	cfg, err := readConfig(liveEnv(map[string]string{"REDIS_DB_PORT": "6380", "REDIS_DB_PASSWORD": "pw"}))
@@ -98,6 +161,8 @@ func TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase(t *testing
 		"unknown selection":        {"PUSHD_SETTINGS": "cached"},
 		"webhooks in shadow mode":  {"PUSHD_DEV_WEBHOOKS": "live"},
 		"unknown webhook mode":     {"PUSHD_DEV_WEBHOOKS": "on"},
+		"fcm without webhooks":     {"PUSHD_FCM": "live"},
+		"unknown fcm mode":         {"PUSHD_FCM": "on"},
 	} {
 		if _, err := readConfig(liveEnv(extra)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -163,5 +228,65 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 		value(m.webhookAttempts.WithLabelValues("audio_bytes", "unsafe")) != 1 ||
 		value(m.webhookDeliveries.WithLabelValues("audio_bytes", "rejected")) != 1 {
 		t.Fatal("developer webhooks were not wired to their ports")
+	}
+}
+
+// PUSHD_FCM selects the notifier. Live FCM reads the owner's tokens from Firestore, posts Python's message to the project's
+// messages:send and counts the outcome, each device's code and its Firestore reads.
+//
+// Not parallel: the SDK ignores the accounting interceptors while the emulator variable is
+// set, so the test clears it after reading it (as docstore's accounting test does).
+func TestLiveFCMIsWiredAndMeasured(t *testing.T) {
+	bench := docstoretest.Open(t)
+	host := os.Getenv(docstoretest.HostEnv)
+	t.Setenv(docstoretest.HostEnv, "")
+	project := strings.SplitN(bench.Raw.Collection("users").Path, "/", 3)[1]
+	if _, err := bench.Raw.Doc("users/u1/fcm_tokens/a").Set(t.Context(), map[string]any{"token": "tok"}); err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	var mu sync.Mutex
+	fcm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		if _, err := io.WriteString(w, `{"name": "m"}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(fcm.Close)
+	cfg, err := readConfig(liveEnv(map[string]string{"FIRESTORE_PROJECT": project, "FIRESTORE_EMULATOR_HOST": host}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newMetrics()
+	shadow, closeShadow, err := openNotifier(t.Context(), cfg, m, nil, "")
+	if _, isShadow := shadow.(unsentNotifier); err != nil || !isShadow || closeShadow() != nil {
+		t.Fatalf("PUSHD_FCM=shadow notifier = %T, %v", shadow, err)
+	}
+	cfg.adapters.fcm = adapterLive
+	sender, closeFCM, err := openNotifier(t.Context(), cfg, m, func(context.Context) (*http.Client, error) {
+		return fcm.Client(), nil
+	}, fcm.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if closeErr := closeFCM(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	if err := sender.Notify(t.Context(), "u1", "Webhook says", "**hi** there"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sender.Notify(t.Context(), "nobody", "Webhook says", "hello"); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(paths) != 1 || paths[0] != "/v1/projects/"+project+"/messages:send" ||
+		value(m.fcmNotifications.WithLabelValues("sent")) != 1 || value(m.fcmNotifications.WithLabelValues("no_tokens")) != 1 ||
+		value(m.fcmDevices.WithLabelValues("OK")) != 1 || value(m.firestoreReads.WithLabelValues("fcm_query")) < 1 {
+		t.Fatalf("paths %v; notifications and devices not counted", paths)
 	}
 }

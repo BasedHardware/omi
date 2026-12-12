@@ -229,8 +229,10 @@ void main() {
 
     await tester.tap(_button(l10n.cancelSubscription));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(SnackBarAction, l10n.tryAgain), findsOneWidget);
-    await tester.tap(find.widgetWithText(SnackBarAction, l10n.tryAgain));
+    // The failure is a line above the buttons, never a toast over them: Cancel Subscription is the retry.
+    expect(find.text(l10n.anErrorOccurredTryAgain), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(_button(l10n.cancelSubscription));
     await tester.pumpAndSettle();
 
     expect(await result, isTrue);

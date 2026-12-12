@@ -22,6 +22,7 @@ class SyncLocalFilesResultResponse(BaseModel):
     total_segments: int = 0
     errors: list[str] = Field(default_factory=list)
     held_audio: bool | None = None
+    speech_detected_no_text: bool | None = None
     frame_outcomes_v1: list[FrameProcessingRange] | None = None
 
 

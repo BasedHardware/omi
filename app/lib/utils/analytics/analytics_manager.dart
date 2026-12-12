@@ -1117,31 +1117,6 @@ class AnalyticsManager {
         },
       );
 
-  void recordingUploadFailed({
-    required String attemptId,
-    required int fileCount,
-    required int totalBytes,
-    required bool claimsLiveCapture,
-    required double durationSeconds,
-    required String failureClass,
-    String? recordingId,
-    bool heldForUser = false,
-  }) =>
-      track(
-        'Recording Upload Failed',
-        properties: {
-          'upload_attempt_id': attemptId,
-          if (recordingId != null) 'recording_id': recordingId,
-          'file_count': fileCount,
-          'total_bytes': totalBytes,
-          'claims_live_capture': claimsLiveCapture,
-          'held_for_user': heldForUser,
-          'upload_source': 'offline_audio_queue',
-          'duration_seconds': durationSeconds,
-          'failure_class': failureClass,
-        },
-      );
-
   // Transcribe Later (batch / offline capture)
   void transcribeLaterToggled({required bool enabled}) =>
       const TypedEvents().emit(TranscribeLaterToggled(enabled: enabled));

@@ -124,6 +124,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Install Google Play API client
         if: ${{ github.event.schedule != '0 14 * * *' && inputs.mode != 'promote-beta' && inputs.platform != 'ios' }}
         run: |

@@ -1,0 +1,160 @@
+// Package synchttp implements the unmounted sync HTTP unit.
+package synchttp
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+)
+
+// Metadata is implemented with syncstore and docstore's deletion fence.
+type Metadata interface {
+	Check(context.Context, apix.Call) error
+	Load(context.Context, apix.Call, string, string, any) (bool, error)
+	Claim(context.Context, apix.Call, string, string, map[string]any) (bool, error)
+	End(context.Context, apix.Call, string, map[string]any) (bool, error)
+}
+
+// Cache reserves a poll or claims a manifest fingerprint.
+type Cache interface {
+	Poll(context.Context, apix.Call) (bool, error)
+	Coverage(context.Context, apix.Call) (int, error)
+	Manifest(context.Context, apix.Call, string, string) (bool, error)
+}
+
+// File identifies one immutable WAL, including its unshifted clock.
+type File struct {
+	Name      string  `firestore:"name"`
+	SHA256    string  `firestore:"sha256"`
+	Timestamp float64 `firestore:"timestamp"`
+	Size      int     `firestore:"size"`
+}
+
+// Object pins the staged generation. Replays must recover the same generation.
+type Object struct {
+	File       File   `firestore:"file"`
+	Key        string `firestore:"key"`
+	Generation int64  `firestore:"generation"`
+}
+
+// Sparse names the exact original to reconstruct from Listen packs.
+type Sparse struct {
+	Conversation string `json:"conversation"`
+	Name         string `json:"name"`
+	SHA256       string `json:"sha256"`
+	Root         string `json:"root"`
+	Hour         *int64 `json:"hour"`
+	Epoch        *int64 `json:"epoch"`
+	First        *int64 `json:"first"`
+	Count        int    `json:"count"`
+}
+
+// BlobStager creates or verifies immutable objects and reconstructs sparse WALs.
+type BlobStager interface {
+	Stage(context.Context, apix.Call, string, File, []byte) (Object, error)
+	Recover(context.Context, apix.Call, Sparse, []byte) ([]byte, error)
+}
+
+// Batch contains references only. JobID is the durable workerd operation key.
+type Batch struct {
+	Locked                                                               bool
+	Files                                                                []File
+	JobID, ContentID, Conversation, Session, Repair, EndID, Device, Lane string
+	Start, End                                                           *float64
+	Received                                                             time.Time
+	Objects                                                              []Object
+	Headers                                                              map[string][]string
+}
+
+// Status describes a durable worker receipt.
+type Status struct {
+	JobID      string  `json:"job_id"`
+	State      string  `json:"status"`
+	Files      int     `json:"total_files"`
+	Segments   int     `json:"total_segments"`
+	Processed  int     `json:"processed_segments"`
+	Successful int     `json:"successful_segments"`
+	Failed     int     `json:"failed_segments"`
+	Result     *Result `json:"result,omitempty"`
+	Error      string  `json:"error,omitempty"`
+	Lane       string  `json:"lane"`
+	Reason     string  `json:"reason_code,omitempty"`
+	Retry      *int    `json:"retry_after,omitempty"`
+	Age        *int    `json:"recording_age_seconds,omitempty"`
+	Poll       *int    `json:"poll_after_ms,omitempty"`
+}
+
+// SyncProcessor durably admits work and reads the worker's current projection.
+type SyncProcessor interface {
+	RenewCustody(context.Context, apix.Call, string) error
+	Preflight(context.Context, apix.Call, Batch) (Admission, error)
+	Admit(context.Context, apix.Call, Batch) (Status, error)
+	Lookup(context.Context, apix.Call, string, bool) (Status, bool, error)
+	Release(context.Context, apix.Call, string) error
+	Wait(context.Context, apix.Call, []string) ([]string, error)
+}
+
+// PlaybackRequest includes only owner-checked files.
+type PlaybackRequest struct {
+	Action, Conversation, FileID, Format, Range string
+	Files                                       []map[string]any
+	Epoch                                       any
+}
+
+// Playback holds either cached metadata, pending state or a byte range.
+type Playback struct {
+	State, Message                   string
+	Count                            *int
+	Files                            []AudioURL
+	Conversation                     map[string]any
+	Poll                             *int
+	ContentType, Extension, Location string
+	Missing                          bool
+	Audio                            []byte
+}
+
+// AudioURL preserves null fields for uncached files.
+type AudioURL struct {
+	ID          string  `json:"id"`
+	Status      string  `json:"status"`
+	URL         *string `json:"signed_url"`
+	ContentType *string `json:"content_type"`
+	Duration    float64 `json:"duration"`
+}
+
+// Task contains parsed Cloud Tasks arguments.
+type Task struct {
+	Action, Kind, UID, Conversation, FileID string
+	Retry                                   int
+	Ages                                    bool
+	Payload                                 map[string]json.RawMessage
+}
+
+// Outcome is the worker disposition or census counters.
+type Outcome struct {
+	State, Reason string
+	Report        map[string]any
+}
+
+// Auxiliary provides playback, retry proofs and internal worker execution.
+type Auxiliary interface {
+	Play(context.Context, apix.Call, PlaybackRequest) (Playback, error)
+	Run(context.Context, apix.Call, Task) (Outcome, error)
+	Retry(context.Context, apix.Call, Probe) (int, error)
+	Recovery(context.Context, apix.Call, Probe) (string, int64, error)
+}
+
+// Ports holds dependencies and feature switches. Construction has no effects.
+type Ports struct {
+	Store                               Metadata
+	Cache                               Cache
+	Blobs                               BlobStager
+	Processor                           SyncProcessor
+	Aux                                 Auxiliary
+	Clock                               clock.Clock
+	Secret                              []byte
+	CaptureEnd, ReceiptWait, PacketDiff bool
+}

@@ -55,6 +55,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 		AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))
         AND ($5::int>0 OR c.metadata->'fresh'='true'::jsonb)
 		ORDER BY fresh DESC,c.received_at,c.chunk_key LIMIT 1
+		FOR UPDATE OF c SKIP LOCKED
 	), packed AS (
 		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
 		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3

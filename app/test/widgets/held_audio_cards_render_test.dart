@@ -14,6 +14,8 @@ import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -260,6 +262,28 @@ void main() {
       expect(find.text("Processing 30m. 2h 35m didn't fit this month's minutes."), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
+  });
+
+  testWidgets('cancelling the custom provider warning keeps phone-held audio local', (tester) async {
+    await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(
+        provider: SttProvider.deepgramLive, apiKey: 'test', url: 'wss://api.deepgram.com/v1/listen'));
+    final sync = _FakeSync([_kept(_now, 60)]);
+    final controller = _controller();
+    final usage = _usage(_subscription());
+    addTearDown(controller.dispose);
+    addTearDown(usage.dispose);
+    await _pump(tester, PhoneKeptAudioCard(controller: controller), sync: sync, usage: usage);
+    await tester.tap(find.text("Use This Month's Minutes"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.uploads, 0);
+    expect(find.text('Cancel'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.uploads, 0);
+    expect(find.text('Cancel'), findsNothing);
+    expect(sync.wals.single.onDeviceOnly, isTrue);
   });
 
   testWidgets('on your phone: transcribing now', (tester) async {

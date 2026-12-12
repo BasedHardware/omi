@@ -5,7 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
+
 	"sync"
 	"time"
 
@@ -56,22 +56,8 @@ func migrateSession(ctx context.Context, databaseURL string) error {
 	return sessionprivacy.New(pool).Migrate(ctx)
 }
 
-// sessionWiringValid is the configuration the session runtime refuses to start without.
-// preflight applies the same predicate, so a deployment it passes does not then fail here.
-func sessionWiringValid(key, bucket, namespace, audience, subject string) bool {
-	return len(key) >= 32 && batchOpaqueID(bucket, 223) && batchOpaqueID(namespace, 64) &&
-		strings.HasPrefix(namespace, "batch_pipeline_") && audience != "" && subject != ""
-}
-
-func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, lookup lookupEnv, key string, logger *slog.Logger) (*sessionRuntime, error) {
-	bucket, _ := lookup("GO_BATCH_SESSION_BUCKET")
-	namespace, _ := lookup("GO_BATCH_SESSION_NAMESPACE")
-	audience, _ := lookup("GO_BATCH_COMPUTE_AUDIENCE")
-	subject, _ := lookup("GO_BATCH_COMPUTE_SUBJECT")
-	privacySubject, _ := lookup("GO_BATCH_PRIVACY_SUBJECT")
-	if !sessionWiringValid(key, bucket, namespace, audience, subject) {
-		return nil, errors.New("invalid session log edge, staging or compute configuration")
-	}
+func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store, registry *prometheus.Registry, logger *slog.Logger) (*sessionRuntime, error) {
+	s := cfg.session
 	store, privacy, docs, closeRuntime, err := openSessionStores(ctx, startup, cfg, q, logger)
 	if err != nil {
 		return nil, err
@@ -87,24 +73,21 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, errors.New("could not open session compute authentication")
 	}
 	codec := crypt.New(cfg.encryptionSecret)
-	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: bucket, Namespace: namespace, Codec: codec}
+	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	ops, intakes, steps := registerSessionMetrics(registry, store)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		Count: func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 	}
-	byok, err := sessionBYOK(lookup)
-	if err != nil {
-		closeRuntime()
-		return nil, err
-	}
-	vendors := sessionVendors(lookup, logger)
-	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(key), vendor: vendors, byok: byok, admitUpload: privacy.Admit,
-		nativeRecord:  cfg.nativeRecord,
+	vendors := make(map[session.Route]sessionVendor)
+	vendors[session.Modulate] = speech.NewReservedModulate(s.modulateKey)
+	vendors[session.Soniox] = speech.NewReservedSoniox(s.sonioxKey, clock.System{}, logger)
+	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.Admit,
+		nativeRecord:  s.nativeRecord,
 		intake:        session.Intake{Queue: q, Store: store, Objects: objects},
 		observeIntake: func(outcome string) { intakes.WithLabelValues(outcome).Inc() }}
-	compute := batchComputeEndpoint{compute: gpu, pullChunks: gpu.pull,
-		caller: authorizeBatchCompute(validator.Validate, audience, subject)}
+	compute := batchComputeEndpoint{compute: gpu,
+		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
 	mux.Handle("POST "+sessionAdmissionPath, edge.authFunded(edge.admit))
 	mux.Handle("POST /internal/batch/session-seal", edge.auth(edge.seal))
@@ -114,7 +97,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}))
 	mux.Handle(batchComputePath, compute.routes())
 	registerSessionPrivacy(mux, batchComputeEndpoint{
-		caller: authorizeBatchCompute(validator.Validate, audience, privacySubject),
+		caller: authorizeBatchCompute(validator.Validate, s.audience, s.privacySubject),
 	}, privacy)
 	purger := sessionPurger{store: privacy, queue: q, docs: docs,
 		objects: objects,
@@ -124,14 +107,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		}),
 	}
 	registry.MustRegister(purger.age)
-	outbox, err := openSessionOutbox(ctx, lookup, writer)
+	outbox, err := openSessionOutbox(ctx, s.summary, writer)
 	if err != nil {
 		closeRuntime()
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger}
 	return &sessionRuntime{handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, writer: writer, records: records,
-		nativeRecord: cfg.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, outbox: outbox, close: closeRuntime}, nil
 }
 
 func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.Store) (operations, intakes, steps *prometheus.CounterVec) {
@@ -198,44 +181,14 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	return store, privacy, docs, closeRuntime, nil
 }
 
-// sessionBYOK reads the BYOK admission kill switch. Unset means on: Python
-// decides which owners are BYOK and signs that decision into the owner proof.
-func sessionBYOK(lookup lookupEnv) (bool, error) {
-	switch value, _ := lookup("GO_BATCH_SESSION_BYOK"); value {
-	case "", "on":
-		return true, nil
-	case "off":
-		return false, nil
-	default:
-		return false, errors.New("invalid GO_BATCH_SESSION_BYOK; want on or off")
-	}
-}
-
-func sessionVendors(lookup lookupEnv, logger *slog.Logger) map[session.Route]sessionVendor {
-	vendors := make(map[session.Route]sessionVendor)
-	if vendorKey, _ := lookup("MODULATE_API_KEY"); vendorKey != "" {
-		vendors[session.Modulate] = speech.NewReservedModulate(vendorKey)
-	}
-	if vendorKey, _ := lookup("SONIOX_API_KEY"); vendorKey != "" {
-		vendors[session.Soniox] = speech.NewReservedSoniox(vendorKey, clock.System{}, logger)
-	}
-	return vendors
-}
-
-func openSessionOutbox(ctx context.Context, lookup lookupEnv, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
+func openSessionOutbox(ctx context.Context, dispatch batchfollow.Dispatch, writer batchconv.SessionWriter) (batchfollow.SessionOutbox, error) {
 	outbox := batchfollow.SessionOutbox{Docs: writer.Docs, Count: writer.Count}
-	queueName, _ := lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
-	handler, _ := lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
-	invoker, _ := lookup("GO_BATCH_SESSION_SUMMARY_INVOKER")
-	if queueName != "" || handler != "" || invoker != "" {
-		if !strings.HasPrefix(queueName, "projects/") || !strings.HasPrefix(handler, "https://") || invoker == "" {
-			return outbox, errors.New("invalid session summary dispatch configuration")
-		}
+	if dispatch.Queue != "" {
 		client, err := cloudtasks.NewService(ctx)
 		if err != nil {
 			return outbox, errors.New("could not open session summary task adapter")
 		}
-		outbox.Policy.Default = batchfollow.Dispatch{Queue: queueName, Handler: handler, Audience: handler, InvokerSA: invoker}
+		outbox.Policy.Default = dispatch
 		outbox.Tasks = &batchfollow.NamedTasks{Client: client}
 	}
 	return outbox, nil
@@ -249,9 +202,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	for route, adapter := range s.vendors {
 		group.Go(func() {
 			s.tick(ctx, logger, "vendor", time.Second, func(ctx context.Context) error {
-				call, cancel := context.WithTimeout(ctx, 6*time.Minute)
-				defer cancel()
-				return s.gpu.vendorPass(call, route, adapter)
+				return s.gpu.vendorPass(ctx, route, adapter)
 			})
 		})
 	}

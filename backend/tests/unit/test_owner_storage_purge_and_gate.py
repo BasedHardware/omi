@@ -135,7 +135,7 @@ def test_account_purge_releases_approved_hold_before_generation_bound_delete(mon
     blob = SimpleNamespace(temporary_hold=True, generation=123, metageneration=2)
     bucket = SimpleNamespace(name='syncing-local')
     bucket.list_blobs = MagicMock(side_effect=[[blob], []])
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda value: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
 
     def release(uid, held_blob):
         assert uid == 'uid1' and held_blob is blob
@@ -189,7 +189,7 @@ def test_real_gcs_owner_write_is_blocked_before_mutation(monkeypatch):
     client = _Client({'recordings': bucket})
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: client)
     monkeypatch.setattr(storage_mod, 'memories_recordings_bucket', 'recordings')
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda value: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
 
     @contextmanager
     def blocked_gate(uid, *, firestore_client=None):
@@ -231,7 +231,7 @@ def test_uid_scoped_temporary_sync_upload_is_fenced(monkeypatch):
     monkeypatch.setattr(bucket, 'blob', lambda name: blob)
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: client)
     monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'sync')
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda value: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
 
     @contextmanager
     def blocked_gate(uid, *, firestore_client=None):
@@ -301,7 +301,7 @@ def test_direct_voice_purge_preserves_generation_bound_hold_checks(monkeypatch):
         blob.temporary_hold = False
         blob.metageneration = 3
 
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda value: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
     monkeypatch.setattr(account_deletion_operational_holds, 'release_operational_hold_for_account_deletion', release)
 
     assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user') == 1
@@ -332,7 +332,7 @@ def test_direct_multipart_voice_upload_is_fenced_for_its_owner(monkeypatch):
     monkeypatch.setattr(bucket, 'blob', lambda name: blob)
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'sync': bucket}))
     monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'sync')
-    monkeypatch.setattr(storage_mod, '_uses_real_gcs_bucket', lambda value: True)
+    monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
 
     @contextmanager
     def blocked_gate(uid, *, firestore_client=None):

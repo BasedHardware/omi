@@ -2,7 +2,9 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -128,6 +130,12 @@ func (s *Store) claim(ctx context.Context, req claimRequest) (*Run, error) {
 		return err
 	})
 	if err != nil {
+		// COMMIT may have succeeded before cancellation hid its reply. No handler
+		// will run. Refund only this token, leaving a rollback or takeover alone.
+		if run != nil {
+			_, cleanupErr := s.releaseClaims(ctx, []lease{run.lease})
+			return nil, errors.Join(err, cleanupErr)
+		}
 		return nil, err
 	}
 	if after != proceed {
@@ -187,7 +195,7 @@ func (s *Store) selectCandidate(ctx context.Context, tx pgx.Tx, req claimRequest
 	switch {
 	case job.State != StateBlocked || job.Initializing || expired:
 		return Job{}, ErrState
-	case !s.kinds.runs(job.Kind, job.Format):
+	case !slices.Contains(req.can.kinds, job.Kind) || !s.kinds.runs(job.Kind, job.Format):
 		return Job{}, fmt.Errorf("%w: kind %q format %d", ErrUndeclared, job.Kind, job.Format)
 	}
 	return job, nil

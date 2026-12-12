@@ -226,6 +226,11 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
     monkeypatch.setattr('database.user_data_deletion.purge_finalization_jobs', lambda *_a, **_kw: None)
+    invalidated_after_app_delete = []
+    monkeypatch.setattr(
+        'database.user_data_deletion.invalidate_public_approved_apps_cache',
+        lambda: invalidated_after_app_delete.append(app_ref.delete.called),
+    )
 
     assert purge_user_subtree('creator', client, recursive)['status'] == 'ok'
 
@@ -235,6 +240,8 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
     app_ref.delete.assert_called_once_with()
     delete_app_cache.assert_called_once_with('creator-app')
     delete_generic_cache.assert_called_once()
+    # Every instance drops its catalog copy, and only after the creator's apps are gone.
+    assert invalidated_after_app_delete == [True]
 
 
 def test_from_segments_ttl_policy_is_separately_reviewable_and_defaults_do_not_expand_batch_scope():

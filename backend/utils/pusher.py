@@ -52,10 +52,13 @@ class PusherCircuitBreaker:
         failure_threshold: int = 20,
         failure_window: float = 30.0,
         cooldown: float = 60.0,
+        *,
+        publish_state: bool = True,
     ):
         self.failure_threshold = failure_threshold
         self.failure_window = failure_window
         self.cooldown = cooldown
+        self.publish_state = publish_state
 
         self._state: CircuitState = CircuitState.CLOSED
         self._failures: List[float] = []  # timestamps of recent failures
@@ -72,7 +75,8 @@ class PusherCircuitBreaker:
         return self._state
 
     def _update_metric(self):
-        PUSHER_CIRCUIT_BREAKER_STATE.set(_CIRCUIT_STATE_MAP.get(self._state.value, 0))
+        if self.publish_state:
+            PUSHER_CIRCUIT_BREAKER_STATE.set(_CIRCUIT_STATE_MAP.get(self._state.value, 0))
 
     def record_failure(self):
         now = time.monotonic()
@@ -124,6 +128,7 @@ class PusherCircuitBreaker:
 
 # Module-level singleton — shared across all sessions on this process
 _circuit_breaker = PusherCircuitBreaker()
+_pushd_circuit_breaker = PusherCircuitBreaker(publish_state=False)
 
 
 def get_circuit_breaker() -> PusherCircuitBreaker:
@@ -138,8 +143,10 @@ async def connect_to_trigger_pusher(
     client_kind: str = 'unknown',
     audio_timeline: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
+    *,
+    pushd_url: str | None = None,
 ):
-    breaker = get_circuit_breaker()
+    breaker = _pushd_circuit_breaker if pushd_url is not None else get_circuit_breaker()
     logger.info(f"connect_to_trigger_pusher {uid} (breaker={breaker.state.value})")
 
     for attempt in range(retries):
@@ -159,7 +166,11 @@ async def connect_to_trigger_pusher(
             raise PusherCircuitBreakerOpen(f"Circuit breaker half-open, probe in progress {uid}")
 
         try:
-            extra = {'record_close_protocol': record_close_protocol} if record_close_protocol is not None else {}
+            extra: dict[str, Any] = {}
+            if record_close_protocol is not None:
+                extra['record_close_protocol'] = record_close_protocol
+            if pushd_url is not None:
+                extra['pushd_url'] = pushd_url
             result = await _connect_to_trigger_pusher(uid, sample_rate, client_kind, audio_timeline, **extra)
             breaker.record_success(is_probe=is_probe)
             return result
@@ -190,14 +201,18 @@ async def _connect_to_trigger_pusher(
     client_kind: str = 'unknown',
     audio_timeline: Optional[int] = None,
     record_close_protocol: Optional[int] = None,
+    *,
+    pushd_url: str | None = None,
 ):
     try:
         logger.info(f"Connecting to Pusher transcripts trigger WebSocket... {uid}")
-        if not PusherAPI:
+        endpoint = PusherAPI if pushd_url is None else pushd_url
+        if not endpoint:
             raise ValueError('HOSTED_PUSHER_API_URL is required')
-        parsed = urlsplit(PusherAPI)
+        parsed = urlsplit(endpoint)
         if parsed.scheme not in {'http', 'https'} or not parsed.netloc:
-            raise ValueError('HOSTED_PUSHER_API_URL must be an absolute HTTP URL')
+            setting = 'HOSTED_PUSHER_API_URL' if pushd_url is None else 'HOSTED_PUSHD_API_URL'
+            raise ValueError(f'{setting} must be an absolute HTTP URL')
         # audio_timeline is the opt-in v2 WebSocket query parameter: an old
         # pusher ignores the unknown key, a new pusher answers with the
         # pusher->listen acknowledgment opcode after acceptance.

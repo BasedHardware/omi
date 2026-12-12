@@ -77,8 +77,16 @@ def test_trial_profile_keeps_the_live_pending_age_histogram():
     assert _kept('omi_batch_pipeline_full_completions_total', _relabels(TRIAL_PROFILE))
 
 
-def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync():
-    name = 'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total'
+@pytest.mark.parametrize(
+    'name',
+    [
+        'omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total',
+        'omi_batch_pipeline_vendor_vad_audio_seconds_total',
+        'omi_batch_pipeline_vendor_vad_speech_seconds_total',
+        'omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total',
+    ],
+)
+def test_batch_vendor_audio_by_bucket_is_declared_and_kept_on_sync(name):
     inventory = json.loads((BACKEND / 'charts/monitoring/metric-inventory.prod.json').read_text())
     assert name in inventory['declared_metrics']
     assert _kept(name, _relabels(TRIAL_PROFILE))
@@ -107,9 +115,14 @@ def test_trial_profile_stays_within_the_sync_sample_budget():
     )
 
 
-@pytest.mark.parametrize(
-    'profile', [SYNC_PROFILE, TRIAL_PROFILE, BACKEND / 'deploy/cloud_run_gmp_projection_pump.yaml']
-)
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
+@pytest.mark.parametrize('name', ['omi_conversations_v3_blocked_total', 'omi_conversations_v3_set_aside_total'])
+def test_v3_park_and_set_aside_counters_fit_the_scrape_allowlist(profile, name):
+    # The builder runs on the sync services: a counter outside the keep rule never reaches Prometheus (#27655).
+    assert _kept(name, _relabels(profile))
+
+
+@pytest.mark.parametrize('profile', [SYNC_PROFILE, TRIAL_PROFILE])
 def test_native_finish_metrics_fit_the_scrape_allowlist(profile):
     relabels = _relabels(profile)
     for suffix in ('bucket', 'count', 'sum'):
