@@ -93,6 +93,7 @@ import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 import 'package:omi/services/audio_sources/ble_device_source.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/limitless_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
@@ -758,6 +759,7 @@ class CaptureController extends ChangeNotifier
     lifetime.own(() {
       ble.removeBatchRecordingFinalizedListener(_onOfflineRecordingFinalized);
       _bleBytesStream?.cancel();
+      _observeBeeAudio(null);
       _audioSubscriptionErrors?.cancel();
       _blePhotoStream?.cancel();
       _bleButtonStream?.cancel();
@@ -1398,6 +1400,20 @@ class CaptureController extends ChangeNotifier
   DateTime? _liveWindowRolledAt;
 
   StreamSubscription<Object>? _audioSubscriptionErrors;
+  BeeDeviceConnection? _beeAudioConnection;
+  bool get _beeAudioUnavailable =>
+      _recordingDevice?.id == _beeAudioConnection?.device.id && _beeAudioConnection?.audioUnavailable.value == true;
+
+  void _onBeeAudioAvailabilityChanged() {
+    if (!_captureControllerDisposed) notifyListeners();
+  }
+
+  void _observeBeeAudio(BeeDeviceConnection? connection) {
+    _beeAudioConnection?.audioUnavailable.removeListener(_onBeeAudioAvailabilityChanged);
+    _beeAudioConnection = connection;
+    connection?.audioUnavailable.addListener(_onBeeAudioAvailabilityChanged);
+  }
+
   DateTime? _verifiedIngressStartedAt;
   String? _ingressDeviceId;
   bool get _usesNativeIngress =>
@@ -1410,6 +1426,7 @@ class CaptureController extends ChangeNotifier
   }
 
   bool get pendantCaptureVerified {
+    if (_beeAudioUnavailable) return false;
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return true;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.verifiedAt(_now()) ?? false;
   }
@@ -1419,6 +1436,7 @@ class CaptureController extends ChangeNotifier
   /// automatic repair is left. The one ingress state surfaces may present as a
   /// failure with a reconnect action; every other unverified moment is a wait.
   bool get pendantCaptureActionRequired {
+    if (_beeAudioUnavailable) return _capture.stagedReadModel.pendantOwns;
     if (!CaptureIngressHealth.hideUnverifiedListening || !_usesNativeIngress) return false;
     return _ingressPort!.ingressHealth(_recordingDevice!.id)?.actionable ?? false;
   }
@@ -2861,6 +2879,7 @@ class CaptureController extends ChangeNotifier
     if (!_capture.stagedReadModel.pendantOwns) return note(RecordingStartStep.pendantNotOwner);
     await _setIngressAuthorized(!_preferences.capturePolicy.muted);
     await _audioSubscriptionErrors?.cancel();
+    _observeBeeAudio(connection is BeeDeviceConnection ? connection : null);
     final transport = connection.transport;
     _audioSubscriptionErrors = transport is CaptureSubscriptionErrors
         ? (transport as CaptureSubscriptionErrors).audioSubscriptionErrors.listen((error) {
@@ -3277,6 +3296,7 @@ class CaptureController extends ChangeNotifier
     _uplinkSilence.cancel();
     await _audioSubscriptionErrors?.cancel();
     _audioSubscriptionErrors = null;
+    _observeBeeAudio(null);
     await _setIngressAuthorized(false);
     await _cancelUplinkAudio();
     await _blePhotoStream?.cancel();

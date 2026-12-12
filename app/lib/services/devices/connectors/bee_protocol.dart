@@ -1,0 +1,261 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:cryptography/dart.dart';
+
+// Bee firmware 0.6.1+ encrypts a continuous ADTS stream. Each BLE packet has
+// a big-endian sequence number followed by AES-128-CTR ciphertext.
+
+const int beeCmdGetDeviceState = 0xC00A;
+const int beeCmdSetEncryptionKey = 0xC018;
+const int beeCmdGetSessionNonce = 0xC019;
+const int beeCmdGetSecureIds = 0xC01B;
+
+const int beeStatusOk = 0x8000;
+const int beeStatusError = 0x8001;
+const int beeStatusInvalidParam = 0x8002;
+const int beeStatusUnknownCommand = 0x8003;
+const int beeStatusKeyAlreadySet = 0x8004;
+
+const int beeNonceLength = 12;
+const int beeKeyLength = 16;
+
+// Signed key token: magic(4), secure ID(8), AES key(16), aux(16), signature(64).
+const int beeTokenLength = 108;
+
+/// Codec byte from GetDeviceState / the 0xA003 event.
+enum BeeCodec { opus, aac, unknown }
+
+BeeCodec beeCodecFromByte(int b) => switch (b) {
+      0 => BeeCodec.opus,
+      1 => BeeCodec.aac,
+      _ => BeeCodec.unknown,
+    };
+
+/// One message off the control characteristic.
+class BeeControlMessage {
+  final int status;
+
+  final int? command;
+
+  final List<int> payload;
+
+  const BeeControlMessage(this.status, this.command, this.payload);
+
+  bool get isOk => status == beeStatusOk && command != null;
+  bool get isKeyAlreadySet => status == beeStatusKeyAlreadySet;
+  bool get isFailure =>
+      status == beeStatusError || status == beeStatusInvalidParam || status == beeStatusUnknownCommand;
+
+  // Current firmware wraps replies in 0x8000. Older firmware sends a bare 0xC0xx reply.
+  int? get answers => isOk ? command : ((status >> 8) == 0xC0 ? status : null);
+
+  static BeeControlMessage? parse(List<int> data) {
+    if (data.length < 2) return null;
+    final status = data[0] | (data[1] << 8);
+    final rest = data.sublist(2);
+    if (status == beeStatusOk) {
+      if (rest.length < 2) return null;
+      return BeeControlMessage(status, rest[0] | (rest[1] << 8), rest.sublist(2));
+    }
+    return BeeControlMessage(status, null, rest);
+  }
+}
+
+/// Reply to GetSecureIds (0xC01B): 8-byte device id, then a "sealed" byte that
+/// is non-zero once a key is installed on the bracelet.
+class BeeSecureIds {
+  final String deviceIdHex;
+  final bool isSealed;
+
+  const BeeSecureIds(this.deviceIdHex, this.isSealed);
+
+  static BeeSecureIds? parse(List<int> payload) {
+    if (payload.length < 9) return null;
+    return BeeSecureIds(beeHex(payload.sublist(0, 8)), payload[8] != 0);
+  }
+}
+
+/// Reply to GetSessionNonce (0xC019): the first 12 bytes are the nonce.
+List<int>? beeParseSessionNonce(List<int> payload) {
+  if (payload.length < beeNonceLength) return null;
+  return List<int>.unmodifiable(payload.sublist(0, beeNonceLength));
+}
+
+/// Codec from a GetDeviceState (0xC00A) reply: [state][codec].
+BeeCodec? beeParseDeviceStateCodec(List<int> payload) {
+  if (payload.length < 2) return null;
+  return beeCodecFromByte(payload[1]);
+}
+
+String beeHex(List<int> bytes) => bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+/// The key material held for a bracelet: either a bare 16-byte AES key, or the
+/// full Bee-signed key token (AES key = token bytes 12..27).
+class BeeKeyMaterial {
+  final Uint8List bytes;
+
+  BeeKeyMaterial._(this.bytes);
+
+  /// Accepts a bare AES key or a complete signed token.
+  static BeeKeyMaterial? fromBytes(List<int> raw) {
+    var bytes = List<int>.of(raw);
+    // A whole 0xC018 write was pasted: drop the leading command id (18 C0).
+    if ((bytes.length == beeKeyLength + 2 || bytes.length == beeTokenLength + 2) &&
+        bytes[0] == 0x18 &&
+        bytes[1] == 0xC0) {
+      bytes = bytes.sublist(2);
+    }
+    if (bytes.length != beeKeyLength && bytes.length != beeTokenLength) return null;
+    return BeeKeyMaterial._(Uint8List.fromList(bytes));
+  }
+
+  /// Parses pasted text. Hex (any spacing, colons, an optional 0x per byte) is
+  /// accepted. Text that is not hex is tried as base64. Returns
+  /// null when neither gives a usable length.
+  static BeeKeyMaterial? parse(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty) return null;
+    final bytes = _tryHex(trimmed) ?? _tryBase64(trimmed);
+    if (bytes == null) return null;
+    return fromBytes(bytes);
+  }
+
+  static List<int>? _tryHex(String s) {
+    final noPrefix = s.replaceAll(RegExp(r'0[xX]'), '');
+    if (!RegExp(r'^[0-9a-fA-F\s:,\-]+$').hasMatch(noPrefix)) return null;
+    final hex = noPrefix.replaceAll(RegExp(r'[^0-9a-fA-F]'), '');
+    if (hex.isEmpty || hex.length.isOdd) return null;
+    return [for (var i = 0; i < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)];
+  }
+
+  static List<int>? _tryBase64(String s) {
+    final compact = s.replaceAll(RegExp(r'\s'), '');
+    try {
+      return base64.decode(base64.normalize(compact.replaceAll('-', '+').replaceAll('_', '/')));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The 16-byte AES-128-CTR audio key.
+  Uint8List get ctrKey => bytes.length == beeKeyLength ? bytes : Uint8List.sublistView(bytes, 12, 28);
+
+  bool get isInstallable => bytes.length == beeTokenLength;
+
+  String? get tokenDeviceIdHex => isInstallable ? beeHex(bytes.sublist(4, 12)) : null;
+
+  String get hex => beeHex(bytes);
+}
+
+/// One audio notification split into its sequence number and ciphertext.
+class BeeAudioPacket {
+  final int sequence;
+  final List<int> ciphertext;
+
+  const BeeAudioPacket(this.sequence, this.ciphertext);
+
+  static BeeAudioPacket? parse(List<int> data) {
+    if (data.length < 4) return null;
+    final seq = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
+    return BeeAudioPacket(seq, data.sublist(4));
+  }
+}
+
+/// 16-byte CTR counter block: nonce(12) || sequence(4, big-endian).
+Uint8List? beeCounterBlock(List<int> nonce, int sequence) {
+  if (nonce.length != beeNonceLength) return null;
+  final block = Uint8List(16);
+  block.setAll(0, nonce);
+  block[12] = (sequence >> 24) & 0xFF;
+  block[13] = (sequence >> 16) & 0xFF;
+  block[14] = (sequence >> 8) & 0xFF;
+  block[15] = sequence & 0xFF;
+  return block;
+}
+
+/// AES-128-CTR packet decryptor. The counter increments as a 128-bit
+/// big-endian number across 16-byte blocks within a packet (standard CTR, as in
+/// NIST SP 800-38A).
+class BeeAudioDecryptor {
+  static const _aes = DartAesCtr.with128bits(macAlgorithm: MacAlgorithm.empty);
+
+  final SecretKeyData _key;
+
+  BeeAudioDecryptor(List<int> key)
+      : assert(key.length == beeKeyLength),
+        _key = SecretKeyData(List<int>.unmodifiable(key));
+
+  List<int> decrypt(List<int> ciphertext, List<int> counterBlock) {
+    if (counterBlock.length != 16) {
+      throw ArgumentError('Bee counter block must be 16 bytes, got ${counterBlock.length}');
+    }
+    if (ciphertext.isEmpty) return const [];
+    return _aes.decryptSync(
+      SecretBox(ciphertext, nonce: counterBlock, mac: Mac.empty),
+      secretKey: _key,
+    );
+  }
+
+  /// Decrypts a whole audio notification with the session nonce. Null when the
+  /// packet is too short or the nonce is the wrong size.
+  List<int>? decryptPacket(List<int> notification, List<int> nonce) {
+    final packet = BeeAudioPacket.parse(notification);
+    if (packet == null) return null;
+    final counter = beeCounterBlock(nonce, packet.sequence);
+    if (counter == null) return null;
+    return decrypt(packet.ciphertext, counter);
+  }
+}
+
+/// Reassembles complete ADTS frames for the backend AAC decoder.
+class BeeAdtsAssembler {
+  static const int maxBuffered = 16384;
+  final List<int> _buffer = [];
+
+  List<List<int>> append(List<int> data) {
+    _buffer.addAll(data);
+    final frames = <List<int>>[];
+    var i = 0;
+    while (i + 7 <= _buffer.length) {
+      if (_buffer[i] != 0xFF || (_buffer[i + 1] & 0xF0) != 0xF0) {
+        i++;
+        continue;
+      }
+      final length = ((_buffer[i + 3] & 0x03) << 11) | (_buffer[i + 4] << 3) | (_buffer[i + 5] >> 5);
+      if (length <= 7) break;
+      if (i + length > _buffer.length) break;
+      frames.add(_buffer.sublist(i, i + length));
+      i += length;
+    }
+    if (i > 0) _buffer.removeRange(0, i);
+    if (_buffer.length > maxBuffered) _buffer.clear();
+    return frames;
+  }
+
+  void reset() => _buffer.clear();
+}
+
+/// Whether plaintext starts with an ADTS sync word. Checked on the first
+/// decrypted packet: anything else means the key (or framing) is wrong.
+bool beeLooksLikeAdts(List<int> plaintext) =>
+    plaintext.length >= 7 &&
+    plaintext[0] == 0xFF &&
+    (plaintext[1] & 0xF6) == 0xF0 &&
+    ((plaintext[3] & 0x03) << 11 | plaintext[4] << 3 | plaintext[5] >> 5) > 7;
+
+/// Firmware 0.6.1 and later encrypts audio (Omi's existing threshold).
+/// Returns null when the version string can't be read.
+bool? beeFirmwareUsesEncryption(String? version) {
+  if (version == null || version.isEmpty) return null;
+  final parts = version.split('.');
+  if (parts.length < 3) return null;
+  final major = int.tryParse(parts[0]);
+  final minor = int.tryParse(parts[1]);
+  final patch = int.tryParse(parts[2]);
+  if (major == null || minor == null || patch == null) return null;
+  if (major > 0) return true;
+  if (minor > 6) return true;
+  return minor == 6 && patch >= 1;
+}

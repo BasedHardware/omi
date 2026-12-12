@@ -1,8 +1,10 @@
 import 'package:flutter/services.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/devices/connectors/bee_protocol.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/connectors/fieldy_connection.dart';
@@ -271,6 +273,7 @@ class BtDevice {
   String? _hardwareRevision;
   String? _manufacturerName;
   String? _serialNumber;
+  final String? beeSecureDeviceId;
 
   BtDevice({
     required this.name,
@@ -278,6 +281,7 @@ class BtDevice {
     required this.type,
     required this.rssi,
     this.locator,
+    this.beeSecureDeviceId,
     String? modelNumber,
     String? firmwareRevision,
     String? hardwareRevision,
@@ -293,7 +297,8 @@ class BtDevice {
 
   // create an empty device
   BtDevice.empty()
-      : name = '',
+      : beeSecureDeviceId = null,
+        name = '',
         id = '',
         type = DeviceType.omi,
         rssi = 0,
@@ -342,6 +347,7 @@ class BtDevice {
     String? hardwareRevision,
     String? manufacturerName,
     String? serialNumber,
+    String? beeSecureDeviceId,
   }) {
     return BtDevice(
       name: name ?? this.name,
@@ -349,6 +355,7 @@ class BtDevice {
       type: type ?? this.type,
       rssi: rssi ?? this.rssi,
       locator: locator ?? this.locator,
+      beeSecureDeviceId: beeSecureDeviceId ?? (id == null || id == this.id ? this.beeSecureDeviceId : null),
       modelNumber: modelNumber ?? _modelNumber,
       firmwareRevision: firmwareRevision ?? _firmwareRevision,
       hardwareRevision: hardwareRevision ?? _hardwareRevision,
@@ -517,6 +524,7 @@ class BtDevice {
       hardwareRevision: hardwareRevision,
       manufacturerName: manufacturerName,
       type: DeviceType.bee,
+      beeSecureDeviceId: conn is BeeDeviceConnection ? conn.secureDeviceIdHex : null,
     );
   }
 
@@ -624,25 +632,10 @@ class BtDevice {
     );
   }
 
-  bool get isBeeFirmwareUnsupported {
-    if (type != DeviceType.bee) return false;
-    final fw = firmwareRevision;
-    if (fw.isEmpty) return false;
-    final parts = fw.split('.');
-    if (parts.length < 3) return false;
-    try {
-      final major = int.parse(parts[0]);
-      final minor = int.parse(parts[1]);
-      final patch = int.parse(parts[2]);
-      // Unsupported if >= 0.6.1
-      if (major > 0) return true;
-      if (minor > 6) return true;
-      if (minor == 6 && patch >= 1) return true;
-      return false;
-    } catch (_) {
-      return false;
-    }
-  }
+  bool get isBeeFirmwareUnsupported =>
+      type == DeviceType.bee &&
+      beeFirmwareUsesEncryption(firmwareRevision) == true &&
+      !BeeKeyStore.hasKeyCached(beeSecureDeviceId);
 
   /// Returns firmware warning title for this device type
   /// Empty string means no warning needed
