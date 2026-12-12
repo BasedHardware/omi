@@ -12,20 +12,22 @@ import (
 const groupingField = "speaker_grouping_internal"
 
 func prepareSegments(codec crypt.Codec, owner string, raw []any, now time.Time, preserve bool) error {
-	var size int
-	for i, item := range raw {
+	var count, size int
+	for _, item := range raw {
 		row, ok := item.(map[string]any)
 		if !ok {
 			return crypt.ErrUnreadable
 		}
 		canonicalizeSegment(row, preserve)
-		size += protectGrouping(codec, owner, row, now)
-		if i >= 256 || size > 96<<10 {
-			for _, segment := range raw[:i+1] {
-				if previous, ok := segment.(map[string]any); ok {
-					delete(previous, groupingField)
-				}
-			}
+		if n := protectGrouping(codec, owner, row, now); n > 0 {
+			count++
+			size += n
+		}
+	}
+	// Python's protect_segments caps sidecars, not transcript length.
+	if count > 256 || size > 96<<10 {
+		for _, item := range raw {
+			delete(asMap(item), groupingField)
 		}
 	}
 	return nil
@@ -51,7 +53,7 @@ func canonicalizeSegment(row map[string]any, preserve bool) {
 		row["speaker"] = speaker
 	}
 	if id, ok := row["speaker_id"]; ok {
-		if _, integer := id.(int64); !integer {
+		if !integerSpeakerID(id) {
 			_, suffix, _ := strings.Cut(speaker, "_")
 			parsed, err := strconv.ParseInt(strings.TrimSpace(suffix), 10, 64)
 			if err != nil {
@@ -69,6 +71,18 @@ func canonicalizeSegment(row map[string]any, preserve bool) {
 		} else {
 			row["person_id"] = id
 		}
+	}
+}
+
+func integerSpeakerID(id any) bool {
+	switch n := id.(type) {
+	case int, int64: // Assignment rules and Firestore.
+		return true
+	case json.Number: // Decoded protected transcript.
+		_, err := n.Int64()
+		return err == nil
+	default:
+		return false
 	}
 }
 

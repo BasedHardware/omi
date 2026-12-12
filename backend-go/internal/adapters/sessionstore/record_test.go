@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -187,6 +188,13 @@ func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
 	}
 	if _, err = s.pool.Exec(t.Context(), `UPDATE sessions SET conversation_id=target_conversation_id,
 		revision=2,flushed=1,dirty_since=clock_timestamp(),last_result_at=clock_timestamp() WHERE uid=$1`, recordOwner); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := os.ReadFile("../sessionprivacy/migrations/006_publication.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(t.Context(), string(schema)); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()

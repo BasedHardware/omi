@@ -17027,6 +17027,17 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallPlanHeadline => 'Omi Proでできること。';
 
   @override
+  String get syncWaitingAutoRetry => '音声はこの端末に保存されています。Omiが自動的にアップロードを試み続けます。';
+
+  @override
+  String get syncBackupChecking => 'Omiは、サーバーがライブで録音されたすべての音声を受信したかどうかを確認しています。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'この録音の$count件の音声ファイルがすべて削除されます。';
+  }
+
+  @override
   String syncPhonePending(String duration) {
     return '$duration間、この電話で文字起こしが未確定のまま';
   }

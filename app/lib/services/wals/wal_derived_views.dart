@@ -49,6 +49,26 @@ List<Wal> _visibleSyncRows(List<Wal> pending, bool Function(String) hidden) {
   }).toList(growable: false);
 }
 
+/// The facts that must agree to present files as one recording. Use the
+/// same value for cache invalidation and grouping, including delete semantics.
+Object walRecordingKey(Wal w) => (
+      w.ownerUid,
+      w.device,
+      w.storage,
+      w.originalStorage,
+      w.status,
+      w.syncDisplayState,
+      w.conversationId,
+      w.recordingSessionId,
+      w.clockRun,
+      w.recordWaitCopy,
+      w.onDeviceOnly,
+      w.holdForUser,
+      w.serverHeld,
+      w.uploadRejectionReason,
+      (w.jobId ?? '').isNotEmpty,
+    );
+
 /// Mutable rows report dirty identities, so a status/progress refresh updates
 /// contributions in O(changed), without reading the synced history. Membership
 /// changes install a new inventory revision. Lists materialize lazily and are
@@ -247,12 +267,13 @@ class WalDerivedViews {
 
   void _countPhone(_ViewEntry entry, int delta) {
     if (!entry.processing.isPhonePending) return;
+    final seconds = max(0, entry.seconds) * delta;
     if (entry.processing == WalProcessing.phoneAllowance) {
       _keptCount += delta;
-      _keptSeconds += entry.seconds * delta;
+      _keptSeconds += seconds;
     } else {
       _phoneCount += delta;
-      _phoneSeconds += entry.seconds * delta;
+      _phoneSeconds += seconds;
       if (entry.reviewable) _reviewCount += delta;
     }
   }
@@ -316,13 +337,26 @@ class WalDerivedViews {
       }
     }
     _entries[w] = next;
-    _invalidatePendingViews();
+    // These three lists also key the Offline Sync recording cache. Progress
+    // (bytes, speed, ETA) changes neither membership nor recording boundaries.
+    final changed = old == null ||
+        old.recording != next.recording ||
+        old.seconds != next.seconds ||
+        startChanged ||
+        old.id != next.id;
+    if (changed && old != null) {
+      if (next.membership[1]) _buckets[1].invalidate();
+      if (next.membership[2]) _buckets[2].invalidate();
+    }
+    // Byte progress must not rebuild the status card's pending totals either.
+    // A renewed server handle still moves its expiry even if the row looks identical.
+    if (changed || old.expires != next.expires) _invalidatePendingViews(recordings: changed);
     _refusalSummary = null;
   }
 
-  void _invalidatePendingViews() {
+  void _invalidatePendingViews({bool recordings = true}) {
     _syncing = null;
-    _legacyPending = null;
+    if (recordings) _legacyPending = null;
     _pendingWork = null;
     _stalledUploads = null;
     _pendingWorkTimer?.cancel();
@@ -343,9 +377,10 @@ class WalDerivedViews {
   int get corruptedCount => _buckets[2].members.length;
   int get deletableCount => _buckets[5].members.length;
   List<Wal>? _legacyPending;
-  List<Wal> get legacyPending => _legacyPending ??= List.unmodifiable(_visibleSyncRows(_list(0), _hidden.containsKey));
-  List<Wal> get synced => _list(1);
-  List<Wal> get corrupted => _list(2);
+  List<Wal> get legacyPending =>
+      _legacyPending ??= List.unmodifiable(_visibleSyncRows(_list(0, newest: true), _hidden.containsKey));
+  List<Wal> get synced => _list(1, newest: true);
+  List<Wal> get corrupted => _list(2, newest: true);
   List<Wal> get uploaded => _list(3, newest: true);
   List<Wal> get missing => _list(4);
   List<Wal> get deletable => _list(5);
@@ -469,10 +504,12 @@ class _ViewEntry {
   _ViewEntry._(Wal w, this.display)
       : processing = w.processing,
         reviewable = w.canReviewPhoneAudio,
-        seconds = max(0, w.seconds),
         id = w.id,
         status = w.status,
         start = w.timerStart,
+        seconds = w.seconds,
+        recording = walRecordingKey(w),
+        expires = w.pendingWorkExpiresAt,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         membership = [
           // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
@@ -496,11 +533,13 @@ class _ViewEntry {
         ];
   final WalProcessing processing;
   final bool reviewable;
-  final int seconds;
   final String id;
   final WalStatus status;
   final WalSyncDisplayState display;
   final int start;
+  final int seconds;
+  final Object recording;
+  final int? expires;
   final String? hiddenId;
   final List<bool> membership;
 }

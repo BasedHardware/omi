@@ -8,6 +8,7 @@ import {
   updateActionItemDueDate,
   updateActionItemDescription,
   deleteActionItem,
+  deleteActionItemsBatch,
   type CreateActionItemParams,
 } from '@/lib/api';
 import { groupActionItems } from '@/lib/actionItemGroups';
@@ -533,25 +534,26 @@ export function useActionItems(): UseActionItemsReturn {
   // Bulk delete
   const bulkDelete = useCallback(
     async (ids: string[]) => {
-      const deletedItems = items.filter((i) => ids.includes(i.id));
-
-      // Optimistic update
-      setItems((prev) => prev.filter((i) => !ids.includes(i.id)));
-
-      const results = await Promise.allSettled(ids.map((id) => deleteActionItem(id)));
-      const failedIds = new Set(
-        ids.filter((_, index) => results[index].status === 'rejected'),
-      );
-
-      if (failedIds.size > 0) {
-        console.error(
-          'Failed to bulk delete:',
-          results.filter((r) => r.status === 'rejected'),
-        );
-        // Only restore the tasks whose delete failed; tasks the server
-        // already deleted must stay gone.
-        setItems((prev) => [...prev, ...deletedItems.filter((i) => failedIds.has(i.id))]);
-        setError('Failed to delete some tasks');
+      const selected = new Set(ids);
+      if (!selected.size) return;
+      // A single locked task rejects the whole batch before any writes.
+      const locked = items.filter((item) => item.is_locked && selected.has(item.id));
+      for (const item of locked) selected.delete(item.id);
+      if (selected.size) {
+        setItems((prev) => prev.filter((item) => !selected.has(item.id)));
+        try {
+          await deleteActionItemsBatch([...selected]);
+        } catch {
+          // The batch invalidates even on failure. Wait through any older
+          // list read and its queued refresh instead of restoring stale rows.
+          await fetchInFlightRef.current;
+          setError('Failed to delete some tasks');
+          return;
+        }
+      }
+      if (locked.length) {
+        await fetchInFlightRef.current;
+        setError('Locked tasks were not deleted');
       }
     },
     [items],

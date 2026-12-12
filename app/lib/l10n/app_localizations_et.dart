@@ -17280,6 +17280,18 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallPlanHeadline => 'Mida Omi Pro sulle annab.';
 
   @override
+  String get syncWaitingAutoRetry =>
+      'Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'See kustutab selle salvestise kõik $count helifaili.';
+  }
+
+  @override
   String syncPhonePending(String duration) {
     return '$duration selles telefonis ilma kinnitatud transkriptsioonita';
   }

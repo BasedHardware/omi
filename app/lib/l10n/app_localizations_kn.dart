@@ -17341,6 +17341,19 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallPlanHeadline => 'Omi Pro ನೊಂದಿಗೆ ನಿಮಗೆ ಸಿಗುವುದು ಇದು.';
 
   @override
+  String get syncWaitingAutoRetry =>
+      'ನಿಮ್ಮ ಆಡಿಯೋ ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ಓಮಿ ಅದನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಅಪ್‌ಲೋಡ್ ಮಾಡಲು ಪ್ರಯತ್ನಿಸುತ್ತಲೇ ಇರುತ್ತದೆ.';
+
+  @override
+  String get syncBackupChecking =>
+      'ಲೈವ್‌ನಲ್ಲಿ ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಎಲ್ಲಾ ಆಡಿಯೋವನ್ನು ಸರ್ವರ್ ಸ್ವೀಕರಿಸಿದೆಯೇ ಎಂದು ಓಮಿ ಪರಿಶೀಲಿಸುತ್ತಿದೆ.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'ಇದು ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಎಲ್ಲಾ $count ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನು ಅಳಿಸುತ್ತದೆ.';
+  }
+
+  @override
   String syncPhonePending(String duration) {
     return '$duration ದೃಢೀಕೃತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್ ಇಲ್ಲದೆ ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿದಿದೆ';
   }

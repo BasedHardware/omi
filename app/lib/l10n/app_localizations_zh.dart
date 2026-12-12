@@ -17000,6 +17000,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
 
   @override
+  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+
+  @override
+  String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '这将删除此录音中的全部 $count 个音频文件。';
+  }
+
+  @override
   String syncPhonePending(String duration) {
     return '$duration 在本手机上尚未确认转写';
   }

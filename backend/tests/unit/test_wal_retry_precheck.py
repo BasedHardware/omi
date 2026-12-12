@@ -3,16 +3,18 @@
 import hashlib
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from config.policy import BatchUnitPolicy
 from database.batch_pipeline_store import FirestoreStore
 from database import record_custody_append
 from routers import sync
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_sync_poll_limit import poll_client, poll_lua, poll_redis  # noqa: F401
-from utils.batch_pipeline import live_upload
+from utils.batch_pipeline import intake, live_upload
 from utils.sync import capture_manifest, wal_receipt_lookup
 
 URL = '/v2/sync-local-files'
@@ -156,6 +158,97 @@ def test_handle_only_after_exact_nonempty_verified_post(case, poll_client, monke
     else:
         assert coverage is None
         assert not observed
+
+
+@pytest.mark.parametrize('case', ['ticket', 'disabled', 'legacy', 'expired', 'wrong_device', 'receipt', 'recovery'])
+def test_batch_intake_discovered_owner_uses_same_coverage_protocol(case, poll_client, monkeypatch, multipart_sync):
+    # Live admission is off. Only intake's authorized snapshot can find the registered owner.
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('RECORD_TOKEN_LEASE_MODE', 'off')
+    monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'synthetic-test-key')
+    monkeypatch.delenv('SYNC_RECORD_COVERAGE_PRECHECK_PERCENT', raising=False)
+    if case not in {'disabled', 'recovery'}:
+        monkeypatch.setenv('SYNC_RECORD_COVERAGE_PRECHECK_PERCENT', '100')
+    monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '100' if case == 'recovery' else '0')
+    monkeypatch.setattr(sync, 'resolve_batch_policy', lambda _: BatchUnitPolicy(batch_enabled=True))
+    archive = Mock(return_value=[])
+    monkeypatch.setattr(sync, 'archive_mobile_batch_raw_files', archive)
+    monkeypatch.setattr(sync.upload_entitlement, 'classify', lambda _: 'unknown')
+    store = MemoryStore()
+    monkeypatch.setattr(intake, 'FirestoreStore', lambda *_: store)
+    monkeypatch.setattr(intake, 'shadow_from_env', lambda s: s)
+    monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: store)
+    monkeypatch.setattr(live_upload.record_wal_sample, 'observe', AsyncMock())
+    monkeypatch.setattr(live_upload.record_wal_settle_shadow, 'observe', AsyncMock())
+    monkeypatch.setattr(live_upload.record_wal_duplicate, 'select', lambda *_: ('off', None))
+    target = {
+        'source': 'omi',
+        'client_device_id': 'other' if case == 'wrong_device' else DEVICE,
+        'record_lane_owner': live_upload.OWNER,
+    }
+
+    def authorize(_store, seed, *, snapshots):
+        assert seed.owner_id == 'owner' and seed.conversation_id == 'target'
+        snapshots.update(user={}, conversations={'target': target})
+        return object()
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    name, audio = f'audio_omi_{int(time.time()) - 10}.bin', b'\0\0\0\x01x'
+    claims = [{'name': name, 'sha256': hashlib.sha256(audio).hexdigest()}]
+    content = capture_manifest.sync_content_id_from_claims('owner', [(name, claims[0]['sha256'])])
+    if case == 'receipt':
+        store.rows['content', f'owner/{content}'] = {'dispatch_protocol': 'batch_v1', 'job_id': 'bp_existing'}
+        monkeypatch.setattr(intake, 'durable_status', lambda *_: {'job_id': 'bp_existing'})
+        monkeypatch.setattr(intake, 'start_response', lambda status: sync.JSONResponse(status, status_code=202))
+    answer = AsyncMock(
+        return_value=live_upload._coverage_pending('owner', 'target', 'a' * 64, 'b' * 64, (1, len(audio)), memo='hit')
+    )
+    monkeypatch.setattr(live_upload, '_answer_registered_upload', answer)
+    remaining = Mock(return_value=1 if case == 'expired' else 900)
+    monkeypatch.setattr(sync, 'coverage_wait_remaining_seconds', remaining)
+    observed = Mock()
+    monkeypatch.setattr(sync, 'remember_recovery_waits', observed)
+    headers = {'X-App-Platform': 'android', 'X-Device-Id-Hash': 'abcdef01', 'X-Omi-Wal-Retry': '1'}
+    if case != 'legacy':
+        headers['X-Omi-Wal-Coverage'] = '1'
+    counters = [sync.OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol=p) for p in ('coverage_v1', 'legacy')]
+    before = [counter._value.get() for counter in counters]
+    response = poll_client.post(URL + '?conversation_id=target', headers=headers, files=[('files', (name, audio))])
+    assert response.status_code == (202 if case == 'receipt' else 503), response.text
+    assert 'retry-after' not in response.headers and 'x-omi-wal-retry' not in response.headers
+    ticket = response.headers.get('x-omi-wal-coverage')
+    archive.assert_called_once()
+    delta = [counter._value.get() - value for counter, value in zip(counters, before)]
+    if case in {'wrong_device', 'receipt'}:
+        assert delta == [0, 0] and ticket is None
+        answer.assert_not_awaited()
+    else:
+        answer.assert_awaited_once()
+        assert response.json()['code'] == 'record_capture_pending'
+        assert delta == ([0, 1] if case == 'legacy' else [1, 0])
+        if case == 'ticket':
+            assert capture_manifest.verify_coverage_ticket(ticket, 'owner', DEVICE, 'target', claims)[:2] == (
+                'b' * 64,
+                len(audio),
+            )
+            monkeypatch.setattr(sync, 'cached_coverage_wait', lambda key: key == 'b' * 64)
+            probe = poll_client.put(
+                URL,
+                headers={**headers, 'X-Omi-Wal-Coverage': ticket},
+                json={'conversation_id': 'target', 'files': claims},
+            )
+            assert probe.status_code == 503 and probe.headers['x-omi-wal-coverage'] == 'wait'
+        else:
+            assert ticket == ('pending' if case in {'expired', 'recovery'} else None)
+    if case in {'ticket', 'expired'}:
+        remaining.assert_called_once_with('b' * 64)
+    else:
+        remaining.assert_not_called()
+    if case == 'recovery':
+        observed.assert_called_once()
+        assert observed.call_args.args[:3] == (DEVICE, 'target', [content])
+    else:
+        observed.assert_not_called()
 
 
 @pytest.mark.parametrize('change', [None, 'account', 'device', 'target', 'owner', 'key', 'name', 'digest', 'expired'])

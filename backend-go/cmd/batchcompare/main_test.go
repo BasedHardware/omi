@@ -142,3 +142,23 @@ func TestRefusesGitWorktreeThroughSymlink(t *testing.T) {
 		}
 	}
 }
+
+func TestFinalRejectsAmbiguousCounters(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "final.json")
+	for _, counters := range []string{`"reads":22,"reads":20`, `"reads":22,"Reads":20`} {
+		if err := os.WriteFile(path, []byte(`{"firestore":{`+counters+`,"writes":0}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readFinal(path); err == nil {
+			t.Errorf("accepted ambiguous Firestore evidence %s", counters)
+		}
+	}
+	raw := []byte(`{"uploads":[{"owner":"o","id":"u","speech_ms":1,"paid":{"gpu":1},"text":[]}],"firestore":{"reads":20,"writes":0}}`)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := readFinal(path); err != nil || len(state.Uploads) != 1 || state.Uploads[0].Paid["gpu"] != 1 {
+		t.Fatalf("valid metrics failed to decode: %v", err)
+	}
+}

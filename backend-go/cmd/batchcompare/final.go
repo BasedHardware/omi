@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"os"
@@ -42,13 +42,6 @@ func readFinal(path string) (state batchcompare.FinalState, err error) {
 		return state, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&state); err != nil {
-		return state, err
-	}
-	if decoder.Decode(new(json.RawMessage)) != io.EOF {
-		return state, batchcompare.ErrInvalidRecord
-	}
-	return state, nil
+	err = jsonv2.UnmarshalRead(file, &state, jsonv2.RejectUnknownMembers(true))
+	return state, err
 }

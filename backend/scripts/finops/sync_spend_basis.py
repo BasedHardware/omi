@@ -25,6 +25,7 @@ TAXONOMY = {
     'gcp_gemini_api': (True, True, 'Other GCP: Vertex paygo (Gemini/embeddings)'),
     'gcp_vertex_provisioned_throughput': (False, False, None),
     'gcp_dev': (False, False, None),
+    'gcp_one_time': (False, False, None),  # dated one-off prod GCP charges (one_time_events.json): memo
     'llm_openai': (True, True, 'LLM OpenAI'),
     'llm_anthropic_api': (True, True, 'LLM Anthropic API'),
     'openrouter_run_rate': (True, True, 'LLM OpenRouter'),

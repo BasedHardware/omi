@@ -17311,6 +17311,18 @@ class AppLocalizationsSl extends AppLocalizations {
   String get paywallPlanHeadline => 'To dobite z Omi Pro.';
 
   @override
+  String get syncWaitingAutoRetry =>
+      'Vaš zvok je shranjen na tem telefonu. Omi ga bo še naprej poskušal samodejno naložiti.';
+
+  @override
+  String get syncBackupChecking => 'Omi preverja, ali je strežnik prejel ves zvok, posnet v živo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'To bo izbrisalo vseh $count zvočnih datotek v tem posnetku.';
+  }
+
+  @override
   String syncPhonePending(String duration) {
     return '$duration na tem telefonu brez potrjene transkripcije';
   }
