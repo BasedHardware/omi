@@ -24,8 +24,8 @@ def _to_utc(dt: datetime) -> datetime:
 class StoreMeetingRequest(BaseModel):
     """Request to store/update a calendar meeting"""
 
-    calendar_event_id: str = Field(description="External calendar system ID (macOS/Google/Outlook event ID)")
-    calendar_source: str = Field(description="Source: 'macos_calendar', 'google_calendar', 'outlook_calendar'")
+    calendar_event_id: str = Field(min_length=1, description="External calendar system ID (macOS/Google/Outlook event ID)")
+    calendar_source: str = Field(min_length=1, description="Source: 'macos_calendar', 'google_calendar', 'outlook_calendar'")
     title: str = Field(description="Meeting title")
     start_time: datetime = Field(description="Meeting start time")
     end_time: datetime = Field(description="Meeting end time")
@@ -39,6 +39,14 @@ class StoreMeetingRequest(BaseModel):
     @classmethod
     def discard_client_provenance(cls, value):
         return None
+
+    @field_validator('calendar_event_id', 'calendar_source', mode='before')
+    @classmethod
+    def strip_id_fields(cls, value):
+        # Blank/whitespace-only ids must fail validation (min_length=1)
+        # instead of reaching create_meeting and 500ing; the stored value is
+        # the stripped one, so it matches the natural-key lookup.
+        return value.strip() if isinstance(value, str) else value
 
 
 class StoreMeetingResponse(BaseModel):
@@ -87,6 +95,9 @@ def store_calendar_meeting(
             meeting_id = existing_meeting_id
         else:
             meeting_id = calendar_db.create_meeting(uid, meeting_dict)
+    except ValueError as exc:
+        # A bad id (blank, non-string, malformed) is a client error, not a 500.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (Aborted, DeadlineExceeded, FirestoreContentionExhausted, InvalidArgument, ServiceUnavailable) as exc:
         if isinstance(exc, InvalidArgument) and not is_expired_transaction(exc):
             raise
@@ -143,7 +154,12 @@ def get_calendar_meeting(
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Get a calendar meeting by its Firestore document ID"""
-    meeting = calendar_db.get_meeting(uid, meeting_id)
+    try:
+        meeting = calendar_db.get_meeting(uid, meeting_id)
+    except ValueError:
+        # A malformed id (empty, '/', NUL, overlong) is rejected by clean_id;
+        # that is a bad lookup, not a server error.
+        raise HTTPException(status_code=404, detail="Meeting not found")
 
     if not meeting:
         raise HTTPException(status_code=404, detail="Meeting not found")
