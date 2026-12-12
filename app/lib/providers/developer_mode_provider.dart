@@ -43,6 +43,10 @@ class DeveloperModeProvider extends BaseProvider {
   Map<String, String> _savedWebhookText = const {};
   String _savedCustomBackendUrl = '';
 
+  // A failed response does not prove that the server rejected the PUT. Keep a
+  // reverted field eligible for retry until a write or read confirms its value.
+  final Set<String> _unconfirmedWebhookWrites = {};
+
   /// Each webhook type and its fields (keys of [_webhookText]).
   static const Map<String, List<String>> _webhookFields = {
     'audio_bytes': ['audio', 'audioDelay'],
@@ -109,11 +113,12 @@ class DeveloperModeProvider extends BaseProvider {
     }
   }
 
-  /// A webhook URL, the audio interval, or the custom backend URL was edited and not saved yet.
+  /// An edit is unsaved, or a webhook write has not been confirmed by the server.
   /// The page guards leaving with a discard confirmation while this is true.
   bool get hasUnsavedWebhookChanges {
     final current = _webhookText();
-    return customBackendUrl.text != _savedCustomBackendUrl ||
+    return _unconfirmedWebhookWrites.isNotEmpty ||
+        customBackendUrl.text != _savedCustomBackendUrl ||
         current.keys.any((k) => current[k] != (_savedWebhookText[k] ?? ''));
   }
 
@@ -223,7 +228,7 @@ class DeveloperModeProvider extends BaseProvider {
     }
     // getUserWebhookUrl(type: 'audio_bytes_websocket').then((url) => webhookWsAudioBytes.text = url);
     _markWebhooksSaved();
-    _lastDirty = false;
+    _lastDirty = hasUnsavedWebhookChanges;
     setIsLoading(false);
     notifyListeners();
   }
@@ -234,14 +239,18 @@ class DeveloperModeProvider extends BaseProvider {
     if (!_isCurrentSession()) return;
     final url = await (_fetchWebhookUrl?.call(type: type) ??
         getUserWebhookUrl(type: type, canSend: _isCurrentSession, execution: _execution));
-    if (_isCurrentSession() && url != null) apply(url);
+    if (_isCurrentSession() && url != null) {
+      apply(url);
+      _unconfirmedWebhookWrites.remove(type);
+    }
   }
 
-  /// Only edited fields are written: stale or invalid hidden URLs must not block unrelated saves.
+  /// Only edited or unconfirmed fields are written; untouched URLs must not block unrelated saves.
   /// The URL-only PUT preserves the server's enabled state; only the switch enables delivery.
   bool _savesWebhook(String type) {
     final current = _webhookText();
-    return _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
+    return _unconfirmedWebhookWrites.contains(type) ||
+        _webhookFields[type]!.any((field) => current[field] != (_savedWebhookText[field] ?? ''));
   }
 
   /// Saves webhook URLs and, outside release builds, the custom backend URL. Resolves whether
@@ -318,16 +327,39 @@ class DeveloperModeProvider extends BaseProvider {
     //   notifyListeners();
     //   return;
     // }
-    Future<bool> saveWebhook(String type, String url) async {
-      if (!_isCurrentSession()) return false;
-      if (!webhooksToSave.contains(type)) return true;
-      return _saveWebhookUrl?.call(type: type, url: url) ??
-          setUserWebhookUrl(type: type, url: url, canSend: _isCurrentSession, execution: _execution);
-    }
-
     // Fields remain editable while the requests run. Only their submitted values can be
     // acknowledged; a newer edit must still offer Save and the discard confirmation.
     final submitted = _webhookText();
+    Future<bool> saveWebhook(String type, String url) async {
+      if (!_isCurrentSession()) return false;
+      if (!webhooksToSave.contains(type)) return true;
+      _unconfirmedWebhookWrites.add(type);
+      final saved = await (_saveWebhookUrl?.call(type: type, url: url) ??
+          setUserWebhookUrl(type: type, url: url, canSend: _isCurrentSession, execution: _execution));
+      if (!_isCurrentSession() || !saved) return false;
+
+      // Each PUT commits independently. A sibling failure must not erase this
+      // receipt or make a later revert look unchanged against an obsolete value.
+      _savedWebhookText = {
+        ..._savedWebhookText,
+        for (final field in _webhookFields[type]!) field: submitted[field]!,
+      };
+      switch (type) {
+        case 'audio_bytes':
+          prefs.webhookAudioBytes = submitted['audio']!;
+          prefs.webhookAudioBytesDelay = submitted['audioDelay']!;
+        case 'realtime_transcript':
+          prefs.webhookOnTranscriptReceived = submitted['transcript']!;
+        case 'memory_created':
+          prefs.webhookOnConversationCreated = submitted['conversation']!;
+        case 'day_summary':
+          prefs.webhookDaySummary = submitted['daySummary']!;
+      }
+      _unconfirmedWebhookWrites.remove(type);
+      _onWebhookTextChanged();
+      return true;
+    }
+
     var w1 = saveWebhook('audio_bytes', '${submitted['audio']!.trim()},${submitted['audioDelay']!.trim()}');
     var w2 = saveWebhook('realtime_transcript', submitted['transcript']!.trim());
     var w3 = saveWebhook('memory_created', submitted['conversation']!.trim());
@@ -339,19 +371,6 @@ class DeveloperModeProvider extends BaseProvider {
       if (!_isCurrentSession()) {
         savingSettingsLoading = false;
         return false;
-      }
-      if (webhooksSaved) {
-        _savedWebhookText = {
-          ..._savedWebhookText,
-          for (final type in webhooksToSave)
-            for (final field in _webhookFields[type]!) field: submitted[field]!,
-        };
-        prefs.webhookAudioBytes = _savedWebhookText['audio'] ?? '';
-        prefs.webhookAudioBytesDelay = _savedWebhookText['audioDelay'] ?? '';
-        prefs.webhookOnTranscriptReceived = _savedWebhookText['transcript'] ?? '';
-        prefs.webhookOnConversationCreated = _savedWebhookText['conversation'] ?? '';
-        prefs.webhookDaySummary = _savedWebhookText['daySummary'] ?? '';
-        _lastDirty = hasUnsavedWebhookChanges;
       }
     } catch (e) {
       Logger.error('Error occurred while updating endpoints: $e');
@@ -377,7 +396,8 @@ class DeveloperModeProvider extends BaseProvider {
     return true;
   }
 
-  /// Puts the webhook fields back to their last saved values (the "Discard" answer).
+  /// Restores the last confirmed values (the "Discard" answer). An uncertain PUT
+  /// remains dirty until a retry or authoritative read establishes the server state.
   void discardWebhookChanges() {
     webhookOnConversationCreated.text = _savedWebhookText['conversation'] ?? '';
     webhookOnTranscriptReceived.text = _savedWebhookText['transcript'] ?? '';
