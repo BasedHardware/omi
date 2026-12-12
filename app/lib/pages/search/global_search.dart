@@ -152,7 +152,13 @@ String _dayKey(DateTime day) =>
     '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
 
 class ApiGlobalSearchSource extends GlobalSearchSource {
-  const ApiGlobalSearchSource();
+  const ApiGlobalSearchSource({this.fetchScope = getConversationsResult});
+
+  final Future<({List<ServerConversation> items, bool ok, bool truncated})> Function({
+    required int limit,
+    String? folderId,
+    bool? starred,
+  }) fetchScope;
 
   @override
   Future<ApiResult<SearchOverview>> overview() => getSearchOverview();
@@ -169,8 +175,13 @@ class ApiGlobalSearchSource extends GlobalSearchSource {
           endDate: endDate);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) =>
-      getConversations(limit: 50, folderId: folderId, starred: starred ? true : null);
+  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async {
+    final result = await fetchScope(limit: 50, folderId: folderId, starred: starred ? true : null);
+    if (!result.ok || (result.truncated && result.items.isEmpty)) {
+      throw Exception('Could not load conversations');
+    }
+    return result.items;
+  }
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) => searchDailySummaries(query);
@@ -270,6 +281,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   _Scope? _scope;
   bool _loadingScope = false;
+  bool _scopeFailed = false;
   List<ServerConversation> _scopeConversations = const [];
 
   /// In the People scope the search field filters the shared people list instead of searching.
@@ -338,6 +350,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _debounce?.cancel();
     final parsed = parseConversationDateQuery(value);
     final query = value.trim();
+    // Whitespace leaves the scope visible, so its pending request still owns the result.
+    if (query.isEmpty && _scope != null) return;
     _generation++;
     if (query.isEmpty && _pickedStart == null) {
       setState(() {
@@ -532,6 +546,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     setState(() {
       _scope = scope;
       _loadingScope = true;
+      _scopeFailed = false;
       _scopeConversations = const [];
     });
     final source = widget.source;
@@ -544,9 +559,19 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       setState(() => _loadingScope = false);
       return;
     }
-    final conversations = await source
-        .conversationsIn(folderId: scope.folderId, starred: scope.starred)
-        .catchError((_) => <ServerConversation>[]);
+    final List<ServerConversation> conversations;
+    try {
+      conversations = await source
+          .conversationsIn(folderId: scope.folderId, starred: scope.starred)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _loadingScope = false;
+        _scopeFailed = true;
+      });
+      return;
+    }
     if (!mounted || generation != _generation) return;
     setState(() {
       _scopeConversations = conversations;
@@ -865,6 +890,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final Widget body;
     if (_loadingScope) {
       body = const Center(child: OmiSpinner());
+    } else if (_scopeFailed) {
+      body = OmiErrorState(message: context.l10n.searchPartialFailure, onRetry: () => _openScope(scope));
     } else if (scope.people) {
       // The shared list without management chrome: no Select, Add or Clean Up. Rows still swipe to
       // pin or delete and long-press for the row menu.

@@ -2,12 +2,51 @@ import XCTest
 
 @testable import Omi_Computer
 
-/// Regression coverage for `ConversationMergeSelection`, the pure selection logic
-/// behind the conversation multi-select / merge feature. Two things it guards:
-/// (1) the feature now has a reachable entry point at all, and (2) "Select All"
-/// is scoped to the currently displayed list, so in search mode it selects the
-/// visible search results rather than the entire conversation list.
+/// Selection can span scopes, but the merge action belongs to the displayed rows.
 final class ConversationMergeSelectionTests: XCTestCase {
+
+  func testNarrowingSearchToOneOrNoSelectedRowsDisablesMerge() {
+    let current: Set<String> = ["a", "b"]
+    let list = ConversationMergeSelection(displayedIds: ["a", "b", "c"], current: current)
+    XCTAssertTrue(list.canMerge)
+    XCTAssertTrue(list.canConfirm(["a", "b"]))
+
+    let search = ConversationMergeSelection(displayedIds: ["b", "c"], current: current)
+    XCTAssertEqual(search.mergeableSelectedIds, ["b"])
+    XCTAssertTrue(search.showsActionBar)
+    XCTAssertFalse(search.canMerge)
+    XCTAssertFalse(search.canConfirm(list.mergeableSelectedIds))
+
+    let filtered = ConversationMergeSelection(displayedIds: ["c"], current: current)
+    XCTAssertTrue(filtered.mergeableSelectedIds.isEmpty)
+    XCTAssertFalse(filtered.showsActionBar)
+    XCTAssertFalse(filtered.canMerge)
+  }
+
+  func testChangingFiltersRequiresConfirmationOfTheNewVisiblePair() {
+    let current: Set<String> = ["a", "b", "c"]
+    let first = ConversationMergeSelection(displayedIds: ["a", "b"], current: current)
+    let second = ConversationMergeSelection(displayedIds: ["c", "b"], current: current)
+    XCTAssertEqual(second.mergeableSelectedIds, ["c", "b"])
+    XCTAssertTrue(second.canMerge)
+    XCTAssertFalse(second.canConfirm(first.mergeableSelectedIds))
+    XCTAssertTrue(second.canConfirm(["c", "b"]))
+  }
+
+  func testCollapsedMemberAndDuplicateRowsCannotSupplyASecondId() {
+    let current: Set<String> = ["primary", "member"]
+    let collapsed = ConversationMergeSelection(displayedIds: ["primary", "primary"], current: current)
+    XCTAssertEqual(collapsed.mergeableSelectedIds, ["primary"])
+    XCTAssertFalse(collapsed.canMerge)
+  }
+
+  func testInFlightMergeKeepsCountButCannotBeConfirmedAgain() {
+    let busy = ConversationMergeSelection(displayedIds: ["a", "b"], current: ["a", "b"], isMerging: true)
+    XCTAssertEqual(busy.mergeableSelectedIds, ["a", "b"])
+    XCTAssertTrue(busy.showsActionBar)
+    XCTAssertFalse(busy.canMerge)
+    XCTAssertFalse(busy.canConfirm(["a", "b"]))
+  }
 
   func testSelectAllOverDisplayedListAddsAllDisplayed() {
     let displayed = ["a", "b", "c"]

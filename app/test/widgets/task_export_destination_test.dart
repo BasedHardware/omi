@@ -12,6 +12,7 @@ import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/ui/ui.dart';
 
 TaskIntegrationsResponse status(String? app, {bool todoist = true}) =>
@@ -150,7 +151,12 @@ void main() {
   });
 
   Future<ActionItemsProvider> pumpBar(
-      WidgetTester tester, TaskIntegrationProvider connections, List<TaskIntegrationApp> writes) async {
+    WidgetTester tester,
+    TaskIntegrationProvider connections,
+    List<TaskIntegrationApp> writes, {
+    Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? export,
+    List<ActionItemWithMetadata> extra = const [],
+  }) async {
     const row = ActionItemWithMetadata(id: 'task', description: 'Synthetic task', completed: false);
     final tasks = ActionItemsProvider(
         getActionItems: (
@@ -162,10 +168,10 @@ void main() {
                 DateTime? endDate,
                 DateTime? dueStartDate,
                 DateTime? dueEndDate}) async =>
-            const ActionItemsResponse(actionItems: [row]),
+            ActionItemsResponse(actionItems: [row, ...extra]),
         exportActionItem: (item, app) async {
           writes.add(app);
-          return ExportResult.success;
+          return export == null ? ExportResult.success : await export(item, app);
         });
     addTearDown(tasks.dispose);
     addTearDown(connections.dispose);
@@ -242,5 +248,97 @@ void main() {
     await tester.tap(find.text('Try Again'));
     await tester.pumpAndSettle();
     expect(writes, [TaskIntegrationApp.todoist]);
+  });
+
+  testWidgets('partial sync keeps the retry selected through refresh without recreating a task', (tester) async {
+    const owner = AuthSessionSnapshot(ownerUid: 'alice', generation: 1);
+    final creates = <String>[];
+    final marks = <String>[];
+    final service = ActionItemExportService(
+      capture: () => owner,
+      isCurrent: (_) => true,
+      create: (item, app, current) async {
+        creates.add(item.id);
+        return item.id != 'rejected' || creates.where((id) => id == 'rejected').length > 1;
+      },
+      mark: (id, key, time, current) async {
+        marks.add(id);
+        if (id == 'task' && marks.where((value) => value == id).length == 1) return null;
+        return ActionItemWithMetadata(
+            id: id, description: 'Saved', completed: false, exported: true, exportPlatform: key);
+      },
+      track: (_, __, ___) {},
+    );
+    final tasks = await pumpBar(tester, integrations(() async => status('todoist')), [],
+        export: service.exportItem,
+        extra: const [
+          ActionItemWithMetadata(id: 'saved', description: 'Saved', completed: false),
+          ActionItemWithMetadata(id: 'existing', description: 'Existing', completed: false, exported: true),
+          ActionItemWithMetadata(id: 'rejected', description: 'Rejected', completed: false),
+        ]);
+    tasks.selectAllItems();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export · 4'));
+    await tester.pumpAndSettle();
+    expect(find.text('Exported 2 of 3 to Todoist\nOmi · Sync failed'), findsOneWidget);
+    expect(find.text('Exported 3 to Todoist'), findsNothing);
+    expect(tasks.selectedItems, {'task', 'rejected'});
+    expect(tasks.actionItems.first.exported, isFalse);
+    expect(tasks.actionItems[1].exported, isTrue);
+    await tasks.forceRefreshActionItems();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(creates, ['task', 'saved', 'rejected', 'rejected']);
+    expect(marks, ['task', 'saved', 'task', 'rejected']);
+    expect(tasks.isSelectionMode, isFalse);
+    expect(find.text('Exported 2 to Todoist'), findsOneWidget);
+  });
+
+  testWidgets('a late export cannot clear a replacement account selection or publish success', (tester) async {
+    final pending = Completer<ExportResult>();
+    final writes = <TaskIntegrationApp>[];
+    final tasks =
+        await pumpBar(tester, integrations(() async => status('todoist')), writes, export: (_, __) => pending.future);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pump();
+    expect(writes, [TaskIntegrationApp.todoist]);
+    tasks.clearUserData();
+    tasks.startSelectionWithItem('new-user-task');
+    pending.complete(ExportResult.success);
+    await tester.pumpAndSettle();
+    expect(tasks.selectedItems, {'new-user-task'});
+    expect(tasks.actionItems, isEmpty);
+    expect(find.textContaining('Exported'), findsNothing);
+  });
+
+  testWidgets('retry cannot redirect a failed export to a newly selected destination', (tester) async {
+    var target = 'todoist';
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await pumpBar(tester, integrations(() async => status(target)), writes,
+        export: (_, __) async => ExportResult.failed);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Sync failed'), findsNothing);
+    target = 'apple_reminders';
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(writes, [TaskIntegrationApp.todoist]);
+    expect(tasks.selectedItems, {'task'});
+    expect(find.text('Tasks can be exported to one app at a time.'), findsOneWidget);
+  });
+
+  testWidgets('retry does not export a replacement selection', (tester) async {
+    final writes = <TaskIntegrationApp>[];
+    final tasks = await pumpBar(tester, integrations(() async => status('todoist')), writes,
+        export: (_, __) async => ExportResult.createdPendingSync);
+    await tester.tap(find.text('Export · 1'));
+    await tester.pumpAndSettle();
+    tasks.endSelection();
+    tasks.startSelectionWithItem('task');
+    await tester.tap(find.text('Try Again'));
+    await tester.pumpAndSettle();
+    expect(writes, [TaskIntegrationApp.todoist]);
+    expect(tasks.selectedItems, {'task'});
   });
 }

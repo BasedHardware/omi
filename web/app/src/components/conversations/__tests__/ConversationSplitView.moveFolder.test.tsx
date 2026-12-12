@@ -1,5 +1,13 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useConversation } from '@/hooks/useConversation';
 import { ConversationSplitView } from '@/components/conversations/ConversationSplitView';
 import type { Conversation } from '@/types/conversation';
 import type { DailySummary } from '@/types/recap';
@@ -10,7 +18,9 @@ import type { Folder } from '@/types/folder';
 const harness = vi.hoisted(() => ({
   conversations: [] as Conversation[],
   recaps: [] as DailySummary[],
-  searchResults: [] as Conversation[],
+  search: vi.fn(),
+  detail: vi.fn(),
+  merge: vi.fn(),
   refresh: vi.fn(),
   bulkMoveConversationsToFolder: vi.fn(),
   showToast: vi.fn(),
@@ -51,9 +61,6 @@ vi.mock('@/hooks/useConversations', () => ({
     refresh: harness.refresh,
   }),
 }));
-vi.mock('@/hooks/useConversation', () => ({
-  useConversation: () => ({ conversation: null, loading: false, update: vi.fn() }),
-}));
 vi.mock('@/hooks/useRecaps', () => ({
   useRecaps: () => ({
     recaps: harness.recaps,
@@ -65,59 +72,44 @@ vi.mock('@/hooks/useRecaps', () => ({
     getRecapDetail: harness.getRecapDetail,
   }),
 }));
-vi.mock('@/hooks/useSearchConversations', () => ({
-  useSearchConversations: () => ({
-    results: harness.searchResults,
-    loading: false,
-    search: vi.fn(),
-    clear: vi.fn(),
-    replaceConversation: vi.fn(),
-  }),
-}));
-// The selection bar, with its Move button, renders in the toolbar's `below` slot.
-vi.mock('@/components/layout/PageToolbar', () => ({
-  PageToolbar: ({ below }: { below?: React.ReactNode }) => <div>{below}</div>,
-}));
-// A double-click on a tile enters selection mode with that conversation selected.
-vi.mock('@/components/conversations/ConversationGallery', () => ({
-  ConversationGallery: ({
-    groups,
+vi.mock('@/components/ui/TextSwap', () => ({ TextSwap: () => null }));
+vi.mock('@/components/conversations/ConversationTile', () => ({
+  ConversationTile: ({
+    conversation: { id },
+    onClick,
+    isSelectionMode,
+    onSelect,
     onEnterSelectionMode,
-  }: {
-    groups: Array<{ items: Array<{ id: string }> }>;
-    onEnterSelectionMode?: (id: string) => void;
-  }) => (
-    <div>
-      {groups
-        .flatMap((group) => group.items)
-        .map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onDoubleClick={() => onEnterSelectionMode?.(item.id)}
-          >
-            {item.id}
-          </button>
-        ))}
-    </div>
+    isMerging,
+  }: React.ComponentProps<typeof import('../ConversationTile').ConversationTile>) => (
+    <button
+      aria-busy={isMerging}
+      onClick={() => (isSelectionMode ? onSelect?.(id) : onClick?.())}
+      onDoubleClick={() => onEnterSelectionMode?.(id)}
+    >
+      {id}
+    </button>
   ),
-  ConversationGallerySkeleton: () => null,
+  ConversationTileSkeleton: () => null,
 }));
 vi.mock('@/components/conversations/ConversationDetailPanel', () => ({
-  ConversationDetailPanel: () => null,
+  ConversationDetailPanel: ({ conversation }: { conversation: Conversation | null }) =>
+    conversation && <div>Detail {conversation.id}</div>,
+}));
+vi.mock('@/components/recaps/GenerateRecapAction', () => ({
+  GenerateRecapAction: () => null,
 }));
 vi.mock('@/components/recaps/RecapDetailPanel', () => ({ RecapDetailPanel: () => null }));
 vi.mock('@/components/conversations/FolderTabs', () => ({
   FOLDER_ALL: 'all',
   FOLDER_STARRED: 'starred',
   FOLDER_ACTIVITY: 'activity',
-  FolderTabs: () => null,
+  FolderTabs: ({ onSelectFolder }: { onSelectFolder: (id: string) => void }) => (
+    <button onClick={() => onSelectFolder('starred')}>Starred</button>
+  ),
   FolderTabsSkeleton: () => null,
 }));
 vi.mock('@/components/conversations/DateFilter', () => ({ DateFilter: () => null }));
-vi.mock('@/components/conversations/MergeConfirmationDialog', () => ({
-  MergeConfirmationDialog: () => null,
-}));
 vi.mock('@/components/conversations/DeleteConversationsDialog', () => ({
   DeleteConversationsDialog: () => null,
 }));
@@ -132,7 +124,10 @@ vi.mock('@/lib/api', () => ({
   updateFolder: vi.fn(),
   deleteFolder: vi.fn(),
   bulkMoveConversationsToFolder: harness.bulkMoveConversationsToFolder,
-  mergeConversations: vi.fn(),
+  mergeConversations: harness.merge,
+  getConversation: harness.detail,
+  searchConversations: harness.search,
+  getHomeFailurePlacement: async () => false,
   toggleStarred: vi.fn(),
   deleteConversation: vi.fn(),
 }));
@@ -162,6 +157,9 @@ async function moveSelectionToWorkFolder() {
 
 beforeEach(() => {
   harness.conversations = [conversation('team-sync', '2026-08-11T12:00:00Z')];
+  harness.detail.mockReset().mockImplementation(async (id) => row(id));
+  harness.search.mockReset();
+  harness.merge.mockReset();
   harness.refresh.mockReset().mockResolvedValue(undefined);
   harness.bulkMoveConversationsToFolder.mockReset();
   harness.showToast.mockReset();
@@ -207,5 +205,178 @@ describe('ConversationSplitView move to folder', () => {
       expect(screen.queryByRole('button', { name: /Work/ })).not.toBeInTheDocument(),
     );
     expect(harness.showToast).not.toHaveBeenCalled();
+  });
+});
+
+const row = (id: string) => conversation(id, '2026-08-11T12:00:00Z');
+const button = (name: string) => screen.getByRole('button', { name });
+
+function search() {
+  const input = screen.getByRole('textbox');
+  fireEvent.change(input, { target: { value: 'matches' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+}
+
+it('previews, marks and merges only checked search hits', async () => {
+  harness.conversations = [row('A')];
+  harness.search.mockResolvedValue({
+    items: [row('B'), row('C')],
+    current_page: 1,
+    total_pages: 1,
+  });
+  const pending = Promise.withResolvers<void>();
+  harness.merge.mockReturnValue(pending.promise);
+  render(<ConversationSplitView />);
+  fireEvent.doubleClick(button('A'));
+  search();
+  fireEvent.click(await screen.findByText('B'));
+  expect(button('Merge')).toBeDisabled();
+  fireEvent.click(button('C'));
+  expect(screen.getByText('2 selected')).toBeVisible();
+  fireEvent.click(button('Merge'));
+  expect(screen.getByText('Merge 2 conversations?')).toBeVisible();
+  expect(screen.getAllByText('B')).toHaveLength(2);
+  expect(screen.getAllByText('C')).toHaveLength(2);
+  expect(screen.queryByText('A')).toBeNull();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Merge' })[1]);
+  expect(harness.merge).toHaveBeenCalledWith(['B', 'C'], true);
+  expect(button('B')).toHaveAttribute('aria-busy', 'true');
+  expect(button('C')).toHaveAttribute('aria-busy', 'true');
+  fireEvent.click(button('Clear search'));
+  expect(button('A')).toHaveAttribute('aria-busy', 'false');
+  await act(async () => pending.resolve());
+  expect(harness.merge).toHaveBeenCalledOnce();
+});
+
+it('invalidates confirmation on folder and row changes, even with two remaining', async () => {
+  harness.conversations = [
+    row('A'),
+    ...['B', 'C'].map((id) => ({ ...row(id), starred: true })),
+  ];
+  const view = render(<ConversationSplitView />);
+  fireEvent.doubleClick(button('A'));
+  fireEvent.click(button('B'));
+  fireEvent.click(button('C'));
+  fireEvent.click(button('Merge'));
+  expect(screen.getByText('Merge 3 conversations?')).toBeVisible();
+  fireEvent.click(await screen.findByText('Starred'));
+  expect(screen.queryByText(/Merge .* conversations\?/)).toBeNull();
+  expect(screen.getByText('2 selected')).toBeVisible();
+  fireEvent.click(button('Merge'));
+  expect(screen.getByText('Merge 2 conversations?')).toBeVisible();
+  harness.conversations = harness.conversations.slice(0, 2);
+  view.rerender(<ConversationSplitView />);
+  expect(button('Merge')).toBeDisabled();
+  expect(harness.merge).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('ignores late detail A (failure %s)', async (fail) => {
+  const a = Promise.withResolvers<Conversation>();
+  harness.detail.mockReturnValueOnce(a.promise);
+  harness.conversations = [row('A'), row('B')];
+  render(<ConversationSplitView />);
+  fireEvent.click(button('B'));
+  await screen.findByText('Detail B');
+  await act(async () => (fail ? a.reject(Error('late')) : a.resolve(row('A'))));
+  expect(screen.getByText('Detail B')).toBeVisible();
+  await waitFor(() =>
+    expect(harness.setContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'B' }),
+    ),
+  );
+});
+
+it.each([true, false])('recovers offline detail (switch %s)', async (switching) => {
+  harness.conversations = switching ? [row('A'), row('B')] : [row('B')];
+  if (switching) harness.detail.mockResolvedValueOnce(row('A'));
+  harness.detail.mockRejectedValueOnce(Error('offline'));
+  render(<ConversationSplitView />);
+  if (switching) {
+    await screen.findByText('Detail A');
+    fireEvent.click(button('B'));
+  }
+  await screen.findByText('Retry');
+  expect(screen.queryByText('Detail A')).toBeNull();
+  expect(harness.setContext).toHaveBeenLastCalledWith(null);
+  fireEvent.click(button('Retry'));
+  await screen.findByText('Detail B');
+  await waitFor(() =>
+    expect(harness.setContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'B' }),
+    ),
+  );
+});
+
+it('scrolls past twenty hits and stops on the last search page', async () => {
+  const items = Array.from({ length: 20 }, (_, i) => row(String(i)));
+  harness.search
+    .mockResolvedValueOnce({ items, current_page: 1, total_pages: 2 })
+    .mockResolvedValueOnce({ items: [row('last')], current_page: 2, total_pages: 2 });
+  render(<ConversationSplitView />);
+  search();
+  await screen.findByText('19');
+  const gallery = screen.getByTestId('conversation-gallery-scroller');
+  fireEvent.scroll(gallery);
+  await screen.findByText('last');
+  expect(button('19')).toBeVisible();
+  expect(harness.search).toHaveBeenLastCalledWith({
+    query: 'matches',
+    page: 2,
+    perPage: 20,
+  });
+  fireEvent.scroll(gallery);
+  expect(harness.search).toHaveBeenCalledTimes(2);
+});
+
+it('ignores an earlier detail editor completing after navigation', async () => {
+  const { result, rerender } = renderHook((id) => useConversation(id), {
+    initialProps: 'A',
+  });
+  await waitFor(() => expect(result.current.conversation?.id).toBe('A'));
+  const finishEditingA = result.current.update;
+  rerender('B');
+  await waitFor(() => expect(result.current.conversation?.id).toBe('B'));
+  act(() => finishEditingA(row('A')));
+  expect(result.current.conversation?.id).toBe('B');
+  const edit = row('B');
+  act(() => result.current.update(edit));
+  expect(result.current.conversation).toBe(edit);
+});
+
+it('distinguishes failed search from no hits and retries the same query', async () => {
+  harness.search.mockRejectedValueOnce(Error('offline')).mockResolvedValueOnce({
+    items: [row('hit')],
+    current_page: 1,
+    total_pages: 1,
+  });
+  render(<ConversationSplitView />);
+  search();
+  const retry = await screen.findByRole('button', { name: 'Retry search' });
+  expect(screen.queryByText('No conversations found')).toBeNull();
+  fireEvent.click(retry);
+  expect(await screen.findByText('hit')).toBeVisible();
+  expect(harness.search).toHaveBeenLastCalledWith({
+    query: 'matches',
+    page: 1,
+    perPage: 20,
+  });
+});
+
+it('keeps earlier results and retries the failed next page', async () => {
+  harness.search
+    .mockResolvedValueOnce({ items: [row('first')], current_page: 1, total_pages: 2 })
+    .mockRejectedValueOnce(Error('offline'))
+    .mockResolvedValueOnce({ items: [row('next')], current_page: 2, total_pages: 2 });
+  render(<ConversationSplitView />);
+  search();
+  await screen.findByText('first');
+  fireEvent.scroll(screen.getByTestId('conversation-gallery-scroller'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry search' }));
+  expect(await screen.findByText('next')).toBeVisible();
+  expect(button('first')).toBeVisible();
+  expect(harness.search).toHaveBeenLastCalledWith({
+    query: 'matches',
+    page: 2,
+    perPage: 20,
   });
 });
