@@ -113,7 +113,7 @@ def test_production_lease_keeps_the_approved_shadow_epoch():
     for container in containers(documents()):
         env = {e['name']: e.get('value') for e in container['env']}
         assert env['RECORD_TOKEN_LEASE_MODE'] == 'shadow'
-        assert env['RECORD_TOKEN_LEASE_SERVE_PERCENT'] == '0'
+        assert env['RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'] == '0'
         assert env['RECORD_TOKEN_LEASE_DEPLOYED_AT'] == '1795662310'
 
 
