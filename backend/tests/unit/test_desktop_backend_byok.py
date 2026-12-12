@@ -24,7 +24,8 @@ from utils.byok import get_byok_key
 from utils.other import endpoints
 
 
-def test_desktop_backend_installs_byok_middleware(monkeypatch):
+@pytest.mark.parametrize('authorization', [None, 'Basic synthetic-token'])
+def test_desktop_backend_withholds_unvalidated_byok_headers(monkeypatch, authorization):
     monkeypatch.delenv('CORS_ALLOWED_ORIGINS', raising=False)
     app = desktop_backend._build_app()
 
@@ -36,14 +37,17 @@ def test_desktop_backend_installs_byok_middleware(monkeypatch):
         return {'ok': True}
 
     client = _test_client(monkeypatch, app)
+    headers = {'X-BYOK-OpenAI': 'probe-key'}
+    if authorization is not None:
+        headers['Authorization'] = authorization
     with client:
-        with_header = client.get('/__test_byok_probe', headers={'X-BYOK-OpenAI': 'probe-key'})
+        with_header = client.get('/__test_byok_probe', headers=headers)
         captured_with_header = dict(captured)
         without_header = client.get('/__test_byok_probe')
         captured_without_header = dict(captured)
 
     assert with_header.status_code == 200
-    assert captured_with_header['openai'] == 'probe-key'
+    assert captured_with_header['openai'] is None
     assert without_header.status_code == 200
     assert captured_without_header['openai'] is None
 
