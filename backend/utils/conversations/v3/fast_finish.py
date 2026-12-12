@@ -745,7 +745,9 @@ def _routed_transcriber(
         return True
 
     def resolve():
-        with verification_stt_deadline(deadline), long_finish_metrics.attempt_scope('probe' if path == 'long' else None):
+        with verification_stt_deadline(deadline), long_finish_metrics.attempt_scope(
+            'probe' if path == 'long' else None
+        ):
             return pre_recorded.prerecorded_bytes_route(
                 pcm,
                 language,

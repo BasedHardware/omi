@@ -155,7 +155,6 @@ def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None,
 
 def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
     outcome, seconds, sent = 'error', 0.0, False
-    response = None
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:
         try:
@@ -201,6 +200,8 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         return decision, outcome
     except Exception as e:
         outcome = _probe_failure_outcome(e)
+        if sent and (outcome in {'timeout', 'transport', 'http_5xx'} or isinstance(e, httpx.RequestError)):
+            long_finish_metrics.observe('modulate', seconds, 'unknown')
         if outcome == 'quota':
             record_breaker_quota_error(ENDPOINT_LID)
         elif sent:
@@ -215,8 +216,6 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         except Exception:
             pass
         if seconds and sent:
-            if response is None or response.status_code >= 500:
-                long_finish_metrics.observe('modulate', seconds, 'unknown')
             try:
                 PROBE_SECONDS.labels(outcome).inc(seconds)
             except Exception:
