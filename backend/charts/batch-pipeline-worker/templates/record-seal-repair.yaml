@@ -1,5 +1,9 @@
 {{- if and .Values.enabled .Values.recordSealRepair.enabled (eq .Values.stage "prod") }}
 {{- include "batch-pipeline-worker.recordTokenLeaseGuard" . }}
+{{- $projectionStandalone := .Values.recordProjectionRebuild.enabled }}
+{{- if hasKey .Values.recordSealRepair "projectionStandalone" }}
+{{- $projectionStandalone = .Values.recordSealRepair.projectionStandalone }}
+{{- end }}
 {{- if ne .Release.Namespace "prod-omi-backend" }}
 {{- fail "record seal repair requires prod-omi-backend" }}
 {{- end }}
@@ -97,7 +101,7 @@ spec:
               ports:
                 - {name: metrics, containerPort: 9090}
               env:
-                - {name: RECORD_PROJECTION_STANDALONE, value: {{ .Values.recordProjectionRebuild.enabled | quote }}}
+                - {name: RECORD_PROJECTION_STANDALONE, value: {{ $projectionStandalone | quote }}}
                 - {name: FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED, value: {{ .Values.firstWeekSummaryGuaranteeEnabled | quote }}}
                 - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ .Values.recordSealRepair.projectionDebtDurableEnabled | quote }}}
                 - {name: RECORD_SEAL_REPAIR_JOBS, value: {{ .Values.recordSealRepair.jobsDiscovery | quote }}}

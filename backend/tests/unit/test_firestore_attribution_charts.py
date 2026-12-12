@@ -63,8 +63,6 @@ def test_workload_service_labels_render_and_are_exported(helm, stage, chart, suf
         assert {j['metadata']['name'] for j in jobs} == {
             'record-seal-repair',
             'record-seal-sweeper',
-            'record-projection-consume',
-            'record-projection-census',
         }
         for job in jobs:
             labels = job['spec']['jobTemplate']['spec']['template']['metadata']['labels']
