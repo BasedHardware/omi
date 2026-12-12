@@ -265,6 +265,7 @@ class _ClaimableMetrics:
 
     def __init__(self, registry, scope, leader):
         self.scope, self.leader = scope, leader
+        self.capacity: tuple[object, float, float, dict[int, int]] | None = None
         self.clear()
         self.due = 0.0
         self.future = None
@@ -951,7 +952,7 @@ class QueueMetrics:
                     self.ready_units_uncapped.labels(*labels).set(count)
             self.capacity_refreshed_at.labels(*self.scope).set(now)
             self._capacity_observed = observed
-            if generation is not None:
+            if self.claimable is not None and generation is not None:
                 self.claimable.capacity = generation, observed, now, dict(capacity)
             if uncapped:
                 self._uncapped_observed = observed
