@@ -111,7 +111,7 @@ func (s *Store) ScanGlobalChildren(ctx context.Context, parent Ref, scan GroupSc
 // CountGlobalChildren counts the documents of a collection directly under a document that
 // belongs to no account, such as plugins/{id}/usage_history, that match every filter. It runs
 // one aggregation query and transfers no document: Firestore bills one read per batch of up
-// to 1000 matched index entries. The parent must have a globally readable root.
+// to 1000 scanned index entries. The parent must have a globally readable root.
 func (s *Store) CountGlobalChildren(ctx context.Context, parent Ref, collection string, filters ...Filter) (int64, error) {
 	if !globalReadable(parent.path) {
 		return 0, &GlobalPathError{}
