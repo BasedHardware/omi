@@ -9,11 +9,59 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
+
+// Expected IDs from backend/database/folders.py FirestoreFolders.conversations_in_folder
+// on the emulator. Firestore filters discarded rows before paging, then Python
+// removes deleted rows without refilling the window. seedDetail ties created_at,
+// so the document IDs break ties in descending order.
+func TestFolderPageKeepsDeletedRowsInOffsetAndLimit(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New(""))
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: ownerID}})
+	for _, id := range []string{"a", "b", "c", "d", "e"} {
+		seedDetail(t, b, id, map[string]any{
+			"folder_id": "work", "discarded": id == "e", "deleted": id == "c",
+		})
+	}
+
+	for _, tc := range []struct {
+		page folders.Page
+		want []string
+	}{
+		{folders.Page{Limit: 2}, []string{"d"}},
+		{folders.Page{Offset: 1, Limit: 1}, nil},
+		{folders.Page{Offset: 2, Limit: 2}, []string{"b", "a"}},
+		{folders.Page{Limit: 2, IncludeDiscarded: true}, []string{"e", "d"}},
+		{folders.Page{Offset: 2, Limit: 2, IncludeDiscarded: true}, []string{"b"}},
+		{folders.Page{Offset: 3, Limit: 2, IncludeDiscarded: true}, []string{"b", "a"}},
+	} {
+		views, err := store.InFolder(t.Context(), call, "work", tc.page)
+		if err != nil {
+			t.Fatalf("page %+v: %v", tc.page, err)
+		}
+		if len(views) != len(tc.want) {
+			t.Errorf("page %+v: got %d rows, want IDs %q", tc.page, len(views), tc.want)
+			continue
+		}
+		for i, view := range views {
+			body, ok := view.Body.(map[string]any)
+			if !ok {
+				t.Fatalf("unexpected folder body %T", view.Body)
+			}
+			if id := wireObject(t, body)["id"]; id != tc.want[i] {
+				t.Errorf("page %+v row %d: got ID %v, want %q", tc.page, i, id, tc.want[i])
+			}
+		}
+	}
+}
 
 func TestFolderViewsPageAndMoveProjection(t *testing.T) {
 	t.Parallel()

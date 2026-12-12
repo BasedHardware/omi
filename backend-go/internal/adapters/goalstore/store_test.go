@@ -210,3 +210,57 @@ func TestMalformedGoalUsesMicrosecondClock(t *testing.T) {
 		t.Fatalf("fallback dates = %v", value)
 	}
 }
+
+// backend/database/goals.py get_all_goals and get_user_goal sort by
+// _coerce_created_at (only stored timestamps count). Only afterwards do
+// get_all_goals and get_current_goal in backend/routers/goals.py call
+// normalize_goal_response in backend/utils/goals_response.py. A legacy
+// date can look newer in the response without moving up the list.
+func TestGoalCreationOrderBeforeResponseNormalization(t *testing.T) {
+	t.Parallel()
+	b, s, call := fixture(t)
+	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	for id, data := range map[string]goals.Document{
+		"a-string":  {"created_at": "2025-02-01T00:00:00Z"},
+		"b-missing": {"updated_at": base.Add(24 * time.Hour)},
+		"c-old":     {"created_at": base},
+		"d-new":     {"created_at": base.Add(time.Microsecond)},
+		"e-ended":   {"created_at": base.Add(48 * time.Hour), "status": "achieved"},
+	} {
+		data["title"], data["is_active"] = id, true
+		seed(t, b, "/goals/"+id, data)
+	}
+
+	type result struct {
+		id      string
+		created time.Time
+		active  bool
+	}
+	active := []result{
+		{"d-new", base.Add(time.Microsecond), true},
+		{"c-old", base, true},
+		{"a-string", base.AddDate(0, 1, 0), true},
+		{"b-missing", base.Add(24 * time.Hour), true},
+	}
+	for _, includeEnded := range []bool{false, true} {
+		want := active
+		if includeEnded {
+			want = append([]result{{"e-ended", base.Add(48 * time.Hour), false}}, active...)
+		}
+		rows, ok := read(t, s, call, goals.Read{Operation: goals.List, IncludeEnded: includeEnded}).([]goals.Document)
+		if !ok || len(rows) != len(want) {
+			t.Fatalf("include_ended=%t: got %d goals, want %d", includeEnded, len(rows), len(want))
+		}
+		for i, row := range rows {
+			w := want[i]
+			if row["id"] != w.id || row["created_at"] != w.created || row["is_active"] != w.active {
+				t.Errorf("include_ended=%t: goal %d = %v %v %v, want %s %v %t",
+					includeEnded, i, row["id"], row["created_at"], row["is_active"], w.id, w.created, w.active)
+			}
+		}
+	}
+	current, ok := read(t, s, call, goals.Read{Operation: goals.Current}).(goals.Document)
+	if !ok || current["id"] != "a-string" {
+		t.Errorf("current = %v, want a-string", current["id"])
+	}
+}
