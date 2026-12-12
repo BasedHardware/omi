@@ -36,7 +36,8 @@ Overrides:
 
 Verdict actions:
 - `proceed`: healthy (or admitted under the thin-sample rule).
-- `hold`:    unreadable API / missing telemetry; pause advancement, do NOT halt live rollout.
+- `hold`:    required store metrics unreadable, Play sample waiting, or admission
+             telemetry unavailable. PostHog read errors are advisory on hops.
 - `halt`:    confirmed regression breach; block admission and auto-halt/pause live rollout.
 
 Also provides `sync_posthog_canary_builds()` to keep the `canaryBuilds` exemption

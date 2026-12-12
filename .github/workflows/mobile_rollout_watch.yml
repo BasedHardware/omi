@@ -49,7 +49,6 @@ env:
   IOS_PHASED_JUMP_HOURS: ${{ vars.IOS_PHASED_JUMP_HOURS || '6' }}
   ANDROID_THIN_LIMIT_HOURS: ${{ vars.ANDROID_THIN_LIMIT_HOURS || '12' }}
   IOS_SUBMIT_IMMEDIATELY: ${{ vars.IOS_SUBMIT_IMMEDIATELY || 'true' }}
-  CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
   # retries instead of hanging 7-10 min until the TCP reset (#22890).
   GIT_HTTP_LOW_SPEED_LIMIT: "1000"
@@ -60,6 +59,9 @@ jobs:
     if: ${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}
     # Schedule and dispatch both run the main copy; CODEMAGIC_API_TOKEN lives
     # in the release environment, not at repo level.
+    concurrency:
+      group: mobile-release-writer
+      cancel-in-progress: false
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 125
@@ -70,6 +72,7 @@ jobs:
 
       - name: Run the Codemagic rollout advance
         env:
+          CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
           CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
           TRAIN_PLATFORM: ${{ inputs.platform || 'both' }}
           TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
@@ -95,6 +98,9 @@ jobs:
 
   run-direct:
     if: ${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}
+    concurrency:
+      group: mobile-release-writer
+      cancel-in-progress: false
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -115,6 +121,7 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+          CRASHLYTICS_BQ_PROJECT: ${{ vars.CRASHLYTICS_BQ_PROJECT }}
           POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
           TRAIN_ANDROID_AUTO_SUBMIT: ${{ vars.TRAIN_ANDROID_AUTO_SUBMIT || 'true' }}
           TRAIN_DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
