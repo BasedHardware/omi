@@ -279,6 +279,9 @@ class _CancelConfirmStep extends StatefulWidget {
 class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   bool _isCancelling = false;
   bool _isAcceptingOffer = false;
+
+  /// The last failure, drawn above the buttons. A toast would cover Cancel Subscription while it is up.
+  String? _error;
   wire.GeneratedRetentionOfferResponse? _offer;
 
   /// The cancel-flow test's offer arm (`CancelFlowOfferExperiment`); the live stay offer wins if both load.
@@ -290,6 +293,17 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   _CancelFlow get _flow => widget.flow;
 
   bool get _busy => _isCancelling || _isAcceptingOffer;
+
+  void _started({bool cancelling = false}) => setState(() {
+        _isCancelling = cancelling;
+        _isAcceptingOffer = !cancelling;
+        _error = null;
+      });
+
+  void _failed(String message) => setState(() {
+        _isCancelling = _isAcceptingOffer = false;
+        _error = message;
+      });
 
   @override
   void initState() {
@@ -325,7 +339,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final offer = _testOffer;
     if (offer == null || _busy) return;
     if (!await offer.confirm(context) || !mounted) return;
-    setState(() => _isAcceptingOffer = true);
+    _started();
     final ok = await (_flow.acceptTestOffer ?? payment_api.acceptCancelFlowOffer)(_flow.reason);
     const TypedEvents().emit(SubscriptionCancelOfferAccepted(
       offer: SubscriptionCancelOfferAcceptedOffer.values.firstWhere((o) => o.wireName == offer.kind),
@@ -338,8 +352,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
       OmiFeedback.confirm(context, offer.appliedMessage(context));
       _flow.exit.close(context, false);
     } else {
-      OmiFeedback.error(context, context.l10n.anErrorOccurredTryAgain);
-      setState(() => _isAcceptingOffer = false);
+      _failed(context.l10n.anErrorOccurredTryAgain);
     }
   }
 
@@ -357,7 +370,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   Future<void> _acceptOffer() async {
     final offer = _offer;
     if (offer == null || _busy) return;
-    setState(() => _isAcceptingOffer = true);
+    _started();
     PlatformManager.instance.analytics
         .track('Retention Offer Accepted', properties: {'reason': _flow.reason, 'percent_off': offer.percentOff});
     final ok = await payment_api.acceptRetentionOffer();
@@ -368,13 +381,12 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
       OmiFeedback.confirm(context, context.l10n.retentionOfferApplied(offer.percentOff, offer.durationMonths));
       _flow.exit.close(context, false);
     } else {
-      OmiFeedback.error(context, context.l10n.anErrorOccurredTryAgain);
-      setState(() => _isAcceptingOffer = false);
+      _failed(context.l10n.anErrorOccurredTryAgain);
     }
   }
 
   Future<void> _confirmCancel() async {
-    setState(() => _isCancelling = true);
+    _started(cancelling: true);
     final provider = context.read<UsageProvider>();
     final details = _flow.details.text.trim().isNotEmpty ? _flow.details.text.trim() : null;
     final attempt =
@@ -397,22 +409,11 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
         _flow.exit.close(context, true);
       } else {
         attempt.complete(ProductOutcome.failure, failure: ProductFailure.server);
-        OmiFeedback.error(context, context.l10n.failedToCancelSubscription);
-        setState(() => _isCancelling = false);
+        _failed(context.l10n.failedToCancelSubscription);
       }
     } catch (e) {
       attempt.complete(ProductOutcome.failure, failure: ProductFailure.network);
-      if (mounted) {
-        OmiFeedback.error(
-          context,
-          context.l10n.anErrorOccurredTryAgain,
-          actionLabel: context.l10n.tryAgain,
-          onAction: () {
-            if (mounted && !_isCancelling) _confirmCancel();
-          },
-        );
-        setState(() => _isCancelling = false);
-      }
+      if (mounted) _failed(context.l10n.anErrorOccurredTryAgain);
     }
   }
 
@@ -477,6 +478,18 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
             ],
             if (testOffer != null) ...[
               CancelFlowOfferTerms(key: const ValueKey('cancel_flow_offer_terms'), offer: testOffer),
+              const SizedBox(height: OmiSpacing.sm),
+            ],
+            if (_error != null) ...[
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  key: const ValueKey('cancel_step_error'),
+                  textAlign: TextAlign.center,
+                  style: OmiType.subhead.copyWith(color: OmiColors.danger),
+                ),
+              ),
               const SizedBox(height: OmiSpacing.sm),
             ],
             if (testOffer != null)
