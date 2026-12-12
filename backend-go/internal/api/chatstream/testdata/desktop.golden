@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-reply","object":"chat.completion.chunk","created":1767225600,"model":"demo","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-reply","object":"chat.completion.chunk","created":1767225600,"model":"demo","choices":[{"index":0,"delta":{"content":"H\u00e9\n<&>\ud83c\udf10"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-reply","object":"chat.completion.chunk","created":1767225600,"model":"demo","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"find","arguments":"{}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-reply","object":"chat.completion.chunk","created":1767225600,"model":"demo","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-reply","object":"chat.completion.chunk","created":1767225600,"model":"demo","choices":[],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}
+
+data: [DONE]
+
