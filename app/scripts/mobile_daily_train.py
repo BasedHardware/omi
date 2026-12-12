@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 """Daily mobile release train: self-drive the newest internal build through the stores.
 
-Self-driving posture (2026-10-14): releases proceed once the stores approve.
-
-iOS: the newest processed TestFlight build newer than the live App Store version
-is submitted for review with AFTER_APPROVAL and phased release after its exact
-Everyone (external TestFlight) beta soak and PostHog sampling are verified. The watch pauses on a
-confirmed health breach. A health HOLD skips the 12-hour jump and leaves Apple's
-native phased rollout active. Only operators resume a paused rollout. An approved version still pending release must pass the same
-admission gates before the worker attaches its phase and requests release.
+iOS: submit the newest processed build for manual release. Apple review overlaps
+TestFlight soak. Gate the exact approved binary before starting its phase.
+Only a declared, pinned urgent fix releases automatically without a phase.
 
 Android: the newest build on the Play internal/alpha tracks that is newer than the live
 production release is written to production as a staged rollout at 10% (haltable in Play
@@ -83,12 +78,8 @@ PLAY_SOURCE_TRACKS = ("internal", "alpha")
 ACTIVE_PLAY_STATUSES = ("completed", "inProgress")
 STATE_POLL_SECONDS = 5
 STATE_POLL_ATTEMPTS = 24
-# Self-driving release posture (since 2026-10-14; intraday ladder since 2026-10-17):
-# submissions release on approval. The brakes: iOS automatic phased rollout is
-# pausable in App Store Connect, Android staged rollout is haltable in Play.
-# Flip RELEASE_TYPE back to "MANUAL" / PHASED_RELEASE to False /
-# STAGED_ROLLOUT_FRACTION to None to restore the queue-for-human behavior.
-RELEASE_TYPE = "AFTER_APPROVAL"
+RELEASE_TYPE = "MANUAL"
+URGENT_TYPES = ("production-incident", "customer-blocking")
 PHASED_RELEASE = True
 # Android starts at 10% and advances one step per four-hour observation
 # window. A halted rollout always waits for a human. Setting the initial
@@ -100,10 +91,16 @@ STAGED_ROLLOUT_LADDER = (0.10, 0.50, 1.0)
 # the live rollout has been observable for this many hours: PATCH
 # appStoreVersionPhasedReleases/{id} to COMPLETE ("release to everyone"; the
 # to-one relationship path is read-only and answers DELETE with 405). With the
-# gate running every ~4 hours, a candidate gets audited at least twice inside
-# this window before the jump. Only an ACTIVE rollout jumps: a PAUSED one is the
-# operator brake, and completing it would end their hold on a rollout they stopped.
-IOS_PHASED_JUMP_HOURS = 12.0
+# watch running periodically, only an ACTIVE rollout can jump.
+def _hours(name: str, default: int) -> int:
+    value = int(os.environ.get(name) or default)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+IOS_PHASED_JUMP_HOURS = _hours("IOS_PHASED_JUMP_HOURS", 6)
+ANDROID_THIN_LIMIT_HOURS = _hours("ANDROID_THIN_LIMIT_HOURS", 12)
 # Minimum gap between two advancing actions on the same staged rollout (the
 # observation window between exposure steps; the operator gate audits every
 # ~4 hours, so each step is audited before the next one fires).
@@ -331,13 +328,15 @@ def plan_ios(state: IOSState) -> IOSPlan:
         raise TrainError("more than one App Store version is pending developer release; resolve by hand")
     pending = state.pending[0] if state.pending else None
     candidate = state.candidate
+    if candidate is None and pending is not None:
+        return IOSPlan("leave", f"{pending.version} is awaiting developer release")
     if candidate is None:
         return IOSPlan("nothing", f"no processed TestFlight build is newer than live {state.live_version}")
     if pending is not None:
         if state.candidate_version_id == pending.id:
             return IOSPlan(
                 "leave",
-                f"{pending.version} is approved and waiting for a human release with the newest build "
+                f"{pending.version} is approved and awaiting release admission for build "
                 f"{candidate.build_number}",
             )
         if promote.version_parts(pending.version) > promote.version_parts(candidate.version):
@@ -345,15 +344,7 @@ def plan_ios(state: IOSState) -> IOSPlan:
                 f"pending version {pending.version} is newer than the newest TestFlight build "
                 f"{candidate.version} ({candidate.build_number}); release {pending.version} by hand, never reject it"
             )
-        # Apple completes the review submission on approval and refuses to
-        # cancel it (409), and the API cannot developer-reject or release the
-        # version either, so only a human in App Store Connect can clear it.
-        return IOSPlan(
-            "blocked",
-            f"ACTION REQUIRED: {pending.version} is approved but unreleased and the newer build "
-            f"{candidate.build_number} ({candidate.version}) cannot be submitted until a human releases "
-            f"{pending.version} or rejects its binary in App Store Connect",
-        )
+        return IOSPlan("blocked", f"release approved {pending.version} after admission before submitting another build")
     return IOSPlan(
         "submit", f"submitting build {candidate.build_number} ({candidate.version}) for review", submit=candidate
     )
@@ -667,9 +658,9 @@ def ios_phased_release_action(
     attrs = _attributes(phased)
     state = str(attrs.get("phasedReleaseState"))
     if state == "PAUSED":
-        return "none", "phased rollout is PAUSED — the operator brake"
+        return "hold", "phased rollout is PAUSED — the operator brake"
     if state != "ACTIVE":
-        return "none", f"phased rollout is {state}, not ACTIVE"
+        return ("none" if state == "COMPLETE" else "hold"), f"phased rollout is {state}, not ACTIVE"
     build_num = ios_version_build_number(live_version_id)
     verdict = evaluate_rollout_health("ios", build=build_num, stage="hop")
     if verdict.should_halt:
@@ -680,7 +671,7 @@ def ios_phased_release_action(
         return "hold", str(exc)
     age_hours = (now - started).total_seconds() / 3600
     if age_hours < IOS_PHASED_JUMP_HOURS:
-        return "none", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
+        return "hold", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
     if verdict.should_hold:
         return "hold", f"phased jump held at {age_hours:.1f}h: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
@@ -923,6 +914,7 @@ def promote_ios_beta(
     group_name: str | None = None,
     asc: ASCCall = _asc_rest_json,
     rest_call: Callable[..., tuple[int, dict[str, object]]] = _asc_rest_json,
+    exact: IOSCandidate | None = None,
 ) -> str:
     """Auto-promote the exact newest processed iOS build NEWER than live to the external beta group.
 
@@ -938,7 +930,7 @@ def promote_ios_beta(
     live_versions = ios_versions_in_state(asc, LIVE_STATE)
     live_ver = newest_version(v.version for v in live_versions)
 
-    candidate = ios_candidate(asc, live_ver) if live_ver else newest_ios_testflight_build(asc)
+    candidate = exact or (ios_candidate(asc, live_ver) if live_ver else newest_ios_testflight_build(asc))
     try:
         canary_set = ios_review_sampling_builds(rest_call)
         if live_ver is not None:
@@ -1252,8 +1244,9 @@ def _asc_write(asc, method: str, kind: str, *, resource_id: str = "", **fields) 
     return response.get("data")
 
 
-def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequence[str]) -> str:
+def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequence[str], *, urgent: bool = False) -> str:
     """Prepare the exact iOS version and its brake, then submit its own review item."""
+    release_type = "AFTER_APPROVAL" if urgent else RELEASE_TYPE
     relationship = testflight.relationship
     versions = _asc_list(
         asc, f"/v1/apps/{APP_ID}/appStoreVersions",
@@ -1282,19 +1275,19 @@ def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequ
         attached = _asc_get(asc, f"/v1/appStoreVersions/{version_id}/build", optional=True)
         if (
             version_string != candidate.version
-            or current.get("releaseType") != RELEASE_TYPE
+            or current.get("releaseType") != release_type
             or attached is None
             or _resource_id(attached) != candidate.build_id
         ):
             _asc_write(
                 asc, "PATCH", "appStoreVersions", resource_id=version_id,
-                attributes={"versionString": candidate.version, "releaseType": RELEASE_TYPE},
+                attributes={"versionString": candidate.version, "releaseType": release_type},
                 relationships={"build": relationship("builds", candidate.build_id)},
             )
     else:
         version_id = _resource_id(_asc_write(
             asc, "POST", "appStoreVersions",
-            attributes={"platform": "IOS", "versionString": candidate.version, "releaseType": RELEASE_TYPE},
+            attributes={"platform": "IOS", "versionString": candidate.version, "releaseType": release_type},
             relationships={"app": relationship("apps", APP_ID), "build": relationship("builds", candidate.build_id)},
         ))
 
@@ -1310,12 +1303,10 @@ def submit_ios_candidate(asc, candidate: IOSCandidate, notes: str, locales: Sequ
             _asc_write(asc, "PATCH", "appStoreVersionLocalizations",
                        resource_id=_resource_id(row), attributes={"whatsNew": notes})
 
-    if PHASED_RELEASE:
-        phased = _asc_get(asc, f"/v1/appStoreVersions/{version_id}/appStoreVersionPhasedRelease", optional=True)
-        if phased is None:
-            _attach_phased_release(version_id, asc=asc)
-        elif _attributes(phased).get("phasedReleaseState") not in ("ACTIVE", "INACTIVE"):
-            raise TrainError(f"iOS {candidate.version} has a phased release that is not ready")
+    # A retry may reuse an editable version that already has a phase.
+    # Never promise everyone-on-approval while that resource is attached.
+    if urgent and _asc_get(asc, f"/v1/appStoreVersions/{version_id}/appStoreVersionPhasedRelease", optional=True) is not None:
+        raise TrainError("urgent draft has a phased release attached; remove it in App Store Connect before retrying")
 
     # Recover an interrupted submission, and never confirm a draft containing
     # another version or app content the train did not admit.
@@ -1475,7 +1466,7 @@ def run_ios_canary(pin: StorePin, *, retry: bool = False) -> None:
         if retry:
             # The initial operator audit already checked the exact candidate.
             # Scheduled retries refresh the existing per-build regression check.
-            verdict = evaluate_rollout_health("ios", build=pin.build, allow_override=False)
+            verdict = evaluate_rollout_health("ios", build=pin.build, stage="admit", allow_override=False)
             if verdict.should_hold or verdict.should_halt:
                 receipt.update(outcome="hold", reason=verdict.summary)
                 return
@@ -1522,7 +1513,15 @@ def run_ios(
     pin = store_pin("TRAIN_PIN_IOS")
     scoped_pin = _scoped_candidate_pin("TRAIN_PIN_IOS", pin, dry_run=dry_run) if scoped_daily else None
     _asc_credentials()
-    state = fetch_ios_state(asc, soaked_candidate=not advance_only)
+    declaration = os.environ.get("TRAIN_IOS_URGENT", "")
+    urgent = bool(declaration)
+    if urgent and (
+        os.environ.get("TRAIN_PLATFORM") != "ios" or declaration not in URGENT_TYPES
+        or not scoped_daily or scoped_pin is None or advance_only
+    ):
+        raise TrainError("urgent iOS release requires a declared incident or customer blocker and an exact scoped pin")
+    immediate = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "true").lower() == "true"
+    state = fetch_ios_state(asc, soaked_candidate=not (advance_only or immediate or urgent))
     if scoped_pin is not None:
         selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
         _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
@@ -1532,7 +1531,7 @@ def run_ios(
         # The approval is outside this dispatch's audited scope.
         return f"ios=hold ({plan.reason})"
     jump_note = "phased release disabled"
-    if PHASED_RELEASE:
+    if PHASED_RELEASE and not urgent:
         phased_action, jump_reason = ios_phased_release_action(live_id)
         log(f"live phased rollout check: [{phased_action}] {jump_reason}")
         jump_note = jump_reason
@@ -1544,7 +1543,7 @@ def run_ios(
             msg = f"AUTO_PAUSED: ios {state.live_version} phased rollout paused ({jump_reason})"
             log(msg)
             raise TrainError(msg)
-        if phased_action == "hold" and advance_only:
+        if phased_action == "hold":
             return f"ios=hold ({jump_reason})"
         if phased_action == "complete":
             if dry_run:
@@ -1574,7 +1573,18 @@ def run_ios(
     if advance_only:
         return f"ios=advance ({jump_note})"
     assert plan is not None
+    if urgent and plan.submit is None:
+        return f"ios=hold (urgent submission unavailable: {plan.reason})"
     log(f"iOS live {state.live_version}; plan={plan.action}: {plan.reason}")
+    if os.environ.get("TRAIN_MODE") == "ios-cycle" and (state.in_flight or state.pending):
+        # Retry the reviewed binary even when newer internal uploads arrive.
+        reviewed = (state.in_flight or state.pending)[0]
+        attached = ios_version_build(reviewed.id)
+        if attached is None:
+            return f"ios=hold (exact review build for {reviewed.version} is unreadable)"
+        exact = IOSCandidate(_resource_id(attached), reviewed.version, int(_attributes(attached)["version"]))
+        if ios_build_beta_soak(exact.build_id)[0] != SOAK_READY:
+            log(promote_ios_beta(dry_run=dry_run, exact=exact))
     if plan.submit is None:
         pending = state.pending[0] if state.pending else None
         if pending is not None and plan.action in ("blocked", "leave") and PHASED_RELEASE:
@@ -1628,45 +1638,47 @@ def run_ios(
             f"TRAIN_PIN_IOS {'none' if pin.is_none else f'{pin.version}/{pin.build}'} does not match the selected "
             f"candidate {candidate.version}/{candidate.build_number}; refusing to release an unaudited build"
         )
-    if PHASED_RELEASE and ios_phased_release_paused(live_id):
-        # The operator paused the live version's phased rollout in App Store
-        # Connect — the documented post-release brake. Hold the whole iOS
-        # train while the brake is on: submitting the candidate now would
-        # release it on approval regardless of the pause.
+    if PHASED_RELEASE and not urgent and ios_phased_release_paused(live_id):
+        # Recheck for an operator pause before preparing the submission.
         return (
             f"ios=hold (live {state.live_version} phased rollout is PAUSED — the operator brake; "
             f"resume it in App Store Connect to continue)"
         )
-    soak_ok, soak_reason = ios_build_beta_soak_ready(candidate.build_id)
-    if not soak_ok:
-        return f"ios=waiting-beta-soak {candidate.version} ({candidate.build_number}) ({soak_reason})"
-    if not _sampling_ready(str(candidate.build_number), platform="ios", dry_run=dry_run):
-        return f"ios=hold (unverified PostHog sampling for {candidate.build_number})"
-    admit_verdict = evaluate_rollout_health("ios", build=str(candidate.build_number), stage="admit")
-    if admit_verdict.should_halt:
-        return f"ios=blocked-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
-    if admit_verdict.should_hold:
-        return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
+    if urgent:
+        log(f"URGENT {declaration} {candidate.version}/{candidate.build_number}: request expedited review at "
+            "https://developer.apple.com/contact/app-store/?topic=expedite")
+    elif not immediate:
+        soak_ok, soak_reason = ios_build_beta_soak_ready(candidate.build_id)
+        if not soak_ok:
+            return f"ios=waiting-beta-soak {candidate.version} ({candidate.build_number}) ({soak_reason})"
+        if not _sampling_ready(str(candidate.build_number), platform="ios", dry_run=dry_run):
+            return f"ios=hold (unverified PostHog sampling for {candidate.build_number})"
+        admit_verdict = evaluate_rollout_health("ios", build=str(candidate.build_number), stage="admit")
+        if admit_verdict.should_hold:
+            return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
+    else:
+        log("MANUAL review now; release waits for exact-build TestFlight soak and health")
     release_path = ensure_release_notes(
         candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
         build=str(candidate.build_number)
     )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
-    if scoped_pin is not None:
+    if scoped_pin is not None or os.environ.get("TRAIN_MODE") == "ios-cycle":
         check_ios_replacement(candidate)
     if dry_run:
         log(f"DRY RUN: would submit build {candidate.build_number} ({candidate.version}) with notes for {len(locales)} locales")
         return f"ios=dry-run:{plan.action} {candidate.version} ({candidate.build_number})"
-    version_id = submit_ios_candidate(asc, candidate, notes, locales)
+    version_id = submit_ios_candidate(asc, candidate, notes, locales, urgent=urgent)
     promote.record_review_submission("ios", candidate.version)
     wait_for_version_state(asc, version_id, "WAITING_FOR_REVIEW")
-    phased_note = " (phased rollout attached; day 1 = 1%)" if PHASED_RELEASE else ""
-    if scoped_pin is not None:
+    if os.environ.get("TRAIN_MODE") == "ios-cycle":
+        log(promote_ios_beta(dry_run=False, exact=candidate))
+    if scoped_pin is not None and not urgent:
         run_ios_canary(scoped_pin)
-    posture = RELEASE_TYPE + ("/phased" if PHASED_RELEASE else "")
+    posture = "AFTER_APPROVAL/unphased" if urgent else "MANUAL"
     log(f"submitted {candidate.version} ({candidate.build_number}) for review; release type {posture}")
-    return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture}){phased_note}"
+    return f"ios={plan.action} {candidate.version} ({candidate.build_number}) WAITING_FOR_REVIEW ({posture})"
 
 
 # ------------------------------------------------------------------------ Android
@@ -2286,7 +2298,11 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"newer candidate {candidate.version} ({candidate.version_code}) waits for staged "
                 f"{staged_version} to complete; continuing the ladder"
             )
-        if hop_verdict.should_hold:
+        if stage == "hop" and hop_verdict.should_hold and age_hours >= ANDROID_THIN_LIMIT_HOURS and any(
+            c.name == "play_vitals" and c.details.get("thin_only") for c in hop_verdict.checks
+        ):
+            log(f"Android thin sample limit reached at {age_hours:.1f}h without a crash or ANR breach")
+        elif hop_verdict.should_hold:
             promote.discard_play_edit(client, edit_id)
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} held on release health ({hop_verdict.summary})"
         if hop is None:
@@ -2512,11 +2528,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     scoped_platform = os.environ.get("TRAIN_PLATFORM", "")
     if scoped_platform not in ("", "ios", "android", "both"):
         parser.error("TRAIN_PLATFORM must be ios, android, both, or empty")
-    selected_platform = scoped_platform or args.platform
+    cycle = os.environ.get("TRAIN_MODE") == "ios-cycle"
+    if cycle and os.environ.get("IOS_SUBMIT_IMMEDIATELY", "true").lower() != "true":
+        log("iOS immediate review cycle disabled")
+        return 0
+    if cycle and (scoped_platform or advance_only or promote_beta or args.platform == "android"):
+        parser.error("ios-cycle cannot be combined with a scoped train, beta-only or watch")
+    selected_platform = "ios" if cycle else scoped_platform or args.platform
     if args.platform not in ("both", selected_platform):
         parser.error("--platform conflicts with the admitted TRAIN_PLATFORM scope")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
         parser.error("--date must be YYYY-MM-DD")
+    if os.environ.get("TRAIN_IOS_URGENT") and (selected_platform != "ios" or cycle or promote_beta or advance_only):
+        parser.error("urgent declaration requires an iOS-only production train")
+    log(f"policy: iOS immediate review={os.environ.get('IOS_SUBMIT_IMMEDIATELY', 'true')}, "
+        f"phase={IOS_PHASED_JUMP_HOURS}h, Android thin limit={ANDROID_THIN_LIMIT_HOURS}h")
     if promote_beta:
         try:
             summary = promote_ios_beta(dry_run=args.dry_run)

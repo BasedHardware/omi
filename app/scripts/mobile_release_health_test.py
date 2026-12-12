@@ -183,6 +183,8 @@ class PlayVitalsTests(unittest.TestCase):
         self.assertEqual(hop_res.action, "hold")
         self.assertIn("holding hop", hop_res.reason)
         self.assertIn("79.0%", hop_res.reason)
+        self.assertFalse(hop_res.details["thin_only"])
+        self.assertTrue(health.check_play_vitals("1696", stage="hop", client=clean_client).details["thin_only"])
 
     def test_thin_calm_daily_row_cannot_mask_breaching_hourly_row(self):
         masked_client = FakePlayVitalsClient(
@@ -374,6 +376,17 @@ class EvaluateAndOverrideTests(unittest.TestCase):
         self.assertEqual(verdict.action, "proceed")
         self.assertTrue(verdict.overridden)
         self.assertIn("TRAIN_HEALTH_OVERRIDE", verdict.summary)
+
+    def test_ios_jump_requires_comparable_regression_and_uses_nearest_older_build(self):
+        def judge(rows):
+            return health.evaluate_build("ios", "1700", stage="hop", env={"CRASHLYTICS_BQ_PROJECT": "test"},
+                                         bq_query=lambda *_: rows)
+        candidate = {"build_version": "1700", "total_installs": 100, "crashed_installs": 10}
+        self.assertEqual(judge([]).action, "proceed")
+        self.assertEqual(judge([candidate]).action, "proceed")
+        older = {"build_version": "1600", "total_installs": 1000, "crashed_installs": 100}
+        previous = {"build_version": "1699", "total_installs": 100, "crashed_installs": 1}
+        self.assertEqual(judge([older, previous, candidate]).action, "halt")
 
     def test_crashlytics_bq_evaluates_real_metrics_and_holds_when_unavailable(self):
         # Unset -> non-blocking disabled

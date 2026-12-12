@@ -3085,7 +3085,8 @@ workflows:
           #   build to TestFlight external group `Everyone` + sync PostHog canaryBuilds.
           # - Tue/Thu (TRAIN_PROMOTE_BETA=false): run unified health gate (Play Vitals +
           #   Crashlytics BQ + reweighted capture health) and release clean candidates
-          #   independently on iOS (AFTER_APPROVAL + phased) and Android (1% staged rollout).
+          #   independently on iOS (MANUAL) and Android (10% staged rollout).
+          # ios-cycle selects iOS only and reconciles processed and approved builds.
           DRY_RUN_FLAG=""
           if [ "${TRAIN_DRY_RUN:-false}" = "true" ]; then
             DRY_RUN_FLAG="--dry-run"
@@ -3116,7 +3117,7 @@ workflows:
         - google_play
       vars:
         # Never submits or stages a candidate: advances only already-released
-        # rollouts (iOS phased jump at 12h, Android ladder hop at 4h).
+        # rollouts (iOS phased jump at 6h, Android ladder hop at 4h).
         TRAIN_ADVANCE_ROLLOUTS: "true"
         TRAIN_DRY_RUN: "false"
     working_directory: app
@@ -3129,7 +3130,7 @@ workflows:
           # health gate (Play Vitals + Crashlytics BQ hook + reweighted capture health)
           # on active rollouts — auto-halting (Play) / auto-pausing (ASC) on confirmed
           # regression, holding on transient read errors, and advancing clean rollouts
-          # (Android 1% -> 10% -> 50% -> 100% per 4h; iOS phased -> 100% after 12h).
+          # (Android 1% -> 10% -> 50% -> 100% per 4h; iOS phased -> 100% after 6h).
           DRY_RUN_FLAG=""
           if [ "${TRAIN_DRY_RUN:-false}" = "true" ]; then
             DRY_RUN_FLAG="--dry-run"

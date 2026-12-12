@@ -13,8 +13,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
      top Play Vitals errorIssues signatures.
    - Thin-sample admission (`stage="admit"`): allows initial production admission when
      Play Vitals has <20 users yet (upstream CI smoke in `mobile-app-checks.yml`
-     gates the build before upload). On rollout hops (`stage="hop"`), holds until
-     Play Vitals has >=20 users.
+     gates the build before upload). Clean thin hops can advance at the train deadline.
    - Any thin window (<20 users) whose observed crash/ANR rate is already above
      the absolute floor halts admission and holds hops, even when another
      window is eligible and calm.
@@ -28,7 +27,7 @@ Three layers, evaluated deterministically with zero third-party dependencies:
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
    - Thin-sample rule (`stage="admit"`): allows initial production admission even with
      <20 observed pendant users when no regression is present; enforces statistical
-     checks on rollout hops (`stage="hop"`).
+     checks for diagnostics only on rollout hops (`stage="hop"`).
 
 Overrides:
 - `TRAIN_CAPTURE_HEALTH_OVERRIDE`: bypasses ONLY `capture_health` holds/halts; never
@@ -612,7 +611,8 @@ def judge_play_vitals(
             name="play_vitals",
             action="hold",
             reason=f"Android {build} Play Vitals thin sample ({users} users < {VITALS_MIN_USERS}){obs_note}; holding hop until Play Vitals has >= {VITALS_MIN_USERS} users",
-            details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage},
+            details={"build": build, "distinct_users": users, "baseline_build": base_vc, "stage": stage,
+                     "thin_only": not breaching},
         )
 
     crash_limit = max((base_row.crash_rate or 0.0) * CRASH_RATE_MULTIPLE, CRASH_RATE_FLOOR) if base_row else CRASH_RATE_FLOOR
@@ -854,7 +854,9 @@ def check_crashlytics_bq(
     cand = by_build.get(str(build))
     if cand is None or cand[1] < CRASHLYTICS_MIN_SESSIONS:
         seen = cand[1] if cand else 0
-        # When Crashlytics BQ is explicitly enabled, never proceed without usable session metrics.
+        if stage == "hop":
+            return CheckResult("crashlytics_bq", "proceed", f"iOS {build}: thin sample ({seen} installs), no confirmed regression")
+        # Admission still requires usable metrics when configured.
         return CheckResult(
             name="crashlytics_bq",
             action="hold",
@@ -877,7 +879,7 @@ def check_crashlytics_bq(
             if bv.isdigit() and int(bv) < int(build) and t >= CRASHLYTICS_MIN_SESSIONS
         ]
         if older:
-            base_b, base_rate, _ = max(older, key=lambda item: (item[2], int(item[0])))
+            base_b, base_rate, _ = max(older, key=lambda item: int(item[0]))
 
     limit = max((base_rate or 0.0) * CRASHLYTICS_CRASH_RATE_MULTIPLE, CRASHLYTICS_CRASH_RATE_FLOOR)
     details = {
@@ -891,6 +893,8 @@ def check_crashlytics_bq(
         "baseline_crash_rate": base_rate,
         "limit": limit,
     }
+    if stage == "hop" and base_rate is None:
+        return CheckResult("crashlytics_bq", "proceed", f"iOS {build}: no sampled previous build for comparison", details)
     if cand_rate > limit:
         return CheckResult(
             name="crashlytics_bq",
@@ -1223,7 +1227,9 @@ def evaluate_build(
         )
     checks.append(cap_result)
 
-    worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
+    # Preserve capture telemetry for operators. Only crash/ANR checks
+    # govern exposure after admission.
+    worst = checks[0].action if stage == "hop" else max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
     if worst != "proceed" and unified_override:

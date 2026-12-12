@@ -9,7 +9,7 @@ for any live rollout on iOS and Android independently:
 - Confirmed regression breach -> immediately AUTO-HALT (Play) / AUTO-PAUSE (App Store Connect).
 - Transient read error -> HOLD in place (never false-halt).
 - Healthy & observation window elapsed -> advance one ladder hop (Android 10%->50%->100%
-  every 4h; iOS phased -> 100% after 12h).
+  every 4h; iOS phased -> 100% after 6h).
 
 Because the production train runs 2x/week (Tue/Thu) and each advance tick runs
 the deterministic health gate directly, there is no global 26-hour cross-platform
@@ -22,7 +22,7 @@ import argparse
 import os
 import sys
 
-from dispatch_mobile_daily_train import BUILDS_API, PLATFORMS, SKIP_PIN, DispatchError, _api_post, wait_for_build
+from dispatch_mobile_daily_train import BUILDS_API, PLATFORMS, SKIP_PIN, DispatchError, _api_post, rollout_settings, wait_for_build
 
 WORKFLOW_ID = "mobile-rollout-advance"
 WATCH_STEP = "Advance the live rollouts along the exposure ladder"
@@ -40,6 +40,7 @@ def build_payload(
     if not app_id:
         raise DispatchError("Codemagic app id is required")
     variables = {"TRAIN_ADVANCE_ROLLOUTS": "true", "TRAIN_DRY_RUN": "true" if dry_run else "false"}
+    variables.update(rollout_settings())
     if platform != "both":
         if platform not in PLATFORMS:
             raise DispatchError("advance platform must be ios, android, or both")
@@ -107,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"mobile-rollout-advance platform={args.platform} dry_run={args.dry_run} build={build_id}")
         print(f"https://codemagic.io/app/{args.app_id}/build/{build_id}", flush=True)
-        return wait_for_build(build_id, token, step_name=WATCH_STEP, timeout_minutes=25)
+        return wait_for_build(build_id, token, step_name=WATCH_STEP, timeout_minutes=120)
     except DispatchError as error:
         print(f"mobile-rollout-advance failed: {error}", file=sys.stderr)
         return 1
