@@ -297,8 +297,8 @@ class _SettingsDrawerState extends State<SettingsDrawer> {
               _row(
                 SettingsDestination.feedback,
                 key: 'settings_row_feedback',
-                icon: FontAwesomeIcons.solidEnvelope,
-                title: l10n.feedbackBug,
+                icon: FontAwesomeIcons.solidLightbulb,
+                title: l10n.suggestFeature,
               ),
           ],
         ),

@@ -477,7 +477,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get integrations => 'Integrações';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Sugerir um recurso';
 
   @override
   String get helpCenter => 'Central de ajuda';

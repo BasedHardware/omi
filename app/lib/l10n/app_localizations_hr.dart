@@ -477,7 +477,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get integrations => 'Integracije';
 
   @override
-  String get feedbackBug => 'Povratna informacija / Greška';
+  String get suggestFeature => 'Predloži značajku';
 
   @override
   String get helpCenter => 'Centar za pomoć';

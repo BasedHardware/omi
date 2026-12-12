@@ -479,7 +479,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get integrations => 'Integrări';
 
   @override
-  String get feedbackBug => 'Feedback / Eroare';
+  String get suggestFeature => 'Sugerează o funcție';
 
   @override
   String get helpCenter => 'Centru de asistență';

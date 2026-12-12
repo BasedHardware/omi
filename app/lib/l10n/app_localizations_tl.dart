@@ -479,7 +479,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get integrations => 'Mga Integration';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Magmungkahi ng feature';
 
   @override
   String get helpCenter => 'Help Center';

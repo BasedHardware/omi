@@ -471,7 +471,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get integrations => '연동';
 
   @override
-  String get feedbackBug => '피드백 / 버그';
+  String get suggestFeature => '기능 제안하기';
 
   @override
   String get helpCenter => '고객센터';

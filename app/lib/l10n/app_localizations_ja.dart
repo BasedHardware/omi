@@ -471,7 +471,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get integrations => '連携';
 
   @override
-  String get feedbackBug => 'フィードバック / バグ報告';
+  String get suggestFeature => '機能を提案';
 
   @override
   String get helpCenter => 'ヘルプセンター';

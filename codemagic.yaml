@@ -3094,6 +3094,7 @@ workflows:
             python3 scripts/mobile_daily_train.py --promote-beta $DRY_RUN_FLAG
             exit 0
           fi
+          bash ../.github/scripts/prepare-mobile-changelog-history.sh
           receipt="$(mktemp)"
           export APP_REVIEW_CONFIG_SUBMISSION_RECEIPT="$receipt"
           submit_status=0

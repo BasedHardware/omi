@@ -16,7 +16,10 @@ raised. Two counters result:
 - ``omi_sync_upload_responses_total{route,status,reason,branch,memo}``: every
   application-handled answer exactly once. ``reason`` comes from, in order, the
   bounded marker that ``capture_receipt_telemetry.mark`` put on the answer, the
-  JSON body's bounded ``code`` field, and otherwise ``unknown``.
+  JSON body's bounded ``code`` field, and otherwise ``unknown``. A
+  ``sync_batch_privacy_blocked`` 409 built from a caught ``BatchPrivacyBlocked``
+  is marked, so its ``branch`` is the privacy reason (``conversation_deleted``,
+  ``recording_privacy_changed``, ...) rather than ``body_code`` (#28256).
 - ``omi_sync_upload_firestore_reads_total{route,status,reason}``: the billed
   Firestore reads the request made before answering, from the request-scoped
   read trace (``utils.observability.firestore_request_reads``). Reads by

@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "משוב / באג",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "הצעת תכונה",
     "helpCenter": "מרכז עזרה",
     "@helpCenter": {
         "description": "Help center menu item"
