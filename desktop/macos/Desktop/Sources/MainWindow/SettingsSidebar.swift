@@ -304,6 +304,14 @@ struct SettingsSearchItem: Identifiable {
     // keywords: ["drag", "move", "reposition", "draggable"], section: .floatingBar,
     // icon: "sparkles", settingId: "floatingbar.draggable"),
     SettingsSearchItem(
+      name: "Open Notch on Click", subtitle: "Hover peeks the notch; a click expands it",
+      keywords: ["notch", "hover", "click", "expand", "open", "peek"], section: .floatingBar,
+      icon: "cursorarrow.click", settingId: "floatingbar.openonclick"),
+    SettingsSearchItem(
+      name: "Compact notch panel", subtitle: "Show listening status and your next tasks in the open notch",
+      keywords: ["notch", "compact", "panel", "tasks", "listening", "transcript"], section: .floatingBar,
+      icon: "rectangle.split.2x1", settingId: "floatingbar.compactpanel"),
+    SettingsSearchItem(
       name: "Typed Questions", subtitle: "Speak replies aloud for typed floating-bar questions",
       keywords: ["typed", "text", "speech", "tts", "audio answers"], section: .floatingBar,
       icon: "sparkles", settingId: "floatingbar.typedvoiceanswers"),

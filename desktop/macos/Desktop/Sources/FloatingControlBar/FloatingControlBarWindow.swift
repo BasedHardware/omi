@@ -264,7 +264,7 @@ class FloatingControlBarWindow: NSPanel, NSWindowDelegate {
   private var barWantsActiveIsland: Bool {
     state.isVoicePresentationActive
   }
-  private var notchModeEnabled: Bool {
+  var notchModeEnabled: Bool {
     Self.shouldUseNotchIsland(
       displayHasCameraHousing: Self.screenHasCameraHousing(screenForPlacement),
       hasActiveIsland: barWantsActiveIsland,
@@ -369,15 +369,15 @@ class FloatingControlBarWindow: NSPanel, NSWindowDelegate {
   /// outsets exactly once when converting this to an NSPanel frame.
   private func notchHoverMenuSurfaceSize(agentCount: Int) -> NSSize {
     NSSize(
-      width: max(collapsedBarSize.width, Self.notchExpandedWidth),
+      width: max(max(collapsedBarSize.width, Self.notchExpandedWidth), notchCompactPanelMinWidth),
       height: notchChromeHeightForCurrentScreen
-        + Self.notchHoverMenuHeight(agentCount: agentCount)
+        + notchOpenMenuHeight(agentCount: agentCount)
     )
   }
   private func notchHoverMenuSurfaceSize(agentCount: Int, for screen: NSScreen) -> NSSize {
     NSSize(
-      width: max(notchCollapsedSize(for: screen).width, Self.notchExpandedWidth),
-      height: Self.notchChromeHeight(for: screen) + Self.notchHoverMenuHeight(agentCount: agentCount)
+      width: max(notchCollapsedSize(for: screen).width, Self.notchExpandedWidth, notchCompactPanelMinWidth),
+      height: Self.notchChromeHeight(for: screen) + notchOpenMenuHeight(agentCount: agentCount)
     )
   }
   private func notchIdleOrHoverSurfaceSize() -> NSSize {
@@ -395,14 +395,14 @@ class FloatingControlBarWindow: NSPanel, NSWindowDelegate {
   private var notchVisibleContentHeight: CGFloat {
     var height = notchChromeHeightForCurrentScreen
     if state.isNotchHoverMenuVisible {
-      height += Self.notchHoverMenuHeight(agentCount: AgentPillsManager.shared.pills.count)
+      height += notchOpenMenuHeight(agentCount: AgentPillsManager.shared.pills.count)
     }
     return height
   }
   /// Width of the visible notch content for the idle ↔ hover lifecycle.
   private var notchVisibleContentWidth: CGFloat {
     state.isNotchHoverMenuVisible
-      ? max(notchCollapsedSize.width, Self.notchExpandedWidth)
+      ? max(notchCollapsedSize.width, Self.notchExpandedWidth, notchCompactPanelMinWidth)
       : notchCollapsedSize.width
   }
   /// Horizontal transparent margin reserved for the rendered glow.
@@ -1175,12 +1175,12 @@ class FloatingControlBarWindow: NSPanel, NSWindowDelegate {
     updateNotchPointer(localPoint: localPoint)
   }
 
-  func openNotchHoverMenuUntilExit() {
+  func openNotchHoverMenuUntilExit(for request: NotchClickToOpenPolicy.OpenRequest = .explicit) {
     guard NotchAgentMenuPresentation.shouldPresent(agentCount: AgentPillsManager.shared.pills.count) else {
       setNotchHoverMenuVisible(false)
       return
     }
-    setNotchHoverMenuVisible(true)
+    openNotchHoverMenu(for: request)
   }
 
   private func updateNotchPointer(localPoint point: NSPoint) {
@@ -1189,15 +1189,15 @@ class FloatingControlBarWindow: NSPanel, NSWindowDelegate {
       state.currentNotification == nil,
       NotchAgentMenuPresentation.shouldPresent(agentCount: AgentPillsManager.shared.pills.count)
     else {
-      setNotchHoverMenuVisible(false)
+      closeNotchHoverMenuAndPeek()
       return
     }
-
+    if peeksInsteadOfHovering(pointerInside: notchPointerContains(localPoint: point, mode: .activationOnly)) { return }
     let mode: NotchPointerMode = state.isNotchHoverMenuVisible ? .openMenuRetention : .activationOnly
     setNotchHoverMenuVisible(notchPointerContains(localPoint: point, mode: mode))
   }
 
-  private func setNotchHoverMenuVisible(_ visible: Bool) {
+  func setNotchHoverMenuVisible(_ visible: Bool) {
     guard notchModeEnabled else { return }
     let allowed = visible && state.canShowNotchHoverMenu
     guard state.notchHoverMenuOpen != allowed else { return }
