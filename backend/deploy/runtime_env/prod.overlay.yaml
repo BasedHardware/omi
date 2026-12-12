@@ -449,7 +449,7 @@ overlay:
           value: 'true'
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-          value: 'true'
+          value: 'false'
           category: rollout
         TRANSCRIPTION_SHADOW_ENABLED:
           value: 'false'
@@ -943,7 +943,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1483,7 +1483,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1989,7 +1989,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
