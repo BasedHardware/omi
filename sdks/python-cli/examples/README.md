@@ -57,6 +57,8 @@
 * [`goals_markdown.md`](goals_markdown.md) — export goals and milestones to structured
   Markdown checklist trees for Obsidian & Notion.
 * [`memories_markdown.pt.md`](memories_markdown.pt.md) — exportar memórias e conhecimento do Omi para Markdown (Portuguese recipe).
+* [`goals_jsonl.md`](goals_jsonl.md) — stream goals and progress metrics to
+  JSON Lines (JSONL) for vector stores, analytics, and jq pipelines.
 * [`quickstart.th.md`](quickstart.th.md) — คู่มือเริ่มต้นใช้งาน omi-cli
   ฉบับภาษาไทย (Thai Quickstart).
 * [`quickstart.ja.md`](quickstart.ja.md) — 日本語クイックスタートガイド (Japanese Quickstart).
