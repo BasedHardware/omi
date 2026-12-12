@@ -478,7 +478,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get integrations => 'Tích hợp';
 
   @override
-  String get feedbackBug => 'Phản hồi / Báo lỗi';
+  String get suggestFeature => 'Đề xuất tính năng';
 
   @override
   String get helpCenter => 'Trung tâm trợ giúp';

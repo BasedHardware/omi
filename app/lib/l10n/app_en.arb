@@ -621,9 +621,9 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Feedback / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
+    "suggestFeature": "Suggest a feature",
+    "@suggestFeature": {
+        "description": "Settings row that opens the public feature-ideas board"
     },
     "helpCenter": "Help Center",
     "@helpCenter": {

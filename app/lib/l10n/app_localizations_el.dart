@@ -480,7 +480,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get integrations => 'Ενσωματώσεις';
 
   @override
-  String get feedbackBug => 'Σχόλια / Σφάλμα';
+  String get suggestFeature => 'Προτείνετε μια λειτουργία';
 
   @override
   String get helpCenter => 'Κέντρο Βοήθειας';

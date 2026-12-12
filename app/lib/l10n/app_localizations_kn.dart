@@ -477,7 +477,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get integrations => 'ಸಮಾವೇಶ';
 
   @override
-  String get feedbackBug => 'ಅಭಿಪ್ರಾಯ / ದೋಷ';
+  String get suggestFeature => 'ವೈಶಿಷ್ಟ್ಯವನ್ನು ಸೂಚಿಸಿ';
 
   @override
   String get helpCenter => 'ಸಹಾಯ ಕೇಂದ್ರ';

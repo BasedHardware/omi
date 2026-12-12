@@ -239,8 +239,8 @@ final List<SettingsSearchEntry> settingsSearchEntries = [
     visible: _whenSupportChat,
   ),
   SettingsSearchEntry(
-    'feedbackBug',
-    (l) => l.feedbackBug,
+    'suggestFeature',
+    (l) => l.suggestFeature,
     SettingsDestination.feedback,
     _drawer,
     visible: _whenSupportLinks,

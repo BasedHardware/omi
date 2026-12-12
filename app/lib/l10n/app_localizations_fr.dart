@@ -481,7 +481,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get integrations => 'Intégrations';
 
   @override
-  String get feedbackBug => 'Retour / Bug';
+  String get suggestFeature => 'Suggérer une fonctionnalité';
 
   @override
   String get helpCenter => 'Centre d\'aide';

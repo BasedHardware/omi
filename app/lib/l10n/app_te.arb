@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "ఫీడ్‌బ్యాక్ / బగ్",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "ఫీచర్‌ను సూచించండి",
     "helpCenter": "సహాయ కేంద్రం",
     "@helpCenter": {
         "description": "Help center menu item"
