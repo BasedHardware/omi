@@ -45,12 +45,10 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	}
 	token := digest("session\x00" + row.ID + "\x00" + rowID)[:32]
 	var task *EnrichmentTask
-	attempts := 0
 	var replay, settled bool
 	err = s.Docs.Fenced(ctx, a, row.UID, func(tx *docstore.Tx) error {
 		task = nil
 		replay, settled = false, false
-		attempts++
 		current, old, readErr := s.summaryInputs(tx, conversation, ref, row.ID)
 		if readErr != nil {
 			return readErr
@@ -71,10 +69,8 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		}
 		return nil
 	})
-	if attempts == 0 {
-		s.count("read")
-	}
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		s.count("read") // The deletion marker blocked the callback.
 		return session.SummaryDeferred, session.ErrDeleted
 	}
 	if err == nil && settled {

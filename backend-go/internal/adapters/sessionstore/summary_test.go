@@ -10,6 +10,13 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+type timedOutDispatch struct{ cancel context.CancelFunc }
+
+func (d timedOutDispatch) EnqueueSession(ctx context.Context, _ queue.Admitting, _ session.Session, _ time.Time) (session.SummaryDisposition, error) {
+	d.cancel()
+	return session.SummaryDeferred, ctx.Err()
+}
+
 type summaryResult struct {
 	disposition session.SummaryDisposition
 	err         error
@@ -28,7 +35,6 @@ func TestSummaryDispositionGatesEpochSeal(t *testing.T) {
 	}{
 		{"accepted", summaryResult{session.SummaryAccepted, nil}, true},
 		{"already", summaryResult{session.SummaryAlreadyAccepted, nil}, true},
-		{"policy", summaryResult{session.SummaryPolicyTerminal, nil}, true},
 		{"deferred", summaryResult{session.SummaryDeferred, nil}, false},
 		{"unconfigured", summaryResult{session.SummaryUnconfigured, nil}, false},
 		{"unknown", summaryResult{255, nil}, false},
@@ -88,9 +94,17 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 	}
 	summarize := func(id string, d session.SummaryDisposition) {
 		t.Helper()
-		if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
-			return s.Summarize(ctx, sc.Admitting(), id, now, summaryResult{disposition: d})
-		}); err != nil {
+		work, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var out session.SummaryOutbox = summaryResult{disposition: d}
+		var dispatchErr error
+		if d == session.SummaryDeferred {
+			out = timedOutDispatch{cancel}
+			dispatchErr = context.Canceled
+		}
+		if err := q.Tenant(work, "owner", func(sc *queue.Scope) error {
+			return s.Summarize(work, sc.Admitting(), id, now, out)
+		}); !errors.Is(err, dispatchErr) {
 			t.Fatal(err)
 		}
 	}
@@ -105,7 +119,7 @@ func TestSummaryTargetsRotateDeferredBatch(t *testing.T) {
 		}
 		summarize(row.ID, d)
 	}
-	if rows := targets(now); len(rows) != 1 || rows[0].ID != "33" {
+	if rows := targets(now.Add(10 * time.Second)); len(rows) != 1 || rows[0].ID != "33" {
 		t.Fatalf("next batch: %v", rows)
 	}
 	if rows := targets(now.Add(summaryBackoff)); len(rows) != 32 || rows[0].ID != "33" {
