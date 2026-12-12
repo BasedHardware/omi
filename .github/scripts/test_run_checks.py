@@ -16,7 +16,7 @@ import unittest
 import importlib.util
 from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,6 +32,7 @@ from run_checks import (
     command_for_check,
     command_for_host,
     commit_message,
+    configure_output_streams,
     detect_platform,
     execute_checks,
     execute_parallel_checks,
@@ -1980,6 +1981,42 @@ class ParallelRunnerTests(unittest.TestCase):
             for name in ("left", "right"):
                 self.assertRegex(stdout, rf"==> {name}\n{name} done\n<== PASS {name} \(")
             self.assertIn("Manifest checks passed: 2 check(s).", stdout)
+
+    def test_parallel_python_output_uses_utf8_under_a_legacy_host_encoding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            check = self.script(
+                root,
+                "unicode-output",
+                "import os\nprint(os.environ['PYTHONIOENCODING'])\nprint('\\u4e2d\\u6587')\n",
+            )
+            raw = BytesIO()
+            stdout = TextIOWrapper(raw, encoding="cp936", errors="strict")
+            with patch.dict(
+                os.environ,
+                {"PYTHONIOENCODING": "cp936", "PYTHONUTF8": "0"},
+            ), redirect_stdout(stdout):
+                failures = execute_parallel_checks(
+                    root,
+                    [check],
+                    {check.id: [sys.executable, "unicode-output.py"]},
+                    jobs=1,
+                    keep_going=False,
+                    durations={},
+                )
+            stdout.flush()
+            output = raw.getvalue().decode("cp936").replace("\r", "")
+            self.assertEqual(failures, [])
+            self.assertIn("utf-8:backslashreplace\n\u4e2d\u6587\n", output)
+
+    def test_output_streams_are_utf8_and_nonfatal_on_windows(self) -> None:
+        with patch("run_checks.os.name", "nt"), patch("run_checks.sys.stdout") as stdout, patch(
+            "run_checks.sys.stderr"
+        ) as stderr:
+            configure_output_streams()
+
+        stdout.reconfigure.assert_called_once_with(errors="backslashreplace", encoding="utf-8")
+        stderr.reconfigure.assert_called_once_with(errors="backslashreplace", encoding="utf-8")
 
     def test_first_failure_cancels_running_checks_and_is_printed_last(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
