@@ -52,6 +52,23 @@ func (p Ports) once(ctx context.Context, c apix.Call, kind, identity string, run
 }
 
 func scope(a Account) string { return digest(a.Subscription, strconv.FormatInt(a.Period, 10)) }
+
+// terms binds every order field the provider receives, so a receipt replays only the
+// exact commercial terms that produced it; changed terms are a new operation.
+func terms(o Order) string {
+	opt := func(v *int64) string {
+		if v == nil {
+			return "-"
+		}
+		return strconv.FormatInt(*v, 10)
+	}
+	trial := "-"
+	if o.Trial != nil {
+		trial = strconv.Itoa(*o.Trial)
+	}
+	return digest(o.Price, o.Promotion, o.Currency, trial, strconv.FormatBool(o.Now), strconv.FormatBool(o.FirstYear),
+		opt(o.Proration), opt(o.Due), strconv.FormatInt(o.Amount, 10))
+}
 func playRefused() (output, error) {
 	return output{Status: 409, Reason: refused, Body: object{"detail": "Subscribe with Google Play in the app.", "code": "use_google_play"}}, nil
 }
@@ -126,7 +143,7 @@ func (p Ports) upgrade(ctx context.Context, c apix.Call, in apix.Input) (output,
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "upgrade", digest(scope(a), o.Price, strconv.FormatBool(o.Now)), func(c apix.Call, key string) (any, error) {
+	return p.once(ctx, c, "upgrade", digest(scope(a), terms(o)), func(c apix.Call, key string) (any, error) {
 		return p.Stripe.Upgrade(ctx, c, BillingCommand{Key: key, Account: a, Order: o})
 	})
 }
@@ -179,7 +196,7 @@ func (p Ports) monthly(ctx context.Context, c apix.Call, in apix.Input) (output,
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "monthly", scope(a), func(c apix.Call, key string) (any, error) {
+	return p.once(ctx, c, "monthly", digest(scope(a), terms(o)), func(c apix.Call, key string) (any, error) {
 		e := p.Stripe.Monthly(ctx, c, BillingCommand{Key: key, Account: a, Order: o})
 		return object{"status": "switched", "message": "You're on monthly now."}, e
 	})

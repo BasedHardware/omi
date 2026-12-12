@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -15,6 +16,8 @@ type providers struct {
 	flags                                                         tail.Flags
 	promo, retain, prepay, webhook, shop, notice, monthly, claims atomic.Int32
 	failFirst, foreign                                            bool
+	upgrade                                                       atomic.Int32
+	upgradeKeys                                                   sync.Map
 }
 
 func (f *providers) Resolve(context.Context, apix.Call, tail.Client) (tail.Flags, error) {
@@ -25,7 +28,9 @@ func (*providers) Checkout(_ context.Context, _ apix.Call, cmd tail.BillingComma
 	return tail.Session{ID: cmd.Order.Price, URL: "https://checkout.invalid"}, nil
 }
 
-func (*providers) Upgrade(context.Context, apix.Call, tail.BillingCommand) (tail.PlanResult, error) {
+func (f *providers) Upgrade(_ context.Context, _ apix.Call, cmd tail.BillingCommand) (tail.PlanResult, error) {
+	f.upgrade.Add(1)
+	f.upgradeKeys.Store(cmd.Key, cmd.Order)
 	return tail.PlanResult{Status: "upgraded", Subscription: json.RawMessage(`{"plan":"pro"}`)}, nil
 }
 
