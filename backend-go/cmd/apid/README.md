@@ -96,6 +96,10 @@ root filesystem. To include HTTP admission checks against disposable stores, run
 ./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh ./scripts/smoke-apid.sh
 ```
 
+For a local build proxy, pass
+`--secret id=build_ca,src=/etc/ssl/certs/ca-certificates.crt` to the script.
+The optional CA bundle is mounted only during module download.
+
 Serving requires an explicit mode and allowlist. Set `REDIS_DB_HOST`,
 `REDIS_DB_PORT` and, if needed, `REDIS_DB_PASSWORD`. All units except
 desktop also require `FIRESTORE_PROJECT`. For emulation, use a loopback

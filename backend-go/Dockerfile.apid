@@ -2,7 +2,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.0-bookworm@sha256:ded31c68586d2e49e76
 WORKDIR /src
 ENV GOTOOLCHAIN=local
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=secret,id=build_ca,target=/etc/ssl/certs/ca-certificates.crt go mod download
 COPY cmd/apid ./cmd/apid
 COPY internal ./internal
 ARG TARGETOS TARGETARCH

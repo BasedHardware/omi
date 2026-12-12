@@ -346,8 +346,8 @@ func CheckDeclarations(tb testing.TB, declarations []Declaration, budget int) {
 }
 
 func checkEffects(tb testing.TB, unit, key string, r apix.Route, d Declaration) {
-	p, readOnly := r.Policy, d.ReadOnly
 	tb.Helper()
+	p, readOnly := r.Policy, d.ReadOnly
 	if mode := p.AuthActivity; mode != apix.AuthReadOnly && (readOnly || mode != apix.AuthWithActivityHooks) {
 		tb.Errorf("%s: %s has invalid AuthActivity %d (read-only=%t)", unit, key, mode, readOnly)
 	}
