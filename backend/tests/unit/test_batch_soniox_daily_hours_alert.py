@@ -13,8 +13,8 @@ MONITORING = Path(__file__).resolve().parents[2] / 'charts' / 'monitoring'
 UID = 'omi-batch-soniox-daily-hours'
 
 
-def _rule(path):
-    return next(rule for rule in json.loads(path.read_text()) if rule['uid'] == UID)
+def _rule(path, uid=UID):
+    return next(rule for rule in json.loads(path.read_text()) if rule['uid'] == uid)
 
 
 @pytest.fixture(scope='module')
@@ -57,3 +57,19 @@ def test_the_prod_table_it_replaces_a_cap_for_has_no_soniox_cap():
         (MONITORING.parent.parent / 'deploy' / 'batch-pipeline' / 'vendor_route_table.prod.json').read_text()
     )
     assert table['routes']['soniox']['daily_audio_hours_cap'] is None
+
+
+def test_warning_tracks_the_same_hours_without_paging(rule):
+    uid = 'omi-batch-soniox-hours-warning'
+    warning = _rule(MONITORING / 'alerts' / 'backend-sync.json', uid)
+    assert warning == _rule(MONITORING / 'alert-rules.json', uid)
+    nodes = {node['refId']: node for node in warning['data']}
+    assert nodes['A'] == next(node for node in rule['data'] if node['refId'] == 'A')
+    assert warning['condition'] == rule['condition'] and not warning['isPaused']
+    assert warning['for'] == '5m'
+    for hours in (899, 900, 900.5, 1180, 1501):
+        assert bool(math_expression(nodes['C']['model']['expression'], {'A': hours})) == (hours > 900)
+    assert warning['labels']['tier'] == warning['labels']['audience'] == 'agent'
+    assert warning['notification_settings']['mute_time_intervals'] == ['omi-tier-silent']
+    assert 'mute_time_intervals' not in rule['notification_settings']
+    assert uid not in json.loads((MONITORING / 'live-alert-gate.json').read_text())['uids']

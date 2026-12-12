@@ -38,7 +38,6 @@ DESIGNED_REASONS = {
     'retained_recovery_disabled',
     'capture_clock_identity_required',
     'repaired_clock_batch_declined',
-    'dispatch_hold',
 }
 
 
@@ -86,7 +85,7 @@ async def test_record_names_the_cloud_trace_id(caplog, header, trace):
 @pytest.mark.asyncio
 async def test_guard_parses_the_record_as_written_by_the_shared_text_formatter(caplog):
     with caplog.at_level(logging.INFO, logger=designed_refusal.__name__):
-        await designed_refusal.records_designed_refusals(_refuse('dispatch_hold'))()
+        await designed_refusal.records_designed_refusals(_refuse('repaired_clock_batch_declined'))()
     line = logging.Formatter('%(levelname)s %(name)s: %(message)s').format(caplog.records[-1])
     match = GUARD_RECORD.search(line)
     assert match and match.groups() == ('503', TRACE)

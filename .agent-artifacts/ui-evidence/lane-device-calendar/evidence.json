@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-integrations-device-calendar.png",
+      "platform": "mobile-ios",
+      "description": "Settings > Integrations on iOS with the new Apple Calendar row (Connect) beside Apple Health and Google Calendar (Gmail hidden pending CASA)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-device-calendar-connect.png",
+      "platform": "mobile-ios",
+      "description": "Apple Calendar detail, disconnected: icon, title, one sentence and the Connect button",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-device-calendar-connected.png",
+      "platform": "mobile-ios",
+      "description": "Apple Calendar detail, connected: Connected status, calendars grouped by account with checkboxes, Sync Now and Disconnect",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

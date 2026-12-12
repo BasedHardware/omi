@@ -7,6 +7,7 @@ Cleanup is handled automatically via atexit.
 
 import atexit
 from typing import List, Optional
+from database.apps_catalog_cache import delete_public_approved_apps_cache
 from database.cache_manager import InMemoryCacheManager
 from database.redis_pubsub import RedisPubSubManager
 from database.redis_db import POPULAR_APPS_CACHE_KEY, PUBLIC_APPROVED_APPS_CACHE_KEY, r
@@ -24,6 +25,19 @@ def _invalidate_keys(keys: List[str]) -> None:
             _memory_cache.delete(k)
 
 
+def _invalidate_catalog_keys(keys: List[str]) -> None:
+    """Catalog invalidation: drop the process copies and the compressed Redis copy.
+
+    Revisions that predate the compressed copy delete only the legacy JSON key before publishing,
+    so a receiving instance also deletes the compressed key or it would reload a stale catalog
+    (an app just made private, say) until the Redis TTL. Redis goes first: dropping the process copy
+    first would let a concurrent request refill it from the stale Redis copy for another TTL.
+    """
+    if PUBLIC_APPROVED_APPS_CACHE_KEY in keys:
+        delete_public_approved_apps_cache()
+    _invalidate_keys(keys)
+
+
 def _ensure_initialized() -> None:
     """Initialize caches on first access."""
     global _memory_cache, _pubsub_manager, _initialized
@@ -35,7 +49,7 @@ def _ensure_initialized() -> None:
     _pubsub_manager = RedisPubSubManager(r)
 
     # Register callbacks: when invalidation message received, clear memory cache
-    _pubsub_manager.register_callback(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}*', _invalidate_keys)
+    _pubsub_manager.register_callback(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}*', _invalidate_catalog_keys)
     _pubsub_manager.register_callback(POPULAR_APPS_CACHE_KEY, _invalidate_keys)
 
     # Start pub/sub subscription

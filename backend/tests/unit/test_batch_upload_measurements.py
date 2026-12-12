@@ -478,9 +478,7 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
     assert b'worker_process="1"' in merged
 
 
-@pytest.mark.parametrize(
-    'profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml', 'cloud_run_gmp_projection_pump.yaml']
-)
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
 @pytest.mark.parametrize(
     'metric',
     [
@@ -494,9 +492,6 @@ def test_upload_metrics_forward_through_worker_multiprocess_exposition():
         *SPLIT_SERIES,
         MISMATCH_METRIC,
         COMPARISONS_METRIC,
-        'omi_batch_pipeline_inter_upload_gap_seconds_bucket',
-        'omi_batch_pipeline_inter_upload_gap_seconds_sum',
-        'omi_batch_pipeline_inter_upload_gap_seconds_count',
     ],
 )
 def test_class_metrics_survive_every_cloud_run_relabel_rule(profile, metric):

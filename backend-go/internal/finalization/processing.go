@@ -132,10 +132,6 @@ func (s *Service) persistEmptyDiscard(ctx context.Context, run *queue.Run, claim
 	return s.persistError(ctx, run, claim, before.SyncRevision, err)
 }
 
-type inlineFanoutDocuments interface {
-	ApplyAndClaimFanout(context.Context, queue.Guarded, Claim, Conversation, *Notes, string, string) (Fanout, error)
-}
-
 func (s *Service) persist(ctx context.Context, run *queue.Run, claim Claim, before Conversation, notes *Notes, inputHash, outputHash string, claimed *Fanout) error {
 	if notes != nil && before.SourceProjection != nil {
 		updated := *notes
@@ -150,9 +146,12 @@ func (s *Service) persist(ctx context.Context, run *queue.Run, claim Claim, befo
 		}
 	}
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		if documents, ok := s.Documents.(inlineFanoutDocuments); ok && before.InlineFanout {
-			var err error
-			*claimed, err = documents.ApplyAndClaimFanout(ctx, g, claim, before, notes, inputHash, outputHash)
+		if before.InlineFanout {
+			atomic, err := RequireAtomicFanout(s.Documents)
+			if err != nil {
+				return err
+			}
+			*claimed, err = atomic.ApplyAndClaimFanout(ctx, g, claim, before, notes, inputHash, outputHash)
 			return err
 		}
 		return s.Documents.ApplyFinalization(ctx, g, claim, before, notes, inputHash, outputHash)
@@ -181,9 +180,14 @@ func (s *Service) prepareNotes(ctx context.Context, run *queue.Run, claim Claim,
 	if err != nil {
 		return CompletionRequest{}, "", nil, err
 	}
+	snapshot.InlineFanout = plan.InlineFanout
+	if snapshot.InlineFanout {
+		if _, err = RequireAtomicFanout(s.Documents); err != nil {
+			return CompletionRequest{}, "", nil, err
+		}
+	}
 	snapshot.SourceProjection = plan.SourceProjection
 	snapshot.StampTerminal = plan.StampTerminal
-	snapshot.InlineFanout = plan.InlineFanout
 	snapshot.openLoopsEnabled = plan.OpenLoopsEnabled
 	if plan.Minimum != nil {
 		if len(plan.Messages) != 0 || plan.Relevance != nil ||

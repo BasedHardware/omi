@@ -929,6 +929,7 @@ class ServerConversation {
 
 class SyncLocalFilesResponse {
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
+  final bool speechDetectedNoText;
   List<String> newConversationIds = [];
   List<String> updatedConversationIds = [];
   int failedSegments;
@@ -952,6 +953,7 @@ class SyncLocalFilesResponse {
 
   SyncLocalFilesResponse({
     this.frameOutcomes,
+    this.speechDetectedNoText = false,
     required this.newConversationIds,
     required this.updatedConversationIds,
     this.failedSegments = 0,
@@ -972,6 +974,7 @@ class SyncLocalFilesResponse {
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
       frameOutcomes: generated.frameOutcomesV1,
+      speechDetectedNoText: generated.speechDetectedNoText == true,
       newConversationIds: generated.newMemories ?? [],
       updatedConversationIds: generated.updatedMemories ?? [],
       failedSegments: generated.failedSegments,

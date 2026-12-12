@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-adapter-values-drop-live-rules",
+  "family": "derived-inventory",
+  "violated_contract": "The checked-in prometheus-adapter values must account for every rule the deployed release carries: each live rule is either kept verbatim in the values file or named in the render-vs-live comparator as a reviewed pending change, so a helm upgrade never silently deletes or rewrites a live rule outside the reviewed delta. On 2026-12-10 the checked-in prod values lacked the live engine_avg_gpu_utilization and engine_to_api_pod_ratio rules and the comparator did not know three reviewed query transitions, so Release's pre-upgrade render check held the approved Listen HPA rollout (SCA-8045/SCA-8188).",
+  "canonical_prevention": "Reconcile the checked-in values against a fresh live capture before every adapter upgrade, keep every live rule in values until a reviewed cleanup removes it, and keep the comparator's reviewed-transition table in lockstep with merged-but-undeployed rule changes, pinned by the adapter contract test.",
+  "canonical_prevention_artifact": [
+    "backend/scripts/diff_prod_adapter.py",
+    "backend/tests/unit/test_monitoring_adapter_hpa_contract.py",
+    "backend/tests/unit/fixtures/prod_adapter_live_configmap_2026-12-10.yaml"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/charts/monitoring/prometheus-adapter/",
+    "backend/scripts/diff_prod_adapter.py",
+    "backend/tests/unit/test_monitoring_adapter_hpa_contract.py"
+  ],
+  "status": "open"
+}

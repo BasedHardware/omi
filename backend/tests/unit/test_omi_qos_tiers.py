@@ -159,6 +159,7 @@ def _qos_fakes() -> dict[str, ModuleType | None]:
         get_byok_key=MagicMock(return_value=None),
         get_byok_llm_provider=MagicMock(return_value=None),
         get_byok_uid=MagicMock(return_value=None),
+        has_validated_byok_keys=MagicMock(return_value=False),
     )
     return {
         'anthropic': _stub_mod('anthropic', AsyncAnthropic=_AsyncAnthropic),

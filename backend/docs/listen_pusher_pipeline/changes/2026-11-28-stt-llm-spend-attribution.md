@@ -25,7 +25,7 @@ billing window and report the boundary difference before using close-day seconds
 For the first full UTC day after all components are serving, use midnight-anchored counter increases
 and reconcile measured plus unknown coverage against the existing billing and accounting readers.
 
-[Live STT observability](../../listen_pusher_pipeline.mdx#live-stt-observability) ·
+[Live STT observability](../observability.md#live-stt-observability) ·
 [Batch STT PromQL and BigQuery billing reconciliation](https://github.com/BasedHardware/omi/pull/26603#batch-stt) ·
 [Live STT reconciliation](https://github.com/BasedHardware/omi/pull/26603#live-stt) ·
 [LLM reconciliation](https://github.com/BasedHardware/omi/pull/26603#llm)

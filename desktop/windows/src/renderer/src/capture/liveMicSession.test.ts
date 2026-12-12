@@ -78,7 +78,7 @@ import {
   startLiveMicSession,
   waitForLiveMicSessionReady
 } from './liveMicSession'
-import { MAX_RECONNECT_ATTEMPTS } from './liveRescue'
+import { MAX_RECONNECT_ATTEMPTS, STABLE_CONNECTION_MS } from './liveRescue'
 
 const insertLocalConversation = vi.fn(async (_row: unknown) => {})
 const notifyConversationsChanged = vi.fn()
@@ -165,6 +165,61 @@ describe('startLiveMicSession', () => {
     expect(row.segments).toHaveLength(1)
     expect(row.transcript).toContain('genuine long enough sentence')
     expect(syncLocalConversation).toHaveBeenCalledOnce()
+    ctrl.stop()
+  })
+
+  it('keeps backing off when sockets open but drop before delivering text (SCA-7923 loop)', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    // Each connection opens (onBackend) and drops seconds later without a line.
+    // Before the fix the open reset the budget, so every reconnect waited ~2s forever.
+    for (const delay of [2000, 4000, 8000, 16000, 32000]) {
+      latest().cb.onBackend('omi')
+      await vi.advanceTimersByTimeAsync(5000) // well under STABLE_CONNECTION_MS
+      const before = calls.length
+      latest().cb.onError(new Error('socket dropped'))
+      await vi.advanceTimersByTimeAsync(delay - 1)
+      expect(calls).toHaveLength(before) // not yet: the backoff grew
+      await vi.advanceTimersByTimeAsync(1)
+      expect(calls).toHaveLength(before + 1)
+    }
+    ctrl.stop()
+  })
+
+  it('exhausts the budget for an open-then-drop loop instead of reconnecting forever', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    for (let i = 0; i < MAX_RECONNECT_ATTEMPTS; i++) {
+      latest().cb.onBackend('omi')
+      latest().cb.onError(new Error('socket dropped'))
+      await vi.advanceTimersByTimeAsync(32000)
+    }
+    const attempts = calls.length
+    latest().cb.onBackend('omi')
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(attempts) // budget spent: no further reconnect
+    expect(getLiveMicSessionHealth()).toBe('failed')
+    ctrl.stop()
+  })
+
+  it('resets the backoff after a connection that stayed up long enough', async () => {
+    const ctrl = startLiveMicSession()
+    await vi.advanceTimersByTimeAsync(0)
+    // Two quick open-then-drops climb the backoff to the 4s step...
+    latest().cb.onBackend('omi')
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(2000)
+    latest().cb.onBackend('omi')
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(4000)
+    // ...then a socket that stays up past STABLE_CONNECTION_MS drops: fresh 2s step.
+    latest().cb.onBackend('omi')
+    await vi.advanceTimersByTimeAsync(STABLE_CONNECTION_MS)
+    const before = calls.length
+    latest().cb.onError(new Error('socket dropped'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(calls).toHaveLength(before + 1)
     ctrl.stop()
   })
 

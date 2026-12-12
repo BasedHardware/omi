@@ -55,7 +55,16 @@ func resultDigest(fields map[string]any) string {
 	result := field[map[string]any](fields, "result")
 	uri := field[string](result, "result_uri")
 	outcome := field[string](result, "outcome")
-	if uri == "" || outcome == "" {
+	// WorkResult validates the UTF-8 byte limit and the closed WorkOutcome set.
+	if uri == "" || len(uri) > 2048 {
+		return ""
+	}
+	if _, present := result["segment_id"]; present && field[string](result, "segment_id") != field[string](fields, "segment_id") {
+		return ""
+	}
+	switch outcome {
+	case "success", "silence", "no_recoverable_speech":
+	default:
 		return ""
 	}
 	sum := sha256.Sum256([]byte(uri + outcome))

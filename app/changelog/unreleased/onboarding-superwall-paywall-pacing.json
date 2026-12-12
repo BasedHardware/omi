@@ -1,4 +1,0 @@
-{
-  "kind": "none",
-  "reason": "Pacing and flag-read fixes for the Superwall onboarding paywall arm; onboarding-superwall-paywall has no rule, so nobody sees the arm until it is ramped."
-}

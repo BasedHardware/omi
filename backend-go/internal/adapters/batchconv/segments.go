@@ -12,20 +12,24 @@ import (
 const groupingField = "speaker_grouping_internal"
 
 func prepareSegments(codec crypt.Codec, owner string, raw []any, now time.Time, preserve bool) error {
-	var size int
-	for i, item := range raw {
+	var count, plaintext, encoded int
+	for _, item := range raw {
 		row, ok := item.(map[string]any)
 		if !ok {
 			return crypt.ErrUnreadable
 		}
 		canonicalizeSegment(row, preserve)
-		size += protectGrouping(codec, owner, row, now)
-		if i >= 256 || size > 96<<10 {
-			for _, segment := range raw[:i+1] {
-				if previous, ok := segment.(map[string]any); ok {
-					delete(previous, groupingField)
-				}
-			}
+		plain, sealed := protectGrouping(codec, owner, row, now)
+		plaintext += plain
+		encoded += sealed
+		if sealed > 0 {
+			count++
+		}
+	}
+	// Python's protect_segments caps sidecars, not transcript length.
+	if count > 256 || plaintext > 64<<10 || encoded > 96<<10 {
+		for _, item := range raw {
+			delete(asMap(item), groupingField)
 		}
 	}
 	return nil
@@ -51,7 +55,7 @@ func canonicalizeSegment(row map[string]any, preserve bool) {
 		row["speaker"] = speaker
 	}
 	if id, ok := row["speaker_id"]; ok {
-		if _, integer := id.(int64); !integer {
+		if !integerSpeakerID(id) {
 			_, suffix, _ := strings.Cut(speaker, "_")
 			parsed, err := strconv.ParseInt(strings.TrimSpace(suffix), 10, 64)
 			if err != nil {
@@ -72,11 +76,23 @@ func canonicalizeSegment(row map[string]any, preserve bool) {
 	}
 }
 
+func integerSpeakerID(id any) bool {
+	switch n := id.(type) {
+	case int, int64: // Assignment rules and Firestore.
+		return true
+	case json.Number: // Decoded protected transcript.
+		_, err := n.Int64()
+		return err == nil
+	default:
+		return false
+	}
+}
+
 func groupingFields() []string {
 	return []string{"provider_speaker", "speaker_grouping_shadow", "speaker_grouping_shadow_expires_at"}
 }
 
-func protectGrouping(codec crypt.Codec, owner string, row map[string]any, now time.Time) int {
+func protectGrouping(codec crypt.Codec, owner string, row map[string]any, now time.Time) (plaintext, encoded int) {
 	evidence := copyFields(row, groupingFields()...)
 	existing := value[string](row, groupingField)
 	delete(row, groupingField)
@@ -86,23 +102,23 @@ func protectGrouping(codec crypt.Codec, owner string, row map[string]any, now ti
 	if len(evidence) == 0 {
 		if validGrouping(codec, owner, existing, row["id"]) {
 			row[groupingField] = existing
-			return len(existing)
+			return 0, len(existing)
 		}
-		return 0
+		return 0, 0
 	}
 	if truthy(evidence["speaker_grouping_shadow"]) {
 		setDefault(evidence, "speaker_grouping_shadow_expires_at", float64(now.UnixMicro())/1e6+30*24*3600)
 	}
 	payload, err := json.Marshal(map[string]any{"id": row["id"], "values": evidence})
 	if err != nil || len(payload) > 64<<10 {
-		return 0
+		return len(payload), 0
 	}
 	sealed, err := codec.Seal(owner, payload)
 	if err != nil {
-		return 0
+		return len(payload), 0
 	}
 	row[groupingField] = sealed
-	return len(sealed)
+	return len(payload), len(sealed)
 }
 
 func validGrouping(codec crypt.Codec, owner, envelope string, id any) bool {

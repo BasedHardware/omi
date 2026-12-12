@@ -1,0 +1,31 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-dismiss",
+  "rules": [
+    "sp.dismiss"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {
+      "users/uid-test-speakers/speaker_tag_prompts/state": {"fields": {"consecutive_dismissals": {"integerValue": "2"}}}
+    },
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/speaker-tag-prompts/dismiss",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ]
+  },
+  "normalize": [],
+  "then": null
+}

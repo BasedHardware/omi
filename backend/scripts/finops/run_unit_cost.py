@@ -197,6 +197,7 @@ def validate(derived: pathlib.Path, raw: pathlib.Path, tol_pct: float, dates: li
     recon = list(csv.DictReader(open(derived / "unit_cost_reconciliation.csv")))
     variable = {
         "shared_gcp",
+        "shared_gcp_activity",
         "audio_pipeline_gcp",
         "vertex_paygo",
         "desktop_pools",
@@ -233,6 +234,7 @@ def validate(derived: pathlib.Path, raw: pathlib.Path, tol_pct: float, dates: li
             raw / "ledger_user_daily.csv",
             raw / "users_active_30d.csv",
             raw / "stt_usage_daily.csv",
+            raw / "stripe_trial_windows.json",
         ]
     )
     return recon

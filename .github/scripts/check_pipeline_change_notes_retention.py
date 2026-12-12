@@ -4,8 +4,8 @@
 A note under backend/docs/listen_pusher_pipeline/changes/ is *referenced* when its
 filename appears in any tracked file outside that directory (alert rules, the flag
 registry, contracts, tests). Unreferenced notes are narrative only: their history
-stays in git and in the PR that added them, and their contracts live in
-listen_pusher_pipeline.mdx.
+stays in git and in the PR that added them, and their contracts live in the
+topic docs under backend/docs/listen_pusher_pipeline/ (index: listen_pusher_pipeline.mdx).
 
 The check is deterministic: it counts unreferenced notes against a fixed cap and
 never compares a note's date with the calendar, so it cannot start failing on its
@@ -110,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"pipeline change notes: {len(unreferenced)} unreferenced notes exceed the cap of "
         f"{MAX_UNREFERENCED_NOTES}. Delete the {len(to_prune)} oldest (down to {PRUNE_TO}); "
-        "fold any contract they still carry into listen_pusher_pipeline.mdx first:",
+        "fold any contract they still carry into the owning topic doc under "
+        "backend/docs/listen_pusher_pipeline/ first:",
         file=sys.stderr,
     )
     print(prune_command(to_prune), file=sys.stderr)

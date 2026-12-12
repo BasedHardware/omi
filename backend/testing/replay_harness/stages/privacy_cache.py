@@ -38,6 +38,14 @@ class FaultRedis:
         self.condition = threading.Condition()
         self.release = threading.Event()
 
+    def evalsha(self, sha, *args):
+        from database import fsr_read_cache as cache
+
+        return self.eval({digest: script for script, digest in cache._SHAS.items()}[sha], *args)
+
+    def time(self):
+        return self.redis.time()
+
     def eval(self, script, *args):
         from database import fsr_read_cache as cache
 

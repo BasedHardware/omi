@@ -110,7 +110,7 @@ func classify(err error) error {
 		// Another writer created the document between this transaction's read and its
 		// commit. The retry reads it and settles the same way a repeat does.
 		return queue.Classify(err, queue.Retry(CauseStoreUnavailable, 0))
-	case errors.As(err, &fault) && fault.Kind == docstore.KindTransient:
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &fault) && fault.Kind == docstore.KindTransient:
 		return queue.Classify(err, queue.Retry(CauseStoreUnavailable, 0))
 	default:
 		return queue.Classify(err, queue.Fail(CauseStoreRejected))

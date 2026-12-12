@@ -77,6 +77,36 @@ func TestFencedWritesForAnOwnerWhoIsNotBeingDeleted(t *testing.T) {
 	}
 }
 
+func TestFencedCommitTimeReturnsTheDocumentVersionAndRefusesDeletion(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const owner = "commit-time"
+	const path = "users/" + owner + "/notes/n1"
+	doc := ref(t, "users", owner, "notes", "n1")
+	live := &alive{tenant: owner}
+	commit, err := b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Create(doc, note{Text: "kept"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.Raw.Doc(path).Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commit.IsZero() || !commit.Equal(snapshot.UpdateTime) {
+		t.Fatalf("commit %v, document update time %v", commit, snapshot.UpdateTime)
+	}
+
+	b.Mark(t, owner, map[string]any{"wipe_status": "pending_deletion"})
+	commit, err = b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Delete(doc)
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) || !commit.IsZero() || !b.Exists(t, path) {
+		t.Fatalf("deletion fence returned time %v and error %v, want zero time and ErrOwnerDeleting with the document preserved", commit, err)
+	}
+}
+
 func TestFencedRefusesAnOwnerWithADeletionMarker(t *testing.T) {
 	t.Parallel()
 	b := open(t)
@@ -357,10 +387,20 @@ func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
 		t.Fatalf("duplicate create: %v", err)
 	}
 	var saved note
-	if found, err := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); err != nil || !found {
-		t.Fatalf("lookup: found=%v err=%v", found, err)
+	if found, readErr := store.ReadGuarded(ctx, live, owner, "conversations", "note", &saved); readErr != nil || !found {
+		t.Fatalf("lookup: found=%v readErr=%v", found, readErr)
 	}
-	wantReads := map[string]int{"account_deletions:not_found": 2, "users/conversations:lookup": 1, "users/conversations:query": 2}
+	if err = store.ReadTenant(ctx, live, func(tx docstore.TenantReadTx) error {
+		if _, countErr := tx.CountChildren("conversations"); countErr != nil {
+			return countErr
+		}
+		_, countErr := tx.CountChildren("action_items")
+		return countErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantReads := map[string]int{
+		"account_deletions:not_found": 3, "users/conversations:lookup": 1, "users/conversations:query": 2}
 	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
 	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {
 		t.Fatalf("reads=%v writes=%v", reads, writes)

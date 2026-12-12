@@ -14,7 +14,7 @@ and retries, independent of debt count. `marker_write_failed` and bounded-list
 saturation emit sanitized logs and counter outcomes. Temporary privacy holds
 retain markers without a metadata update.
 
-The [owning contract](../../listen_pusher_pipeline.mdx#durable-playback-projection-rebuild-debt)
+The [owning contract](../audio-custody-and-playback.md#durable-playback-projection-rebuild-debt)
 defines payloads, ordering, limits, gauges, flag bindings and rollback. Process
 kill, persistent Firestore failure, or saturation can still prevent handoff;
 this marker is not a WAL.

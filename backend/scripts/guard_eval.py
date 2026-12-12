@@ -2,9 +2,9 @@
 """Score Cloud Run 5xx in one settled window."""
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import math
 from pathlib import Path
@@ -607,6 +607,29 @@ ACTIVE_INSTANCES = "run.googleapis.com/container/instance_count"
 # The production backend deploy action registers a 100-instance revision cap.
 BACKEND_INSTANCE_CAP = 100
 BACKEND_ACTIVE_LIMIT = BACKEND_INSTANCE_CAP * 90 // 100
+# Stage bars. Each was backtested on 45h of one production revision against
+# itself (2026-12-10/11, 2,663 minutes, runs of 125 scored minutes) and against
+# the regressions in test_cloud_run_holdback_scripts.py.
+STAGE_BASELINE_MINUTES = 30  # pooled: one baseline minute at +25% failed 98% of runs
+STAGE_READ_ATTEMPTS = 3
+STAGE_READ_PAUSE_SECONDS = 20
+# A run scores about 125 minutes, so each minute is tested at a hundredth of the
+# policy alpha: at the full alpha the same-minute checks alone failed 3% of runs.
+STAGE_ALPHA_DIVISOR = 100
+# relative_increase handed to compare(). Arms split in the same minute differ by
+# chance only, so 5xx keeps the service policy there and is not listed.
+STAGE_BARS = {
+    "same_minute_slow": 0.5,  # x1.5 of the donor arm
+    "baseline_slow": 0.5,  # x1.5 of the pooled baseline
+    "baseline_errors": 4.0,  # x5: x3 failed 29% of runs
+    "baseline_edge": 5.0,  # x6: 0.5% of runs
+}
+# Shares no comparison can raise: about twice the worst production minute.
+STAGE_CEILINGS = {"errors": 0.02, "slow": 0.20, "edge": 0.02}
+# Edge 429s come in one-minute bursts (4.9% worst) that no baseline predicts, so
+# they are held to a ceiling over five minutes (1.7% worst) instead.
+STAGE_THROTTLE_MINUTES = 5
+STAGE_THROTTLE_CEILING = 0.03
 
 
 def backend_points(telemetry, metric, resource, labels, start, end, *, delta=True):
@@ -647,7 +670,8 @@ def backend_points(telemetry, metric, resource, labels, start, end, *, delta=Tru
                 if not start < minute <= end or minute % 60 or key in seen_points:
                     raise ValueError("unexpected_backend_stage_point")
                 seen_points.add(key)
-                if delta and parse_time(interval["startTime"]) != minute - 60:
+                # Monitoring starts a delta point just after the previous one ends (21:13:00.001Z).
+                if delta and not minute - 60 <= parse_time(interval["startTime"]) < minute - 59:
                     raise ValueError("unexpected_backend_stage_interval")
                 yield minute, resource_labels, metric_labels, point["value"]
         token = response.get("nextPageToken")
@@ -663,8 +687,9 @@ def backend_points(telemetry, metric, resource, labels, start, end, *, delta=Tru
 def latency_buckets(distribution):
     """Count only buckets whose upper bound proves every request took under 5s."""
     options = distribution["bucketOptions"]
-    counts = [int(value) for value in distribution["bucketCounts"]]
-    total = int(distribution["count"])
+    # Monitoring omits zero-valued fields: a minute with no samples has neither key.
+    counts = [int(value) for value in distribution.get("bucketCounts", [])]
+    total = int(distribution.get("count", 0))
     if "explicitBuckets" in options:
         bounds = options["explicitBuckets"]["bounds"]
     elif "exponentialBuckets" in options:
@@ -721,7 +746,7 @@ def backend_stage_metrics(telemetry, revisions, start, end):
         active[minute] += instances
         observed_revisions.setdefault(minute, set()).add(resource["revision_name"])
 
-    edge_requests, edge_errors = Counter(), Counter()
+    edge_requests, edge_errors, edge_throttled = Counter(), Counter(), Counter()
     for minute, _, metric, point in backend_points(
         telemetry,
         "loadbalancing.googleapis.com/https/request_count",
@@ -735,7 +760,9 @@ def backend_stage_metrics(telemetry, revisions, start, end):
             raise ValueError("invalid_backend_edge_count")
         edge_requests[minute] += requests
         status = int(metric["response_code"])
-        if status == 429 or 500 <= status < 600:
+        if status == 429:
+            edge_throttled[minute] += requests
+        elif 500 <= status < 600:
             edge_errors[minute] += requests
 
     return [
@@ -747,6 +774,7 @@ def backend_stage_metrics(telemetry, revisions, start, end):
             active[minute],
             observed_revisions.get(minute, set()),
             Population(edge_requests[minute], edge_errors[minute], 0),
+            edge_throttled[minute],
         )
         for minute in range(start + 60, end + 1, 60)
     ]
@@ -755,33 +783,57 @@ def backend_stage_metrics(telemetry, revisions, start, end):
 class BackendStageGuard:
     """Score exact post-convergence minutes using the saved pre-move baseline."""
 
-    def __init__(self, telemetry_factory, candidate, donor, inverse):
+    def __init__(self, telemetry_factory, candidate, donor, inverse, sleep=time.sleep):
         self.telemetry_factory = telemetry_factory
+        self.sleep = sleep
         self.candidate = candidate
         self.donor = donor
         self.inverse = set(inverse)
         self.policy = policy_for("backend")
         self.baseline = None
+        self.throttle = deque(maxlen=STAGE_THROTTLE_MINUTES)
 
     def read(self, revisions, start, end):
-        return backend_stage_metrics(self.telemetry_factory(), revisions, int(start.timestamp()), int(end.timestamp()))
+        # An incomplete answer says nothing about the candidate. Monitoring gave one
+        # 4.5 minutes after a minute closed and a whole one on the next read.
+        for attempt in range(1, STAGE_READ_ATTEMPTS + 1):
+            try:
+                return backend_stage_metrics(
+                    self.telemetry_factory(), revisions, int(start.timestamp()), int(end.timestamp())
+                )
+            except ValueError as error:
+                if str(error) != "incomplete_backend_stage_metrics" or attempt == STAGE_READ_ATTEMPTS:
+                    raise
+                self.sleep(STAGE_READ_PAUSE_SECONDS)
 
     def capture(self, start, end):
-        ((arms, active, observed, edge),) = self.read((self.donor,), start, end)
-        if (
+        minutes = self.read((self.donor,), start, end)
+        if end - start != timedelta(minutes=STAGE_BASELINE_MINUTES) or any(
             not self.inverse <= observed
             or not 0 < active < BACKEND_ACTIVE_LIMIT
             or min(arms[self.donor][0], edge.requests) < self.policy["minimum_requests"]
+            for arms, active, observed, edge, _ in minutes
         ):
             raise RuntimeError("backend_stage_baseline_unproved")
-        self.baseline = arms[self.donor], active, edge
+        donor = tuple(sum(arms[self.donor][index] for arms, *_ in minutes) for index in range(3))
+        edge = Population(sum(row[3].requests for row in minutes), sum(row[3].errors for row in minutes), 0)
+        self.baseline = donor, minutes[-1][1], edge
+        self.throttle.clear()
+        self.throttle.extend((row[3].requests, row[4]) for row in minutes)
+
+    def exceeds(self, candidate, comparator, bar=None):
+        policy = self.policy if bar is None else dict(self.policy, relative_increase=STAGE_BARS[bar])
+        alpha = policy["alpha"] / STAGE_ALPHA_DIVISOR
+        return compare(Population(*candidate, 0), Population(*comparator, 0), policy, alpha)["verdict"] != "PASS"
 
     def score(self, traffic, start, end):
         revisions = (self.candidate, self.donor) if self.donor in traffic else (self.candidate,)
-        baseline, baseline_active, baseline_edge = self.baseline
-        for offset, (arms, active, observed, edge) in enumerate(self.read(revisions, start, end), 1):
+        (base_total, base_fast, base_errors), baseline_active, baseline_edge = self.baseline
+        for offset, (arms, active, observed, edge, throttled) in enumerate(self.read(revisions, start, end), 1):
             total, fast, errors = arms[self.candidate]
-            other_total, other_fast, other_errors = arms.get(self.donor, baseline)
+            other_total, other_fast, other_errors = arms.get(self.donor, self.baseline[0])
+            self.throttle.append((edge.requests, throttled))
+            window_requests, window_throttled = map(sum, zip(*self.throttle))
             report = {
                 "share": traffic[self.candidate],
                 "minute": int(start.timestamp()) + offset * 60,
@@ -793,6 +845,7 @@ class BackendStageGuard:
                 "comparator_errors": other_errors,
                 "edge_requests": edge.requests,
                 "edge_errors": edge.errors,
+                "edge_throttled": throttled,
                 "active_instances": active,
                 "extra_active_instance_minutes": max(0, active - baseline_active),
             }
@@ -800,16 +853,23 @@ class BackendStageGuard:
             if (
                 not set(traffic) <= observed
                 or not 0 < active < BACKEND_ACTIVE_LIMIT
-                or total < self.policy["minimum_requests"]
-                or fast * 100 < total * 99
-                or compare(
-                    Population(total, errors, 0),
-                    Population(other_total, other_errors, 0),
-                    self.policy,
-                    self.policy["alpha"],
-                )["verdict"]
-                != "PASS"
-                or compare(edge, baseline_edge, self.policy, self.policy["alpha"])["verdict"] != "PASS"
+                or min(total, edge.requests) < self.policy["minimum_requests"]
+                or errors > total * STAGE_CEILINGS["errors"]
+                or total - fast > total * STAGE_CEILINGS["slow"]
+                or edge.errors > edge.requests * STAGE_CEILINGS["edge"]
+                or window_throttled > window_requests * STAGE_THROTTLE_CEILING
+                # Against the donor arm of the same minute, while it has traffic.
+                or self.donor in arms
+                and (
+                    self.exceeds((total, errors), (other_total, other_errors))
+                    or self.exceeds((total, total - fast), (other_total, other_total - other_fast), "same_minute_slow")
+                )
+                # Against the pooled baseline, at every stage.
+                or self.exceeds((total, errors), (base_total, base_errors), "baseline_errors")
+                or self.exceeds((total, total - fast), (base_total, base_total - base_fast), "baseline_slow")
+                or self.exceeds(
+                    (edge.requests, edge.errors), (baseline_edge.requests, baseline_edge.errors), "baseline_edge"
+                )
             ):
                 raise RuntimeError("backend_stage_gate_failed")
 

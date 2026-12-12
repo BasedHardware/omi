@@ -13,16 +13,17 @@ import contextlib
 import base64
 import hashlib
 import json
+import re
 import secrets
 import time
 from typing import Any, Optional, cast
-from urllib.parse import urlencode, urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse, urlsplit
 
 import httpx
 
 from database import redis_db
 from models.app import ChatTool
-from utils.http_client import PINNED_FALLBACK_ERRORS, pinned_request, safe_request_targets_async
+from utils.http_client import PINNED_FALLBACK_ERRORS, UnsafeWebhookURLError, pinned_request, safe_request_targets_async
 from utils.log_sanitizer import sanitize
 import logging
 
@@ -31,6 +32,11 @@ logger = logging.getLogger(__name__)
 MCP_CLIENT_NAME = "Omi"
 MCP_CLIENT_VERSION = "1.0.0"
 MCP_PROTOCOL_VERSION = "2025-03-26"
+_MCP_POST_HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+
+
+class McpAuthenticationRequired(PermissionError):
+    """The MCP server refused to serve the request without authorization."""
 
 
 # ---------------------------------------------------------------------------
@@ -72,36 +78,92 @@ async def _pinned_stream(client: httpx.AsyncClient, url: str, headers: dict[str,
 # ---------------------------------------------------------------------------
 
 
-async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
-    """Discover OAuth authorization server metadata from an MCP server.
+_AUTH_SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server"
+_PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource"
+_RESOURCE_METADATA_PARAM = re.compile(r'(?:^|[\s,])resource_metadata\s*=\s*(?:"([^"]+)"|([^\s,]+))', re.I)
 
-    Checks /.well-known/oauth-authorization-server relative to the server origin.
-    Returns metadata dict or None if the server does not require OAuth.
-    """
-    parsed = urlparse(server_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-    metadata_url = urljoin(origin, "/.well-known/oauth-authorization-server")
+
+async def _get_metadata(client: httpx.AsyncClient, url: str) -> dict[str, Any]:
+    try:
+        # Follow redirects by hand so every hop is re-checked and pinned.
+        for _ in range(_MAX_METADATA_REDIRECTS + 1):
+            response = await pinned_request(client, "GET", url)
+            if response.is_redirect and response.headers.get("location"):
+                url = urljoin(url, response.headers["location"])
+                continue
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, dict):
+                    return data
+            break
+    except (httpx.HTTPError, httpx.InvalidURL, UnsafeWebhookURLError, ValueError):
+        pass
+    return {}
+
+
+async def _get_authorization_server_metadata(client: httpx.AsyncClient, url: str) -> Optional[dict[str, Any]]:
+    data = await _get_metadata(client, url)
+    for key in ("authorization_endpoint", "token_endpoint"):
+        if not isinstance(data.get(key), str) or not data[key]:
+            return None
+    return {
+        "authorization_endpoint": data["authorization_endpoint"],
+        "token_endpoint": data["token_endpoint"],
+        "registration_endpoint": data.get("registration_endpoint"),
+        "scopes_supported": data.get("scopes_supported", []),
+    }
+
+
+async def discover_oauth_metadata(server_url: str) -> Optional[dict[str, Any]]:
+    """Find authorization server metadata directly or via RFC 9728 discovery."""
+    try:
+        parsed = urlsplit(server_url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+    except ValueError:
+        return None
 
     async with httpx.AsyncClient(timeout=15.0) as client:
+        metadata = await _get_authorization_server_metadata(client, origin + _AUTH_SERVER_METADATA_PATH)
+        if metadata:
+            return metadata
+
         try:
-            # Follow redirects by hand so every hop is re-checked and pinned.
-            resp: Optional[httpx.Response] = None
-            for _ in range(_MAX_METADATA_REDIRECTS + 1):
-                resp = await pinned_request(client, "GET", metadata_url)
-                if resp.is_redirect and resp.headers.get("location"):
-                    metadata_url = urljoin(metadata_url, resp.headers["location"])
-                    continue
-                break
-            if resp is not None and resp.status_code == 200:
-                data = resp.json()
-                return {
-                    "authorization_endpoint": data.get("authorization_endpoint"),
-                    "token_endpoint": data.get("token_endpoint"),
-                    "registration_endpoint": data.get("registration_endpoint"),
-                    "scopes_supported": data.get("scopes_supported", []),
-                }
-        except Exception:
-            pass
+            response = await pinned_request(
+                client, "POST", server_url, json=_initialize_request(), headers=_MCP_POST_HEADERS
+            )
+        except (httpx.HTTPError, httpx.InvalidURL, UnsafeWebhookURLError, ValueError):
+            return None
+
+        challenge = response.headers.get("www-authenticate", "") if response.status_code in (401, 403) else ""
+        match = _RESOURCE_METADATA_PARAM.search(challenge)
+        if match:
+            resource_urls = [match.group(1) or match.group(2)]
+        else:
+            resource_url = origin + _PROTECTED_RESOURCE_METADATA_PATH
+            resource_urls = list(dict.fromkeys((resource_url + parsed.path.rstrip("/"), resource_url)))
+
+        for resource_url in resource_urls:
+            resource = await _get_metadata(client, resource_url)
+            issuers = resource.get("authorization_servers")
+            if not isinstance(issuers, list) or not issuers or not isinstance(issuers[0], str):
+                continue
+            try:
+                issuer = urlsplit(issuers[0])
+            except ValueError:
+                continue
+            if not issuer.netloc:
+                continue
+            issuer_origin = f"{issuer.scheme}://{issuer.netloc}"
+            issuer_path = issuer.path.rstrip("/")
+            for metadata_url in dict.fromkeys(
+                (
+                    issuer_origin + _AUTH_SERVER_METADATA_PATH + issuer_path,
+                    issuer_origin + issuer_path + _AUTH_SERVER_METADATA_PATH,
+                )
+            ):
+                metadata = await _get_authorization_server_metadata(client, metadata_url)
+                if metadata:
+                    return metadata
     return None
 
 
@@ -252,6 +314,18 @@ def _jsonrpc_request(
     return msg
 
 
+def _initialize_request() -> dict[str, Any]:
+    return _jsonrpc_request(
+        "initialize",
+        params={
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": MCP_CLIENT_NAME, "version": MCP_CLIENT_VERSION},
+        },
+        req_id=1,
+    )
+
+
 def _resolve_mcp_url(server_url: str) -> list[str]:
     """Return a list of candidate URLs to try for an MCP server.
 
@@ -280,10 +354,7 @@ async def _mcp_post(
     Returns (response_dict, session_id). The session_id may be updated from the
     Mcp-Session-Id response header and should be passed to subsequent requests.
     """
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-    }
+    headers = dict(_MCP_POST_HEADERS)
     if access_token:
         headers["Authorization"] = f"Bearer {access_token}"
     if session_id:
@@ -293,7 +364,10 @@ async def _mcp_post(
         resp = await pinned_request(client, "POST", server_url, json=payload, headers=headers)
 
         if resp.status_code == 401:
-            raise PermissionError("MCP server returned 401 Unauthorized")
+            raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
+
+        if resp.status_code == 403:
+            resp.raise_for_status()
 
         # Capture session ID from response
         new_session_id = resp.headers.get("mcp-session-id", session_id)
@@ -380,7 +454,7 @@ async def _sse_send_and_receive_inner(
     ) as client:
         async with _pinned_stream(client, sse_url, headers) as stream:
             if stream.status_code == 401:
-                raise PermissionError("MCP server returned 401 Unauthorized")
+                raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:
                 await stream.aread()
                 raise httpx.HTTPStatusError(
@@ -425,6 +499,8 @@ async def _sse_send_and_receive_inner(
                                 post_response = await pinned_request(
                                     client, "POST", post_endpoint, json=payload, headers=post_headers
                                 )
+                                if post_response.status_code in (401, 403):
+                                    post_response.raise_for_status()
                                 if 300 <= post_response.status_code < 400:
                                     raise httpx.HTTPStatusError(
                                         f'SSE endpoint redirected with {post_response.status_code}',
@@ -457,15 +533,7 @@ async def _discover_tools_via_sse(sse_url: str, access_token: Optional[str] = No
     Sends initialize + notifications/initialized + tools/list via SSE and returns
     the raw tool dicts from the server.
     """
-    init_req = _jsonrpc_request(
-        "initialize",
-        params={
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": MCP_CLIENT_NAME, "version": MCP_CLIENT_VERSION},
-        },
-        req_id=1,
-    )
+    init_req = _initialize_request()
     notif = _jsonrpc_request("notifications/initialized")
     tools_req = _jsonrpc_request("tools/list", params={}, req_id=2)
 
@@ -493,15 +561,7 @@ async def _call_tool_via_sse(
     access_token: Optional[str] = None,
 ) -> dict[str, Any]:
     """Call an MCP tool using SSE transport. Returns the JSON-RPC response dict."""
-    init_req = _jsonrpc_request(
-        "initialize",
-        params={
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": MCP_CLIENT_NAME, "version": MCP_CLIENT_VERSION},
-        },
-        req_id=1,
-    )
+    init_req = _initialize_request()
     notif = _jsonrpc_request("notifications/initialized")
     call_req = _jsonrpc_request(
         "tools/call",
@@ -533,6 +593,7 @@ async def discover_mcp_tools(server_url: str, access_token: Optional[str] = None
     """
     candidates = _resolve_mcp_url(server_url)
     errors: list[str] = []
+    auth_required = False
 
     # --- Attempt 1: Streamable HTTP transport ---
     for url in candidates:
@@ -552,6 +613,9 @@ async def discover_mcp_tools(server_url: str, access_token: Optional[str] = None
             return _build_chat_tools(mcp_tools, url, transport="streamable_http")
         except Exception as e:
             logger.error(f"[MCP Discovery] Streamable HTTP failed at {url}: {e}")
+            auth_required |= isinstance(e, McpAuthenticationRequired) or (
+                isinstance(e, httpx.HTTPStatusError) and e.response.status_code in (401, 403)
+            )
             errors.append(f"HTTP {url}: {e}")
             continue
 
@@ -568,8 +632,14 @@ async def discover_mcp_tools(server_url: str, access_token: Optional[str] = None
             return _build_chat_tools(mcp_tools, url, transport="sse")
         except Exception as e:
             logger.error(f"[MCP Discovery] SSE failed at {url}: {e}")
+            auth_required |= isinstance(e, McpAuthenticationRequired) or (
+                isinstance(e, httpx.HTTPStatusError) and e.response.status_code in (401, 403)
+            )
             errors.append(f"SSE {url}: {e}")
             continue
+
+    if auth_required:
+        raise McpAuthenticationRequired("MCP server requires authentication")
 
     error_summary = "; ".join(errors)
     raise Exception(f"Failed to discover tools at {server_url}. Tried: {error_summary}")
@@ -621,15 +691,7 @@ async def _initialize_session(server_url: str, access_token: Optional[str] = Non
 
     Returns the session_id to use for subsequent requests.
     """
-    init_req = _jsonrpc_request(
-        "initialize",
-        params={
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": MCP_CLIENT_NAME, "version": MCP_CLIENT_VERSION},
-        },
-        req_id=1,
-    )
+    init_req = _initialize_request()
     _, session_id = await _mcp_post(server_url, init_req, access_token)
 
     notif = _jsonrpc_request("notifications/initialized")

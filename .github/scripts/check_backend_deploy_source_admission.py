@@ -40,7 +40,7 @@ AUTO_SOURCE_ADMISSION_CONDITION = "\n".join(
 MANUAL_DEPLOY_CONDITION = "\n".join(
     (
         "github.ref == 'refs/heads/main' &&",
-        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
+        "(github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')",
     )
 )
 MANUAL_TRAFFIC_REPAIR_CONDITION = "\n".join(
@@ -60,18 +60,7 @@ _MANUAL_ADMITTED_JOB_CONDITION = "\n".join(
         "(needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')",
     )
 )
-# SCA-3120: the stack deploy job never runs for the explicit projection pump selection;
-# deploy-projection-pump owns that singleton under the same admission jobs.
-MANUAL_DEPLOY_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION.replace(
-    "github.event.inputs.mode == 'deploy' &&",
-    "github.event.inputs.mode == 'deploy' &&\ngithub.event.inputs.cloud_run_service != 'backend-projection-pump' &&",
-)
-MANUAL_PROJECTION_PUMP_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION.replace(
-    "github.event.inputs.mode == 'deploy' &&",
-    "github.event.inputs.mode == 'deploy' &&\n"
-    "github.event.inputs.environment == 'prod' &&\n"
-    "github.event.inputs.cloud_run_service == 'backend-projection-pump' &&",
-)
+MANUAL_DEPLOY_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION
 MANUAL_BUILD_ONLY_JOB_CONDITION = _MANUAL_ADMITTED_JOB_CONDITION.replace(
     "github.event.inputs.mode == 'deploy' &&", "github.event.inputs.mode == 'build-only' &&"
 ).replace("always() &&", "always() && !cancelled() &&", 1)
@@ -740,7 +729,6 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         )
         if folded_job_condition(deploy_job) != MANUAL_DEPLOY_JOB_CONDITION:
             errors.append("manual deployment must gate break-glass deploys on a successful audit record")
-        # Scoped to the deploy job: the projection pump job carries the same line (SCA-3120).
         require_fragment(
             errors,
             deploy_job,
@@ -749,27 +737,8 @@ def validate_manual_workflow(text: str, root: Path = ROOT) -> list[str]:
         )
         if contract.count('--commit-sha "${{ inputs.admitted_sha }}"') != 3:
             errors.append("manual deployment must bind every release vector to the admitted SHA")
-    pump_job = mapping_block(text, "deploy-projection-pump", 2)
-    if pump_job is None:
-        errors.append("manual backend deploy is missing its projection pump deployment job")
-    else:
-        require_fragment(
-            errors,
-            pump_job,
-            MANUAL_DEPLOY_JOB_NEEDS,
-            "projection pump deployment must depend on production-boundary validation, source admission, and break-glass audit",
-        )
-        if folded_job_condition(pump_job) != MANUAL_PROJECTION_PUMP_JOB_CONDITION:
-            errors.append(
-                "projection pump deployment must run only for an admitted prod backend-projection-pump selection"
-            )
-        require_fragment(
-            errors,
-            pump_job,
-            f"admitted_sha: {MANUAL_ADMITTED_SHA}",
-            "projection pump deployment must pass the admitted SHA to its composite action",
-        )
     errors.extend(validate_manual_build_only_job(text))
+    errors.extend(validate_listend_publish_job(text))
     errors.extend(validate_workerd_publish_job(text))
     errors.extend(validate_workerd_helm_job(text))
     return errors
@@ -851,6 +820,36 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:
             errors.append(f"workerd helm must not touch Cloud Run: {fragment}")
+    return errors
+
+
+def validate_listend_publish_job(text: str) -> list[str]:
+    job = mapping_block(text, "publish-listend", 2)
+    if job is None:
+        return ["manual backend workflow is missing its listend image-only job"]
+
+    errors: list[str] = []
+    condition = "\n".join((
+        "github.ref == 'refs/heads/main' &&",
+        "inputs.mode == 'listend-image-only' &&",
+        "inputs.environment == 'prod' &&",
+        "needs.firestore_readiness.outputs.break_glass == 'false'",
+    ))
+    if folded_job_condition(job) != condition:
+        errors.append("listend publish must run only for the normal admitted main-ref production image-only mode")
+    for fragment in (
+        "needs: [validate-production-boundary, firestore_readiness]",
+        MANUAL_BUILD_ONLY_ADMITTED_CHECKOUT,
+        f"ADMITTED_SHA: {MANUAL_ADMITTED_SHA}",
+        "environment: prod",
+        'repository="gcr.io/based-hardware/listend"',
+        "--file backend-go/Dockerfile.listend .",
+        '--platform linux/amd64 --label "org.opencontainers.image.revision=$ADMITTED_SHA"',
+    ):
+        require_fragment(errors, job, fragment, f"listend publish must retain {fragment}")
+    for fragment in MANUAL_BUILD_ONLY_FORBIDDEN:
+        if fragment in job:
+            errors.append(f"listend publish must not touch a serving surface: {fragment}")
     return errors
 
 

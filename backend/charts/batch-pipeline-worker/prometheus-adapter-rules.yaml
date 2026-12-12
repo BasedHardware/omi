@@ -57,6 +57,26 @@ external:
           )
         ) == 3
       )
+  # Shadow only. Sum one complete scrape before deduplicating jobs or overlapping leaders.
+  - seriesQuery: 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}'
+    resources:
+      overrides:
+        namespace: {resource: namespace}
+    name:
+      matches: '^omi_batch_pipeline_claimable_ready_units$'
+      as: omi_batch_pipeline_claimable_ready_units
+    metricsQuery: |-
+      max by (namespace, worker_release) (
+        sum without (priority) (
+          omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+        )
+        and
+        (count without (priority) (
+          omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+        ) == 3)
+        and
+        (time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60)
+      )
   # Demand for the exclusive GPU chain: fleet worker_flight busy seconds per
   # second. The HPA sizes on workers being productively busy, so a claim-chain
   # wedge (units ready but unleasable) no longer buys idle replicas, while real

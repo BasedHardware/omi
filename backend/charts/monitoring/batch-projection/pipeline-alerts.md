@@ -32,10 +32,10 @@ custody-wait **proxy**; that byte class stopped occurring when the wait body mov
 `noDataState: OK` kept it green. Route plus status on the unsampled request log is the predicate now; polling
 requests stay out of scope. `out-t8.md` gives the size-class attribution but does not contain a literal full filter or an explicit contention service list. We
 scope contention to backend-sync, backend-sync-backfill and backend-integration. The paired owner-drain
-metrics cover those serving services plus backend-projection-pump, preserving the claim_busy numerator and
-turn denominator scope and the existing metric names/queries. This filter extension requires a separately
-approved reconciler apply, readback to MATCH and new service-scoped ingestion evidence; it does not backfill
-pump history. Contention matches textPayload or jsonPayload.message. Verify counts with the exact
+metrics cover the same serving services (the retired backend-projection-pump was dropped 2026-12-09),
+preserving the claim_busy numerator and turn denominator scope and the existing metric names/queries. A
+filter change requires a separately approved reconciler apply and readback to MATCH; it does not rewrite
+history. Contention matches textPayload or jsonPayload.message. Verify counts with the exact
 committed filter in one-minute buckets; counts are log entries, not unique failed transactions.
 
 Main exposes no owner-drain GMP counters. The authoritative existing line is:
@@ -234,6 +234,8 @@ Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay end
 Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,431 qualified minutes in one episode. Reduce the live 4h repeat to 24h. The replay estimates up to six notifications at 4h versus one at 24h for this sustained breach. Owner: two-lane-lead. Review/expiry: 2026-12-08.
 
 ### `omi-pipeline-projection-drain-stall`
+
+**Paused in source 2026-12-09 (SCA-7910, David Zhang).** The projection pump is off by design, and the rule's progress inputs (`omi_pipeline_owner_drain_advanced`, `omi_pipeline_owner_drain_claim_busy` from `log-metrics.json`) were never created in prod, so it paged daily on 173 unchanged rows. It returns with the pump, after those two log metrics are created; the reason is also its `admission_holds` entry. History:
 
 Unpause with the scoped production apply (SCA-2116, R14). Counts-only replay ending 2026-12-01T12:55Z: 1,426 qualified minutes in one episode. Keep the live 24h repeat. The replay estimates one notification for this sustained breach. Owner: omi-pipeline. Review/expiry: 2026-12-08.
 

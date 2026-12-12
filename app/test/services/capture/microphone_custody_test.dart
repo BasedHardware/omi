@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
@@ -52,6 +54,131 @@ class _Vad implements MobileBatchVad {
 }
 
 void main() {
+  const phone = CustomSttConfig(provider: SttProvider.onDeviceWhisper, sendRawAudioToOmi: false);
+
+  test('offline mic protects the first frame and separates local audio across rapid switches', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-offline-route-');
+    final input = _Input();
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner', 'customSttConfig': jsonEncode(phone.toJson())},
+      initiallyConnected: false,
+      microphoneInput: () => input,
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    await world.controller.startPhoneMic();
+    input.frame(0);
+    await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    await world.controller.onTranscriptionSettingsChanged();
+    input.frame(160);
+    await SharedPreferencesUtil().saveCustomSttConfig(phone);
+    input.frame(320);
+    await world.controller.onTranscriptionSettingsChanged();
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => (w.micSampleStart, w.totalFrames, w.capturedOnDeviceOnly)),
+        unorderedEquals([(0, 1, true), (160, 1, false), (320, 1, true)]));
+    expect(world.sockets, isEmpty);
+  });
+
+  test('a failed live index seal keeps the mic local and retry preserves audio arriving during the cut', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-route-retry-');
+    final input = _Input();
+    final indexing = Completer<void>();
+    final release = Completer<void>();
+    var failWrite = false;
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner', 'customSttConfig': jsonEncode(phone.toJson())},
+      microphoneInput: () => input,
+      phonePersistWals: (rows) async {
+        if (failWrite) {
+          if (!indexing.isCompleted) indexing.complete();
+          await release.future;
+          throw const FileSystemException('disk full');
+        }
+        await WalFileManager.saveWals(rows);
+      },
+    );
+    addTearDown(() async {
+      failWrite = false;
+      if (!release.isCompleted) release.complete();
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    await world.controller.startPhoneMic();
+    input.frame(0);
+    failWrite = true;
+    final prefs = SharedPreferencesUtil();
+    final saving =
+        expectLater(prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig), throwsA(isA<FileSystemException>()));
+    await indexing.future.timeout(const Duration(seconds: 5));
+    expect(prefs.onDeviceSttSelected, isTrue);
+    input.frame(160);
+    release.complete();
+    await saving;
+    expect(prefs.onDeviceSttSelected, isTrue);
+    expect(world.sockets, hasLength(1));
+    expect(world.socket!.sentBinary, hasLength(2));
+
+    failWrite = false;
+    await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
+    await world.controller.onTranscriptionSettingsChanged();
+    expect(world.socket!.sentBinary, isEmpty);
+    input.frame(320);
+    expect(world.socket!.sentBinary, hasLength(1));
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => (w.micSampleStart, w.totalFrames, w.capturedOnDeviceOnly)),
+        unorderedEquals([(0, 1, true), (160, 1, true), (320, 1, false)]));
+  });
+
+  test('the old cloud socket and Standard batch cannot take frames after a phone choice', () async {
+    final directory = await Directory.systemTemp.createTemp('mic-live-route-');
+    final input = _Input();
+    final world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: () => input,
+    );
+    addTearDown(() async {
+      await world.dispose();
+      await directory.delete(recursive: true);
+    });
+    final buffer = MobileBatchBuffer(directory: directory, publish: (_) async {});
+    final lane = MobileStandardBatch(
+        buffer: buffer,
+        loadVad: () async => _Vad(),
+        freeDiskBytes: () async => 1 << 40,
+        visibility: ListenClientState.instance..resetForTest(),
+        ownerUid: () => SharedPreferencesUtil().uid,
+        now: DateTime.now);
+    world.controller.installMobileStandardBatch(lane);
+    await world.controller.startPhoneMic();
+    final cloud = world.socket!;
+    input.frame(0);
+    expect(cloud.sentBinary, hasLength(1));
+    await SharedPreferencesUtil().saveCustomSttConfig(phone);
+    input.frame(160);
+    expect(cloud.sentBinary, hasLength(1));
+    cloud.emitServerMessage('{"type":"service_status","status":"ready","mobile_standard_batch":true}');
+    await lane.pendingInitialization;
+    expect(lane.eligible, isTrue);
+    input.frame(320);
+    expect(buffer.hasFrames, isFalse);
+    await world.controller.onTranscriptionSettingsChanged();
+    input.frame(480);
+    expect(world.socket!.sentBinary, hasLength(1));
+    expect(world.controller.transcribingOnPhone, isTrue);
+    await world.controller.stopPhoneMic();
+    final rows = await WalFileManager.loadIndexedWals();
+    expect(rows.map((w) => (w.micSampleStart, w.totalFrames, w.capturedOnDeviceOnly)),
+        unorderedEquals([(0, 1, false), (160, 3, true)]));
+  });
+
   for (final restart in [false, true]) {
     test('accepted deletion removes the open phone batch and preserves other owners (restart: $restart)', () async {
       final directory = await Directory.systemTemp.createTemp('mic-deletion-');

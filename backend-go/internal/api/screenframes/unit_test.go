@@ -1,0 +1,99 @@
+package screenframes
+
+import (
+	"bytes"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+)
+
+func TestUnitMountsDirectRoutes(t *testing.T) {
+	t.Parallel()
+	unit := Unit(Ports{})
+	if _, err := apitest.Mount(unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(unit.Routes) != 17 {
+		t.Fatalf("mounted %d direct routes, want 17", len(unit.Routes))
+	}
+	for _, route := range unit.Routes {
+		if strings.Contains(route.Pattern, "adjudications") {
+			t.Fatal("the privacy judge must remain on Python")
+		}
+		if strings.Contains(route.Pattern, "/shared/") != (route.Policy.Deletion == apix.GateNone) {
+			t.Fatalf("%s %s: unexpected deletion policy", route.Method, route.Pattern)
+		}
+	}
+}
+
+func TestSummaryLookaheadAndUnknownDeviceCoverage(t *testing.T) {
+	t.Parallel()
+	rows := make([]ActivityRow, summaryLimit+1)
+	for i := range summaryLimit {
+		rows[i] = ActivityRow{"timestamp": "2026-12-10 01:00:00.000", "appName": "Example", "windowTitle": "One"}
+	}
+	rows[summaryLimit] = ActivityRow{"timestamp": "2026-12-10 23:59:59.999", "appName": "Lookahead"}
+	got := summarize(rows)
+	if !got.Coverage.Truncated || got.Total != summaryLimit || len(got.Apps) != 1 ||
+		got.Apps["Example"].Count != summaryLimit || len(got.Apps["Example"].Titles) != 1 {
+		t.Fatalf("unexpected lookahead results: %+v", got)
+	}
+	if len(got.Coverage.Devices) != 1 || got.Coverage.Devices[0].ID != "unknown" ||
+		got.Coverage.Devices[0].SyncedThrough != nil || got.Coverage.Last != rows[0]["timestamp"] {
+		t.Fatalf("unexpected observation coverage: %+v", got.Coverage)
+	}
+}
+
+func TestCanonicalImageVerifiesAndBoundsDecoding(t *testing.T) {
+	t.Parallel()
+	if _, err := canonicalImage([]byte("not an image")); err == nil || err.Status != http.StatusUnsupportedMediaType {
+		t.Fatalf("invalid image returned %v", err)
+	}
+	var pngData bytes.Buffer
+	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2400, 4))); err != nil {
+		t.Fatal(err)
+	}
+	buf, refusal := canonicalImage(pngData.Bytes())
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(buf))
+	if err != nil || cfg.Width != 1920 || cfg.Height < 1 {
+		t.Fatalf("canonical jpeg = %#v, %v", cfg, err)
+	}
+}
+
+func TestTimestampNormalizationUsesUTCAndFloorsMilliseconds(t *testing.T) {
+	t.Parallel()
+	got, ok := normalizeTimestamp("2026-12-11T00:02:05.999891+01:00")
+	if !ok || got != "2026-12-10 23:02:05.999" {
+		t.Fatalf("normalized timestamp = %q, %t", got, ok)
+	}
+}
+
+func TestSyncRowPythonAliases(t *testing.T) {
+	t.Parallel()
+	req, err := decodeSync(apix.Input{Body: []byte(`{"rows":[
+		{"id":7,"timestamp":"2026-12-11","app_name":"Editor","window_title":"Doc","ocr_text":"Text",
+		 "client_device_id":"mac","device_name":"Laptop","capture_eligible":true},
+		{"id":8,"timestamp":"2026-12-11","appName":"Browser","app_name":"ignored","captureEligible":false,"capture_eligible":true}
+	]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, _, _ := prepareActivity(req)
+	row := docs["mac-7"]
+	if row["appName"] != "Editor" || row["windowTitle"] != "Doc" || row["ocrText"] != "Text" ||
+		row["deviceName"] != "Laptop" || row["captureEligible"] != true {
+		t.Fatalf("field names lost during sync: %v", row)
+	}
+	if docs["8"]["appName"] != "Browser" || docs["8"]["captureEligible"] != false {
+		t.Fatal("camelCase aliases must win even for false")
+	}
+}

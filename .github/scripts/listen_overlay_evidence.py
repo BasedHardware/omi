@@ -367,6 +367,7 @@ REQUIRED_LISTEN_ANCESTORS = (
     '786756540c9dcbb5b0aafab91e8945ef164b6658',
     'dae68540142ce5da252f54ad18f408b386cdcc45',
 )
+RECONNECT_ACTIVATION = '7dbac4f66e69d1da18ab230ba2a4de36a5a7d8bc'
 IMAGE_PATH = '/spec/template/spec/containers/0/image'
 
 
@@ -380,8 +381,7 @@ def image_only_manifest(previous, old_image, new_image):
     target = deployments[0]
     expected = copy.deepcopy(original)
     primary = expected[target]['spec']['template']['spec']['containers'][0]
-    require(primary['name'] == 'backend-listen' and primary['image'] == old_image
-            and 'LISTEN_BATCH_RECONNECT_ENABLED' not in env(primary), 'image_only_predecessor')
+    require(primary['name'] == 'backend-listen' and primary['image'] == old_image, 'image_only_predecessor')
     primary['image'] = new_image
     line = re.compile(r'^([ \t]*image:[ \t]*)(["\']?)' + re.escape(old_image) + r'\2([ \t]*)$', re.M)
     rendered, count = line.subn(lambda match: match[1] + match[2] + new_image + match[2] + match[3], previous)
@@ -392,8 +392,7 @@ def image_only_manifest(previous, old_image, new_image):
 def image_only_patch(live, old_image, new_image):
     meta = version(live)
     containers_ = live['spec']['template']['spec']['containers']
-    require(containers_[0]['name'] == 'backend-listen' and containers_[0]['image'] == old_image
-            and 'LISTEN_BATCH_RECONNECT_ENABLED' not in env(containers_[0]), 'image_only_live_predecessor')
+    require(containers_[0]['name'] == 'backend-listen' and containers_[0]['image'] == old_image, 'image_only_live_predecessor')
     return [
         {'op': 'test', 'path': '/metadata/uid', 'value': meta['uid']},
         {'op': 'test', 'path': '/metadata/resourceVersion', 'value': meta['resourceVersion']},
@@ -402,14 +401,23 @@ def image_only_patch(live, old_image, new_image):
     ]
 
 
-def image_only_plan(reader, revision, old_image, new_image, *, attestation=None, rollback=False, forward_only=False):
+def image_only_plan(reader, revision, old_image, new_image, *, attestation=None, rollback=False,
+                    forward_source=None, root=Path('.')):
     require(release_revision(reader) == revision, 'reference_revision_mismatch')
     previous = reader.run(['helm', '-n', NS, 'get', 'manifest', TARGET, '--revision', str(revision)]).decode()
     installed = documents(previous)
     targets = [key for key in installed if key[1] == 'Deployment' and key[3] == TARGET]
     require(len(targets) == 1, 'deployment_coverage')
     target = targets[0]
-    installed_image = installed[target]['spec']['template']['spec']['containers'][0]['image']
+    primary = installed[target]['spec']['template']['spec']['containers'][0]
+    installed_image = primary['image']
+    if 'LISTEN_BATCH_RECONNECT_ENABLED' in env(primary):
+        require(forward_source is not None, 'image_only_predecessor')
+        try:
+            reader.run(['git', '-C', str(root), 'merge-base', '--is-ancestor',
+                        RECONNECT_ACTIVATION, forward_source])
+        except Refused:
+            raise Refused('image_only_reconnect_ancestry') from None
     if attestation is not None:
         reference = attestation['from']
         forward = old_image if rollback else new_image
@@ -425,7 +433,7 @@ def image_only_plan(reader, revision, old_image, new_image, *, attestation=None,
         rendered, desired, _ = image_only_manifest(previous, old_image, new_image)
     else:
         # A rollback restores the stored image; Helm history did not move.
-        require(not forward_only and installed_image == new_image, 'image_only_predecessor')
+        require(forward_source is None and installed_image == new_image, 'image_only_predecessor')
         rolled, _, _ = image_only_manifest(previous, new_image, old_image)
         previous, rendered, desired = rolled, previous, installed
     live = reader.reference_objects(sorted(desired))
@@ -590,7 +598,7 @@ def apply_ordinary_image_only(reader, environ, intent):
     require(intent['source_sha'] == environ['BACKEND_LISTEN_SOURCE_SHA'], 'image_only_source')
     admit_ordinary_digest(reader, intent, Path('.'))
     command, expected, _, _, observed_proof = image_only_plan(
-        reader, intent['revision'], proof['before'], image, forward_only=True)
+        reader, intent['revision'], proof['before'], image, forward_source=intent['source_sha'])
     require(proof == observed_proof, 'image_only_proof_changed')
     require(not 13 <= time.gmtime().tm_hour < 22, 'image_only_peak')
     observed = json_read(reader.run(command))
@@ -1031,16 +1039,17 @@ def produce(request, reader, environ, root, private_file, overrides, now):
     require(actual_bindings['cluster_context'] == 'gke_based-hardware_us-central1_prod-omi-gke', 'cluster_binding')
     event = json_read(Path(environ['GITHUB_EVENT_PATH']).read_bytes())
     inputs = event.get('inputs', {})
-    require(inputs.get('mode') == 'evidence' and inputs.get('environment') == 'prod'
-            and str(inputs.get('break_glass_lock', 'false')) == 'false'
-            and inputs.get('evidence_request_id') == request['request_id']
-            and inputs.get('expected_sha') == request['candidate_sha']
-            and inputs.get('image_tag') == request['image_tag']
-            and not inputs.get('listen_edge_image_digest') and not inputs.get('helm_revision'), 'dispatch_binding')
-    require(inputs.get('control_sha', '') == ''
-            and {k: v for k, v in inputs.items()
-                 if not k.startswith('evidence_') and k not in ('control_sha', 'image_reference')}
-            == request['dispatch_inputs'],
+    require(isinstance(inputs, dict), 'dispatch_binding')
+    bound_inputs = request['dispatch_inputs']
+    extra_inputs = {'evidence_request_id', 'evidence_request', 'control_sha', 'image_reference'}
+    require(inputs.keys() <= bound_inputs.keys() | extra_inputs, 'dispatch_binding')
+    # GitHub can omit blank inputs or serialize them as null.
+    inputs = {key: '' if value is None else value for key, value in inputs.items()}
+    if inputs.get('break_glass_lock') is False:
+        inputs['break_glass_lock'] = 'false'
+    require(inputs.get('evidence_request_id') == request['request_id']
+            and inputs.get('control_sha', '') == ''
+            and {key: inputs.get(key, '') for key in bound_inputs} == bound_inputs,
             'dispatch_binding')
     # The digest input rides beside the bound inputs: blank, or exactly the image this request names.
     require(inputs.get('image_reference', '') in ('', request['image']), 'dispatch_binding')
@@ -1088,7 +1097,8 @@ def produce(request, reader, environ, root, private_file, overrides, now):
         before, after = ((attestation['from'], request['image']) if attestation is not None else
                          (request['image_only_from'], request['image']))
         _, _, desired, live, proof = image_only_plan(
-            reader, reference_revision, before, after, attestation=attestation)
+            reader, reference_revision, before, after, attestation=attestation,
+            forward_source=image_source if attestation is None else None, root=root)
         deployment = next(live[key] for key in live if key[1] == 'Deployment')
         require_private_references(containers(deployment)['containers/backend-listen'],
                                    private_spec['keys'], private_spec['secretName'])

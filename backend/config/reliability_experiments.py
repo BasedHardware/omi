@@ -37,6 +37,8 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 BATCH_SCAN_PACE_FLAG_KEY = 'batch_scan_pace'
+BATCH_CLEANUP_PACE_FLAG_KEY = 'batch_cleanup_pace'
+BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY = 'batch_result_attach_retirement'
 END_LOCK_PRIORITY_FLAG_KEY = 'end_lock_priority'
 BATCH_FOLLOWUP_RECENT_READ_FLAG_KEY = 'batch_followup_recent_read'
 BATCH_FOLLOWUP_PUSH_FLAG_KEY = 'batch_followup_push'
@@ -54,9 +56,14 @@ OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
 PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
+GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
+    BATCH_RESULT_ATTACH_RETIREMENT_FLAG_KEY: (
+        'Bind staged Python results to their object generation and retire the reservation at attach. '
+        'Off, new attachments leave result reservations to the staging reaper.'
+    ),
     RECEIPT_LONG_POLL_FLAG_KEY: (
         'POST /v2/sync-local-files/receipts/wait exists: a client waits up to 20 s on several upload jobs and '
         'gets the finished ones together. Finished legacy and batch jobs leave a one-hour Redis note before '
@@ -295,6 +302,14 @@ EXPERIMENTS = {
         'admission, not after it, and its capture clock is not flagged untrusted; the other units stay '
         'recent. The same pause applies. Off, every such upload is queued as recent, as before.'
     ),
+    BATCH_CLEANUP_PACE_FLAG_KEY: (
+        'Batch pipeline, finished-artifact cleanup (utils/batch_pipeline/cleanup_pace.py, SCA-8001): the rows per '
+        'second the serving maintenance leader may delete, one value for every account. It counts only when the '
+        'rule admits everyone, and the value is the payload: {"rows_per_second": N} with N from 0 to the shipped '
+        'keep-pace value, 0 stopping cleanup within one pass; or {"rows_per_second": N, "until": "<UTC time>"} with '
+        'N up to the ceiling until that time, at most 14 days ahead. Absent, below 100 %, unreadable, malformed, '
+        'expired or out of bounds: the shipped keep-pace value. Nothing durable depends on the value.'
+    ),
     SPEECH_FIRST_LID_FLAG_KEY: (
         'Native-record language proof hears speech, not silence (utils/batch_pipeline/record_language.py). Each 30 s '
         'window with less than 1 s of strict-VAD speech is skipped instead of probed, so a silent stretch can no '
@@ -370,6 +385,15 @@ EXPERIMENTS = {
         'owner\'s pending units per such page or read by id, and one bounded read of the owner\'s recent '
         'conversations only when a stretch qualifies. Nothing is stored. Off, nothing is read and Home shows '
         'nothing for that audio until its transcript lands.'
+    ),
+    GPU_PAST_HELD_HEAD_FLAG_KEY: (
+        'Batch merge (utils/batch_pipeline/merge.py). When an owner\'s merge head is a ready vendor-route result '
+        'held as provider backlog, a ready GPU result behind it that has been ready for the head wait (60 s) '
+        'commits past it. Every earlier pending row is read again in the commit transaction and must be dead or '
+        'held provider backlog, as for the dead-head bypass. Fresh work keeps its first turn, and the catch-up '
+        'depth hold, record siblings, the engine pin and the privacy fence still decide. The passed rows keep '
+        'their places and append later as late_capture. Off, GPU results wait behind a held head until the head '
+        'itself is released.'
     ),
 }
 

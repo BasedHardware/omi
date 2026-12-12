@@ -46,5 +46,5 @@ def test_sync_vad_cache_ttl_is_registered_as_nonsecret_config_and_documented():
     assert 'VAD_CACHE_TTL_SECONDS=86400' in env_template
     registry = (REPOSITORY_ROOT / 'backend/docs/feature-flag-registry.md').read_text()
     assert '| `VAD_CACHE_TTL_SECONDS` |' in registry
-    pipeline_docs = (REPOSITORY_ROOT / 'backend/docs/listen_pusher_pipeline.mdx').read_text()
+    pipeline_docs = (REPOSITORY_ROOT / 'backend/docs/listen_pusher_pipeline/sync-and-recovery.md').read_text()
     assert '`VAD_CACHE_TTL_SECONDS` is read when each cache entry is written' in pipeline_docs

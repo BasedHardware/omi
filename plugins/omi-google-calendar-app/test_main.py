@@ -133,6 +133,19 @@ class ListEventsInputTests(unittest.TestCase):
             result = asyncio.run(gcal.tool_list_events(request_with(body)))
         return result, api
 
+    def test_event_display_across_new_year(self):
+        for start, end, expected in (
+            ({"date": "2026-12-31"}, {"date": "2027-01-01"}, "All day on 2026-12-31"),
+            ({"date": "2026-12-31"}, {"date": "2027-01-03"}, "All day from 2026-12-31 to 2027-01-02"),
+            ({"dateTime": "2026-12-31T23:00:00Z"}, {"dateTime": "2027-01-01T00:00:00Z"},
+             "Dec 31, 2026 11:00 PM - 12:00 AM"),
+        ):
+            with self.subTest(end=end):
+                event = dict(EVENT, start=start, end=end)
+                result, _ = self.invoke({"uid": "u"}, {"items": [event]})
+                self.assertIsNone(result.error)
+                self.assertIn("  " + expected, result.result.splitlines())
+
     def assert_window(self, api, days, max_results):
         params = call_params(api)
         self.assertTrue(
@@ -276,6 +289,32 @@ class CreateEventInputTests(unittest.TestCase):
         self.assertIsNotNone(result.error)
         self.assertIn("Invalid end time", result.error)
         self.assertIn("Could not parse datetime", result.error)
+
+    def test_fractional_start_normalizes_to_utc(self):
+        for stamp in ("14:00:00.123Z", "14:00:00.123+00:00", "19:30:00.123+05:30"):
+            with self.subTest(stamp=stamp):
+                result, api = self.invoke(dict(self.BASE_BODY, start="2026-01-25T" + stamp))
+                self.assertIsNone(result.error)
+                self.assertEqual(call_json(api)["start"], {"dateTime": "2026-01-25T14:00:00.123000", "timeZone": "UTC"})
+
+    def test_month_day_time_uses_current_year(self):
+        with patch.object(gcal, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2028, 1, 2)
+            result, api = self.invoke(dict(self.BASE_BODY, start="Jan 15 3pm"))
+        self.assertIsNone(result.error)
+        self.assertEqual(call_json(api)["start"], {"dateTime": "2028-01-15T15:00:00", "timeZone": "UTC"})
+
+    def test_invalid_dates_do_not_create_events(self):
+        for start in ("Feb 30 3pm", "2026-02-29T14:00:00.123Z"):
+            with self.subTest(start=start):
+                result, api = self.invoke(dict(self.BASE_BODY, start=start))
+                self.assertIn("Could not parse datetime", result.error)
+                api.assert_not_called()
+
+    def test_all_day_end_stays_exclusive(self):
+        result, api = self.invoke(dict(self.BASE_BODY, start="2026-12-31"))
+        self.assertIsNone(result.error)
+        self.assertEqual(call_json(api)["end"], {"date": "2027-01-01"})
 
     def test_null_end_defaults_to_one_hour(self):
         result, api = self.invoke(dict(self.BASE_BODY, end=None))

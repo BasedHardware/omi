@@ -1,0 +1,142 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {},
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_month"
+        },
+        "respond": {
+          "json": {
+            "error": {
+              "message": "Fixture unavailable"
+            }
+          },
+          "status": 503
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year"
+        },
+        "respond": {
+          "json": {
+            "error": {
+              "message": "Fixture unavailable"
+            }
+          },
+          "status": 503
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-plans-no-configured-price-readable",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.plans"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "No plans are available in your billing currency. Please contact support."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 2,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_month"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_year"
+      }
+    ],
+    "firestore_after": {
+      "batch_pipeline_privacy/1deea52bc5273604641ab937ccf2e33844703c581fd5b8541d5b62fc9cee65a2": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "dc89a8bf64594c3ab900e9455e05375b"
+          }
+        }
+      },
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "cancel_at_period_end": {
+                  "booleanValue": false
+                },
+                "current_period_end": {
+                  "nullValue": null
+                },
+                "current_period_start": {
+                  "nullValue": null
+                },
+                "current_price_id": {
+                  "nullValue": null
+                },
+                "deprecated": {
+                  "booleanValue": false
+                },
+                "deprecation_message": {
+                  "nullValue": null
+                },
+                "plan": {
+                  "stringValue": "basic"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "nullValue": null
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 500
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/available-plans",
+    "query": []
+  }
+}

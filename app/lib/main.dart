@@ -131,6 +131,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
@@ -761,7 +762,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             return EpisodeProvider()..suppressed = (() => v3.suppressesLegacy);
           },
         ),
-        ChangeNotifierProvider(create: (context) => UsageProvider()),
+        ChangeNotifierProvider(
+          create: (context) {
+            final usage = UsageProvider();
+            // Superwall follows the account and its plan; only for accounts its flag enrolls.
+            SuperwallSession.start(usage);
+            return usage;
+          },
+        ),
         ChangeNotifierProxyProvider<AppProvider, MessageProvider>(
           create: (context) => MessageProvider(),
           update: (BuildContext context, value, MessageProvider? previous) =>

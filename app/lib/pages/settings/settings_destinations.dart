@@ -1,6 +1,7 @@
 import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
@@ -77,6 +78,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
       PlatformManager.instance.analytics.track('Settings Upgrade Row Tapped');
       final usage = context.read<UsageProvider>();
       if (usage.subscription?.trialEligible == true && usage.subscription?.subscription.plan.isPaid != true) {
+        if (await PaywallRouter.openSuperwallInstead(context, source: 'settings')) return;
+        if (!context.mounted) return;
         final bought = await routeToPage(context, const TrialPaywallPage(source: 'settings'));
         if (bought != true && context.mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'settings');
       } else {
