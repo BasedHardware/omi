@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import date, datetime, timezone
+from time import monotonic
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
@@ -69,9 +70,11 @@ SKIPPED_ALREADY_RAN = 'skipped_already_ran'
 SKIPPED_CLAIMED = 'skipped_claimed'
 SKIPPED_NO_SIGNAL = 'skipped_no_signal'
 
-# One Luna attempt inside the default 45s dispatcher budget: 40s for the
-# model leaves 5s for parsing and the store writes.
+# One Luna attempt inside the default 45s dispatcher budget: 40s is the cap,
+# and the attempt is shortened to whatever the pass has left after its reads
+# and rendering, keeping a reserve for parsing and the store writes.
 _PRIMARY_TIMEOUT_SECONDS = 40
+_POST_CALL_RESERVE_SECONDS = 3
 
 # The model may decide exactly these statuses (the offline-validated set).
 DECIDABLE_STATUSES = frozenset({'opened', 'progressing', 'stale', 'due_soon', 'resolved'})
@@ -86,6 +89,21 @@ def _zone(tz: Optional[str]) -> ZoneInfo:
 
 def local_today(tz: Optional[str], now: Optional[datetime] = None) -> date:
     return (now or datetime.now(timezone.utc)).astimezone(_zone(tz)).date()
+
+
+def _model_timeout(deadline: Optional[float], *, now: Optional[float] = None) -> float:
+    """The single Luna attempt's timeout.
+
+    ``deadline`` is the dispatcher's absolute monotonic deadline for the whole
+    pass. The attempt gets at most ``_PRIMARY_TIMEOUT_SECONDS``, and less when
+    the pass's reads and rendering already used part of the budget, so parsing
+    and the store writes keep ``_POST_CALL_RESERVE_SECONDS`` to finish. Without
+    a deadline (direct callers and tests) the cap applies unchanged.
+    """
+    if deadline is None:
+        return float(_PRIMARY_TIMEOUT_SECONDS)
+    remaining = deadline - (monotonic() if now is None else now) - _POST_CALL_RESERVE_SECONDS
+    return max(1.0, min(float(_PRIMARY_TIMEOUT_SECONDS), remaining))
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -379,11 +397,14 @@ def run_daily_pass(
     firestore_client: Any = None,
     llm: Optional[Any] = None,
     polisher: Optional[Callable] = None,
+    model_deadline: Optional[float] = None,
 ) -> str:
     """Run (or skip) one user's daily pass for one local day. Never serves cards.
 
     ``start_utc``/``end_utc`` are the local day's UTC bounds, as the recap
-    computes them. Returns ``RAN`` or a ``SKIPPED_*`` reason; raises on
+    computes them. ``model_deadline`` is the dispatcher's absolute monotonic
+    deadline for this pass, used to keep the model attempt inside the budget.
+    Returns ``RAN`` or a ``SKIPPED_*`` reason; raises on
     infrastructure/model failure — the dispatching sibling step owns the
     fail-open catch, and a raised pass releases its claim so the day may
     retry exactly once.
@@ -442,6 +463,7 @@ def run_daily_pass(
             firestore_client=firestore_client,
             llm=llm,
             polisher=polisher,
+            model_deadline=model_deadline,
         )
     except Exception:
         # Release for exactly one bounded retry (see claim_daily_pass); the
@@ -464,6 +486,7 @@ def _run_claimed_pass(
     firestore_client: Any,
     llm: Optional[Any],
     polisher: Optional[Callable],
+    model_deadline: Optional[float],
 ) -> str:
     """Build the prompt, obtain one result and persist it under this claim."""
     carried = sorted(open_loops, key=store.carried_relevance)[: store.CARRIED_LOOPS_PROMPT_CAP]
@@ -494,7 +517,13 @@ def _run_claimed_pass(
     )
 
     model = (
-        llm if llm is not None else get_llm('open_loop_daily', request_timeout=_PRIMARY_TIMEOUT_SECONDS, max_retries=0)
+        llm
+        if llm is not None
+        else get_llm(
+            'open_loop_daily',
+            request_timeout=_model_timeout(model_deadline),
+            max_retries=0,
+        )
     )
     messages = [
         {'role': 'system', 'content': OPEN_LOOPS_DAILY_RULES},

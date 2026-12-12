@@ -975,7 +975,18 @@ def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_n
     try:
         from utils.open_loops.daily import run_daily_pass
 
-        outcome = run_daily_pass(uid, date_str=date_str, start_utc=start_date_utc, end_utc=end_date_utc, tz=tz_name)
+        # The dispatcher's own wait starts with this worker, so hand the pass
+        # an absolute deadline: its single model attempt must not outlive the
+        # pass budget and strand the claim.
+        model_deadline = monotonic() + OPEN_LOOPS_PASS_BUDGET_SECONDS
+        outcome = run_daily_pass(
+            uid,
+            date_str=date_str,
+            start_utc=start_date_utc,
+            end_utc=end_date_utc,
+            tz=tz_name,
+            model_deadline=model_deadline,
+        )
         if outcome != 'ran':
             logger.info('open_loops_daily_pass_skipped uid=%s date=%s reason=%s', uid, date_str, outcome)
     except Exception as error:

@@ -325,11 +325,14 @@ def test_a_large_group_queues_for_slots_instead_of_saturating(recap_env, monkeyp
 
 def test_the_single_luna_attempt_fits_the_pass_and_drain_budget():
     """Ruling 2026-12-12 replaces the 20 s primary + Haiku fallback with one
-    40 s Luna attempt: it must stay inside the 45 s pass budget with room for
-    post-processing, and the drain's 20-pass floor (240 s / 45 s x 4 slots)
-    must not shrink."""
-    assert open_loops_daily._PRIMARY_TIMEOUT_SECONDS < notif.OPEN_LOOPS_PASS_BUDGET_SECONDS
-    assert notif.OPEN_LOOPS_PASS_BUDGET_SECONDS - open_loops_daily._PRIMARY_TIMEOUT_SECONDS >= 5
+    Luna attempt capped at 40 s, shortened by pre-model work and keeping a
+    post-call reserve (see daily._model_timeout). Cap plus reserve must fit
+    the 45 s pass budget, and the drain's 20-pass floor (240 s / 45 s x 4
+    slots) must not shrink."""
+    assert (
+        open_loops_daily._PRIMARY_TIMEOUT_SECONDS + open_loops_daily._POST_CALL_RESERVE_SECONDS
+        <= notif.OPEN_LOOPS_PASS_BUDGET_SECONDS
+    )
     waves = int(notif.OPEN_LOOPS_DRAIN_BUDGET_SECONDS // notif.OPEN_LOOPS_PASS_BUDGET_SECONDS)
     assert waves * notif.OPEN_LOOPS_PASS_CONCURRENCY >= 20
 

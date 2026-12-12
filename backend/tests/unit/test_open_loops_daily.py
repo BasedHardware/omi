@@ -506,9 +506,7 @@ def test_the_single_luna_attempt_uses_the_40s_budget(pass_env, monkeypatch):
 
     model = Mock(invoke=Mock(side_effect=invoke))
     get_llm = Mock(return_value=model)
-    telemetry = Mock()
     monkeypatch.setattr(daily, 'get_llm', get_llm)
-    monkeypatch.setattr(daily, 'record_fallback', telemetry, raising=False)
 
     assert _run(pass_env, None) == daily.RAN
     assert _run(pass_env, None) == daily.SKIPPED_ALREADY_RAN
@@ -519,7 +517,7 @@ def test_the_single_luna_attempt_uses_the_40s_budget(pass_env, monkeypatch):
     upsert.assert_called_once()
     set_cards.assert_called_once()
     write_usage.assert_called_once_with(UID, Features.OPEN_LOOP_DAILY, 'omi:auto:open-loop-daily', 20, 10)
-    telemetry.assert_not_called()
+    assert not hasattr(daily, 'record_fallback')
     assert len(get_loops(UID, firestore_client=pass_env.fake)) == 1
     assert len(get_cards(UID, DATE_STR, firestore_client=pass_env.fake)) == 1
 
@@ -530,16 +528,14 @@ def test_a_timeout_ends_the_pass_with_one_attempt(pass_env, monkeypatch):
     timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
     model = Mock(invoke=Mock(side_effect=timeout))
     get_llm = Mock(return_value=model)
-    telemetry = Mock()
     monkeypatch.setattr(daily, 'get_llm', get_llm)
-    monkeypatch.setattr(daily, 'record_fallback', telemetry, raising=False)
 
     with pytest.raises(APITimeoutError):
         _run(pass_env, None)
 
     assert get_llm.call_args_list == [call('open_loop_daily', request_timeout=40, max_retries=0)]
     assert model.invoke.call_count == 1
-    telemetry.assert_not_called()
+    assert not hasattr(daily, 'record_fallback')
     assert get_loops(UID, firestore_client=pass_env.fake) == []
     assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
     claim = daily.open_loops_db._claim_ref(UID, DATE_STR, pass_env.fake).get().to_dict()
@@ -571,6 +567,40 @@ def test_timeout_fails_open_with_one_degraded_metric(pass_env, monkeypatch, capl
     assert sum(record.message.startswith('open_loops_daily_pass_failed ') for record in caplog.records) == 1
     assert get_loops(UID, firestore_client=pass_env.fake) == []
     assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
+
+
+def test_model_timeout_is_capped_by_the_remaining_pass_budget():
+    """The 40 s cap is shortened by pre-model work, keeping a post-call reserve:
+    the dispatcher cancels the whole pass at 45 s, and an attempt that outlived
+    it would strand the per-day claim."""
+    assert daily._model_timeout(None) == 40
+    assert daily._model_timeout(None, now=123.0) == 40
+    # Fresh pass: the full cap, because 45 s is more than 40 + 3.
+    assert daily._model_timeout(deadline=145.0, now=100.0) == 40
+    # Slow reads and rendering: only the time the budget still leaves.
+    assert daily._model_timeout(deadline=145.0, now=140.0) == 2
+    # Budget spent: at least one second, never a non-positive timeout.
+    assert daily._model_timeout(deadline=145.0, now=150.0) == 1
+
+
+def test_the_dispatcher_hands_the_pass_its_model_deadline(pass_env, monkeypatch):
+    from time import monotonic
+
+    from utils.other import notifications
+
+    seen = {}
+
+    def fake_run_daily_pass(uid, **kwargs):
+        seen.update(kwargs)
+        return daily.SKIPPED_NO_SIGNAL
+
+    monkeypatch.setattr(daily, 'run_daily_pass', fake_run_daily_pass)
+    started = monotonic()
+    notifications._run_open_loops_daily_pass(UID, DATE_STR, None, None, 'UTC')
+
+    deadline = seen['model_deadline']
+    expected = started + notifications.OPEN_LOOPS_PASS_BUDGET_SECONDS
+    assert expected <= deadline <= monotonic() + notifications.OPEN_LOOPS_PASS_BUDGET_SECONDS
 
 
 def test_concurrent_runs_make_exactly_one_model_call(pass_env):
