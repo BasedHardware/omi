@@ -17317,4 +17317,170 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Disse opptakene er ikke tilgjengelige for transkripsjon i skyen akkurat nå. Prøv igjen senere.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee-lydnøkkel';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee-fastvare 0.6.1 og nyere krypterer lyd. Omi dekrypterer den på denne telefonen med armbåndets nøkkel. Et armbånd som allerede har en nøkkel, godtar ikke en ny, så Omi trenger nøkkelen armbåndet allerede bruker. Hent den med Bee-innloggingen din, eller lim den inn hvis du har den. En nøkkel må bare hentes én gang og brukes deretter på nytt.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Ingen nøkkel lagret for dette armbåndet';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Lagret: fullstendig Bee-nøkkeltoken';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Lagret: 16-byte lydnøkkel';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Siste tilkobling: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Hent nøkkelen med Bee-innloggingen din';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi sender de samme forespørslene som Bee-appen. Lim inn økttokenet ditt (x-bee-token-headeren fra en forespørsel i Bee-appen) og gjenopprettingsfrasen, eller verdiene x-bee-proof og x-bee-secret fra samme forespørsel. De sendes bare til Bees servere og lagres ikke. Bare den hentede nøkkelen beholdes, i telefonens sikre lagring.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Koble til armbåndet først, så Omi kan lese enhets-ID-en.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Økttoken (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Gjenopprettingsfrase';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Eller i stedet for gjenopprettingsfrasen:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bevis (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Hemmelighet (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Hent nøkkel';
+
+  @override
+  String get beeAudioKeyFetching => 'Henter...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Lim inn en nøkkel du allerede har';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Lim inn den 16-byte lydnøkkelen eller hele 108-byte Bee-nøkkeltokenet som hex eller base64. En hel nøkkelinstallasjonsramme fungerer også, den innledende 18 C0 fjernes automatisk.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Nøkkel eller nøkkeltoken';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Forventet en 16-byte nøkkel eller et 108-byte Bee-nøkkeltoken som hex eller base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Dette nøkkeltokenet ble utstedt for et annet armbånd.';
+
+  @override
+  String get beeAudioKeySave => 'Lagre nøkkel';
+
+  @override
+  String get beeAudioKeyReplace => 'Erstatt nøkkel';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopier nøkkel';
+
+  @override
+  String get beeAudioKeyRemove => 'Fjern nøkkel';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Fjerne Bee-lydnøkkelen?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi kan ikke dekryptere lyd fra dette armbåndet før du legger til nøkkelen igjen. Nøkkelen på armbåndet endres ikke. Kopier nøkkelen først hvis du vil beholde den.';
+
+  @override
+  String get beeAudioKeySaved => 'Nøkkelen er lagret. Koble armbåndet fra og til igjen for å bruke den.';
+
+  @override
+  String get beeAudioKeyCopied => 'Nøkkelen er kopiert. Oppbevar den et privat sted.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Kunne ikke lagre nøkkelen.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Kunne ikke hente nøkkelen. Prøv igjen.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee godtok ikke økttokenet. Kopier et nytt og prøv igjen.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee returnerte ingen gjenopprettingsnøkkel for denne kontoen.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Gjenopprettingsfrasen stemte ikke. Sjekk ordene og prøv igjen.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee godtok ikke beviset og hemmeligheten.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Svaret fra Bee inneholdt ikke noe nøkkeltoken for dette armbåndet.';
+
+  @override
+  String get beeFetchNetwork => 'Fikk ikke kontakt med Bees servere. Sjekk tilkoblingen og prøv igjen.';
+
+  @override
+  String get beeFetchServerError => 'Bees server returnerte en feil. Prøv igjen senere.';
+
+  @override
+  String get beeEncryptionReady => 'Kryptert lyd fungerer.';
+
+  @override
+  String get beeEncryptionOpus => 'Armbåndet sender Opus-lyd, som Omi ennå ikke dekoder fra Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Armbåndet svarte ikke på forespørselen om sikker ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Armbåndet har allerede en nøkkel. Hent eller lim den inn her, og koble til på nytt.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Armbåndet har ingen nøkkel ennå og trenger hele 108-byte Bee-nøkkeltokenet. Hent det med Bee-innloggingen din.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Armbåndet svarte ikke på nøkkelinstallasjonen.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Armbåndet avviste nøkkeltokenet.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Armbåndet sendte ingen økt-nonce.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Lyd kommer inn, men dekrypteres ikke. Den lagrede nøkkelen tilhører sannsynligvis ikke dette armbåndet.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Oppsett av kryptert lyd mislyktes. Koble til på nytt for å prøve igjen.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name kjører fastvare v$version, som krypterer lyden.\n\nOmi kan dekode den når appen har armbåndets lydnøkkel: Åpne Enhetsinnstillinger, trykk på Bee-lydnøkkel, hent nøkkelen med Bee-innloggingen din eller lim inn en du allerede har, og koble til på nytt.\n\nFør en nøkkel er lagt til, fungerer ikke lydopptak med denne fastvaren.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Kopiere nøkkelen?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Alle som har denne nøkkelen, kan dekryptere lyden fra armbåndet ditt, og andre apper kan lese utklippstavlen. Lim den inn et privat sted med en gang. Omi tømmer utklippstavlen etter 1 minutt.';
 }

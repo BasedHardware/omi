@@ -17357,4 +17357,171 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ці записи наразі недоступні для хмарної транскрипції. Будь ласка, спробуйте пізніше.';
+
+  @override
+  String get beeAudioKeyTitle => 'Аудіоключ Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Прошивка Bee 0.6.1 і новіші шифрують аудіо. Omi розшифровує його на цьому телефоні ключем вашого браслета. Браслет, який уже має ключ, не прийме новий, тому Omi потрібен ключ, який він уже використовує. Отримайте його через вхід у Bee або вставте, якщо він у вас є. Ключ достатньо отримати один раз, далі він використовується повторно.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Для цього браслета ключ не збережено';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Збережено: повний токен ключа Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Збережено: 16-байтовий аудіоключ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Останнє підключення: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Отримати ключ через вхід у Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi надсилає ті самі запити, що й застосунок Bee. Вставте токен сеансу (заголовок x-bee-token із запиту застосунку Bee) і фразу відновлення або значення x-bee-proof і x-bee-secret із того самого запиту. Вони надсилаються лише на сервери Bee і не зберігаються. Зберігається лише отриманий ключ, у захищеному сховищі цього телефона.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Спочатку підключіть браслет, щоб Omi міг прочитати його ID пристрою.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен сеансу (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза відновлення';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Або замість фрази відновлення:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Секрет (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Отримати ключ';
+
+  @override
+  String get beeAudioKeyFetching => 'Отримання...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Вставте ключ, який у вас уже є';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Вставте 16-байтовий аудіоключ або повний 108-байтовий токен ключа Bee у форматі hex або base64. Підійде й цілий кадр встановлення ключа: початкові 18 C0 буде видалено автоматично.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ключ або токен ключа';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Очікується 16-байтовий ключ або 108-байтовий токен ключа Bee у форматі hex або base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Цей токен ключа видано для іншого браслета.';
+
+  @override
+  String get beeAudioKeySave => 'Зберегти ключ';
+
+  @override
+  String get beeAudioKeyReplace => 'Замінити ключ';
+
+  @override
+  String get beeAudioKeyCopy => 'Копіювати ключ';
+
+  @override
+  String get beeAudioKeyRemove => 'Видалити ключ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Видалити аудіоключ Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi не зможе розшифровувати аудіо з цього браслета, доки ви знову не додасте ключ. Ключ на браслеті не змінюється. Якщо хочете зберегти ключ, спочатку скопіюйте його.';
+
+  @override
+  String get beeAudioKeySaved => 'Ключ збережено. Від\'єднайте й знову під\'єднайте браслет, щоб використати його.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ключ скопійовано. Зберігайте його в надійному місці.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Не вдалося зберегти ключ.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Не вдалося отримати ключ. Спробуйте ще раз.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee не прийняв токен сеансу. Скопіюйте новий і спробуйте ще раз.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee не повернув ключ відновлення для цього облікового запису.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фраза відновлення не збіглася. Перевірте слова й спробуйте ще раз.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee не прийняв доказ і секрет.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Відповідь Bee не містила токен ключа для цього браслета.';
+
+  @override
+  String get beeFetchNetwork => 'Не вдалося зв\'язатися із серверами Bee. Перевірте з\'єднання й спробуйте ще раз.';
+
+  @override
+  String get beeFetchServerError => 'Сервер Bee повернув помилку. Спробуйте пізніше.';
+
+  @override
+  String get beeEncryptionReady => 'Зашифроване аудіо працює.';
+
+  @override
+  String get beeEncryptionOpus => 'Браслет надсилає аудіо Opus, яке Omi поки не декодує з Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Браслет не відповів на запит захищеного ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Браслет уже має ключ. Отримайте або вставте його тут, а потім під\'єднайтеся знову.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Браслет ще не має ключа, і йому потрібен повний 108-байтовий токен ключа Bee. Отримайте його через вхід у Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Браслет не відповів на встановлення ключа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Браслет відхилив токен ключа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Браслет не надіслав nonce сеансу.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Аудіо надходить, але не розшифровується. Імовірно, збережений ключ не від цього браслета.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Не вдалося налаштувати зашифроване аудіо. Під\'єднайтеся знову, щоб повторити спробу.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Ваш $name працює на прошивці v$version, яка шифрує аудіо.\n\nOmi зможе декодувати його, коли матиме аудіоключ браслета: відкрийте Налаштування пристрою, торкніться Аудіоключ Bee, отримайте ключ через вхід у Bee або вставте ключ, який у вас уже є, а потім під\'єднайтеся знову.\n\nДоки ключ не додано, запис аудіо з цією прошивкою не працюватиме.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Скопіювати ключ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Будь-хто з цим ключем може розшифрувати аудіо з вашого браслета, а інші застосунки можуть читати буфер обміну. Одразу вставте його в місце, доступне лише вам. Omi очистить буфер обміну через 1 хвилину.';
 }

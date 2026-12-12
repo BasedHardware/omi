@@ -17326,4 +17326,172 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ови снимци тренутно нису доступни за транскрипцију у облаку. Молим вас, покушајте касније.';
+
+  @override
+  String get beeAudioKeyTitle => 'Аудио кључ за Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee фирмвер 0.6.1 и новији шифрује звук. Omi га дешифрује на овом телефону помоћу кључа ваше наруквице. Наруквица која већ има кључ неће прихватити нови, па је Omi потребан кључ који она већ користи. Преузмите га помоћу Bee пријаве или га налепите ако га имате. Кључ је потребно преузети само једном, а затим се поново користи.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Нема сачуваног кључа за ову наруквицу';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Сачувано: цео Bee токен кључа';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Сачувано: аудио кључ од 16 бајтова';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Последња веза: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Преузмите кључ помоћу Bee пријаве';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi шаље исте захтеве као апликација Bee. Налепите токен сесије (заглавље x-bee-token из захтева апликације Bee) и фразу за опоравак, или вредности x-bee-proof и x-bee-secret из истог захтева. Шаљу се само на Bee сервере и не чувају се. Чува се само преузети кључ, у безбедном складишту овог телефона.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Прво повежите наруквицу како би Omi могао да прочита њен ID уређаја.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен сесије (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза за опоравак';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Или, уместо фразе за опоравак:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Тајна (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Преузми кључ';
+
+  @override
+  String get beeAudioKeyFetching => 'Преузимање...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Налепите кључ који већ имате';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Налепите аудио кључ од 16 бајтова или цео Bee токен кључа од 108 бајтова, као hex или base64. Може и цео оквир за инсталацију кључа, почетни 18 C0 се уклања аутоматски.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Кључ или токен кључа';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Очекује се кључ од 16 бајтова или Bee токен кључа од 108 бајтова, као hex или base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Овај токен кључа је издат за другу наруквицу.';
+
+  @override
+  String get beeAudioKeySave => 'Сачувај кључ';
+
+  @override
+  String get beeAudioKeyReplace => 'Замени кључ';
+
+  @override
+  String get beeAudioKeyCopy => 'Копирај кључ';
+
+  @override
+  String get beeAudioKeyRemove => 'Уклони кључ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Уклонити аудио кључ за Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi неће моћи да дешифрује звук са ове наруквице док поново не додате кључ. Кључ на наруквици се не мења. Прво копирајте кључ ако желите да га задржите.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Кључ је сачуван. Прекините везу са наруквицом и поново је повежите да бисте га користили.';
+
+  @override
+  String get beeAudioKeyCopied => 'Кључ је копиран. Чувајте га на приватном месту.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Није могуће сачувати кључ.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Није могуће преузети кључ. Покушајте поново.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee није прихватио токен сесије. Копирајте нови и покушајте поново.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee није вратио кључ за опоравак за овај налог.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фраза за опоравак се не поклапа. Проверите речи и покушајте поново.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee није прихватио доказ и тајну.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Одговор од Bee није садржао токен кључа за ову наруквицу.';
+
+  @override
+  String get beeFetchNetwork => 'Није могуће повезати се са Bee серверима. Проверите везу и покушајте поново.';
+
+  @override
+  String get beeFetchServerError => 'Bee сервер је вратио грешку. Покушајте поново касније.';
+
+  @override
+  String get beeEncryptionReady => 'Шифровани звук ради.';
+
+  @override
+  String get beeEncryptionOpus => 'Наруквица шаље Opus звук, који Omi још не декодира са Bee уређаја.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Наруквица није одговорила на захтев за безбедни ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Наруквица већ има кључ. Преузмите га или налепите овде, а затим се поново повежите.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Наруквица још нема кључ и потребан јој је цео Bee токен кључа од 108 бајтова. Преузмите га помоћу Bee пријаве.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Наруквица није одговорила на инсталацију кључа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Наруквица је одбила токен кључа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Наруквица није послала nonce сесије.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Звук стиже, али се не дешифрује. Сачувани кључ вероватно није од ове наруквице.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Подешавање шифрованог звука није успело. Поново се повежите да бисте покушали опет.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Ваш $name користи фирмвер v$version, који шифрује звук.\n\nOmi може да га декодира када добије аудио кључ наруквице: отворите Подешавања уређаја, додирните Аудио кључ за Bee, преузмите кључ помоћу Bee пријаве или налепите кључ који већ имате, а затим се поново повежите.\n\nДок се не дода кључ, снимање звука неће радити са овим фирмвером.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Копирати кључ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Свако ко има овај кључ може да дешифрује звук са ваше наруквице, а друге апликације могу да читају привремену меморију. Одмах га налепите на место које је доступно само вама. Omi брише привремену меморију након 1 минута.';
 }

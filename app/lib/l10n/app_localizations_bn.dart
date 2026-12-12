@@ -17306,4 +17306,169 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee অডিও কী';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee ফার্মওয়্যার 0.6.1 ও পরবর্তী সংস্করণ অডিও এনক্রিপ্ট করে। Omi আপনার ব্রেসলেটের কী দিয়ে এই ফোনেই তা ডিক্রিপ্ট করে। যে ব্রেসলেটে আগে থেকেই একটি কী আছে সেটি নতুন কী গ্রহণ করে না, তাই Omi-এর সেই কী দরকার যা ব্রেসলেটটি ইতিমধ্যে ব্যবহার করছে। আপনার Bee লগইন দিয়ে এটি আনুন, অথবা আপনার কাছে থাকলে পেস্ট করুন। কী শুধু একবার আনতে হয়, এরপর সেটি আবার ব্যবহার করা হয়।';
+
+  @override
+  String get beeAudioKeyStoredNone => 'এই ব্রেসলেটের জন্য কোনো কী সংরক্ষিত নেই';
+
+  @override
+  String get beeAudioKeyStoredToken => 'সংরক্ষিত: সম্পূর্ণ Bee কী টোকেন';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'সংরক্ষিত: 16-বাইটের অডিও কী';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'শেষ সংযোগ: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'আপনার Bee লগইন দিয়ে কী আনুন';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi ঠিক সেই অনুরোধগুলোই পাঠায় যা Bee অ্যাপ পাঠায়। আপনার সেশন টোকেন (Bee অ্যাপের কোনো অনুরোধের x-bee-token হেডার) এবং রিকভারি পাসফ্রেজ পেস্ট করুন, অথবা একই অনুরোধের x-bee-proof ও x-bee-secret মানগুলো দিন। এগুলো শুধু Bee-এর সার্ভারে যায় এবং সংরক্ষিত হয় না। শুধু আনা কী-টি এই ফোনের সুরক্ষিত স্টোরেজে রাখা হয়।';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'প্রথমে ব্রেসলেটটি সংযুক্ত করুন যাতে Omi এর ডিভাইস আইডি পড়তে পারে।';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'সেশন টোকেন (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'রিকভারি পাসফ্রেজ';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'অথবা পাসফ্রেজের বদলে:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'প্রুফ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'সিক্রেট (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'কী আনুন';
+
+  @override
+  String get beeAudioKeyFetching => 'আনা হচ্ছে...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'আপনার কাছে থাকা কী পেস্ট করুন';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-বাইটের অডিও কী বা সম্পূর্ণ 108-বাইটের Bee কী টোকেন hex বা base64 আকারে পেস্ট করুন। পুরো কী ইনস্টল ফ্রেমও চলবে, শুরুর 18 C0 আপনার জন্য সরিয়ে দেওয়া হবে।';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'কী বা কী টোকেন';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex বা base64 আকারে একটি 16-বাইটের কী বা একটি 108-বাইটের Bee কী টোকেন দরকার।';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'এই কী টোকেনটি অন্য একটি ব্রেসলেটের জন্য ইস্যু করা হয়েছে।';
+
+  @override
+  String get beeAudioKeySave => 'কী সংরক্ষণ করুন';
+
+  @override
+  String get beeAudioKeyReplace => 'কী প্রতিস্থাপন করুন';
+
+  @override
+  String get beeAudioKeyCopy => 'কী কপি করুন';
+
+  @override
+  String get beeAudioKeyRemove => 'কী সরান';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee অডিও কী সরাবেন?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'আপনি আবার কী যোগ না করা পর্যন্ত Omi এই ব্রেসলেটের অডিও ডিক্রিপ্ট করতে পারবে না। ব্রেসলেটে থাকা কী বদলায় না। কী রেখে দিতে চাইলে আগে সেটি কপি করুন।';
+
+  @override
+  String get beeAudioKeySaved => 'কী সংরক্ষিত হয়েছে। এটি ব্যবহার করতে ব্রেসলেটটি বিচ্ছিন্ন করে আবার সংযুক্ত করুন।';
+
+  @override
+  String get beeAudioKeyCopied => 'কী কপি হয়েছে। এটি কোনো ব্যক্তিগত জায়গায় রাখুন।';
+
+  @override
+  String get beeAudioKeySaveFailed => 'কী সংরক্ষণ করা যায়নি।';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'কী আনা যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee সেশন টোকেন গ্রহণ করেনি। একটি নতুন টোকেন কপি করে আবার চেষ্টা করুন।';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee এই অ্যাকাউন্টের জন্য কোনো রিকভারি কী ফেরত দেয়নি।';
+
+  @override
+  String get beeFetchWrongPassphrase => 'রিকভারি পাসফ্রেজ মেলেনি। শব্দগুলো দেখে আবার চেষ্টা করুন।';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee প্রুফ ও সিক্রেট গ্রহণ করেনি।';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee-এর উত্তরে এই ব্রেসলেটের কোনো কী টোকেন ছিল না।';
+
+  @override
+  String get beeFetchNetwork => 'Bee-এর সার্ভারে পৌঁছানো যায়নি। আপনার সংযোগ দেখে আবার চেষ্টা করুন।';
+
+  @override
+  String get beeFetchServerError => 'Bee-এর সার্ভার একটি ত্রুটি দেখিয়েছে। পরে আবার চেষ্টা করুন।';
+
+  @override
+  String get beeEncryptionReady => 'এনক্রিপ্ট করা অডিও কাজ করছে।';
+
+  @override
+  String get beeEncryptionOpus => 'ব্রেসলেটটি Opus অডিও পাঠায়, যা Omi এখনও Bee থেকে ডিকোড করে না।';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'ব্রেসলেটটি সুরক্ষিত আইডি অনুরোধের উত্তর দেয়নি।';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'ব্রেসলেটে আগে থেকেই একটি কী আছে। এখানে সেটি আনুন বা পেস্ট করুন, তারপর আবার সংযোগ করুন।';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'ব্রেসলেটে এখনও কোনো কী নেই এবং এর সম্পূর্ণ 108-বাইটের Bee কী টোকেন দরকার। আপনার Bee লগইন দিয়ে এটি আনুন।';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'কী ইনস্টলের সময় ব্রেসলেটটি উত্তর দেয়নি।';
+
+  @override
+  String get beeEncryptionInstallRejected => 'ব্রেসলেটটি কী টোকেন প্রত্যাখ্যান করেছে।';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'ব্রেসলেটটি কোনো সেশন nonce পাঠায়নি।';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'অডিও আসছে কিন্তু ডিক্রিপ্ট হচ্ছে না। সংরক্ষিত কী-টি সম্ভবত এই ব্রেসলেটের নয়।';
+
+  @override
+  String get beeEncryptionSetupFailed => 'এনক্রিপ্ট করা অডিও সেটআপ ব্যর্থ হয়েছে। আবার চেষ্টা করতে পুনরায় সংযোগ করুন।';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'আপনার $name ফার্মওয়্যার v$version চালাচ্ছে, যা অডিও এনক্রিপ্ট করে।\n\nব্রেসলেটের অডিও কী পেলে Omi এটি ডিকোড করতে পারে: ডিভাইস সেটিংস খুলুন, Bee অডিও কী-তে ট্যাপ করুন, আপনার Bee লগইন দিয়ে কী আনুন বা আপনার কাছে থাকা কী পেস্ট করুন, তারপর আবার সংযোগ করুন।\n\nকী যোগ না করা পর্যন্ত এই ফার্মওয়্যারে অডিও রেকর্ডিং কাজ করবে না।';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'কী কপি করবেন?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'এই কী যার কাছে থাকবে, সে-ই আপনার ব্রেসলেটের অডিও ডিক্রিপ্ট করতে পারবে, আর অন্য অ্যাপ ক্লিপবোর্ড পড়তে পারে। এখনই এটি কোনো ব্যক্তিগত জায়গায় পেস্ট করুন। Omi ১ মিনিট পরে ক্লিপবোর্ড মুছে দেয়।';
 }

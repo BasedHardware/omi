@@ -17375,4 +17375,169 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ಆಡಿಯೋ ಕೀ';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee ಫರ್ಮ್‌ವೇರ್ 0.6.1 ಮತ್ತು ನಂತರದ ಆವೃತ್ತಿಗಳು ಆಡಿಯೋವನ್ನು ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡುತ್ತವೆ. Omi ನಿಮ್ಮ ಬ್ರೇಸ್‌ಲೆಟ್‌ನ ಕೀ ಬಳಸಿ ಈ ಫೋನ್‌ನಲ್ಲೇ ಅದನ್ನು ಡಿಕ್ರಿಪ್ಟ್ ಮಾಡುತ್ತದೆ. ಈಗಾಗಲೇ ಕೀ ಹೊಂದಿರುವ ಬ್ರೇಸ್‌ಲೆಟ್ ಹೊಸ ಕೀಯನ್ನು ಸ್ವೀಕರಿಸುವುದಿಲ್ಲ, ಆದ್ದರಿಂದ ಅದು ಈಗ ಬಳಸುತ್ತಿರುವ ಕೀ Omi ಗೆ ಬೇಕು. ನಿಮ್ಮ Bee ಲಾಗಿನ್ ಬಳಸಿ ಅದನ್ನು ಪಡೆಯಿರಿ, ಅಥವಾ ನಿಮ್ಮ ಬಳಿ ಇದ್ದರೆ ಅಂಟಿಸಿ. ಕೀಯನ್ನು ಒಮ್ಮೆ ಮಾತ್ರ ಪಡೆಯಬೇಕು, ನಂತರ ಅದನ್ನು ಮರುಬಳಕೆ ಮಾಡಲಾಗುತ್ತದೆ.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'ಈ ಬ್ರೇಸ್‌ಲೆಟ್‌ಗೆ ಯಾವುದೇ ಕೀ ಉಳಿಸಲಾಗಿಲ್ಲ';
+
+  @override
+  String get beeAudioKeyStoredToken => 'ಉಳಿಸಲಾಗಿದೆ: ಪೂರ್ಣ Bee ಕೀ ಟೋಕನ್';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'ಉಳಿಸಲಾಗಿದೆ: 16-ಬೈಟ್ ಆಡಿಯೋ ಕೀ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'ಕೊನೆಯ ಸಂಪರ್ಕ: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'ನಿಮ್ಮ Bee ಲಾಗಿನ್‌ನಿಂದ ಕೀ ಪಡೆಯಿರಿ';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Bee ಆ್ಯಪ್ ಮಾಡುವ ಅದೇ ವಿನಂತಿಗಳನ್ನು Omi ಮಾಡುತ್ತದೆ. ನಿಮ್ಮ ಸೆಷನ್ ಟೋಕನ್ (Bee ಆ್ಯಪ್ ವಿನಂತಿಯ x-bee-token ಹೆಡರ್) ಮತ್ತು ರಿಕವರಿ ಪಾಸ್‌ಫ್ರೇಸ್ ಅನ್ನು ಅಂಟಿಸಿ, ಅಥವಾ ಅದೇ ವಿನಂತಿಯ x-bee-proof ಮತ್ತು x-bee-secret ಮೌಲ್ಯಗಳನ್ನು ಅಂಟಿಸಿ. ಇವು Bee ಸರ್ವರ್‌ಗಳಿಗೆ ಮಾತ್ರ ಹೋಗುತ್ತವೆ ಮತ್ತು ಉಳಿಸಲಾಗುವುದಿಲ್ಲ. ಪಡೆದ ಕೀಯನ್ನು ಮಾತ್ರ ಈ ಫೋನ್‌ನ ಸುರಕ್ಷಿತ ಸಂಗ್ರಹಣೆಯಲ್ಲಿ ಇರಿಸಲಾಗುತ್ತದೆ.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi ಅದರ ಸಾಧನ ಐಡಿಯನ್ನು ಓದಲು ಮೊದಲು ಬ್ರೇಸ್‌ಲೆಟ್ ಅನ್ನು ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'ಸೆಷನ್ ಟೋಕನ್ (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'ರಿಕವರಿ ಪಾಸ್‌ಫ್ರೇಸ್';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'ಅಥವಾ, ಪಾಸ್‌ಫ್ರೇಸ್ ಬದಲಿಗೆ:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'ಪುರಾವೆ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'ರಹಸ್ಯ (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'ಕೀ ಪಡೆಯಿರಿ';
+
+  @override
+  String get beeAudioKeyFetching => 'ಪಡೆಯಲಾಗುತ್ತಿದೆ...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'ನಿಮ್ಮ ಬಳಿ ಈಗಾಗಲೇ ಇರುವ ಕೀ ಅಂಟಿಸಿ';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-ಬೈಟ್ ಆಡಿಯೋ ಕೀ ಅಥವಾ ಪೂರ್ಣ 108-ಬೈಟ್ Bee ಕೀ ಟೋಕನ್ ಅನ್ನು hex ಅಥವಾ base64 ರೂಪದಲ್ಲಿ ಅಂಟಿಸಿ. ಸಂಪೂರ್ಣ ಕೀ ಇನ್‌ಸ್ಟಾಲ್ ಫ್ರೇಮ್ ಕೂಡ ಸರಿ, ಆರಂಭದ 18 C0 ಅನ್ನು ಸ್ವಯಂಚಾಲಿತವಾಗಿ ತೆಗೆದುಹಾಕಲಾಗುತ್ತದೆ.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'ಕೀ ಅಥವಾ ಕೀ ಟೋಕನ್';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex ಅಥವಾ base64 ರೂಪದಲ್ಲಿ 16-ಬೈಟ್ ಕೀ ಅಥವಾ 108-ಬೈಟ್ Bee ಕೀ ಟೋಕನ್ ನಿರೀಕ್ಷಿಸಲಾಗಿದೆ.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'ಈ ಕೀ ಟೋಕನ್ ಅನ್ನು ಬೇರೆ ಬ್ರೇಸ್‌ಲೆಟ್‌ಗಾಗಿ ನೀಡಲಾಗಿದೆ.';
+
+  @override
+  String get beeAudioKeySave => 'ಕೀ ಉಳಿಸಿ';
+
+  @override
+  String get beeAudioKeyReplace => 'ಕೀ ಬದಲಾಯಿಸಿ';
+
+  @override
+  String get beeAudioKeyCopy => 'ಕೀ ನಕಲಿಸಿ';
+
+  @override
+  String get beeAudioKeyRemove => 'ಕೀ ತೆಗೆದುಹಾಕಿ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ಆಡಿಯೋ ಕೀ ತೆಗೆದುಹಾಕಬೇಕೇ?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'ನೀವು ಮತ್ತೆ ಕೀ ಸೇರಿಸುವವರೆಗೆ Omi ಈ ಬ್ರೇಸ್‌ಲೆಟ್‌ನ ಆಡಿಯೋವನ್ನು ಡಿಕ್ರಿಪ್ಟ್ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ಬ್ರೇಸ್‌ಲೆಟ್‌ನಲ್ಲಿರುವ ಕೀ ಬದಲಾಗುವುದಿಲ್ಲ. ಕೀಯನ್ನು ಇಟ್ಟುಕೊಳ್ಳಲು ಬಯಸಿದರೆ ಮೊದಲು ಅದನ್ನು ನಕಲಿಸಿ.';
+
+  @override
+  String get beeAudioKeySaved => 'ಕೀ ಉಳಿಸಲಾಗಿದೆ. ಅದನ್ನು ಬಳಸಲು ಬ್ರೇಸ್‌ಲೆಟ್ ಸಂಪರ್ಕ ಕಡಿತಗೊಳಿಸಿ ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get beeAudioKeyCopied => 'ಕೀ ನಕಲಿಸಲಾಗಿದೆ. ಅದನ್ನು ಖಾಸಗಿ ಸ್ಥಳದಲ್ಲಿ ಇರಿಸಿ.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'ಕೀ ಉಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'ಕೀ ಪಡೆಯಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ಸೆಷನ್ ಟೋಕನ್ ಅನ್ನು ಸ್ವೀಕರಿಸಲಿಲ್ಲ. ಹೊಸದನ್ನು ನಕಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ಈ ಖಾತೆಗೆ ರಿಕವರಿ ಕೀ ನೀಡಲಿಲ್ಲ.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'ರಿಕವರಿ ಪಾಸ್‌ಫ್ರೇಸ್ ಹೊಂದಿಕೆಯಾಗಲಿಲ್ಲ. ಪದಗಳನ್ನು ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ಪುರಾವೆ ಮತ್ತು ರಹಸ್ಯವನ್ನು ಸ್ವೀಕರಿಸಲಿಲ್ಲ.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee ಪ್ರತಿಕ್ರಿಯೆಯಲ್ಲಿ ಈ ಬ್ರೇಸ್‌ಲೆಟ್‌ಗೆ ಕೀ ಟೋಕನ್ ಇರಲಿಲ್ಲ.';
+
+  @override
+  String get beeFetchNetwork => 'Bee ಸರ್ವರ್‌ಗಳನ್ನು ತಲುಪಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get beeFetchServerError => 'Bee ಸರ್ವರ್ ದೋಷವನ್ನು ಹಿಂತಿರುಗಿಸಿದೆ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get beeEncryptionReady => 'ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಆಡಿಯೋ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತಿದೆ.';
+
+  @override
+  String get beeEncryptionOpus => 'ಬ್ರೇಸ್‌ಲೆಟ್ Opus ಆಡಿಯೋ ಕಳುಹಿಸುತ್ತದೆ, ಅದನ್ನು Omi ಇನ್ನೂ Bee ನಿಂದ ಡಿಕೋಡ್ ಮಾಡುವುದಿಲ್ಲ.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'ಸುರಕ್ಷಿತ ಐಡಿ ವಿನಂತಿಗೆ ಬ್ರೇಸ್‌ಲೆಟ್ ಉತ್ತರಿಸಲಿಲ್ಲ.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'ಬ್ರೇಸ್‌ಲೆಟ್‌ನಲ್ಲಿ ಈಗಾಗಲೇ ಕೀ ಇದೆ. ಅದನ್ನು ಇಲ್ಲಿ ಪಡೆಯಿರಿ ಅಥವಾ ಅಂಟಿಸಿ, ನಂತರ ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'ಬ್ರೇಸ್‌ಲೆಟ್‌ನಲ್ಲಿ ಇನ್ನೂ ಕೀ ಇಲ್ಲ, ಅದಕ್ಕೆ ಪೂರ್ಣ 108-ಬೈಟ್ Bee ಕೀ ಟೋಕನ್ ಬೇಕು. ನಿಮ್ಮ Bee ಲಾಗಿನ್ ಬಳಸಿ ಅದನ್ನು ಪಡೆಯಿರಿ.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'ಕೀ ಇನ್‌ಸ್ಟಾಲ್‌ಗೆ ಬ್ರೇಸ್‌ಲೆಟ್ ಉತ್ತರಿಸಲಿಲ್ಲ.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'ಬ್ರೇಸ್‌ಲೆಟ್ ಕೀ ಟೋಕನ್ ಅನ್ನು ನಿರಾಕರಿಸಿತು.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'ಬ್ರೇಸ್‌ಲೆಟ್ ಸೆಷನ್ nonce ಕಳುಹಿಸಲಿಲ್ಲ.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ಆಡಿಯೋ ಬರುತ್ತಿದೆ ಆದರೆ ಡಿಕ್ರಿಪ್ಟ್ ಆಗುತ್ತಿಲ್ಲ. ಉಳಿಸಿದ ಕೀ ಬಹುಶಃ ಈ ಬ್ರೇಸ್‌ಲೆಟ್‌ನದಲ್ಲ.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡಿದ ಆಡಿಯೋ ಸೆಟಪ್ ವಿಫಲವಾಗಿದೆ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲು ಮರುಸಂಪರ್ಕಿಸಿ.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'ನಿಮ್ಮ $name ಫರ್ಮ್‌ವೇರ್ v$version ನಲ್ಲಿ ಚಾಲನೆಯಲ್ಲಿದೆ, ಇದು ಆಡಿಯೋವನ್ನು ಎನ್‌ಕ್ರಿಪ್ಟ್ ಮಾಡುತ್ತದೆ.\n\nಬ್ರೇಸ್‌ಲೆಟ್‌ನ ಆಡಿಯೋ ಕೀ ಸಿಕ್ಕ ನಂತರ Omi ಅದನ್ನು ಡಿಕೋಡ್ ಮಾಡಬಹುದು: ಸಾಧನ ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ತೆರೆಯಿರಿ, Bee ಆಡಿಯೋ ಕೀ ಟ್ಯಾಪ್ ಮಾಡಿ, ನಿಮ್ಮ Bee ಲಾಗಿನ್ ಬಳಸಿ ಕೀ ಪಡೆಯಿರಿ ಅಥವಾ ನಿಮ್ಮ ಬಳಿ ಇರುವ ಕೀ ಅಂಟಿಸಿ, ನಂತರ ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿ.\n\nಕೀ ಸೇರಿಸುವವರೆಗೆ ಈ ಫರ್ಮ್‌ವೇರ್‌ನಲ್ಲಿ ಆಡಿಯೋ ರೆಕಾರ್ಡಿಂಗ್ ಕಾರ್ಯನಿರ್ವಹಿಸುವುದಿಲ್ಲ.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'ಕೀ ನಕಲಿಸಬೇಕೇ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'ಈ ಕೀ ಇರುವ ಯಾರಾದರೂ ನಿಮ್ಮ ಬ್ರೇಸ್‌ಲೆಟ್‌ನ ಆಡಿಯೋವನ್ನು ಡಿಕ್ರಿಪ್ಟ್ ಮಾಡಬಹುದು, ಮತ್ತು ಇತರ ಆ್ಯಪ್‌ಗಳು ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಅನ್ನು ಓದಬಹುದು. ತಕ್ಷಣ ಅದನ್ನು ಖಾಸಗಿ ಸ್ಥಳದಲ್ಲಿ ಅಂಟಿಸಿ. Omi 1 ನಿಮಿಷದ ನಂತರ ಕ್ಲಿಪ್‌ಬೋರ್ಡ್ ಅನ್ನು ತೆರವುಗೊಳಿಸುತ್ತದೆ.';
 }

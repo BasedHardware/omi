@@ -17448,4 +17448,174 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα.';
+
+  @override
+  String get beeAudioKeyTitle => 'Κλειδί ήχου Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Το υλικολογισμικό Bee 0.6.1 και νεότερο κρυπτογραφεί τον ήχο. Το Omi τον αποκρυπτογραφεί σε αυτό το τηλέφωνο με το κλειδί του βραχιολιού σας. Ένα βραχιόλι που έχει ήδη κλειδί δεν δέχεται νέο, οπότε το Omi χρειάζεται το κλειδί που ήδη χρησιμοποιεί. Ανακτήστε το με τα στοιχεία σύνδεσης Bee ή επικολλήστε το αν το έχετε. Το κλειδί χρειάζεται ανάκτηση μόνο μία φορά και μετά επαναχρησιμοποιείται.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Δεν υπάρχει αποθηκευμένο κλειδί για αυτό το βραχιόλι';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Αποθηκεύτηκε: πλήρες διακριτικό κλειδιού Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Αποθηκεύτηκε: κλειδί ήχου 16 byte';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Τελευταία σύνδεση: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Ανάκτηση κλειδιού με σύνδεση Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Το Omi κάνει τα ίδια αιτήματα με την εφαρμογή Bee. Επικολλήστε το διακριτικό συνεδρίας (την κεφαλίδα x-bee-token από ένα αίτημα της εφαρμογής Bee) και τη φράση ανάκτησης, ή τις τιμές x-bee-proof και x-bee-secret από το ίδιο αίτημα. Αποστέλλονται μόνο στους διακομιστές της Bee και δεν αποθηκεύονται. Διατηρείται μόνο το κλειδί που ανακτήθηκε, στον ασφαλή χώρο αποθήκευσης αυτού του τηλεφώνου.';
+
+  @override
+  String get beeAudioKeyConnectFirst =>
+      'Συνδέστε πρώτα το βραχιόλι ώστε το Omi να μπορεί να διαβάσει το αναγνωριστικό συσκευής του.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Διακριτικό συνεδρίας (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Φράση ανάκτησης';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Ή, αντί για τη φράση ανάκτησης:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Απόδειξη (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Μυστικό (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Ανάκτηση κλειδιού';
+
+  @override
+  String get beeAudioKeyFetching => 'Ανάκτηση...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Επικολλήστε ένα κλειδί που ήδη έχετε';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Επικολλήστε το κλειδί ήχου 16 byte ή το πλήρες διακριτικό κλειδιού Bee 108 byte, σε hex ή base64. Λειτουργεί και ολόκληρο πλαίσιο εγκατάστασης κλειδιού, το αρχικό 18 C0 αφαιρείται αυτόματα.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Κλειδί ή διακριτικό κλειδιού';
+
+  @override
+  String get beeAudioKeyInvalid => 'Αναμενόταν κλειδί 16 byte ή διακριτικό κλειδιού Bee 108 byte, σε hex ή base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Αυτό το διακριτικό κλειδιού εκδόθηκε για άλλο βραχιόλι.';
+
+  @override
+  String get beeAudioKeySave => 'Αποθήκευση κλειδιού';
+
+  @override
+  String get beeAudioKeyReplace => 'Αντικατάσταση κλειδιού';
+
+  @override
+  String get beeAudioKeyCopy => 'Αντιγραφή κλειδιού';
+
+  @override
+  String get beeAudioKeyRemove => 'Κατάργηση κλειδιού';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Κατάργηση του κλειδιού ήχου Bee;';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Το Omi δεν θα μπορεί να αποκρυπτογραφεί ήχο από αυτό το βραχιόλι μέχρι να προσθέσετε ξανά το κλειδί. Το κλειδί στο βραχιόλι δεν αλλάζει. Αντιγράψτε πρώτα το κλειδί αν θέλετε να το κρατήσετε.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Το κλειδί αποθηκεύτηκε. Αποσυνδέστε και συνδέστε ξανά το βραχιόλι για να το χρησιμοποιήσετε.';
+
+  @override
+  String get beeAudioKeyCopied => 'Το κλειδί αντιγράφηκε. Φυλάξτε το σε ιδιωτικό σημείο.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Δεν ήταν δυνατή η αποθήκευση του κλειδιού.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Δεν ήταν δυνατή η ανάκτηση του κλειδιού. Δοκιμάστε ξανά.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Η Bee δεν αποδέχτηκε το διακριτικό συνεδρίας. Αντιγράψτε ένα νέο και δοκιμάστε ξανά.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Η Bee δεν επέστρεψε κλειδί ανάκτησης για αυτόν τον λογαριασμό.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Η φράση ανάκτησης δεν ταιριάζει. Ελέγξτε τις λέξεις και δοκιμάστε ξανά.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Η Bee δεν αποδέχτηκε την απόδειξη και το μυστικό.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Η απάντηση της Bee δεν περιείχε διακριτικό κλειδιού για αυτό το βραχιόλι.';
+
+  @override
+  String get beeFetchNetwork =>
+      'Δεν ήταν δυνατή η σύνδεση με τους διακομιστές της Bee. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.';
+
+  @override
+  String get beeFetchServerError => 'Ο διακομιστής της Bee επέστρεψε σφάλμα. Δοκιμάστε ξανά αργότερα.';
+
+  @override
+  String get beeEncryptionReady => 'Ο κρυπτογραφημένος ήχος λειτουργεί.';
+
+  @override
+  String get beeEncryptionOpus => 'Το βραχιόλι στέλνει ήχο Opus, τον οποίο το Omi δεν αποκωδικοποιεί ακόμη από τη Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Το βραχιόλι δεν απάντησε στο αίτημα ασφαλούς αναγνωριστικού.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Το βραχιόλι έχει ήδη κλειδί. Ανακτήστε το ή επικολλήστε το εδώ και μετά συνδεθείτε ξανά.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Το βραχιόλι δεν έχει ακόμη κλειδί και χρειάζεται το πλήρες διακριτικό κλειδιού Bee 108 byte. Ανακτήστε το με τη σύνδεση Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Το βραχιόλι δεν απάντησε στην εγκατάσταση του κλειδιού.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Το βραχιόλι απέρριψε το διακριτικό κλειδιού.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Το βραχιόλι δεν έστειλε nonce συνεδρίας.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Ο ήχος φτάνει αλλά δεν αποκρυπτογραφείται. Το αποθηκευμένο κλειδί μάλλον δεν ανήκει σε αυτό το βραχιόλι.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Η ρύθμιση κρυπτογραφημένου ήχου απέτυχε. Συνδεθείτε ξανά για να δοκιμάσετε πάλι.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Το $name σας εκτελεί υλικολογισμικό v$version, το οποίο κρυπτογραφεί τον ήχο.\n\nΤο Omi μπορεί να τον αποκωδικοποιήσει μόλις έχει το κλειδί ήχου του βραχιολιού: ανοίξτε τις Ρυθμίσεις Συσκευής, πατήστε Κλειδί ήχου Bee, ανακτήστε το κλειδί με τη σύνδεση Bee ή επικολλήστε ένα που ήδη έχετε και, στη συνέχεια, συνδεθείτε ξανά.\n\nΜέχρι να προστεθεί κλειδί, η καταγραφή ήχου δεν θα λειτουργεί με αυτό το υλικολογισμικό.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Αντιγραφή του κλειδιού;';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Όποιος έχει αυτό το κλειδί μπορεί να αποκρυπτογραφήσει τον ήχο του βραχιολιού σας, και άλλες εφαρμογές μπορούν να διαβάσουν το πρόχειρο. Επικολλήστε το αμέσως κάπου ιδιωτικά. Το Omi καθαρίζει το πρόχειρο μετά από 1 λεπτό.';
 }

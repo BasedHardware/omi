@@ -17479,4 +17479,172 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ces enregistrements ne sont pas disponibles pour la transcription dans le cloud pour le moment. Veuillez réessayer plus tard.';
+
+  @override
+  String get beeAudioKeyTitle => 'Clé audio Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Le firmware Bee 0.6.1 et ultérieur chiffre l\'audio. Omi le déchiffre sur ce téléphone avec la clé de votre bracelet. Un bracelet qui a déjà une clé n\'en accepte pas de nouvelle, donc Omi a besoin de la clé qu\'il utilise déjà. Récupérez-la avec vos identifiants Bee, ou collez-la si vous l\'avez. La clé ne doit être récupérée qu\'une fois, puis elle est réutilisée.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Aucune clé enregistrée pour ce bracelet';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Enregistré : jeton de clé Bee complet';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Enregistré : clé audio de 16 octets';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Dernière connexion : $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Récupérer la clé avec votre compte Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi envoie les mêmes requêtes que l\'app Bee. Collez votre jeton de session (l\'en-tête x-bee-token d\'une requête de l\'app Bee) et votre phrase de récupération, ou les valeurs x-bee-proof et x-bee-secret de la même requête. Elles sont envoyées uniquement aux serveurs de Bee et ne sont pas enregistrées. Seule la clé récupérée est conservée, dans le stockage sécurisé de ce téléphone.';
+
+  @override
+  String get beeAudioKeyConnectFirst =>
+      'Connectez d\'abord le bracelet pour qu\'Omi puisse lire son identifiant d\'appareil.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Jeton de session (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Phrase de récupération';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Ou, à la place de la phrase de récupération :';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Preuve (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Secret (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Récupérer la clé';
+
+  @override
+  String get beeAudioKeyFetching => 'Récupération...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Coller une clé que vous avez déjà';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Collez la clé audio de 16 octets ou le jeton de clé Bee complet de 108 octets, en hex ou base64. Une trame complète d\'installation de clé fonctionne aussi : le préfixe 18 C0 est retiré automatiquement.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Clé ou jeton de clé';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Une clé de 16 octets ou un jeton de clé Bee de 108 octets est attendu, en hex ou base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Ce jeton de clé a été émis pour un autre bracelet.';
+
+  @override
+  String get beeAudioKeySave => 'Enregistrer la clé';
+
+  @override
+  String get beeAudioKeyReplace => 'Remplacer la clé';
+
+  @override
+  String get beeAudioKeyCopy => 'Copier la clé';
+
+  @override
+  String get beeAudioKeyRemove => 'Supprimer la clé';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Supprimer la clé audio Bee ?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi ne pourra plus déchiffrer l\'audio de ce bracelet tant que vous n\'aurez pas rajouté la clé. La clé du bracelet ne change pas. Copiez d\'abord la clé si vous souhaitez la conserver.';
+
+  @override
+  String get beeAudioKeySaved => 'Clé enregistrée. Déconnectez puis reconnectez le bracelet pour l\'utiliser.';
+
+  @override
+  String get beeAudioKeyCopied => 'Clé copiée. Conservez-la dans un endroit privé.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Impossible d\'enregistrer la clé.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Impossible de récupérer la clé. Réessayez.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee n\'a pas accepté le jeton de session. Copiez-en un nouveau et réessayez.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee n\'a renvoyé aucune clé de récupération pour ce compte.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'La phrase de récupération ne correspond pas. Vérifiez les mots et réessayez.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee n\'a pas accepté la preuve et le secret.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'La réponse de Bee ne contenait aucun jeton de clé pour ce bracelet.';
+
+  @override
+  String get beeFetchNetwork => 'Impossible de joindre les serveurs de Bee. Vérifiez votre connexion et réessayez.';
+
+  @override
+  String get beeFetchServerError => 'Le serveur de Bee a renvoyé une erreur. Réessayez plus tard.';
+
+  @override
+  String get beeEncryptionReady => 'L\'audio chiffré fonctionne.';
+
+  @override
+  String get beeEncryptionOpus => 'Le bracelet envoie de l\'audio Opus, qu\'Omi ne décode pas encore depuis Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Le bracelet n\'a pas répondu à la demande d\'identifiant sécurisé.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Le bracelet a déjà une clé. Récupérez-la ou collez-la ici, puis reconnectez-vous.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Le bracelet n\'a pas encore de clé et a besoin du jeton de clé Bee complet de 108 octets. Récupérez-le avec votre compte Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Le bracelet n\'a pas répondu à l\'installation de la clé.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Le bracelet a refusé le jeton de clé.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Le bracelet n\'a pas envoyé de nonce de session.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'L\'audio arrive mais ne se déchiffre pas. La clé enregistrée n\'est probablement pas celle de ce bracelet.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'La configuration de l\'audio chiffré a échoué. Reconnectez-vous pour réessayer.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Votre $name utilise le firmware v$version, qui chiffre son audio.\n\nOmi peut le décoder une fois qu\'il a la clé audio du bracelet : ouvrez Paramètres de l\'appareil, touchez Clé audio Bee, récupérez la clé avec votre compte Bee ou collez-en une que vous avez déjà, puis reconnectez-vous.\n\nTant qu\'aucune clé n\'est ajoutée, la capture audio ne fonctionnera pas avec ce firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Copier la clé ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Toute personne disposant de cette clé peut déchiffrer l\'audio de votre bracelet, et d\'autres applications peuvent lire le presse-papiers. Collez-la immédiatement dans un endroit privé. Omi efface le presse-papiers après 1 minute.';
 }

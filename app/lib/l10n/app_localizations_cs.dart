@@ -17313,4 +17313,170 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Tyto nahrávky nejsou momentálně k dispozici pro přepis v cloudu. Zkuste to prosím později.';
+
+  @override
+  String get beeAudioKeyTitle => 'Zvukový klíč Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmware Bee 0.6.1 a novější šifruje zvuk. Omi ho dešifruje v tomto telefonu pomocí klíče vašeho náramku. Náramek, který už klíč má, nový nepřijme, proto Omi potřebuje klíč, který náramek už používá. Získejte ho přihlášením k Bee, nebo ho vložte, pokud ho máte. Klíč stačí získat jednou a potom se používá znovu.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Pro tento náramek není uložen žádný klíč';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Uloženo: úplný token klíče Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Uloženo: 16bajtový zvukový klíč';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Poslední připojení: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Získat klíč přihlášením k Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi posílá stejné požadavky jako aplikace Bee. Vložte token relace (hlavičku x-bee-token z požadavku aplikace Bee) a frázi pro obnovení, nebo hodnoty x-bee-proof a x-bee-secret ze stejného požadavku. Odesílají se pouze na servery Bee a neukládají se. Uchová se jen získaný klíč, v zabezpečeném úložišti tohoto telefonu.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Nejprve připojte náramek, aby Omi mohl přečíst jeho ID zařízení.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token relace (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Fráze pro obnovení';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Nebo místo fráze pro obnovení:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Důkaz (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Tajný klíč (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Získat klíč';
+
+  @override
+  String get beeAudioKeyFetching => 'Získávání...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Vložte klíč, který už máte';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Vložte 16bajtový zvukový klíč nebo úplný 108bajtový token klíče Bee ve formátu hex nebo base64. Funguje i celý rámec instalace klíče, počáteční 18 C0 se odstraní automaticky.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Klíč nebo token klíče';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Očekává se 16bajtový klíč nebo 108bajtový token klíče Bee ve formátu hex nebo base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Tento token klíče byl vydán pro jiný náramek.';
+
+  @override
+  String get beeAudioKeySave => 'Uložit klíč';
+
+  @override
+  String get beeAudioKeyReplace => 'Nahradit klíč';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopírovat klíč';
+
+  @override
+  String get beeAudioKeyRemove => 'Odebrat klíč';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Odebrat zvukový klíč Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi nebude moci dešifrovat zvuk z tohoto náramku, dokud klíč znovu nepřidáte. Klíč v náramku se nemění. Pokud si klíč chcete ponechat, nejprve ho zkopírujte.';
+
+  @override
+  String get beeAudioKeySaved => 'Klíč uložen. Chcete-li ho použít, odpojte náramek a znovu ho připojte.';
+
+  @override
+  String get beeAudioKeyCopied => 'Klíč zkopírován. Uložte ho na soukromé místo.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Klíč se nepodařilo uložit.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Klíč se nepodařilo získat. Zkuste to znovu.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee nepřijal token relace. Zkopírujte nový a zkuste to znovu.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee pro tento účet nevrátil klíč pro obnovení.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Fráze pro obnovení nesouhlasí. Zkontrolujte slova a zkuste to znovu.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nepřijal důkaz a tajný klíč.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Odpověď Bee neobsahovala token klíče pro tento náramek.';
+
+  @override
+  String get beeFetchNetwork => 'Nelze se spojit se servery Bee. Zkontrolujte připojení a zkuste to znovu.';
+
+  @override
+  String get beeFetchServerError => 'Server Bee vrátil chybu. Zkuste to později.';
+
+  @override
+  String get beeEncryptionReady => 'Šifrovaný zvuk funguje.';
+
+  @override
+  String get beeEncryptionOpus => 'Náramek posílá zvuk Opus, který Omi z Bee zatím nedekóduje.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Náramek neodpověděl na požadavek na zabezpečené ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'Náramek už má klíč. Získejte ho nebo ho sem vložte a pak se znovu připojte.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Náramek zatím nemá klíč a potřebuje úplný 108bajtový token klíče Bee. Získejte ho přihlášením k Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Náramek neodpověděl na instalaci klíče.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Náramek odmítl token klíče.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Náramek neposlal nonce relace.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Zvuk přichází, ale nedešifruje se. Uložený klíč pravděpodobně nepatří tomuto náramku.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Nastavení šifrovaného zvuku se nezdařilo. Znovu se připojte a zkuste to znovu.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Váš $name používá firmware v$version, který šifruje zvuk.\n\nOmi ho dokáže dekódovat, jakmile bude mít zvukový klíč náramku: otevřete Nastavení zařízení, klepněte na Zvukový klíč Bee, získejte klíč přihlášením k Bee nebo vložte klíč, který už máte, a pak se znovu připojte.\n\nDokud nebude klíč přidán, záznam zvuku s tímto firmwarem nebude fungovat.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Zkopírovat klíč?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kdokoli s tímto klíčem může dešifrovat zvuk z vašeho náramku a ostatní aplikace mohou číst schránku. Hned ho vložte na soukromé místo. Omi schránku vymaže po 1 minutě.';
 }

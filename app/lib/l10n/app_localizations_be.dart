@@ -17356,4 +17356,170 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.';
+
+  @override
+  String get beeAudioKeyTitle => 'Аўдыяключ Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Прашыўка Bee 0.6.1 і навейшыя шыфруюць аўдыя. Omi расшыфроўвае яго на гэтым тэлефоне ключом вашага бранзалета. Бранзалет, які ўжо мае ключ, не прыме новы, таму Omi патрэбны ключ, які ён ужо выкарыстоўвае. Атрымайце яго праз уваход у Bee або ўстаўце, калі ён у вас ёсць. Ключ дастаткова атрымаць адзін раз, потым ён выкарыстоўваецца паўторна.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Для гэтага бранзалета ключ не захаваны';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Захавана: поўны токен ключа Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Захавана: 16-байтавы аўдыяключ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Апошняе падключэнне: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Атрымаць ключ праз уваход у Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi робіць тыя ж запыты, што і праграма Bee. Устаўце токен сеанса (загаловак x-bee-token з запыту праграмы Bee) і фразу аднаўлення або значэнні x-bee-proof і x-bee-secret з таго ж запыту. Яны адпраўляюцца толькі на серверы Bee і не захоўваюцца. Захоўваецца толькі атрыманы ключ, у бяспечным сховішчы гэтага тэлефона.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Спачатку падключыце бранзалет, каб Omi змог прачытаць яго ID прылады.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Токен сеанса (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Фраза аднаўлення';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Або замест фразы аднаўлення:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Доказ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Сакрэт (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Атрымаць ключ';
+
+  @override
+  String get beeAudioKeyFetching => 'Атрыманне...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Устаўце ключ, які ў вас ужо ёсць';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Устаўце 16-байтавы аўдыяключ або поўны 108-байтавы токен ключа Bee у фармаце hex або base64. Падыходзіць і цэлы кадр усталёўкі ключа: пачатковыя 18 C0 будуць выдалены аўтаматычна.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ключ або токен ключа';
+
+  @override
+  String get beeAudioKeyInvalid => 'Чакаўся 16-байтавы ключ або 108-байтавы токен ключа Bee у фармаце hex або base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Гэты токен ключа выдадзены для іншага бранзалета.';
+
+  @override
+  String get beeAudioKeySave => 'Захаваць ключ';
+
+  @override
+  String get beeAudioKeyReplace => 'Замяніць ключ';
+
+  @override
+  String get beeAudioKeyCopy => 'Скапіяваць ключ';
+
+  @override
+  String get beeAudioKeyRemove => 'Выдаліць ключ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Выдаліць аўдыяключ Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi не зможа расшыфроўваць аўдыя з гэтага бранзалета, пакуль вы зноў не дадасце ключ. Ключ на бранзалеце не змяняецца. Калі хочаце захаваць ключ, спачатку скапіюйце яго.';
+
+  @override
+  String get beeAudioKeySaved => 'Ключ захаваны. Адключыце і зноў падключыце бранзалет, каб выкарыстаць яго.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ключ скапіяваны. Захоўвайце яго ў надзейным месцы.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Не ўдалося захаваць ключ.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Не ўдалося атрымаць ключ. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee не прыняў токен сеанса. Скапіюйце новы і паспрабуйце яшчэ раз.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee не вярнуў ключ аднаўлення для гэтага ўліковага запісу.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Фраза аднаўлення не супала. Праверце словы і паспрабуйце яшчэ раз.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee не прыняў доказ і сакрэт.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Адказ Bee не ўтрымліваў токен ключа для гэтага бранзалета.';
+
+  @override
+  String get beeFetchNetwork => 'Не ўдалося звязацца з серверамі Bee. Праверце злучэнне і паспрабуйце яшчэ раз.';
+
+  @override
+  String get beeFetchServerError => 'Сервер Bee вярнуў памылку. Паспрабуйце пазней.';
+
+  @override
+  String get beeEncryptionReady => 'Зашыфраванае аўдыя працуе.';
+
+  @override
+  String get beeEncryptionOpus => 'Бранзалет адпраўляе аўдыя Opus, якое Omi пакуль не дэкадуе з Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Бранзалет не адказаў на запыт бяспечнага ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'У бранзалета ўжо ёсць ключ. Атрымайце або ўстаўце яго тут, а потым падключыцеся зноў.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'У бранзалета яшчэ няма ключа, і яму патрэбны поўны 108-байтавы токен ключа Bee. Атрымайце яго праз уваход у Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Бранзалет не адказаў на ўсталёўку ключа.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Бранзалет адхіліў токен ключа.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Бранзалет не адправіў nonce сеанса.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Аўдыя паступае, але не расшыфроўваецца. Хутчэй за ўсё, захаваны ключ не ад гэтага бранзалета.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Не ўдалося наладзіць зашыфраванае аўдыя. Падключыцеся зноў, каб паўтарыць спробу.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Ваш $name працуе на прашыўцы v$version, якая шыфруе аўдыя.\n\nOmi зможа дэкадаваць яго, калі атрымае аўдыяключ бранзалета: адкрыйце Параметры прылады, націсніце Аўдыяключ Bee, атрымайце ключ праз уваход у Bee або ўстаўце ключ, які ў вас ужо ёсць, а потым падключыцеся зноў.\n\nПакуль ключ не дададзены, запіс аўдыя з гэтай прашыўкай не працуе.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Скапіяваць ключ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Любы, хто мае гэты ключ, можа расшыфраваць аўдыя з вашага бранзалета, а іншыя праграмы могуць чытаць буфер абмену. Адразу ўстаўце яго ў месца, даступнае толькі вам. Omi ачысціць буфер абмену праз 1 хвіліну.';
 }

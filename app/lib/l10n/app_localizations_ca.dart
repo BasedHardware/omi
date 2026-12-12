@@ -17413,4 +17413,175 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Aquests enregistraments no estan disponibles ara per ara per a la transcripció al núvol. Torneu-ho a provar més tard.';
+
+  @override
+  String get beeAudioKeyTitle => 'Clau d\'àudio de Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'El firmware de Bee 0.6.1 i posteriors xifra l\'àudio. Omi el desxifra en aquest telèfon amb la clau de la vostra polsera. Una polsera que ja té una clau no n\'acceptarà una de nova, així que Omi necessita la clau que ja fa servir. Obteniu-la amb el vostre inici de sessió de Bee o enganxeu-la si ja la teniu. Només cal obtenir la clau una vegada i després es reutilitza.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'No hi ha cap clau desada per a aquesta polsera';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Desat: testimoni complet de la clau de Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Desat: clau d\'àudio de 16 bytes';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Darrera connexió: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Obteniu la clau amb l\'inici de sessió de Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi fa les mateixes sol·licituds que l\'app de Bee. Enganxeu el testimoni de sessió (la capçalera x-bee-token d\'una sol·licitud de l\'app de Bee) i la frase de recuperació, o els valors x-bee-proof i x-bee-secret de la mateixa sol·licitud. Només s\'envien als servidors de Bee i no es desen. Només es conserva la clau obtinguda, a l\'emmagatzematge segur d\'aquest telèfon.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Primer connecteu la polsera perquè Omi pugui llegir-ne l\'ID del dispositiu.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Testimoni de sessió (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Frase de recuperació';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'O bé, en lloc de la frase de recuperació:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Prova (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Secret (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Obtén la clau';
+
+  @override
+  String get beeAudioKeyFetching => 'S\'està obtenint...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Enganxeu una clau que ja tingueu';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Enganxeu la clau d\'àudio de 16 bytes o el testimoni complet de la clau de Bee de 108 bytes, en hex o base64. També funciona un marc d\'instal·lació de clau sencer: el 18 C0 inicial s\'elimina automàticament.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Clau o testimoni de clau';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'S\'esperava una clau de 16 bytes o un testimoni de clau de Bee de 108 bytes, en hex o base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Aquest testimoni de clau es va emetre per a una altra polsera.';
+
+  @override
+  String get beeAudioKeySave => 'Desa la clau';
+
+  @override
+  String get beeAudioKeyReplace => 'Substitueix la clau';
+
+  @override
+  String get beeAudioKeyCopy => 'Copia la clau';
+
+  @override
+  String get beeAudioKeyRemove => 'Elimina la clau';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Voleu eliminar la clau d\'àudio de Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi no podrà desxifrar l\'àudio d\'aquesta polsera fins que torneu a afegir la clau. La clau de la polsera no canvia. Copieu primer la clau si la voleu conservar.';
+
+  @override
+  String get beeAudioKeySaved => 'Clau desada. Desconnecteu i torneu a connectar la polsera per fer-la servir.';
+
+  @override
+  String get beeAudioKeyCopied => 'Clau copiada. Guardeu-la en un lloc privat.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'No s\'ha pogut desar la clau.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'No s\'ha pogut obtenir la clau. Torneu-ho a provar.';
+
+  @override
+  String get beeFetchSessionRejected =>
+      'Bee no ha acceptat el testimoni de sessió. Copieu-ne un de nou i torneu-ho a provar.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee no ha retornat cap clau de recuperació per a aquest compte.';
+
+  @override
+  String get beeFetchWrongPassphrase =>
+      'La frase de recuperació no coincideix. Comproveu les paraules i torneu-ho a provar.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee no ha acceptat la prova i el secret.';
+
+  @override
+  String get beeFetchUnreadableResponse =>
+      'La resposta de Bee no contenia cap testimoni de clau per a aquesta polsera.';
+
+  @override
+  String get beeFetchNetwork =>
+      'No s\'ha pogut contactar amb els servidors de Bee. Comproveu la connexió i torneu-ho a provar.';
+
+  @override
+  String get beeFetchServerError => 'El servidor de Bee ha retornat un error. Torneu-ho a provar més tard.';
+
+  @override
+  String get beeEncryptionReady => 'L\'àudio xifrat funciona.';
+
+  @override
+  String get beeEncryptionOpus => 'La polsera envia àudio Opus, que Omi encara no descodifica des de Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'La polsera no ha respost a la sol·licitud d\'ID segur.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'La polsera ja té una clau. Obteniu-la o enganxeu-la aquí i torneu a connectar.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'La polsera encara no té clau i necessita el testimoni complet de la clau de Bee de 108 bytes. Obteniu-lo amb l\'inici de sessió de Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'La polsera no ha respost a la instal·lació de la clau.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'La polsera ha rebutjat el testimoni de clau.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'La polsera no ha enviat cap nonce de sessió.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'L\'àudio arriba però no es desxifra. Probablement la clau desada no és d\'aquesta polsera.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'La configuració de l\'àudio xifrat ha fallat. Torneu a connectar per tornar-ho a provar.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'El vostre $name funciona amb el firmware v$version, que xifra l\'àudio.\n\nOmi el pot descodificar quan tingui la clau d\'àudio de la polsera: obriu Configuració del dispositiu, toqueu Clau d\'àudio de Bee, obteniu la clau amb l\'inici de sessió de Bee o enganxeu-ne una que ja tingueu, i torneu a connectar.\n\nFins que no s\'afegeixi una clau, la captura d\'àudio no funcionarà amb aquest firmware.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Voleu copiar la clau?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Qualsevol persona que tingui aquesta clau pot desxifrar l\'àudio de la vostra polsera, i altres aplicacions poden llegir el porta-retalls. Enganxeu-la de seguida en un lloc privat. Omi esborra el porta-retalls al cap d\'1 minut.';
 }

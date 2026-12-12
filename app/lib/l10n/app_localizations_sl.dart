@@ -17344,4 +17344,171 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
+
+  @override
+  String get beeAudioKeyTitle => 'Zvočni ključ Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Vdelana programska oprema Bee 0.6.1 in novejša šifrira zvok. Omi ga dešifrira v tem telefonu s ključem vaše zapestnice. Zapestnica, ki že ima ključ, novega ne sprejme, zato Omi potrebuje ključ, ki ga zapestnica že uporablja. Pridobite ga s prijavo v Bee ali ga prilepite, če ga imate. Ključ je treba pridobiti le enkrat, nato se znova uporablja.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Za to zapestnico ni shranjenega ključa';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Shranjeno: celoten žeton ključa Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Shranjeno: 16-bajtni zvočni ključ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Zadnja povezava: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Pridobite ključ s prijavo v Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi pošilja enake zahteve kot aplikacija Bee. Prilepite žeton seje (glavo x-bee-token iz zahteve aplikacije Bee) in obnovitveno geslo ali vrednosti x-bee-proof in x-bee-secret iz iste zahteve. Pošljejo se samo strežnikom Bee in se ne shranijo. Ohrani se le pridobljeni ključ, v varni shrambi tega telefona.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Najprej povežite zapestnico, da lahko Omi prebere njen ID naprave.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Žeton seje (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Obnovitveno geslo';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Ali namesto obnovitvenega gesla:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Dokaz (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Skrivnost (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Pridobi ključ';
+
+  @override
+  String get beeAudioKeyFetching => 'Pridobivanje...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Prilepite ključ, ki ga že imate';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Prilepite 16-bajtni zvočni ključ ali celoten 108-bajtni žeton ključa Bee v obliki hex ali base64. Deluje tudi celoten okvir za namestitev ključa, začetni 18 C0 se odstrani samodejno.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Ključ ali žeton ključa';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Pričakovan je 16-bajtni ključ ali 108-bajtni žeton ključa Bee v obliki hex ali base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Ta žeton ključa je bil izdan za drugo zapestnico.';
+
+  @override
+  String get beeAudioKeySave => 'Shrani ključ';
+
+  @override
+  String get beeAudioKeyReplace => 'Zamenjaj ključ';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopiraj ključ';
+
+  @override
+  String get beeAudioKeyRemove => 'Odstrani ključ';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Želite odstraniti zvočni ključ Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi ne bo mogel dešifrirati zvoka s te zapestnice, dokler znova ne dodate ključa. Ključ na zapestnici se ne spremeni. Če želite ključ obdržati, ga najprej kopirajte.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'Ključ je shranjen. Za uporabo prekinite povezavo z zapestnico in jo znova vzpostavite.';
+
+  @override
+  String get beeAudioKeyCopied => 'Ključ je kopiran. Shranite ga na zasebno mesto.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Ključa ni bilo mogoče shraniti.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Ključa ni bilo mogoče pridobiti. Poskusite znova.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ni sprejel žetona seje. Kopirajte novega in poskusite znova.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee za ta račun ni vrnil obnovitvenega ključa.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Obnovitveno geslo se ne ujema. Preverite besede in poskusite znova.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ni sprejel dokaza in skrivnosti.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Odgovor Bee ni vseboval žetona ključa za to zapestnico.';
+
+  @override
+  String get beeFetchNetwork => 'Strežnikov Bee ni bilo mogoče doseči. Preverite povezavo in poskusite znova.';
+
+  @override
+  String get beeFetchServerError => 'Strežnik Bee je vrnil napako. Poskusite znova pozneje.';
+
+  @override
+  String get beeEncryptionReady => 'Šifriran zvok deluje.';
+
+  @override
+  String get beeEncryptionOpus => 'Zapestnica pošilja zvok Opus, ki ga Omi iz Bee še ne dekodira.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Zapestnica se ni odzvala na zahtevo za varni ID.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'Zapestnica že ima ključ. Pridobite ali prilepite ga tukaj, nato se znova povežite.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Zapestnica še nima ključa in potrebuje celoten 108-bajtni žeton ključa Bee. Pridobite ga s prijavo v Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Zapestnica se ni odzvala na namestitev ključa.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Zapestnica je zavrnila žeton ključa.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Zapestnica ni poslala enkratnika seje (nonce).';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Zvok prihaja, vendar se ne dešifrira. Shranjeni ključ verjetno ni od te zapestnice.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Nastavitev šifriranega zvoka ni uspela. Znova se povežite za nov poskus.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Vaša naprava $name uporablja vdelano programsko opremo v$version, ki šifrira zvok.\n\nOmi ga lahko dekodira, ko ima zvočni ključ zapestnice: odprite Nastavitve naprave, tapnite Zvočni ključ Bee, pridobite ključ s prijavo v Bee ali prilepite ključ, ki ga že imate, nato se znova povežite.\n\nDokler ključ ni dodan, snemanje zvoka s to programsko opremo ne bo delovalo.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Želite kopirati ključ?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Kdorkoli ima ta ključ, lahko dešifrira zvok z vaše zapestnice, druge aplikacije pa lahko berejo odložišče. Takoj ga prilepite na zasebno mesto. Omi izprazni odložišče po 1 minuti.';
 }

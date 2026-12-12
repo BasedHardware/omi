@@ -17385,4 +17385,171 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ఈ రికార్డింగ్‌లు ప్రస్తుతం క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం అందుబాటులో లేవు. తరువాత మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ఆడియో కీ';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee ఫర్మ్‌వేర్ 0.6.1 మరియు తర్వాతి వెర్షన్‌లు ఆడియోను ఎన్‌క్రిప్ట్ చేస్తాయి. Omi మీ బ్రేస్‌లెట్ కీతో ఈ ఫోన్‌లోనే దాన్ని డిక్రిప్ట్ చేస్తుంది. ఇప్పటికే కీ ఉన్న బ్రేస్‌లెట్ కొత్త కీని అంగీకరించదు, కాబట్టి అది ఇప్పటికే ఉపయోగిస్తున్న కీ Omi కి అవసరం. మీ Bee లాగిన్‌తో దాన్ని పొందండి, లేదా మీ వద్ద ఉంటే పేస్ట్ చేయండి. కీని ఒక్కసారి మాత్రమే పొందాలి, ఆ తర్వాత అది మళ్లీ ఉపయోగించబడుతుంది.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'ఈ బ్రేస్‌లెట్‌కు ఏ కీ సేవ్ చేయబడలేదు';
+
+  @override
+  String get beeAudioKeyStoredToken => 'సేవ్ చేయబడింది: పూర్తి Bee కీ టోకెన్';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'సేవ్ చేయబడింది: 16-బైట్ ఆడియో కీ';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'చివరి కనెక్షన్: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'మీ Bee లాగిన్‌తో కీని పొందండి';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Bee యాప్ పంపే అవే అభ్యర్థనలను Omi పంపుతుంది. మీ సెషన్ టోకెన్ (Bee యాప్ అభ్యర్థనలోని x-bee-token హెడర్) మరియు రికవరీ పాస్‌ఫ్రేజ్‌ను పేస్ట్ చేయండి, లేదా అదే అభ్యర్థనలోని x-bee-proof మరియు x-bee-secret విలువలను ఇవ్వండి. ఇవి Bee సర్వర్‌లకు మాత్రమే వెళ్తాయి, సేవ్ చేయబడవు. పొందిన కీ మాత్రమే ఈ ఫోన్ సురక్షిత స్టోరేజ్‌లో ఉంచబడుతుంది.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Omi దాని పరికర IDని చదవగలిగేలా ముందుగా బ్రేస్‌లెట్‌ను కనెక్ట్ చేయండి.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'సెషన్ టోకెన్ (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'రికవరీ పాస్‌ఫ్రేజ్';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'లేదా, పాస్‌ఫ్రేజ్‌కు బదులుగా:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'రుజువు (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'రహస్యం (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'కీని పొందండి';
+
+  @override
+  String get beeAudioKeyFetching => 'పొందుతోంది...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'మీ వద్ద ఇప్పటికే ఉన్న కీని పేస్ట్ చేయండి';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-బైట్ ఆడియో కీని లేదా పూర్తి 108-బైట్ Bee కీ టోకెన్‌ను hex లేదా base64 రూపంలో పేస్ట్ చేయండి. పూర్తి కీ ఇన్‌స్టాల్ ఫ్రేమ్ కూడా పనిచేస్తుంది, ప్రారంభంలోని 18 C0 ఆటోమేటిక్‌గా తీసివేయబడుతుంది.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'కీ లేదా కీ టోకెన్';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex లేదా base64 రూపంలో 16-బైట్ కీ లేదా 108-బైట్ Bee కీ టోకెన్ అవసరం.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'ఈ కీ టోకెన్ వేరే బ్రేస్‌లెట్ కోసం జారీ చేయబడింది.';
+
+  @override
+  String get beeAudioKeySave => 'కీని సేవ్ చేయండి';
+
+  @override
+  String get beeAudioKeyReplace => 'కీని మార్చండి';
+
+  @override
+  String get beeAudioKeyCopy => 'కీని కాపీ చేయండి';
+
+  @override
+  String get beeAudioKeyRemove => 'కీని తీసివేయండి';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ఆడియో కీని తీసివేయాలా?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'మీరు మళ్లీ కీని జోడించే వరకు Omi ఈ బ్రేస్‌లెట్ ఆడియోను డిక్రిప్ట్ చేయలేదు. బ్రేస్‌లెట్‌లోని కీ మారదు. కీని ఉంచుకోవాలనుకుంటే ముందుగా దాన్ని కాపీ చేయండి.';
+
+  @override
+  String get beeAudioKeySaved =>
+      'కీ సేవ్ చేయబడింది. దాన్ని ఉపయోగించడానికి బ్రేస్‌లెట్‌ను డిస్‌కనెక్ట్ చేసి మళ్లీ కనెక్ట్ చేయండి.';
+
+  @override
+  String get beeAudioKeyCopied => 'కీ కాపీ చేయబడింది. దాన్ని ప్రైవేట్ చోట ఉంచండి.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'కీని సేవ్ చేయలేకపోయాము.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'కీని పొందలేకపోయాము. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee సెషన్ టోకెన్‌ను అంగీకరించలేదు. కొత్తదాన్ని కాపీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'ఈ ఖాతా కోసం Bee రికవరీ కీని ఇవ్వలేదు.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'రికవరీ పాస్‌ఫ్రేజ్ సరిపోలలేదు. పదాలను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee రుజువు మరియు రహస్యాన్ని అంగీకరించలేదు.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee ప్రతిస్పందనలో ఈ బ్రేస్‌లెట్ కోసం కీ టోకెన్ లేదు.';
+
+  @override
+  String get beeFetchNetwork => 'Bee సర్వర్‌లను చేరుకోలేకపోయాము. మీ కనెక్షన్‌ను తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeFetchServerError => 'Bee సర్వర్ లోపాన్ని ఇచ్చింది. తర్వాత మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get beeEncryptionReady => 'ఎన్‌క్రిప్ట్ చేసిన ఆడియో పనిచేస్తోంది.';
+
+  @override
+  String get beeEncryptionOpus => 'బ్రేస్‌లెట్ Opus ఆడియోను పంపుతుంది, దాన్ని Omi ఇంకా Bee నుండి డీకోడ్ చేయదు.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'సురక్షిత ID అభ్యర్థనకు బ్రేస్‌లెట్ స్పందించలేదు.';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'బ్రేస్‌లెట్‌లో ఇప్పటికే కీ ఉంది. దాన్ని ఇక్కడ పొందండి లేదా పేస్ట్ చేయండి, ఆపై మళ్లీ కనెక్ట్ చేయండి.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'బ్రేస్‌లెట్‌లో ఇంకా కీ లేదు, దానికి పూర్తి 108-బైట్ Bee కీ టోకెన్ అవసరం. మీ Bee లాగిన్‌తో దాన్ని పొందండి.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'కీ ఇన్‌స్టాల్‌కు బ్రేస్‌లెట్ స్పందించలేదు.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'బ్రేస్‌లెట్ కీ టోకెన్‌ను తిరస్కరించింది.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'బ్రేస్‌లెట్ సెషన్ nonce పంపలేదు.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ఆడియో వస్తోంది కానీ డిక్రిప్ట్ కావడం లేదు. సేవ్ చేసిన కీ బహుశా ఈ బ్రేస్‌లెట్‌ది కాదు.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'ఎన్‌క్రిప్ట్ చేసిన ఆడియో సెటప్ విఫలమైంది. మళ్లీ ప్రయత్నించడానికి మళ్లీ కనెక్ట్ చేయండి.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'మీ $name ఫర్మ్‌వేర్ v$versionలో నడుస్తోంది, ఇది దాని ఆడియోను ఎన్‌క్రిప్ట్ చేస్తుంది.\n\nబ్రేస్‌లెట్ ఆడియో కీ దొరికిన తర్వాత Omi దాన్ని డీకోడ్ చేయగలదు: పరికర సెట్టింగ్‌లను తెరిచి, Bee ఆడియో కీని నొక్కి, మీ Bee లాగిన్‌తో కీని పొందండి లేదా మీ వద్ద ఉన్న కీని పేస్ట్ చేయండి, ఆపై మళ్లీ కనెక్ట్ చేయండి.\n\nకీని జోడించే వరకు, ఈ ఫర్మ్‌వేర్‌తో ఆడియో రికార్డింగ్ పనిచేయదు.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'కీని కాపీ చేయాలా?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'ఈ కీ ఉన్న ఎవరైనా మీ బ్రేస్‌లెట్ ఆడియోను డిక్రిప్ట్ చేయగలరు, ఇతర యాప్‌లు క్లిప్‌బోర్డ్‌ను చదవగలవు. వెంటనే దాన్ని ఒక ప్రైవేట్ చోట పేస్ట్ చేయండి. Omi 1 నిమిషం తర్వాత క్లిప్‌బోర్డ్‌ను క్లియర్ చేస్తుంది.';
 }

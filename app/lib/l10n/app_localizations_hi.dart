@@ -17299,4 +17299,171 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ये रिकॉर्डिंग अभी क्लाउड ट्रांसक्रिप्शन के लिए उपलब्ध नहीं हैं। कृपया बाद में पुनः प्रयास करें।';
+
+  @override
+  String get beeAudioKeyTitle => 'Bee ऑडियो कुंजी';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Bee फ़र्मवेयर 0.6.1 और बाद के संस्करण ऑडियो एन्क्रिप्ट करते हैं। Omi आपके ब्रेसलेट की कुंजी से इसी फ़ोन पर उसे डिक्रिप्ट करता है। जिस ब्रेसलेट में पहले से कुंजी है, वह नई कुंजी स्वीकार नहीं करता, इसलिए Omi को वही कुंजी चाहिए जो वह पहले से उपयोग कर रहा है। इसे अपने Bee लॉगिन से प्राप्त करें, या अगर आपके पास है तो पेस्ट करें। कुंजी केवल एक बार प्राप्त करनी होती है और उसके बाद दोबारा उपयोग होती है।';
+
+  @override
+  String get beeAudioKeyStoredNone => 'इस ब्रेसलेट के लिए कोई कुंजी सहेजी नहीं गई है';
+
+  @override
+  String get beeAudioKeyStoredToken => 'सहेजा गया: पूरा Bee कुंजी टोकन';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'सहेजा गया: 16-बाइट ऑडियो कुंजी';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'पिछला कनेक्शन: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'अपने Bee लॉगिन से कुंजी प्राप्त करें';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi वही अनुरोध भेजता है जो Bee ऐप भेजता है। अपना सेशन टोकन (Bee ऐप के किसी अनुरोध का x-bee-token हेडर) और रिकवरी पासफ़्रेज़ पेस्ट करें, या उसी अनुरोध के x-bee-proof और x-bee-secret मान दें। ये केवल Bee के सर्वर पर जाते हैं और सहेजे नहीं जाते। केवल प्राप्त की गई कुंजी इस फ़ोन के सुरक्षित स्टोरेज में रखी जाती है।';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'पहले ब्रेसलेट कनेक्ट करें ताकि Omi उसकी डिवाइस आईडी पढ़ सके।';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'सेशन टोकन (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'रिकवरी पासफ़्रेज़';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'या, पासफ़्रेज़ के बजाय:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'प्रूफ़ (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'सीक्रेट (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'कुंजी प्राप्त करें';
+
+  @override
+  String get beeAudioKeyFetching => 'प्राप्त किया जा रहा है...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'पहले से मौजूद कुंजी पेस्ट करें';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      '16-बाइट ऑडियो कुंजी या पूरा 108-बाइट Bee कुंजी टोकन hex या base64 के रूप में पेस्ट करें। पूरा कुंजी इंस्टॉल फ़्रेम भी चलेगा, शुरुआत का 18 C0 अपने आप हटा दिया जाएगा।';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'कुंजी या कुंजी टोकन';
+
+  @override
+  String get beeAudioKeyInvalid => 'hex या base64 में 16-बाइट कुंजी या 108-बाइट Bee कुंजी टोकन अपेक्षित है।';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'यह कुंजी टोकन किसी दूसरे ब्रेसलेट के लिए जारी किया गया था।';
+
+  @override
+  String get beeAudioKeySave => 'कुंजी सहेजें';
+
+  @override
+  String get beeAudioKeyReplace => 'कुंजी बदलें';
+
+  @override
+  String get beeAudioKeyCopy => 'कुंजी कॉपी करें';
+
+  @override
+  String get beeAudioKeyRemove => 'कुंजी हटाएं';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Bee ऑडियो कुंजी हटाएं?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'जब तक आप कुंजी दोबारा नहीं जोड़ते, Omi इस ब्रेसलेट का ऑडियो डिक्रिप्ट नहीं कर पाएगा। ब्रेसलेट पर मौजूद कुंजी नहीं बदलती। अगर आप कुंजी रखना चाहते हैं तो पहले उसे कॉपी कर लें।';
+
+  @override
+  String get beeAudioKeySaved =>
+      'कुंजी सहेज ली गई। इसका उपयोग करने के लिए ब्रेसलेट को डिस्कनेक्ट करके फिर से कनेक्ट करें।';
+
+  @override
+  String get beeAudioKeyCopied => 'कुंजी कॉपी हो गई। इसे किसी निजी जगह पर रखें।';
+
+  @override
+  String get beeAudioKeySaveFailed => 'कुंजी सहेजी नहीं जा सकी।';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'कुंजी प्राप्त नहीं की जा सकी। फिर से कोशिश करें।';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee ने सेशन टोकन स्वीकार नहीं किया। नया टोकन कॉपी करें और फिर से कोशिश करें।';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee ने इस खाते के लिए कोई रिकवरी कुंजी नहीं लौटाई।';
+
+  @override
+  String get beeFetchWrongPassphrase => 'रिकवरी पासफ़्रेज़ मेल नहीं खाया। शब्द जांचें और फिर से कोशिश करें।';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee ने प्रूफ़ और सीक्रेट स्वीकार नहीं किए।';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Bee के जवाब में इस ब्रेसलेट के लिए कोई कुंजी टोकन नहीं था।';
+
+  @override
+  String get beeFetchNetwork => 'Bee के सर्वर तक नहीं पहुंच सके। अपना कनेक्शन जांचें और फिर से कोशिश करें।';
+
+  @override
+  String get beeFetchServerError => 'Bee के सर्वर ने एक त्रुटि लौटाई। बाद में फिर से कोशिश करें।';
+
+  @override
+  String get beeEncryptionReady => 'एन्क्रिप्टेड ऑडियो काम कर रहा है।';
+
+  @override
+  String get beeEncryptionOpus => 'ब्रेसलेट Opus ऑडियो भेजता है, जिसे Omi अभी Bee से डिकोड नहीं करता।';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'ब्रेसलेट ने सुरक्षित आईडी अनुरोध का जवाब नहीं दिया।';
+
+  @override
+  String get beeEncryptionSealedNoKey =>
+      'ब्रेसलेट में पहले से कुंजी है। उसे यहां प्राप्त करें या पेस्ट करें, फिर दोबारा कनेक्ट करें।';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'ब्रेसलेट में अभी कोई कुंजी नहीं है और उसे पूरा 108-बाइट Bee कुंजी टोकन चाहिए। इसे अपने Bee लॉगिन से प्राप्त करें।';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'ब्रेसलेट ने कुंजी इंस्टॉल का जवाब नहीं दिया।';
+
+  @override
+  String get beeEncryptionInstallRejected => 'ब्रेसलेट ने कुंजी टोकन अस्वीकार कर दिया।';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'ब्रेसलेट ने सेशन nonce नहीं भेजा।';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'ऑडियो आ रहा है लेकिन डिक्रिप्ट नहीं हो रहा। सहेजी गई कुंजी शायद इस ब्रेसलेट की नहीं है।';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'एन्क्रिप्टेड ऑडियो सेटअप विफल रहा। फिर से कोशिश करने के लिए दोबारा कनेक्ट करें।';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'आपका $name फ़र्मवेयर v$version चला रहा है, जो इसके ऑडियो को एन्क्रिप्ट करता है।\n\nब्रेसलेट की ऑडियो कुंजी मिलने पर Omi इसे डिकोड कर सकता है: डिवाइस सेटिंग्स खोलें, Bee ऑडियो कुंजी पर टैप करें, अपने Bee लॉगिन से कुंजी प्राप्त करें या पहले से मौजूद कुंजी पेस्ट करें, फिर दोबारा कनेक्ट करें।\n\nजब तक कुंजी नहीं जोड़ी जाती, इस फ़र्मवेयर के साथ ऑडियो कैप्चर काम नहीं करेगा।';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'कुंजी कॉपी करें?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'जिसके पास भी यह कुंजी है, वह आपके ब्रेसलेट का ऑडियो डिक्रिप्ट कर सकता है, और दूसरे ऐप क्लिपबोर्ड पढ़ सकते हैं। इसे तुरंत किसी निजी जगह पर पेस्ट करें। Omi 1 मिनट बाद क्लिपबोर्ड साफ़ कर देता है।';
 }

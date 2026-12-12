@@ -17372,4 +17372,170 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później.';
+
+  @override
+  String get beeAudioKeyTitle => 'Klucz audio Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Oprogramowanie układowe Bee 0.6.1 i nowsze szyfruje dźwięk. Omi odszyfrowuje go na tym telefonie kluczem Twojej opaski. Opaska, która ma już klucz, nie przyjmie nowego, więc Omi potrzebuje klucza, którego opaska już używa. Pobierz go, logując się do Bee, lub wklej, jeśli go masz. Klucz wystarczy pobrać raz, potem jest używany ponownie.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Brak zapisanego klucza dla tej opaski';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Zapisano: pełny token klucza Bee';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Zapisano: 16-bajtowy klucz audio';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Ostatnie połączenie: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Pobierz klucz, logując się do Bee';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi wysyła te same żądania co aplikacja Bee. Wklej token sesji (nagłówek x-bee-token z żądania aplikacji Bee) i frazę odzyskiwania albo wartości x-bee-proof i x-bee-secret z tego samego żądania. Trafiają one tylko na serwery Bee i nie są zapisywane. Zachowywany jest tylko pobrany klucz, w bezpiecznym magazynie tego telefonu.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Najpierw połącz opaskę, aby Omi mógł odczytać jej identyfikator urządzenia.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token sesji (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Fraza odzyskiwania';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Lub zamiast frazy odzyskiwania:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Dowód (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Sekret (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Pobierz klucz';
+
+  @override
+  String get beeAudioKeyFetching => 'Pobieranie...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Wklej klucz, który już masz';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Wklej 16-bajtowy klucz audio lub pełny 108-bajtowy token klucza Bee w formacie hex lub base64. Działa też cała ramka instalacji klucza, początkowe 18 C0 zostanie usunięte automatycznie.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Klucz lub token klucza';
+
+  @override
+  String get beeAudioKeyInvalid =>
+      'Oczekiwano 16-bajtowego klucza lub 108-bajtowego tokena klucza Bee w formacie hex lub base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Ten token klucza został wydany dla innej opaski.';
+
+  @override
+  String get beeAudioKeySave => 'Zapisz klucz';
+
+  @override
+  String get beeAudioKeyReplace => 'Zastąp klucz';
+
+  @override
+  String get beeAudioKeyCopy => 'Kopiuj klucz';
+
+  @override
+  String get beeAudioKeyRemove => 'Usuń klucz';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Usunąć klucz audio Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi nie odszyfruje dźwięku z tej opaski, dopóki ponownie nie dodasz klucza. Klucz w opasce się nie zmienia. Jeśli chcesz zachować klucz, najpierw go skopiuj.';
+
+  @override
+  String get beeAudioKeySaved => 'Klucz zapisany. Rozłącz i ponownie połącz opaskę, aby go użyć.';
+
+  @override
+  String get beeAudioKeyCopied => 'Klucz skopiowany. Przechowuj go w prywatnym miejscu.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Nie udało się zapisać klucza.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Nie udało się pobrać klucza. Spróbuj ponownie.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee nie zaakceptował tokena sesji. Skopiuj nowy i spróbuj ponownie.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee nie zwrócił klucza odzyskiwania dla tego konta.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Fraza odzyskiwania się nie zgadza. Sprawdź słowa i spróbuj ponownie.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee nie zaakceptował dowodu i sekretu.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Odpowiedź Bee nie zawierała tokena klucza dla tej opaski.';
+
+  @override
+  String get beeFetchNetwork => 'Nie można połączyć się z serwerami Bee. Sprawdź połączenie i spróbuj ponownie.';
+
+  @override
+  String get beeFetchServerError => 'Serwer Bee zwrócił błąd. Spróbuj ponownie później.';
+
+  @override
+  String get beeEncryptionReady => 'Szyfrowany dźwięk działa.';
+
+  @override
+  String get beeEncryptionOpus => 'Opaska wysyła dźwięk Opus, którego Omi nie dekoduje jeszcze z Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Opaska nie odpowiedziała na żądanie bezpiecznego identyfikatora.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'Opaska ma już klucz. Pobierz go lub wklej tutaj, a potem połącz ponownie.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Opaska nie ma jeszcze klucza i potrzebuje pełnego 108-bajtowego tokena klucza Bee. Pobierz go, logując się do Bee.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Opaska nie odpowiedziała na instalację klucza.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Opaska odrzuciła token klucza.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Opaska nie wysłała nonce sesji.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Dźwięk dociera, ale nie daje się odszyfrować. Zapisany klucz prawdopodobnie nie należy do tej opaski.';
+
+  @override
+  String get beeEncryptionSetupFailed =>
+      'Konfiguracja szyfrowanego dźwięku nie powiodła się. Połącz ponownie, aby spróbować jeszcze raz.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return 'Twoje urządzenie $name działa z oprogramowaniem układowym v$version, które szyfruje dźwięk.\n\nOmi może go dekodować, gdy ma klucz audio opaski: otwórz Ustawienia urządzenia, dotknij Klucz audio Bee, pobierz klucz, logując się do Bee, lub wklej klucz, który już masz, a następnie połącz ponownie.\n\nDopóki klucz nie zostanie dodany, nagrywanie dźwięku nie będzie działać z tym oprogramowaniem.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Skopiować klucz?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Każdy, kto ma ten klucz, może odszyfrować dźwięk z twojej opaski, a inne aplikacje mogą odczytać schowek. Od razu wklej go w prywatne miejsce. Omi wyczyści schowek po 1 minucie.';
 }
