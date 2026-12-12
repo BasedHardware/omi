@@ -6784,13 +6784,13 @@ environments:
               value: open
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR:
-              value: '120'
+              value: '5000'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS:
               value: '0'
               category: config
             BATCH_PIPELINE_BACKLOG_RELEASE_MODE:
-              value: allowlist_only
+              value: all
               category: config
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
