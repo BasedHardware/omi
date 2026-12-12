@@ -2242,7 +2242,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     task_uid = payload.get('uid')
     if isinstance(task_uid, str) and await run_blocking(db_executor, account_deletion_blocks_user_work, task_uid):
         # Cloud Tasks retains the task; a restore can resume processing.
-        return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+        return JSONResponse(status_code=409, content={'status': 'account_pending_deletion'})
 
     # The v2 conversation-merge dispatch runs OUTSIDE the payload-parse guard so its
     # transient GCS/Firestore failures (during the doc read, artifact upload, or doc
