@@ -1,6 +1,7 @@
 """Fake Play edit lifecycle tests; no network or credentials."""
 
 import copy
+from datetime import datetime, timezone
 import io
 from pathlib import Path
 import sys
@@ -249,7 +250,9 @@ class BrakeTests(unittest.TestCase):
     def test_stage_replaces_only_halted_release_at_requested_fraction(self):
         play = self.halted_play()
         completed = copy.deepcopy(play.live["releases"][0])
-        result = self.stage(play)
+        with patch.object(brake.train, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 12, 12, 16, 56, 45, 987654, tzinfo=timezone.utc)
+            result = self.stage(play)
         self.assertTrue(result.startswith("BRAKE_RESULT action=stage versionCode=1477 status_before=absent"))
         self.assertIn("userFraction=0.01 supersedes=1471 superseded_status=halted superseded_userFraction=0.1", result)
         self.assertEqual(play.live["releases"][0], completed)
@@ -257,8 +260,10 @@ class BrakeTests(unittest.TestCase):
         self.assertEqual(staged["versionCodes"], ["1477"])
         self.assertEqual(staged["status"], "inProgress")
         self.assertEqual(staged["userFraction"], 0.01)
-        self.assertRegex(staged["name"], r"^1\.0\.569 \(gate \d{4}-\d{2}-\d{2}-\d{4}\)$")
-        self.assertIsNotNone(brake.train._gate_receipt_dt(staged["name"]))
+        self.assertEqual(staged["name"], "1.0.569 (g:6b1d7ca0,n:-)")
+        self.assertEqual(
+            brake.train._gate_receipt_dt(staged["name"]), datetime(2026, 12, 12, 16, 56, tzinfo=timezone.utc)
+        )
         self.assertEqual(
             staged["releaseNotes"],
             [
