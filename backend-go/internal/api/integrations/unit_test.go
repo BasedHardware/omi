@@ -55,12 +55,19 @@ func TestMountReadOnlyRejectsFirstPartyActivity(t *testing.T) {
 		t.Fatal("read-only mount accepted routes with implicit writes")
 	}
 	for _, route := range unit.Routes {
+		wantActivity := apix.AuthReadOnly
 		want := apix.EffectPureRead
+		if route.Pattern == "/v1/messaging/links" {
+			want = apix.EffectReadWithCache
+		}
 		if strings.HasPrefix(route.Pattern, "/v1/") {
-			want = apix.EffectMutation
-			if !strings.Contains(err.Error(), route.Method+" "+route.Pattern+":") {
+			wantActivity = apix.AuthWithActivityHooks
+			if !strings.Contains(err.Error(), route.Method+" "+route.Pattern+": read-only mounting requires AuthReadOnly") {
 				t.Errorf("missing rejection for %s in %v", route.Pattern, err)
 			}
+		}
+		if route.Policy.AuthActivity != wantActivity {
+			t.Errorf("%s activity = %v, want %v", route.Pattern, route.Policy.AuthActivity, wantActivity)
 		}
 		if route.Policy.Effect != want {
 			t.Errorf("%s effect = %v, want %v", route.Pattern, route.Policy.Effect, want)

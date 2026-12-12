@@ -43,7 +43,7 @@ func makeRig(t *testing.T) rig {
 		Activity: store, Requests: store, Promotions: store, Screenshots: store,
 		Objects: objects, Bucket: testBucket, NewID: func() string { return "test-id" },
 	})
-	kit, err := apitest.Mount(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
+	kit, err := apitest.Mount(unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@
 The adapter behind the `action-items` API unit (`internal/api/actionitems`). It implements the
 unit's `Reader`, `Conversations`, `Writer`, `PageCache` and `Shares` ports over Firestore
 (`users/{uid}/action_items`), Redis and the queue. Draft: nothing mounts it in a serving binary.
-Design and departures from Python: `docs/ports/action-items/DESIGN.md`.
+Design and departures from Python: `docs/ports/actionitems/DESIGN.md`.
 
 Every read is one `docstore.FencedRead` and every write one `docstore.Fenced` transaction, so
 the owner's deletion marker is read inside the same transaction that reads or writes the rows.

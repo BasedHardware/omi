@@ -1,7 +1,7 @@
 # Action items (API unit)
 
 The 18 action-items routes owned by this unit. Conversations Write owns the description-based conversation DELETE.
-This package is unmounted. See `docs/ports/action-items/DESIGN.md` for the audit and intentional departures.
+This package is unmounted. See `docs/ports/actionitems/DESIGN.md` for the audit and intentional departures.
 The standalone request corpus is in `internal/adapters/actionitemstore/testdata/`.
 Keep shared previews and acceptance disabled until the store supports grant-scoped reads.
 
