@@ -8,7 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
-// admit authenticates, checks the account-deletion gate and fences, then spends a rate slot.
+// admit authenticates, checks the account-deletion gate and fences, then spends a rate slot before optional activity.
 func (x *exchange) admit(ctx context.Context, body []byte) *reply {
 	if refusal := x.authenticate(ctx, body); refusal != nil {
 		return refusal
@@ -19,7 +19,22 @@ func (x *exchange) admit(ctx context.Context, body []byte) *reply {
 	if refusal := x.checkFences(ctx); refusal != nil {
 		return refusal
 	}
-	return x.limit(ctx)
+	if refusal := x.limit(ctx); refusal != nil {
+		return refusal
+	}
+	if x.m.route.Policy.AuthActivity == AuthWithActivityHooks {
+		if stopped := x.interrupted(ctx); stopped != nil {
+			return stopped
+		}
+		x.s.cfg.ActivityHook(ctx, Activity{
+			Tenant: x.principal.Tenant, Method: x.r.Method, Pattern: x.m.route.Pattern,
+			AppPlatform:  x.r.Header.Get("X-App-Platform"),
+			DeviceIDHash: x.r.Header.Get("X-Device-Id-Hash"),
+			AppVersion:   x.r.Header.Get("X-App-Version"),
+		})
+		return x.interrupted(ctx)
+	}
+	return nil
 }
 
 // authenticate tries the route's mechanisms in order. The first that accepts wins; when

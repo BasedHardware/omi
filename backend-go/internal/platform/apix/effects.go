@@ -2,7 +2,7 @@ package apix
 
 import "slices"
 
-// Effect describes application effects independently of HTTP method.
+// Effect describes handler effects independently of HTTP method.
 type Effect uint8
 
 // Route effects.
@@ -10,7 +10,7 @@ const (
 	EffectUnclassified Effect = iota // legacy routes on full mounts
 	EffectPureRead
 	EffectReadWithCache // only a derived cache may change
-	EffectMutation      // includes activity tracking and other implicit writes
+	EffectMutation      // includes writes by helpers called from the handler
 )
 
 // Valid reports whether a full mount accepts this effect.
@@ -22,13 +22,17 @@ func (e Effect) Valid() bool {
 	return false
 }
 
-// MountReadOnly admits the whole unit only if every route is a pure read or
+// MountReadOnly requires AuthReadOnly throughout and every route to be a pure read or
 // a cache read approved by method and pattern. A nil approval allows pure reads only.
 func (s *Server) MountReadOnly(u Unit, approveCache func(method, pattern string) bool) error {
 	// Keep approval callbacks from changing the routes being admitted.
 	u.Routes = slices.Clone(u.Routes)
 	var problems []string
 	for _, r := range u.Routes {
+		if r.Policy.AuthActivity != AuthReadOnly {
+			problems = append(problems, r.Method+" "+r.Pattern+": read-only mounting requires AuthReadOnly")
+			continue
+		}
 		if r.Policy.Effect == EffectPureRead || (r.Policy.Effect == EffectReadWithCache &&
 			approveCache != nil && approveCache(r.Method, r.Pattern)) {
 			continue
