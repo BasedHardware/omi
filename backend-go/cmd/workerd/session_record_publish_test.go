@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"cloud.google.com/go/firestore"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
@@ -229,6 +232,45 @@ func TestNativeRecordPublishesWithoutDebounceAndPromotesOnce(t *testing.T) {
 	// Publishing again is a no-op: nothing is dirty and the text is current.
 	if err := f.runtime.publish(ctx); err != nil || f.ops["record/write"] != 1 {
 		t.Fatalf("republish: %v %v", err, f.ops)
+	}
+}
+
+func TestPL1054SealedNativeRecordWithEmptyPreviewKeepsBatchWork(t *testing.T) {
+	f := openRecordFixture(t, nil)
+	ctx := t.Context()
+	ref := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording")
+	if _, err := ref.Update(ctx, []firestore.Update{
+		{Path: "transcript_segments", Value: []any{}},
+		{Path: "record_audio_closed", Value: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sealed := sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}
+	for range 2 {
+		if code := f.admit(sealed); code != http.StatusOK {
+			t.Fatalf("sealed native admission = %d", code)
+		}
+	}
+	if owed := f.count(`SELECT count(*) FROM session_chunks WHERE kind='native_record' AND state='pending'`); owed != 1 {
+		t.Fatalf("sealed audio owes exactly one native transcription after replay, got %d", owed)
+	}
+	objects := f.edge.intake.Objects.(*memoryObjects).objects
+	if len(objects) != 1 {
+		t.Fatalf("sealed audio should have one staged copy after replay, got %d", len(objects))
+	}
+	for _, staged := range objects {
+		if !bytes.Equal(staged, f.audio) {
+			t.Fatal("staging changed the sealed recording bytes")
+		}
+	}
+	f.settle()
+	for range 2 {
+		if err := f.runtime.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.transcript(); len(got) != 1 || got[0] != "Batch words." {
+		t.Fatalf("batch transcript for the original recording = %v", got)
 	}
 }
 
