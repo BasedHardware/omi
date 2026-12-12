@@ -206,3 +206,72 @@ def test_worker_clients_reuse_one_connection_across_threads_without_replaying_de
             remote._client.close()
             server.shutdown()
             serving.join(timeout=2)
+
+
+def test_authorize_recovers_once_from_closed_pooled_socket_without_replaying_shadow_recover():
+    """Cloud Run idle keep-alive close retries once on authorize, never on shadow_recover."""
+    import socket
+
+    events = []
+    ready = threading.Event()
+    stop = threading.Event()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(('127.0.0.1', 0))
+    port = sock.getsockname()[1]
+    sock.listen(8)
+    sock.settimeout(0.2)
+
+    def serve():
+        ready.set()
+        conn_num = 0
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+            except TimeoutError:
+                continue
+            conn_num += 1
+            with conn:
+                conn.settimeout(2.0)
+                req_in_conn = 0
+                while not stop.is_set():
+                    try:
+                        data = conn.recv(65536)
+                    except TimeoutError:
+                        break
+                    if not data:
+                        break
+                    req_in_conn += 1
+                    events.append((conn_num, req_in_conn))
+                    if conn_num == 1 and req_in_conn == 2:
+                        # Simulate Cloud Run closing an idle keep-alive socket with no response.
+                        break
+                    if conn_num == 2 and req_in_conn == 2:
+                        # Drop again on shadow_recover; must NOT retry.
+                        break
+                    body = b'{"allowed":["segment"],"retry_after":{}}'
+                    conn.sendall(
+                        b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                        + f'Content-Length: {len(body)}\r\nConnection: keep-alive\r\n\r\n'.encode()
+                        + body
+                    )
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    ready.wait(timeout=2)
+    client = ComputeClient('https://synthetic.invalid', 'audience', 'dev', token=lambda: 'synthetic')
+    client.base_url = f'http://127.0.0.1:{port}'
+    client.url = f'{client.base_url}/v2/batch-pipeline/authorize-compute'
+    try:
+        assert client([lease()])['allowed'] == ['segment']
+        # Second authorize hits the dropped pooled socket on conn 1, clears pool, retries once on conn 2.
+        assert client([lease()])['allowed'] == ['segment']
+        # shadow_recover hits dropped pooled socket on conn 2 and raises without retrying.
+        with pytest.raises(Exception):
+            client.shadow_recover('segment')
+        assert events == [(1, 1), (1, 2), (2, 1), (2, 2)]
+    finally:
+        stop.set()
+        client._pool.clear()
+        sock.close()
+        thread.join(timeout=2)

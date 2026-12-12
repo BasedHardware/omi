@@ -1,5 +1,6 @@
 """Small OIDC spend-admission client for the GPU image; no legacy dependencies."""
 
+import http.client
 import json
 import math
 import os
@@ -34,6 +35,16 @@ def failure_outcome(error):
     return 'invalid_receipt' if isinstance(error, InvalidReceipt) else 'transport'
 
 
+def _is_stale_socket_error(error: BaseException) -> bool:
+    if isinstance(error, urllib3.exceptions.NewConnectionError):
+        return True
+    if not isinstance(error, urllib3.exceptions.ProtocolError):
+        return False
+    return any(
+        isinstance(arg, (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError)) for arg in error.args
+    )
+
+
 class ComputeClient:
     def __init__(self, base_url: str, audience: str, stage: str, *, token=None, send=None):
         parsed = urlsplit(base_url)
@@ -51,23 +62,30 @@ class ComputeClient:
         self._token, self._refresh_at = '', 0.0
         self._lock = threading.Lock()
 
-    def _post(self, request, *, timeout):
+    def _post(self, request, *, timeout, retry_stale_socket: bool = False):
         if self._send is not None:
             return self._send(request, timeout=timeout)
-        response = self._pool.request(
-            'POST',
-            request.full_url,
-            body=request.data,
-            headers=dict(request.header_items()),
-            timeout=timeout,
-            redirect=False,
-            preload_content=False,
-            decode_content=False,
-        )
-        if response.status != 200:
-            response.close()
-            raise OSError(f'compute HTTP {response.status}')
-        return response
+        for attempt in range(2 if retry_stale_socket else 1):
+            try:
+                response = self._pool.request(
+                    'POST',
+                    request.full_url,
+                    body=request.data,
+                    headers=dict(request.header_items()),
+                    timeout=timeout,
+                    redirect=False,
+                    preload_content=False,
+                    decode_content=False,
+                )
+            except urllib3.exceptions.HTTPError as error:
+                self._pool.clear()
+                if retry_stale_socket and attempt == 0 and _is_stale_socket_error(error):
+                    continue
+                raise
+            if response.status != 200:
+                response.close()
+                raise OSError(f'compute HTTP {response.status}')
+            return response
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
         with self._lock:
@@ -90,7 +108,7 @@ class ComputeClient:
             },
         )
         try:
-            with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS) as response:
+            with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS, retry_stale_socket=True) as response:
                 raw = response.read(65537)
             if len(raw) > 65536:
                 raise InvalidReceipt('oversized spend admission response')
