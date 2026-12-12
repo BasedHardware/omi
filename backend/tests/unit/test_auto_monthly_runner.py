@@ -314,6 +314,29 @@ def test_the_safety_stop_blocks_the_charge(world):
     assert _fail(world, 6, NOW + 6 * DAY) == 'stopped'
 
 
+def test_the_safety_check_reads_stripe_before_the_users_lock_is_taken(world):
+    """Up to 200 invoice reads must not eat the 120-second lock that keeps a tap and the server apart."""
+    _noticed(world)
+    store.record_moved('user-0', 'sub_0', 'in_m0', NOW)
+    world.invoices['in_m0'] = {'id': 'in_m0', 'charge': {'id': 'ch_0', 'refunded': False}}
+    held = []
+    real = am.safety_counts
+
+    def counts(invoice_ids):
+        held.append(world.redis.exists(ms.lock_key(UID)))
+        return real(invoice_ids)
+
+    world.monkeypatch.setattr(am, 'safety_counts', counts)
+    assert _fail(world, 5, NOW + 3 * DAY) == 'paid'
+    assert held == [0]
+
+
+def test_no_safety_read_while_the_notice_is_younger_than_48_hours(world):
+    _noticed(world)
+    world.monkeypatch.setattr(am, 'safety_counts', lambda ids: pytest.fail('no read'))
+    assert _fail(world, 5, NOW + DAY) == 'notice_too_recent'
+
+
 def test_the_handler_never_raises(world):
     world.read_error = stripe.error.APIConnectionError('down')
     assert _fail(world, 5, NOW) == 'error'

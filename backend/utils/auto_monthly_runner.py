@@ -102,7 +102,22 @@ def _notice(uid: str, sub: dict, invoice: dict, rule_settings: auto_monthly.Sett
     return push.deliver_notice(uid, invoice['id'], fields, time_zone, now)
 
 
+def _notice_matured(record: Mapping[str, str], now: int) -> bool:
+    """The stored record alone allows a move now: an accepted notice of 48 hours ago, nothing tried or cancelled."""
+    return (
+        bool(record.get('notice_at'))
+        and bool(record.get('not_before'))
+        and not record.get('started')
+        and not record.get('cancelled')
+        and now >= int(record['not_before'])
+    )
+
+
 def _move(uid: str, subscription_id: str, invoice_id: str, now: int) -> str:
+    # The safety stop reads up to 200 invoices from Stripe. It is about every account, not this one, so it
+    # runs before the user's lock is taken: the lock is held only for this account's own reads and its charge.
+    if _notice_matured(store.record(uid, invoice_id), now) and auto_monthly.safety_refusal(now):
+        return 'stopped'
     token = uuid.uuid4().hex
     if not monthly_switch.try_acquire_lock(uid, token):
         return 'busy'
@@ -122,8 +137,6 @@ def _move(uid: str, subscription_id: str, invoice_id: str, now: int) -> str:
         early = auto_monthly.move_refusal(invoice, record, decision.settings, record.get('payment_method'), now=now)
         if early in ('no_notice', 'already_attempted', 'cancelled', 'notice_too_recent', 'too_early'):
             return early  # an account without an accepted notice was counted when the notice failed
-        if auto_monthly.safety_refusal(now):
-            return 'stopped'
         outcome = auto_monthly.move(uid, sub, invoice, record, decision.settings, now=now)
     finally:
         monthly_switch.release_lock(uid, token)
