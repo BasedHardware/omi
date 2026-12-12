@@ -478,8 +478,10 @@ def test_model_failure_raises_releases_the_claim_and_retries_once(pass_env):
     assert not open_loops_db.claim_daily_pass(UID, DATE_STR, now=NOW, firestore_client=pass_env.fake)
 
 
-@pytest.mark.parametrize('elapsed, fallback_timeout', [(2, 15), (20.25, 9)])
-def test_timeout_fallback_writes_loops_cards_and_usage_once(pass_env, monkeypatch, elapsed, fallback_timeout):
+def test_the_single_luna_attempt_uses_the_40s_budget(pass_env, monkeypatch):
+    """Ruling 2026-12-12: one gpt-6-luna attempt with a 40 s timeout replaces
+    the 20 s primary plus Claude Haiku fallback. One set of loop/card/usage
+    writes, and no fallback telemetry."""
     db = daily.open_loops_db
     claim = Mock(wraps=db.claim_daily_pass)
     upsert = Mock(wraps=db.upsert_loop)
@@ -490,87 +492,68 @@ def test_timeout_fallback_writes_loops_cards_and_usage_once(pass_env, monkeypatc
     monkeypatch.setenv('OPEN_LOOPS_CARD_POLISH_ENABLED', 'off')
     write_usage = Mock()
     usage_callback = LLMUsageCallback(flush_fn=write_usage)
-    timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
     result = LLMResult(
         generations=[],
         llm_output={
-            'model_name': 'omi:auto:open-loop-daily-fallback',
+            'model_name': 'omi:auto:open-loop-daily',
             'token_usage': {'prompt_tokens': 20, 'completion_tokens': 10},
         },
     )
 
-    def invoke_primary(messages):
-        usage_callback.on_llm_error(timeout)
-        raise timeout
-
-    def invoke_fallback(messages):
+    def invoke(messages):
         usage_callback.on_llm_end(result)
         return SimpleNamespace(content=json.dumps(_model_says_maya_due_soon()))
 
-    primary = Mock(invoke=Mock(side_effect=invoke_primary))
-    fallback = Mock(invoke=Mock(side_effect=invoke_fallback))
-    get_llm = Mock(side_effect=[primary, fallback])
+    model = Mock(invoke=Mock(side_effect=invoke))
+    get_llm = Mock(return_value=model)
     telemetry = Mock()
     monkeypatch.setattr(daily, 'get_llm', get_llm)
-    monkeypatch.setattr(daily, 'monotonic', Mock(side_effect=[100, 100 + elapsed]))
-    monkeypatch.setattr(daily, 'record_fallback', telemetry)
+    monkeypatch.setattr(daily, 'record_fallback', telemetry, raising=False)
 
     assert _run(pass_env, None) == daily.RAN
     assert _run(pass_env, None) == daily.SKIPPED_ALREADY_RAN
 
-    assert get_llm.call_args_list == [
-        call('open_loop_daily', request_timeout=20, max_retries=0),
-        call('open_loop_daily_fallback', request_timeout=fallback_timeout, max_retries=0),
-    ]
-    primary.invoke.assert_called_once()
-    fallback.invoke.assert_called_once_with(*primary.invoke.call_args.args)
+    assert get_llm.call_args_list == [call('open_loop_daily', request_timeout=40, max_retries=0)]
+    model.invoke.assert_called_once()
     claim.assert_called_once()
     upsert.assert_called_once()
     set_cards.assert_called_once()
-    write_usage.assert_called_once_with(UID, Features.OPEN_LOOP_DAILY, 'omi:auto:open-loop-daily-fallback', 20, 10)
-    telemetry.assert_called_once_with(
-        component='daily_summary',
-        from_mode='open_loops_daily_pass',
-        to_mode='open_loop_daily_fallback',
-        reason='timeout',
-        outcome='recovered',
-    )
+    write_usage.assert_called_once_with(UID, Features.OPEN_LOOP_DAILY, 'omi:auto:open-loop-daily', 20, 10)
+    telemetry.assert_not_called()
     assert len(get_loops(UID, firestore_client=pass_env.fake)) == 1
     assert len(get_cards(UID, DATE_STR, firestore_client=pass_env.fake)) == 1
 
 
-@pytest.mark.parametrize('elapsed, expected_attempts, invalid_output', [(20, 2, False), (30, 1, False), (20, 2, True)])
-def test_timeout_exhaustion_leaves_the_day_unrun(pass_env, monkeypatch, elapsed, expected_attempts, invalid_output):
+def test_a_timeout_ends_the_pass_with_one_attempt(pass_env, monkeypatch):
+    """No retry inside the pass: a timed-out day is released for the bounded
+    claim retry and left unrun."""
     timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
-    llm = Mock()
-    last_attempt = SimpleNamespace(content='{"loops": []}') if invalid_output else timeout
-    llm.invoke.side_effect = [timeout, last_attempt]
-    monkeypatch.setattr(daily, 'get_llm', Mock(return_value=llm))
-    monkeypatch.setattr(daily, 'monotonic', Mock(side_effect=[100, 100 + elapsed]))
-    recovered = Mock()
-    monkeypatch.setattr(daily, 'record_fallback', recovered)
+    model = Mock(invoke=Mock(side_effect=timeout))
+    get_llm = Mock(return_value=model)
+    telemetry = Mock()
+    monkeypatch.setattr(daily, 'get_llm', get_llm)
+    monkeypatch.setattr(daily, 'record_fallback', telemetry, raising=False)
 
-    with pytest.raises(ValueError if invalid_output else APITimeoutError):
+    with pytest.raises(APITimeoutError):
         _run(pass_env, None)
 
-    assert llm.invoke.call_count == expected_attempts
-    recovered.assert_not_called()
+    assert get_llm.call_args_list == [call('open_loop_daily', request_timeout=40, max_retries=0)]
+    assert model.invoke.call_count == 1
+    telemetry.assert_not_called()
     assert get_loops(UID, firestore_client=pass_env.fake) == []
     assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
     claim = daily.open_loops_db._claim_ref(UID, DATE_STR, pass_env.fake).get().to_dict()
     assert claim['state'] == 'failed' and claim['attempts'] == 1
 
 
-def test_fallback_timeout_fails_open_with_one_degraded_metric(pass_env, monkeypatch, caplog):
+def test_timeout_fails_open_with_one_degraded_metric(pass_env, monkeypatch, caplog):
     from utils.other import notifications
 
     timeout = APITimeoutError(request=httpx.Request('POST', 'https://example.com'))
-    primary = Mock(invoke=Mock(side_effect=timeout))
-    fallback = Mock(invoke=Mock(side_effect=timeout))
-    get_llm = Mock(side_effect=[primary, fallback])
+    model = Mock(invoke=Mock(side_effect=timeout))
+    get_llm = Mock(return_value=model)
     telemetry = Mock()
     monkeypatch.setattr(daily, 'get_llm', get_llm)
-    monkeypatch.setattr(daily, 'monotonic', Mock(side_effect=[100, 120]))
     monkeypatch.setattr(notifications, '_record_daily_summary_fallback', telemetry)
     run_daily_pass = daily.run_daily_pass
 
@@ -580,12 +563,8 @@ def test_fallback_timeout_fails_open_with_one_degraded_metric(pass_env, monkeypa
     monkeypatch.setattr(daily, 'run_daily_pass', run_with_fake_store)
     notifications._run_open_loops_daily_pass(UID, DATE_STR, None, None, 'UTC')
 
-    assert get_llm.call_args_list == [
-        call('open_loop_daily', request_timeout=20, max_retries=0),
-        call('open_loop_daily_fallback', request_timeout=10, max_retries=0),
-    ]
-    primary.invoke.assert_called_once()
-    fallback.invoke.assert_called_once_with(*primary.invoke.call_args.args)
+    assert get_llm.call_args_list == [call('open_loop_daily', request_timeout=40, max_retries=0)]
+    assert model.invoke.call_count == 1
     telemetry.assert_called_once_with(
         from_mode='open_loops_daily_pass', to_mode='skipped', reason='error', outcome='degraded'
     )
