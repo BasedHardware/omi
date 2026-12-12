@@ -345,11 +345,11 @@
       "collection_pattern": "batch_pipeline_*_owners",
       "unit": "one eligible first-cohort upload attempt, including retries",
       "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 500,
-      "source": "SCA-4373, 2026-12-07 05:35 UTC ruling. admission_pin uses the shared owner_reference for one non-retrying point read per eligible attempt, and sync intake reuses the result. The separate first-cohort planning cap is 500 attempts per day including retries, for at most 500 incremental pin reads per day. Ordinary Python uploads and the empty dark cohort add zero pin reads. Before Step 0, verify attempt volume and the daily ceiling at the cohort eligibility check, before the lookup.",
+      "reads_per_day_budget": 20000,
+      "source": "SCA-4373, 2026-12-07 05:35 UTC ruling updated 2026-12-11 (David Zhang short-term unblock). admission_pin uses the shared owner_reference for one non-retrying point read per eligible attempt, and sync intake reuses the result. The first-cohort planning cap was raised from 500 to 20000 attempts per UTC day (max 20000 incremental pin reads/day, ~$0.012/day) because 500 attempts exhausted in 69 minutes on a live 29k-WAL backlog and locked out Python-pinned sync for 22.8 h/day. Ordinary Python uploads and the empty dark cohort add zero pin reads.",
       "owner": "Goal: Pipeline / SCA-4373",
       "basis": "planning-bound",
-      "reviewed": "2026-12-07"
+      "reviewed": "2026-12-11"
     },
     {
       "site": "backend/utils/sync/go_batch_status.py",

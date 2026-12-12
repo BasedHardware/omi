@@ -33,6 +33,8 @@ func TestParseQueryDecodesLikeStarlette(t *testing.T) {
 		"empty pieces are skipped":         {"&&codec=opus&", "opus", "en"},
 		"only the first = splits":          {"language=a=b", "pcm8", "a=b"},
 		"invalid UTF-8 becomes U+FFFD":     {"language=%ff", "pcm8", "�"},
+		"adjacent malformed sequences":     {"language=%ff%ff&codec=%e2%82%ff", "��", "��"},
+		"surrogate and partial rune":       {"language=%ed%a0%80&codec=%f0%90%80", "�", "���"},
 		"a semicolon is not a separator":   {"codec=opus;language=fr", "opus;language=fr", "en"},
 		"names are case sensitive":         {"Codec=opus", "pcm8", "en"},
 		"an absent language stays default": {"codec=opus", "opus", "en"},
