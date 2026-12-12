@@ -59,8 +59,11 @@ def indexed(doc):
 
 @pytest.mark.parametrize(
     ('rollback', 'fault'),
-    [(rollback, fault) for rollback in (False, True)
-     for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous')]
+    [
+        (rollback, fault)
+        for rollback in (False, True)
+        for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous')
+    ]
     + [(True, 'reversed'), (False, 'reconnect-ancestry'), (False, 'reconnect-drift')],
 )
 def test_image_only_reference_render_and_server_dry_run(rollback, fault):
