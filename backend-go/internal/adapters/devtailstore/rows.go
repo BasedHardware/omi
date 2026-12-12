@@ -269,12 +269,8 @@ func editAction(tx *docstore.Tx, ref docstore.Ref, row doc, w devtail.Change, no
 	return tx.Update(ref, patch)
 }
 
-func insert(tx *docstore.Tx, owner, resource string, rows []doc) error {
+func insert(tx *docstore.Tx, owner, resource string, generation int64, rows []doc) error {
 	if resource == "action_items" {
-		generation, err := taskGeneration(tx, owner)
-		if err != nil {
-			return err
-		}
 		for _, row := range rows {
 			row["account_generation"] = generation
 		}
