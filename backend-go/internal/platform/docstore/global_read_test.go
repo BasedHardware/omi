@@ -303,6 +303,28 @@ func TestGlobalReadableRoots(t *testing.T) {
 	}
 }
 
+func TestGlobalTelemetryReadsStayBounded(t *testing.T) {
+	t.Parallel()
+	var store docstore.Store
+	for _, root := range []string{"client_telemetry_observations", "client_telemetry_dedup", "csat_config", "client_telemetry_days", "csat_ratings"} {
+		scan := docstore.GroupScan{Collection: root, Fields: []string{"owner"}, Limit: 1}
+		if _, err := store.ScanGlobal(t.Context(), scan); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("scan %s: %v", root, err)
+		}
+	}
+	for _, doc := range []docstore.Ref{
+		ref(t, "csat_config", "private"),
+		ref(t, "client_telemetry_observations", "event"),
+		ref(t, "client_telemetry_dedup", "key"),
+		ref(t, "client_telemetry_channel_roster", "actor", "private", "entry"),
+	} {
+		var dst map[string]any
+		if _, err := store.ReadGlobal(t.Context(), doc, &dst); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("unexpected global read: %v", err)
+		}
+	}
+}
+
 func TestSupportAndReleaseReadsStayScoped(t *testing.T) {
 	t.Parallel()
 	b := open(t)
