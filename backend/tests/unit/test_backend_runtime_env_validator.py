@@ -3857,7 +3857,7 @@ def test_gateway_chart_drift_fails_for_each_missing_manifest_key(stage, tmp_path
 @pytest.mark.parametrize(
     'name,entry,message',
     [
-        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'on'}, 'value mismatch'),
+        ('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', {'value': 'off'}, 'value mismatch'),
         (
             'PROACTIVITY_REDIS_PASSWORD',
             {'valueFrom': {'secretKeyRef': {'name': 'other', 'key': 'X'}}},
