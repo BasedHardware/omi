@@ -4485,7 +4485,7 @@ environments:
               value: '9090'
               category: telemetry
             CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT:
-              value: 'off'
+              value: 'on'
               category: telemetry
             LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
             MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}

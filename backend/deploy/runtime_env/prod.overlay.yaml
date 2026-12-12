@@ -738,6 +738,9 @@ overlay:
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          # SCA-3921: Device Signals exporter, runbook step 1 (scoped RELEASE_GO 2026-12-12; omi-uc1 TTLs on).
+          # No client sends these events yet; client cohorts are a separate go-ahead. Rollback: 'off'.
+          CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT: {value: 'on', category: telemetry}
           # SCA-7232/SCA-7236: keep the exact-original WAL handoff dark on backend too (SCA-5807 keeps both
           # switches off in prod; backend-sync pins them). /v2/capture-receipts/upload is served here, and
           # the code default (on) refused every handoff and answered 503 before the coverage check.
