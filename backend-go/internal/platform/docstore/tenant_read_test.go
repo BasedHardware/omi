@@ -3,6 +3,7 @@ package docstore_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -62,5 +63,74 @@ func TestReadTenantPreservesFence(t *testing.T) {
 	err = b.Store.ReadTenant(t.Context(), live, func(docstore.TenantReadTx) error { live.ended.Store(true); return nil })
 	if !errors.Is(err, errEnded) {
 		t.Fatal(err)
+	}
+}
+
+func TestTenantCountChildren(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(24 * time.Hour)
+	for path, fields := range map[string]map[string]any{
+		"reader/action_items/done":         {"due_at": start, "completed": true},
+		"reader/action_items/open":         {"due_at": start, "completed": false},
+		"reader/action_items/before":       {"due_at": start.Add(-time.Hour), "completed": true},
+		"reader/action_items/after":        {"due_at": end, "completed": true},
+		"other/action_items/done":          {"due_at": start, "completed": true},
+		"reader/messages/legacy":           {"text": "visible"},
+		"reader/messages/hidden":           {"reported": true},
+		"other/messages/hidden":            {"reported": true},
+		"reader/folders/a/messages/nested": {"reported": true},
+	} {
+		if _, err := b.Raw.Doc("users/"+path).Set(ctx, fields); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := b.Store.ReadTenant(ctx, &alive{tenant: "reader"}, func(tx docstore.TenantReadTx) error {
+		for _, tc := range []struct {
+			collection string
+			opts       []docstore.QueryOption
+			want       int64
+		}{
+			{"action_items", nil, 4},
+			{"action_items", []docstore.QueryOption{
+				{Field: "due_at", Operator: ">=", Value: start},
+				{Field: "due_at", Operator: "<", Value: end},
+				{Field: "completed", Operator: "==", Value: true},
+			}, 1},
+			{"messages", nil, 2},
+			{"messages", []docstore.QueryOption{{Field: "reported", Operator: "==", Value: true}}, 1},
+			{"messages", []docstore.QueryOption{{Field: "reported", Operator: "==", Value: false}}, 0},
+			{"empty", nil, 0},
+		} {
+			got, err := tx.CountChildren(ctx, tc.collection, tc.opts...)
+			if err != nil || got != tc.want {
+				t.Errorf("%s %v: got %d, %v, want %d", tc.collection, tc.opts, got, err, tc.want)
+			}
+		}
+		for _, path := range []string{"", ".", "..", "/messages", "messages/", "folders/a/messages", "../other/messages", "users/other/messages"} {
+			if n, err := tx.CountChildren(ctx, path); n != 0 || !errors.Is(err, docstore.ErrPath) {
+				t.Errorf("path %q: got %d, %v, want zero and ErrPath", path, n, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTenantCountChildrenRefusesWipeInProgress(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.Mark(t, "reader", map[string]any{"wipe_status": "in_progress"})
+	err := b.Store.ReadTenant(t.Context(), &alive{tenant: "reader"}, func(tx docstore.TenantReadTx) error {
+		t.Error("count callback admitted during wipe")
+		_, err := tx.CountChildren(t.Context(), "messages")
+		return err
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("got %v, want ErrOwnerDeleting", err)
 	}
 }

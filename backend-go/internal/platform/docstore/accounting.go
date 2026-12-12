@@ -68,7 +68,8 @@ func (a Accounting) stream(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.
 		return stream, err
 	}
 	switch method {
-	case "/google.firestore.v1.Firestore/BatchGetDocuments", "/google.firestore.v1.Firestore/RunQuery":
+	case "/google.firestore.v1.Firestore/BatchGetDocuments", "/google.firestore.v1.Firestore/RunQuery",
+		"/google.firestore.v1.Firestore/RunAggregationQuery":
 		return &accountedStream{ClientStream: stream, accounting: a}, nil
 	default:
 		return stream, nil
@@ -84,16 +85,29 @@ type accountedStream struct {
 	finished   bool
 }
 
+func queryCollection(parent string, query *firestorepb.StructuredQuery) string {
+	if from := query.GetFrom(); len(from) == 1 {
+		return accountingCollection(documentPath(parent) + "/" + from[0].GetCollectionId())
+	}
+	return "other"
+}
+
+// Estimate billed reads from matches. Firestore charges at least one per count.
+func countReads(matches int64) int {
+	if matches == 0 {
+		return 1
+	}
+	return 1 + int((matches-1)/1000)
+}
+
 func (s *accountedStream) SendMsg(message any) error {
-	if req, ok := message.(*firestorepb.RunQueryRequest); ok {
+	switch req := message.(type) {
+	case *firestorepb.RunAggregationQueryRequest:
+		s.queryGroup = queryCollection(req.GetParent(), req.GetStructuredAggregationQuery().GetStructuredQuery())
+	case *firestorepb.RunQueryRequest:
 		s.query = true
 		query := req.GetStructuredQuery()
-		parent := documentPath(req.GetParent())
-		if from := query.GetFrom(); len(from) == 1 {
-			s.queryGroup = accountingCollection(parent + "/" + from[0].GetCollectionId())
-		} else {
-			s.queryGroup = "other"
-		}
+		s.queryGroup = queryCollection(req.GetParent(), query)
 		if offset := int(query.GetOffset()); offset > 0 {
 			s.queryReads += offset
 			s.accounting.Read(s.queryGroup, "query", "workerd:run_query", offset)
@@ -118,6 +132,10 @@ func (s *accountedStream) RecvMsg(message any) error {
 			s.accounting.Read(accountingCollection(documentPath(result.Found.GetName())), "lookup", "workerd:batch_get", 1)
 		case *firestorepb.BatchGetDocumentsResponse_Missing:
 			s.accounting.Read(accountingCollection(documentPath(result.Missing)), "not_found", "workerd:batch_get", 1)
+		}
+	case *firestorepb.RunAggregationQueryResponse:
+		if count := reply.GetResult().GetAggregateFields()["count"]; count != nil {
+			s.accounting.Read(s.queryGroup, "count", "workerd:run_aggregation_query", countReads(count.GetIntegerValue()))
 		}
 	case *firestorepb.RunQueryResponse:
 		if doc := reply.GetDocument(); doc != nil {

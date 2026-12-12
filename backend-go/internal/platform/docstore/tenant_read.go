@@ -40,3 +40,16 @@ func (t TenantReadTx) ScanChildren(parent []string, scan GroupScan) ([]ScanRow, 
 	}
 	return t.tx.ScanChildren(ref, scan)
 }
+
+// QueryOption is a Where filter for a tenant count.
+type QueryOption = Filter
+
+// CountChildren counts documents matching every option in a single direct
+// subcollection of users/{tenant}, in the snapshot that passed the fence.
+func (t TenantReadTx) CountChildren(ctx context.Context, subcollection string, opts ...QueryOption) (int64, error) {
+	parent, err := Doc("users", t.tx.owner)
+	if err != nil {
+		return 0, err
+	}
+	return t.tx.CountChildren(ctx, parent, subcollection, opts...)
+}
