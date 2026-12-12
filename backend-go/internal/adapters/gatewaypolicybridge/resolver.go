@@ -18,17 +18,18 @@ import (
 const compiledDigest = "sha256:ba000a8bf7fd906c8753ca23b64ad562c5aba5a983e4f2c62db614ec99f692da"
 
 type resolver struct {
-	snapshot *gatewaypolicy.Snapshot
-	clk      clock.Clock
-	hasKey   bool
+	snapshot    *gatewaypolicy.Snapshot
+	clk         clock.Clock
+	credentials map[string]bool
 }
 
-// Load validates the embedded policy and the startup switches before serving.
-func Load(lookup gatewaypolicy.Lookup, clk clock.Clock, hasKey bool) (gateway.Resolver, error) {
-	return load(gatewaypolicy.Compiled(), lookup, clk, hasKey)
+// Load validates the embedded policy and startup switches. Credentials maps
+// each wired provider to whether it has a managed key.
+func Load(lookup gatewaypolicy.Lookup, clk clock.Clock, credentials map[string]bool) (gateway.Resolver, error) {
+	return load(gatewaypolicy.Compiled(), lookup, clk, credentials)
 }
 
-func load(document []byte, lookup gatewaypolicy.Lookup, clk clock.Clock, hasKey bool) (gateway.Resolver, error) {
+func load(document []byte, lookup gatewaypolicy.Lookup, clk clock.Clock, credentials map[string]bool) (gateway.Resolver, error) {
 	if lookup == nil {
 		lookup = func(string) (string, bool) { return "", false }
 	}
@@ -36,14 +37,38 @@ func load(document []byte, lookup gatewaypolicy.Lookup, clk clock.Clock, hasKey 
 	if err != nil || s.Digest() != compiledDigest || clk == nil {
 		return Unavailable{}, errors.New("gateway policy validation or digest check failed")
 	}
-	return resolver{s, clk, hasKey}, nil
+	return resolver{s, clk, maps.Clone(credentials)}, nil
 }
 
 func (r resolver) Ready() gateway.Readiness {
 	c := r.snapshot.Config()
-	state := gateway.Readiness{Lanes: slices.Sorted(maps.Keys(c.Lanes)), RouteArtifactCount: len(c.Routes), ChatProvider: "openai"}
-	if !r.hasKey {
-		state.MissingCredential = "missing OpenAI API key"
+	state := gateway.Readiness{Lanes: slices.Sorted(maps.Keys(c.Lanes)), RouteArtifactCount: len(c.Routes)}
+	if len(state.Lanes) == 0 {
+		state.MissingCredential = unavailableDetail
+	}
+	for _, id := range state.Lanes {
+		lane := c.Lanes[id]
+		route, ok := c.Routes[lane.ActiveRoute]
+		if !ok || route.LaneID != id || route.Surface != lane.Surface || route.Primary.Model == "" || route.Primary.Provider == "" {
+			state.MissingCredential = unavailableDetail
+			return state
+		}
+		provider := route.Primary.Provider
+		managed := route.Credential.Mode != policy.BYOK
+		if managed {
+			switch {
+			case lane.Surface == policy.AnthropicMessages && provider == "anthropic":
+				state.MessagesProvider = provider
+			case lane.Surface == policy.OpenAIChatCompletions && provider == "openai":
+				state.ChatProvider = provider
+			case lane.Surface == policy.OpenAIChatCompletions && provider == "perplexity":
+				state.WebSearchProvider = provider
+			}
+		}
+		keyed, wired := r.credentials[provider]
+		if state.MissingCredential == "" && (!wired || managed && !keyed) {
+			state.MissingCredential = "missing provider configuration for " + provider
+		}
 	}
 	return state
 }

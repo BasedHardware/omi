@@ -62,7 +62,7 @@ func uploadPart(r *multipart.Reader) ([]byte, *apix.Error) {
 			continue
 		}
 		switch strings.ToLower(part.Header.Get("Content-Type")) {
-		case "image/png", jpegType, "image/webp":
+		case "image/png", jpegType:
 		default:
 			return nil, refusal(415, reasonImage, "frame_upload_requires_image")
 		}

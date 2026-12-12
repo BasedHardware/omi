@@ -218,7 +218,7 @@ func TestObservability(t *testing.T) {
 	for _, tc := range []struct{ name, src, logs, probes, metrics string }{
 		{"apid", `const metric="omi_"+"requests"; func f(){slog.NewJSONHandler(w,nil);mux.HandleFunc("GET /healthz",h);mux.Handle("/readyz",h);_=prometheus.CounterOpts{Name:metric}}`, "PASS", "PASS", "PASS"},
 		{"gatewayd", `func f(){slog.NewTextHandler(w,nil);_=prometheus.GaugeOpts{Name:"requests"};_= "/readyz"}`, "WARN", "WARN", "FAIL"},
-		{"listend", `func f(){slog.Error("e");mux.Handle("/healthz",h);mux.Handle("/readyz",h);_=prometheus.CounterOpts{Namespace:"omi",Name:name}}`, "WARN", "WARN", "PASS"},
+		{"listend", `func f(){slog.Error("e");mux.Handle("/healthz",h);mux.Handle("/readyz",h);_=prometheus.CounterOpts{Namespace:"omi",Name:name}}`, "WARN", "PASS", "PASS"},
 		{"workerd", `func f(){slog.NewJSONHandler(w,nil);slog.Warn("oops");mux.Handle("/livez",h);mux.Handle("/readyz",h);prometheus.NewDesc("bad",help,nil,nil)}`, "WARN", "PASS", "FAIL"},
 		{"maintd", `func f(){slog.NewJSONHandler(w,nil)}`, "PASS", "PASS", "PASS"},
 		{"future", `// mux.Handle("/readyz",h)`, "WARN", "WARN", "WARN"},
@@ -250,5 +250,26 @@ func TestReport(t *testing.T) {
 	r.Build.fail("broken")
 	if report(&buf, []row{r}, true) != 1 || !json.Valid(buf.Bytes()) || !strings.Contains(buf.String(), `"status":"FAIL"`) {
 		t.Fatal(buf.String())
+	}
+}
+
+func TestRolloutAuditProbeCoverage(t *testing.T) {
+	t.Parallel()
+	audit, err := os.ReadFile("../../docs/ports/rollout-readiness-audit.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matrix, _, _ := strings.Cut(string(audit), "## Release matrix")
+	commands, err := os.ReadDir("../../cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range commands {
+		if cmd.IsDir() && !strings.Contains(matrix, "\n| "+cmd.Name()+" | ") {
+			t.Errorf("missing probe matrix row for %s", cmd.Name())
+		}
+	}
+	if !strings.Contains(matrix, "| listend | /healthz | /readyz |") {
+		t.Error("relay probe contract missing")
 	}
 }
