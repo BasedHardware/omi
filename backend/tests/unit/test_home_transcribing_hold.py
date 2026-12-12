@@ -520,15 +520,43 @@ def test_overdue_wait_without_failure_receipt_is_marked_waiting():
 
 
 @pytest.mark.parametrize(
-    'failure', [{'record_upload_failed': True}, {'finalization_status': 'dead_letter'}, {'status': 'failed'}]
+    'failure,expected',
+    [
+        ({'record_upload_failed': True}, 'failed'),
+        ({'finalization_status': 'dead_letter'}, 'failed'),
+        ({'status': 'failed'}, 'failed'),
+    ],
 )
-def test_failure_receipt_is_never_marked_waiting(failure):
+def test_failure_receipt_is_never_marked_overdue(failure, expected):
     row = capture(finished_at=NOW, **failure)
     for elapsed in (0, 25 * 3600):
         wire = transcribing_hold.project(row, now=NOW + timedelta(seconds=elapsed))
-        if wire is not row:
+        if row['status'] == 'completed':
             assert wire['structured']['title'] == "Couldn't transcribe"
-        assert 'transcription_wait' not in wire
+        else:
+            assert wire['structured'] == row['structured']
+        assert wire.get('transcription_wait') == expected
+
+
+@pytest.mark.parametrize('receipt', [{'record_upload_failed': True}, {'finalization_status': 'dead_letter'}])
+@pytest.mark.parametrize('user_title', ['', 'My recording'])
+def test_list_and_detail_report_failure_receipts(api, monkeypatch, receipt, user_title):
+    client, row = api
+    row.update(receipt)
+    if user_title:
+        row['user_title'] = user_title
+        row['structured']['title'] = user_title
+    before = deepcopy(row)
+    for url in ('/v1/conversations', '/v1/conversations/capture'):
+        response = client.get(url)
+        assert response.status_code == 200, response.text
+        wire = response.json()[0] if url == '/v1/conversations' else response.json()
+        assert wire['transcription_wait'] == 'failed'
+        assert wire['structured']['title'] == (user_title or "Couldn't transcribe")
+    assert row == before
+
+    monkeypatch.setenv('CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED', 'false')
+    assert 'transcription_wait' not in transcribing_hold.project(row)
 
 
 def admission_job(cid='capture', state='allowance_held', **fields):

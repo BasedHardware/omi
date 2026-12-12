@@ -598,9 +598,9 @@ class Conversation(BaseModel):
     # Server-authored Home row contract on list reads (utils/conversations/home_step.py):
     # ready | transcribing | writing_notes | failed | noise. Omitted when unset.
     home_step: SkipJsonSchema[Optional[Literal['ready', 'transcribing', 'writing_notes', 'failed', 'noise']]] = None
-    # Read-time projection (utils/conversations/transcribing_hold.py): the transcription wait ran out
-    # with no failure receipt, so the audio is still waiting. Omitted when unset.
-    transcription_wait: SkipJsonSchema[Optional[Literal['overdue']]] = None
+    # Read-time projection: 'overdue' for an expired wait without a failure receipt,
+    # 'failed' for a failure receipt that makes summary retry return transcription_pending.
+    transcription_wait: SkipJsonSchema[Optional[Literal['overdue', 'failed']]] = None
     # Read-time observation of a matching current batch job on the authenticated owner's recording.
     transcription_admission: SkipJsonSchema[Optional[Literal['allowance_held', 'processing']]] = None
     transcript_segments: List[TranscriptSegment] = []

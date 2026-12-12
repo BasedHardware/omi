@@ -391,6 +391,15 @@ void main() {
     await _drain(tester);
   });
 
+  testWidgets('legacy, a failed transcription shows the notice before any retry', (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
+    final conversation = ServerConversation.fromJson({...heldDetailJson(), 'transcription_wait': 'failed'});
+    final (_, l10n) = await _pumpPage(tester, conversation);
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+    await expectNoticeOnly(tester, l10n);
+    await _drain(tester);
+  });
+
   testWidgets('legacy, older server\'s cached detail copy: Generate Summary gives way to the notice after the 409',
       (tester) async {
     SummaryGenerationV2Gate.debugOverride = false;
