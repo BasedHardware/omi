@@ -30,6 +30,7 @@ from utils.batch_pipeline.contracts import WorkItem, ProjectionBinding, Priority
 from utils.batch_pipeline.projection_segments import projection_segments
 from utils.batch_pipeline.projection_parts import split_result
 from utils.conversations import final_pass_batch as batch, final_pass_pyannote as final, speaker_resolution as stage
+from utils.conversations.final_pass_assignment import assign_words
 
 UID = 'synthetic-batch-owner'
 CAPTURE = 1000.0
@@ -1999,3 +2000,82 @@ def test_final_pass_owner_name_decisive_abstains_on_near_miss_and_incompatible_o
         )
         is False
     )
+
+
+def decoded_unit_words(lane, segments):
+    lane.conversation.transcript_segments = segments
+    deadline = time.monotonic() + 30
+    stream = batch._units(UID, lane.conversation, batch.ArtifactReadBudget(deadline, 8_000_000, 12), deadline=deadline)
+    [(_, _, words, _)] = stream.units
+    return words
+
+
+@pytest.mark.parametrize('vendor', [False, True], ids=['native', 'vendor-v1'])
+@pytest.mark.parametrize('nested', [False, True], ids=['overlap', 'nested-end'])
+def test_decode_uses_group_membership_across_overlapping_segments(lane, monkeypatch, vendor, nested):
+    first, second = 'SPEAKER_00', 'SPEAKER_01'
+    entries = [('North', 0.5, 2.25, first), ('South', 1.75, 3.0, second)]
+    if nested:
+        entries = [('North', 0.5, 7.5, first), ('Pole', 1.0, 2.25, first), ('South', 1.75, 7.5, second)]
+    lane.payload['words'] = [{'word': text, 'timestamp': [start, end]} for text, start, end, _ in entries]
+    lane.payload['diarization']['turns'] = [
+        {'start': 0.0, 'end': 2.0, 'speaker': first},
+        {'start': 2.0, 'end': 3.5, 'speaker': second},
+    ]
+    if vendor:
+        monkeypatch.setenv('BATCH_VENDOR_SPEAKER_TURNS_ENABLED', 'true')
+        lane.payload.update(recovery_version=1, words_provider='soniox')
+        for word, (_, _, _, speaker) in zip(lane.payload['words'], entries):
+            word['speaker'] = speaker
+    segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
+    assert [s.text for s in segments] == ['North Pole' if nested else 'North', 'South']
+    assert segments[0].end > segments[1].start
+    owners = {first: segments[0].id, second: segments[1].id}
+    assert decoded_unit_words(lane, segments) == [
+        dict(text=text, segment_id=owners[speaker], projection_speaker=('unit-a', speaker), timestamp=[start, end])
+        for text, start, end, speaker in entries
+    ]
+
+
+def test_decode_abstains_for_split_source_word_and_places_unvoiced_gap(lane):
+    lane.items['unit-a'] = replace(lane.items['unit-a'], duration_seconds=70)
+    lane.audio['unit-a'] = bytes(32000 * 70)
+    lane.payload.update(audio_seconds=70, speech_seconds=70, speech_spans=[{'start': 0, 'end': 70}])
+    lane.payload['diarization']['turns'] = [{'start': 0, 'end': 65, 'speaker': 'SPEAKER_00'}]
+    lane.payload['words'] = [
+        {'word': 'Long entry', 'timestamp': [0, 60]},
+        {'word': 'tail', 'timestamp': [61, 62]},
+        {'word': 'gap', 'timestamp': [68, 69]},
+    ]
+    segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
+    assert [s.text for s in segments] == ['Long', 'Entry', 'Tail', 'Gap']
+    assert segments[3].speaker_match_source == 'batch_abstention'
+    assert decoded_unit_words(lane, segments) == [
+        dict(text='tail', segment_id=segments[2].id, projection_speaker=('unit-a', 'SPEAKER_00'), timestamp=[61, 62]),
+        dict(
+            text='gap',
+            segment_id=segments[3].id,
+            projection_speaker=('unit-a', segments[3].speaker),
+            timestamp=[68, 69],
+        ),
+    ]
+
+
+def test_nonoverlap_decoded_evidence_equals_legacy_alignment(lane):
+    lane.payload['diarization']['turns'] = [
+        {'start': 0, 'end': 3, 'speaker': 'SPEAKER_00'},
+        {'start': 3, 'end': 8, 'speaker': 'SPEAKER_01'},
+    ]
+    segments = projection_segments(lane.items['unit-a'], lane.binding, lane.payload)
+    turns = [dict(start=s.start, end=s.end, speaker=s.id) for s in segments]
+    voices = {s.id: s.speaker for s in segments}
+    legacy = [
+        dict(
+            text=w['word'],
+            segment_id=w['speaker'],
+            projection_speaker=('unit-a', voices[w['speaker']]),
+            timestamp=w['timestamp'],
+        )
+        for w in assign_words(lane.payload['words'], turns)
+    ]
+    assert decoded_unit_words(lane, segments) == legacy

@@ -58,11 +58,22 @@ abstract final class TrialUpsellSheet {
 }
 
 class TrialUpsellContent extends StatefulWidget {
-  const TrialUpsellContent({super.key, required this.offer, required this.price, required this.source, this.checkout});
+  const TrialUpsellContent({
+    super.key,
+    required this.offer,
+    required this.price,
+    required this.source,
+    this.checkout,
+    this.downsell = true,
+  });
 
   final PaywallOffer offer;
   final PaywallPrice price;
   final String source;
+
+  /// False when the same sheet is a decline-moment arm (`PaywallDeclineExperiment`), which has its own
+  /// events: the downsell's `Trial Upsell Claimed` then stays the downsell's alone.
+  final bool downsell;
 
   /// Hermetic preview/test seam; production uses the shared checkout.
   final Future<PaywallCheckoutOutcome> Function(BuildContext, PaywallPrice, String)? checkout;
@@ -78,7 +89,9 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
   Future<void> _claim() async {
     if (_busy) return;
     setState(() => _busy = true);
-    PlatformManager.instance.analytics.track('Trial Upsell Claimed', properties: {'source': widget.source});
+    if (widget.downsell) {
+      PlatformManager.instance.analytics.track('Trial Upsell Claimed', properties: {'source': widget.source});
+    }
     try {
       final outcome = widget.checkout != null
           ? await widget.checkout!(context, widget.price, widget.offer.tierId)

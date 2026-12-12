@@ -1,0 +1,83 @@
+{{- include "pushd.validate" . }}
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "pushd.labels" . | nindent 4 }}
+spec:
+  replicas: {{ int .Values.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "pushd.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "pushd.labels" . | nindent 8 }}
+        service_name: pushd
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT + PUSHD_FINALIZE_TIMEOUT, the
+      # binary's 15 s margin and the preStop hook.
+      terminationGracePeriodSeconds: {{ include "pushd.terminationGrace" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pushd
+          command: ["/pushd"]
+          image: {{ include "pushd.image" . | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - {name: PUSHD_ADDR, value: ":8080"}
+            - {name: PUSHD_MODE, value: {{ .Values.mode | quote }}}
+            - {name: PUSHD_SETTINGS, value: {{ .Values.settings | quote }}}
+            - {name: PUSHD_MAX_SESSIONS, value: {{ int .Values.maxSessions | quote }}}
+            - {name: PUSHD_MAX_FRAME_BYTES, value: {{ int .Values.maxFrameBytes | quote }}}
+            - {name: PUSHD_RECEIVE_TIMEOUT, value: {{ printf "%ds" (int .Values.receiveTimeoutSeconds) | quote }}}
+            - {name: PUSHD_SHUTDOWN_GRACE, value: {{ printf "%ds" (int .Values.shutdownGraceSeconds) | quote }}}
+            - {name: PUSHD_DRAIN_TIMEOUT, value: {{ printf "%ds" (int .Values.drainTimeoutSeconds) | quote }}}
+            - {name: PUSHD_FINALIZE_TIMEOUT, value: {{ printf "%ds" (int .Values.finalizeTimeoutSeconds) | quote }}}
+            {{- if eq .Values.settings "fixed" }}
+            - {name: PUSHD_SHADOW_AUDIO_APPS, value: {{ .Values.shadowSettings.audioApps | toString | quote }}}
+            {{- with .Values.shadowSettings.webhookSeconds | toString }}
+            - {name: PUSHD_SHADOW_WEBHOOK_SECONDS, value: {{ . | quote }}}
+            {{- end }}
+            {{- else }}
+            - {name: FIRESTORE_PROJECT, value: {{ include "pushd.project" . | quote }}}
+            {{- with .Values.firestoreDatabaseId }}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
+            {{- end }}
+            {{- range $key := list "REDIS_DB_HOST" "REDIS_DB_PORT" "REDIS_DB_PASSWORD" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.redisSecret | quote }}, key: {{ $key }}}
+            {{- end }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8080}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/pushd", "drain"]
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+{{- end }}

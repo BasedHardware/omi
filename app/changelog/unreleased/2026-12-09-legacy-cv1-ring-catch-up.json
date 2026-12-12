@@ -1,0 +1,3 @@
+{
+  "change": "Pendants on firmware 3.0.20 and 3.0.21 now catch up stored recordings in small steps, so a dropped connection no longer restarts the whole catch-up or saves duplicate audio, and syncing backs off when a low battery keeps cutting the connection."
+}

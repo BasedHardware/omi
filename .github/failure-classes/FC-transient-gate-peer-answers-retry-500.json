@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-transient-gate-peer-answers-retry-500",
+  "family": "retry-classification",
+  "violated_contract": "A background deletion obligation that loses the account destructive-operation gate to another short-lived deletion (a foreground conversation's audio erasure, a retention sweep) is not failing: its obligation is durable and the gate frees within seconds. Classifying only a same-kind peer as busy turned every cross-kind loss into an HTTP 500 that Cloud Tasks retried; on 2026-12-10 00:30-03:00Z backend-sync answered 254 of 261 purge and erasure dispatch failures this way (SCA-7987, the fourth recurrence after SCA-7034, SCA-6976 and SCA-7744).",
+  "canonical_prevention": "Classify the gate holder once in conversation_batch_purge_jobs.lost_gate_to_peer: same-kind and named transient kinds (TRANSIENT_PEER_GATE_KINDS) hand off as busy with a durable due_at and HTTP 200; an account wipe, a legal hold or an unreadable gate stay failures, and legal_holds.gate_busy_with_peer refuses to name them peers. Test each holder kind through the real purge and erasure runners.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversation_purge_artifact_union.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/database/conversation_batch_purge_jobs.py",
+    "backend/database/batch_pipeline_conversation_purge_scans.py",
+    "backend/database/legal_holds.py"
+  ],
+  "status": "open"
+}

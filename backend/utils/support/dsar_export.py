@@ -16,6 +16,14 @@ count sections and lists audio objects, and writes nothing to GCS. With
 ``gs://based-hardware-privacy-exports/{ticket}/{uid[:6]}-{UTC}.zip`` with
 ``if_generation_match=0`` and returns a V4 signed GET URL signed through IAM
 ``signBlob`` with the operator's credentials (never a JSON key).
+
+The export chain reads through the process's default Firestore clients. Before
+any read (dry run or apply) the command verifies that the default, customer and
+data-plane clients all target the production customer database
+(``based-hardware`` / a ``PROD_NAMED_DATABASES`` name such as ``omi-uc1``). Under
+operator credentials whose ADC project is ``based-hardware-dev`` the export
+would otherwise read an unrelated database and hand the customer an empty or
+wrong copy; it refuses instead.
 """
 
 from __future__ import annotations
@@ -35,8 +43,10 @@ from google.auth.transport import requests as google_auth_requests
 from google.cloud import storage
 
 from config.record_wal_storage import private_archive_bucket
+from database._client import get_customer_firestore_client, get_data_plane_firestore_client, get_firestore_client
 from database.audio_timeline import get_extension_for_path
 from database.support_actions import ActionContext, ActionRecord
+from utils.staging_fence import PROD_FIRESTORE_PROJECT, PROD_NAMED_DATABASES
 
 EXPORT_BUCKET = "based-hardware-privacy-exports"
 MAX_URL_DAYS = 7
@@ -94,6 +104,37 @@ def _decrypt_audio(data: bytes, uid: str) -> bytes:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _export_firestore_clients() -> dict[str, Any]:
+    """The Firestore clients the in-app export chain reads through."""
+
+    return {
+        "default": get_firestore_client(),
+        "customer": get_customer_firestore_client(),
+        "data_plane": get_data_plane_firestore_client(),
+    }
+
+
+def assert_customer_data_plane() -> dict[str, str]:
+    """Refuse unless every export client targets the production customer database."""
+
+    try:
+        clients = _export_firestore_clients()
+    except Exception as exc:  # noqa: BLE001 - an unresolvable client is a refusal, not a partial export
+        raise DsarExportError(f"the customer data plane could not be resolved ({type(exc).__name__})") from None
+    targets = {}
+    for name, client in clients.items():
+        project = getattr(client, "project", None)
+        database = getattr(client, "_database", None)
+        if project != PROD_FIRESTORE_PROJECT or database not in PROD_NAMED_DATABASES:
+            raise DsarExportError(
+                f"the {name} Firestore client targets {project}/{database}, not the customer data plane "
+                f"({PROD_FIRESTORE_PROJECT}/{'|'.join(sorted(PROD_NAMED_DATABASES))}); set GOOGLE_CLOUD_PROJECT, "
+                "OMI_CUSTOMER_DATA_PROJECT, OMI_FIRESTORE_DATA_PLANE_PROJECT and FIRESTORE_DATABASE_ID"
+            )
+        targets[name] = f"{project}/{database}"
+    return targets
 
 
 # --- CLI ---------------------------------------------------------------------
@@ -480,6 +521,7 @@ def _validate(args: argparse.Namespace, ctx: ActionContext) -> tuple[str, str, i
 
 def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     uid, approval, url_days = _validate(args, ctx)
+    data_plane = assert_customer_data_plane()
     include_audio = bool(getattr(args, "audio", True))
     client = _storage_client() if (include_audio or ctx.apply) else None
 
@@ -508,6 +550,7 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
             "audio_stored_bytes": audio_bytes,
             "url_days": url_days,
             "would_upload_to": f"gs://{EXPORT_BUCKET}/{ctx.ticket}/{uid[:6]}-<UTC>.zip",
+            "data_plane": data_plane,
         }
 
     # Fail before any read or upload when these credentials cannot sign.
@@ -559,6 +602,7 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
         "audio_bytes": built["audio_bytes"],
         "audio_decrypted": built["audio_decrypted"],
         "audio_undecryptable": built["audio_undecryptable"],
+        "data_plane": data_plane,
     }
 
 

@@ -175,11 +175,13 @@ def test_eligible_conversations_gate_holds_with_media_noise_mode_unset(monkeypat
 def test_zero_owner_guard_blocks_only_a_conclusive_owner_absence(monkeypatch):
     bystander = card(transcript_segments=[segment('room talk one two three', status='not_user')])
     unknown = card(transcript_segments=[segment('room talk one two three', status='no_match')])
-    implicit = card(transcript_segments=[segment('room talk one two three')])  # is_user False, no status
+    implicit = card(transcript_segments=[segment('room talk one two three')])  # is_user False, no status (unenrolled)
     owner = card(transcript_segments=[segment('my own words', is_user=True)])
     assert admission.blocks_personal_extraction(bystander, 'memories')
     assert admission.blocks_personal_extraction(bystander, 'action_items')
-    assert admission.blocks_personal_extraction(implicit, 'memories')
+    assert not admission.blocks_personal_extraction(implicit, 'memories')
+    assert not admission.blocks_personal_extraction(implicit, 'action_items')
+    assert not admission.blocks_personal_extraction(implicit, 'short_tasks')
     assert not admission.blocks_personal_extraction(unknown, 'memories')  # inconclusive: owner_words=unknown
     assert not admission.blocks_personal_extraction(owner, 'memories')
     assert not admission.blocks_personal_extraction(bystander, 'daily_summary')  # not a personal consumer
@@ -744,6 +746,100 @@ def test_synthesis_keeps_carried_conversations_and_drops_only_future_skew():
     assert [row.id for row in episodes] == ['synthetic-1']
 
 
+def test_synthesis_leaves_out_sub_minimum_fragments_unless_they_carry_an_action_item():
+    end = START + timedelta(hours=12)
+    full, tasked, fragment = (_episode(number, minutes=10 * number) for number in (1, 2, 3))
+    full.home_hidden_reason = 'conversation'
+    tasked.home_hidden_reason = 'below_word_minimum'  # keeps its synthetic follow-up
+    fragment.home_hidden_reason = 'uncertain_background_below_word_minimum'
+    fragment.structured.action_items = []
+    episodes, _ = daily_synthesis.select([full, tasked, fragment], START, end)
+    assert [row.id for row in episodes] == ['synthetic-1', 'synthetic-2']
+
+
+def test_synthesis_asks_for_up_to_ten_merged_threads_with_recall_and_subject_rules():
+    prompt = daily_synthesis.DAILY_SYNTHESIS_SYSTEM_PROMPT
+    assert '"threads": [{"ids"' in prompt
+    assert 'up to 8-10' in prompt and 'targeting about 8' in prompt
+    assert '"episodes": [{"id"' not in prompt
+    assert '30 minutes or longer' in prompt and '3 or\n  more real conversation episodes' in prompt
+    assert 'Media exclusion overrides the cluster rule' in prompt
+    assert 'money, spend,\n  pricing, budgets, contracts, or hiring' in prompt
+    assert 'share the same actual subject, never because they happened close together' in prompt
+    assert 'Each episode id belongs to at most one thread' in prompt
+    assert 'NEVER include media, film, TV, movie, podcast, bystander, or noise' in prompt
+
+
+def test_synthesis_episodes_carry_rounded_duration():
+    flagship = _episode(1, minutes=0)
+    flagship.finished_at = flagship.started_at + timedelta(minutes=43, seconds=40)
+    fragment = _episode(2, minutes=60)
+    fragment.finished_at = fragment.started_at + timedelta(seconds=100)
+    unknown = _episode(3, minutes=90)  # no finished_at
+    skewed = _episode(4, minutes=120)
+    skewed.finished_at = skewed.started_at - timedelta(minutes=1)
+    body = json.loads(daily_synthesis.messages([flagship, fragment, unknown, skewed], [], timezone.utc)[-1][1])
+    assert [row['duration'] for row in body['episodes']] == ['44m', '2m', '', '']
+
+
+def test_synthesis_keeps_each_conversation_id_in_its_first_thread_only():
+    day = [_episode(number, minutes=number) for number in range(1, 5)]
+    end = START + timedelta(hours=12)
+    threads = [
+        {'ids': ['1', '2'], 'local_time': '09:01', 'title': 'Devices', 'one_liner': 'x'},
+        {'ids': ['2', '3'], 'local_time': '09:03', 'title': 'Finances', 'one_liner': 'y'},
+        {'ids': ['1', '2'], 'local_time': '09:04', 'title': 'Repeat', 'one_liner': 'z'},
+        {'ids': ['4'], 'local_time': '09:04', 'title': 'Other', 'one_liner': 'w'},
+    ]
+    reply = {**REPLY, 'threads': threads}
+    reply.pop('episodes')
+    parsed = daily_synthesis.parse(json.dumps(reply))
+    assert [t['ids'] for t in parsed['threads']] == [['1', '2'], ['3'], [], ['4']]
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    assert [h['topic'] for h in fields['highlights']] == ['Devices', 'Finances', 'Other']
+    assert [h['conversation_ids'] for h in fields['highlights']] == [
+        ['synthetic-1', 'synthetic-2'],
+        ['synthetic-3'],
+        ['synthetic-4'],
+    ]
+
+
+def test_synthesis_threads_map_validated_ids_and_cap_at_ten():
+    day = [_episode(number, minutes=number) for number in range(1, 15)]
+    end = START + timedelta(hours=12)
+    threads = [{'ids': ['1', '2', '2', '99'], 'local_time': '09:01', 'title': 'Merged', 'one_liner': 'One thread.'}]
+    threads.append({'ids': ['77'], 'local_time': '09:02', 'title': 'Invented', 'one_liner': 'Nothing.'})
+    threads += [{'ids': [str(n)], 'local_time': '10:00', 'title': f'T{n}', 'one_liner': 'x'} for n in range(3, 15)]
+    reply = {**REPLY, 'threads': threads}
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    highlights = fields['highlights']
+    assert len(highlights) == daily_synthesis.MAX_THREADS == 10
+    assert highlights[0]['conversation_ids'] == ['synthetic-1', 'synthetic-2']
+    assert 'Invented' not in json.dumps(fields)
+    supplied = {row.id for row in day}
+    assert all(cid in supplied for h in highlights for cid in h['conversation_ids'])
+
+
+def test_synthesis_with_no_usable_threads_still_serves_and_unknown_shapes_fall_back():
+    end = START + timedelta(hours=12)
+    reply = {**REPLY, 'threads': 'not a list'}
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None and fields['highlights'] == []
+    assert (
+        daily_synthesis.summary_fields('u', _day(), tz=timezone.utc, start=START, end=end, invoke=lambda p: '') is None
+    )
+
+
 def test_synthesis_passes_the_depth_rule_as_its_own_system_message():
     prompts = []
     end = START + timedelta(hours=12)
@@ -935,6 +1031,70 @@ def test_sparse_script_placeholder_hides_velma_25s_spans_and_keeps_real_cjk_rate
         )
         is None
     )
+
+
+def _timed_episode(number: int, start_min: int, dur_min: int, title: str, overview: str = 'Details.'):
+    row = _episode(number, minutes=start_min)
+    row.finished_at = row.started_at + timedelta(minutes=dur_min)
+    row.structured.title = title
+    row.structured.overview = overview
+    return row
+
+
+def test_synthesis_recall_guard_rescues_omitted_major_episode_and_cluster_in_order():
+    end = START + timedelta(hours=12)
+    day = [
+        _timed_episode(1, 0, 15, 'Morning sync', 'Short morning check-in.'),
+        _timed_episode(2, 60, 44, 'Design deep dive', 'Reviewed the full architecture roadmap.'),
+        _timed_episode(3, 180, 10, 'Passing chat', 'Quick hallway hello.'),
+        _timed_episode(4, 300, 12, 'Evening event part 1', 'Opening talk.'),
+        _timed_episode(5, 318, 25, 'Evening event main', 'Main panel on platform strategy.'),
+        _timed_episode(6, 350, 10, 'Evening event wrap', 'Wrap-up Q&A.'),
+        _timed_episode(7, 480, 15, 'Late wrap', 'Final check-in.'),
+    ]
+    reply = {
+        **REPLY,
+        'threads': [
+            {'ids': ['1'], 'local_time': '09:00', 'title': 'Morning sync', 'one_liner': 'Checked in.'},
+            {'ids': ['7'], 'local_time': '17:00', 'title': 'Late wrap', 'one_liner': 'Wrapped up.'},
+        ],
+    }
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    # Episode 2 (44m) and cluster 4+5+6 (3 episodes, 47m) are rescued in chronological order; 10m episode 3 stays omitted.
+    assert [h['conversation_ids'] for h in fields['highlights']] == [
+        ['synthetic-1'],
+        ['synthetic-2'],
+        ['synthetic-4', 'synthetic-5', 'synthetic-6'],
+        ['synthetic-7'],
+    ]
+    assert fields['highlights'][1]['topic'] == 'Design deep dive'
+    assert fields['highlights'][2]['topic'] == 'Evening event main'
+
+
+def test_synthesis_recall_guard_notes_omitted_major_event_in_overview_when_slots_full():
+    end = START + timedelta(hours=14)
+    day = [_timed_episode(n, n * 35, 10, f'Topic {n}') for n in range(1, 11)] + [
+        _timed_episode(11, 400, 45, 'Founder dinner', 'Long evening founder session.')
+    ]
+    reply = {
+        **REPLY,
+        'threads': [
+            {'ids': [str(n)], 'local_time': '10:00', 'title': f'Topic {n}', 'one_liner': 'Covered.'}
+            for n in range(1, 11)
+        ],
+    }
+    reply.pop('episodes')
+    fields = daily_synthesis.summary_fields(
+        'u', day, tz=timezone.utc, start=START, end=end, invoke=lambda p: json.dumps(reply)
+    )
+    assert fields is not None
+    assert len(fields['highlights']) == daily_synthesis.MAX_THREADS == 10
+    assert '- Founder dinner (45m)' in fields['overview']
+    assert fields['overview'].endswith('Dictated two synthetic notes.')
 
 
 def _sparse_kana(*, owner=False):

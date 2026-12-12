@@ -393,8 +393,9 @@ def complete_server_batch_capture(
     lease_epoch: int,
     *,
     firestore_client: Any = None,
+    register_sealed_native: bool = False,
 ) -> str:
-    """Atomically close a registered zero-preview capture and its leased job."""
+    """Atomically close a zero-preview capture and its leased job."""
     return jobs_db.complete_server_batch_capture(
         uid,
         conversation_id,
@@ -403,6 +404,7 @@ def complete_server_batch_capture(
         dispatch_generation,
         lease_epoch,
         firestore_client=firestore_client,
+        register_sealed_native=register_sealed_native,
     )
 
 

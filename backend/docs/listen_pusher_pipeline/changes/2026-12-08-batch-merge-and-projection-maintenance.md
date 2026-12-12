@@ -21,4 +21,4 @@ sweeps can start a new cohort after a one-day cooldown. These changes affect
 playback metadata and marker maintenance. Audio objects and producer tokens
 stay in custody. Deployment and sweep configuration are separate.
 
-[Playback debt contract](../../listen_pusher_pipeline.mdx#durable-playback-projection-rebuild-debt)
+[Playback debt contract](../audio-custody-and-playback.md#durable-playback-projection-rebuild-debt)

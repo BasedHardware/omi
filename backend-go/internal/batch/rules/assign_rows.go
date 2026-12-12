@@ -81,9 +81,12 @@ type AssignmentInput struct {
 }
 
 // AssignmentReplacement is the admitted raw record span and restore state.
+// TerminalEmptyOutcome is set only for a validated empty-result unit
+// (projection.py:997-1005); any other value stamps nothing.
 type AssignmentReplacement struct {
 	Start, End                                          float64
 	PreserveExisting, WholeNativeRecord, RestorePending bool
+	TerminalEmptyOutcome                                string
 }
 
 func assignText(row AssignmentRow, key string) string {

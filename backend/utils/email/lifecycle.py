@@ -105,8 +105,9 @@ def verify_unsubscribe_token(token: str, *, purpose: str = LIFECYCLE_PURPOSE) ->
     except LifecycleEmailNotConfigured:
         return None
     # compare_digest over the whole token keeps the comparison constant-time
-    # across both components without branching on which half differed.
-    return uid if hmac.compare_digest(token, expected) else None
+    # across both components without branching on which half differed. Bytes, because a str
+    # comparison raises TypeError on any non-ASCII character a link can carry.
+    return uid if hmac.compare_digest(token.encode('utf-8'), expected.encode('utf-8')) else None
 
 
 def unsubscribe_url(uid: str, *, purpose: str = LIFECYCLE_PURPOSE) -> str:

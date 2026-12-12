@@ -292,7 +292,7 @@ def test_topic_title_has_resolved_english_instruction_and_no_chinese_noise(monke
         conversation_topic,
         'get_llm',
         lambda *_args: SimpleNamespace(
-            invoke=lambda prompt: prompts.append(prompt)
+            invoke=lambda prompt, *, config=None: prompts.append(prompt)
             or SimpleNamespace(content='{"title":"Workshop volunteer schedule","emoji":""}')
         ),
     )

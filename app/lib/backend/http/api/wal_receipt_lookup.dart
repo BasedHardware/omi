@@ -142,7 +142,7 @@ class _WalUploadAttempt {
           _telemetry.receiptRecovery(WalReceiptRecoveryOutcome.error);
           throw SyncRateLimitedException(
               kind: syncRateLimitKindForResponse(response),
-              retryAfterSeconds: _parseRetryAfterSeconds(response),
+              retryAfterSeconds: syncRetryAfterSeconds(response),
               reasonCode: syncRateLimitReasonCode(response),
               statusCode: response.statusCode);
         }

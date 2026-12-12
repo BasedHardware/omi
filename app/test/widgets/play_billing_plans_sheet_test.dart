@@ -38,6 +38,7 @@ import 'package:omi/pages/paywall/outline_paywall_page.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
+import 'package:omi/services/experiments/onboarding_paywall_tests.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -948,6 +949,30 @@ void main() {
       expect(find.byKey(const Key('trial_paywall_timeline_pending')), findsNothing);
     }, variant: TargetPlatformVariant.only(platform));
   }
+
+  testWidgets('a stored Stripe yearly-only arm buys the monthly trial displayed by Play', (tester) async {
+    OnboardingPaywallTests.debugRead =
+        ({required assign}) async => const OnboardingPaywallArms(trialTerms: TrialTerms.yearlyOnly);
+    addTearDown(() => OnboardingPaywallTests.debugRead = null);
+    final exposures = <String>[];
+    TrialTerms.debugRecordExposure = (key, variant) {
+      exposures.add(variant);
+      return true;
+    };
+    addTearDown(() => TrialTerms.debugRecordExposure = null);
+    final world = await _pump(tester, [_response()],
+        platform: FakePlayPlatform(details: omiProDetails(trialPeriod: 'P3D')),
+        child: TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 22)));
+    await tester.tap(find.byKey(const Key('trial_paywall_monthly')));
+    await tester.pumpAndSettle();
+    expect(find.text('3 days free, then ₹2,500.00/month'), findsWidgets);
+    world.platform.onLaunch = [playPurchase(PurchaseStatus.canceled)];
+    await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+    await tester.pumpAndSettle();
+    expect(world.platform.launched.single.offerToken, 'token-monthly-trial');
+    expect(world.usage.checkoutSessions, 0);
+    expect(exposures, isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('trial paywall shows Play prices, hides the Stripe code hint, and buys the Play trial offer',
       (tester) async {

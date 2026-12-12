@@ -40,6 +40,8 @@ func preflightFullEnv() map[string]string {
 		"GO_BATCH_SESSION_EDGE_KEY":        preflightEdgeKey,
 		"GO_BATCH_SESSION_BUCKET":          "synthetic-staging",
 		"GO_BATCH_SESSION_NAMESPACE":       "batch_pipeline_dev",
+		"GO_BATCH_COMPUTE_AUDIENCE":        "https://workerd-intake.example.test",
+		"GO_BATCH_COMPUTE_SUBJECT":         "123456",
 		"GO_BATCH_SESSION_SUMMARY_QUEUE":   "projects/demo/locations/us-central1/queues/session-summary",
 		"GO_BATCH_SESSION_SUMMARY_HANDLER": "https://summary.example.test/handler",
 		"GO_BATCH_SESSION_SUMMARY_INVOKER": "invoker@demo.iam.gserviceaccount.com",
@@ -254,36 +256,45 @@ func TestPreflightReportsClosedCausesAndExitsNonzero(t *testing.T) {
 	}
 }
 
-func TestPreflightFailsMissingVendorKeyWithoutReadingIt(t *testing.T) {
+func TestSessionConfigPreflightAndRuntimeAgree(t *testing.T) {
 	t.Parallel()
-	env := preflightFullEnv()
-	delete(env, "SONIOX_API_KEY")
-	report, out, err := runFakePreflight(t, env, &fakeProbes{})
-	if got := checkOf(t, report, checkSonioxKey); got.Status != statusFailed || got.Cause != causeMissing || err == nil {
-		t.Fatalf("soniox = %+v, err %v", got, err)
-	}
-	if got := checkOf(t, report, checkModulateKey); got.Status != statusOK {
-		t.Fatalf("modulate = %+v", got)
-	}
-	if strings.Contains(out, preflightModulate) || strings.Contains(out, fmt.Sprint(len(preflightModulate))) {
-		t.Fatal("report reveals the vendor key or its length")
-	}
-}
-
-func TestPreflightRejectsMalformedSessionWiringWithoutCalls(t *testing.T) {
-	t.Parallel()
-	env := preflightFullEnv()
-	env["GO_BATCH_SESSION_NAMESPACE"] = "wrong/namespace"
-	env["GO_BATCH_SESSION_SUMMARY_QUEUE"] = "session-summary"
-	fake := &fakeProbes{}
-	report, _, err := runFakePreflight(t, env, fake)
-	for _, name := range []checkName{checkSessionStaging, checkSummaryQueue} {
-		if got := checkOf(t, report, name); got.Status != statusFailed || got.Cause != causeInvalid {
-			t.Fatalf("%s = %+v", name, got)
-		}
-	}
-	if err == nil || len(fake.called("staging"))+len(fake.called("tasks")) != 0 {
-		t.Fatal("malformed wiring reached a remote probe or exited zero")
+	for _, tc := range []struct {
+		key, value string
+		valid      bool
+	}{
+		{"GO_BATCH_SESSION_BYOK", "on", true},
+		{"GO_BATCH_SESSION_BYOK", "off", true},
+		{"GO_BATCH_SESSION_BYOK", "yes", false},
+		{nativeRecordEnv, "yes", false},
+		{"GO_BATCH_SESSION_EDGE_KEY", strings.Repeat("k", 31), false},
+		{"GO_BATCH_COMPUTE_AUDIENCE", "", false},
+		{"GO_BATCH_COMPUTE_SUBJECT", "", false},
+		{"GO_BATCH_SESSION_BUCKET", "bad/bucket", false},
+		{"GO_BATCH_SESSION_NAMESPACE", "wrong", false},
+		{"GO_BATCH_SESSION_SUMMARY_QUEUE", "queue", false},
+		{"GO_BATCH_SESSION_SUMMARY_HANDLER", "http://handler", false},
+		{"GO_BATCH_SESSION_SUMMARY_INVOKER", "", false},
+		{"MODULATE_API_KEY", "", false},
+		{"SONIOX_API_KEY", "", false},
+	} {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			t.Parallel()
+			env := preflightFullEnv()
+			delete(env, "INTAKE_PORT")
+			env[tc.key] = tc.value
+			_, startupErr := readConfig(envLookup(env), false)
+			fake := &fakeProbes{}
+			report, out, err := runFakePreflight(t, env, fake)
+			if (startupErr == nil) != tc.valid || (err == nil) != tc.valid {
+				t.Fatalf("startup %v, preflight %v, want valid %t", startupErr, err, tc.valid)
+			}
+			if !tc.valid && (len(fake.calls) != 0 || len(report.Checks) != 1 || checkOf(t, report, checkConfig).Cause != causeInvalid) {
+				t.Fatalf("invalid config reached probes: %s", out)
+			}
+			if strings.Contains(out, preflightModulate) || strings.Contains(out, preflightSoniox) {
+				t.Fatal("report reveals vendor key")
+			}
+		})
 	}
 }
 
@@ -355,7 +366,7 @@ func TestPreflightOutputLeaksNoSecretsOrRemoteText(t *testing.T) {
 	}
 	statuses := []checkStatus{statusOK, statusFailed, statusUnverified, statusSkipped}
 	causes := []checkCause{causeNone, causeDisabled, causeMissing, causeInvalid, causeExpired, causeSchema, causeConnect,
-		causePermissionDenied, causeMissingCredentials, causeNotFound, causeTimeout, causeUnavailable, causeRejected, causeUnknown}
+		causePermissionDenied, causeNoGrant, causeMissingCredentials, causeNotFound, causeTimeout, causeUnavailable, causeRejected, causeUnknown}
 	for _, check := range report.Checks {
 		if !slices.Contains(statuses, check.Status) || !slices.Contains(causes, check.Cause) {
 			t.Fatalf("check %+v is outside the closed vocabulary", check)

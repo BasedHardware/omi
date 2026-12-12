@@ -16,11 +16,14 @@ import 'package:posthog_flutter/posthog_flutter.dart';
 import 'package:omi/services/telemetry/chunk_diagnostics.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/wals/ring_custody_export.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/ui/ui.dart';
@@ -137,15 +140,20 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
 
   Future<Map<String, dynamic>> _buildBundle() async {
     final deviceProvider = context.read<DeviceProvider>();
-    final device = deviceProvider.pairedDevice ?? deviceProvider.connectedDevice;
+    final deviceId = widget.deviceId;
+    final paired = deviceProvider.pairedDevice;
+    final connected = deviceProvider.connectedDevice;
+    final pairedMatch = paired?.id == deviceId ? paired : null;
+    final connectedMatch = connected?.id == deviceId ? connected : null;
+    final device = pairedMatch ?? connectedMatch;
     final package = await PackageInfo.fromPlatform();
     final phoneModel = Platform.isIOS
         ? (await DeviceInfoPlugin().iosInfo).utsname.machine
         : (await DeviceInfoPlugin().androidInfo).model;
-    final diagnostics = await _bleHostApi.getDeviceDiagnostics(widget.deviceId);
+    final diagnostics = await _bleHostApi.getDeviceDiagnostics(deviceId);
     Map<String, dynamic> extended = {};
     try {
-      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(widget.deviceId)) as Map<String, dynamic>;
+      extended = jsonDecode(await _bleHostApi.getExtendedDeviceDiagnostics(deviceId)) as Map<String, dynamic>;
     } catch (_) {}
     final disconnects = (extended['disconnect_history_v2'] as List? ?? []).whereType<Map>().toList();
     final since = extended['counters_since'] as num?;
@@ -153,9 +161,16 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
     final nowMs = clock.now().millisecondsSinceEpoch;
     final windowStart =
         max(sinceMs ?? nowMs - const Duration(days: 7).inMilliseconds, nowMs - const Duration(days: 7).inMilliseconds);
-    final ringCustody = await exportCurrentRingCustody(widget.deviceId, device?.firmwareRevision);
+    final freshFirmware = await deviceProvider.readFirmwareForDiagnostics(deviceId);
+    final cachedFirmware = device != null && DeviceConnectionFactory.resolveDeviceType(device) == DeviceType.omi
+        ? normalizeOmiFirmwareRevision(connectedMatch?.firmwareRevision) ??
+            normalizeOmiFirmwareRevision(pairedMatch?.firmwareRevision)
+        : device?.firmwareRevision;
+    final firmware = freshFirmware ?? cachedFirmware;
+    final ringCustody = await exportCurrentRingCustody(deviceId, firmware);
+    final hasFirmware = firmware != null && firmware.trim().isNotEmpty && firmware.trim().toLowerCase() != 'unknown';
     return {
-      'device_id': widget.deviceId,
+      'device_id': deviceId,
       'exported_at': DateTime.now().toUtc().toIso8601String(),
       'app_version': package.version,
       'app_build': package.buildNumber,
@@ -164,7 +179,8 @@ class _DeviceDiagnosticsState extends State<DeviceDiagnostics> {
       'phone_model': phoneModel,
       'device_model': device?.modelNumber,
       'hardware_revision': device?.hardwareRevision,
-      'firmware': device?.firmwareRevision,
+      'firmware': firmware,
+      'firmware_source': freshFirmware != null ? 'fresh' : (hasFirmware ? 'cached' : 'unavailable'),
       'ring_custody': ringCustody,
       ...autoUploadDiagnosticsFields(),
       'timezone_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,

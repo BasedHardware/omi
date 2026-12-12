@@ -14,5 +14,5 @@ and must provision/reconcile before enabling the producer config. Targeted route
 coalescing and staging tests cover the change; extra E2E is waived for round2.
 No deployed recovery is claimed by the lane.
 
-Contract: [fresh enrichment queue capacity](../../listen_pusher_pipeline.mdx#fresh-enrichment-queue-capacity).
+Contract: [fresh enrichment queue capacity](../conversation-lifecycle.md#fresh-enrichment-queue-capacity).
 Runbook: [fresh enrichment priority](../../runbooks/enrichment-fresh-priority.md).

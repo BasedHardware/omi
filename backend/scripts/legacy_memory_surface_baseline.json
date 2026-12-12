@@ -4,7 +4,6 @@
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/atom_keyword_index.py": 11,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_consolidation.py": 165,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_graph.py": 6,
-    "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_kg_promotion.py": 7,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_lineage.py": 1,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_memory_adapter.py": 78,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_required_processing.py": 29,

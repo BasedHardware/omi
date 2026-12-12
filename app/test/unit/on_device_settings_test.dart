@@ -139,5 +139,27 @@ void main() {
       expect(decision.retryAt, DateTime(2026, 10, 14, 12));
       expect(controller.decision, decision);
     });
+
+    test('a run cut short by heat does not start the every-few-hours interval', () async {
+      final power = FakePhonePowerSource(const PhonePowerState(isCharging: false, batteryPercent: 90));
+      final now = DateTime(2026, 10, 14, 9);
+      final controller = OnDeviceTranscriptionController(
+        model: FakeOnDeviceModel(),
+        power: power,
+        readGate: () async => true,
+        clock: () => now,
+      );
+      addTearDown(controller.dispose);
+      await controller.ensureLoaded();
+      await controller.updateSettings(controller.settings.copyWith(schedule: OnDeviceSchedule.everyFewHours));
+
+      controller.markRun(running: true);
+      controller.markRun(running: false, completed: false);
+
+      // The phone has cooled: the rest of the queue runs now, not three hours from now.
+      expect((await controller.evaluate(pendingAudio: const Duration(minutes: 40))).reason,
+          OnDeviceRunReason.intervalElapsed);
+      expect(controller.isTranscribing, isFalse);
+    });
   });
 }

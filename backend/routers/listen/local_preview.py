@@ -74,6 +74,11 @@ def local_preview_reason(host) -> str:
         return 'multi_channel'
     if getattr(request, 'onboarding_mode', False):
         return 'onboarding'
+    # Old builds finish the first-run voice step only on a live server word
+    # (config/server_batch.py FIRST_RUN_LIVE_WORDS_BUILDS); a grant here would
+    # move their socket audio into batch custody instead.
+    if getattr(host, 'first_run_live_words', False) is True:
+        return 'first_run_voice'
     if getattr(request, 'source', None) == 'phone_call':
         return 'phone_call'
     # The batch route archives through private cloud sync; without it there is no record.

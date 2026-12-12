@@ -28,6 +28,13 @@ ACTION_ITEM_EXTRACTION_RULES = '''ACTION ITEM EXTRACTION RULES
 - Exclude observations and status statements such as "User is testing the new memory feature"
   or "Morgan is working on the proposal". An ongoing activity alone is not a commitment or request.'''
 
+# Voice-work cards only (``followups_section.rules``): never part of the shared rules above.
+VOICE_WORK_ACTION_ITEM_RULE = (
+    'VOICE WORK TASKS: this capture is dictation to software or an AI tool. A request or instruction addressed to an '
+    "AI assistant, agent, or software tool is that tool's work, not the speaker's task; capture only commitments "
+    "the speaker explicitly says they will do themselves (e.g., 'remind me to...', 'I need to call...')."
+)
+
 
 NOTE_BODY_OPENING = "- Write section bodies as '- ' bullets in plain, readable sentences. Each bullet should group one\n  coherent point with its useful supporting details. Separate distinct points when combining them\n  makes reading harder; do not force terse fragments or one bullet per sentence."
 

@@ -347,6 +347,16 @@ void main() {
       expect(await file.exists(), isTrue);
     });
   }
+  test('an audio export in progress holds reclaim off until it finishes', () async {
+    final file = await audio(name(old));
+    final sync = await ledger();
+    await sync.holdingReclaimForExport(() async {
+      await sync.reclaimOrphanAudio();
+      expect(await file.exists(), isTrue);
+    });
+    await sync.reclaimOrphanAudio();
+    expect(await file.exists(), isFalse);
+  });
   test('pending tombstone cannot authorize deletion after a new reference', () async {
     final file = await audio(name(old));
     final first = await ledger(afterTombstone: () => throw StateError('crash'));

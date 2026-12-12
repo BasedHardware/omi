@@ -1,0 +1,312 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
+import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../spine/c7_registry_test.dart' show RecordingAdapter;
+
+// The cancel-flow test (product/experiments/cancel-flow-offer.md): the server's arm decides the last step. The
+// offer arm shows the reason's offer, a yearly price per month with the yearly charge under it; control and
+// no arm show today's screen.
+
+class _Usage extends UsageProvider {
+  _Usage() : super(deviceTimeZone: () async => 'UTC');
+
+  int cancels = 0;
+  int refreshes = 0;
+
+  @override
+  Future<void> fetchSubscription({bool fresh = false}) async => refreshes++;
+
+  @override
+  Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
+    cancels++;
+    return true;
+  }
+}
+
+UserSubscriptionResponse _response(Subscription sub) => UserSubscriptionResponse(
+      subscription: sub,
+      transcriptionSecondsUsed: 0,
+      transcriptionSecondsLimit: 0,
+      wordsTranscribedUsed: 0,
+      wordsTranscribedLimit: 0,
+      insightsGainedUsed: 0,
+      insightsGainedLimit: 0,
+    );
+
+int _at(Duration fromNow) => DateTime.now().add(fromNow).millisecondsSinceEpoch ~/ 1000;
+
+Subscription _trial() => Subscription(
+      plan: PlanType.unlimitedV2,
+      status: SubscriptionStatus.active,
+      currentPeriodEnd: _at(const Duration(days: 5)),
+      trialStart: _at(const Duration(days: -2)),
+      trialEnd: _at(const Duration(days: 5)),
+      stripeSubscriptionId: 'sub_trial',
+    );
+
+Subscription _yearly() => Subscription(
+      plan: PlanType.unlimitedV2,
+      status: SubscriptionStatus.active,
+      currentPeriodEnd: _at(const Duration(days: 60)),
+      stripeSubscriptionId: 'sub_yearly',
+    );
+
+wire.GeneratedCancelFlowOfferResponse _yearlyOffer(String offer, String group, int chargeDate) =>
+    wire.GeneratedCancelFlowOfferResponse(
+      experiment: 'cancel-flow-offer',
+      arm: 'offer',
+      offer: offer,
+      group: group,
+      firstYearAmount: 19900,
+      monthlyEquivalentAmount: 1658,
+      renewalAmount: 26991,
+      chargeDate: chargeDate,
+      currency: 'usd',
+    );
+
+final _terms = find.byKey(const ValueKey('cancel_flow_offer_terms'));
+final _accept = find.byKey(const ValueKey('cancel_flow_offer_accept'));
+
+Finder _button(String label) => find.widgetWithText(OmiButton, label);
+
+void main() {
+  late RecordingAdapter analytics;
+  late List<(String, String)> exposures;
+  setUp(() async {
+    AnalyticsManager.resetForTesting();
+    SharedPreferences.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+      appName: 'Omi Test',
+      packageName: 'com.omi.test',
+      version: '1.0.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    await SharedPreferencesUtil.init();
+    PlatformManager.initializeForLocalHarness();
+    analytics = RecordingAdapter();
+    AnalyticsManager.configure(analytics);
+    await AnalyticsManager.init();
+    exposures = [];
+    CancelFlowOfferExperiment.debugRecordExposure = (key, variant) {
+      exposures.add((key, variant));
+      return true;
+    };
+  });
+  tearDown(() {
+    CancelFlowOfferExperiment.debugRecordExposure = null;
+    AnalyticsManager.resetForTesting();
+  });
+
+  Future<List<Map<String, Object>>> events(WidgetTester tester, String name) async {
+    await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+    const context = {'app_platform', 'app_version', 'app_build'};
+    return [
+      for (final e in analytics.events)
+        if (e.$1 == name) {...e.$2}..removeWhere((k, _) => context.contains(k)),
+    ];
+  }
+
+  /// Opens the flow, picks [reasonLabel], skips feedback and lands on the last step with the server's [answer].
+  Future<(AppLocalizations, _Usage, Future<bool?>, List<String?>)> toLastStep(
+    WidgetTester tester,
+    Subscription sub,
+    wire.GeneratedCancelFlowOfferResponse? answer, {
+    String Function(AppLocalizations l10n)? reasonLabel,
+    bool acceptOk = true,
+  }) async {
+    tester.view.physicalSize = const Size(402, 874);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final usage = _Usage()..debugSetSubscription(_response(sub));
+    final asked = <String?>[];
+    late BuildContext home;
+    await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
+      value: usage,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildOmiTheme(brightness: Brightness.light),
+        home: Builder(builder: (context) {
+          home = context;
+          return const Scaffold(body: Text('home'));
+        }),
+      ),
+    ));
+    final result = Navigator.of(home).push<bool>(MaterialPageRoute(
+      builder: (_) => CancelSubscriptionFlow(
+        loadOffer: () async => null,
+        loadTestOffer: (reason) async {
+          asked.add(reason);
+          return answer;
+        },
+        acceptTestOffer: (reason) async {
+          asked.add('accept:$reason');
+          return acceptOk;
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final l10n = AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
+    await tester.tap(find.text((reasonLabel ?? (l) => l.cancelReasonTooExpensive)(l10n)));
+    await tester.pumpAndSettle();
+    await tester.tap(_button(l10n.continueButton));
+    await tester.pumpAndSettle();
+    await tester.tap(_button(l10n.skipForNow));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.justAMoment), findsOneWidget);
+    return (l10n, usage, result, asked);
+  }
+
+  String date(WidgetTester tester, int seconds) => OmiDateFormat.of(tester.element(find.byType(Navigator)))
+      .date(DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
+
+  testWidgets('trial, too expensive: the yearly plan per month, the yearly charge, date and renewal under it',
+      (tester) async {
+    final sub = _trial();
+    final answer = _yearlyOffer('yearly_first_year_199', 'monthly_trial', sub.trialEnd!);
+    final (l10n, usage, result, asked) = await toLastStep(tester, sub, answer);
+
+    expect(asked, ['too_expensive']);
+    expect(_terms, findsOneWidget);
+    expect(find.text(l10n.cancelOfferPerMonthFirstYear(r'US$16.58')), findsOneWidget);
+    expect(find.text(l10n.cancelOfferSwitchToYearly(r'US$199.00', date(tester, sub.trialEnd!), r'US$269.91')),
+        findsOneWidget);
+    expect(_button(l10n.cancelOfferStayPerMonth(r'US$16.58')), findsOneWidget);
+    expect(_button(l10n.keepMyTrial), findsNothing);
+    expect(_button(l10n.cancelSubscription), findsOneWidget);
+    expect(exposures, [('cancel-flow-offer', 'offer')]);
+    expect((await events(tester, 'Subscription Cancel Offer Shown')).single,
+        {'arm': 'offer', 'offer': 'yearly_first_year_199', 'reason': 'too_expensive'});
+
+    await tester.tap(_accept);
+    await tester.pumpAndSettle();
+    // App Review 3.1.2: the confirming screen leads with the amount billed; per month is the secondary line.
+    expect(asked, ['too_expensive']);
+    expect(find.text(l10n.cancelOfferConfirmTitle(r'US$199.00', date(tester, sub.trialEnd!))), findsOneWidget);
+    expect(find.text(l10n.cancelOfferConfirmSwitchBody(r'US$16.58', r'US$269.91')), findsOneWidget);
+    await tester.tap(find.text(l10n.yearlySwitchTitle));
+    await tester.pumpAndSettle();
+    expect(asked.last, 'accept:too_expensive');
+    expect(await result, isFalse);
+    expect(usage.cancels, 0);
+    expect(usage.refreshes, 1);
+    expect((await events(tester, 'Subscription Cancel Offer Accepted')).single,
+        {'offer': 'yearly_first_year_199', 'outcome': 'applied'});
+  });
+
+  testWidgets('paid yearly, too expensive: the next year per month, billed on the renewal date', (tester) async {
+    final sub = _yearly();
+    final answer = _yearlyOffer('first_year_199', 'paid_yearly', sub.currentPeriodEnd!);
+    final (l10n, _, _, _) = await toLastStep(tester, sub, answer);
+
+    expect(find.text(l10n.cancelOfferPerMonthNextYear(r'US$16.58')), findsOneWidget);
+    expect(find.text(l10n.cancelOfferBilledYearly(r'US$199.00', date(tester, sub.currentPeriodEnd!), r'US$269.91')),
+        findsOneWidget);
+    expect(find.textContaining('Nothing is charged today'), findsOneWidget);
+    // The billed line is normal readable text, not grey fine print.
+    final billed = tester.widget<Text>(
+        find.text(l10n.cancelOfferBilledYearly(r'US$199.00', date(tester, sub.currentPeriodEnd!), r'US$269.91')));
+    expect(billed.style?.color, OmiColors.textPrimary);
+  });
+
+  testWidgets('backing out of the confirm applies nothing and keeps the step', (tester) async {
+    final sub = _yearly();
+    final answer = _yearlyOffer('first_year_199', 'paid_yearly', sub.currentPeriodEnd!);
+    final (l10n, usage, _, asked) = await toLastStep(tester, sub, answer);
+
+    await tester.tap(_accept);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.cancelOfferConfirmTitle(r'US$199.00', date(tester, sub.currentPeriodEnd!))), findsOneWidget);
+    expect(find.text(l10n.cancelOfferConfirmBody(r'US$16.58', r'US$269.91')), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(OmiAlertDialog), matching: find.text(l10n.cancel)));
+    await tester.pumpAndSettle();
+    expect(asked, ['too_expensive']);
+    expect(find.text(l10n.justAMoment), findsOneWidget);
+    expect(usage.refreshes, 0);
+    expect(await events(tester, 'Subscription Cancel Offer Accepted'), isEmpty);
+  });
+
+  testWidgets('trial, another reason: 14 more free days', (tester) async {
+    final sub = _trial();
+    final newEnd = sub.trialEnd! + 14 * 86400;
+    final answer = wire.GeneratedCancelFlowOfferResponse(
+      experiment: 'cancel-flow-offer',
+      arm: 'offer',
+      offer: 'trial_extension',
+      group: 'monthly_trial',
+      extensionDays: 14,
+      trialEnd: newEnd,
+      currency: 'usd',
+    );
+    final (l10n, _, result, asked) = await toLastStep(tester, sub, answer, reasonLabel: (l) => l.cancelReasonNotUsing);
+
+    expect(asked, ['not_using_enough']);
+    expect(find.text(l10n.cancelOfferMoreDaysBody(14, date(tester, newEnd))), findsOneWidget);
+    await tester.tap(_button(l10n.cancelOfferMoreDaysAccept(14)));
+    await tester.pumpAndSettle();
+    expect(await result, isFalse);
+    expect((await events(tester, 'Subscription Cancel Offer Shown')).single,
+        {'arm': 'offer', 'offer': 'trial_extension', 'reason': 'not_using_enough'});
+  });
+
+  testWidgets('control: today\'s screen, with the exposure', (tester) async {
+    const answer = wire.GeneratedCancelFlowOfferResponse(experiment: 'cancel-flow-offer', arm: 'control');
+    final (l10n, _, _, _) = await toLastStep(tester, _trial(), answer);
+
+    expect(_terms, findsNothing);
+    expect(_button(l10n.keepMyTrial), findsOneWidget);
+    expect(exposures, [('cancel-flow-offer', 'control')]);
+    expect((await events(tester, 'Subscription Cancel Offer Shown')).single,
+        {'arm': 'control', 'offer': 'none', 'reason': 'too_expensive'});
+  });
+
+  testWidgets('not in the test, or an offer missing its terms: today\'s screen and nothing recorded', (tester) async {
+    for (final answer in [
+      null,
+      const wire.GeneratedCancelFlowOfferResponse(experiment: 'cancel-flow-offer'),
+      const wire.GeneratedCancelFlowOfferResponse(
+          experiment: 'cancel-flow-offer', arm: 'offer', offer: 'first_year_199'),
+    ]) {
+      final (l10n, _, _, _) = await toLastStep(tester, _trial(), answer);
+      expect(_terms, findsNothing);
+      expect(_button(l10n.keepMyTrial), findsOneWidget);
+    }
+    expect(exposures, isEmpty);
+    expect(await events(tester, 'Subscription Cancel Offer Shown'), isEmpty);
+  });
+
+  testWidgets('a failed accept keeps the step open and can still cancel', (tester) async {
+    final sub = _yearly();
+    final answer = _yearlyOffer('first_year_199', 'paid_yearly', sub.currentPeriodEnd!);
+    final (l10n, usage, result, _) = await toLastStep(tester, sub, answer, acceptOk: false);
+
+    await tester.tap(_accept);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.cancelOfferConfirmKeep));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.justAMoment), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10)); // the error toast sits over the buttons until it times out
+    await tester.pumpAndSettle();
+    expect((await events(tester, 'Subscription Cancel Offer Accepted')).single,
+        {'offer': 'first_year_199', 'outcome': 'failed'});
+    await tester.tap(_button(l10n.cancelSubscription));
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
+    expect(usage.cancels, 1);
+  });
+}

@@ -177,7 +177,7 @@ Future<String> getAuthHeader({
         if (expiry.isBefore(DateTime.now())) {
           // Preserve a still-valid token during transient refresh trouble, but
           // never reuse one whose expiration has already passed.
-          SharedPreferencesUtil().authToken = '';
+          SharedPreferencesUtil().dropExpiredAuthToken();
         }
         break;
       case AuthTokenMissingUser():

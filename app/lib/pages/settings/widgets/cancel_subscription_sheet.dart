@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -12,7 +13,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/settings/device_settings.dart';
+import 'package:omi/pages/settings/widgets/cancel_flow_offer.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
+import 'package:omi/pages/settings/widgets/superwall_cancel_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -30,15 +33,29 @@ const _stepCount = 3;
 /// step is its own route, so the iOS edge swipe and system back step back one step. This widget
 /// is step 1 and owns the flow; [show] resolves `true` when the subscription was cancelled.
 class CancelSubscriptionFlow extends StatefulWidget {
-  const CancelSubscriptionFlow({super.key, this.loadOffer, this.devicePage});
+  const CancelSubscriptionFlow({
+    super.key,
+    this.loadOffer,
+    this.loadTestOffer,
+    this.acceptTestOffer,
+    this.devicePage,
+  });
 
   /// Hermetic preview/test seam; production reads the retention endpoint.
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
 
+  /// Hermetic seams for the cancel-flow test; production calls `/v1/payments/cancel-flow-offer`.
+  final Future<wire.GeneratedCancelFlowOfferResponse?> Function(String? reason)? loadTestOffer;
+  final Future<bool> Function(String? reason)? acceptTestOffer;
+
   /// The page Check My Omi opens; tests swap in a plain page. Defaults to [DeviceSettings].
   final Widget Function()? devicePage;
 
-  static Future<bool?> show(BuildContext context) {
+  /// The Superwall-drawn flow for the readers it has a screen for ([SuperwallCancelPage]); this flow for
+  /// everyone else, and whenever Superwall shows nothing.
+  static Future<bool?> show(BuildContext context) async {
+    final served = await SuperwallCancelPage.showInstead(context);
+    if (served != null || !context.mounted) return served;
     return Navigator.of(context).push<bool>(omiPageRoute(builder: (_) => const CancelSubscriptionFlow()));
   }
 
@@ -48,8 +65,10 @@ class CancelSubscriptionFlow extends StatefulWidget {
 
 /// What the reader has entered so far, shared by the three steps.
 class _CancelFlow {
-  _CancelFlow({this.loadOffer, this.devicePage});
+  _CancelFlow({this.loadOffer, this.loadTestOffer, this.acceptTestOffer, this.devicePage});
   final Future<wire.GeneratedRetentionOfferResponse?> Function()? loadOffer;
+  final Future<wire.GeneratedCancelFlowOfferResponse?> Function(String? reason)? loadTestOffer;
+  final Future<bool> Function(String? reason)? acceptTestOffer;
   final Widget Function()? devicePage;
   final exit = LeaveFlowExit();
   final details = TextEditingController();
@@ -62,7 +81,12 @@ class _CancelFlow {
 }
 
 class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
-  late final _flow = _CancelFlow(loadOffer: widget.loadOffer, devicePage: widget.devicePage);
+  late final _flow = _CancelFlow(
+    loadOffer: widget.loadOffer,
+    loadTestOffer: widget.loadTestOffer,
+    acceptTestOffer: widget.acceptTestOffer,
+    devicePage: widget.devicePage,
+  );
 
   static const _reasons = [
     _Reason('too_expensive', FontAwesomeIcons.wallet),
@@ -154,7 +178,7 @@ const _deviceCheckReasons = {'not_using_enough', 'audio_quality'};
 /// A connected or remembered Omi. Uses the provider's capability-normalized identity (an OmiGlass that
 /// advertises as Omi resolves as OpenGlass) and falls back to the saved pairing before the provider
 /// hydrates it. Without an Omi, Device Settings has nothing to check.
-bool _hasOmi(DeviceProvider? device) {
+bool cancelFlowHasOmi(DeviceProvider? device) {
   final normalized = device?.capabilityNormalizedDevice;
   final identity = normalized != null && normalized.id.isNotEmpty ? normalized : SharedPreferencesUtil().btDevice;
   return identity.id.isNotEmpty && DeviceConnectionFactory.resolveDeviceType(identity) == DeviceType.omi;
@@ -189,8 +213,9 @@ class _CancelFeedbackStep extends StatelessWidget {
     void next() => routeToPage(context, _CancelConfirmStep(flow: flow));
     final reason = flow.reason;
     final field = LeaveFlowTextField(controller: flow.details, maxLength: 300);
-    final offerCheck =
-        reason != null && _deviceCheckReasons.contains(reason) && context.select<DeviceProvider?, bool>(_hasOmi);
+    final offerCheck = reason != null &&
+        _deviceCheckReasons.contains(reason) &&
+        context.select<DeviceProvider?, bool>(cancelFlowHasOmi);
 
     return LeaveFlowStepScaffold(
       step: 1,
@@ -235,7 +260,6 @@ class _CancelFeedbackStep extends StatelessWidget {
 }
 
 /// When the free trial of [sub] ends, while it is still running; null for a paid subscription (the usual flow).
-@visibleForTesting
 DateTime? cancelFlowTrialEnd(Subscription? sub, DateTime now) {
   final end = sub?.trialEnd;
   if (sub == null || end == null || sub.status != SubscriptionStatus.active || !sub.plan.isPaid) return null;
@@ -257,6 +281,9 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   bool _isAcceptingOffer = false;
   wire.GeneratedRetentionOfferResponse? _offer;
 
+  /// The cancel-flow test's offer arm (`CancelFlowOfferExperiment`); the live stay offer wins if both load.
+  CancelFlowTestOffer? _testOffer;
+
   /// Set while the subscription being cancelled is still in its free trial: the trial notice and Keep My Trial.
   late final DateTime? _trialEnd;
 
@@ -271,6 +298,49 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     _trialEnd = cancelFlowTrialEnd(sub, DateTime.now());
     if (_trialEnd != null) _flow.trialNotice = true;
     _loadOffer();
+    _loadTestOffer();
+  }
+
+  /// Asks the server for this reader's arm. Control keeps today's screen; both arms record the exposure.
+  Future<void> _loadTestOffer() async {
+    final reason = _flow.reason;
+    final response = await (_flow.loadTestOffer ?? payment_api.getCancelFlowOffer)(reason);
+    if (!mounted || response == null) return;
+    final arm = response.arm;
+    final offer = CancelFlowTestOffer.fromWire(response);
+    // An offer answer missing its terms shows nothing and records nothing, so control stays clean.
+    if (arm != 'control' && offer == null) return;
+    CancelFlowOfferExperiment.recordExposure(arm!);
+    const TypedEvents().emit(SubscriptionCancelOfferShown(
+      arm: arm == 'offer' ? SubscriptionCancelOfferShownArm.offer : SubscriptionCancelOfferShownArm.control,
+      offer: SubscriptionCancelOfferShownOffer.values
+          .firstWhere((o) => o.wireName == offer?.kind, orElse: () => SubscriptionCancelOfferShownOffer.none),
+      reason: SubscriptionCancelOfferShownReason.values.firstWhere((r) => r.wireName == (reason ?? 'none'),
+          orElse: () => SubscriptionCancelOfferShownReason.unknown),
+    ));
+    if (offer != null) setState(() => _testOffer = offer);
+  }
+
+  Future<void> _acceptTestOffer() async {
+    final offer = _testOffer;
+    if (offer == null || _busy) return;
+    if (!await offer.confirm(context) || !mounted) return;
+    setState(() => _isAcceptingOffer = true);
+    final ok = await (_flow.acceptTestOffer ?? payment_api.acceptCancelFlowOffer)(_flow.reason);
+    const TypedEvents().emit(SubscriptionCancelOfferAccepted(
+      offer: SubscriptionCancelOfferAcceptedOffer.values.firstWhere((o) => o.wireName == offer.kind),
+      outcome: ok ? SubscriptionCancelOfferAcceptedOutcome.applied : SubscriptionCancelOfferAcceptedOutcome.failed,
+    ));
+    if (!mounted) return;
+    if (ok) {
+      await context.read<UsageProvider>().fetchSubscription(fresh: true);
+      if (!mounted) return;
+      OmiFeedback.confirm(context, offer.appliedMessage(context));
+      _flow.exit.close(context, false);
+    } else {
+      OmiFeedback.error(context, context.l10n.anErrorOccurredTryAgain);
+      setState(() => _isAcceptingOffer = false);
+    }
   }
 
   Future<void> _loadOffer() async {
@@ -353,6 +423,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final renewalDate =
         periodEnd == null ? '' : OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(periodEnd * 1000));
     final offer = _offer;
+    final testOffer = offer == null ? _testOffer : null;
     final trialEnd = _trialEnd;
     final trialEndDate = trialEnd == null ? '' : OmiDateFormat.of(context).date(trialEnd);
 
@@ -404,7 +475,21 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
               ),
               const SizedBox(height: OmiSpacing.sm),
             ],
-            if (offer != null)
+            if (testOffer != null) ...[
+              CancelFlowOfferTerms(key: const ValueKey('cancel_flow_offer_terms'), offer: testOffer),
+              const SizedBox(height: OmiSpacing.sm),
+            ],
+            if (testOffer != null)
+              OmiButton(
+                key: const ValueKey('cancel_flow_offer_accept'),
+                label: testOffer.acceptLabel(context),
+                expand: true,
+                maxLines: null,
+                isLoading: _isAcceptingOffer,
+                // Not awaited: the confirm question must not spin this button; it spins once the offer is being applied.
+                onPressed: _busy ? null : () => unawaited(_acceptTestOffer()),
+              )
+            else if (offer != null)
               OmiButton(
                 key: const ValueKey('cancel_stay_offer'),
                 label: context.l10n.retentionOfferAccept(offer.percentOff),

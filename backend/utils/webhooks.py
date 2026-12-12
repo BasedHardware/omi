@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import uuid
 from datetime import datetime, timezone
 from typing import Iterable, List, Optional
@@ -50,6 +51,13 @@ _DEV_WEBHOOK_RETRY_DELAYS = (1.0, 5.0, 30.0)
 # returning 400 produced 3,282 delivery attempts in 30 minutes because every
 # delivery walked the full 4-attempt schedule.)
 _DEV_WEBHOOK_NO_RETRY_STATUSES = frozenset(range(400, 500)) - {408, 429}
+
+
+def _is_privacy_blocked(exc: BaseException) -> bool:
+    """True when an outbound webhook call was refused by the batch privacy authority."""
+    mod = sys.modules.get('database.batch_pipeline_privacy')
+    blocked_cls = getattr(mod, 'BatchPrivacyBlocked', None)
+    return isinstance(blocked_cls, type) and isinstance(exc, blocked_cls)
 
 
 def _is_deterministic_rejection(status_code: int) -> bool:
@@ -212,6 +220,8 @@ async def _post_dev_webhook(
                     try:
                         response = await client.post(pinned_url, **attempt_kwargs)
                     except Exception as exc:
+                        if _is_privacy_blocked(exc):
+                            raise
                         # Try the next safe resolved address before giving up
                         # on this attempt: dual-stack or multi-A records would
                         # otherwise see avoidable delivery outages.
@@ -243,6 +253,8 @@ async def _post_dev_webhook(
                     # auto-disable all fire off the final response unchanged.
                     break
         except Exception as e:
+            if _is_privacy_blocked(e):
+                raise
             last_response = None
             last_exception = e
             failure_reason = type(e).__name__
@@ -359,6 +371,10 @@ async def conversation_created_webhook(uid, memory: Conversation):
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.memory_created, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e):
+                journey_attempt.fail('privacy_blocked')
+                logger.info(f'memory_created_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             should_disable = await run_blocking(
@@ -478,6 +494,10 @@ async def realtime_transcript_webhook(uid, segments: List[dict], *, client_kind:
                 )
                 await _handle_dev_webhook_disable(uid, WebhookType.realtime_transcript, should_disable)
         except Exception as e:
+            if _is_privacy_blocked(e):
+                journey_attempt.fail('privacy_blocked')
+                logger.info(f'realtime_transcript_webhook: skipped by privacy authority ({type(e).__name__})')
+                return
             journey_attempt.fail('upstream_timeout' if isinstance(e, TimeoutError) else 'provider_error')
             cb.record_failure()
             should_disable = await run_blocking(

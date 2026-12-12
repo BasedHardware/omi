@@ -13,6 +13,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -109,7 +110,7 @@ func TestSenderRefusesPrivateAddressesAndInvalidGuards(t *testing.T) {
 		t.Fatalf("private destination: %+v, %v", got, err)
 	}
 	ips := []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("::ffff:127.0.0.1")}
-	if err := validateAddresses(ips); !errors.Is(err, errUnsafeAddress) {
+	if err := safehttp.ValidateAddresses(ips); !errors.Is(err, safehttp.ErrUnsafeAddress) {
 		t.Fatalf("mixed public/private answers: %v", err)
 	}
 }

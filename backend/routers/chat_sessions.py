@@ -355,6 +355,10 @@ def generate_session_title(
     ),
 ):
     """Generate a title for a chat session based on its messages."""
+    # Same contract as /v2/chat/initial-message and PATCH /v2/chat-sessions/{id}: an unknown
+    # session is a 404, checked before spending an LLM call on a title that has nowhere to go.
+    if chat_db.get_chat_session_by_id(uid, request.session_id) is None:
+        raise HTTPException(status_code=404, detail='Chat session not found')
     require_generated_compute(uid, 'session_titles')
     conversation = '\n'.join(f"{m.sender}: {m.text}" for m in request.messages[:10])
     prompt = (

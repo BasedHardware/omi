@@ -440,12 +440,12 @@ runs:
       run: python3 -m pip install -q pyyaml
 
     - name: Resolve production backend memory
-      if: ${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || inputs.cloud_run_service == 'backend-sync') }}
+      if: ${{ inputs.runtime_env == 'prod' && inputs.integration_only != 'true' && (inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}
       id: ops-memory
       shell: bash
       run: |
         set -euo pipefail
-        for service in backend backend-sync; do
+        for service in backend backend-sync backend-integration; do
           memory="$(python3 "$DEPLOY_CONTROL_SCRIPTS/ops_train.py" render-memory --env prod --service "$service")"
           echo "${service//-/_}=$memory" >> "$GITHUB_OUTPUT"
         done
@@ -528,7 +528,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        for config in cloud_run_gmp_sync.yaml cloud_run_gmp_backend_sync.yaml; do
+        for config in cloud_run_gmp_sync.yaml cloud_run_gmp_backend_sync.yaml cloud_run_gmp_backend_integration.yaml; do
           python3 "$DEPLOY_CONTROL_SCRIPTS/attach_cloud_run_gmp_sidecar.py" \
             --prepare-config \
             --config-env \
@@ -1411,7 +1411,7 @@ runs:
           ${{ steps.runtime-env.outputs.backend_integration_identity_flags }}
           ${{ steps.runtime-env.outputs.backend_integration_flags }}
           --cpu=2
-          --memory=${{ inputs.runtime_env == 'prod' && '4Gi' || '2Gi' }}
+          --memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_integration || '2Gi' }}
           --concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}
           --min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}
           --max-instances=${{ steps.live-integration-max-scale.outputs.max_scale }}
@@ -1452,11 +1452,11 @@ runs:
           if [[ "$service" == backend-integration && "${{ inputs.integration_canary }}" == true ]]; then continue; fi
           ingress=backend-1
           if [[ "$service" == backend-integration ]]; then ingress=backend-integration; fi
-          # SCA-6161: backend-sync carries the trial telemetry profile (service + revision
-          # target labels and the aggregate worker RSS family). Backfill and integration keep
-          # the unchanged sync profile.
+          # Backfill uses the shared profile. Sync also exports worker trial telemetry,
+          # and Integration adds revision attribution to the shared scrape settings.
           gmp_config=cloud_run_gmp_sync.yaml
           if [[ "$service" == backend-sync ]]; then gmp_config=cloud_run_gmp_backend_sync.yaml; fi
+          if [[ "$service" == backend-integration ]]; then gmp_config=cloud_run_gmp_backend_integration.yaml; fi
           args=(
             --project="${{ inputs.project_id }}"
             --region="${{ inputs.region }}"

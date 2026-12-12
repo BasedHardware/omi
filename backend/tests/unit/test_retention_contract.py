@@ -49,7 +49,35 @@ def test_batch_staging_age_covers_the_holds_once_verified():
     verified = copy.deepcopy(CONTRACT)
     verified['holds']['batch_finalization_alarm']['control_verified'] = True
     assert rc.required_days(verified, BATCH) <= CONTRACT['batch_staging_delete_age_days']
-    assert CONTRACT['buckets'][BATCH]['ceiling']['max_age_days'][''] == CONTRACT['batch_staging_delete_age_days']
+    assert CONTRACT['batch_staging_coldline_age_days'] == 60
+    assert CONTRACT['batch_staging_coldline_min_bytes'] == 131072
+    assert 'max_age_days' not in CONTRACT['buckets'][BATCH]['ceiling']
+    coldline_rule = {
+        'rule': [
+            {
+                'action': {'type': 'SetStorageClass', 'storageClass': 'COLDLINE'},
+                'condition': {
+                    'age': CONTRACT['batch_staging_coldline_age_days'],
+                    'matchesStorageClass': ['STANDARD', 'REGIONAL'],
+                    'sizeAboveBytes': CONTRACT['batch_staging_coldline_min_bytes'],
+                },
+            }
+        ]
+    }
+    assert rc.floor_violations(CONTRACT, BATCH, coldline_rule) == []
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': coldline_rule, 'soft_delete_seconds': '0'}) == []
+    # GCS live JSON returns sizeAboveBytes as a string; missing or mismatched rules must report a ceiling finding.
+    live_coldline = copy.deepcopy(coldline_rule)
+    live_coldline['rule'][0]['condition']['sizeAboveBytes'] = str(CONTRACT['batch_staging_coldline_min_bytes'])
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': live_coldline, 'soft_delete_seconds': '0'}) == []
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': {'rule': []}, 'soft_delete_seconds': '0'}) == [
+        'ceiling_coldline_transition'
+    ]
+    wrong_age = copy.deepcopy(coldline_rule)
+    wrong_age['rule'][0]['condition']['age'] = 30
+    assert rc.ceiling_findings(CONTRACT, BATCH, {'lifecycle': wrong_age, 'soft_delete_seconds': '0'}) == [
+        'ceiling_coldline_transition'
+    ]
 
 
 def test_the_finalization_alarm_entry_is_davids_ruling():
@@ -251,7 +279,8 @@ def test_runtime_lifecycle_matches_the_declared_production_contract():
     assert WARNING_SECONDS == (LIFECYCLE_DAYS - 9) * 86400 == 51 * 86400
     assert TERMINAL_SECONDS == (LIFECYCLE_DAYS - 1) * 86400 == 59 * 86400
     assert 0 < WARNING_SECONDS < TERMINAL_SECONDS < LIFECYCLE_DAYS * 86400
-    assert CONTRACT['buckets'][BATCH]['ceiling']['max_age_days'][''] == LIFECYCLE_DAYS
+    assert CONTRACT['batch_staging_coldline_age_days'] == LIFECYCLE_DAYS
+    assert CONTRACT['buckets'][BATCH]['ceiling']['soft_delete_seconds_max'] == 0
 
 
 @pytest.mark.parametrize('age', [0, 30, 58, 59, 59.0, True, None, float('nan'), float('inf')])

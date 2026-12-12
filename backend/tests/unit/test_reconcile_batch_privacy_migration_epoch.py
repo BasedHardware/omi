@@ -363,7 +363,11 @@ def test_dry_run_and_atomic_receipt_repair(clients, tmp_path):
     ('case', 'action', 'basis'),
     [
         ('partial', 'retained', 'receipt_lane_unknown'),
-        ('missing', 'retained', 'target_receipt_missing'),
+        # SCA-8001: cleanup deletes the receipt after its object; a valid source receipt proves the rest.
+        ('missing', 'terminal_review', 'receipt_deleted_after_cleanup'),
+        ('missing_both', 'retained', 'target_receipt_missing'),
+        ('missing_window', 'retained', 'receipt_identity_or_window_unproven'),
+        ('missing_shadow', 'retained', 'receipt_identity_or_window_unproven'),
         ('window', 'retained', 'receipt_identity_or_window_unproven'),
         ('generation', 'retained', 'receipt_identity_or_window_unproven'),
         ('conflict', 'retained', 'receipt_provenance_conflict'),
@@ -381,6 +385,15 @@ def test_receipt_evidence_boundaries(clients, case, action, basis):
         source.put(JOB_PATH, job)
     elif case == 'missing':
         target.rows.pop(RECEIPT_PATH)
+    elif case == 'missing_both':
+        target.rows.pop(RECEIPT_PATH)
+        source.rows.pop(RECEIPT_PATH)
+    elif case == 'missing_window':
+        target.rows.pop(RECEIPT_PATH)
+        source.put(RECEIPT_PATH, {**receipt, 'write_pending_until': COMMIT - timedelta(seconds=1)})
+    elif case == 'missing_shadow':
+        target.rows.pop(RECEIPT_PATH)
+        source.put(RECEIPT_PATH, {**receipt, 'shadow': True})
     elif case == 'window':
         for db in (source, target):
             db.put(RECEIPT_PATH, {**receipt, 'write_pending_until': COMMIT - timedelta(seconds=1)})
@@ -397,6 +410,8 @@ def test_receipt_evidence_boundaries(clients, case, action, basis):
         target.put(RECEIPT_PATH, {**receipt, 'cleanup_hold': 'fixture-hold'})
     checked = reconciler.proof(row)
     assert (checked.action, checked.basis) == (action, basis)
+    if case.startswith('missing'):
+        assert checked.receipt is None and checked.binding['target_receipt_exists'] is False
     assert reconciler.apply(row, checked) == 'retained'
     assert target.commits == []
 

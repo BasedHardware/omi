@@ -445,7 +445,9 @@ Conversation and action-item datetime options accept ISO timestamps with `Z`
 `--due-at 2026-09-08T12:30:00Z` or
 `--start-date 2026-09-08T12:30:00.123456+05:30`. Offsets are preserved in API
 requests. Date-only values and timestamps without an offset remain supported;
-the CLI does not assign a timezone to those inputs.
+the CLI does not assign a timezone to those inputs, except for
+`conversation from-segments`, whose API requires an offset: there they are
+sent as UTC, the same reading `conversation create` gets from the API.
 
 ## Development
 

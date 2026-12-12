@@ -196,20 +196,23 @@ Future<bool> completeVoiceSetupStep(BuildContext context, VoiceSetupStep step, {
       }
       return ok;
     case VoiceSetupStep.cloudAudio:
+      final user = context.read<UserProvider>();
+      final ownerIsCurrent = user.capturePrivateCloudSyncOwner();
+      if (user.privateCloudSyncSaving || !ownerIsCurrent()) return false;
       final confirmed = await showOmiConfirm(
         context,
         title: l10n.enableCloudStorage,
         message: l10n.cloudStorageDialogMessage,
         confirmLabel: l10n.enable,
       );
-      if (!confirmed || !context.mounted) return false;
-      final user = context.read<UserProvider>();
+      if (!confirmed || !context.mounted || !ownerIsCurrent()) return false;
       busy?.call(true);
       try {
-        await user.setPrivateCloudSync(true);
-        return true;
+        return await user.setPrivateCloudSync(true, ownerIsCurrent: ownerIsCurrent);
       } catch (e) {
-        if (host.mounted) OmiFeedback.error(host, l10n.failedToUpdateSettings(readableError(e)));
+        if (host.mounted && ownerIsCurrent()) {
+          OmiFeedback.error(host, l10n.failedToUpdateSettings(readableError(e)));
+        }
         return false;
       } finally {
         busy?.call(false);
@@ -325,6 +328,8 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
     final blocker = widget.blocker;
     final (title, detail) = blockerCopy(context, blocker, widget.name);
     final step = stepFor(blocker);
+    final cloudAudioSaving =
+        step == VoiceSetupStep.cloudAudio && (_maybeWatch<UserProvider>(context)?.privateCloudSyncSaving ?? false);
     return VoiceStatusLine(
       key: Key('voice_blocker_${blocker.name}'),
       leading: blockerMark(blocker),
@@ -338,11 +343,13 @@ class _VoiceBlockerLineState extends State<VoiceBlockerLine> {
               label: setupActionLabel(context, step),
               size: OmiButtonSize.compact,
               pill: true,
-              isLoading: _busy,
+              isLoading: _busy || cloudAudioSaving,
               // Synchronous on purpose: the button spins for the write only, not behind the question.
-              onPressed: () {
-                _fix(step);
-              },
+              onPressed: cloudAudioSaving
+                  ? null
+                  : () {
+                      _fix(step);
+                    },
             ),
     );
   }

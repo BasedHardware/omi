@@ -25,6 +25,7 @@ from utils.observability import (
     speaker_evidence_erasure as _evidence_erasure,  # pyright: ignore[reportUnusedImport]  # noqa: F401
 )
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
+from utils.observability import exception_events as _exception_events
 
 if TYPE_CHECKING:
     from fastapi import Response
@@ -32,6 +33,10 @@ if TYPE_CHECKING:
 # All metrics endpoints import this module. prometheus_client otherwise exports a second _created
 # series for every Counter and Histogram child, including idle zero children.
 disable_created_metrics()
+
+# Count `event=<name> ... exception_type=<Type>` log lines so a loop that fails the same way every
+# pass is alertable (omi-error-loop-repeating, SCA-7910).
+_exception_events.install()
 
 OMI_MCP_OAUTH_TOKEN_TOTAL = Counter(
     'omi_mcp_oauth_token_total',
@@ -1369,6 +1374,12 @@ OMI_LISTEN_ACCEPTED_TOTAL = Counter(
 OMI_LISTEN_LIVE_NO_AUDIO_SESSIONS = Gauge(
     'omi_listen_live_no_audio_sessions',
     'Open backend-STT sockets awaiting first decoded frame for 300s, or receiving no raw byte frames for 300s afterward',
+)
+
+OMI_LISTEN_RECEIVE_FAILURES_TOTAL = Counter(
+    'omi_listen_receive_failures_total',
+    'Unexpected receive-loop exceptions that set Listen close code 1011, by bounded operation and session state',
+    ['operation', 'category', 'client_platform', 'transcription_source', 'first_audio', 'provider'],
 )
 
 OMI_LISTEN_REALTIME_DEMAND_SECONDS_TOTAL = Counter(

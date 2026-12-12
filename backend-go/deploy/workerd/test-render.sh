@@ -64,6 +64,11 @@ for fragment in 'name: prod-omi-workerd-intake' 'loadBalancerIP: "172.16.160.90"
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 [[ "$(grep -c 'networking.gke.io/load-balancer-type: "Internal"' <<<"$intake_render")" == 2 ]]
+# SCA-4373: the vendor keys are required, so a pod missing one never starts without its route.
+for key in MODULATE_API_KEY SONIOX_API_KEY; do
+  [[ "$intake_render" == *"key: $key"* ]] || { echo "intake render missing $key" >&2; exit 1; }
+done
+[[ "$intake_render" != *'optional: true'* ]] || { echo 'intake render mounts an optional secret key' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.edgeSecret= >/dev/null 2>&1 ||
    render "${intake[@]}" --set-string intake.privacySubject=123456 >/dev/null 2>&1 ||
    render --set-string intake.enabled=false >/dev/null 2>&1 ||

@@ -1,0 +1,19 @@
+{
+  "description": "pcm8 at 8 kHz: each unsigned byte b becomes the signed 16-bit sample (b - 128) << 8, as audioop.lin2lin(audioop.bias(data, 1, -128), 1, 2) does.",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": false,
+    "seq": 7,
+    "rate": 8000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "80ff00",
+        "claim": "",
+        "pcm_hex": "0000007f0080"
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310100070000000100401f0000000030718db17f18030006000000000080ff000000007f0080"
+}

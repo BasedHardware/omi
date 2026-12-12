@@ -265,7 +265,7 @@ func TestWorkerPurgesRefusedStaging(t *testing.T) {
 	vendor := &refusedVendor{}
 	checkDispatch := func() {
 		t.Helper()
-		leases, err := worker.pull(ctx, batch.PullRequest{Limit: 2, BackfillSlots: 2, MaxItemSeconds: 10})
+		leases, err := worker.Pull(ctx, batch.PullRequest{Limit: 2, BackfillSlots: 2, MaxItemSeconds: 10})
 		if err != nil || len(leases) != 0 {
 			t.Fatalf("GPU dispatch = %+v, %v", leases, err)
 		}

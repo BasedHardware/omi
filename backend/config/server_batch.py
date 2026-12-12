@@ -283,7 +283,7 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
         return 'phone_call'
     if host.request.onboarding_mode:
         return 'onboarding'
-    if getattr(host, 'first_run_live_words', False) is True:
+    if not existing_capture and getattr(host, 'first_run_live_words', False) is True:
         return 'first_run_voice'
     if (
         not audio_outbox_enabled()

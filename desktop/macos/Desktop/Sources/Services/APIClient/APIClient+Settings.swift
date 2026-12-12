@@ -133,20 +133,28 @@ extension APIClient {
   }
 
   /// Fetches private cloud sync setting
-  func getPrivateCloudSync() async throws -> PrivateCloudSyncResponse {
-    return try await get("v1/users/private-cloud-sync")
+  func getPrivateCloudSync(
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws -> PrivateCloudSyncResponse {
+    return try await get("v1/users/private-cloud-sync", authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Sets private cloud sync
-  func setPrivateCloudSync(enabled: Bool) async throws {
+  func setPrivateCloudSync(
+    enabled: Bool,
+    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws {
     guard let url = URL(string: baseURL + "v1/users/private-cloud-sync?value=\(enabled)") else {
       throw APIError.invalidResponse
     }
+    let authPolicy = try resolvedRequestAuthPolicy(expectedOwnerId: nil, authorizationSnapshot: authorizationSnapshot)
+    try validateExpectedOwner(authPolicy)
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.allHTTPHeaderFields = try await buildHeaders(requireAuth: true)
+    request.allHTTPHeaderFields = try await buildHeaders(
+      requireAuth: true, expectedAuthOwnerId: authPolicy.expectedAuthOwnerId)
 
-    try await performVoidRequest(request)
+    try await performVoidRequest(request, authPolicy: authPolicy)
   }
 
   /// Fetches notification settings
@@ -202,15 +210,19 @@ extension APIClient {
   // MARK: - Assistant Settings API
 
   /// Fetches assistant settings from the backend
-  func getAssistantSettings() async throws -> AssistantSettingsResponse {
-    return try await get("v1/users/assistant-settings")
+  func getAssistantSettings(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil) async throws
+    -> AssistantSettingsResponse
+  {
+    return try await get("v1/users/assistant-settings", authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Updates assistant settings on the backend (partial update — only non-nil fields are changed)
-  func updateAssistantSettings(_ settings: AssistantSettingsResponse) async throws
+  func updateAssistantSettings(
+    _ settings: AssistantSettingsResponse, authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws
     -> AssistantSettingsResponse
   {
-    return try await patch("v1/users/assistant-settings", body: settings)
+    return try await patch("v1/users/assistant-settings", body: settings, authorizationSnapshot: authorizationSnapshot)
   }
 
   /// Fetches server-controlled desktop update/banner policy.

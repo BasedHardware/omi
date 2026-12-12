@@ -1,0 +1,51 @@
+{{- define "pushd.project" -}}
+{{- $projects := dict "dev" "based-hardware-dev" "prod" "based-hardware" -}}
+{{- $project := get $projects .Values.environment -}}
+{{- if not $project -}}
+{{- fail "environment must be dev or prod" -}}
+{{- end -}}
+{{- if ne .Release.Namespace (printf "%s-omi-backend" .Values.environment) -}}
+{{- fail "release namespace must match the pushd environment" -}}
+{{- end -}}
+{{- if ne .Release.Name (printf "%s-omi-pushd" .Values.environment) -}}
+{{- fail "release name must identify the pushd release" -}}
+{{- end -}}
+{{- $project -}}
+{{- end -}}
+
+{{- define "pushd.image" -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) -}}
+{{- fail "image.digest must pin the published workerd image, which carries /pushd" -}}
+{{- end -}}
+gcr.io/{{ include "pushd.project" . }}/workerd@{{ .Values.image.digest }}
+{{- end -}}
+
+{{- define "pushd.labels" -}}
+app.kubernetes.io/name: pushd
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "pushd.validate" -}}
+{{- if not (kindIs "bool" .Values.enabled) -}}
+{{- fail "enabled: expected a boolean" -}}
+{{- end -}}
+{{- if not (has .Values.mode (list "shadow" "serve")) -}}
+{{- fail "mode must be shadow or serve" -}}
+{{- end -}}
+{{- if not (has .Values.settings (list "fixed" "live")) -}}
+{{- fail "settings must be fixed or live" -}}
+{{- end -}}
+{{- if and (eq .Values.settings "live") (or (not .Values.redisSecret) (not .Values.firestoreServiceAccount)) -}}
+{{- fail "live settings need redisSecret and firestoreServiceAccount" -}}
+{{- end -}}
+{{- if and .Values.firestoreDatabaseId (ne .Values.environment "prod") -}}
+{{- fail "firestoreDatabaseId selects a production database and is allowed only in prod" -}}
+{{- end -}}
+{{- if lt (int .Values.replicas) 0 -}}
+{{- fail "replicas must not be negative" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "pushd.terminationGrace" -}}
+{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) (int .Values.finalizeTimeoutSeconds) 20 -}}
+{{- end -}}

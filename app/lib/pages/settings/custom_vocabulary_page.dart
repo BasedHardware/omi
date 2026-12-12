@@ -198,8 +198,8 @@ class _CustomVocabularyPageState extends State<CustomVocabularyPage> {
     final input = _vocabularyController.text;
     if (input.trim().isEmpty) return;
 
-    // Parse comma-separated words
-    final words = input.split(',').map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
+    // Parse comma-separated words; Chinese and Japanese input types ， or 、 for a comma.
+    final words = input.split(RegExp(r'[,，、]')).map((w) => w.trim()).where((w) => w.isNotEmpty).toList();
 
     if (words.isEmpty) return;
 

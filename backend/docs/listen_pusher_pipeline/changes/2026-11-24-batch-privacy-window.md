@@ -195,13 +195,15 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    comparisons at both `probe` and `lease` and zero `mismatch_outside_window`
    on `omi_batch_pipeline_privacy_tokenless_write_shadow_total`. Keep erasure
    execution, cache and audit at `0` throughout shadow qualification.
-3. Release enables `bpp_late_erasure_execute=100` after the posted staged-audio
-   clearance, clean shadow readback, and isolated qualification. Verify the
-   production Firestore history window and SDK path, measure queued intents
-   and their age, budget the second owner-wide discovery scan, and confirm
-   that the dead-letter alerts have been provisioned and see their sources.
-   Before setting `bpp_late_erasure_execute` above `0`, require the
-   [paired zero-stock gate](#paired-zero-stock-gate).
+3. SCA-8216 stopped the SCA-6348 ramp. Keep `bpp_late_erasure_execute`
+   absent (default `0`) and `BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS=account_deleted`
+   on every reconciler and purge-consumer host. Resuming requires a newly
+   approved bound, the posted staged-audio clearance, clean shadow readback,
+   and isolated qualification. Verify the production Firestore history window
+   and SDK path, measure queued intents and their age, budget the second
+   owner-wide discovery scan, and confirm the dead-letter alerts see their
+   sources. Require the [paired zero-stock gate](#paired-zero-stock-gate).
+   Completed erasures cannot be undone.
 4. When execution is verified, set `bpp_tokenless_write_shadow=0` on the
    scoped integration canary and enable the approved
    `bpp_tokenless_write_cache` cohort with `bpp_tokenless_write_audit=100`.
@@ -209,8 +211,15 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    cache enforcement. Apply the SCA-3891 guard and require completed audits
    at both sites before expanding.
 
-Only `100` opens execution. It drains up to four delayed conversation
-dispatches per tick in addition to the artifact execution and proof budgets. Set
+A value between `0` and `100` opens artifact execution for that share of
+owners, selected by a stable hash of the intent's `uid`; the same owners stay
+selected as the share grows (SCA-6348). Rows outside the share or the reason
+restriction stay due without a new date and use no execution slot; a filtered
+pass pages past them, up to four pages of 500 rows (2,000 reads) per tick. Only `100`
+opens the delayed conversation purge and the migration-epoch repair script,
+which check the lever without an owner. At `100` it drains up to four delayed
+conversation dispatches per tick in addition to the artifact execution and
+proof budgets. Set
 `0` on the dispatcher and task consumer to pause work. New proofs keep
 queueing and an already-started destructive unit may finish. Resume from
 the saved schedules and cursors after Release confirms the rollout conditions.

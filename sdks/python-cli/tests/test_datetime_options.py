@@ -60,13 +60,37 @@ def test_datetime_option_reaches_api(
         segments = tmp_path / "segments.json"
         segments.write_text('[{"text":"test","start":0,"end":1}]', encoding="utf-8")
         args.append(str(segments))
+    if option == "--finished-at":
+        # Without --started-at the server starts the conversation now, so a past end needs a start.
+        args += ["--started-at", "2026-09-01T00:00:00Z"]
     route = respx_mock.request(method, path).respond(json=[] if method == "GET" else {"id": "test"})
     result = cli_runner.invoke(app, ["--json", *args, option, value])
     assert result.exit_code == 0, result.output
     assert route.call_count == 1
     request = route.calls.last.request
     actual = request.url.params[field] if method == "GET" else json.loads(request.content)[field]
+    if "from-segments" in args and "+" not in expected and "-" not in expected[10:]:
+        # from-segments rejects offset-free timestamps, so naive input is sent as UTC.
+        expected += "+00:00"
     assert actual == expected
+
+
+@pytest.mark.parametrize("option,field", [("--started-at", "started_at"), ("--finished-at", "finished_at")])
+@pytest.mark.parametrize("value", ["2026-09-11", "2026-09-11T09:30:00"])
+def test_from_segments_sends_naive_datetimes_with_an_offset(
+    authed_profile, respx_mock, cli_runner, tmp_path, option, field, value
+):
+    # The from-segments request model 422s a timestamp without a timezone offset,
+    # so a naive value the CLI accepts must reach the API on the UTC axis.
+    segments = tmp_path / "segments.json"
+    segments.write_text('[{"text":"test","start":0,"end":1}]', encoding="utf-8")
+    route = respx_mock.post("/v1/dev/user/conversations/from-segments").respond(json={"id": "c1"})
+    start = ["--started-at", "2026-09-01"] if option == "--finished-at" else []
+    result = cli_runner.invoke(app, ["--json", "conversation", "from-segments", str(segments), *start, option, value])
+    assert result.exit_code == 0, result.output
+    sent = datetime.fromisoformat(json.loads(route.calls.last.request.content)[field])
+    assert sent.tzinfo is not None
+    assert sent == datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
 
 
 def test_invalid_datetime_never_calls_api(authed_profile, respx_mock, cli_runner):

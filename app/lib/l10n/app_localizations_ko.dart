@@ -14416,6 +14416,16 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return '연간: 첫해 월 $monthly';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return '연간 청구: 첫해 $price, 이후 연 $yearly';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => '같은 플랜, 1년에 한 번 결제';
 
   @override
@@ -14427,10 +14437,23 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => '첫해';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '월 $monthly, 연 $price';
+  }
+
+  @override
   String get yearlySwitchDueToday => '오늘 결제 금액';
 
   @override
   String get yearlySwitchRenews => '갱신일';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date, $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => '이번 달 남은 기간의 크레딧이 포함됩니다.';
@@ -15376,6 +15399,12 @@ class AppLocalizationsKo extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => '주문이 완료되었습니다. 확인 메일을 확인하세요.';
 
   @override
+  String get prepaidCodeOnlyEntry => '선불 코드 사용하기';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => '여기에서는 전액 선불 결제된 코드만 사용할 수 있습니다.';
+
+  @override
   String get prepaidCodeEntry => '코드가 있나요?';
 
   @override
@@ -15794,7 +15823,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get homeLockedSubtitle => '안전하게 보관됨 · 잠금 해제하여 읽기';
 
   @override
-  String get homeLockedSubtitleNoPlans => '한도가 초기화될 때까지 안전하게 보관됩니다';
+  String get homeLockedSubtitleNoPlans => '안전하게 보관 · 처리하려면 업그레이드';
 
   @override
   String get homeTakingLonger => '평소보다 오래 걸리고 있습니다';
@@ -16018,7 +16047,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingPairNewDevice => '새 기기 페어링';
 
   @override
-  String get pairingNewDeviceHint => '목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 다음 새 기기로 페어링하세요.';
+  String get pairingNewDeviceHint =>
+      '이 휴대전화에서 이미 설정된 기기는 위 목록에 표시되지만, 새 기기를 페어링할 때는 표시되지 않습니다. 목록에 없나요? 기기를 켜고 휴대전화 가까이에 둔 후 페어링하세요.';
 
   @override
   String get voiceSetupTitle => 'Omi가 목소리를 알아보도록 가르치기';
@@ -16189,6 +16219,18 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => '처리 대기 중';
+
+  @override
+  String get heldAudioWaitingStatus => '처리 대기 중';
+
+  @override
+  String get heldAudioKeptNotice => '휴대전화에 저장되어 있습니다. 저희 서버에는 60일간 보관됩니다.';
+
+  @override
+  String get heldAudioUpgradeToProcess => '지금 처리하려면 업그레이드';
+
+  @override
   String get cloudHeldAudioBody => '지금 처리하면 이번 달 분량을 사용하며, 최신 녹음부터 처리합니다.';
 
   @override
@@ -16211,16 +16253,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get heldProcessNothingWaiting => '처리 대기 중인 항목이 없습니다';
 
   @override
-  String get onTheWayCloudHeldTitle => '분량 갱신 대기 중';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return '$date에 분량이 갱신된 후 무료로 처리됩니다';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return '$date 이후 무료로 처리됩니다';
   }
 
   @override
@@ -16897,4 +16931,119 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 => '네. 금요일 10시가 비어 있어요. 수요일까지 전화 주시면 잡아 둘게요.';
+
+  @override
+  String get phoneOnlyDownloadAll => '모두 다운로드';
+
+  @override
+  String get captureCheckSttKey => 'API 키 확인';
+
+  @override
+  String get captureSttAudioRefused => '일부 오디오가 녹취되지 않음';
+
+  @override
+  String get capturePhoneWarm => '휴대전화가 뜨거워 일시 중지';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days일을 더 무료로 받으세요. 이제 체험 기간은 $date까지입니다.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days일 더 무료로 받기';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '완료되었습니다. 이제 무료 체험은 $date까지입니다.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '첫 1년간 $price/월';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '다음 1년간 $price/월';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '연간 결제: $amount($date 청구), 이후 매년 $renewal. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return '플랜이 연간 결제로 바뀝니다. 연간 결제: $amount($date 청구), 이후 매년 $renewal. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/월로 계속 이용';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '완료되었습니다. $amount이(가) $date에 청구됩니다.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount($date 청구)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '1년간 $price/월에 해당하며, 이후 매년 $renewal입니다. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return '플랜이 연간 결제로 바뀝니다. 1년간 $price/월에 해당하며, 이후 매년 $renewal입니다. 오늘은 요금이 청구되지 않습니다.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => '플랜 유지하기';
+
+  @override
+  String get deviceCalendarTitle => '기기 캘린더';
+
+  @override
+  String get deviceCalendarConnectBody => '회의 노트와 채팅을 위해 이 기기의 캘린더를 동기화합니다.';
+
+  @override
+  String get deviceCalendarAccessOff => '캘린더 접근이 꺼져 있습니다. 설정에서 켜 주세요.';
+
+  @override
+  String get deviceCalendarNoCalendars => '이 기기에 캘린더가 없습니다.';
+
+  @override
+  String get deviceCalendarOnThisDevice => '이 기기';
+
+  @override
+  String get deviceCalendarSynced => '캘린더 동기화 완료';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '무료 체험 없음';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, 오늘 결제';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro로 누리는 혜택입니다.';
+
+  @override
+  String get syncWaitingAutoRetry => '오디오는 이 휴대전화에 저장되어 있습니다. Omi가 자동으로 업로드를 계속 시도합니다.';
+
+  @override
+  String get syncBackupChecking => 'Omi가 서버가 라이브로 녹음된 모든 오디오를 수신했는지 확인하고 있습니다.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '이 녹음의 오디오 파일 $count개가 모두 삭제됩니다.';
+  }
 }

@@ -1,6 +1,6 @@
 # Refusing an exact WAL retry before multipart
 
-The first body still goes to Cloud Run. On a verified capture-manifest upload the server can issue a short-lived handle when the record router writes a conversation wait for missing jobs or a pending reservation. The HMAC binds the UID, install, target, complete filename and SHA-256 claims, conversation-wait protocol and absolute expiry. Updating either service or the client alone leaves multipart admission available. See the [sync admission contract](../../listen_pusher_pipeline.mdx#sync-admission-no-audio-clips-and-bounded-refusals).
+The first body still goes to Cloud Run. On a verified capture-manifest upload the server can issue a short-lived handle when the record router writes a conversation wait for missing jobs or a pending reservation. The HMAC binds the UID, install, target, complete filename and SHA-256 claims, conversation-wait protocol and absolute expiry. Updating either service or the client alone leaves multipart admission available. See the [sync admission contract](../sync-and-recovery.md#sync-admission-no-audio-clips-and-bounded-refusals).
 
 ## Which requests can save time
 

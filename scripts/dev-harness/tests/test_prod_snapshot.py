@@ -46,6 +46,26 @@ def test_router_follows_the_load_balancers_path_rules(path, service):
     assert edge_router.upstream_for_routes(PRODUCTION_ROUTES, "backend", path) == service
 
 
+def test_weighted_receipt_wait_rule_routes_to_its_majority_arm():
+    root = "https://compute/backendServices/"
+    rule = {"paths": ["/v2/sync-local-files/receipts/wait"]}
+    url_map = {
+        "hostRules": [{"hosts": ["api.omi.me"], "pathMatcher": "api"}],
+        "pathMatchers": [{"name": "api", "defaultService": root + "custom-domains-api-omi-me-backend-49a4-be", "pathRules": [rule]}],
+    }
+    for weights, service in (((90, 10), "backend"), ((0, 100), "backend-integration")):
+        rule["routeAction"] = {
+            "weightedBackendServices": [
+                {"backendService": root + "custom-domains-api-omi-me-backend-49a4-be", "weight": weights[0]},
+                {"backendService": root + "custom-domains-api-omi-me-receipts-49a4-be", "weight": weights[1]},
+            ]
+        }
+        assert prod_snapshot._routes(url_map)[0] == [("/v2/sync-local-files/receipts/wait", service)]
+    rule.pop("routeAction")
+    rule["service"] = root + "custom-domains-api-omi-me-receipts-49a4-be"
+    assert prod_snapshot._routes(url_map)[0] == [("/v2/sync-local-files/receipts/wait", "backend-integration")]
+
+
 def test_container_env_separates_settings_from_secrets():
     container = {
         "envFrom": [{"configMapRef": {"name": "shared"}}],

@@ -17928,6 +17928,27 @@
             }
         }
     },
+    "yearlySwitchFirstYearHeadline": "Yearly: {monthly}/mo for the first year",
+    "@yearlySwitchFirstYearHeadline": {
+        "description": "Headline of the switch-to-yearly row (Home, Settings, Plans & Billing) for a monthly subscriber offered the first year at a lower price; monthly is that first-year price divided by 12 with its currency, like US$16.58",
+        "placeholders": {
+            "monthly": {
+                "type": "String"
+            }
+        }
+    },
+    "yearlySwitchFirstYearBilled": "Billed yearly: {price} for the first year, then {yearly} a year",
+    "@yearlySwitchFirstYearBilled": {
+        "description": "Second line under the first-year headline: the first year is one yearly charge of price, and the plan then renews at the regular yearly price; amounts with their currency, like US$199.00 and US$269.91",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "yearly": {
+                "type": "String"
+            }
+        }
+    },
     "yearlySwitchHomeSubtitle": "Same plan, billed once a year",
     "@yearlySwitchHomeSubtitle": {
         "description": "Second line of the Home row: nothing about the plan changes except billing once a year"
@@ -17948,6 +17969,22 @@
             }
         }
     },
+    "yearlySwitchFirstYearLabel": "First year",
+    "@yearlySwitchFirstYearLabel": {
+        "description": "Label of the row in the switch-to-yearly preview that shows the lower price of the first year; the Plan row above shows the yearly price it renews at"
+    },
+    "yearlySwitchFirstYearValue": "{monthly}/mo, {price} billed yearly",
+    "@yearlySwitchFirstYearValue": {
+        "description": "Value of the First year row in the switch-to-yearly preview: the first-year price per month and as the one yearly charge, like US$16.58/mo, US$199.00 billed yearly",
+        "placeholders": {
+            "monthly": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
     "yearlySwitchDueToday": "Due today",
     "@yearlySwitchDueToday": {
         "description": "Label of the amount charged today when switching to yearly"
@@ -17955,6 +17992,18 @@
     "yearlySwitchRenews": "Renews",
     "@yearlySwitchRenews": {
         "description": "Label of the date the yearly plan renews, in the switch-to-yearly preview"
+    },
+    "yearlySwitchRenewsAt": "{date} at {price}",
+    "@yearlySwitchRenewsAt": {
+        "description": "Value of the Renews row in the switch-to-yearly preview when the first year is discounted: the renewal date and the regular yearly price charged then, like Dec 9, 2027 at US$269.91",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
     },
     "yearlySwitchCreditNote": "Includes credit for the rest of this month.",
     "@yearlySwitchCreditNote": {
@@ -19147,6 +19196,14 @@
     "@shopOrderPlacedCheckEmail": {
         "description": "Shown after the in-app store closes once an order is paid"
     },
+    "prepaidCodeOnlyEntry": "Redeem a prepaid code",
+    "@prepaidCodeOnlyEntry": {
+        "description": "Entry and title for the storefront, which accepts fully prepaid codes only, not discount coupons."
+    },
+    "prepaidCodeOnlyDiscountError": "Only fully prepaid codes can be redeemed here.",
+    "@prepaidCodeOnlyDiscountError": {
+        "description": "Storefront rejection of a valid discount coupon; there is no discount-code handoff in this screen."
+    },
     "prepaidCodeEntry": "Have a code?",
     "@prepaidCodeEntry": {
         "description": "Link on the paywall and plans sheet that opens the sheet to redeem a prepaid Omi Pro code"
@@ -19720,9 +19777,9 @@
     "@homeLockedSubtitle": {
         "description": "Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans."
     },
-    "homeLockedSubtitleNoPlans": "Kept safe until your allowance resets",
+    "homeLockedSubtitleNoPlans": "Kept safe · upgrade to process",
     "@homeLockedSubtitleNoPlans": {
-        "description": "Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button)."
+        "description": "Subtitle on the Home row for recordings held over the plan limit, in builds that sell no plan in the app. The recordings are kept (never deleted) and are processed only after the owner upgrades their plan; they are not released when the monthly allowance resets. Keep it short: it shares a 2-line row with the title. The middle dot separates two short phrases, as in 'Kept safe · unlock to read'."
     },
     "homeTakingLonger": "Taking longer than usual",
     "@homeTakingLonger": {
@@ -20028,9 +20085,9 @@
     "@pairingPairNewDevice": {
         "description": "Button: open Apple's accessory picker for a device not set up yet"
     },
-    "pairingNewDeviceHint": "Not listed? Turn it on, hold it close to your phone, then pair it as a new device.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "@pairingNewDeviceHint": {
-        "description": "Connect page: hint under the Pair a New Device button"
+        "description": "Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired."
     },
     "voiceSetupTitle": "Teach Omi to recognize voices",
     "@voiceSetupTitle": {
@@ -20306,6 +20363,22 @@
             }
         }
     },
+    "heldAudioWaitingTitle": "Waiting to process",
+    "@heldAudioWaitingTitle": {
+        "description": "Heading for a recording (or set of recordings) already uploaded on the free plan that has not been processed yet, on a conversation's Summary tab and on On the Way."
+    },
+    "heldAudioWaitingStatus": "Waiting to process",
+    "@heldAudioWaitingStatus": {
+        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording is uploaded but not processed yet. No date is promised."
+    },
+    "heldAudioKeptNotice": "Saved on your phone. Our servers keep it 60 days.",
+    "@heldAudioKeptNotice": {
+        "description": "One line under a waiting recording: the phone keeps its own copy, and the server keeps the unprocessed upload for 60 days. 'it' is the waiting audio. Keep the number and 'days' together (non-breaking space)."
+    },
+    "heldAudioUpgradeToProcess": "Upgrade to process now",
+    "@heldAudioUpgradeToProcess": {
+        "description": "Button (or trailing row label) when Upgrade is the only way offered: upgrading the plan processes the waiting audio right away. Keep it short; it is a compact button."
+    },
     "cloudHeldAudioBody": "Process now uses this month's minutes, newest first.",
     "@cloudHeldAudioBody": {
         "description": "Line on the 'waiting' card under the status, shown when monthly minutes remain: the Process Now button spends them, newest recordings first."
@@ -20343,22 +20416,9 @@
     "@heldProcessNothingWaiting": {
         "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
     },
-    "onTheWayCloudHeldTitle": "Waiting for your minutes to renew",
-    "@onTheWayCloudHeldTitle": {
-        "description": "On the Way row title: uploaded recordings wait in the cloud until the monthly minutes renew. Tapping opens the plans."
-    },
     "cloudHeldAudioStatus": "Processes free after your minutes renew on {date}",
     "@cloudHeldAudioStatus": {
         "description": "Status line on the 'waiting' card and on a waiting conversation: the uploaded audio is processed at no cost after the monthly minutes renew. {date} is the renewal date, a short date like 'Jan 1'.",
-        "placeholders": {
-            "date": {
-                "type": "String"
-            }
-        }
-    },
-    "heldProcessesFreeAfter": "Processes free after {date}",
-    "@heldProcessesFreeAfter": {
-        "description": "Short status on a conversation row, an Activity row, and a day row on On the Way: the recording waits in the cloud and is processed at no cost after the monthly minutes renew. {date} is a short date like 'Jan 1'.",
         "placeholders": {
             "date": {
                 "type": "String"
@@ -21253,5 +21313,218 @@
     "homeSampleConversationLine3": "Sure. Friday at 10 is open. Call us by Wednesday and we'll hold it.",
     "@homeSampleConversationLine3": {
         "description": "Third line of the sample transcript, said by the dental office."
+    },
+    "phoneOnlyDownloadAll": "Download all",
+    "@phoneOnlyDownloadAll": {
+        "description": "Button in Activity > On this phone that downloads every audio recording on the phone as audio files in one share sheet"
+    },
+    "captureCheckSttKey": "Check API key",
+    "@captureCheckSttKey": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): the user's own custom speech-to-text service rejected its API key or address, so live transcription is waiting. Audio is still being kept."
+    },
+    "captureSttAudioRefused": "Some audio not transcribed",
+    "@captureSttAudioRefused": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): the user's custom speech-to-text service refused a piece of audio, so that piece has no live transcript. Recording continues."
+    },
+    "capturePhoneWarm": "Phone warm, pausing",
+    "@capturePhoneWarm": {
+        "description": "Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept."
+    },
+    "cancelOfferMoreDaysBody": "Take {days} more days free. Your trial now runs until {date}.",
+    "@cancelOfferMoreDaysBody": {
+        "description": "Cancel flow offer: extra free trial days, with the new trial end date",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferMoreDaysAccept": "Get {days} More Days Free",
+    "@cancelOfferMoreDaysAccept": {
+        "description": "Cancel flow offer button: accept extra free trial days",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            }
+        }
+    },
+    "cancelOfferMoreDaysApplied": "Done. Your free trial now runs until {date}.",
+    "@cancelOfferMoreDaysApplied": {
+        "description": "Toast after the extra free days were added",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferPerMonthFirstYear": "{price}/mo for your first year",
+    "@cancelOfferPerMonthFirstYear": {
+        "description": "Cancel flow offer headline: yearly plan price shown per month, first year",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferPerMonthNextYear": "{price}/mo for your next year",
+    "@cancelOfferPerMonthNextYear": {
+        "description": "Cancel flow offer headline for a yearly subscriber: per month price for the next year",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferBilledYearly": "Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferBilledYearly": {
+        "description": "Under the per month price: the yearly amount, the charge date and the renewal price",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferSwitchToYearly": "Your plan switches to yearly. Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferSwitchToYearly": {
+        "description": "Under the per month price for a monthly subscriber: plan switches to yearly, amount, charge date, renewal price",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferStayPerMonth": "Stay for {price}/mo",
+    "@cancelOfferStayPerMonth": {
+        "description": "Cancel flow offer button: keep the plan at the per month price",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferBilledApplied": "Done. You'll be billed {amount} on {date}.",
+    "@cancelOfferBilledApplied": {
+        "description": "Toast after the yearly offer was applied",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmTitle": "{amount} billed on {date}",
+    "@cancelOfferConfirmTitle": {
+        "description": "Confirm dialog title before a discounted yearly plan is applied: the amount billed and the date (the most prominent price)",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmBody": "That's {price}/mo for the year, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferConfirmBody": {
+        "description": "Confirm dialog body: per month equivalent, renewal price, nothing charged today",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmSwitchBody": "Your plan switches to yearly. That's {price}/mo for the year, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferConfirmSwitchBody": {
+        "description": "Confirm dialog body for a monthly plan switching to yearly",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmKeep": "Keep My Plan",
+    "@cancelOfferConfirmKeep": {
+        "description": "Confirm dialog button: apply the discounted yearly price and keep the plan"
+    },
+    "deviceCalendarTitle": "Device Calendar",
+    "@deviceCalendarTitle": {
+        "description": "Name of the integration that reads calendars stored on this Android phone. Title on its settings page."
+    },
+    "deviceCalendarConnectBody": "Sync calendars from this device for meeting notes and chat.",
+    "@deviceCalendarConnectBody": {
+        "description": "One-line explanation under the title on the phone calendar connect screen, above the Connect button."
+    },
+    "deviceCalendarAccessOff": "Calendar access is off. Turn it on in Settings.",
+    "@deviceCalendarAccessOff": {
+        "description": "Shown when the user denied the phone's calendar permission; Settings means the phone's system settings app."
+    },
+    "deviceCalendarNoCalendars": "No calendars on this device.",
+    "@deviceCalendarNoCalendars": {
+        "description": "Shown on the phone calendar settings page when the phone has no calendars to choose from."
+    },
+    "deviceCalendarOnThisDevice": "On this device",
+    "@deviceCalendarOnThisDevice": {
+        "description": "Section header for phone calendars that belong to no named account (local calendars)."
+    },
+    "deviceCalendarSynced": "Calendar synced",
+    "@deviceCalendarSynced": {
+        "description": "Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded."
+    },
+    "paywallTrialMonthlyNoTrial": "No free trial",
+    "@paywallTrialMonthlyNoTrial": {
+        "description": "Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only"
+    },
+    "paywallTrialChargedToday": "{price}, charged today",
+    "@paywallTrialChargedToday": {
+        "description": "Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallPlanHeadline": "Here's what you get with Omi Pro.",
+    "@paywallPlanHeadline": {
+        "description": "Paywall headline when the selected plan has no free trial"
+    },
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "@syncWaitingAutoRetry": {
+        "description": "Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled."
+    },
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "@syncBackupChecking": {
+        "description": "Explains why backup copies of live conversations are still listed on this phone in Offline Sync."
+    },
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording.",
+    "@syncDeleteWholeRecording": {
+        "description": "First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
     }
 }

@@ -213,12 +213,3 @@ def schedule_person_voice_learning_retry(uid: str, conversation_id: str) -> None
         task.add_done_callback(lambda _task: _in_flight_retries.discard(key))
     except (AttributeError, TypeError):
         _in_flight_retries.discard(key)
-
-
-def schedule_person_voice_learning_retries(uid: str, response: Mapping[str, Any], fenced_key: str) -> None:
-    """Schedule bounded retries for each conversation a sync response produced."""
-    eligible = (set(response.get('new_memories') or set()) | set(response.get('updated_memories') or set())) - set(
-        response.get(fenced_key) or set()
-    )
-    for conversation_id in sorted(str(cid) for cid in eligible):
-        schedule_person_voice_learning_retry(uid, conversation_id)

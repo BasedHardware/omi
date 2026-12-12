@@ -1,3 +1,4 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/users.dart';
@@ -124,7 +125,7 @@ class _FeedbackReasonSheet extends StatelessWidget {
               InkWell(
                 key: const ValueKey('feedback_chat_with_us'),
                 borderRadius: OmiRadius.mdAll,
-                onTap: () => IntercomManager.instance.intercom.displayMessenger(),
+                onTap: () => openSupportMessenger(context),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
                   child: Row(

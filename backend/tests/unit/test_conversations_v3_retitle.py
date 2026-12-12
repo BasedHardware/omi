@@ -1,0 +1,292 @@
+"""A published card still named by a placeholder or fragment title takes its notes title once late speech grows it
+(``v3/retitle``). All examples are synthetic."""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from config import conversations_v3 as v3_config
+from utils.conversations import quality_levers
+from utils.conversations.v3 import late_absorb, retitle, service
+from database import conversations_v3 as store
+from tests.unit.test_conversations_v3_review import builder, source, AT  # noqa: F401 -- builder is a fixture
+
+END = datetime(2026, 12, 6, 3, tzinfo=timezone.utc)
+NOW = END + timedelta(hours=1)
+
+
+@pytest.fixture(autouse=True)
+def default_switches(monkeypatch):
+    monkeypatch.delenv(v3_config.OWNER_PERSPECTIVE_GUARD_ENV, raising=False)
+
+
+def card(title='Unclear speech', **extra):
+    return {'finished_at': END, 'title_locked': True, 'v3_derived': True, 'structured': {'title': title}, **extra}
+
+
+def rebuilt(**extra):
+    return {'title_locked': True, 'home_hidden': False, 'structured': {'title': 'Unclear speech'}, **extra}
+
+
+def unlock(prior, row, before=60, words=200, now=NOW):
+    return retitle.unlock_stale(prior, row, before, words, now)
+
+
+@pytest.mark.parametrize(
+    'title,stale',
+    [
+        ('', True),
+        ('   ', True),
+        (None, True),
+        ('Untitled', True),
+        ('Recording · 9:41', True),
+        ('Unclear speech', True),
+        ('Background chatter', True),  # fragment_title only
+        ('Nearby room conversation', True),  # fragment_title only
+        ('Swedish phrases', True),  # placeholder_title only
+        ('Release plan', False),
+        ('Background check for the new hire', False),
+    ],
+)
+def test_stale_title_joins_placeholder_and_fragment_predicates(title, stale):
+    assert bool(retitle.stale_title(title)) is stale
+
+
+@pytest.mark.parametrize('title', ['', 'Unclear speech', 'Background chatter', 'Recording · 9:41'])
+def test_grown_stale_card_unlocks_its_title(title):
+    row = rebuilt()
+    assert unlock(card(title), row, before=60, words=180)
+    assert row['title_locked'] is False
+
+
+@pytest.mark.parametrize(
+    'before,words',
+    [
+        (60, 179),  # under 3x
+        (40, 149),  # 3x but under MIN_HOME_WORDS
+        (100, 299),
+    ],
+)
+def test_growth_below_both_floors_keeps_the_lock(before, words):
+    row = rebuilt()
+    assert not unlock(card(), row, before=before, words=words)
+    assert row['title_locked'] is True
+
+
+def test_real_title_is_never_unlocked():
+    row = rebuilt()
+    assert not unlock(card('Release plan'), row, before=10, words=2000)
+    assert row['title_locked'] is True
+
+
+@pytest.mark.parametrize(
+    'prior_extra,row_extra',
+    [
+        ({'user_title': 'Mine'}, {}),
+        ({}, {'user_title': 'Mine'}),
+        ({'starred': True}, {}),
+        ({}, {'starred': True}),
+    ],
+    ids=['prior-user-title', 'row-user-title', 'prior-curated', 'row-curated'],
+)
+def test_user_title_and_curated_cards_are_protected(prior_extra, row_extra):
+    row = rebuilt(**row_extra)
+    assert not unlock(card(**prior_extra), row)
+    assert row['title_locked'] is True
+
+
+def test_spent_rewrite_cap_is_never_exceeded():
+    row = rebuilt()
+    assert not unlock(card(v3_rewrites=late_absorb.MAX_REWRITES), row, before=10, words=5000)
+    assert row['title_locked'] is True
+    second = rebuilt()
+    assert unlock(card(v3_rewrites=1), second)
+    late_absorb.count_rewrite(second, card(v3_rewrites=1), counted=True, words=200)
+    assert second['v3_rewrites'] == late_absorb.MAX_REWRITES
+    # The settled card re-locks; a later stale title never earns a third rewrite.
+    third = rebuilt()
+    assert not unlock({**card(), **second, 'title_locked': True}, third, before=200, words=5000)
+
+
+@pytest.mark.parametrize(
+    'prior,row,now',
+    [
+        (None, rebuilt(), NOW),
+        (card(deleted=True), rebuilt(), NOW),
+        (card(title_locked=False), rebuilt(), NOW),
+        (card(), rebuilt(title_locked=False), NOW),
+        (card(), rebuilt(home_hidden=True), NOW),
+        (card(), rebuilt(), END + late_absorb.FRESH + timedelta(seconds=1)),
+        (card(), rebuilt(), END - timedelta(seconds=1)),
+    ],
+    ids=['new', 'deleted', 'prior-unlocked', 'row-unlocked', 'hidden', 'stale', 'clock-skew'],
+)
+def test_ineligible_cards_keep_the_lock(prior, row, now):
+    before = dict(row)
+    assert not unlock(prior, row, now=now)
+    assert row == before
+
+
+def test_synthesized_title_replaces_fragment_titles_once_unlocked():
+    row = rebuilt()
+    assert unlock(card('Background chatter'), row)
+    notes_row = {**row, 'v3_derived': True}
+    assert quality_levers.synthesized_title(notes_row, 'Background chatter', 'Garden plan') == 'Garden plan'
+    # A stale notes proposal never replaces the stale title with another stale one.
+    assert quality_levers.synthesized_title(notes_row, 'Background chatter', 'Unclear speech') == 'Background chatter'
+    assert quality_levers.synthesized_title(notes_row, 'Background chatter', 'Nearby room talk') == 'Background chatter'
+    # Locked, user-titled, real-titled and legacy rows keep their title.
+    locked = {**notes_row, 'title_locked': True}
+    assert quality_levers.synthesized_title(locked, 'Background chatter', 'Garden plan') == 'Background chatter'
+    titled = SimpleNamespace(v3_derived=True, user_title='Mine', title_locked=False)
+    assert quality_levers.synthesized_title(titled, 'Background chatter', 'Garden plan') == 'Background chatter'
+    assert quality_levers.synthesized_title(notes_row, 'Release plan', 'Garden plan') == 'Release plan'
+    legacy = {'v3_derived': False}
+    assert quality_levers.synthesized_title(legacy, 'Background chatter', 'Garden plan') == 'Background chatter'
+
+
+async def _published(builder, monkeypatch, *, title, original, **extra):
+    committed, calls = builder
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT + timedelta(minutes=10)
+
+    monkeypatch.setattr(service, 'datetime', Clock)
+    existing, cache = {}, []
+    recording = source(transcript_segments=[{'text': original, 'start': 0, 'end': 10}])
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, existing, cache))
+    await service.reconcile('u')
+    row = committed[-1][4][0]
+    row.update(
+        status='completed',
+        tile_state='done',
+        v3_process_pending=False,
+        v3_notes_written=True,
+        summary_covers_through=row['finished_at'],
+        title_locked=True,
+        structured={**row['structured'], 'title': title},
+        **extra,
+    )
+    existing[row['id']] = row
+    cache[:] = committed[-1][5]
+    return committed, calls, recording, cache
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'title,extra,retitled,rewrites',
+    [
+        ('Unclear speech', {}, True, 1),
+        ('Background chatter', {'v3_rewrites': 1}, True, 2),
+        ('Release plan', {}, False, 1),
+        ('Unclear speech', {'user_title': 'Mine'}, False, 1),
+        ('Unclear speech', {'v3_rewrites': 2}, False, 2),
+    ],
+    ids=['placeholder', 'fragment-second-rewrite', 'real-title', 'user-title', 'cap-spent'],
+)
+async def test_rebuild_unlocks_only_a_grown_stale_title(builder, monkeypatch, title, extra, retitled, rewrites):
+    committed, _calls, recording, _cache = await _published(
+        builder, monkeypatch, title=title, original='garden plan ' * 40, **extra
+    )
+    recording['transcript_segments'].append({'text': 'late garden detail ' * 80, 'start': 4, 'end': 8})
+    await service.reconcile('u')
+    row = committed[-1][4][0]
+    assert row['title_locked'] is (not retitled)
+    assert row['structured']['title'] == title  # the notes pass, not the rebuild, replaces it
+    assert row.get('v3_rewrites', 0) == rewrites
+    if retitled:
+        assert row['v3_process_pending'] is True and row['summary_covers_through'] is None
+
+
+@pytest.mark.asyncio
+async def test_retitle_leaves_outline_calls_and_cache_keys_byte_identical(builder, monkeypatch):
+    seen = []
+    for title in ('Release plan', 'Unclear speech'):
+        committed, calls, recording, _cache = await _published(
+            builder, monkeypatch, title=title, original='garden plan ' * 40
+        )
+        before = len(calls)
+        recording['transcript_segments'].append({'text': 'late garden detail ' * 80, 'start': 4, 'end': 8})
+        await service.reconcile('u')
+        seen.append((len(calls) - before, repr(committed[-1][5]), committed[-1][4][0]['title_locked']))
+    (control_calls, control_cache, control_lock), (calls_made, cache, lock) = seen
+    assert (calls_made, cache) == (control_calls, control_cache)
+    assert control_lock is True and lock is False
+
+
+@pytest.mark.parametrize(
+    'title,compound',
+    [
+        ('Grocery Plans and Car Repair Quote', True),
+        ('Dinner with Sam & Budget Review', True),
+        ('Garden Layout / Tax Filing Deadline', True),
+        ('Weekend Hike, Quarterly Sales Numbers', True),
+        ('Budget and Timeline Review', False),
+        ('Pros and Cons of Remote Work', False),
+        ('Paris, Rome, and Berlin Trip', False),
+        ('Q&A Session Prep', False),
+        ('24/7 Support Plan', False),
+        ('Release plan', False),
+        ('', False),
+    ],
+)
+def test_compound_title_flags_only_two_multiword_subjects(title, compound):
+    assert retitle.compound_title(title) is compound
+
+
+def settling(**extra):
+    return {'v3_derived': True, 'title_locked': True, 'tile_state': 'writing', **extra}
+
+
+@pytest.mark.parametrize(
+    'current,proposed,expected',
+    [
+        ('Grocery Plans and Car Repair Quote', 'Car repair quote', 'Car repair quote'),
+        ('Unclear speech', 'Garden plan', 'Garden plan'),
+        ('Recording · 9:41', 'Garden plan', 'Garden plan'),
+        # A compound outline title takes only a single-subject notes title; a stale one takes either.
+        (
+            'Grocery Plans and Car Repair Quote',
+            'Grocery Lists and Car Repair Notes',
+            'Grocery Plans and Car Repair Quote',
+        ),
+        ('Unclear speech', 'Grocery Lists and Car Repair Notes', 'Grocery Lists and Car Repair Notes'),
+        ('Grocery Plans and Car Repair Quote', 'Unclear speech', 'Grocery Plans and Car Repair Quote'),
+        ('Grocery Plans and Car Repair Quote', '', 'Grocery Plans and Car Repair Quote'),
+        # A single-subject outline title never changes, so Home never flickers.
+        ('Release plan', 'Garden plan', 'Release plan'),
+        ('Budget and Timeline Review', 'Garden plan', 'Budget and Timeline Review'),
+    ],
+)
+def test_first_settling_notes_polish_a_locked_stale_or_compound_title(current, proposed, expected):
+    assert quality_levers.synthesized_title(settling(), current, proposed) == expected
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'tile_state': 'done'},
+        {'tile_state': 'live'},
+        {'tile_state': None},
+        {'v3_rewrites': 1},
+        {'user_title': 'Grocery Plans and Car Repair Quote'},
+        {'starred': True},
+        {'v3_derived': None},
+    ],
+)
+def test_locked_title_polish_needs_a_first_settling_pass_with_no_user_authority(extra):
+    current = 'Grocery Plans and Car Repair Quote'
+    assert quality_levers.synthesized_title(settling(**extra), current, 'Car repair quote') == current
+
+
+def test_title_polish_follows_the_owner_perspective_kill_switch(monkeypatch):
+    monkeypatch.setenv(v3_config.OWNER_PERSPECTIVE_GUARD_ENV, 'off')
+    assert quality_levers.synthesized_title(settling(), 'Unclear speech', 'Garden plan') == 'Unclear speech'
+
+
+def test_title_polish_reads_a_conversation_model_too():
+    model = SimpleNamespace(v3_derived=True, title_locked=True, tile_state='writing', v3_rewrites=0, user_title=None)
+    assert quality_levers.synthesized_title(model, 'Unclear speech', 'Garden plan') == 'Garden plan'

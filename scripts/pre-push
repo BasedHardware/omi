@@ -15,6 +15,8 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 # same repository, so no child needs the exported location.
 unset GIT_DIR GIT_WORK_TREE
 
+PRE_PUSH_STARTED=$SECONDS
+
 # shellcheck source=dev-harness/_resolve_python.sh
 source scripts/dev-harness/_resolve_python.sh
 PYTHON_BIN="$(dev_harness_python)"
@@ -265,7 +267,7 @@ check_pr_preflight() {
   #   scripts/pr-preflight --suggest
   #   scripts/pr-preflight --pr-body-file /tmp/pr-body.md
   # or: OMI_PR_BODY_FILE=/tmp/pr-body.md git push
-  scripts/pr-preflight --lane local --base "$BASE_REF" --head HEAD --head-branch "$CURRENT_BRANCH"
+  scripts/pr-preflight --lane local --tier "$PRE_PUSH_TIER" --base "$BASE_REF" --head HEAD --head-branch "$CURRENT_BRANCH"
   SHARED_PREFLIGHT_RAN=1
   if [ "$has_supplied_pr_body" -eq 1 ]; then
     ci_prediction_note_verified "shared PR contract, hygiene, and supplied PR body"
@@ -900,6 +902,138 @@ workflow_checkout_matches_push() {
   [ -z "$untracked" ]
 }
 
+# ── Fast default pre-push (<60 s) ──────────────────────────────────────────
+# The default push runs only diff-scoped work: changed-file formatters,
+# whitespace/conflict markers, actionlint on changed workflows, the deployment
+# concurrency policy, the manifest's `local: fast` tier and the backend test
+# files the push itself changed. Whole-repo scans, pyright, OpenAPI regen,
+# runtime-env validators, import-graph test expansion, Flutter generators, the
+# Swift compile and desktop/Windows suites run in CI (and the Stage 1 preflight
+# at the top of the heavy PR workflows runs the same fast tier there).
+# OMI_PREPUSH_FULL=1 git push runs the full legacy gate below instead.
+FAST_PRE_PUSH_BUDGET_SECONDS=60
+FAST_BACKEND_TEST_MAX_FILES="${PRE_PUSH_FAST_MAX_BACKEND_TEST_FILES:-10}"
+FAST_BACKEND_TEST_BUDGET_SECONDS="${PRE_PUSH_FAST_BACKEND_TEST_SECONDS:-30}"
+
+pre_push_full_requested() {
+  case "${OMI_PREPUSH_FULL:-}" in
+    1|[Tt][Rr][Uu][Ee]) return 0 ;;
+  esac
+  return 1
+}
+
+if pre_push_full_requested; then
+  PRE_PUSH_TIER=all
+else
+  PRE_PUSH_TIER=fast
+fi
+
+# diff-hygiene stays `local: ci` in the manifest because its CI p90 (4.86 s) is
+# lazy blob fetching in blobless checkouts; locally the same `git diff --check`
+# reads objects already on disk, so the fast gate runs it directly.
+check_diff_whitespace() {
+  "$PYTHON_BIN" .github/scripts/check_diff_hygiene.py \
+    --changed-files "$CHANGED_FILES_LIST" --base "$BASE_REF" --head HEAD
+}
+
+# Runs a command in its own process group and stops it after a wall budget.
+# Exit 124 means the budget ran out; the caller defers that work to CI.
+run_with_time_budget() {
+  "$PYTHON_BIN" -c '
+import os, signal, subprocess, sys
+
+budget = float(sys.argv[1])
+proc = subprocess.Popen(sys.argv[2:], start_new_session=os.name != "nt")
+try:
+    sys.exit(proc.wait(timeout=budget))
+except subprocess.TimeoutExpired:
+    if os.name == "nt":
+        proc.kill()
+    else:
+        os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+    sys.exit(124)
+' "$@"
+}
+
+# Only backend test files this push adds or edits, capped by count and wall
+# time: no selector, import-graph expansion, test-preflight.sh or pyright.
+check_changed_backend_tests_fast() {
+  local -a test_files=()
+  local file
+  local status=0
+
+  if [ "${PRE_PUSH_SKIP_BACKEND_UNIT_TESTS:-}" = "1" ]; then
+    echo "Skipping changed backend test files because PRE_PUSH_SKIP_BACKEND_UNIT_TESTS=1."
+    return
+  fi
+
+  for file in "${CHANGED_FILES[@]}"; do
+    [ -f "$file" ] || continue
+    case "$file" in
+      backend/tests/*.py)
+        case "${file##*/}" in
+          test_*.py|*_test.py) test_files+=("${file#backend/}") ;;
+        esac
+        ;;
+    esac
+  done
+  if [ "${#test_files[@]}" -eq 0 ]; then
+    echo "No changed backend test files; affected-test selection runs in CI."
+    return
+  fi
+  if [ "${#test_files[@]}" -gt "$FAST_BACKEND_TEST_MAX_FILES" ]; then
+    echo "Running the first $FAST_BACKEND_TEST_MAX_FILES of ${#test_files[@]} changed backend test files; CI runs the rest."
+    test_files=("${test_files[@]:0:$FAST_BACKEND_TEST_MAX_FILES}")
+  fi
+  if ! require_backend_python; then
+    echo "      Deliberate hatch: PRE_PUSH_SKIP_BACKEND_UNIT_TESTS=1 git push" >&2
+    return 1
+  fi
+
+  printf '%s\n' "${test_files[@]}" > "$FAST_BACKEND_TESTS"
+  echo "Running ${#test_files[@]} changed backend test file(s) (budget ${FAST_BACKEND_TEST_BUDGET_SECONDS}s)."
+  (
+    cd backend
+    BACKEND_UNIT_TEST_FILE_LIST="$FAST_BACKEND_TESTS" PYTHON="$BACKEND_PYTHON" \
+      run_with_time_budget "$FAST_BACKEND_TEST_BUDGET_SECONDS" bash test.sh
+  ) || status=$?
+  if [ "$status" -eq 124 ]; then
+    echo "WARN: changed backend tests exceeded the ${FAST_BACKEND_TEST_BUDGET_SECONDS}s pre-push budget; stopped them and left them to CI."
+    ci_prediction_note_deferred "changed backend test files (exceeded ${FAST_BACKEND_TEST_BUDGET_SECONDS}s pre-push budget)"
+    return 0
+  fi
+  return "$status"
+}
+
+print_pre_push_elapsed() {
+  local elapsed=$((SECONDS - PRE_PUSH_STARTED))
+  echo "Pre-push total: ${elapsed}s (${1})."
+  if [ "$1" = "fast" ] && [ "$elapsed" -gt "$FAST_PRE_PUSH_BUDGET_SECONDS" ]; then
+    echo "WARN: the fast pre-push took ${elapsed}s, over its ${FAST_PRE_PUSH_BUDGET_SECONDS}s budget. Run with PRE_PUSH_DEBUG=1 and report the slow step."
+  fi
+}
+
+if ! pre_push_full_requested; then
+  echo "Fast pre-push (OMI_PREPUSH_FULL=1 git push runs the full local gate)."
+  CI_PREDICTION_SELECTION=$("$PYTHON_BIN" scripts/pre_push_ci_prediction.py --changed-files "$CHANGED_FILES_LIST" --base "$BASE_REF")
+  run_step check_optional_formatters
+  run_step check_diff_whitespace
+  run_step check_workflows_if_needed
+  run_step "$PYTHON_BIN" .github/scripts/check-deployment-concurrency.py
+  run_step check_pr_preflight
+  run_step check_changed_backend_tests_fast
+  ci_prediction_note_deferred "\`local: ci\` manifest checks, whole-repo scans, backend type check, affected backend tests, OpenAPI, runtime env, generated output, desktop and Windows suites (OMI_PREPUSH_FULL=1 runs them locally)"
+  print_ci_prediction_summary
+  print_pre_push_elapsed fast
+  echo "Fast pre-push gate passed; CI remains the full test authority."
+  exit 0
+fi
+
 if workflow_files_only && workflow_checkout_matches_push && [ "${PRE_PUSH_SKIP_PR_PREFLIGHT:-}" != "1" ]; then
   echo "Workflow-only push: running workflow contracts and validators. Backend unit tests are deferred to CI."
   run_step check_workflows_if_needed
@@ -908,6 +1042,7 @@ if workflow_files_only && workflow_checkout_matches_push && [ "${PRE_PUSH_SKIP_P
   run_step "$PYTHON_BIN" .github/scripts/check-deployment-concurrency.py
   run_step check_backend_runtime_env_if_needed
   run_step "$PYTHON_BIN" scripts/pre-push-workflow-checks.py "$CHANGED_FILES_LIST" "$BASE_REF" "$CURRENT_BRANCH"
+  print_pre_push_elapsed full
   echo "Bounded pre-push gate passed; CI remains the full test authority."
   exit 0
 fi
@@ -946,4 +1081,5 @@ run_step check_gauntlet_evidence_if_needed
 run_step check_optional_formatters
 
 print_ci_prediction_summary
+print_pre_push_elapsed full
 echo "Bounded pre-push gate passed; CI remains the full test authority."

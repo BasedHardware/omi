@@ -1,0 +1,5 @@
+{
+  "description": "Type 0x02 is not defined in v1; only 0x01 AudioBatch is.",
+  "hex": "4c4550310200000000000100803e0000000030718db17f1803000200000000000102030500",
+  "error": "unknown_type"
+}

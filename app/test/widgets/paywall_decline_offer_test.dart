@@ -1,0 +1,313 @@
+import 'package:clock/clock.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/new_owner_offer.dart';
+import 'package:omi/models/paywall_decline_offer.dart';
+import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/paywall_decline_experiment.dart';
+import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+
+import '../helpers/render_shells.dart';
+
+// A free reader who backs out of the yearly checkout gets the arm the server assigned: the shipped
+// monthly sheet (control), the yearly plan with 30 days free, or the first year at the new-owner price.
+// No arm, a failed read or an answer this build cannot show is the shipped sheet with no exposure.
+// Run with --dart-define=OMI_RENDER_OUTPUT=<dir> to write the arm screenshots.
+
+const _offer = PaywallOffer(
+  tierId: 'unlimited_v2',
+  monthly: PaywallPrice(priceId: 'price_month', interval: 'month', amountMinor: 2999, currency: 'usd'),
+  yearly: PaywallPrice(priceId: 'price_year', interval: 'year', amountMinor: 26991, currency: 'usd'),
+);
+
+final _now = DateTime(2026, 12, 9, 10);
+
+NewOwnerOffer _window(NewOwnerOfferState state) => NewOwnerOffer(
+      state: state,
+      expiresAt: DateTime(2026, 12, 16, 10),
+      regularAmountMinor: 26991,
+      offerAmountMinor: 19900,
+      currency: 'usd',
+      promotionCode: 'new_owner_offer',
+      priceId: 'price_year',
+    );
+
+const _control = PaywallDeclineOffer(arm: PaywallDeclineArm.control);
+const _longTrial = PaywallDeclineOffer(arm: PaywallDeclineArm.longTrial, trialDays: 30);
+final _firstYear =
+    PaywallDeclineOffer(arm: PaywallDeclineArm.firstYear, newOwnerOffer: _window(NewOwnerOfferState.open));
+
+UserSubscriptionResponse _free() => UserSubscriptionResponse(
+      trialEligible: true,
+      subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+      transcriptionSecondsUsed: 0,
+      transcriptionSecondsLimit: 18000,
+      wordsTranscribedUsed: 0,
+      wordsTranscribedLimit: 0,
+      insightsGainedUsed: 0,
+      insightsGainedLimit: 0,
+      showSubscriptionUi: true,
+    );
+
+class _Usage extends UsageProvider {
+  _Usage() {
+    debugSetSubscription(_free());
+  }
+
+  @override
+  Future<void> fetchSubscription({bool fresh = false}) async => debugSetSubscription(_free());
+}
+
+class _Auth extends AuthenticationProvider {
+  _Auth() : super(initializeListeners: false);
+}
+
+class _Events implements AnalyticsAdapter {
+  final events = <(String, Map<String, Object>)>[];
+
+  List<String> named(String prefix) => [
+        for (final (name, _) in events)
+          if (name.startsWith(prefix)) name
+      ];
+
+  @override
+  bool get isInitialized => true;
+  @override
+  Future<void> init() async {}
+  @override
+  void identify({required String userId, Map<String, Object>? userProperties}) {}
+  @override
+  void alias({required String newUserId}) {}
+  @override
+  void track({required String eventName, Map<String, Object>? properties}) =>
+      events.add((eventName, properties ?? const {}));
+  @override
+  void setInteractionContext({String? screenName, required String target}) {}
+  @override
+  void registerSuperProperties(Map<String, Object> properties) {}
+  @override
+  void enable() {}
+  @override
+  void disable() {}
+  @override
+  void reset() {}
+}
+
+class _Run {
+  Object? closed = 'still open';
+  int asked = 0;
+  final yearlyCheckouts = <PaywallPrice>[];
+  final newOwnerCheckouts = <NewOwnerOffer>[];
+}
+
+/// Opens the trial page; its yearly checkout comes back cancelled, then [after] for any later checkout.
+Future<_Run> _open(
+  WidgetTester tester, {
+  PaywallDeclineOffer? answer,
+  PaywallCheckoutOutcome after = PaywallCheckoutOutcome.purchased,
+  Brightness brightness = Brightness.light,
+}) async {
+  final run = _Run();
+  final outcomes = [PaywallCheckoutOutcome.cancelled];
+  await pumpRenderApp(
+    tester,
+    Builder(
+      builder: (context) => Scaffold(
+        body: Center(
+          child: TextButton(
+            onPressed: () async {
+              run.closed = await Navigator.of(context).push(
+                MaterialPageRoute<bool>(
+                  builder: (_) => TrialPaywallPage(
+                    source: 'settings',
+                    offer: _offer,
+                    now: _now,
+                    clock: Clock.fixed(_now),
+                    declineOffer: () async {
+                      run.asked++;
+                      return answer;
+                    },
+                    checkout: (context, price, tierId) async {
+                      run.yearlyCheckouts.add(price);
+                      return outcomes.isEmpty ? after : outcomes.removeAt(0);
+                    },
+                    newOwnerCheckout: (context, offer) async {
+                      run.newOwnerCheckouts.add(offer);
+                      return after;
+                    },
+                  ),
+                ),
+              );
+            },
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    ),
+    brightness: brightness,
+    includeDefaultProviders: false,
+    providers: [
+      ChangeNotifierProvider<UsageProvider>.value(value: _Usage()),
+      ChangeNotifierProvider<AuthenticationProvider>.value(value: _Auth()),
+    ],
+  );
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('trial_paywall_cta')));
+  await tester.pumpAndSettle();
+  return run;
+}
+
+void main() {
+  late _Events analytics;
+  late List<String> exposed;
+
+  setUpAll(loadFonts);
+
+  setUp(() async {
+    AnalyticsManager.resetForTesting();
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    analytics = _Events();
+    AnalyticsManager.configure(analytics);
+    await AnalyticsManager.init();
+    exposed = [];
+    PaywallDeclineExperiment.debugRecordExposure = (key, variant) {
+      expect(key, 'paywall-decline-offer');
+      exposed.add(variant);
+      return true;
+    };
+  });
+
+  tearDown(() {
+    PaywallDeclineExperiment.debugRecordExposure = null;
+    AnalyticsManager.resetForTesting();
+  });
+
+  Future<List<String>> exposures(WidgetTester tester) async => exposed;
+
+  Future<List<String>> declineEvents(WidgetTester tester) async {
+    await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+    return analytics.named('Paywall Decline Offer');
+  }
+
+  testWidgets('control: the shipped monthly sheet, with its exposure', (tester) async {
+    final run = await _open(tester, answer: _control);
+    expect(run.asked, 1);
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsOneWidget);
+    await captureRenderFrame(tester, 'paywall-decline-a-control');
+
+    await tester.tap(find.byKey(const Key('trial_paywall_monthly_offer_decline')));
+    await tester.pumpAndSettle();
+    expect(await exposures(tester), ['control']);
+    expect(await declineEvents(tester), ['Paywall Decline Offer Shown', 'Paywall Decline Offer Dismissed']);
+    expect(analytics.named('Paywall Monthly Fallback'),
+        ['Paywall Monthly Fallback Shown', 'Paywall Monthly Fallback Dismissed']);
+    expect(PaywallDeclineExperiment.takeArmOfferShown(), isFalse, reason: 'control keeps the downsell after it');
+  });
+
+  testWidgets('not in the test: the shipped monthly sheet and no exposure', (tester) async {
+    await _open(tester, answer: const PaywallDeclineOffer());
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsOneWidget);
+    expect(await exposures(tester), isEmpty);
+    expect(await declineEvents(tester), isEmpty);
+  });
+
+  testWidgets('a failed read is the shipped monthly sheet and no exposure', (tester) async {
+    await _open(tester, answer: null);
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsOneWidget);
+    expect(await exposures(tester), isEmpty);
+  });
+
+  testWidgets('long trial: the yearly plan with 30 days free, bought through the yearly checkout', (tester) async {
+    final run = await _open(tester, answer: _longTrial);
+    expect(find.byType(TrialUpsellContent), findsOneWidget);
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsNothing, reason: 'replaces monthly');
+    await captureRenderFrame(tester, 'paywall-decline-b-long-trial');
+
+    await tester.tap(find.byKey(const Key('trial_upsell_claim')));
+    await tester.pumpAndSettle();
+    expect(run.yearlyCheckouts, [_offer.yearly, _offer.yearly]);
+    expect(run.closed, isTrue, reason: 'a purchase closes the paywall');
+    expect(await exposures(tester), ['long_trial']);
+    expect(await declineEvents(tester), ['Paywall Decline Offer Shown', 'Paywall Decline Offer Accepted']);
+    expect(analytics.named('Trial Upsell'), isEmpty, reason: 'the downsell events stay the downsell\'s');
+    expect(analytics.named('Paywall Monthly Fallback'), isEmpty);
+  });
+
+  testWidgets('long trial declined: the onboarding downsell does not follow it', (tester) async {
+    await _open(tester, answer: _longTrial);
+    await tester.tap(find.byKey(const Key('trial_upsell_decline')));
+    await tester.pumpAndSettle();
+    expect(await declineEvents(tester), ['Paywall Decline Offer Shown', 'Paywall Decline Offer Dismissed']);
+    expect(PaywallDeclineExperiment.takeArmOfferShown(), isTrue);
+    expect(PaywallDeclineExperiment.takeArmOfferShown(), isFalse, reason: 'consumed once');
+  });
+
+  testWidgets('first year: the new-owner sheet and its own checkout', (tester) async {
+    final run = await _open(tester, answer: _firstYear);
+    expect(find.byType(NewOwnerOfferSheet), findsOneWidget);
+    expect(find.byKey(const Key('new_owner_offer_price')), findsOneWidget);
+    await captureRenderFrame(tester, 'paywall-decline-c-first-year-199');
+
+    await tester.tap(find.byKey(const Key('new_owner_offer_accept')));
+    await tester.pumpAndSettle();
+    expect(run.newOwnerCheckouts.single.promotionCode, 'new_owner_offer');
+    expect(run.yearlyCheckouts, [_offer.yearly], reason: 'only the first yearly checkout');
+    expect(run.closed, isTrue);
+    expect(await exposures(tester), ['first_year_199']);
+    expect(await declineEvents(tester), ['Paywall Decline Offer Shown', 'Paywall Decline Offer Accepted']);
+  });
+
+  testWidgets('first year after the window closed: still exposed, the shipped monthly sheet', (tester) async {
+    await _open(
+      tester,
+      answer: PaywallDeclineOffer(arm: PaywallDeclineArm.firstYear, newOwnerOffer: _window(NewOwnerOfferState.expired)),
+    );
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsOneWidget);
+    expect(await exposures(tester), ['first_year_199']);
+    expect(await declineEvents(tester), isEmpty);
+  });
+
+  testWidgets('an arm this build cannot show is the shipped sheet with no exposure', (tester) async {
+    await _open(tester, answer: const PaywallDeclineOffer(arm: PaywallDeclineArm.longTrial, trialDays: 14));
+    expect(find.byKey(const Key('trial_paywall_monthly_offer_accept')), findsOneWidget);
+    expect(await exposures(tester), isEmpty);
+  });
+
+  test('the server answer parses, and anything unknown is not in the test', () {
+    final parsed = PaywallDeclineOffer.fromJson(const {
+      'experiment': 'paywall-decline-offer',
+      'arm': 'first_year_199',
+      'new_owner_offer': {
+        'state': 'open',
+        'expires_at': 1765879200,
+        'regular_amount': 26991,
+        'offer_amount': 19900,
+        'currency': 'usd',
+        'promotion_code': 'new_owner_offer',
+        'price_id': 'price_year',
+      },
+    });
+    expect(parsed.arm, PaywallDeclineArm.firstYear);
+    expect(parsed.newOwnerOffer?.state, NewOwnerOfferState.open);
+    expect(PaywallDeclineOffer.fromJson(const {'arm': 'long_trial', 'trial_days': 30}).trialDays, 30);
+    expect(PaywallDeclineOffer.fromJson(const {'arm': 'half_price'}).arm, isNull);
+    expect(PaywallDeclineOffer.fromJson(const {'experiment': 'paywall-decline-offer'}).arm, isNull);
+  });
+
+  test('the onboarding downsell sheet keeps its 30 days', () {
+    expect(TrialUpsellSheet.trialDays, 30);
+  });
+}

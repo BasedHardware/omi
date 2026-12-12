@@ -1,0 +1,40 @@
+# Renders nothing unless enabled. Enabled, it renders a Deployment at `replicas` (0 by
+# default), its KSA and PodMonitoring, and no Service: nothing routes sockets to it.
+enabled: false
+environment: dev
+image:
+  digest: ""
+replicas: 0
+# shadow: every port uses its counting adapter (no egress). serve is refused by the binary
+# while any port lacks a production adapter (cmd/pushd/README.md).
+mode: shadow
+# fixed: shadow settings below, no store reads. live: Python's Redis keys and Firestore
+# documents once per socket; needs redisSecret and firestoreServiceAccount.
+settings: fixed
+shadowSettings:
+  audioApps: false
+  webhookSeconds: ""
+# A Secret with REDIS_DB_HOST, REDIS_DB_PORT and REDIS_DB_PASSWORD, required for live settings.
+redisSecret: ""
+# Workload Identity GSA for read-only Firestore, required for live settings.
+firestoreServiceAccount: ""
+# Empty uses the default database. Set a verified named database in prod only.
+firestoreDatabaseId: ""
+maxSessions: 1000
+maxFrameBytes: 4194304
+receiveTimeoutSeconds: 300
+# SIGTERM: readiness fails at once (the preStop hook already flipped it), open sockets get
+# shutdownGraceSeconds to move, are closed 1012, their queues get drainTimeoutSeconds and
+# finalizations finalizeTimeoutSeconds. terminationGracePeriodSeconds is derived from these.
+shutdownGraceSeconds: 10
+drainTimeoutSeconds: 30
+finalizeTimeoutSeconds: 30
+podMonitoring:
+  enabled: true
+# Sized from the measured 34 KiB heap per live socket with audio flowing
+# (TestHundredsOfSessionsFitTheMemoryBudget): 1000 sockets ≈ 34 MiB plus the Go runtime.
+# The limit leaves room for users with audio apps, whose optional audio may buffer up to
+# 8 MiB per socket. Confirm with the shadow load test before any canary.
+resources:
+  requests: {cpu: 250m, memory: 128Mi}
+  limits: {memory: 512Mi}

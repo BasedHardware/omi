@@ -49,7 +49,6 @@ from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
 from utils.batch_pipeline.projection_parts import split_result, bounded_projection_words
 from utils.batch_pipeline.projection_segments import projection_segments
-from utils.conversations.final_pass_assignment import assign_words
 from utils.conversations.final_pass_errors import error_details
 from utils.conversations import final_pass_split as splitting
 from utils.conversations.final_pass_dependencies import transient_cause
@@ -474,22 +473,22 @@ def decode_unit_evidence(
             reconstructed = {}
             local, mapped, output = None, None, None
             for part, output in parts:
-                segments = projection_segments(part, binding, output, batch_segment_id=unit, policy=policy)
+                mapped = {}
+                segments = projection_segments(
+                    part, binding, output, batch_segment_id=unit, policy=policy, owners=mapped
+                )
                 reconstructed.update((s.id, s) for s in segments)
                 # Projection uses the decoded result clock, which may differ
                 # from admitted metadata by the worker's decode tolerance.
                 local = bounded_projection_words(output['words'], float(output['audio_seconds']))
-                mapped = assign_words(
-                    local, [dict(start=s.start, end=s.end, speaker=s.id) for s in segments if s.end > s.start]
-                )
-                projection_voices = {s.id: s.speaker for s in segments}
-                for word in mapped:
-                    if word['speaker'] is not None and word['timestamp'][1] > word['timestamp'][0]:
+                for index, owner in mapped.items():
+                    word, segment = local[index], segments[owner]
+                    if word['timestamp'][1] > word['timestamp'][0]:
                         words.append(
                             dict(
                                 text=word['word'],
-                                segment_id=word['speaker'],
-                                projection_speaker=(unit, projection_voices[word['speaker']]),
+                                segment_id=segment.id,
+                                projection_speaker=(unit, segment.speaker),
                                 timestamp=[t + (part.capture_at - item.capture_at) for t in word['timestamp']],
                             )
                         )

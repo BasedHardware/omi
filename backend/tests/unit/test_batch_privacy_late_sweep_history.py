@@ -10,6 +10,7 @@ from database import batch_privacy_late_sweeps as late_sweeps
 
 COMMIT = datetime(2026, 11, 30, 12, 17, 44, 269644, tzinfo=timezone.utc)
 MINUTE = datetime(2026, 11, 30, 12, 18, tzinfo=timezone.utc)
+ERASURE_ON = '{"bpp_late_erasure_execute":100}'
 
 
 class _Client:
@@ -185,12 +186,12 @@ def test_proof_stage_drains_past_the_destructive_cap(monkeypatch):
     ready = [_Intent({'execute_at': COMMIT}) for _ in range(4)]
     ran = []
 
-    def due_jobs(*, now, limit, execution=False, firestore_client=None):
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
         return (ready if execution else proofs)[:limit]
 
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
     monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'superseded')
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), proof_limit=50)
     # The execution pass, then nine proofs; the proof-listed execute row is left to execution.
@@ -204,7 +205,7 @@ def test_proof_stage_stops_at_its_budget(monkeypatch):
     monkeypatch.setattr(late_sweeps, '_clock', lambda: next(clock))
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [] if kwargs.get('execution') else proofs)
     monkeypatch.setattr(late_sweeps, '_run', lambda *_args: 'superseded')
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: False)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *_args: None)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), budget_seconds=2)
     assert counts == {'superseded': 2}
@@ -232,7 +233,7 @@ def test_whole_minute_accept_supersedes_and_deletes_the_intent(monkeypatch):
     )
     reads = _history(monkeypatch, minute, _snap({'data_protection_level': 'standard'}))
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [] if kwargs.get('execution') else [intent])
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: False)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert counts == {'superseded': 1}
     assert intent.updates == ['deleted']
@@ -278,7 +279,7 @@ def test_execution_continues_an_intent_within_its_budget(monkeypatch):
     outcomes = iter(['progress', 'progress', 'completed'])
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [intent] if kwargs.get('execution') else [])
     monkeypatch.setattr(late_sweeps, '_run', lambda *_args: next(outcomes))
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert counts == {'progress': 2, 'completed': 1}
 
@@ -289,7 +290,7 @@ def test_execution_stops_continuing_at_its_budget(monkeypatch):
     monkeypatch.setattr(late_sweeps, '_clock', lambda: next(clock))
     monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: [intent] if kwargs.get('execution') else [])
     monkeypatch.setattr(late_sweeps, '_run', lambda *_args: 'progress')
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     counts = late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), execute_budget_seconds=5)
     assert counts == {'progress': 2}
 
@@ -298,17 +299,147 @@ def test_execution_can_be_restricted_to_account_deletions(monkeypatch):
     rows = [_Intent({'reason': reason, 'execute_at': COMMIT}) for reason in ('recording_policy', 'account_deleted')]
     ran, limits = [], []
 
-    def due_jobs(*, now, limit, execution=False, firestore_client=None):
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
         limits.append((execution, limit))
         return rows if execution else []
 
     monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
     monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
     monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda _name: True)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
     late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
     assert ran == [rows[1]]
     assert (True, late_sweeps.RESTRICTED_EXECUTE_SCAN) in limits
+
+
+def _owners(share):
+    """Two owner ids on either side of ``share`` for the execute lever's stable uid cohort."""
+    inside = outside = None
+    for n in range(10_000):
+        uid = f'owner-{n}'
+        if late_sweeps.lever_enabled(late_sweeps.EXECUTE_LEVER, uid):
+            inside = inside or uid
+        else:
+            outside = outside or uid
+        if inside and outside:
+            return inside, outside
+    raise AssertionError('no split')
+
+
+def test_partial_share_executes_only_its_owners(monkeypatch):
+    # SCA-6348 ramp: a share between 0 and 100 selects owners by a stable uid hash.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":10}')
+    inside, outside = _owners(10)
+    rows = [_Intent({'uid': uid, 'reason': 'account_deleted', 'execute_at': COMMIT}) for uid in (outside, inside)]
+    ran, run = [], late_sweeps._run
+    monkeypatch.setattr(late_sweeps, 'due_jobs', lambda **kwargs: rows if kwargs.get('execution') else [])
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), limit=1)
+    # The skipped owner does not use the one execution slot.
+    assert ran == [rows[1]]
+    # A continuation or re-drive for an owner outside the share pauses before any read.
+    paused = _Intent(
+        {'uid': outside, 'reason': 'account_deleted', 'conversation_id': '', 'changed_at': COMMIT, 'execute_at': COMMIT}
+    )
+    assert run(_Client(), paused, COMMIT + timedelta(days=1)) == 'paused'
+
+
+def test_filtered_execution_pages_past_a_skipped_head(monkeypatch):
+    # 500 recording rows at the head no longer hide the deleted-account row behind them.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
+    size = late_sweeps.RESTRICTED_EXECUTE_SCAN
+    head = [_Intent({'uid': 'u', 'reason': 'recording_policy', 'execute_at': COMMIT}) for _ in range(size)]
+    wanted = _Intent({'uid': 'u', 'reason': 'account_deleted', 'execute_at': COMMIT})
+    for index, event in enumerate(head):
+        event.id = f'a-skipped-{index:04d}'
+    wanted.id = 'z-admitted'
+    rows = head + [wanted]
+    ran = []
+
+    def cursor_key(event):
+        return event.to_dict()['execute_at'], event.id
+
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
+        if not execution:
+            return []
+        assert limit == size
+        remaining = sorted(rows, key=cursor_key)
+        if after is not None:
+            cursor = cursor_key(after)
+            remaining = [event for event in remaining if cursor_key(event) > cursor]
+        return remaining[:limit]
+
+    monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
+    monkeypatch.setattr(late_sweeps, '_run', lambda _client, event, _now: ran.append(event) or 'completed')
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert ran == [wanted]
+
+
+def test_filtered_execution_scan_is_bounded(monkeypatch):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', 'account_deleted')
+    calls = []
+
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
+        if not execution:
+            return []
+        calls.append(after)
+        return [_Intent({'uid': 'u', 'reason': 'recording_policy', 'execute_at': COMMIT}) for _ in range(limit)]
+
+    monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
+    monkeypatch.setattr(late_sweeps, '_run', lambda *_args: pytest.fail('nothing is admitted'))
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client())
+    assert len(calls) == late_sweeps.RESTRICTED_EXECUTE_PAGES
+
+
+@pytest.mark.parametrize(
+    'levers,reasons,scan',
+    [
+        ('{"bpp_late_erasure_execute":100}', None, 3),
+        ('{"bpp_late_erasure_execute":10}', None, late_sweeps.RESTRICTED_EXECUTE_SCAN),
+        ('{"bpp_late_erasure_execute":100}', 'account_deleted', late_sweeps.RESTRICTED_EXECUTE_SCAN),
+    ],
+)
+def test_execution_scan_widens_only_when_filtered(monkeypatch, levers, reasons, scan):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', levers)
+    if reasons:
+        monkeypatch.setenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', reasons)
+    else:
+        monkeypatch.delenv('BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS', raising=False)
+    limits = []
+
+    def due_jobs(*, now, limit, execution=False, firestore_client=None, after=None):
+        if execution:
+            limits.append(limit)
+        return []
+
+    monkeypatch.setattr(late_sweeps, 'due_jobs', due_jobs)
+    late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client(), limit=3)
+    assert limits == [scan]
+
+
+@pytest.mark.parametrize('levers', ['{}', '{"bpp_late_erasure_execute":0}'])
+def test_closed_lever_skips_the_execution_scan(monkeypatch, levers):
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', levers)
+    monkeypatch.setattr(
+        late_sweeps,
+        'due_jobs',
+        lambda **kwargs: pytest.fail('no execution scan') if kwargs.get('execution') else [],
+    )
+    assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=_Client()) == {}
+
+
+def test_partial_share_keeps_the_delayed_conversation_purge_closed(monkeypatch):
+    # The conversation purge checks the lever without an owner key, so only 100 opens it.
+    from database import conversation_batch_purge_jobs as purge_jobs
+    from utils.conversations import deletion_batch_purge
+
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":99}')
+    assert purge_jobs.lever_enabled(late_sweeps.EXECUTE_LEVER) is False
+    assert deletion_batch_purge.lever_enabled(late_sweeps.EXECUTE_LEVER) is False
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', ERASURE_ON)
+    assert purge_jobs.lever_enabled(late_sweeps.EXECUTE_LEVER) is True
 
 
 class _Query:

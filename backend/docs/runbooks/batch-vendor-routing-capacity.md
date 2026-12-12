@@ -405,8 +405,8 @@ concurrency, then Soniox answered 429s).
 **Production values (target until applied; 2026-12-01).** The prod overlay
 sets `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS=600` and
 `BATCH_VENDOR_HEALTH_THRESHOLDS={"vendors":{"modulate":{"max_in_flight":64},"soniox":{"max_in_flight":20}}}`
-on backend-sync, backend-sync-backfill and backend-integration
-(backend-projection-pump inherits). Until that train serves, production runs
+on backend-sync, backend-sync-backfill and backend-integration.
+Until that train serves, production runs
 the code defaults: 1200 s, 16 Modulate and 6 Soniox slots. Why, limits and
 rollback:
 [change note](../listen_pusher_pipeline/changes/2026-12-01-batch-vendor-overflow-ten-minutes.md).
@@ -444,7 +444,12 @@ reads saturated from a 10-minute backlog and stops below 5 minutes.
   every provider-stt delivery and by the `enrichment-maintenance` sweep (every
   2 min, the bootstrap). A pass reads 3 indexed queries of at most 40 rows when
   something has aged, 3 reads when nothing has, and nothing when no vendor has
-  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`.
+  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`
+  (`settled=` and `deferred=` follow). `deferred` counts privacy-blocked rows the
+  fence-exempt `defer_privacy_blocked_overflow` took out of the scan: it changes
+  `overflow_due_at` only, for `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (900 s; 0 turns
+  it and the record drainer's defer off). See
+  `docs/listen_pusher_pipeline/changes/2026-12-09-overflow-pump-privacy-defer.md`.
 - **Vendor slots.** Each vendor has a fleet-wide in-flight bound, a Redis
   sorted set `vh:v1:<service>:inflight` (600 s lease per unit). The pump takes
   the slot before its move; the provider stage takes or renews it at the mint
@@ -493,7 +498,10 @@ one oldest-first rule).
   public eval (FLEURS, 12 languages, and ASCEND code-switch), Soniox beat Velma on every language except
   English, where they tie.
 - Soniox is a primary (`failover_only: false`), with no daily cap or monthly budget. The
-  `omi-batch-soniox-daily-hours` page fires above 1,500 audio-h in 24 h. Because Soniox is a primary in the
+  `omi-batch-soniox-hours-warning` agent rule fires above 900 audio-h in 24 h ($108 at list).
+  It stays muted for humans. Compare the admitted language buckets, overflow and Modulate health.
+  The separate `omi-batch-soniox-daily-hours` human page fires above 1,500 audio-h in 24 h.
+  Both rules require five minutes above threshold. Because Soniox is a primary in the
   English row too, waiting English moves to Soniox's slots when Modulate is down instead of waiting.
   A Soniox outage starts unsupported languages on Modulate.
 - Modulate carries a `daily_audio_hours_cap` of 5,000 (3,000 from lead2, Luna

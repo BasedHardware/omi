@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -76,6 +76,8 @@ def store_calendar_meeting(
     )
     meeting_dict = meeting_context.model_dump()
     meeting_dict['end_time'] = end_utc
+    # An event the device dropped and later restored is live again.
+    meeting_dict['removed_at'] = None
     try:
         existing_meeting_id = calendar_db.get_meeting_id_by_calendar_event(
             uid, request.calendar_event_id, request.calendar_source
@@ -94,6 +96,45 @@ def store_calendar_meeting(
             headers={'Retry-After': '1'},
         ) from exc
     return StoreMeetingResponse(meeting_id=meeting_id, calendar_event_id=request.calendar_event_id)
+
+
+DEVICE_CALENDAR_SOURCES = frozenset({'ios_calendar', 'android_calendar'})
+_RECONCILE_MAX_WINDOW = timedelta(days=31)
+
+
+class ReconcileDeviceMeetingsRequest(BaseModel):
+    """The device's complete event-ID snapshot for one sync window."""
+
+    calendar_source: str
+    window_start: datetime
+    window_end: datetime
+    live_event_ids: List[str] = Field(default_factory=list, max_length=5000)
+
+
+class ReconcileDeviceMeetingsResponse(BaseModel):
+    removed: int
+
+
+@router.post('/v1/calendar/meetings/reconcile', response_model=ReconcileDeviceMeetingsResponse, tags=['calendar'])
+def reconcile_device_calendar_meetings(
+    request: ReconcileDeviceMeetingsRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+):
+    """Tombstone future device-calendar meetings the phone no longer has (deleted, canceled or deselected).
+
+    Only future meetings are touched, so past meetings linked to conversations stay as they were.
+    """
+    if request.calendar_source not in DEVICE_CALENDAR_SOURCES:
+        raise HTTPException(status_code=422, detail="calendar_source must be a device calendar")
+    now = datetime.now(timezone.utc)
+    start = max(_to_utc(request.window_start), now)
+    end = min(_to_utc(request.window_end), now + _RECONCILE_MAX_WINDOW)
+    if end <= start:
+        return ReconcileDeviceMeetingsResponse(removed=0)
+    removed = calendar_db.mark_device_meetings_removed(
+        uid, request.calendar_source, start, end, set(request.live_event_ids), now
+    )
+    return ReconcileDeviceMeetingsResponse(removed=removed)
 
 
 @router.get('/v1/calendar/meetings/{meeting_id}', response_model=CalendarMeetingContext, tags=['calendar'])
@@ -132,6 +173,7 @@ def list_calendar_meetings(
 ):
     """List calendar meetings within a date range"""
     meetings = calendar_db.list_meetings(uid, start_date=start_date, end_date=end_date, limit=limit)
+    meetings = [meeting for meeting in meetings if not meeting.get('removed_at')]
     # Skip any malformed stored meeting rather than 500 the whole list, so one bad
     # record cannot hide every other meeting the user has. Log a safe identifier plus
     # the exception class only: a ValidationError's str() renders the field input_value,

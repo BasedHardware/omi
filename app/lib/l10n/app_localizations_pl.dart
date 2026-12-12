@@ -14662,6 +14662,16 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String yearlySwitchFirstYearHeadline(String monthly) {
+    return 'Rocznie: $monthly/mies. w pierwszym roku';
+  }
+
+  @override
+  String yearlySwitchFirstYearBilled(String price, String yearly) {
+    return 'Płatne rocznie: $price za pierwszy rok, potem $yearly rocznie';
+  }
+
+  @override
   String get yearlySwitchHomeSubtitle => 'Ten sam plan, płatność raz w roku';
 
   @override
@@ -14673,10 +14683,23 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String get yearlySwitchFirstYearLabel => 'Pierwszy rok';
+
+  @override
+  String yearlySwitchFirstYearValue(String monthly, String price) {
+    return '$monthly/mies., $price rocznie';
+  }
+
+  @override
   String get yearlySwitchDueToday => 'Do zapłaty dziś';
 
   @override
   String get yearlySwitchRenews => 'Odnowienie';
+
+  @override
+  String yearlySwitchRenewsAt(String date, String price) {
+    return '$date za $price';
+  }
 
   @override
   String get yearlySwitchCreditNote => 'Zawiera kredyt za resztę tego miesiąca.';
@@ -15639,6 +15662,12 @@ class AppLocalizationsPl extends AppLocalizations {
   String get shopOrderPlacedCheckEmail => 'Zamówienie złożone. Potwierdzenie znajdziesz w e-mailu.';
 
   @override
+  String get prepaidCodeOnlyEntry => 'Zrealizuj kod przedpłacony';
+
+  @override
+  String get prepaidCodeOnlyDiscountError => 'Tutaj można zrealizować tylko kody w całości opłacone z góry.';
+
+  @override
   String get prepaidCodeEntry => 'Masz kod?';
 
   @override
@@ -16074,7 +16103,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get homeLockedSubtitle => 'Bezpiecznie przechowywane · odblokuj, aby przeczytać';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Bezpiecznie przechowywane do odnowienia limitu';
+  String get homeLockedSubtitleNoPlans => 'Bezpiecznie zapisane · przejdź na wyższy plan, aby przetworzyć';
 
   @override
   String get homeTakingLonger => 'Trwa to dłużej niż zwykle';
@@ -16305,7 +16334,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie.';
+      'Urządzenia już skonfigurowane na tym telefonie znajdują się na liście powyżej i nie pojawią się podczas parowania nowego urządzenia. Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj.';
 
   @override
   String get voiceSetupTitle => 'Naucz Omi rozpoznawać głosy';
@@ -16479,6 +16508,18 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String get heldAudioWaitingTitle => 'Oczekuje na przetworzenie';
+
+  @override
+  String get heldAudioWaitingStatus => 'Oczekuje na przetworzenie';
+
+  @override
+  String get heldAudioKeptNotice => 'Zapisane na Twoim telefonie. Nasze serwery przechowują je przez 60 dni.';
+
+  @override
+  String get heldAudioUpgradeToProcess => 'Ulepsz, aby przetworzyć teraz';
+
+  @override
   String get cloudHeldAudioBody =>
       'Przetwarzanie teraz zużyje minuty z tego miesiąca, zaczynając od najnowszych nagrań.';
 
@@ -16502,16 +16543,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get heldProcessNothingWaiting => 'Nie ma nic do przetworzenia';
 
   @override
-  String get onTheWayCloudHeldTitle => 'Oczekiwanie na odnowienie minut';
-
-  @override
   String cloudHeldAudioStatus(String date) {
     return 'Bezpłatne przetwarzanie po odnowieniu minut $date';
-  }
-
-  @override
-  String heldProcessesFreeAfter(String date) {
-    return 'Bezpłatne przetwarzanie po $date';
   }
 
   @override
@@ -17199,4 +17232,121 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get homeSampleConversationLine3 =>
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
+
+  @override
+  String get phoneOnlyDownloadAll => 'Pobierz wszystkie';
+
+  @override
+  String get captureCheckSttKey => 'Sprawdź klucz API';
+
+  @override
+  String get captureSttAudioRefused => 'Część audio bez transkrypcji';
+
+  @override
+  String get capturePhoneWarm => 'Telefon się grzeje, pauza';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Zyskaj $days dni więcej za darmo. Twój okres próbny trwa teraz do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Zyskaj $days dni więcej za darmo';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gotowe. Twój darmowy okres próbny trwa teraz do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mies. przez pierwszy rok';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mies. przez kolejny rok';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Płatność raz w roku: $amount dnia $date, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Twój plan zmienia się na roczny. Płatność raz w roku: $amount dnia $date, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Zostań za $price/mies.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gotowe. Pobierzemy $amount dnia $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount zostanie pobrane $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To $price/mies. przez rok, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Twój plan zmienia się na roczny. To $price/mies. przez rok, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Zachowaj mój plan';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendarz urządzenia';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synchronizuj kalendarze z tego urządzenia na potrzeby notatek ze spotkań i czatu.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Dostęp do kalendarza jest wyłączony. Włącz go w Ustawieniach.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Brak kalendarzy na tym urządzeniu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tym urządzeniu';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendarz został zsynchronizowany';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez darmowego okresu próbnego';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, płatne od dziś';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Oto co dostajesz z Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Twoje audio jest zapisane na tym telefonie. Omi będzie nadal próbować przesłać je automatycznie.';
+
+  @override
+  String get syncBackupChecking => 'Omi sprawdza, czy serwer odebrał całe audio nagrane na żywo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Spowoduje to usunięcie wszystkich $count plików audio w tym nagraniu.';
+  }
 }

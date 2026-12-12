@@ -1,0 +1,215 @@
+"""One bounded attribution per final POST answer on the sync upload routes (SCA-3376 PR-0).
+
+``POST /v2/sync-local-files`` answered about 2.25M HTTP 503s on 2026-12-09, and
+only about 9-11% of them carried a ``sync_upload_refused`` designed-refusal
+record (ro-prod request logs vs stdout, 2026-12-10T03:00-03:02Z: 2,666 503s,
+243 records). The remaining 503s carry no reason, so neither the refusal loop
+nor its Firestore cost can be attributed. SCA-7276 already names every final
+503 on ``/v2/capture-receipts/upload`` with a stdout line; this module covers
+both upload paths with counters instead (no per-request log line).
+
+``utils.multipart.MultipartMaxPartSizeRoute`` wraps each POST on these routes
+(multipart parsing, dependencies, decorators and handler) and calls
+:func:`observe` once with the object that became the answer, returned or
+raised. Two counters result:
+
+- ``omi_sync_upload_responses_total{route,status,reason,branch,memo}``: every
+  application-handled answer exactly once. ``reason`` comes from, in order, the
+  bounded marker that ``capture_receipt_telemetry.mark`` put on the answer, the
+  JSON body's bounded ``code`` field, and otherwise ``unknown``.
+- ``omi_sync_upload_firestore_reads_total{route,status,reason}``: the billed
+  Firestore reads the request made before answering, from the request-scoped
+  read trace (``utils.observability.firestore_request_reads``). Reads by
+  background work after the answer are not included.
+
+Reconcile the response counter against unsampled Cloud Run ``request_count``
+for the same route and window; a gap is an answer produced outside the app
+(platform, proxy). Only bounded tokens reach a label: no uid, id, header, body
+text or audio. ``SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED`` (ops kill, default
+on) turns both counters and the read trace off.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+from prometheus_client import Counter
+
+from utils.observability.firestore_request_reads import (
+    RequestReadTrace,
+    bind_request_read_trace,
+    reset_request_read_trace,
+)
+from utils.sync.capture_receipt_telemetry import MARKER_ATTR, UNKNOWN, bounded
+
+SWITCH = 'SYNC_UPLOAD_RESPONSE_ATTRIBUTION_ENABLED'
+ROUTES = frozenset({'/v2/sync-local-files', '/v2/capture-receipts/upload'})
+_OFF = frozenset({'false', '0', 'off', 'no'})
+# Exact statuses the upload routes answer by design; anything else folds to its class.
+_STATUSES = frozenset({200, 202, 204, 400, 401, 403, 404, 409, 410, 413, 415, 422, 429, 500, 502, 503, 504})
+# A JSON body larger than this is never a refusal; do not parse it for a code.
+_MAX_CODE_BODY = 4096
+# Fixed label set for body codes: the typed answers these routes produce today. Any other
+# code is counted as ``unknown`` on branch ``body_code_unlisted`` so it can be added here.
+BODY_CODES = frozenset(
+    {
+        'audio_decode_failed',
+        'backfill_capacity',
+        'backfill_lookback_exceeded',
+        'capture_clock_identity_required',
+        'capture_manifest_mismatch',
+        'dispatch_hold',
+        'end_checkpoint_owner_mismatch',
+        'fair_use_restricted',
+        'invalid_capture_time',
+        'invalid_file',
+        'malformed_multipart',
+        'record_capture_byok_conflict',
+        'record_capture_pending',
+        'record_capture_privacy_blocked',
+        'sync_batch_privacy_blocked',
+        'sync_batch_unavailable',
+        'sync_content_in_progress',
+        'sync_content_retry_later',
+        'sync_dispatch_unavailable',
+        'sync_job_cancel_disabled',
+        'sync_ledger_fence_cutover',
+        'sync_repair_bundle_changed',
+        'sync_v1_retired',
+        'too_large',
+        'too_many_parts',
+    }
+)
+
+# The whole reason label vocabulary: typed body codes, the live record-wait reasons
+# (``live_upload.RecordUploadWait``, pinned by a test), the marked limiter and custody
+# exits, and the fallbacks. ``bounded_reason`` folds anything else to ``unknown``.
+REASONS = BODY_CODES | frozenset(
+    {
+        'accepted',
+        'alias_conflict',
+        'alias_write_failed',
+        'artifact_lookup_failed',
+        'audio_coverage_unproven',
+        'content_receipt_conflict',
+        'coverage_check_failed',
+        'coverage_limiter_unavailable',
+        'custody_begin_unavailable',
+        'custody_finish_unavailable',
+        'custody_not_durable',
+        'owner_claim_raced',
+        'owner_context_mismatch',
+        'receipt_status_missing',
+        'receipt_status_read_failed',
+        'record_jobs_missing',
+        'reservation_pending',
+        'target_unresolved',
+        UNKNOWN,
+    }
+)
+
+
+def bounded_reason(token: object) -> str:
+    """Closed reason vocabulary: a member of ``REASONS``, else ``unknown``."""
+    return token if isinstance(token, str) and token in REASONS else UNKNOWN
+
+
+RESPONSES = Counter(
+    'omi_sync_upload_responses_total',
+    'Final answers on the sync upload POST routes, one per request, by bounded reason (SCA-3376)',
+    ('route', 'status', 'reason', 'branch', 'memo'),
+)
+FIRESTORE_READS = Counter(
+    'omi_sync_upload_firestore_reads_total',
+    'Billed Firestore reads made before the final answer on the sync upload POST routes (SCA-3376)',
+    ('route', 'status', 'reason'),
+)
+
+
+def enabled() -> bool:
+    """Ops kill switch, on unless explicitly off. Read per request."""
+    return os.getenv(SWITCH, 'true').strip().lower() not in _OFF
+
+
+def _status(answer: Any) -> str:
+    status = getattr(answer, 'status_code', None)
+    if not isinstance(status, int):
+        return 'exception'  # not an HTTP answer: the server turns it into a 500
+    if status in _STATUSES:
+        return str(status)
+    return f'{status // 100}xx' if 100 <= status < 600 else 'other'
+
+
+def _body_code(answer: Any) -> str | None:
+    body = getattr(answer, 'body', None)
+    if not isinstance(body, (bytes, bytearray)) or not body or len(body) > _MAX_CODE_BODY:
+        return None
+    try:
+        payload = json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    code = payload.get('code') if isinstance(payload, dict) else None
+    token = bounded(code)
+    return None if token == UNKNOWN else token
+
+
+def attribute(answer: Any) -> tuple[str, str, str, str]:
+    """``(status, reason, branch, memo)`` for the final answer; never raises."""
+    try:
+        status = _status(answer)
+        marker = getattr(answer, MARKER_ATTR, None)
+        if isinstance(marker, tuple) and len(marker) == 3:
+            return (status, *(bounded(token) for token in marker))  # type: ignore[return-value]
+        if status.startswith('2'):
+            return status, 'accepted', '-', '-'
+        code = _body_code(answer)
+        if code is not None:
+            return (
+                (status, code, 'body_code', '-') if code in BODY_CODES else (status, UNKNOWN, 'body_code_unlisted', '-')
+            )
+        branch = 'http_exception' if hasattr(answer, 'detail') else 'unmarked'
+        return status, UNKNOWN, branch, '-'
+    except Exception:  # noqa: BLE001 - attribution must never change the answer
+        return 'other', UNKNOWN, 'attribution_error', '-'
+
+
+@dataclass
+class Observation:
+    route: str
+    trace: RequestReadTrace
+    token: Any
+    done: bool = False
+
+    def finish(self, answer: Any) -> None:
+        """Count ``answer`` once and close the read trace. Never raises."""
+        if self.done:
+            return
+        self.done = True
+        try:
+            with self.trace.lock:
+                self.trace.closed = True
+                reads = self.trace.reads
+        except Exception:  # noqa: BLE001
+            reads = 0
+        try:
+            reset_request_read_trace(self.token)
+        except Exception:  # noqa: BLE001 - a different context (task switch) keeps the trace closed
+            pass
+        try:
+            status, reason, branch, memo = attribute(answer)
+            RESPONSES.labels(
+                route=self.route, status=status, reason=bounded_reason(reason), branch=branch, memo=memo
+            ).inc()
+            if reads:
+                FIRESTORE_READS.labels(route=self.route, status=status, reason=bounded_reason(reason)).inc(reads)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def begin(route: str) -> Observation:
+    """Bind a fresh request read trace for this answer."""
+    trace = RequestReadTrace()
+    return Observation(route=route, trace=trace, token=bind_request_read_trace(trace))

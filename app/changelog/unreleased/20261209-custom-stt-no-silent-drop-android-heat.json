@@ -1,0 +1,3 @@
+{
+  "change": "Your own speech-to-text service no longer loses audio silently when a request fails, and on-device transcription now eases off when your phone gets hot"
+}

@@ -270,3 +270,6 @@ Duration? customSttBufferingFor(Object? socket, [DateTime? now]) {
   final since = customSttPollingSocket(socket)?.bufferingSince;
   return since == null ? null : (now ?? DateTime.now()).difference(since);
 }
+
+/// Why the polling socket is buffering ([customSttBufferingFor]), or null when it is not.
+SttBufferingReason? customSttBufferingReasonFor(Object? socket) => customSttPollingSocket(socket)?.bufferingReason;

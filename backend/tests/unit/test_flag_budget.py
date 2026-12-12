@@ -82,6 +82,7 @@ HELPER_KILL_SWITCHES = {
     'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
     'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED',
+    'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
@@ -232,10 +233,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'BATCH_IDLE_BACKLOG_LLM_MODE',
         'BATCH_HELD_DEAD_LETTER_ENABLED',
         'BATCH_PARKED_JOB_SWEEPER_ENABLED',
+        'BATCH_SCAN_PARKING',
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
-        'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED',
         'BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_ENABLED',
         'BATCH_PIPELINE_PROJECTION_HOLD_LOG_ENABLED',
         'BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED',
@@ -267,14 +268,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     for name in helper_names:
         assert isinstance(flags[name]['owner'], str) and flags[name]['owner'].strip()
         assert flags[name]['owner'].strip().casefold() != 'dazheng'
-    pump_name = 'BATCH_PIPELINE_PROJECTION_PUMP_ENABLED'
-    assert names[pump_name]['owner'] == 'omi-pipeline / lead2'
-    assert names[pump_name]['review_by'] == '2026-12-05'
-    assert flags[pump_name]['kind'] == 'env'
-    assert flags[pump_name]['lifecycle'] == 'config_switch'
-    assert flags[pump_name]['decision'] == 'keep'
-    assert 'review_by' not in flags[pump_name]
-    assert flags[pump_name]['fail'] == 'closed'
     sweep_name = 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'
     assert names[sweep_name]['owner'] == 'omi-pipeline / lead2'
     assert names[sweep_name]['review_by'] == '2026-12-05'
@@ -348,6 +341,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['review_by'] == '2026-12-19'
         elif name == 'BATCH_SOURCE_RACER_UNSETTLED_LEDGER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
+            assert entry['review_by'] == '2027-01-15'
+        elif name == 'BATCH_REALTIME_WEBHOOK_DISPATCH_ENABLED':
+            assert entry['owner'] == flag['owner'] == 'Goal: Churn'
             assert entry['review_by'] == '2027-01-15'
         elif name in {
             'SUMMARY_PROJECTION_DEBT_ENABLED',

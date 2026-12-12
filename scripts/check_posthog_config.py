@@ -9,9 +9,7 @@ sampling and warehouse syncs. This check fails when:
     marked preserve_coverage at the merge base;
   - a debug/ops event (by purpose or by name) is kept above 2% without an
     unexpired waiver signed by David Zhang;
-  - the estimated monthly cost exceeds budget.monthly_usd, or the higher
-    budget.waiver.monthly_usd while that waiver is unexpired and signed by
-    David Zhang;
+  - the estimated monthly cost exceeds the standing ceiling, budget.monthly_usd;
   - a warehouse schema full-refreshes more than 1M rows per run;
   - a later sampling stage would overwrite omi_sample_pct with a looser rate
     than an earlier stage applied, so reweighting readers would read wrong.
@@ -20,7 +18,7 @@ sampling and warehouse syncs. This check fails when:
 It prints `PostHog estimate: $X/mo (base $Y/mo, delta $Z)` against the
 merge-base copy of the file, so every PR's cost is visible in its CI log.
 When the diff does not touch the config or this guard, findings are printed as
-warnings: an expiring waiver must not block unrelated mobile PRs.
+warnings: an expiring event waiver must not block unrelated mobile PRs.
 """
 import argparse
 import datetime as dt
@@ -201,26 +199,6 @@ def waiver_ok(waiver, today):
         return False
 
 
-def budget_errors(doc, today, cost):
-    """Over budget fails. budget.waiver raises the limit to its monthly_usd only while it is
-    signed by David Zhang (by, date, reason) and unexpired."""
-    budget = doc['budget']
-    waiver = budget.get('waiver')
-    limit, errors = budget['monthly_usd'], []
-    if waiver is not None:
-        usd = waiver.get('monthly_usd') if isinstance(waiver, dict) else None
-        if not isinstance(usd, (int, float)) or isinstance(usd, bool) or usd <= 0:
-            errors.append('budget.waiver: needs monthly_usd, by, date, reason and expires (YYYY-MM-DD)')
-        elif not waiver_ok(waiver, today):
-            errors.append(f'budget.waiver: needs an unexpired waiver signed by {WAIVER_SIGNER}')
-        else:
-            limit = max(limit, usd)
-    if cost['total'] > limit:
-        over = 'budget.monthly_usd' if limit == budget['monthly_usd'] else 'budget.waiver.monthly_usd'
-        errors.append(f"budget: estimated ${cost['total']:,.0f}/mo exceeds {over} ${limit:,}")
-    return errors
-
-
 def validate(doc, today):
     errors = []
     ids = [f['id'] for f in doc['functions']]
@@ -276,7 +254,11 @@ def validate(doc, today):
     for schema in doc['warehouse']['schemas']:
         if schema.get('should_sync') and schema.get('sync_type') == 'full_refresh' and schema.get('est_rows_per_run', 0) > FULL_REFRESH_ROW_LIMIT:
             errors.append(f"warehouse {schema['name']}: full_refresh re-bills {schema['est_rows_per_run']:,} rows every run; use incremental/append or a smaller view")
-    return errors + budget_errors(doc, today, estimate(doc))
+    limit = doc['budget']['monthly_usd']
+    total = estimate(doc)['total']
+    if total > limit:
+        errors.append(f"budget: estimated ${total:,.2f}/mo exceeds budget.monthly_usd ${limit:,}")
+    return errors
 
 
 def merge_base(base):
@@ -387,6 +369,7 @@ def run(path, base, today, enforce=None):
         missing = missing_active_events(registry, doc) - missing_active_events(base_doc(ref, EVENT_REGISTRY), prior)
         coverage_errors = [f'{name}: active typed event needs an events row in {SOURCE}' for name in sorted(missing)]
     print(f"PostHog estimate: ${cost['total']:,.0f}/mo (base ${old:,.0f}/mo, delta ${cost['total'] - old:+,.0f})")
+    print(f"  standing budget ceiling ${doc['budget']['monthly_usd']:,}/mo")
     print(f"  events {cost['events_per_month'] / 1e6:.2f}M/mo ${cost['events']:,.0f}; identified {cost['identified_per_month'] / 1e6:.2f}M/mo ${cost['identified']:,.0f}; "
           f"flags ${cost['flags']:,.0f}; warehouse {cost['warehouse_rows_per_month'] / 1e6:.2f}M rows ${cost['warehouse']:,.0f}; other ${cost['other']:,.0f}")
     print(f"  flags {flag_requests_per_day(doc):,.0f} requests/day (feature_flags.measured_requests_per_day); "
@@ -407,7 +390,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--base', default='origin/main')
     parser.add_argument('--file', default=str(ROOT / SOURCE))
-    parser.add_argument('--today', help='UTC date for waiver expiry (default: today)')
+    parser.add_argument('--today', help='UTC date for event waiver expiry (default: today)')
     args = parser.parse_args(argv)
     today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(dt.timezone.utc).date()
     return bool(run(args.file, args.base, today))

@@ -1,0 +1,5 @@
+{
+  "description": "A VAD block carries at least one window; with none, the bit is clear.",
+  "hex": "4c4550310104000000000100803e0000000030718db17f180300020000000000010203050000000000000000000000",
+  "error": "bad_vad"
+}

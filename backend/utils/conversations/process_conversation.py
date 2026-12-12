@@ -104,7 +104,7 @@ from utils.conversations import admission as life_graph_admission, l1_admission,
 from utils.llm.finalization_notes_operation import notes_input_revision
 from utils.llm.notes_short_clip import quiet_minimum, has_explicit_reminder
 from utils.llm.notes_short_clip_policy import english_word_floor, selected_summary_app
-from utils.conversations.minimum_derived import is_server_minimum
+from utils.conversations.minimum_derived import is_server_minimum, no_side_calls, skip_goal_call
 from utils.llm.output_language import normalize_language, resolve_output_language
 from utils.conversations.deterministic_minimum import (
     build_deterministic_minimum_structured,
@@ -230,6 +230,7 @@ from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
 from utils import ai_profile_refresh
+from utils.executor_marks import no_provider_call
 from utils.executors import llm_executor, postprocess_executor, submit_with_context
 from utils.llm.conversation_processing import (
     conversation_notes_steps,
@@ -1193,7 +1194,7 @@ def update_goal_progress(
     effect_source: ConversationEffectSource | None = None,
 ) -> bool:
     """Extract and update goal progress from conversation text."""
-    if is_server_minimum(conversation):
+    if skip_goal_call(conversation):
         return True
     try:
         # Eager uses a Redis lock; first-open uses durable per-goal events.
@@ -1298,7 +1299,7 @@ def extract_memories(
 
     Finalization workers and legacy async callers share this admission boundary.
     """
-    if is_server_minimum(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
+    if no_side_calls(conversation) or exclude_from_derived(uid, conversation, consumer='memories'):
         return
     # The deployment-wide capability fence is mandatory even when this
     # account's non-compatibility writer delegates formation to the sweep.
@@ -2357,6 +2358,7 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
 
     created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]
 
+    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
         asyncio.run(auto_sync_action_items_batch(uid, identity.deliverable(created_items)))
 
@@ -3392,7 +3394,7 @@ def _process_conversation_steps(
 
     def derived_effects_steps() -> Steps[None]:
         assigned_folder_id = None
-        if not discarded and not is_reprocess and not conversation.folder_id and not is_server_minimum(conversation):
+        if not discarded and not is_reprocess and not conversation.folder_id and not no_side_calls(conversation):
             try:
                 user_folders = folders_db.get_folders(uid)
                 if not user_folders:
@@ -3577,6 +3579,7 @@ def _process_conversation_steps(
 
         if not is_reprocess:
 
+            @no_provider_call  # the user's webhook: never holds the summary permit's drain (SCA-3508)
             def _run_webhook():
                 asyncio.run(conversation_created_webhook(uid, conversation))
 

@@ -100,7 +100,7 @@ DRAFT_SKIP_WORKFLOWS = {
 DRAFT_GUARD = "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 PUSH_ONLY_JOBS = {
     "backend-go-checks.yml": {"port-tasks"},
-    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet", "post-merge-failure-issues"},
+    "backend-hermetic-e2e.yml": {"post-merge-failure-issues"},
     "desktop-swift-ci.yml": {"post-merge-failure-issue"},
     "mobile-pr-checks.yml": {"route"},
     "runtime_image_contracts.yml": {"image-smoke"},

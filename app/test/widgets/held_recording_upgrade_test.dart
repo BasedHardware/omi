@@ -26,7 +26,7 @@ import '../helpers/transcription_hold_wire.dart';
 /// #25918: a recording held by the free plan's monthly allowance is not a failure. Activity says it
 /// is waiting and offers Upgrade (or Process Now while minutes remain, SCA-6157 C), never "Couldn't
 /// transcribe" with a Try Again that the server can only refuse. The fixture was captured Nov 16, and
-/// the clock reads Nov 20: it processes free after the minutes renew on Dec 1 (contract v5).
+/// the clock reads Nov 20.
 
 const _spent =
     TranscriptionAllowanceSnapshot(mode: 'on_device', reason: 'plan_allowance_exhausted', remainingSeconds: 0);
@@ -161,11 +161,13 @@ void main() {
     return () => attempts;
   }
 
-  testWidgets('a held row says it is waiting for minutes and offers Upgrade, not Try Again', (tester) async {
+  testWidgets('a held row says it is waiting for processing and offers Upgrade, not Try Again', (tester) async {
     final attempts = await pump(tester, _usage(PlanType.basic), _recording());
     expect(find.byKey(const Key('activity_held_$heldConversationId')), findsOneWidget);
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Processes free after Dec 1'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(find.text('Upgrade'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.byIcon(Icons.hourglass_empty), findsOneWidget);
@@ -183,7 +185,9 @@ void main() {
     await pump(
         tester, _usage(PlanType.basic, allowance: _left), _recording(homeStep: 'transcribing', title: 'Transcribing…'));
     expect(find.text('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining('Processes free after Dec 1'), findsOneWidget);
+    expect(find.textContaining('Waiting to process'), findsOneWidget);
+    expect(find.textContaining('Processes free'), findsNothing);
+    expect(find.textContaining('Dec 1'), findsNothing);
     expect(find.text('Process Now'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
     expect(find.text('Upgrade'), findsNothing);

@@ -19,7 +19,7 @@ import hashlib
 import logging
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Lock
 from typing import Any, Mapping
 
@@ -215,6 +215,21 @@ def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
     return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
 
 
+SUPERWALL_PAYWALL_FLAG_KEY = 'superwall-paywalls'
+
+
+def in_superwall_paywall_layer(uid: str) -> bool:
+    """True when the Superwall paywalls rule enrolls ``uid``: its paywalls come from Superwall.
+
+    The decline-moment paywall test refuses these accounts so nobody is in both. The rule's rollout
+    percentage is the enrolled share of all accounts; its platform limit is ignored here on purpose
+    (a server read carries no platform), so the answer never depends on which phone asked. No rule,
+    an inactive rule or an unreadable store enrolls nobody.
+    """
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
+
+
 def _build_number(value: str | None) -> int | None:
     if not value or not value.isascii() or not value.isdecimal():
         return None
@@ -244,3 +259,17 @@ def resolve_surface(
         # Released phones read both names from this snapshot, including at fractional rollouts.
         resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved
+
+
+def superwall_reserves(uid: str, platform: str | None) -> bool:
+    """True when the Superwall paywalls rule takes ``uid`` on the phone that asked (``X-App-Platform``).
+
+    A request that names its platform gets the rule's platform limit, so an iOS-only rule leaves an
+    Android reader to the other paywall tests. A request with no platform falls back to the
+    platform-blind reservation (``in_superwall_paywall_layer``), so nobody is in both experiments.
+    """
+    platform = platform.strip().lower() if isinstance(platform, str) and platform.strip() else None
+    if platform is None:
+        return in_superwall_paywall_layer(uid)
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(rule, uid, platform).enabled)

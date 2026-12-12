@@ -32,6 +32,7 @@ class IntegrationProvider extends ChangeNotifier {
   final IntegrationPrefWriter _persistPref;
   final Duration statusTimeout;
   final Set<String> _statusErrors = {};
+  final Set<String> _unavailable = {};
   int _readGeneration = 0;
   final _activeReads = <ConnectionRead<IntegrationResponse?>>{};
 
@@ -47,6 +48,7 @@ class IntegrationProvider extends ChangeNotifier {
   bool get hasLoaded => _hasLoaded;
   bool get hasLoadError => _statusErrors.isNotEmpty;
   bool hasStatusError(IntegrationApp app) => _statusErrors.contains(app.key);
+  bool isAppAvailable(IntegrationApp app) => !_unavailable.contains(app.key);
 
   static List<String> get trackedAppKeys => IntegrationApp.values.map((app) => app.key).toList(growable: false);
 
@@ -121,6 +123,7 @@ class IntegrationProvider extends ChangeNotifier {
           continue;
         }
         _statusErrors.remove(key);
+        response.available ? _unavailable.remove(key) : _unavailable.add(key);
         _integrations[key] = response.connected;
         await _persistPref(prefKeyFor(key), response.connected);
         if (!isCurrent()) {
@@ -208,6 +211,7 @@ class IntegrationProvider extends ChangeNotifier {
     }
     _activeReads.clear();
     _statusErrors.clear();
+    _unavailable.clear();
     _inFlightLoad = null;
     _integrations.clear();
     _isLoading = false;

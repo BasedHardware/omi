@@ -62,6 +62,13 @@ def posthogPlugin = flutterPlugins.plugins.android.find { it.name == 'posthog_fl
 def posthogFlutterVersion = new File(posthogPlugin.path, 'pubspec.yaml').readLines()
         .find { it.startsWith('version:') }.split(':', 2)[1].trim()
 
+// Use firebase_core's own BoM so crashlytics-ndk matches the firebase-crashlytics
+// version that the firebase_crashlytics plugin resolves.
+def firebaseCorePlugin = flutterPlugins.plugins.android.find { it.name == 'firebase_core' }
+def firebaseSdkVersion = new Properties().tap { props ->
+    new File(firebaseCorePlugin.path, 'android/gradle.properties').withInputStream { props.load(it) }
+}.getProperty('FirebaseSDKVersion')
+
 // Keep both SDKs used by @Config in src/test aligned with Robolectric 4.16.1's
 // DefaultSdkProvider. Resolve each version separately so Gradle keeps both jars.
 def robolectricSdkJars = [
@@ -197,6 +204,10 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             minifyEnabled true
             shrinkResources true
+            // Native crashes (ONNX, Whisper) need symbols to read in Crashlytics.
+            firebaseCrashlytics {
+                nativeSymbolUploadEnabled true
+            }
         }
         debug{
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
@@ -227,10 +238,20 @@ dependencies {
     implementation 'io.intercom.android:intercom-sdk:latest.release'
     implementation 'com.twilio:voice-android:6.10.2'
     implementation 'com.google.firebase:firebase-messaging:24.1.0'
+    implementation platform("com.google.firebase:firebase-bom:${firebaseSdkVersion}")
+    implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-crashlytics-ndk'
 }
 
 // Local dev uses the non-production Firebase emulator project. Do not try to
 // upload its mapping files to Crashlytics; production variants retain uploads.
 tasks.matching { task -> task.name.startsWith('uploadCrashlyticsMappingFileDev') }.configureEach {
     enabled = false
+}
+
+// Upload native symbols in the same Gradle run that builds the store bundle,
+// so they match the shipped .so build IDs. Every prod release path (Codemagic
+// and GitHub Actions) runs `flutter build appbundle --flavor prod --release`.
+tasks.matching { task -> task.name == 'bundleProdRelease' }.configureEach {
+    finalizedBy 'uploadCrashlyticsSymbolFileProdRelease'
 }

@@ -19,7 +19,7 @@
   performs no fetch or decode; one shadow per process at a time (a busy slot counts
   `omi_record_wal_settle_shadow_skipped_total`).
 
-Contract: [phase 2: settlement](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-2-settlement).
+Contract: [phase 2: settlement](../record-seal-and-scheduling.md#native-record-wal-custody-handoff-phase-2-settlement).
 
 ## Why
 

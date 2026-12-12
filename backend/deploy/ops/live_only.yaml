@@ -111,6 +111,7 @@ prod:
     X_OAUTH_CLIENT_SECRET: [backend, backend-integration, backend-sync, backend-sync-backfill]
     X_OAUTH_REDIRECT_URI: [backend, backend-integration, backend-sync, backend-sync-backfill]
     # Private or runtime-owned values adopted 2026-11-28: omi-deployer carries the serving value by name.
+    BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS: [backend-integration]
     BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST: [backend-integration]
     BATCH_PIPELINE_PERCENT: [backend, backend-integration, backend-sync, backend-sync-backfill]
     BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]

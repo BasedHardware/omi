@@ -14,7 +14,8 @@
 Target: ``--project``/``--database`` or ``OMI_FLAGS_FIRESTORE_PROJECT``/``OMI_FLAGS_FIRESTORE_DATABASE``.
 Writes need the flag project's writer identity (``prod-operator`` tier for prod).
 Only ``kind: posthog`` registry keys can be written; registry ``surfaces`` are
-copied onto the rule. ``experiment`` rows stay on PostHog. ``--mirror-posthog``
+copied onto the rule. ``experiment`` rows stay on PostHog unless their PostHog
+role is ``readout`` (assigned here, PostHog holds the results). ``--mirror-posthog``
 also patches the matching PostHog row (single unconditioned group only) so
 released clients that still read PostHog agree. Runbook:
 ``backend/docs/runbooks/omi-flags.md``.
@@ -69,10 +70,15 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
 
 
 def registry_entry(registry: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
+    # A `readout` experiment is assigned here; its PostHog row only holds the Experiment results view.
+    if ((registry.get(key) or {}).get('posthog') or {}).get('role') == 'readout':
+        return registry[key]
     entry = registry.get(key)
     if entry is None:
         raise FlagCliError(f'{key}: not a kind: posthog flag in config/feature-flags.yaml')
-    if entry.get('lifecycle') == 'experiment':
+    # An experiment with a PostHog row stays there until it concludes; one registered without a row
+    # (`posthog.row: absent`) only ever lived in this store, which is the only store new clients read.
+    if entry.get('lifecycle') == 'experiment' and (entry.get('posthog') or {}).get('row') != 'absent':
         raise FlagCliError(f'{key}: experiments stay on PostHog until they conclude')
     return entry
 
@@ -292,6 +298,8 @@ def cmd_set(args: argparse.Namespace) -> None:
     rule['deny_uids'] = sorted((set(rule['deny_uids']) | set(args.deny or ())) - set(args.undeny or ()))
     if args.mirror_posthog and rule['platforms']:
         raise FlagCliError('platform targeting cannot be mirrored to PostHog')
+    if args.mirror_posthog and (entry.get('posthog') or {}).get('role') == 'readout':
+        raise FlagCliError(f'{args.key}: its PostHog row is a results view that stays at 0%; nothing to mirror')
     widening = live_preflight.widens_exposure(current, rule)
     reason = live_preflight.override_reason(args.reason, args.accept_not_live)
     if widening:

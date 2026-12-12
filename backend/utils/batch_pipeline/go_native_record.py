@@ -1,0 +1,650 @@
+"""Route a sealed native recording to the Go session log (Go Batch Phase 2a, SCA-4373).
+
+Default off (``GO_BATCH_NATIVE_RECORD_ROUTE``) and limited to explicitly listed
+internal owners (``GO_BATCH_NATIVE_RECORD_UID_ALLOWLIST``) whose engine pin is
+already ``go``. Off, or for any other owner, nothing here reads or writes.
+
+Custody is one durable fact: the record's sync content ledger row. Python's
+``admit`` answers ``busy`` for any non-empty row, so a Go fence there keeps the
+Python lane out whatever any switch says. The fence is written before workerd
+sees the audio, so a crash after an accepted admission can never let Python
+admit the same recording too.
+
+Handback to Python happens only when workerd proves it holds nothing that can
+still publish: every chunk failed, or the session is absent after workerd
+accepted it (erased). Absence alone proves nothing for a request whose reply
+was never recorded, at any age. A session that stays unpublished, such as one parked for a
+size rollover, stays Go-owned and is counted as stalled; Python never races a
+publication that may still land.
+
+Each fence carries a unique ``claim_token`` and a ``submit_state``:
+
+- ``submitting``: claimed, and the reply is not recorded. The owning drain
+  sends no byte after ``submit_lease_until - SUBMIT_HANDOFF_MARGIN_SECONDS``, a
+  cutoff taken from the stored lease itself, never from a later clock. Inside
+  the lease every other drain holds (``held_in_flight``). After it, the owner
+  may have died after sending, and workerd could still commit: "absent" is
+  not terminal (``held_unconfirmed``, ``stalled`` after 1 h); only workerd's
+  own ``completed`` (close) or ``failed`` (hand back) settles it.
+- ``submitted``: workerd accepted the request (2xx with a receipt). "absent" or
+  "failed" is terminal and hands back.
+- ``ambiguous``: the request returned 5xx, timed out, failed mid-send or got no
+  receipt; workerd may still commit it. "absent" is never terminal here, even
+  after the lease: only workerd's own ``completed`` (close) or ``failed``
+  (hand back) settles it; otherwise it stays Go-owned and counts as stalled.
+
+The owning drain hands back at once only on its own evidence that workerd
+cannot hold the request (403/422, or no byte sent before the cutoff), by CAS
+on its own token while still ``submitting``; only ``route()``'s submit path
+takes that branch. A new claim never replaces a Go fence on its own reading:
+only the exact fence (handle and token) that ``resume()`` proved terminal,
+threaded into ``route()``, may be replaced.
+
+Consequence: a drain that dies between its claim and a recorded reply leaves
+the recording held by Go and counted as stalled until workerd reports a
+terminal status or an operator recovers it. Automatic recovery from absence
+needs a workerd-enforced admission deadline (follow-up).
+"""
+
+from datetime import datetime
+import hashlib
+import io
+import logging
+import time
+import uuid
+import wave
+
+from prometheus_client import Counter
+
+from config.go_batch import native_record_cohort_contains, native_record_owner_listed, session_log_configured
+from utils.batch_pipeline import go_session
+from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
+from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+
+logger = logging.getLogger(__name__)
+
+KIND = 'native_record'
+# The pending obligation's marker. The ledger fence is the authority; the marker
+# only says this row needs a Go status poll even after the allowlist changes.
+MARKER = 'go_native_record'
+POLL_SECONDS = 600
+STALL_SECONDS = 3600
+# One request (go_session.MAX_ADMISSION_BYTES) holds about an hour of PCM16; half
+# of that keeps a whole recording in one request and far from the transcript
+# size that forces a rollover, for which workerd has no durable handback yet.
+MAX_ROUTE_SECONDS = 1800
+# The claim stores submit_lease_until, minted from the clock at claim time. The
+# owning drain sends no byte after submit_lease_until - SUBMIT_HANDOFF_MARGIN_SECONDS
+# (checked before the request opens and before every body slice), so however
+# long audio preparation or a pause took, the last byte leaves at least the
+# margin before another drain may read "absent" on a submitting fence as terminal.
+SUBMIT_LEASE_SECONDS = 600
+SUBMIT_HANDOFF_MARGIN_SECONDS = 300
+SAMPLE_RATE = 16000
+# resume() found the fence terminal; route() may replace exactly that fence.
+REROUTE = 'go_reroute'
+
+OUTCOMES = (
+    'accepted',
+    'fallback_refused',
+    'fallback_unavailable',
+    'fence_lost',
+    'python_owned',
+    'ineligible',
+    'pin_not_go',
+    'transport_unconfigured',
+    'audio_unavailable',
+    'completed',
+    'completed_partial',
+    'handback_absent',
+    'handback_failed',
+    'pending',
+    'stalled',
+    'held_reseal',
+    'held_in_flight',
+    'held_live_fence',
+    'held_ambiguous',
+    'held_unconfirmed',
+)
+ROUTES = Counter(
+    'omi_batch_pipeline_go_native_record_total',
+    'Native recordings routed to, held by, or handed back from the Go session log, by outcome',
+    ['outcome'],
+)
+for _outcome in OUTCOMES:
+    ROUTES.labels(_outcome)
+
+
+def _observe(outcome, content, reason='-'):
+    ROUTES.labels(outcome).inc()
+    # A one-way record prefix only: never an owner, conversation or payload.
+    logger.info('event=go_native_record outcome=%s reason=%s record=%s', outcome, reason, str(content or '-')[:16])
+
+
+def _fence_key(uid, content):
+    return f'{uid}/{content}'
+
+
+def go_owned(fence) -> bool:
+    return fence.get('engine') == 'go' and fence.get('kind') == KIND
+
+
+def in_flight(fence, now) -> bool:
+    """The admission may still be on its way to workerd; "absent" is not terminal yet."""
+    if fence.get('submit_state') != 'submitting':
+        return False
+    lease = fence.get('submit_lease_until')
+    # A malformed lease fails closed: held and counted, never handed back.
+    if isinstance(lease, bool) or not isinstance(lease, (int, float)):
+        return True
+    return now < lease
+
+
+def ambiguous(fence) -> bool:
+    """The admission's reply was ambiguous: workerd may still commit it, so "absent" is never terminal."""
+    return fence.get('submit_state') == 'ambiguous'
+
+
+def absence_terminal(fence) -> bool:
+    """Only a session workerd accepted proves, by its absence, that nothing can publish.
+
+    ``submitting`` (no reply recorded, at any lease age), ``ambiguous`` and any
+    malformed state need workerd's own ``completed`` or ``failed``.
+    """
+    return fence.get('submit_state') == 'submitted'
+
+
+def send_deadline(lease_until) -> float:
+    """The last moment the owning drain may send a byte, bound to the claim's stored lease."""
+    return lease_until - SUBMIT_HANDOFF_MARGIN_SECONDS
+
+
+def _same_fence(fence, handle, token) -> bool:
+    return go_owned(fence) and fence.get('job_id') == handle and fence.get('claim_token') == token
+
+
+def _epoch_seconds(value) -> float | None:
+    if isinstance(value, datetime):
+        value = value.timestamp()
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0 < value < 1e11 else None
+
+
+def finish_evidence(current, revision):
+    """The explicit Finish, bound to its finalization job and the seal that completed its audio."""
+    from database.native_finish_transcript import identity
+
+    bound = identity(current)
+    sealed_at = _epoch_seconds(current.get('record_sealed_at'))
+    if bound is None or sealed_at is None:
+        return None
+    return {
+        'job_id': bound['job_id'],
+        'revision': bound['revision'],
+        'upload_revision': revision,
+        'sealed_at': sealed_at,
+    }
+
+
+def ineligible(pending, current, units, *, untrusted_pin=False) -> str | None:
+    """Anything the Go record path does not carry yet stays on Python."""
+    from config.server_batch import UNSUPPORTED
+    from config.stt_provider_policy import normalized_stt_language
+
+    revision = current.get('record_upload_revision')
+    if current.get('record_lane_owner') != 'batch_live_v1':
+        return 'not_native'
+    if current.get('record_audio_partial') or pending.get('partial_coordinator'):
+        return 'partial'
+    # A discarded target has a restore obligation workerd cannot honor yet.
+    if current.get('deleted') or current.get('discarded'):
+        return 'discarded'
+    if current.get('uses_custom_stt') or (pending.get('policy') or {}).get('provider_reason') == 'byok':
+        return 'byok'
+    # WAL custody stays on Python; never mix lanes for one recording.
+    if current.get('record_wal_handoff_present'):
+        return 'wal_present'
+    if type(revision) is not int or revision < 1:
+        return 'revision'
+    # Python proves these whole-unit (multi + language classification); Go does not yet.
+    if untrusted_pin or current.get('server_batch_only') is True:
+        return 'untrusted_language'
+    if normalized_stt_language(current.get('language')) in UNSUPPORTED:
+        return 'language'
+    if not units:
+        return 'units'
+    if sum(duration for _, duration, _ in units) > MAX_ROUTE_SECONDS:
+        return 'too_long'
+    return None
+
+
+def unit_wav(read, refs) -> bytes:
+    """Rebuild one record unit's PCM on its capture clock; gaps inside a unit are silence."""
+    sources: dict[tuple, bytes] = {}
+    pcm = bytearray()
+    cursor = 0
+    for ref in sorted(refs, key=lambda item: item['start_frame']):
+        if int(ref.get('sample_rate', SAMPLE_RATE)) != SAMPLE_RATE:
+            raise ValueError('record unit is not 16 kHz')
+        identity = (ref['bucket'], ref['path'], int(ref['generation']))
+        if identity not in sources:
+            source = read({'path': ref['path'], 'bucket': ref['bucket'], 'generation': int(ref['generation'])})
+            if hashlib.sha256(source).hexdigest() != ref['pcm_sha256']:
+                raise ValueError('retained source changed')
+            sources[identity] = source
+        start, offset, frames = int(ref['start_frame']), int(ref['offset_frame']), int(ref['frames'])
+        if start < cursor or frames <= 0:
+            raise ValueError('record unit references overlap')
+        piece = sources[identity][offset * 2 : (offset + frames) * 2]
+        if len(piece) != frames * 2:
+            raise ValueError('record unit reference exceeds its source')
+        pcm += bytes((start - cursor) * 2) + piece
+        cursor = start + frames
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(SAMPLE_RATE)
+        writer.writeframes(bytes(pcm))
+    return out.getvalue()
+
+
+def record_ranges(units, frames, revision):
+    """One range per unit, ending where its audio ends and never past the next unit's start."""
+    ranges = []
+    for index, (start, _, _) in enumerate(units):
+        end = start + frames[index] / SAMPLE_RATE
+        if index + 1 < len(units):
+            end = min(end, units[index + 1][0])
+        ranges.append({'start': start, 'end': end, 'revision': revision})
+    return ranges
+
+
+def _wav_frames(wav):
+    with wave.open(io.BytesIO(wav), 'rb') as reader:
+        return reader.getnframes()
+
+
+def _hold(store, segment, handle, now):
+    def body(tx):
+        latest = tx.get('jobs', segment)
+        if latest.get('state') != 'record_pending' or (latest.get(MARKER) or {}).get('handle') != handle:
+            return
+        latest['available_at'] = max(latest.get('available_at', 0), now + POLL_SECONDS)
+        tx.put('jobs', segment, latest)
+
+    store.run(body)
+
+
+def _claim(store, uid, content, segment, marker, now, prior_handle, prior_token, *, lease_until):
+    """Write the Go fence and marker before workerd sees audio.
+
+    ``lease_until`` is stored as ``submit_lease_until``; the caller derives its
+    send cutoff from this same value.
+
+    ``claimed``; ``python`` when Python owns the row; ``live`` when a Go fence is
+    present that is not the exact one ``resume()`` proved terminal.
+    """
+
+    def body(tx):
+        latest = tx.get('jobs', segment)
+        fence = tx.get('content', _fence_key(uid, content))
+        if latest.get('state') != 'record_pending' or (fence and not go_owned(fence)):
+            return 'python'
+        if go_owned(fence) and (prior_handle is None or not _same_fence(fence, prior_handle, prior_token)):
+            return 'live'
+        tx.put(
+            'content',
+            _fence_key(uid, content),
+            {
+                'engine': 'go',
+                'kind': KIND,
+                'engine_epoch': marker['engine_epoch'],
+                'job_id': marker['handle'],
+                'claim_token': marker['claim_token'],
+                'submit_state': 'submitting',
+                'submit_lease_until': lease_until,
+                'status': 'go_session_receipt',
+                'upload_revision': marker['upload_revision'],
+                'routed_at': now,
+            },
+        )
+        latest[MARKER] = marker
+        latest['available_at'] = now + POLL_SECONDS
+        tx.put('jobs', segment, latest)
+        return 'claimed'
+
+    return store.run(body)
+
+
+def _submitted(store, uid, content, handle, token, now, state='submitted'):
+    """The owning drain saw its request return: ``submitted`` (accepted) or ``ambiguous``."""
+    assert state in ('submitted', 'ambiguous')
+
+    def body(tx):
+        fence = tx.get('content', _fence_key(uid, content))
+        if not _same_fence(fence, handle, token) or fence.get('submit_state') != 'submitting':
+            return False
+        fence['submit_state'] = state
+        fence['submitted_at'] = now
+        tx.put('content', _fence_key(uid, content), fence)
+        return True
+
+    return store.run(body)
+
+
+def _handback(store, uid, content, segment, handle, token, now, *, owner=False, observed=None):
+    """Return custody to Python only for the exact Go fence that holds nothing publishable.
+
+    ``handed_back``; ``held`` when the fence is still Go's to keep; ``lost`` when
+    another claim replaced it. ``owner`` is only for ``route()``'s submit path:
+    the owning drain's own refusal or no-byte evidence for its still-
+    ``submitting`` request. Any other caller hands back on workerd's own
+    ``failed`` (``observed``) once nothing is in flight, or on absence only
+    for a ``submitted`` fence.
+    """
+
+    def body(tx):
+        fence = tx.get('content', _fence_key(uid, content))
+        if not _same_fence(fence, handle, token):
+            return 'lost'
+        if owner:
+            if fence.get('submit_state') != 'submitting':
+                return 'held'
+        elif in_flight(fence, now) or (observed != 'failed' and not absence_terminal(fence)):
+            return 'held'
+        # Python's admit treats an empty ledger row like no row.
+        tx.put('content', _fence_key(uid, content), {})
+        latest = tx.get('jobs', segment)
+        if MARKER in latest:
+            latest.pop(MARKER)
+            tx.put('jobs', segment, latest)
+        return 'handed_back'
+
+    return store.run(body)
+
+
+def _close(store, segment, handle, status, now):
+    def body(tx):
+        latest = tx.get('jobs', segment)
+        marker = latest.get(MARKER) or {}
+        if latest.get('state') != 'record_pending' or marker.get('handle') != handle:
+            return False
+        latest.update(
+            state='committed',
+            merge_pending=False,
+            completed_at=now,
+            **{MARKER: {**marker, 'completed_at': now, 'failed_segments': status.get('failed_segments', 0)}},
+        )
+        tx.put('jobs', segment, latest)
+        return True
+
+    return store.run(body)
+
+
+async def _read_fence(store, uid, content):
+    return await run_blocking(db_executor, store.run, lambda tx: tx.get('content', _fence_key(uid, content)))
+
+
+async def _status(uid, handle):
+    try:
+        reply = await run_blocking(sync_executor, go_session.status, uid, handle)
+    except GoAdmissionUnavailable:
+        return 'unavailable', {}
+    return (None if reply is None else reply.get('status')), (reply or {})
+
+
+async def _settle(store, uid, content, segment, fence, now):
+    """Poll one Go-owned session. None hands the recording back to Python in this pass."""
+    handle, token = fence.get('job_id'), fence.get('claim_token')
+    state, status = await _status(uid, handle)
+
+    async def held(outcome, reason):
+        await run_blocking(db_executor, _hold, store, segment, handle, now)
+        _observe('stalled' if _stalled(fence, now) else outcome, content, reason)
+        return {'outcome': 'go_held'}
+
+    if state is None and not absence_terminal(fence) and not in_flight(fence, now):
+        # No accepted reply is recorded: workerd may still commit it, so absent proves nothing, at any age.
+        return await held('held_ambiguous' if ambiguous(fence) else 'held_unconfirmed', 'absent')
+    if state is None or state == 'failed':
+        if in_flight(fence, now):
+            # The claim's request may not have reached workerd yet: absent proves nothing.
+            await run_blocking(db_executor, _hold, store, segment, handle, now)
+            _observe('held_in_flight', content, 'absent' if state is None else 'failed')
+            return {'outcome': 'go_held'}
+        result = await run_blocking(
+            db_executor, _handback, store, uid, content, segment, handle, token, now, observed=state
+        )
+        if result == 'handed_back':
+            _observe('handback_absent' if state is None else 'handback_failed', content)
+            return None
+        if result == 'held':
+            # The fence changed after this drain read it (for example, the owner recorded a reply).
+            return await held('held_unconfirmed', 'absent' if state is None else 'failed')
+        _observe('fence_lost', content)
+        return {'outcome': 'go_fence_lost'}
+    if state == 'completed':
+        if await run_blocking(db_executor, _close, store, segment, handle, status, now):
+            _observe('completed_partial' if status.get('failed_segments') else 'completed', content)
+        return {'outcome': 'go_completed', 'job_id': handle}
+    await run_blocking(db_executor, _hold, store, segment, handle, now)
+    _observe('stalled' if _stalled(fence, now) else 'pending', content, state)
+    return {'outcome': 'go_pending', 'job_id': handle}
+
+
+def _stalled(fence, now) -> bool:
+    routed_at = fence.get('routed_at')
+    return isinstance(routed_at, (int, float)) and now - routed_at > STALL_SECONDS
+
+
+async def _terminal(uid, fence, now) -> bool:
+    """The prior session can no longer publish, and no request for it is still in flight."""
+    if in_flight(fence, now):
+        return False
+    state, _ = await _status(uid, fence.get('job_id'))
+    if not absence_terminal(fence):
+        # No accepted reply is recorded: only workerd's own terminal status counts.
+        return state in ('completed', 'failed')
+    return state in (None, 'completed', 'failed')
+
+
+async def resume(store, pending, current, *, now=None):
+    """Settle a recording the Go lane already owns, before any Python listing or download.
+
+    Returns None when Python should continue with no Go fence proven terminal;
+    ``{'outcome': 'go_reroute', ...}`` when Python should continue and route()
+    may replace exactly the named terminal fence; otherwise the Go outcome.
+    """
+    uid = pending['owner_id']
+    if not pending.get(MARKER) and not native_record_owner_listed(uid):
+        return None
+    now = time.time() if now is None else now
+    content, segment = pending['record_content_id'], pending['segment_id']
+    fence = await _read_fence(store, uid, content)
+    if not go_owned(fence):
+        return None
+    if fence.get('upload_revision') != current.get('record_upload_revision'):
+        # A reseal of a Go-owned recording stays on Go: route() sends the new
+        # revision. Without the route, or for a partial capture that Python's
+        # partial drain would split into its own units, hold it.
+        reason = 'route_off'
+        if native_record_cohort_contains(uid) and not current.get('record_audio_partial'):
+            # Only once the prior session can no longer publish may a new one replace it.
+            if await _terminal(uid, fence, now):
+                return {
+                    'outcome': REROUTE,
+                    'verified_terminal_handle': fence.get('job_id'),
+                    'verified_terminal_token': fence.get('claim_token'),
+                }
+            reason = 'prior_live'
+        await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
+        _observe('held_reseal', content, reason)
+        return {'outcome': 'go_held'}
+    return await _settle(store, uid, content, segment, fence, now)
+
+
+async def route(
+    store,
+    pending,
+    current,
+    units,
+    read,
+    *,
+    untrusted_pin=False,
+    verified_terminal_handle=None,
+    verified_terminal_token=None,
+    now=None,
+):
+    """Admit the whole sealed recording to workerd as one native_record request, or return None.
+
+    A Go fence already on the row is replaced only when it is the exact fence
+    resume() proved terminal (``verified_terminal_handle``/``_token``); any
+    other Go fence belongs to a live claim and this drain holds.
+    """
+    uid = pending['owner_id']
+    if not native_record_cohort_contains(uid):
+        return None
+    now = time.time() if now is None else now
+    content, segment = pending['record_content_id'], pending['segment_id']
+    fence = await _read_fence(store, uid, content)
+    if fence and not go_owned(fence):
+        _observe('python_owned', content)
+        return None
+
+    async def held_live():
+        # Another drain claimed after resume(): never replace or resubmit over it.
+        await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
+        _observe('held_live_fence', content)
+        return {'outcome': 'go_held'}
+
+    if go_owned(fence) and (
+        verified_terminal_handle is None or not _same_fence(fence, verified_terminal_handle, verified_terminal_token)
+    ):
+        return await held_live()
+
+    async def decline(outcome, reason='-'):
+        if not go_owned(fence):
+            _observe(outcome, content, reason)
+            return None
+        # A Go-owned recording's reseal never splits onto Python; Python's admit is fenced anyway.
+        await run_blocking(db_executor, _hold, store, segment, fence.get('job_id'), now)
+        _observe('held_reseal', content, reason if reason != '-' else outcome)
+        return {'outcome': 'go_held'}
+
+    reason = ineligible(pending, current, units, untrusted_pin=untrusted_pin)
+    if reason is not None:
+        return await decline('ineligible', reason)
+    if not session_log_configured():
+        return await decline('transport_unconfigured')
+    if not await run_blocking(db_executor, _recording_allowed, store, uid):
+        return await decline('ineligible', 'recording_policy')
+    from utils.batch_pipeline.go_session_intake import owner_pin
+
+    pin = await run_blocking(db_executor, owner_pin, uid, store)
+    if pin.engine != 'go':
+        return await decline('pin_not_go')
+    revision = current['record_upload_revision']
+    upload = await run_blocking(sync_executor, go_session.Upload, uid)
+    try:
+        try:
+            frames = []
+            for start, _, refs in units:
+                wav = await run_blocking(storage_executor, unit_wav, read, refs)
+                frames.append(await run_blocking(sync_executor, _wav_frames, wav))
+                await run_blocking(
+                    sync_executor,
+                    upload.add,
+                    wav,
+                    start,
+                    'gpu',
+                    {
+                        'engine_epoch': pin.epoch,
+                        'privacy_generation': pending['privacy_generation'],
+                        'language': current.get('language') or 'multi',
+                        'source': current.get('source') or 'omi',
+                        'client_device_id': current.get('client_device_id') or '',
+                        'conversation_id': pending['conversation_id'],
+                        'is_locked': False,
+                        'fresh': True,
+                        'untrusted_capture': False,
+                    },
+                )
+        except Exception as error:
+            return await decline('audio_unavailable', type(error).__name__)
+        # finish_evidence is pure, but it lives beside Firestore code: keep it off the event loop.
+        finish = await run_blocking(sync_executor, finish_evidence, current, revision)
+        record = {'ranges': record_ranges(units, frames, revision), 'finish': finish}
+        handle = upload.handle()
+        token = uuid.uuid4().hex
+        # Minted from the clock now, after audio preparation; never earlier than ``now``.
+        lease_until = max(now, time.time()) + SUBMIT_LEASE_SECONDS
+        marker = {
+            'handle': handle,
+            'claim_token': token,
+            'upload_revision': revision,
+            'engine_epoch': pin.epoch,
+            'routed_at': now,
+        }
+        claimed = await run_blocking(
+            db_executor,
+            _claim,
+            store,
+            uid,
+            content,
+            segment,
+            marker,
+            now,
+            verified_terminal_handle,
+            verified_terminal_token,
+            lease_until=lease_until,
+        )
+        if claimed == 'live':
+            _observe('held_live_fence', content)
+            return {'outcome': 'go_held'}
+        if claimed != 'claimed':
+            _observe('python_owned', content)
+            return None
+        try:
+            # The cutoff is bound to the lease the claim stored, never to a later clock.
+            await run_blocking(
+                sync_executor,
+                upload.submit,
+                len(units),
+                'fresh',
+                record=record,
+                send_by=send_deadline(lease_until),
+            )
+        except GoAdmissionRefused:
+            # Definitive: workerd refused it or it was never sent. The owner hands back at once.
+            result = await run_blocking(
+                db_executor, _handback, store, uid, content, segment, handle, token, now, owner=True
+            )
+            if result == 'handed_back':
+                _observe('fallback_refused', content)
+                return None
+            _observe('fence_lost', content)
+            return {'outcome': 'go_fence_lost'}
+        except GoAdmissionUnavailable:
+            # Ambiguous (5xx, timeout, mid-send failure, no receipt): workerd may still
+            # commit it. Stay Go-owned until workerd itself reports completed or failed.
+            if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now, 'ambiguous'):
+                _observe('fence_lost', content)
+                return {'outcome': 'go_fence_lost'}
+            _observe('fallback_unavailable', content)
+            return {'outcome': 'go_pending', 'job_id': handle}
+    finally:
+        await run_blocking(sync_executor, upload.close)
+    if not await run_blocking(db_executor, _submitted, store, uid, content, handle, token, now):
+        _observe('fence_lost', content)
+        return {'outcome': 'go_fence_lost'}
+    _observe('accepted', content)
+    return {'outcome': 'go', 'job_id': handle}
+
+
+def _recording_allowed(store, uid) -> bool:
+    from database.batch_account_authority_schema import account_recording_policy_denies
+
+    snapshot = store.client.collection('users').document(uid).get(timeout=2, retry=None)
+    return not account_recording_policy_denies(snapshot.to_dict() or {})

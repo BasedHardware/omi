@@ -590,10 +590,8 @@ def test_exhausted_retries_keep_the_fragment_staged_for_redrive(delays, store, t
         cap_hold_redrive.store,
         'fleet_snapshot',
         lambda firestore_client=None: {
-            'pending_count': 1,
-            'pending_seconds': 1.0,
             'oldest_listed_at': 1_700_000_000,
-            'undated_pending': 0,
+            'has_pending': True,
             'backlog_items': 0,
         },
     )
@@ -661,10 +659,8 @@ def test_resource_exhausted_past_the_budget_stays_staged_for_one_redrive(delays,
         cap_hold_redrive.store,
         'fleet_snapshot',
         lambda firestore_client=None: {
-            'pending_count': 1,
-            'pending_seconds': 1.0,
             'oldest_listed_at': 1_700_000_000,
-            'undated_pending': 0,
+            'has_pending': True,
             'backlog_items': 0,
         },
     )
@@ -764,10 +760,8 @@ def _enable_redrive(monkeypatch, snaps: list) -> None:
         cap_hold_redrive.store,
         'fleet_snapshot',
         lambda firestore_client=None: {
-            'pending_count': 1,
-            'pending_seconds': 1.0,
             'oldest_listed_at': 1_700_000_000,
-            'undated_pending': 0,
+            'has_pending': True,
             'backlog_items': 0,
         },
     )

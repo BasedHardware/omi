@@ -1,0 +1,3 @@
+{
+  "change": "The recording screen now says when your custom speech service needs a new API key, when it refused some audio, or when on-device transcription is pausing to let a warm phone cool, and the On-Device Transcription settings (schedule and Remove model) appear whenever this phone transcribes your audio"
+}

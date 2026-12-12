@@ -123,7 +123,8 @@ Scenarios:
    then survive listener restart before the detached worker completes and safely
    ACKs a duplicate delivery. A bounded test-entrypoint read barrier makes the
    intended stale-read race deterministic without replacing the route,
-   lifecycle transaction, or task construction;
+   lifecycle transaction, or task construction, and the released parties admit
+   one at a time so their transactions do not abort each other on the emulator;
 7. a session closes during the deferred pending-finalization window; the real
    recovery path from #9960 enqueues one opaque Cloud Tasks task, then a real
    worker retry preserves `processing` until it completes the same job;

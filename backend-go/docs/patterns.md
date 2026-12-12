@@ -71,6 +71,7 @@ Time, configuration and cancellation arrive as parameters. Nothing is read from 
 | --- | --- | --- |
 | `cmd/<binary>` | binary | anything; the only place adapters meet families |
 | `internal/<family>` | family | its own subtree, `internal/queue`, platform `clock` and `crypt` |
+| `internal/stream/<family>` | stream | its own subtree, platform `clock` and `crypt`; not the queue, not a job family |
 | `**/rules` | rules | nothing |
 | `internal/adapters/<name>` | adapter | platform, queue, families; not another adapter |
 | `internal/queue` | queue | platform |
@@ -80,6 +81,12 @@ Time, configuration and cancellation arrive as parameters. Nothing is read from 
 A family also may not import a client library or the parts of the standard library that do I/O
 (`net`, `os`, `database`, `log`). So a family cannot reach the outside world except through an
 interface it declares and the binary fills in. A new family needs no entry in any list.
+
+A stream family is a family whose unit of work is one long-lived socket session, not a queue
+job: `internal/stream/listen` is the listen edge. It obeys every family rule except the queue
+one. It may not import `internal/queue` (it holds no job, so it has no capability to show) and
+job families and stream families never import each other: a job outlives any socket. Work a
+session must hand off durably is admitted through a port, like any other call.
 
 - Enforced by: `tools/archcheck` (`roles.go`), with fixture tests that use a family name the
   checker has never seen. A package outside these paths has no role and is reported.
@@ -104,10 +111,17 @@ interface it declares and the binary fills in. A new family needs no entry in an
 - Only `internal/platform/docstore` imports the Firestore client, so there is no way to write
   to Firestore that skips the marker read. `Fenced` also refuses a guard that is for a different
   tenant than the owner it is asked to write for.
+- A stream family has no queue job, so its proof is its own session token instead: a port in
+  `internal/stream/<family>` that takes a context must take the `Session` type declared in the
+  family's root package (`Session` there, `<root>.Session` in a subpackage). Only the root
+  package, which starts and ends sessions, may make a `Session` or keep one in a struct;
+  elsewhere it is received as a parameter. What a session call is fenced by (cancellation,
+  the session's identity in logs and metrics) is the root package's contract, in its README.
 - Enforced by: the type system (a port method cannot be called without the capability);
   `tools/archcheck` (`ports.go`: in a family, an interface method, a named function type and a
   function-typed field or parameter that take a context must take a capability, and
-  `context.Context` may not be renamed; a capability cannot be made, stored in a struct, or
+  `context.Context` may not be renamed; `stream.go`: the same for a stream family's session
+  token, which cannot be made or stored outside its root package; a capability cannot be made, stored in a struct, or
   minted with the test constructors outside tests; `roles.go`: the Firestore import rule); the
   contract tests in `internal/queue`, `internal/batchunit` and `internal/adapters/batchdocs`.
 - Archcheck rejects direct capability arguments and receivers of `go` calls, and closures that

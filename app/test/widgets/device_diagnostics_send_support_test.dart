@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -17,6 +18,12 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/ui/omi_theme.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -26,6 +33,51 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/recording_analytics.dart';
+
+const _diagnosticsId = 'AA:BB:CC:DD:EE:FF';
+
+BtDevice _omiDevice(String id, String firmware) => BtDevice(
+      id: id,
+      name: 'Omi fixture',
+      type: DeviceType.omi,
+      rssi: -65,
+      locator: DeviceLocator.bluetooth(deviceId: id),
+      firmwareRevision: firmware,
+    );
+
+class _FirmwareTransport implements DeviceTransport {
+  _FirmwareTransport(this.deviceId, this.loadFirmware);
+
+  @override
+  final String deviceId;
+  final Future<List<int>> Function() loadFirmware;
+  final states = StreamController<DeviceTransportState>.broadcast(sync: true);
+  final reads = <(String, String)>[];
+
+  @override
+  Stream<DeviceTransportState> get connectionStateStream => states.stream;
+
+  @override
+  Future<List<int>> readCharacteristic(String serviceUuid, String characteristicUuid) {
+    reads.add((serviceUuid, characteristicUuid));
+    return loadFirmware();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _OmiDiagnosticsConnection extends OmiDeviceConnection {
+  _OmiDiagnosticsConnection(super.device, super.transport);
+
+  // These fixtures start with an existing link. Do not start the unrelated
+  // ring custody setup while scripting its physical connection states.
+  @override
+  void onPhysicalConnectionEstablished() {}
+
+  @override
+  void onPhysicalConnectionLost() {}
+}
 
 class _NoConnectivityPlatform extends ConnectivityPlatform {
   @override
@@ -334,8 +386,16 @@ void main() {
     AnalyticsManager.resetForTesting();
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
-    final provider = DeviceProvider();
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    BtDevice? paired,
+    BtDevice? connected,
+    DeviceConnection? Function(String)? lookupConnection,
+  }) async {
+    final provider = DeviceProvider(diagnosticsConnectionLookup: lookupConnection)
+      ..pairedDevice = paired
+      ..connectedDevice = connected
+      ..isConnected = connected != null;
     addTearDown(provider.dispose);
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
@@ -344,7 +404,7 @@ void main() {
           theme: buildOmiTheme(),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: const [Locale('en')],
-          home: const DeviceDiagnostics(deviceId: 'AA:BB:CC:DD:EE:FF'),
+          home: const DeviceDiagnostics(deviceId: _diagnosticsId),
         ),
       ),
     );
@@ -355,6 +415,128 @@ void main() {
     await tester.tap(find.byTooltip('Send to support'));
     await tester.pumpAndSettle();
   }
+
+  Map<String, dynamic> previewBundle(WidgetTester tester) =>
+      jsonDecode(tester.widget<SelectableText>(find.byType(SelectableText)).data!) as Map<String, dynamic>;
+
+  testWidgets('report measures the connected target firmware once when requested', (tester) async {
+    final target = _omiDevice(_diagnosticsId, '3.0.21');
+    final oldPair = _omiDevice('11:22:33:44:55:66', '3.0.19');
+    final transport = _FirmwareTransport(target.id, () async => ' 3.0.24\u0000 '.codeUnits);
+    addTearDown(transport.states.close);
+    final connection = _OmiDiagnosticsConnection(target, transport);
+    transport.states.add(DeviceTransportState.connected);
+
+    await pumpPage(tester, paired: oldPair, connected: target, lookupConnection: (_) => connection);
+    expect(transport.reads, isEmpty, reason: 'viewing diagnostics does not read firmware');
+    await openSupportDialog(tester);
+
+    final bundle = previewBundle(tester);
+    expect(bundle['device_id'], target.id);
+    expect(bundle['firmware'], '3.0.24');
+    expect(bundle['firmware_source'], 'fresh');
+    expect(bundle['ring_custody']['device']['firmware'], '3.0.24');
+    expect(transport.reads, [(deviceInformationServiceUuid, firmwareRevisionCharacteristicUuid)]);
+    expect(target.firmwareRevision, '3.0.21');
+    expect(_CannedUpload.requests, 0);
+  });
+
+  testWidgets('firmware read timeout falls back to matching cached firmware', (tester) async {
+    final target = _omiDevice(_diagnosticsId, ' 3.0.21\u0000 ');
+    final paired = _omiDevice(_diagnosticsId, '3.0.19');
+    final pending = Completer<List<int>>();
+    final transport = _FirmwareTransport(target.id, () => pending.future);
+    addTearDown(transport.states.close);
+    final connection = _OmiDiagnosticsConnection(target, transport);
+    transport.states.add(DeviceTransportState.connected);
+    await pumpPage(tester, paired: paired, connected: target, lookupConnection: (_) => connection);
+
+    await tester.tap(find.byTooltip('Send to support'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(transport.reads, hasLength(1));
+    expect(find.byType(SelectableText), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(previewBundle(tester)['firmware'], '3.0.21');
+    expect(previewBundle(tester)['firmware_source'], 'cached');
+    expect(transport.reads, hasLength(1));
+    pending.complete('3.0.24'.codeUnits);
+    await tester.pump();
+    expect(previewBundle(tester)['firmware'], '3.0.21');
+  });
+
+  testWidgets('firmware reply from an earlier connection epoch is discarded', (tester) async {
+    final target = _omiDevice(_diagnosticsId, '3.0.21');
+    final pending = Completer<List<int>>();
+    final transport = _FirmwareTransport(target.id, () => pending.future);
+    addTearDown(transport.states.close);
+    final connection = _OmiDiagnosticsConnection(target, transport);
+    transport.states.add(DeviceTransportState.connected);
+    await pumpPage(tester, paired: target, connected: target, lookupConnection: (_) => connection);
+
+    await tester.tap(find.byTooltip('Send to support'));
+    await tester.pump();
+    expect(transport.reads, hasLength(1));
+    transport.states.add(DeviceTransportState.disconnected);
+    transport.states.add(DeviceTransportState.connected);
+    pending.complete('3.0.24'.codeUnits);
+    await tester.pumpAndSettle();
+
+    expect(previewBundle(tester)['firmware'], '3.0.21');
+    expect(previewBundle(tester)['firmware_source'], 'cached');
+  });
+
+  testWidgets('report never borrows firmware from another connected or paired device', (tester) async {
+    final other = _omiDevice('11:22:33:44:55:66', '3.0.24');
+    final transport = _FirmwareTransport(other.id, () async => '3.0.24'.codeUnits);
+    addTearDown(transport.states.close);
+    final connection = _OmiDiagnosticsConnection(other, transport);
+    transport.states.add(DeviceTransportState.connected);
+    await pumpPage(tester, paired: other, connected: other, lookupConnection: (_) => connection);
+    await openSupportDialog(tester);
+
+    final bundle = previewBundle(tester);
+    expect(bundle['firmware'], isNull);
+    expect(bundle['firmware_source'], 'unavailable');
+    expect(transport.reads, isEmpty);
+  });
+
+  testWidgets('report leaves an invalid cached or read Omi revision unavailable', (tester) async {
+    final target = _omiDevice(_diagnosticsId, 'Unknown');
+    final transport = _FirmwareTransport(target.id, () async => '3.0.24.99'.codeUnits);
+    addTearDown(transport.states.close);
+    final connection = _OmiDiagnosticsConnection(target, transport);
+    transport.states.add(DeviceTransportState.connected);
+    await pumpPage(tester, paired: target, connected: target, lookupConnection: (_) => connection);
+    await openSupportDialog(tester);
+
+    expect(previewBundle(tester)['firmware'], isNull);
+    expect(previewBundle(tester)['firmware_source'], 'unavailable');
+    expect(transport.reads, hasLength(1));
+  });
+
+  testWidgets('other connected devices retain their existing firmware metadata', (tester) async {
+    final watch = BtDevice(
+      id: _diagnosticsId,
+      name: 'Apple Watch fixture',
+      type: DeviceType.appleWatch,
+      rssi: 0,
+      locator: DeviceLocator.watchConnectivity(),
+      firmwareRevision: '11.4',
+    );
+    final transport = _FirmwareTransport(watch.id, () async => []);
+    addTearDown(transport.states.close);
+    final connection = AppleWatchDeviceConnection(watch, transport);
+    transport.states.add(DeviceTransportState.connected);
+    await pumpPage(tester, paired: watch, connected: watch, lookupConnection: (_) => connection);
+    await openSupportDialog(tester);
+
+    expect(previewBundle(tester)['firmware'], '11.4');
+    expect(previewBundle(tester)['firmware_source'], 'cached');
+    expect(transport.reads, isEmpty);
+  });
 
   testWidgets('support bundle recent counters exclude expired retained events', (tester) async {
     final now = DateTime.now().millisecondsSinceEpoch;

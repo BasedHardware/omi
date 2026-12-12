@@ -1,0 +1,5 @@
+{
+  "description": "A probability is a finite number in [0, 1].",
+  "hex": "4c4550310104000000000100803e0000000030718db17f1803000200000000000102030500000000000000000001000000c07f",
+  "error": "bad_vad"
+}

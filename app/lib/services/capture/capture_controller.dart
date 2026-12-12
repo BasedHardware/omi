@@ -605,6 +605,7 @@ class CaptureController extends ChangeNotifier
   }
 
   Duration? get customSttBufferingDuration => customSttBufferingFor(_socket?.socket);
+  SttBufferingReason? get customSttBufferingReason => customSttBufferingReasonFor(_socket?.socket);
 
   bool _isLoadingInProgressConversation = false;
 

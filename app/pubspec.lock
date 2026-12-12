@@ -2096,6 +2096,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.1"
+  superwallkit_flutter:
+    dependency: "direct main"
+    description:
+      name: superwallkit_flutter
+      sha256: "2dfdf1764ceb5f75b68ea6202a6ece1e14f9a1506632ad97b995c21d5ef6215e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.9.0"
   sync_http:
     dependency: transitive
     description:

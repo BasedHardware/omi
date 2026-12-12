@@ -18,6 +18,7 @@ from pathlib import Path
 from pr_metadata import TransientPRMetadataError, PullRequestMetadata, load_from_api, load_from_event_file, load_from_gh
 from run_checks import (
     MANIFEST_RELATIVE_PATH,
+    VALID_TIERS,
     detect_platform,
     load_manifest,
     manifest_changed_check_ids,
@@ -120,6 +121,7 @@ def select_checks(
     root: Path | None = None,
     base: str | None = None,
     head: str = "HEAD",
+    tier: str = "all",
 ) -> list[Check]:
     root = root or Path(__file__).resolve().parents[2]
     manifest = load_manifest(root / MANIFEST_RELATIVE_PATH)
@@ -136,6 +138,7 @@ def select_checks(
             lane,
             platform=platform or detect_platform(),
             manifest_changed_ids=changed_ids,
+            tier=tier,
         )
         if not metadata_only or check.requires_pr_body
     ]
@@ -240,6 +243,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--lane", choices=("local", "ci"), default="ci")
+    parser.add_argument(
+        "--tier",
+        choices=VALID_TIERS,
+        default=None,
+        help="Forwarded to run_checks.py: fast runs only `local: fast` checks (the default pre-push passes it); "
+        "all (the default here) runs every selected check, so make preflight and manual runs stay complete.",
+    )
     parser.add_argument("--pr-body-file", type=Path)
     parser.add_argument(
         "--metadata-only",
@@ -346,6 +356,7 @@ def main() -> int:
     except subprocess.CalledProcessError as exc:
         print(f"FAIL: could not resolve preflight diff: {exc.stderr.strip()}", file=sys.stderr)
         return 1
+    tier = args.tier or "all"
     checks = select_checks(
         files,
         args.lane,
@@ -353,8 +364,12 @@ def main() -> int:
         root=root,
         base=merge_base,
         head=args.head,
+        tier=tier,
     )
-    summary = f"PR preflight: lane={args.lane} base={args.base} ({merge_base[:12]}) head={args.head} files={len(files)}"
+    summary = (
+        f"PR preflight: lane={args.lane} tier={tier} base={args.base} ({merge_base[:12]}) head={args.head} "
+        f"files={len(files)}"
+    )
     print(summary, file=sys.stderr if args.suggest else sys.stdout)
     for check in checks:
         print(f"  SELECTED {check.name}: {check.reason}", file=sys.stderr if args.suggest else sys.stdout)
@@ -435,6 +450,8 @@ def main() -> int:
             ".github/scripts/run_checks.py",
             "--lane",
             args.lane,
+            "--tier",
+            tier,
             "--base",
             args.base,
             "--head",

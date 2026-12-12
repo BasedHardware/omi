@@ -342,6 +342,27 @@ class WorkflowContractTests(unittest.TestCase):
         before = text.index(before_marker)
         path.write_text(text[:before] + step + text[before:], encoding="utf-8")
 
+    def test_listend_publish_rejects_other_refs_and_serving_commands(self) -> None:
+        root = self.fixture_root()
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            "github.ref == 'refs/heads/main' &&\n      inputs.mode == 'listend-image-only' &&",
+            "inputs.mode == 'listend-image-only' &&",
+        )
+        self.assertIn(
+            "listend publish must run only for the normal admitted main-ref production image-only mode",
+            CHECKER.validate(root),
+        )
+        self.mutate(
+            root,
+            CHECKER.MANUAL_WORKFLOW_PATH,
+            '          repository="gcr.io/based-hardware/listend"',
+            '          kubectl rollout restart deployment/listend\n'
+            '          repository="gcr.io/based-hardware/listend"',
+        )
+        self.assertIn("listend publish must not touch a serving surface: kubectl", CHECKER.validate(root))
+
     def test_workerd_publish_requires_production_admission_and_is_image_only(self) -> None:
         root = self.fixture_root()
         self.mutate(
@@ -897,8 +918,8 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')\n",
-            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') || true\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow')\n",
+            "    if: >-\n      github.ref == 'refs/heads/main' &&\n      (github.event.inputs.mode == 'deploy' || github.event.inputs.mode == 'build-only' || github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') || true\n",
         )
         self.assertIn("manual source admission must use exactly the main-ref deploy condition", CHECKER.validate(root))
 
@@ -906,46 +927,12 @@ class WorkflowContractTests(unittest.TestCase):
         self.mutate(
             root,
             CHECKER.MANUAL_WORKFLOW_PATH,
-            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      github.event.inputs.cloud_run_service != 'backend-projection-pump' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      (needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')\n",
-            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      github.event.inputs.cloud_run_service != 'backend-projection-pump' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      true\n",
+            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      (needs.record_break_glass.result == 'success' || needs.record_break_glass.result == 'skipped')\n",
+            "  deploy:\n    needs: [validate-production-boundary, firestore_readiness, record_break_glass]\n    if: >-\n      always() &&\n      github.ref == 'refs/heads/main' &&\n      github.event.inputs.mode == 'deploy' &&\n      needs.validate-production-boundary.result == 'success' &&\n      needs.firestore_readiness.result == 'success' &&\n      true\n",
         )
         self.assertIn(
             "manual deployment must gate break-glass deploys on a successful audit record", CHECKER.validate(root)
         )
-
-    def test_projection_pump_job_is_prod_singleton_and_admitted(self) -> None:
-        root = self.fixture_root()
-        self.mutate(
-            root,
-            CHECKER.MANUAL_WORKFLOW_PATH,
-            "      github.event.inputs.environment == 'prod' &&\n      github.event.inputs.cloud_run_service == 'backend-projection-pump' &&\n",
-            "      github.event.inputs.cloud_run_service == 'backend-projection-pump' &&\n",
-        )
-        self.assertIn(
-            "projection pump deployment must run only for an admitted prod backend-projection-pump selection",
-            CHECKER.validate(root),
-        )
-
-        root = self.fixture_root()
-        path = root / CHECKER.MANUAL_WORKFLOW_PATH
-        text = path.read_text(encoding="utf-8")
-        head, _, tail = text.partition("  deploy-projection-pump:\n")
-        tail = tail.replace(
-            "admitted_sha: ${{ needs.firestore_readiness.outputs.admitted_sha }}",
-            "admitted_sha: ${{ github.event.inputs.release_sha }}",
-            1,
-        )
-        path.write_text(head + "  deploy-projection-pump:\n" + tail, encoding="utf-8")
-        self.assertIn(
-            "projection pump deployment must pass the admitted SHA to its composite action", CHECKER.validate(root)
-        )
-
-        root = self.fixture_root()
-        path = root / CHECKER.MANUAL_WORKFLOW_PATH
-        text = path.read_text(encoding="utf-8")
-        renamed = text.replace("  deploy-projection-pump:\n", "  deploy-projection-pump-renamed:\n", 1)
-        path.write_text(renamed, encoding="utf-8")
-        self.assertIn("manual backend deploy is missing its projection pump deployment job", CHECKER.validate(root))
 
     def test_manual_workflow_rejects_boundary_dependency_bypasses(self) -> None:
         root = self.fixture_root()

@@ -1088,7 +1088,7 @@ class WorkflowTests(unittest.TestCase):
         writer = self.step("Deploy worker image preserving live runtime")
         self.assertEqual(
             helm["if"],
-            "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && "
+            "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && "
             "inputs.preserve_live_worker != true && inputs.worker_dry_run != true",
         )
         self.assertEqual(
@@ -1209,7 +1209,7 @@ class WorkflowTests(unittest.TestCase):
 
     # --- dry-run mode (SCA-2944; David 2026-11-19) -------------------------------------------
 
-    WRITE_MARKERS = ("worker_image_only.py deploy", "helm ", "docker push", "docker build ", "docker tag ", "docker buildx build",
+    WRITE_MARKERS = ("worker_image_only.py deploy", "worker_depth_only.py", "worker_env_primary.py", "helm ", "docker push", "docker build ", "docker tag ", "docker buildx build",
                      "gsutil", "kubectl patch", "kubectl apply",
                      "kubectl replace", "kubectl scale", "kubectl delete", "kubectl create", "rollout restart",
                      "kubectl set ", "kubectl annotate", "kubectl label")
@@ -1349,16 +1349,16 @@ class WorkflowTests(unittest.TestCase):
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
-        ("worker-env-rehearsal", 0, "Validate production rehearsal inputs"): "ae4b47144b99818bc92ae2cb535648175bb1b99539e6c8705e0b3c4b3f5e7991",
+        ("worker-env-rehearsal", 0, "Validate production rehearsal inputs"): "4d08f5a323522624a1df7a77d9888b0d4767fba19fd02762962790d53129cbf2",
         ("worker-env-rehearsal", 4, "Rehearse forward and round-trip env patches"): "33459ca849b925ab24d10ada83a624bbdf0b6108de3f4b3a6da819318254539a",
         ("worker-env-rehearsal", 5, "Rehearse standalone inverse on isolated fixtures"): "e993745d9cc2eec7292be9c8d8b5aa433dce51f576f7a76896daad23da7b54f4",
-        ("deploy", 0, "Validate Environment Input"): "711af0308a13de0d30d3f3cf74946f3a4ceed856df29f50398864ed3336f0d74",
+        ("deploy", 0, "Validate Environment Input"): "af4eaefd68db1ee9c3e0425a74507e626712c9b85a160da1abfdf11ddac8988c",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
         ("deploy", 3, "Select merged production source and image tag"): "2d5c8dacc781541ea25633c34cbd21c0b5a58e9b8a5676c78517e3454face672",
         ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
-        ("deploy", 11, None): "37e80faecb6c46539e3d79a02169716302de6d9ec0e83e2b7ad178fbf2a580ad",  # gcloud auth configure-docker
-        ("deploy", 13, "Verify promoted worker digest"): "9080586f173024cb3c3fd20295f495db90547de05fb4c7b42c43964241b16970",
-        ("deploy", 18, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
+        ("deploy", 11, None): "b88016e0f07aaff9db04763b6caccc3cb422b2b2254e850c736b7b4ed6399131",  # gcloud auth configure-docker
+        ("deploy", 13, "Verify promoted worker digest"): "d21a6b36a2a6220edbc4a76a6cd34c93d16e0ccc0932a497bbb22b70baea315a",
+        ("deploy", 20, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
     }
 
     @staticmethod
@@ -1404,8 +1404,8 @@ class WorkflowTests(unittest.TestCase):
         ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
         ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ("deploy", 22, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "6ad868589ab4df049e83f149e45b7a2bfb9b114911568989ca68d1270c408235",
-        ("deploy", 23, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "557bd9e5b5d2c46f0927cfb5816f1ee248eb24983b6607935a6d976d5072923e",
+        ("deploy", 24, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "b58779117076161c1b2fd3b2150355d59adfecfe920bc7ee6f12b728c2333738",
+        ("deploy", 25, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "54df686e6450a64e6aa06545ef0a66f6f9664e5f29a71da0b468bc4d16497173",
     }
 
     @staticmethod
@@ -1512,7 +1512,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "41cd3d87752a6c3761c6124a92a2351568098e353aaad917b4593d68777c1a90"
+    INPUTS_DIGEST = "e3e52d0c43bad7cca419192005fc3daf8afe2abe807814b6bc376525c5662c1b"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.

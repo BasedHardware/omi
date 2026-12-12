@@ -93,9 +93,19 @@ def test_epoch_not_yet_reached_is_inert(monkeypatch):
 
 def test_account_wipe_runs_without_metadata(monkeypatch):
     monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda name: False)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{}')
     event = _event('account_deleted', execute_at=COPIED)
     assert late_sweeps._run(MagicMock(), event, COPIED) == 'paused'
+
+
+def test_operator_re_drive_stays_closed_below_full_share(monkeypatch):
+    # SCA-6348 review F1: a re-drive (origin) runs outside the reason restriction, so the owner
+    # share must not admit it; only 100 opens it, as before the ramp.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":99}')
+    origin = MagicMock(commit_time=COPIED - timedelta(days=1))
+    for n in range(50):
+        event = _event('recording_policy', execute_at=COPIED, scope_verified=True, uid=f'owner-{n}')
+        assert late_sweeps._run(MagicMock(), event, COPIED, origin) == 'paused'
 
 
 def test_migration_epoch_dead_letters_on_the_first_attempt(monkeypatch):
@@ -119,12 +129,12 @@ def test_reconcile_dead_letters_a_copied_intent(monkeypatch):
     monkeypatch.setenv(late_sweeps.MIGRATION_EPOCH_ENV, EPOCH.isoformat())
     monkeypatch.setattr(late_sweeps, '_now', lambda: COPIED)
     monkeypatch.setattr(late_sweeps, 'observe_post_window_pending', lambda *args: None)
-    monkeypatch.setattr(late_sweeps, 'lever_enabled', lambda name: True)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_late_erasure_execute":100}')
     copied = _event(due_at=COPIED)
     monkeypatch.setattr(
         late_sweeps,
         'due_jobs',
-        lambda now, limit, execution=False, firestore_client=None: [] if execution else [copied],
+        lambda now, limit, execution=False, firestore_client=None, after=None: [] if execution else [copied],
     )
     assert late_sweeps.reconcile_batch_privacy_late_sweeps(firestore_client=MagicMock()) == {'dead_lettered': 1}
     assert copied.reference.update.call_args.args[0]['dead_letter_error'] == 'migration_epoch'

@@ -43,6 +43,11 @@ type UploadDetails struct {
 	ContentID   string
 	Files       int
 	Lane        string
+	// Kind defaults to ExternalUpload. Record kinds bind their chunks to the
+	// sealed RecordRanges; only a native recording carries a Finish.
+	Kind         Kind
+	RecordRanges []RecordRange
+	Finish       *Finish
 	// Keys is the complete manifest when an upload arrives in several requests.
 	Keys []IdempotencyKey
 }

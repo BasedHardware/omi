@@ -821,3 +821,12 @@ def test_closed_empty_cleanup_requires_explicit_never_received_proof(monkeypatch
     )
     assert deleted is (received is False)
     assert (ROW in db.documents) is (received is not False)
+
+
+def test_server_batch_audio_offers_its_transactional_read_to_the_home_receipt_hint(monkeypatch):
+    db = StrictFirestore({ROW: capture()})
+    noted = []
+    monkeypatch.setattr(server_batch_audio, 'note_stored_conversation', lambda tx, ref, row: noted.append((ref, row)))
+    server_batch_audio.note_server_batch_audio('owner', 'conversation', 1000, 1001, firestore_client=db)
+    [(ref, row)] = noted
+    assert ref.path == ROW and 'server_batch_audio_end' not in row

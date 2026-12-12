@@ -13,7 +13,15 @@ spec:
     fromPod:
       - {from: service_name, to: service_name}
   endpoints:
-    - {port: http, path: /metrics, interval: 15s}
+    - port: http
+      path: /metrics
+      interval: 15s
+      {{- with .Values.podMonitoring.dropMetrics }}
+      metricRelabeling:
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ . | quote }}
+      {{- end }}
 {{- end }}
 {{- end }}
 {{- if and .Values.enabled .Values.podMonitoring.enabled }}

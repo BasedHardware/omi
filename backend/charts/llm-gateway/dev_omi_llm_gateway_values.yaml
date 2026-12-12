@@ -151,6 +151,9 @@ env:
     value: "1000"
   - name: LLM_GATEWAY_EXPOSE_PROVIDER_ERROR_DETAILS
     value: "true"
+  # Declared for every gateway in runtime_env _base.yaml; dev serving lacked it.
+  - name: DREAM_ON_DEMAND_ENABLED
+    value: "true"
 
 resources:
   requests:

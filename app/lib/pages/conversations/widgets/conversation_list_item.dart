@@ -739,12 +739,8 @@ class _ConversationListItemState extends State<ConversationListItem> {
     // One subtitle style for every Home row and state, so a row never changes size as it moves on.
     final style = HomeRowShell.subtitleStyle;
     if (widget.conversation.isTranscriptionAllowanceHeld) {
-      // SCA-6157 C (contract v5): held audio processes free after its capture month closes.
       final c = widget.conversation;
-      return Text(
-          heldRecordingStatus(l10n, OmiDateFormat.of(context).localeName, c.startedAt ?? c.createdAt, clock.now()),
-          style: style,
-          maxLines: 1);
+      return Text(heldRecordingStatus(l10n, c.startedAt ?? c.createdAt, clock.now()), style: style, maxLines: 1);
     }
     final Widget child = switch (state) {
       ConversationTileState.live => Builder(

@@ -34,10 +34,6 @@ EXPECTED_SERVICE_ATTACH_STEPS = {
         'Attach Managed Prometheus to sync and integration candidates',
     ),
     (
-        '.github/actions/deploy-projection-pump/action.yml',
-        'Attach revision-aware Managed Prometheus to the projection pump candidate',
-    ),
-    (
         '.github/workflows/desktop_backend_auto_dev.yml',
         'deploy/Attach Managed Prometheus sidecar to development candidate',
     ),

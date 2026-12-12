@@ -16,6 +16,7 @@ class RecordingWhisper extends OnDeviceWhisperProvider {
     Uint8List data, {
     double audioOffsetSeconds = 0,
     String? language,
+    int threads = OnDeviceWhisperProvider.decodeThreads,
   }) async {
     if (calls.length == failAt) throw StateError('decoder failed');
     final duration = OnDeviceWhisperProvider.audioDurationSeconds(data);

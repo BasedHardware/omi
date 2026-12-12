@@ -1,0 +1,5 @@
+{
+  "description": "The frame table declares 3 raw bytes and 2 PCM bytes; the PCM section is one byte short.",
+  "hex": "4c4550310100000000000100803e0000000030718db17f18030002000000000001020305",
+  "error": "truncated"
+}

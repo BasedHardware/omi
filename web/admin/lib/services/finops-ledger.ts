@@ -117,7 +117,8 @@ SELECT TO_JSON_STRING(STRUCT(
   ARRAY(SELECT AS STRUCT day, segment, component, usd, run_id
         FROM matched_plans ORDER BY day, segment, component) AS plans,
   ARRAY(SELECT AS STRUCT FORMAT_DATE('%F', s.date) AS day, segment,
-          ARRAY(SELECT AS STRUCT mrr_usd FROM book WHERE date = s.date AND plan = s.segment) AS revenue
+          ARRAY(SELECT AS STRUCT mrr_usd FROM book
+                WHERE date = s.date AND plan = s.segment AND plan != 'system') AS revenue
         FROM plan_segments AS s ORDER BY day, segment) AS planSegments
 )) AS ledger`;
 

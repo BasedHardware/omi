@@ -79,8 +79,9 @@ func TestReaderScanChildrenPagesWithinParentAndProjectsFields(t *testing.T) {
 	since := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	created := since.Add(time.Minute)
 	fields := map[string]any{"created_at": created, "extra": "unprojected"}
-	seedReaderDoc(t, raw, prefix+"b", fields)
-	seedReaderDoc(t, raw, prefix+"a", fields)
+	bUpdated := seedReaderDoc(t, raw, prefix+"b", fields)
+	aUpdated := seedReaderDoc(t, raw, prefix+"a", fields)
+	updates := map[string]time.Time{"a": aUpdated, "b": bUpdated}
 	seedReaderDoc(t, raw, prefix+"too-old", map[string]any{"created_at": since})
 	seedReaderDoc(t, raw, "users/other/sync_content_ledger/c", fields)
 
@@ -104,6 +105,9 @@ func TestReaderScanChildrenPagesWithinParentAndProjectsFields(t *testing.T) {
 		}
 		if len(page) != 1 || page[0].Path != prefix+id || len(page[0].Fields) != 1 || page[0].Fields["created_at"] != created {
 			t.Fatalf("page for %s = %+v", id, page)
+		}
+		if !page[0].UpdateTime.Equal(updates[id]) {
+			t.Fatalf("update time for %s = %v, want %v", id, page[0].UpdateTime, updates[id])
 		}
 		scan.After = []any{page[0].Fields["created_at"]}
 		scan.AfterPath = page[0].Path
@@ -209,5 +213,32 @@ func TestReaderCountsSuccessfulEmptyAndFailedReadsOnce(t *testing.T) {
 	want := []string{"read_deletion_marker", "read_deletion_marker", "scan_children", "scan_children", "lookup", "lookup", "scan_children"}
 	if !slices.Equal(calls, want) {
 		t.Errorf("read calls = %v, want %v", calls, want)
+	}
+}
+
+func TestReaderCountMatchesEveryFilterIncludingNestedFieldsAndIn(t *testing.T) {
+	t.Parallel()
+	var ops []string
+	reader, raw := openReader(t, docstore.WithReadCounter(func(op string) { ops = append(ops, op) }))
+	for id, trigger := range map[string]string{"a": "audio_bytes", "b": "audio_bytes", "c": "transcript_processed", "d": "audio_bytes"} {
+		seedReaderDoc(t, raw, "plugins_data/"+id, map[string]any{
+			"id": id, "external_integration": map[string]any{"triggers_on": trigger},
+		})
+	}
+	counter := docstore.NewCounter(reader)
+	got, err := counter.Count(t.Context(), "plugins_data",
+		docstore.Filter{Field: "id", Operator: "in", Value: []string{"a", "c", "d", "missing"}},
+		docstore.Filter{Field: "external_integration.triggers_on", Operator: "==", Value: "audio_bytes"})
+	if err != nil || got != 2 {
+		t.Fatalf("count: %d, %v", got, err)
+	}
+	if none, err := counter.Count(t.Context(), "plugins_data", docstore.Filter{Field: "id", Operator: "==", Value: "zz"}); err != nil || none != 0 {
+		t.Fatalf("empty count: %d, %v", none, err)
+	}
+	if _, err := counter.Count(t.Context(), "users/u/x"); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("nested collection: %v", err)
+	}
+	if !slices.Equal(ops, []string{"count", "count", "count"}) {
+		t.Fatalf("read counter: %q", ops)
 	}
 }

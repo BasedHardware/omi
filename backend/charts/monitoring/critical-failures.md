@@ -20,11 +20,11 @@ the executable definitions. Every rule contains the action, scope and threshold.
 | --- | --- | --- |
 | `omi-batch-unit-unpublished-2h` | New unpublished unit >7200 seconds, sample <1200 seconds old; 5m | Inspect the overdue leg and use the custody/recovery runbook; retain staged audio. |
 | `omi-batch-held-backlog-growing` | Pre-epoch assignment-held stock >1000 with 1h growth >50, OR stock >=10,000; sample <1200 seconds old; 15m | Inspect assignment/projection recovery; at the count cap, drain held debt below the cap rather than infer a rate. |
-| `omi-enrichment-queue-depth-page` | Native Cloud Tasks enrichment depth, 5m maximum >6000; 15m | Check dispatch, worker responses and drain rate before adding capacity. |
+| `omi-enrichment-queue-depth-page` | Native Cloud Tasks enrichment depth, 5m maximum >20000; 15m (raised from 6000 on 2026-12-09, SCA-7910: the queue runs at its 25/s cap with 8,500-13,500 queued) | Check dispatch, worker responses and drain rate before adding capacity. |
 | `omi-stt-vendor-benched-page` | Soniox or Modulate minimum stage <=25; 15m | Inspect provider errors and GateState; get recovery approval before clearing a bench. |
 | `omi-modulate-credit-page` | Any Modulate `provider_budget_exhausted` close in 15m; 1m | Billing owner verifies and restores credits before an account-circuit reset. |
 | `omi-soniox-budget-exhausted` (existing) | Any Soniox `provider_budget_exhausted` close in 5m; immediate | Verify Soniox balance and restore credits before resetting its circuit. |
-| `omi-incluster-guard-unsafe-page` | Any unsafe guard signal in 15m; 1m | Read verdict/reason and whether rollback completed; coordinate recovery with the lead. |
+| `omi-incluster-guard-unsafe-page` | Any unsafe guard signal in 15m, except a TRIP whose only trip is `uncommitted_job_age_over_30m` (SCA-7910: that proxy is pinned by 35-day-old rows); 1m | Read verdict/reason and whether rollback completed; coordinate recovery with the lead. |
 
 Batch stocks are replicated global gauges: take `max`, never
 `sum` across worker/listen pods. Summing multiplies the backlog by replica count.

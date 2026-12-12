@@ -54,6 +54,10 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # its backend half. Owner: PR #27005, which adds the route, its response
     # model and the regenerated app-client spec; remove this entry when it lands.
     '/v1/users/cloud-held-audio/process',
+    # Superwall transaction id report (#27946) ships its app call ahead of the backend route.
+    # Owner: PR #27950, which adds the route and the regenerated app-client spec; remove this
+    # entry when it lands. Until then the app's call fails silently (attribution only).
+    '/v1/payments/superwall-transaction',
 }
 
 # Dart route literals: capture from `${Env.apiBaseUrl}` to the closing quote,

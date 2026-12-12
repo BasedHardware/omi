@@ -282,6 +282,8 @@ def pair(monkeypatch):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('requires a loopback Firestore emulator')
+    # Compare the legacy experiment arms through the outline policy kill switch.
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     # As in the other builder proofs: production keeps the first-week guarantee off until its gates are met.

@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "keys": ["DAY3_REENGAGEMENT_EMAIL_ENABLED"],
+    "decision_ref": "David 2026-12-10 (T3): kill EXP-001 now without a confirmatory readout; prod kill switch set, code-path retirement follows (backend/docs/experiments/EXP-001-day3-reengagement.md)",
+    "done_by": "2026-12-24"
+  }
+]

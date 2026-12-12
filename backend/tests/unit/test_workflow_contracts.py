@@ -113,7 +113,7 @@ def test_workflow_contract_sources_select_adjacent_tests(selector_and_all_tests,
         "backend/routers/conversations.py": "tests/unit/test_conversation_lifecycle_contract.py",
         "backend/services/users/account_deletion.py": "tests/services/users/test_account_deletion.py",
         "backend/routers/sync.py": "tests/unit/test_sync_v2.py",
-        "backend/utils/sync/pipeline.py": "tests/unit/test_sync_v2.py",
+        "backend/utils/sync/legacy_segment_core.py": "tests/unit/test_sync_v2.py",
         "backend/routers/transcribe.py": "tests/unit/test_listen_pipeline.py",
         "backend/config/prerecorded_stt.py": "tests/unit/test_parakeet_prerecorded.py",
         "backend/config/plan_catalog.json": "tests/unit/test_plan_catalog_contract.py",
@@ -383,6 +383,58 @@ def test_every_external_workflow_contract_source_triggers_backend_unit_workflow(
     assert missing == set()
 
 
+@pytest.mark.parametrize(
+    ('changed_path', 'inventory'),
+    [
+        # #27946: this edit passed pull-request CI without the Flutter inventory,
+        # then failed it in the merge queue and evicted every group behind it.
+        ('app/lib/backend/http/api/payment.dart', 'tests/unit/test_flutter_rest_inventory.py'),
+        ('backend/docs/api/dream-openapi.json', 'tests/unit/test_flutter_rest_inventory.py'),
+        ('desktop/macos/Desktop/Sources/APIClient.swift', 'tests/unit/test_desktop_rest_inventory.py'),
+        (
+            'desktop/macos/Desktop/Sources/Services/APIClient/APIClient+Apps.swift',
+            'tests/unit/test_desktop_rest_inventory.py',
+        ),
+        ('desktop/windows/src/api/client.ts', 'tests/unit/test_windows_rest_inventory.py'),
+    ],
+)
+def test_client_rest_call_site_selects_its_inventory(selector_and_all_tests, changed_path, inventory):
+    selector, all_tests = selector_and_all_tests
+
+    selected, _ = selector.tests_for_changed_paths([changed_path], all_tests)
+
+    assert inventory in selected
+    assert selected != all_tests
+
+
+def test_every_rest_inventory_runs_when_the_app_client_spec_changes(selector_and_all_tests):
+    """Each `*_rest_inventory.py` checks a client tree against the app-client spec.
+
+    A new inventory must join a workflow contract, or its client tree and the
+    spec it reads can drift with no pull-request run, as #27946 did.
+    """
+    selector, all_tests = selector_and_all_tests
+    inventories = {test for test in all_tests if re.fullmatch(r'tests/unit/test_\w+_rest_inventory\.py', test)}
+
+    selected, _ = selector.tests_for_changed_paths(['docs/api-reference/app-client-openapi.json'], all_tests)
+
+    assert len(inventories) >= 3
+    assert inventories <= set(selected)
+    assert selected != all_tests
+
+    # The spec alone is not enough: each inventory also declares the client tree it reads.
+    specs = {'docs/api-reference/app-client-openapi.json', 'backend/docs/api/dream-openapi.json'}
+    for inventory in inventories:
+        trees = {
+            source
+            for contract in selector.load_workflow_contracts()
+            if inventory in (contract.get('tests') or [])
+            for source in contract.get('sources') or []
+            if source not in specs
+        }
+        assert trees, f'{inventory} has no workflow contract for its client call-site tree'
+
+
 def test_registered_deployment_workflows_have_exact_discovered_tests(selector_and_all_tests):
     selector, all_tests = selector_and_all_tests
     registry = json.loads(selector.RUNTIME_IMAGES_PATH.read_text(encoding='utf-8'))
@@ -588,7 +640,7 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
     assert (BACKEND_DIR / "scripts/backend_unit_shard_weights.tsv").is_file()
     assert "key=lambda index: (loads[index], counts[index], index)" in sharding
     assert "assigned[path] = target" in sharding
-    assert 'if [[ "${FULL_CI:-false}" != true ]]' in prepare
+    assert "FULL_CI" not in prepare
     assert 'target_met="$(python3 -c' in prepare
 
 
@@ -598,10 +650,11 @@ def test_backend_unit_suite_is_sharded_with_a_literal_gate_and_budget():
         ("false", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
         ("false", "backend/tests/unit/test_audio_fleet_helm.py", 1, "true"),
         ("false", "backend/tests/unit/test_capture_window_resolution_r4.py", 1, "true"),
-        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 8, "true"),
+        # The tier no longer reaches the planner: a same-repository PR is sized like a fork PR.
+        ("true", "backend/tests/unit/test_backend_unit_sharding.py", 1, "false"),
     ],
 )
-def test_backend_unit_tier_sizes_fork_selection_and_retains_full_ci(
+def test_backend_unit_pr_shards_follow_the_selection_on_every_tier(
     tmp_path, full_ci, changed_path, expected_shard_count, expected_history
 ):
     repo = tmp_path / "repo"
@@ -943,7 +996,11 @@ def test_backend_hermetic_merge_group_work_self_scopes_and_gate_fails_closed():
         assert "needs" not in job
         checkout = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "actions/checkout@v7")
         scope = next(i for i, step in enumerate(job["steps"]) if step.get("uses") == "./.github/actions/detect-changes")
-        assert scope == checkout + 1
+        # Checkout hygiene only (the hydration recovery) may sit between the
+        # checkout and the self-scoping step; no real work may run first.
+        between = job["steps"][checkout + 1 : scope]
+        assert [step.get("name") for step in between] == ["Recover checkout after a truncated blob fetch"]
+        assert job["steps"][checkout].get("continue-on-error") is True
         assert job["steps"][scope]["with"]["backend_hermetic"] == "true"
         assert job["steps"][scope].get("continue-on-error") is True
         assert any(
@@ -3309,6 +3366,103 @@ def test_detect_changes_sparse_checkout_covers_every_file_the_action_loads():
     for workflow in DETECT_CHANGES_WORKFLOWS:
         missing = sorted(required - _detect_job_sparse_paths(workflow))
         assert not missing, f"{workflow} Detect Changes sparse checkout omits {missing}"
+
+
+BLOBLESS_CHECKOUT_JOBS = ("changes", "main-push-manifest", "hygiene", "formatting")
+
+
+def _blobless_checkout_recovery_gaps(document: dict) -> list[str]:
+    """Reasons a blobless checkout's hydration retry can fail open or be absent."""
+    gaps: list[str] = []
+    for job_name, job in document.get("jobs", {}).items():
+        steps = job.get("steps", [])
+        for index, step in enumerate(steps):
+            options = step.get("with", {})
+            if not str(step.get("uses", "")).startswith("actions/checkout@"):
+                continue
+            if options.get("filter") != "blob:none":
+                continue
+            where = f"{job_name} checkout"
+            if options.get("fetch-depth") != 0:
+                gaps.append(f"{where} does not keep the history a diff base needs")
+            if step.get("id") != "checkout":
+                gaps.append(f"{where} has no id for the recovery to test")
+            if step.get("continue-on-error") is not True:
+                gaps.append(f"{where} aborts the job before the recovery can run")
+            recovery = steps[index + 1] if index + 1 < len(steps) else {}
+            if recovery.get("if") != "steps.checkout.outcome == 'failure'":
+                gaps.append(f"{where} is not followed by a recovery gated on the failed checkout")
+                continue
+            script = str(recovery.get("run", ""))
+            env = recovery.get("env", {})
+            if env.get("TARGET_SHA") != options.get("ref"):
+                gaps.append(f"{where} recovery fetches {env.get('TARGET_SHA')!r}, not the checked-out ref")
+            for needed, reason in (
+                ("--filter=blob:none origin", "re-fetches without the blobless filter"),
+                ('git checkout --progress --force "$TARGET_SHA"', "does not re-checkout the SHA"),
+                ("git diff --quiet HEAD --", "keeps the tree-completeness gate"),
+            ):
+                if needed not in script:
+                    gaps.append(f"{where} recovery {reason}")
+            if script.strip().splitlines()[-1].strip() != "exit 1":
+                gaps.append(f"{where} recovery does not fail the job when exhausted")
+            if options.get("sparse-checkout"):
+                cone = [line.strip() for line in str(options["sparse-checkout"]).splitlines() if line.strip()]
+                declared = str(env.get("SPARSE_PATTERNS", "")).split()
+                if declared != cone:
+                    gaps.append(f"{where} recovery does not re-apply the sparse cone")
+                elif "git sparse-checkout set --no-cone" not in script:
+                    gaps.append(f"{where} recovery never re-applies the sparse cone")
+    return gaps
+
+
+def test_blobless_checkouts_retry_their_hydration():
+    """A truncated blob pack must not red a merge gate on a clean commit.
+
+    A blobless checkout hydrates the working tree with one on-demand blob pack
+    inside actions/checkout, and the action retries only its ref fetch. Repo
+    Checks run 48610481610 attempt 1 (Formatting job 149401078012) died there
+    with "fatal: early EOF" / "fatal: fetch-pack: invalid index-pack output" /
+    "could not fetch 0dfa0dd8... from promisor remote", and the same commit
+    passed on attempt 2. Detect Changes gates every other job through `needs`,
+    so a truncated pack there skips the whole run; each blobless checkout must
+    keep its job alive and be followed by the recovery that re-fetches,
+    re-checks out, and verifies the tree against HEAD before any check runs.
+    """
+    workflow = BACKEND_DIR.parent / ".github/workflows/repo-checks.yml"
+    document = yaml.safe_load(workflow.read_text(encoding="utf-8"))
+
+    assert _blobless_checkout_recovery_gaps(document) == []
+    jobs = [
+        job_name
+        for job_name, job in document["jobs"].items()
+        for step in job.get("steps", [])
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+        and step.get("with", {}).get("filter") == "blob:none"
+    ]
+    assert jobs == list(BLOBLESS_CHECKOUT_JOBS)
+
+
+def test_adversarial_blobless_checkout_recovery_removal_detected():
+    """Dropping any half of the recovery pair must fail the guard above."""
+    workflow = BACKEND_DIR.parent / ".github/workflows/repo-checks.yml"
+    text = workflow.read_text(encoding="utf-8")
+    assert _blobless_checkout_recovery_gaps(yaml.safe_load(text)) == []
+
+    for tamper, replacement in (
+        ("continue-on-error: true", "continue-on-error: false"),
+        ("if: steps.checkout.outcome == 'failure'", "if: success()"),
+        ('TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}', "TARGET_SHA: ${{ github.ref }}"),
+        ("git diff --quiet HEAD --", "true"),
+        ("git checkout --progress --force", "git checkout"),
+        ("fetch-depth: 0", "fetch-depth: 1"),
+        ("SPARSE_PATTERNS: /", "SPARSE_IGNORED: /"),
+        ("git sparse-checkout set --no-cone", "true"),
+        ("exit 1", "exit 0"),
+    ):
+        assert tamper in text, tamper
+        with_gap = yaml.safe_load(text.replace(tamper, replacement))
+        assert _blobless_checkout_recovery_gaps(with_gap), tamper
 
 
 def test_detect_changes_reads_changed_files_from_head_in_a_sparse_worktree(tmp_path):

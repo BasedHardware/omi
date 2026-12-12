@@ -39,11 +39,9 @@ def serving_module():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('pump', ['true', 'false'])
-async def test_supervisor_drains_existing_holds_while_producer_off(monkeypatch, pump, serving_module):
+async def test_supervisor_drains_existing_holds_while_producer_off(monkeypatch, serving_module):
     serving = serving_module
     monkeypatch.setenv('BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED', 'false')
-    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PUMP_ENABLED', pump)
     monkeypatch.setenv('BATCH_PIPELINE_SERVING_ENABLED', 'true')
     service = serving.Serving(store())
     service.reconcile_async = AsyncMock()

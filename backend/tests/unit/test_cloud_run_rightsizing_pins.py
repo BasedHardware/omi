@@ -4,9 +4,9 @@ Read-only serving revisions before this change: backend 8Gi/cpu 2/concurrency 20
 backend-sync 6Gi/cpu 2/concurrency 20; backfill 3Gi/cpu 2/concurrency 6;
 integration 4Gi/cpu 2/concurrency 80. Seven-day application-memory histogram
 p95/max upper bounds (GiB): backend 1.312/1.710, sync 1.007/3.786,
-backfill 0.882/1.149, integration 1.312/2.229. Sync and integration stay put.
+backfill 0.882/1.149, integration 1.312/2.229. Integration now uses 3Gi.
 
-Backend and sync memory are owned by the environment's ops file. Backfill still
+Backend, sync and integration memory come from the environment's ops file. Backfill still
 uses 2Gi/concurrency 6 (concurrency 10 unqualified, Luna P2 on #24596).
 """
 
@@ -48,6 +48,14 @@ def test_deploy_action_accepts_the_5gi_sync_trial_value():
     assert 'case "$SYNC_MEMORY" in 4Gi|5Gi|6Gi|8Gi) ;;' in text
 
 
+def test_integration_only_selection_resolves_ops_memory_for_the_deploy_step():
+    action = REPO_ROOT / '.github' / 'actions' / 'deploy-backend-stack' / 'action.yml'
+    steps = yaml.safe_load(action.read_text())['runs']['steps']
+    resolver = next(step for step in steps if step.get('id') == 'ops-memory')
+    assert "inputs.cloud_run_service == 'backend-integration'" in resolver['if']
+    assert 'for service in backend backend-sync backend-integration; do' in resolver['run']
+
+
 def test_prod_deploy_flags_match_the_margin20_target():
     model = dc.source_model('prod')
     ops = yaml.safe_load((REPO_ROOT / OPS_FILES[0]).read_text())['cloud_run']
@@ -72,7 +80,9 @@ def test_prod_deploy_flags_match_the_margin20_target():
 
     integration = model['backend-integration'].scale
     # 2026-11-01 packing (#24308): LLM-bound enrichment runs 80 per instance with 64 postprocess threads.
-    assert (integration['memory'], integration['cpu'], integration['concurrency']) == ('4Gi', '2', 80)
+    assert ops['backend-integration']['memory'] == '3Gi'
+    assert (integration['memory'], integration['cpu'], integration['concurrency']) == ('3Gi', '2', 80)
+    assert sync['memory'] == '6Gi'
     # max-instances is live-resolved like sync (Resolve live integration maxScale, prod default 35).
     assert (integration['revision_min'], integration['revision_max']) == (3, None)
 
@@ -103,6 +113,7 @@ def test_staging_shape_keeps_parity_with_prod():
     prod = dc.source_model('prod')
     staging = dc.source_model('staging')
     assert staging['backend'].scale['concurrency'] == 20
+    assert staging['backend-integration'].scale['memory'] == '3Gi'
     ops = yaml.safe_load((REPO_ROOT / OPS_FILES[1]).read_text())['cloud_run']
     for name in RIGHTSIZED_SERVICES:
         expected = dict(prod[name].scale)

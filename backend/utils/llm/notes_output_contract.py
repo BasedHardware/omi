@@ -323,6 +323,8 @@ def enforce_output_contract(
 
 OUTPUT_RULES = '''OUTPUT CONTRACT
 - Return a specific title of at most 70 characters and 10 words. Never put the account owner's name in it.
+- Name one primary subject in the title: do not join two unrelated topics with "and", "&" or "/". Never invent
+  people or events for it.
 - Lead with a non-owner counterpart's name only when confident speaker evidence identifies them; otherwise lead
   with the topic. Likely identities are hedged in the body, never stated as certain in the title.
 - Return exactly one emoji that represents the conversation.

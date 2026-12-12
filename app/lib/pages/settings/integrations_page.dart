@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -12,6 +13,7 @@ import 'package:omi/pages/apps/explore_install_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/pages/settings/apple_health_detail_page.dart';
 import 'package:omi/pages/settings/chat_apps/chat_apps_page.dart';
+import 'package:omi/pages/settings/device_calendar_detail_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/google_calendar_selection_page.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
@@ -28,7 +30,7 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
-enum IntegrationApp { appleHealth, googleCalendar, gmail }
+enum IntegrationApp { appleHealth, googleCalendar, gmail, deviceCalendar }
 
 enum _IntegrationAuthOutcome { alreadyAuthenticated, cancelled, started, failed }
 
@@ -41,6 +43,8 @@ extension IntegrationAppExtension on IntegrationApp {
         return 'Gmail';
       case IntegrationApp.appleHealth:
         return 'Apple Health';
+      case IntegrationApp.deviceCalendar:
+        return defaultTargetPlatform == TargetPlatform.iOS ? 'Apple Calendar' : 'Device Calendar';
     }
   }
 
@@ -52,6 +56,7 @@ extension IntegrationAppExtension on IntegrationApp {
       case IntegrationApp.googleCalendar:
         return 'Gmail and Google Calendar';
       case IntegrationApp.appleHealth:
+      case IntegrationApp.deviceCalendar:
         return displayName;
     }
   }
@@ -64,6 +69,8 @@ extension IntegrationAppExtension on IntegrationApp {
         return 'gmail';
       case IntegrationApp.appleHealth:
         return 'apple_health';
+      case IntegrationApp.deviceCalendar:
+        return 'device_calendar';
     }
   }
 
@@ -78,6 +85,8 @@ extension IntegrationAppExtension on IntegrationApp {
       case IntegrationApp.appleHealth:
         // Use logo from assets - file is apple-health-logo.png
         return 'assets/integration_app_logos/apple-health-logo.png';
+      case IntegrationApp.deviceCalendar:
+        return null;
     }
   }
 
@@ -89,6 +98,8 @@ extension IntegrationAppExtension on IntegrationApp {
         return Icons.mail;
       case IntegrationApp.appleHealth:
         return Icons.favorite; // Heart icon for health
+      case IntegrationApp.deviceCalendar:
+        return Icons.calendar_month_rounded;
     }
   }
 
@@ -100,12 +111,21 @@ extension IntegrationAppExtension on IntegrationApp {
         return const Color(0xFFEA4335); // omi-ux-allow: color-literal -- third-party brand colour
       case IntegrationApp.appleHealth:
         return const Color(0xFFFF2D55); // omi-ux-allow: color-literal -- third-party brand colour
+      case IntegrationApp.deviceCalendar:
+        return OmiColors.textPrimary;
     }
   }
 
-  bool get isAvailable {
-    // Apple Health checks platform availability at runtime in the service.
-    return true;
+  /// Whether the row is listed at all: device calendars exist only on phones.
+  bool get isListed {
+    switch (this) {
+      case IntegrationApp.deviceCalendar:
+        return defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android;
+      case IntegrationApp.appleHealth:
+      case IntegrationApp.googleCalendar:
+      case IntegrationApp.gmail:
+        return true;
+    }
   }
 }
 
@@ -221,9 +241,6 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   }
 
   Future<void> _connectApp(IntegrationApp app) async {
-    if (!app.isAvailable) {
-      return;
-    }
     if (_startingAuth) return;
     _startingAuth = true;
     try {
@@ -248,6 +265,16 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
         final outcome = await _handleAuthFlow(app, service.isAuthenticated,
             () => service.authenticate(isCurrent: () => mounted && SharedPreferencesUtil().uid == uid));
         _completeIntegrationAttempt(attempt, app, outcome);
+        return;
+      }
+
+      if (app == IntegrationApp.deviceCalendar) {
+        await _openDeviceCalendarDetail();
+        if (mounted && context.read<IntegrationProvider>().isAppConnected(app)) {
+          attempt.complete(ProductOutcome.success);
+        } else {
+          attempt.complete(ProductOutcome.cancelled);
+        }
         return;
       }
 
@@ -291,6 +318,11 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
       return;
     }
     await routeToPage(context, const AppleHealthDetailPage());
+    if (mounted) await _loadFromBackend();
+  }
+
+  Future<void> _openDeviceCalendarDetail() async {
+    await routeToPage(context, const DeviceCalendarDetailPage());
     if (mounted) await _loadFromBackend();
   }
 
@@ -423,7 +455,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   Widget _buildAppTile(IntegrationApp app, bool isLoading) {
     final isConnected = _isAppConnected(app);
     final statusError = context.read<IntegrationProvider>().hasStatusError(app);
-    final isAvailable = app.isAvailable;
+    final isAvailable = context.read<IntegrationProvider>().isAppAvailable(app);
 
     final Widget trailing;
     if (isLoading) {
@@ -453,7 +485,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
           : _fallbackIcon(app, isAvailable),
       title: app.displayName,
       trailing: trailing,
-      onTap: isAvailable
+      onTap: (statusError || isAvailable)
           ? () {
               if (isLoading) return;
               if (statusError) {
@@ -463,6 +495,15 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
 
               if (app == IntegrationApp.appleHealth) {
                 _openAppleHealthDetail();
+                return;
+              }
+
+              if (app == IntegrationApp.deviceCalendar) {
+                if (isConnected) {
+                  _openDeviceCalendarDetail();
+                } else {
+                  _connectApp(app);
+                }
                 return;
               }
 
@@ -544,7 +585,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
                     ),
                   ]),
                   const SizedBox(height: OmiSpacing.md),
-                  ...IntegrationApp.values.map((app) => _buildAppTile(app, isLoading)),
+                  ...IntegrationApp.values.where((app) => app.isListed).map((app) => _buildAppTile(app, isLoading)),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
                     child: Divider(color: OmiColors.border, thickness: 1),

@@ -223,11 +223,12 @@ void main() {
     return analytics.events.map((event) => event.$1).toList();
   }
 
-  testWidgets('a silent monthly payer with a disconnected Omi sees one quiet row', (tester) async {
+  testWidgets('a silent monthly payer in the yearly-switch holdout still sees the quiet row', (tester) async {
     tester.view.physicalSize = const Size(402, 300);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await _pump(tester);
+    const holdout = wire.GeneratedYearlySwitchResponse(eligible: false, reason: 'holdout', experimentArm: 'holdout');
+    await _pump(tester, monthly: paidMonthlyFromYearlySwitch(holdout));
 
     expect(_row, findsOneWidget);
     expect(find.text('No recordings in 5 days'), findsOneWidget);
@@ -389,7 +390,7 @@ void main() {
 
     expect(paidMonthlyFromYearlySwitch(null), isNull);
     expect(paidMonthlyFromYearlySwitch(answer('eligible', eligible: true)), isTrue);
-    for (final monthly in ['currency', 'not_offered', 'no_yearly_price', 'no_savings']) {
+    for (final monthly in ['holdout', 'currency', 'not_offered', 'no_yearly_price', 'no_savings']) {
       expect(paidMonthlyFromYearlySwitch(answer(monthly)), isTrue, reason: monthly);
     }
     for (final other in ['not_monthly', 'trial', 'discounted', 'free_price', 'status', 'unavailable']) {

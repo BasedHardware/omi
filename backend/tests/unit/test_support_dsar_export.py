@@ -4,6 +4,7 @@ import io
 import json
 import zipfile
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -120,6 +121,11 @@ def _ctx(apply):
     return ActionContext(ticket="215123", actor="agent-a", reason="DSAR", agent="operator", apply=apply)
 
 
+def _data_plane_clients(project="based-hardware", database="omi-uc1"):
+    client = SimpleNamespace(project=project, _database=database)
+    return {"default": client, "customer": client, "data_plane": client}
+
+
 @pytest.fixture
 def seams():
     client = FakeClient(dict(AUDIO))
@@ -131,6 +137,8 @@ def seams():
         dsar_export, "_now", return_value=NOW
     ), patch.object(
         dsar_export, "private_archive_bucket", return_value="omi-private-cloud-sync"
+    ), patch.object(
+        dsar_export, "_export_firestore_clients", return_value=_data_plane_clients()
     ):
         yield client
 
@@ -353,3 +361,37 @@ def test_module_imports_need_no_encryption_secret():
     top = {node.module for node in tree.body if isinstance(node, ast.ImportFrom)}
     top |= {alias.name for node in tree.body if isinstance(node, ast.Import) for alias in node.names}
     assert not top & {"utils", "utils.encryption", "services.users.data_export", "database.chat"}
+
+
+@pytest.mark.parametrize(
+    "project, database",
+    [("based-hardware-dev", "(default)"), ("based-hardware", "(default)"), ("based-hardware-dev", "omi-uc1")],
+)
+@pytest.mark.parametrize("apply", [False, True])
+def test_export_refuses_a_client_outside_the_customer_data_plane(seams, project, database, apply):
+    clients = {**_data_plane_clients(), "default": SimpleNamespace(project=project, _database=database)}
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients), patch.object(
+        dsar_export, "_export_chunks"
+    ) as export_chunks, patch.object(dsar_export, "_storage_client") as storage_client:
+        with pytest.raises(dsar_export.DsarExportError, match="customer data plane"):
+            dsar_export.export(_args(), _ctx(apply), ActionRecord(action_id="a"))
+    export_chunks.assert_not_called()
+    storage_client.assert_not_called()
+
+
+def test_unresolvable_data_plane_refuses_before_any_read(seams):
+    with patch.object(dsar_export, "_export_firestore_clients", side_effect=RuntimeError("no project")), patch.object(
+        dsar_export, "_export_chunks"
+    ) as export_chunks:
+        with pytest.raises(dsar_export.DsarExportError, match="could not be resolved"):
+            dsar_export.export(_args(), _ctx(False), ActionRecord(action_id="a"))
+    export_chunks.assert_not_called()
+
+
+def test_export_reports_the_verified_data_plane(seams):
+    result = dsar_export.export(_args(), _ctx(False), ActionRecord(action_id="a"))
+    assert result["data_plane"] == {
+        "default": "based-hardware/omi-uc1",
+        "customer": "based-hardware/omi-uc1",
+        "data_plane": "based-hardware/omi-uc1",
+    }
