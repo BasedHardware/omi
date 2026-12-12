@@ -6,6 +6,8 @@ replace the Codemagic/App Store Connect/Google Play owner runbooks.
 
 ## Linear mobile release conveyor (SCA-6956)
 
+Changes touching recording, sync, deletion or payments must ship behind a server-side off-switch.
+
 GitHub Actions coordinates mobile releases with `omi-control-01` (Release
 Owner) as the read-only backstop. Codemagic builds the binaries. The train and
 rollout watch can run directly on GitHub Actions or dispatch to Codemagic.

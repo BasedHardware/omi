@@ -15,9 +15,7 @@ Speakers: `SpeakerNames`/`DiarizationLabel` (`lib/ui/format/`); `EpisodePresenta
 `pubspec.yaml` (`1.0.543+992`) is the local placeholder. Store binaries ignore it: Codemagic sets `BUILD_NAME` from the latest store version and `BUILD_NUMBER` to max(store)+1 (pubspec seeds only with no store history). Analytics/Crashlytics `build_number` is `OMI_BUILD_NUMBER`. Authoritative: stores = Codemagic; local/dev = pubspec; analytics = `OMI_BUILD_NUMBER`.
 
 ### Release
-iOS review overlaps TestFlight soak, then a 6h phase. Android stages 10%→50%→100%. **Never withdraw an iOS version in review.** See [.github/agent-docs/mobile-release-process.md](../.github/agent-docs/mobile-release-process.md).
-
-Changes touching recording, sync, deletion or payments must ship behind a server-side off-switch.
+GREEN gate (13:15 UTC) → train: iOS phased 100% after 12h; Android 1%→10%→50%→100%; rollout-advance every 4h on a ≤26h GREEN receipt. **Never withdraw an iOS version Apple has to ship a newer one.** `.github/agent-docs/mobile-release-process.md`.
 
 ### Generated Files (never edit)
 envied, json_serializable, pigeon (`lib/pigeon_interfaces.dart` → `lib/gen/` + iOS/Android stubs), and flutter_gen: `flutter pub run build_runner build`. ARB → `flutter gen-l10n` (`lib/l10n/app_localizations*.dart`). Never edit `*.g.dart` / `*.gen.dart`.
