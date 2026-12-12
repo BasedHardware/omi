@@ -47,7 +47,7 @@ type config struct {
 func envKeys() []string {
 	return []string{
 		"GATEWAYD_LISTEN_ADDR", "GATEWAYD_OPS_ADDR", "GATEWAYD_LOG_SALT",
-		"OMI_LLM_GATEWAY_SERVICE_TOKEN", "LLM_GATEWAY_SERVICE_TOKEN", "LLM_GATEWAY_ALLOWED_CALLERS", "METRICS_SECRET",
+		"OMI_LLM_GATEWAY_SERVICE_TOKEN", "LLM_GATEWAY_SERVICE_TOKEN", "LLM_GATEWAY_ALLOWED_CALLERS",
 		"LLM_GATEWAY_IDEMPOTENCY_ENABLED", "LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT", "LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT",
 		"LLM_GATEWAY_IDEMPOTENCY_ENCRYPTION_SECRET", "ENCRYPTION_SECRET", "LLM_GATEWAY_IDEMPOTENCY_SECONDARY_ENCRYPTION_SECRET",
 		"LLM_GATEWAY_ACCOUNTING_ENABLED", "FIRESTORE_DATABASE_ID", "FIRESTORE_EMULATOR_HOST",
@@ -101,7 +101,6 @@ func readConfig(env lookupEnv) (config, error) {
 		// The OMI_ prefixed token wins; the bare name is the legacy fallback.
 		ServiceToken:     orDefault(get("OMI_LLM_GATEWAY_SERVICE_TOKEN"), get("LLM_GATEWAY_SERVICE_TOKEN")),
 		AllowedCallers:   rules.AllowedCallers(get("LLM_GATEWAY_ALLOWED_CALLERS")),
-		MetricsSecret:    get("METRICS_SECRET"),
 		KeyedEnabled:     defaultOn(keyed),
 		KeyedEnvironment: get("LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT"),
 		// Python reads "1", "true" or "yes" as on, anything else as off.

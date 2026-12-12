@@ -11,11 +11,13 @@ HTTP provider stub. Use synthetic credentials. There is no live provider default
 - `mountGateway` connects the gateway unit to the Firestore operations and
   ledger store, the provider adapter and the pinned compiled policy. Only
   the OpenAI-compatible stub is configured. The provider client ignores proxy
-  environment variables and refuses redirects.
+  environment variables and refuses redirects. Readiness checks the primary
+  provider of every active lane in the policy snapshot. With only the OpenAI
+  stub wired, the current multi-provider policy returns HTTP 503 on `/ready`.
 - The compiled policy tests run HTTP requests through the real apix handler
   on an httptest server. The verifier checks the bearer token. Handlers bind
   the caller and owner to the verified principal. Since apix filters provider
-  credentials, the binary refuses forwarded OpenAI keys before dispatch.
+  credentials, the binary refuses every `X-Omi-Byok-*-Key` header before dispatch.
 - The Python comparison uses the table resolver. See [ORACLE.md](ORACLE.md)
   for the recorded cases and limitations.
 
