@@ -16,7 +16,7 @@ func checkRegistry(t *testing.T, reg registry) {
 	var names []string
 	for _, d := range reg {
 		names = append(names, d.Declaration.Name)
-		declarations = append(declarations, apitest.Declaration{Unit: d.Declaration, ReadOnly: d.Mode == ModeReadOnly})
+		declarations = append(declarations, apitest.Declaration{Unit: d.Declaration, ReadOnly: d.Mode == ModeReadOnly, ApproveCache: d.approveCache})
 	}
 	if len(names) > 0 {
 		if _, err := reg.resolve(ModeFull, names); err != nil {

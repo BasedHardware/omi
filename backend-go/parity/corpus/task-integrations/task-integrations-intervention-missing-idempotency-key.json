@@ -1,0 +1,73 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38026,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-intervention-missing-idempotency-key",
+  "normalize": [
+    "validation-message"
+  ],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "mutation-headers"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": [
+        {
+          "input": null,
+          "loc": [
+            "header",
+            "Idempotency-Key"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 3,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ]
+    ],
+    "json": {
+      "dedupe_key": "dedupe-1",
+      "expires_at": "2026-12-01T12:20:00Z",
+      "subject_id": "task-1",
+      "subject_kind": "task",
+      "surface": "suggested"
+    },
+    "method": "POST",
+    "path": "/v1/task-intelligence/interventions",
+    "query": []
+  }
+}

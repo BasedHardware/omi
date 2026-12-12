@@ -1,0 +1,64 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-12T22:00:00Z",
+    "faults": [],
+    "firestore": {
+      "users/uid-test-1/action_items/ai-bad": {
+        "fields": {
+          "completed": {
+            "booleanValue": false
+          },
+          "description": {
+            "integerValue": "7"
+          }
+        }
+      }
+    },
+    "id_seed": 16,
+    "objects": {},
+    "providers": [],
+    "redis": {}
+  },
+  "id": "action-items-get-malformed-row",
+  "normalize": [],
+  "python": {
+    "commit": "455c07b9e7d746b74086d57bd669256db37da279",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "action-items.get",
+    "action-items.project"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "Internal Server Error"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "status": 500
+  },
+  "unit": "action-items",
+  "when": {
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/action-items/ai-bad",
+    "query": []
+  }
+}

@@ -34,7 +34,7 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 			for _, r := range d.Declaration.Routes {
 				e := r.Policy.Effect
 				row := manifestRoute{Unit: d.Declaration.Name, Method: r.Method, Path: r.Pattern,
-					Mountable: mode == ModeFull || (mode == ModeReadOnly && d.Mode == ModeReadOnly && e == apix.EffectPureRead)}
+					Mountable: mode == ModeFull || (mode == ModeReadOnly && d.readOnly(r))}
 				switch e {
 				case apix.EffectPureRead:
 					row.Effect = "pure_read"

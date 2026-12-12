@@ -11,17 +11,7 @@ func commandTesting(dir string, pkg buildPackage) []string {
 	if pkg.Name != "main" || !strings.HasPrefix(dir, "cmd/") {
 		return nil
 	}
-	// Shrink only. internal/queue/guard.go imports testing for test constructors (#28180).
-	legacy := false
-	switch dir {
-	case "cmd/batchreplayd", "cmd/batchshadowd", "cmd/jobd", "cmd/workerd":
-		legacy = true
-	}
-	linked := slices.Contains(pkg.Deps, "testing")
-	if legacy && !linked {
-		return []string{dir + ": remove the obsolete testing exception from archcheck"}
-	}
-	if linked && !legacy {
+	if slices.Contains(pkg.Deps, "testing") {
 		return []string{dir + ": production command depends on testing; move test helpers out of its import graph"}
 	}
 	return nil
@@ -36,10 +26,7 @@ func checkFixtureOrder(t *tree) []string {
 		platform := t.module + "/internal/platform/"
 		redis := importAlias(s, platform+"redisx/redistest")
 		docs := importAlias(s, platform+"docstore/docstoretest")
-		// One existing assertion registered before Redis can skip (#28180).
-		const desktop = "internal/adapters/desktopstore/emulator_test.go"
-		pending := s.path == desktop
-		if redis == "" && docs == "" && !pending {
+		if redis == "" && docs == "" {
 			continue
 		}
 		for _, decl := range s.file.Decls {
@@ -48,15 +35,8 @@ func checkFixtureOrder(t *tree) []string {
 				continue
 			}
 			for _, call := range lateOpens(fn.Body, redis, docs) {
-				if pending && fn.Name.Name == "TestPublicRoutesWithRedisAndFirestoreFences" && receiver(call) == redis {
-					pending = false
-					continue
-				}
 				problems = append(problems, s.at(call.Pos(), "%s.Open can skip the test and still run cleanup; open fixtures before registering Cleanup", receiver(call)))
 			}
-		}
-		if pending {
-			problems = append(problems, desktop+": remove the obsolete cleanup exception from archcheck")
 		}
 	}
 	return problems

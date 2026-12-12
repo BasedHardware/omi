@@ -1,0 +1,45 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38037,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "task-integrations-status-unauthenticated",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "firebase-auth"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Authorization header not found"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [],
+    "method": "GET",
+    "path": "/v1/task-integrations",
+    "query": []
+  }
+}

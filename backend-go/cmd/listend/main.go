@@ -45,17 +45,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	httpServer := &http.Server{
+		Addr: ":8080", Handler: s.routes(registry), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+	}
+	return s.serve(ctx, httpServer, drain, httpServer.ListenAndServe)
+}
+
+func (s *server) routes(registry *prometheus.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(listenPath, s.listen)
 	mux.HandleFunc("/v4/web/listen", s.listen)
 	mux.HandleFunc("/v4/live-words", s.listen)
 	mux.HandleFunc("/healthz", s.ready)
+	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
-	httpServer := &http.Server{
-		Addr: ":8080", Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
-	}
-	return s.serve(ctx, httpServer, drain, httpServer.ListenAndServe)
+	return mux
 }
 
 func (s *server) serve(ctx context.Context, httpServer *http.Server, drain chan struct{}, serve func() error) error {

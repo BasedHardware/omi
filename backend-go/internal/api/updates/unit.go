@@ -12,6 +12,15 @@ const Name = "updates"
 
 type unit struct{ ports Ports }
 
+// Declaration returns the inventory without requiring live ports.
+func Declaration() apix.Unit {
+	u := apix.Unit{Name: Name, Reasons: Reasons(), Routes: unit{}.routes()}
+	for i := range u.Routes {
+		u.Routes[i].Handle = nil
+	}
+	return u
+}
+
 // Unit returns the unit's routes. Building it does no I/O. It fails when a port is missing.
 func Unit(p Ports) (apix.Unit, error) {
 	if err := p.validate(); err != nil {
