@@ -1,0 +1,102 @@
+package apiddiff
+
+import "slices"
+
+// Route mirrors the apid route dump.
+type Route struct {
+	Unit      string `json:"unit"`
+	Method    string `json:"method"`
+	Path      string `json:"path"`
+	Effect    string `json:"effect"`
+	Mountable bool   `json:"mountable_in_mode"`
+}
+
+const (
+	getMethod  = "GET"
+	headMethod = "HEAD"
+)
+
+// Eligible requires both manifest approval and a safe verb.
+func (r Route) Eligible() bool {
+	switch r.Method {
+	case getMethod, headMethod:
+		return r.Mountable && (r.Effect == "pure_read" || r.Effect == "read_with_cache")
+	}
+	return false
+}
+
+// Result identifies a case by its one-based input position.
+type Result struct {
+	Case        int      `json:"case"`
+	RouteIndex  int      `json:"route_index"`
+	Tags        []string `json:"tolerance_tags,omitempty"`
+	Python      Response `json:"python"`
+	Go          Response `json:"go"`
+	Differences []string `json:"differences,omitempty"`
+}
+
+// Summary describes coverage and nearest-rank Go minus Python latency in microseconds.
+type Summary struct {
+	Route
+	State   string  `json:"state"`
+	Cases   int     `json:"cases"`
+	Failed  int     `json:"failed"`
+	Samples int     `json:"samples"`
+	Delta   []int64 `json:"p50_p95_p99_delta_us,omitempty"`
+}
+
+// Report keeps manifest and input order independent of worker scheduling.
+type Report struct {
+	Routes  []Summary `json:"routes"`
+	Results []Result  `json:"results"`
+	Failed  int       `json:"failed"`
+}
+
+type samples struct{ python, goTimes []int64 }
+
+// Summarize includes excluded and uncovered routes. Only completed pairs contribute latency.
+func Summarize(routes []Route, results []Result) Report {
+	r := Report{Routes: make([]Summary, len(routes)), Results: results}
+	times := make([]samples, len(routes))
+	for i, route := range routes {
+		state := "excluded"
+		if route.Eligible() {
+			state = "uncovered"
+		}
+		r.Routes[i] = Summary{Route: route, State: state}
+	}
+	for _, v := range results {
+		s := &r.Routes[v.RouteIndex]
+		s.Cases++
+		if len(v.Differences) > 0 {
+			s.Failed++
+			r.Failed++
+		}
+		if v.Python.Error == "" && v.Go.Error == "" {
+			t := &times[v.RouteIndex]
+			t.python = append(t.python, v.Python.Micros)
+			t.goTimes = append(t.goTimes, v.Go.Micros)
+		}
+	}
+	for i, t := range times {
+		s := &r.Routes[i]
+		if s.Cases == 0 {
+			continue
+		}
+		s.State = "match"
+		if s.Failed > 0 {
+			s.State = "mismatch"
+		}
+		s.Samples = len(t.python)
+		if s.Samples == 0 {
+			continue
+		}
+		slices.Sort(t.python)
+		slices.Sort(t.goTimes)
+		for _, p := range []int{50, 95, 99} {
+			j := (s.Samples*p - 1) / 100
+			s.Delta = append(s.Delta, t.goTimes[j]-t.python[j])
+		}
+	}
+	return r
+}
