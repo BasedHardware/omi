@@ -39,6 +39,7 @@ type batch struct {
 	unsubscribe    []byte
 	docs, flagDocs *docstore.Store
 	redis          *redisx.Client
+	redisRequired  bool
 	metrics        *prometheus.Registry
 	flags          *edgestore.Flags
 	github         *githubreleases.Client
@@ -131,6 +132,10 @@ func (b *batch) configure(opts options) error {
 	return nil
 }
 
+func usesRateLimiter(d UnitDescriptor) bool {
+	return slices.ContainsFunc(d.Declaration.Routes, func(r apix.Route) bool { return r.Policy.RateLimit.Subject != apix.SubjectNone })
+}
+
 func (b *batch) openSelected(startup context.Context, opt options, selected registry, auth apix.Authenticators) error {
 	var err error
 	b.mode = opt.mode
@@ -141,8 +146,9 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 	if needsDocs && opt.mode == ModeFull && slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Mode == ModeFull }) && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
 		return errors.New("full write units require the loopback Firestore emulator")
 	}
-	if slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis }) {
-		host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
+	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
+	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
+	if b.redisRequired || (host != "" && port != "" && slices.ContainsFunc(selected, usesRateLimiter)) {
 		if host == "" || port == "" {
 			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
 		}
@@ -183,7 +189,7 @@ func (b *batch) readiness(server *apix.Server) error {
 			return err
 		}
 	}
-	if b.redis != nil {
+	if b.redisRequired {
 		if err := server.AddReadiness("redis", func(ctx context.Context) error {
 			v, e := b.redis.Do(ctx, "PING")
 			if e != nil || v.Str != "PONG" {

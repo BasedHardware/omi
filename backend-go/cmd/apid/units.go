@@ -90,6 +90,10 @@ func mixed(build constructor, cached ...string) UnitDescriptor {
 		u, err := build(b)
 		return project(u), err
 	}, cached...)
+	// Only goal writes invalidate task caches and only task resolution uses Redis.
+	if read.Declaration.Name == "goals" || read.Declaration.Name == "staged-tasks" {
+		read.needsRedis = false
+	}
 	d.Reads = &read
 	return d
 }

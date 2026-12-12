@@ -338,3 +338,23 @@ func TestOpenQueueWrapsDatabaseError(t *testing.T) {
 		t.Fatalf("missing queue cause: %v", err)
 	}
 }
+
+func TestFirestoreOnlyReadinessWithoutRedis(t *testing.T) {
+	bench := docstoretest.Open(t)
+	t.Setenv("FIRESTORE_PROJECT", strings.Split(bench.Raw.Doc("test/doc").Path, "/")[1])
+	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	for _, port := range []string{"", "1"} {
+		t.Run("port="+port, func(t *testing.T) {
+			t.Setenv("REDIS_DB_HOST", "127.0.0.1")
+			t.Setenv("REDIS_DB_PORT", port)
+			b := &batch{}
+			_, ops := startSelected(t, b, "read-only", "--allowlist=memories,review,entitlements")
+			client := &http.Client{Timeout: 5 * time.Second}
+			defer client.CloseIdleConnections()
+			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)
+			if (b.redis != nil) != (port != "") {
+				t.Error("unexpected optional rate limiter configuration")
+			}
+		})
+	}
+}
