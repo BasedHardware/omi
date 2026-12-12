@@ -1031,6 +1031,10 @@ def resolve_task_candidate(
             current_task_generation = int(current_task.get('account_generation', 0))
             if current_task_generation not in {0, account_generation}:
                 raise CandidateGenerationMismatchError('task account generation mismatch')
+            if current_task.get('deleted', False):
+                raise CandidateNotFoundError(f'task:{task_id}')
+            if current_task.get('is_locked', False):
+                raise CandidateConflictError('Action item is locked')
             if expected_task_links is not None:
                 current_links = (current_task.get('goal_id'), current_task.get('workstream_id'))
                 if current_links != expected_task_links:
