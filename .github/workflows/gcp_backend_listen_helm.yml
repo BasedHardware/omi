@@ -238,14 +238,14 @@ jobs:
               echo "::error::Listen evidence requires refs/heads/main and run attempt 1."
               exit 1
             fi
-            invalid_field=$(jq -r '.inputs |
+            invalid_field=$(jq -r 'def blank: . == null or . == ""; .inputs |
               if .environment != "prod" then "environment"
               elif .branch != "main" then "branch"
               elif (try (.expected_sha | test("^[0-9a-f]{40}$") and . != ("0" * 40)) catch false | not) then "expected_sha"
               elif (try (.evidence_request_id | test("^[0-9a-f]{32}$")) catch false | not) then "evidence_request_id"
-              elif (.control_sha // "") != "" then "control_sha"
-              elif .helm_revision != "" then "helm_revision"
-              elif .listen_edge_image_digest != "" then "listen_edge_image_digest"
+              elif (.control_sha | blank | not) then "control_sha"
+              elif (.helm_revision | blank | not) then "helm_revision"
+              elif (.listen_edge_image_digest | blank | not) then "listen_edge_image_digest"
               elif (.break_glass_lock | tostring) != "false" then "break_glass_lock"
               elif (try (.evidence_request | fromjson | type == "object" and
                 (if has("image_only") then .overlay_state == "references" else true end)) catch false | not)
@@ -265,11 +265,11 @@ jobs:
           # private-env-migrate take none. Prod only: a later chart-only run keeps a serving digest
           # in prod alone, so a development digest would block those runs.
           IMAGE_REFERENCE="${DISPATCH_IMAGE_REFERENCE:-}"
-          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs | (.image_reference // "") == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+          jq -e --arg ref "$IMAGE_REFERENCE" '.inputs.image_reference | (if . == null then "" else . end) == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           if [[ -n "$IMAGE_REFERENCE" ]]; then
             [[ "$DISPATCH_ENVIRONMENT" == prod ]] || exit 1
             [[ "$IMAGE_REFERENCE" =~ ^gcr\.io/[a-z][a-z0-9-]+/backend@sha256:[0-9a-f]{64}$ ]] || exit 1
-            jq -e '.inputs | (.image_tag // "") == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+            jq -e '.inputs.image_tag | . == null or . == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
             case "$DISPATCH_MODE" in
               deploy|weighted) ;;
               evidence|image-only)
@@ -307,13 +307,13 @@ jobs:
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
              "$GITHUB_RUN_ATTEMPT" == 1 && "$DEPLOY_ENV" == prod &&
              "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
-          jq -e --arg control "$GITHUB_SHA" '.inputs | .branch == "main" and .image_tag == ""
-              and ((.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref))
-              and (.expected_sha | test("^[0-9a-f]{40}$")) and .break_glass_lock == "false"
-              and .helm_revision == "" and .listen_edge_image_digest == "" and .evidence_request_id == ""
+          jq -e --arg control "$GITHUB_SHA" 'def blank: . == null or . == ""; .inputs | .branch == "main" and (.image_tag | blank)
+              and ((.image_reference | if . == null then "" else . end) as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref))
+              and (.expected_sha | test("^[0-9a-f]{40}$")) and (.break_glass_lock | tostring) == "false"
+              and (.helm_revision | blank) and (.listen_edge_image_digest | blank) and (.evidence_request_id | blank)
               and .gateway_feature_mode == "chart-default" and .chat_agent_route == "chart-default"
-              and .allow_direct_model_exception == "chart-default" and .stt_service_models == ""
-              and .translation_service_models == "" and (.control_sha // "") == ""
+              and .allow_direct_model_exception == "chart-default" and (.stt_service_models | blank)
+              and (.translation_service_models | blank) and (.control_sha | blank)
               and (.evidence_request | fromjson | .control_sha == $control
                   and (.operation == "deploy" or .operation == "rollback"))' "$GITHUB_EVENT_PATH" >/dev/null
 
@@ -413,7 +413,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=43c141df13fd8dc9bd88e0ea7adfade1864d5896
+          reviewed_listen_scripts=aeeee1bef50a1ab96ade6e83eb25ce7f39c6e15c
           listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"

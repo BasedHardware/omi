@@ -1079,19 +1079,17 @@ def produce(request, reader, environ, root, private_file, overrides, now):
     require(actual_bindings['cluster_context'] == 'gke_based-hardware_us-central1_prod-omi-gke', 'cluster_binding')
     event = json_read(Path(environ['GITHUB_EVENT_PATH']).read_bytes())
     inputs = event.get('inputs', {})
-    # Keep the ledger's string representation for the exact dispatch comparison.
+    require(isinstance(inputs, dict), 'dispatch_binding')
+    bound_inputs = request['dispatch_inputs']
+    extra_inputs = {'evidence_request_id', 'evidence_request', 'control_sha', 'image_reference'}
+    require(inputs.keys() <= bound_inputs.keys() | extra_inputs, 'dispatch_binding')
+    # GitHub can omit blank inputs or serialize them as null.
+    inputs = {key: '' if value is None else value for key, value in inputs.items()}
     if inputs.get('break_glass_lock') is False:
         inputs['break_glass_lock'] = 'false'
-    require(inputs.get('mode') == 'evidence' and inputs.get('environment') == 'prod'
-            and inputs.get('break_glass_lock', 'false') == 'false'
-            and inputs.get('evidence_request_id') == request['request_id']
-            and inputs.get('expected_sha') == request['candidate_sha']
-            and inputs.get('image_tag') == request['image_tag']
-            and not inputs.get('listen_edge_image_digest') and not inputs.get('helm_revision'), 'dispatch_binding')
-    require(inputs.get('control_sha', '') == ''
-            and {k: v for k, v in inputs.items()
-                 if not k.startswith('evidence_') and k not in ('control_sha', 'image_reference')}
-            == request['dispatch_inputs'],
+    require(inputs.get('evidence_request_id') == request['request_id']
+            and inputs.get('control_sha', '') == ''
+            and {key: inputs.get(key, '') for key in bound_inputs} == bound_inputs,
             'dispatch_binding')
     # The digest input rides beside the bound inputs: blank, or exactly the image this request names.
     require(inputs.get('image_reference', '') in ('', request['image']), 'dispatch_binding')
