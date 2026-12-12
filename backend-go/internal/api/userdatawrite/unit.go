@@ -71,10 +71,6 @@ func Unit(s Store) apix.Unit {
 	return u
 }
 
-// SingleCreate supplies the persistence handler for a future pilot handoff.
-// Registering it here would duplicate the pilot's POST.
-func SingleCreate(s Store) apix.HandlerFunc { return handler(s, "single") }
-
 func handler(s Store, op string) apix.HandlerFunc {
 	return func(ctx context.Context, call apix.Call, in apix.Input) (apix.Output, error) {
 		c, bad := decode(op, in)

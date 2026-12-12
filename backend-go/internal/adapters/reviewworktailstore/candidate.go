@@ -45,19 +45,16 @@ func (s *Store) mutate(ctx context.Context, c apix.Call, q request, fn func(*tra
 	if err != nil {
 		return nil, err
 	}
-	if err = s.invalidate(ctx, c); err != nil {
-		return nil, err
-	}
+	s.invalidate(ctx, c)
 	return out, nil
 }
 
-func (s *Store) invalidate(ctx context.Context, c apix.Call) error {
+func (s *Store) invalidate(ctx context.Context, c apix.Call) {
 	for _, key := range []string{"fsr:s5:candidates:version:" + c.Tenant(), "staged-promote-empty:v1:version:{" + hash(c.Tenant()) + "}"} {
-		if _, err := s.cache.Do(ctx, "SET", key, hash(rand.Text())[:32], "EX", "604800"); err != nil {
-			return err
+		if _, err := s.cache.Do(ctx, "SET", key, hash(rand.Text())[:32], "EX", "604800"); err != nil && s.CacheFailure != nil {
+			s.CacheFailure()
 		}
 	}
-	return nil
 }
 
 func proposalFor(row doc, surface, kind, id string) doc {
