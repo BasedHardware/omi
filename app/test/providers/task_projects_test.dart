@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/schema.dart';
@@ -53,13 +54,14 @@ void main() {
           return f
               .response({'workstream_id': 'p', 'title': body['title'] ?? 'Orchid', 'status': body['status'] ?? 'open'});
         });
-    expect(await api.create('a', 'Orchid', () => active), 'p');
-    expect((await api.update('p', {'title': 'New'}, () => active))?.ref.name, 'New');
+    expect((await api.create('a', 'Orchid', () => active) as ApiSuccess<String>).data, 'p');
+    expect((await api.update('p', {'title': 'New'}, () => active) as ApiSuccess<ProjectDetail>).data.ref.name, 'New');
     for (final status in ['archived', 'open']) {
-      expect((await api.update('p', {'status': status}, () => active))?.status, status);
+      expect(
+          (await api.update('p', {'status': status}, () => active) as ApiSuccess<ProjectDetail>).data.status, status);
     }
     active = false;
-    expect(await api.update('p', {'title': 'Late'}, () => active), isNull);
+    expect(await api.update('p', {'title': 'Late'}, () => active), isA<ApiFailure<ProjectDetail>>());
     expect(keys, hasLength(4));
   });
 }

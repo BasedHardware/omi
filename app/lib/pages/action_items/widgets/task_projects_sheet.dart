@@ -1,7 +1,11 @@
+// Pick and manage projects without loading every project's details.
+// New projects use either a saved task or a draft that waits for Save.
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -36,6 +40,17 @@ class _ProjectsState extends State<_Projects> {
   bool loading = true;
   final details = <String, ProjectDetail>{};
 
+  Map<String, EntityRef>? _lastIndex;
+  List<EntityRef> _ordered = const [];
+  List<EntityRef> _projects() {
+    final index = widget.provider.projects;
+    if (!identical(index, _lastIndex)) {
+      _lastIndex = index;
+      _ordered = index.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+    return _ordered;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -59,13 +74,14 @@ class _ProjectsState extends State<_Projects> {
   }
 
   Future<void> _open(String id, {required bool manage}) async {
-    final project = await api.detail(id, current);
+    final result = await api.detail(id, current);
     if (!mounted || !current()) return;
     final l = context.l10n;
-    if (project == null) {
+    if (result is! ApiSuccess<ProjectDetail>) {
       OmiFeedback.error(context, l.taskProjectLoadError);
       return;
     }
+    final project = result.data;
     details[id] = project;
     widget.provider.recordProject(project);
     if (!manage) {
@@ -102,12 +118,12 @@ class _ProjectsState extends State<_Projects> {
     final updated =
         await api.update(id, rename ? {'title': name!} : {'status': archived ? 'open' : 'archived'}, current);
     if (!current()) return;
-    if (updated == null) {
+    if (updated is! ApiSuccess<ProjectDetail>) {
       if (mounted) OmiFeedback.error(context, l.taskProjectError);
       return;
     }
-    provider.recordProject(updated);
-    details[id] = updated;
+    provider.recordProject(updated.data);
+    details[id] = updated.data;
   }
 
   Future<void> _create() async {
@@ -147,11 +163,13 @@ class _ProjectsState extends State<_Projects> {
         : await showOmiSheet<ActionItemWithMetadata>(
             context: context,
             title: l.taskProjectNew,
-            builder: (sheet) => ListView(shrinkWrap: true, children: [
-                  Text(l.taskProjectAnchor, style: OmiType.subhead),
-                  for (final item in available)
-                    ListTile(title: Text(item.description), onTap: () => Navigator.pop(sheet, item)),
-                ]));
+            builder: (sheet) => ListView.builder(
+                itemCount: available.length + 1,
+                itemBuilder: (_, index) {
+                  if (index == 0) return Text(l.taskProjectAnchor, style: OmiType.subhead);
+                  final item = available[index - 1];
+                  return ListTile(title: Text(item.description), onTap: () => Navigator.pop(sheet, item));
+                }));
     if (!mounted || !current() || anchor == null) return;
     final title = await _name(context, null);
     if (!mounted || title == null || !current()) return;
@@ -174,40 +192,45 @@ class _ProjectsState extends State<_Projects> {
     return ListenableBuilder(
         listenable: widget.provider,
         builder: (context, _) {
-          final projects = widget.provider.projects.values.toList()
-            ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+          final projects = _projects();
           final canCreate =
               (tasks ?? widget.provider.actionItems).any((t) => t.workstreamId == null && !t.id.startsWith('temp_'));
-          return ListView(shrinkWrap: true, children: [
-            if ((busy || loading) && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator(),
-            if (widget.provider.projectsFailed)
-              ListTile(
-                  title: Text(l.taskProjectLoadError),
-                  trailing: OmiButton.tertiary(label: l.tryAgain, onPressed: _load)),
-            if (tasks != null)
-              ListTile(
-                  leading: const Icon(Icons.folder_off_outlined),
-                  title: Text(l.tasksNoProject),
-                  onTap: busy
-                      ? null
-                      : () => Navigator.pop<ProjectChoice>(context, (id: null, anchor: null, draftName: null))),
-            if (tasks == null || tasks.isEmpty || canCreate)
-              ListTile(
-                  leading: const Icon(Icons.create_new_folder_outlined),
-                  title: Text(l.taskProjectNew),
-                  onTap: busy ? null : () => _run(_create)),
-            for (final project in projects)
-              ListTile(
-                  leading: Icon(widget.selected == project.entityId ? Icons.check : Icons.folder_outlined),
-                  title: Text(project.name),
-                  subtitle: details[project.entityId]?.status == 'archived' ? Text(l.taskProjectArchived) : null,
-                  onTap: busy ? null : () => _run(() => _open(project.entityId, manage: tasks == null)),
-                  trailing: tasks == null
-                      ? const Icon(Icons.chevron_right)
-                      : OmiIconButton(
-                          icon: const Icon(Icons.more_horiz),
-                          label: l.moreOptions,
-                          onPressed: busy ? null : () => _run(() => _open(project.entityId, manage: true)))),
+          return CustomScrollView(slivers: [
+            SliverList.list(children: [
+              if ((busy || loading) && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator(),
+              if (widget.provider.projectsFailed)
+                ListTile(
+                    title: Text(l.taskProjectLoadError),
+                    trailing: OmiButton.tertiary(label: l.tryAgain, onPressed: _load)),
+              if (tasks != null)
+                ListTile(
+                    leading: const Icon(Icons.folder_off_outlined),
+                    title: Text(l.tasksNoProject),
+                    onTap: busy
+                        ? null
+                        : () => Navigator.pop<ProjectChoice>(context, (id: null, anchor: null, draftName: null))),
+              if (tasks == null || tasks.isEmpty || canCreate)
+                ListTile(
+                    leading: const Icon(Icons.create_new_folder_outlined),
+                    title: Text(l.taskProjectNew),
+                    onTap: busy ? null : () => _run(_create)),
+            ]),
+            SliverList.builder(
+                itemCount: projects.length,
+                itemBuilder: (_, index) {
+                  final project = projects[index];
+                  return ListTile(
+                      leading: Icon(widget.selected == project.entityId ? Icons.check : Icons.folder_outlined),
+                      title: Text(project.name),
+                      subtitle: details[project.entityId]?.status == 'archived' ? Text(l.taskProjectArchived) : null,
+                      onTap: busy ? null : () => _run(() => _open(project.entityId, manage: tasks == null)),
+                      trailing: tasks == null
+                          ? const Icon(Icons.chevron_right)
+                          : OmiIconButton(
+                              icon: const Icon(Icons.more_horiz),
+                              label: l.moreOptions,
+                              onPressed: busy ? null : () => _run(() => _open(project.entityId, manage: true))));
+                })
           ]);
         });
   }

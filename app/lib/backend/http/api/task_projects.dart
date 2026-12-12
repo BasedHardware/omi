@@ -1,3 +1,5 @@
+// Read and mutate workstream projects for the Tasks screen.
+// Bind writes to the active account generation and retain API errors for callers.
 import 'dart:convert';
 
 import 'package:uuid/uuid.dart';
@@ -16,28 +18,30 @@ class TaskProjectsApi {
   final String base;
   final ApiSend? send;
 
-  Future<ProjectDetail?> detail(String id, bool Function() current) => _request(id, null, current);
+  Future<ApiResult<ProjectDetail>> detail(String id, bool Function() current) => _request(id, null, current);
 
-  Future<ProjectDetail?> update(String id, Map<String, String> changes, bool Function() current) =>
+  Future<ApiResult<ProjectDetail>> update(String id, Map<String, String> changes, bool Function() current) =>
       _request(id, changes, current);
 
-  Future<Map<String, String>?> _headers(bool Function() current) async {
-    if (!current()) return null;
+  Future<ApiResult<Map<String, String>>> _headers(bool Function() current) async {
+    if (!current()) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final result = await TaskSuggestionsApi(baseUrl: base, send: send).generation();
-    if (result is! ApiSuccess<int> || !current()) return null;
-    return {'X-Account-Generation': '${result.data}', 'Idempotency-Key': const Uuid().v4()};
+    if (result case ApiFailure(:final problem)) return ApiFailure(problem);
+    if (!current()) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
+    final generation = (result as ApiSuccess<int>).data;
+    return ApiSuccess({'X-Account-Generation': '$generation', 'Idempotency-Key': const Uuid().v4()});
   }
 
-  Future<ProjectDetail?> _request(String id, Map<String, String>? changes, bool Function() current) async {
-    final headers = changes == null ? const <String, String>{} : await _headers(current);
-    if (headers == null || !current()) return null;
+  Future<ApiResult<ProjectDetail>> _request(String id, Map<String, String>? changes, bool Function() current) async {
+    final headers = changes == null ? const ApiSuccess(<String, String>{}) : await _headers(current);
+    if (headers case ApiFailure(:final problem)) return ApiFailure(problem);
     final result = await executeApi<ProjectDetail>(
         send: send,
         canSend: current,
         request: ApiRequest(
             url: '${base}v1/workstreams/${Uri.encodeComponent(id)}',
             method: changes == null ? 'GET' : 'PATCH',
-            headers: headers,
+            headers: (headers as ApiSuccess<Map<String, String>>).data,
             body: changes == null ? '' : jsonEncode(changes)),
         decode: (body) {
           final data = jsonDecode(body) as Map<String, dynamic>;
@@ -49,26 +53,26 @@ class TaskProjectsApi {
             goalId: row['goal_id'] as String?
           );
         });
-    return current() && result is ApiSuccess<ProjectDetail> ? result.data : null;
+    return current() ? result : const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
   }
 
-  Future<String?> create(String taskId, String title, bool Function() current) async {
+  Future<ApiResult<String>> create(String taskId, String title, bool Function() current) async {
     final headers = await _headers(current);
-    if (headers == null || !current()) return null;
+    if (headers case ApiFailure(:final problem)) return ApiFailure(problem);
     final result = await executeApi<String>(
         send: send,
         canSend: current,
         request: ApiRequest(
             url: '${base}v1/work-intents',
             method: 'POST',
-            headers: headers,
+            headers: (headers as ApiSuccess<Map<String, String>>).data,
             body: jsonEncode({'origin': 'task', 'task_id': taskId, 'title': title})),
         decode: (body) {
           final row = jsonDecode(body) as Map<String, dynamic>;
           if (row['task_id'] != taskId) throw const FormatException('Unexpected task');
           return row['workstream_id'] as String;
         });
-    return current() && result is ApiSuccess<String> ? result.data : null;
+    return current() ? result : const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
   }
 }
 

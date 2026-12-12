@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/schema/schema.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/pages/action_items/task_delete_undo.dart';
@@ -148,7 +149,8 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
           if (!current()) return;
           final match = matchingProject(text, provider.projects.values);
           if (match != null && !provider.projectsFailed) {
-            final detail = await provider.projectsApi.detail(match.entityId, current);
+            final response = await provider.projectsApi.detail(match.entityId, current);
+            final detail = response is ApiSuccess<ProjectDetail> ? response.data : null;
             if (detail != null &&
                 detail.status == 'open' &&
                 detail.goalId == null &&

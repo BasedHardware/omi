@@ -1009,8 +1009,9 @@ class ActionItemsProvider extends ChangeNotifier {
   Future<String?> createProjectForTask(String taskId, String title, bool Function() current) async {
     if (!current()) return null;
     try {
-      final id = await projectsApi.create(taskId, title, current);
-      if (id == null || !current()) return null;
+      final response = await projectsApi.create(taskId, title, current);
+      if (response is! ApiSuccess<String> || !current()) return null;
+      final id = response.data;
       await receiveSavedTask(taskId);
       if (!current()) return null;
       await loadProjects();
