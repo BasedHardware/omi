@@ -19,6 +19,15 @@ ROOT = Path(__file__).resolve().parents[3]
 HOSTED_URL = 'HOSTED_DIARIZATION_API_URL'
 
 
+def _serving_on(config):
+    # Prod has served the pass off since 2026-12-10 (David); rollback-rule tests start from the on state.
+    config['gke']['config_map']['entries'][FLAG]['value'] = 'true'
+    for platform, name in HOSTS:
+        if platform == 'cloud_run' and name != 'backend-integration':
+            config['cloud_run']['services'][name]['env'][FLAG]['value'] = 'true'
+    return config
+
+
 @pytest.fixture
 def config(monkeypatch):
     monkeypatch.setattr(yaml, 'safe_load', lambda stream: yaml.load(stream, Loader=yaml.CSafeLoader))
@@ -33,8 +42,9 @@ def test_all_production_pass_hosts_have_explicit_consistent_switch(config, monke
     for platform, name in HOSTS:
         if platform == 'cloud_run':
             env = {entry['name']: entry.get('value') for entry in state['services'][name]['env']}
-            # backend-integration has no diarizer URL and is switched off alone (ruling B).
-            assert env[FLAG] == ('false' if name == 'backend-integration' else 'true')
+            # Off on every host since 2026-12-10 (David); a full rollback, not a partial one.
+            assert env[FLAG] == 'false'
+    assert config['gke']['config_map']['entries'][FLAG]['value'] == 'false'
 
 
 @pytest.mark.parametrize('platform,name', HOSTS)
@@ -45,6 +55,8 @@ def test_missing_flag_cannot_make_runtime_disappear_from_admission(config, platf
 
 
 def test_full_rollback_is_valid_but_partial_rollback_is_rejected(config):
+    _serving_on(config)
+    assert validate_batch_final_pass_hosts('prod', config) == []
     config['gke']['config_map']['entries'][FLAG]['value'] = 'false'
     assert validate_batch_final_pass_hosts('prod', config)
     for platform, name in HOSTS:
@@ -75,6 +87,7 @@ def test_literal_chart_override_cannot_defeat_shared_configmap(config, monkeypat
 
 
 def test_host_without_diarizer_url_can_be_switched_off_alone(config):
+    _serving_on(config)
     # backend-integration has no HOSTED_DIARIZATION_API_URL: its pass can only fall back.
     service = config['cloud_run']['services']['backend-integration']
     assert HOSTED_URL not in service['env']
@@ -84,6 +97,7 @@ def test_host_without_diarizer_url_can_be_switched_off_alone(config):
 
 
 def test_exempt_cloud_run_host_must_forbid_the_diarizer_url(config):
+    _serving_on(config)
     # Without forbidden_env, an undeclared live binding would not be checked.
     service = config['cloud_run']['services']['backend-integration']
     service['env'][FLAG]['value'] = 'false'
@@ -93,6 +107,7 @@ def test_exempt_cloud_run_host_must_forbid_the_diarizer_url(config):
 
 
 def test_host_with_diarizer_url_cannot_be_switched_off_alone(config):
+    _serving_on(config)
     assert HOSTED_URL in config['cloud_run']['services']['backend']['env']
     config['cloud_run']['services']['backend']['env'][FLAG]['value'] = 'false'
     errors = validate_batch_final_pass_hosts('prod', config)
@@ -100,12 +115,14 @@ def test_host_with_diarizer_url_cannot_be_switched_off_alone(config):
 
 
 def test_shared_configmap_off_is_rejected_while_pusher_has_the_diarizer_url(config):
+    _serving_on(config)
     config['gke']['config_map']['entries'][FLAG]['value'] = 'false'
     errors = validate_batch_final_pass_hosts('prod', config)
     assert any(error.scope == 'gke/pusher' for error in errors)
 
 
 def test_secret_backed_diarizer_url_counts_as_present(config):
+    _serving_on(config)
     # backend-integration's URL comes from a secret: the host must keep its pass on.
     services = config['cloud_run']['services']
     services['backend-integration'].setdefault('secrets', {})[HOSTED_URL] = {'secret': 'diarizer-url'}
@@ -127,6 +144,7 @@ def test_unknown_shared_source_diarizer_url_counts_as_present(config):
 
 
 def test_gke_host_cannot_be_switched_off_alone_even_without_manifest_url(config):
+    _serving_on(config)
     # The pusher manifest entry can drop its URL while the Helm values still carry it.
     del config['gke']['pusher']['env'][HOSTED_URL]
     config['gke']['config_map']['entries'][FLAG]['value'] = 'false'

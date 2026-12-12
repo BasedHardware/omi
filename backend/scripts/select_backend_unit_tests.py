@@ -375,6 +375,8 @@ AREA_TESTS = (
         (),
         (
             'tests/unit/test_backend_runtime_env_validator.py',
+            # Pins BATCH_FINAL_PASS_ENABLED on every production host and its rollback rules.
+            'tests/unit/test_batch_final_pass_runtime.py',
             'tests/unit/test_batch_pipeline_chart.py',
             'tests/unit/test_config_train.py',
             'tests/unit/test_runtime_env_sources.py',

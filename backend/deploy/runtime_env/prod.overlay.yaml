@@ -543,7 +543,11 @@ overlay:
           category: rollout
     config_map:
       entries:
-        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'true'}
+        # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
+        # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
+        # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
+        # Rollback: 'true' here and on the Cloud Run services below, then restart the GKE workloads.
+        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'false'}
         # 2026-11-30 (#26708): backend-listen schedules late-audio conversations and pusher schedules
         # merge survivors with this value, so the 120 s notes wait needs it on the GKE hosts too.
         SYNC_PROCESSING_QUIET_SECONDS: {source: literal, value: '120'}
@@ -846,7 +850,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
           # ENRICHMENT_ROUTE=sync_handler never strands work (the old /v2/sync-jobs/run binding stays accepted).
@@ -1357,7 +1361,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
           # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
@@ -1888,7 +1892,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
           # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
