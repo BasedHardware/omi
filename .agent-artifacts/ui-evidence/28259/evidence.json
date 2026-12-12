@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-suggest-feature.png",
+      "platform": "mobile-ios",
+      "description": "Settings sheet shows Suggest a feature with the lightbulb icon. Captured on an isolated iPhone 17 Pro iOS 26.5 simulator with synthetic local data. Intercom is not configured in this fixture; its row is covered separately by the configured-support widget tests.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
