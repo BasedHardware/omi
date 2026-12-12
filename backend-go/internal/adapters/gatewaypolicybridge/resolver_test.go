@@ -147,7 +147,7 @@ func TestReadinessWiredProviders(t *testing.T) {
 			t.Fatal(err)
 		}
 		state := r.Ready()
-		want := ""
+		want := "llm gateway active provider is not configured"
 		if !keyed {
 			want = "llm gateway managed chat provider is not configured"
 		}
@@ -159,5 +159,15 @@ func TestReadinessWiredProviders(t *testing.T) {
 		if systemOneActive(policy.OpenRouterSystemOne, "openrouter", stage) != (stage == policy.StageActive) {
 			t.Errorf("stage %s", stage)
 		}
+	}
+}
+
+func TestActiveWebSearchRequiresWiring(t *testing.T) {
+	r, err := Load(nil, clock.System{}, map[string]bool{"openai": true, "gemini": true, "anthropic": true, "openrouter": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ready().MissingCredential == "" {
+		t.Fatal("active web search has no perplexity endpoint")
 	}
 }

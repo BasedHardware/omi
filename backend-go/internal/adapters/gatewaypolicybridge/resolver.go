@@ -55,7 +55,13 @@ func (r resolver) Ready() gateway.Readiness {
 		}
 		provider := route.Primary.Provider
 		keyed, wired := r.credentials[provider]
-		if !wired || route.Credential.Mode == policy.BYOK {
+		if !wired {
+			if route.Rollout.Stage == policy.StageActive {
+				state.MissingCredential = "llm gateway active provider is not configured"
+			}
+			continue
+		}
+		if route.Credential.Mode == policy.BYOK {
 			continue
 		}
 		switch {
@@ -71,6 +77,10 @@ func (r resolver) Ready() gateway.Readiness {
 			}
 		}
 	}
+	return r.checkManagedKeys(state)
+}
+
+func (r resolver) checkManagedKeys(state gateway.Readiness) gateway.Readiness {
 	for _, check := range []struct{ provider, label string }{
 		{state.MessagesProvider, "messages"}, {state.ChatProvider, "chat"}, {state.WebSearchProvider, "web search"},
 	} {

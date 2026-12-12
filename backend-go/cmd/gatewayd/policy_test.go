@@ -281,7 +281,7 @@ func TestCompiledStreamReceipt(t *testing.T) {
 func TestCompiledReadiness(t *testing.T) {
 	t.Parallel()
 	g := compiledRig(t, nil)
-	if got := g.do("GET", "/ready", ""); got.status != 200 || !strings.Contains(got.body, `"managed_chat_provider":"openai"`) {
+	if got := g.do("GET", "/ready", ""); got.status != 503 || !strings.Contains(got.body, "active provider is not configured") {
 		t.Fatalf("ready: %+v", got)
 	}
 }
