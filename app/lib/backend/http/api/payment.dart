@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:omi/backend/http/shared.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
@@ -10,19 +12,41 @@ import 'package:omi/utils/storefront_region.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/models/paywall_decline_offer.dart';
 
-Future<Map<String, dynamic>?> createCheckoutSession({
+/// The body of `POST /v1/payments/checkout-session`. `superwall_paywall` says whether a Superwall
+/// paywall started this checkout; every build that knows the field sends it, true or false, so the
+/// server can tell "not Superwall" from a build that cannot say.
+@visibleForTesting
+Map<String, dynamic> checkoutSessionBody({
   required String priceId,
   String? promotionCode,
   int? trialDays,
   String? currency,
-}) async {
-  final body = <String, dynamic>{'price_id': priceId};
+  bool superwallPaywall = false,
+}) {
+  final body = <String, dynamic>{'price_id': priceId, 'superwall_paywall': superwallPaywall};
   if (promotionCode != null && promotionCode.trim().isNotEmpty) {
     body['promotion_code'] = promotionCode.trim();
   }
   if (trialDays != null && trialDays > 0) body['trial_days'] = trialDays;
   // The currency the reader was shown; the server refuses a checkout in any other.
   if (currency != null && currency.isNotEmpty) body['currency'] = currency.toLowerCase();
+  return body;
+}
+
+Future<Map<String, dynamic>?> createCheckoutSession({
+  required String priceId,
+  String? promotionCode,
+  int? trialDays,
+  String? currency,
+  bool superwallPaywall = false,
+}) async {
+  final body = checkoutSessionBody(
+    priceId: priceId,
+    promotionCode: promotionCode,
+    trialDays: trialDays,
+    currency: currency,
+    superwallPaywall: superwallPaywall,
+  );
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/payments/checkout-session',
     headers: {},
@@ -109,16 +133,24 @@ const useGooglePlayCode = 'use_google_play';
 String? paymentRefusalMessage(Map<String, dynamic>? result) =>
     result != null && result['error'] == true && result['code'] is String ? result['detail'] as String? : null;
 
+/// The body of `POST /v1/payments/superwall-transaction`.
+@visibleForTesting
+Map<String, dynamic> superwallTransactionBody(String customTransactionId, {String? sessionId}) => {
+      'custom_transaction_id': customTransactionId,
+      if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+    };
+
 /// Tells the backend which Superwall transaction a finished checkout was, so the revenue events
-/// it sends Superwall can name it. Fire and forget: every failure (the route missing included) is
-/// ignored and nothing waits on the answer.
-Future<void> reportSuperwallTransaction(String customTransactionId) async {
+/// it sends Superwall can name it; [sessionId] is that checkout's Stripe Checkout session when the
+/// app still holds it. Fire and forget: every answer and every failure (the route missing
+/// included) is ignored, nothing waits on it and the reader is never shown it.
+Future<void> reportSuperwallTransaction(String customTransactionId, {String? sessionId}) async {
   try {
     await makeApiCall(
       url: '${Env.apiBaseUrl}v1/payments/superwall-transaction',
       headers: {},
       method: 'POST',
-      body: jsonEncode({'custom_transaction_id': customTransactionId}),
+      body: jsonEncode(superwallTransactionBody(customTransactionId, sessionId: sessionId)),
     );
   } catch (_) {} // omi-ux-allow: silent-catch -- attribution only; the purchase is already complete
 }

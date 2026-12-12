@@ -103,6 +103,7 @@ class _Usage extends UsageProvider {
     String? promotionCode,
     int? trialDays,
     String? currency,
+    bool superwallPaywall = false,
   }) async {
     checkoutSessions++;
     await whileCheckoutInFlight?.call();
