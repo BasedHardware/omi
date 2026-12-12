@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,5 +161,31 @@ func TestFinalRejectsAmbiguousCounters(t *testing.T) {
 	}
 	if state, err := readFinal(path); err != nil || len(state.Uploads) != 1 || state.Uploads[0].Paid["gpu"] != 1 {
 		t.Fatalf("valid metrics failed to decode: %v", err)
+	}
+}
+
+func TestRejectOversizedEvidence(t *testing.T) {
+	t.Parallel()
+	// Whitespace keeps the JSON valid even at the byte limit. A truncated
+	// prefix must never be accepted as complete evidence.
+	path := filepath.Join(t.TempDir(), "final.json")
+	if err := os.WriteFile(path, []byte("{}"+strings.Repeat(" ", maxInputBytes-1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFinal(path); err == nil {
+		t.Fatal("accepted oversized final state")
+	}
+	data, err := batchcompare.Encode(testRecord("python"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := string(data) + strings.Repeat(" ", (1<<20)-len(data)-1) + "\n"
+	var lines []io.Reader
+	for range maxInputBytes / len(line) {
+		lines = append(lines, strings.NewReader(line))
+	}
+	lines = append(lines, bytes.NewReader(data))
+	if _, err := scanStream(io.MultiReader(lines...), "python", ""); err == nil {
+		t.Fatal("accepted oversized stream")
 	}
 }
