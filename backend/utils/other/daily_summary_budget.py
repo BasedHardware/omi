@@ -1,6 +1,6 @@
 """Bounding primitives for the daily-summary notifications job (#12530).
 
-The daily-summary cron is a Cloud Run Job with a hard 600s task timeout. Two
+The daily-summary cron is a time-limited Cloud Run Job. Two
 unbounded quantities used to make it unsurvivable:
 
 1. **Per-user input.** ``generate_comprehensive_daily_summary`` renders *every*
@@ -8,7 +8,7 @@ unbounded quantities used to make it unsurvivable:
    model context window (observed ~290k tokens against a 272k limit), which
    raised a provider 400 every single day for the same account.
 2. **Job scope.** Every execution restarted the hour groups from the beginning,
-   so whoever sat past the 600s mark was never reached — a silent, permanent
+   so whoever sat past the deadline was never reached — a silent, permanent
    tail loss rather than a visible failure.
 
 This module holds the two bounds, kept out of ``utils/other/notifications.py``
@@ -28,24 +28,14 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, TypeVar, cast
 
 logger = logging.getLogger(__name__)
 
-# The checkpoint is a single stable key, bounded only by its TTL. It used to be
-# scoped to the UTC hour being served, which made it unreadable by design: the
-# execution that exhausted its budget wrote `...:2026-09-02T18` and the next
-# execution read `...:2026-09-02T19`, so the unfinished tail was never resumed
-# and the whole point of the checkpoint was lost. The serving cohort that a
-# checkpoint describes has to outlive the hour bucket, so the key must too.
-#
-# Starvation is prevented by `rotate_to`, not by the key: a run rotates the hour
-# groups to start at the checkpoint and then walks the *whole* rotated list, so
-# a carried-over cursor reorders a pass and never removes an hour from it. The
-# TTL is the staleness bound — a cursor no execution reached within two hours
-# describes a population that no longer exists, and expiring it costs a
-# re-walk from the head, never a lost summary.
+# One stable key across hour rollovers. Every rewrite renews the Redis TTL,
+# so each queued cohort also ages out against its immutable admission instant.
 JOB_CURSOR_TTL_SECONDS = 60 * 60 * 2
 JOB_CURSOR_KEY = 'daily_summary_job_cursor'
 
@@ -171,7 +161,10 @@ def make_cursor(
 
 def cursor_cohort_utc(cursor: Optional[Dict[str, Any]]) -> Optional[datetime]:
     """Old checkpoints have no instant; malformed or naive timestamps are ignored."""
-    value = (cursor or {}).get('cohort_utc')
+    return _parse_instant((cursor or {}).get('cohort_utc'))
+
+
+def _parse_instant(value: Any) -> Optional[datetime]:
     if not isinstance(value, str):
         return None
     try:
@@ -201,12 +194,7 @@ def cursor_uid(cursor: Optional[Dict[str, Any]]) -> Optional[str]:
 
 
 def rotate_to(items: Sequence[T], start: Optional[T]) -> List[T]:
-    """Rotate ``items`` so it begins at ``start`` (identity by equality).
-
-    Rotation rather than slicing: the unfinished tail is served first, but the
-    head is still covered in the same pass, so no user is systematically
-    starved and a stale cursor cannot strand anyone.
-    """
+    """Only legacy checkpoints need a full rotated pass to cover unknown gaps."""
     ordered = list(items)
     if start is None:
         return ordered
@@ -217,18 +205,135 @@ def rotate_to(items: Sequence[T], start: Optional[T]) -> List[T]:
     return ordered[index:] + ordered[:index]
 
 
+@dataclass
+class RecipientPartition:
+    """One indexed query. Only the forward frontier and undelivered work survive a restart."""
+
+    hour: int
+    zones: List[str]
+    uid: str = ''
+    retry_recipients: Dict[str, bool] = field(default_factory=dict)
+    retry_only: bool = False
+
+    def select(self, rows: List[tuple], legacy: dict) -> tuple[List[tuple], List[tuple]]:
+        # Old cursors rotated a complete walk, so their prefix is not known to be
+        # finished. Preserve that order once, with a stable lower bound even if the
+        # saved user leaves. New cohorts always sort from the beginning.
+        pivot = (cursor_uid(legacy) or '') if self.hour == cursor_hour(legacy) else ''
+
+        def order(uid: str) -> tuple:
+            return uid < pivot, uid
+
+        pending, retries = [], []
+        for row in rows:
+            uid = str(row[0])
+            if uid in legacy.get('retry_recipients', {}):
+                self.retry_recipients[uid] = legacy['retry_recipients'].pop(uid)
+            if uid in self.retry_recipients:
+                retries.append(row)
+            elif not self.retry_only and (not self.uid or order(uid) >= order(self.uid)):
+                pending.append(row)
+        # Recipients who opted out or moved out of the partition are no longer due.
+        self.retry_recipients = {str(row[0]): self.retry_recipients[str(row[0])] for row in retries}
+        return sorted(pending, key=lambda row: order(str(row[0]))), sorted(retries, key=lambda row: str(row[0]))
+
+
+@dataclass
+class DueCohort:
+    at: datetime
+    parts: List[RecipientPartition]
+    legacy: dict = field(default_factory=dict)
+    resumed: bool = False
+
+
+def _quarter(at: datetime) -> datetime:
+    return at.replace(minute=at.minute // 15 * 15, second=0, microsecond=0)
+
+
+def admit_cohorts(
+    now: datetime, cursor: Optional[dict], grouped_hours: Callable[[datetime], Dict[int, List[str]]]
+) -> tuple[List[DueCohort], float]:
+    """Rebuild the ordered queue, then admit every local-hour change through this tick."""
+    cursor = cursor or {}
+    age_limit = timedelta(seconds=JOB_CURSOR_TTL_SECONDS)
+    saved = cursor.get('cohorts', [])
+    previous = _parse_instant(cursor.get('admitted_utc'))
+    legacy_at = cursor_cohort_utc(cursor)
+    oldest = legacy_at or now
+    queue = []
+    for entry in saved:
+        at = cursor_cohort_utc(entry)
+        if at is None:
+            raise ValueError('missing daily summary cohort instant')
+        oldest = min(oldest, at)
+        if now - at > age_limit:
+            logger.error(
+                'daily_summary_cursor_abandoned_stale cohort_utc=%s age_seconds=%s', at, (now - at).total_seconds()
+            )
+            continue
+        queue.append(
+            DueCohort(at, [RecipientPartition(**p) for p in entry['parts']], entry.get('legacy', {}), resumed=True)
+        )
+
+    legacy = cursor if 'cohorts' not in cursor else {}
+    if legacy_at and now - legacy_at > age_limit:
+        logger.error(
+            'daily_summary_cursor_abandoned_stale cohort_utc=%s age_seconds=%s',
+            legacy_at,
+            (now - legacy_at).total_seconds(),
+        )
+        legacy, legacy_at = {}, None
+    if previous and (previous > now or now - previous > age_limit):
+        previous = None
+    # A cold start covers the whole current local hour. Advancing by UTC
+    # quarters afterwards also catches skipped ticks in fractional zones.
+    step = timedelta(minutes=15)
+    at = _quarter(previous) + step if previous else legacy_at or now
+    prior = grouped_hours(previous) if previous else {}
+    while _quarter(at) <= _quarter(now):
+        groups = grouped_hours(at)
+        parts = []
+        for hour in rotate_to(sorted(groups), cursor_hour(legacy)):
+            unchanged = set(prior.get(hour, []))
+            zones = [zone for zone in groups[hour] if zone not in unchanged]
+            for offset in range(0, len(zones), 30):
+                parts.append(
+                    RecipientPartition(hour, zones[offset : offset + 30], retry_only=cursor_retry_only(legacy))
+                )
+        if parts:
+            queue.append(DueCohort(at, parts, legacy, resumed=bool(legacy)))
+        prior, legacy = groups, {}
+        at = _quarter(at) + step
+    return queue, (now - oldest).total_seconds()
+
+
+def schedule_cursor(now: datetime, queue: List[DueCohort]) -> dict:
+    """One SET commits both admission and progress. Never store selected rows or tokens."""
+    return {
+        'version': 2,
+        'admitted_utc': now.isoformat(),
+        'cohorts': [
+            {'cohort_utc': c.at.isoformat(), 'parts': [vars(part) for part in c.parts], 'legacy': c.legacy}
+            for c in queue
+            if c.parts
+        ],
+    }
+
+
 def _redis_client() -> Any:
     from database.redis_db import r
 
     return r
 
 
-def read_job_cursor(key: str) -> Optional[Dict[str, Any]]:
-    """Read the checkpoint. Never raises — a Redis outage just means no resume."""
+def read_job_cursor(key: str, *, raise_on_error: bool = False) -> Optional[Dict[str, Any]]:
+    """Writers must distinguish an unreadable checkpoint from a missing one."""
     try:
         raw = _redis_client().get(key)
     except Exception as e:
         logger.warning('daily_summary_cursor_read_failed key=%s error=%s', key, e)
+        if raise_on_error:
+            raise
         return None
     if not raw:
         return None
@@ -240,7 +345,7 @@ def read_job_cursor(key: str) -> Optional[Dict[str, Any]]:
 
 
 def write_job_cursor(key: str, cursor: Dict[str, Any], ttl: int = JOB_CURSOR_TTL_SECONDS) -> None:
-    """Persist the checkpoint. Never raises — losing it only costs a re-walk."""
+    """Best effort. An outage can lose retry state or cause a re-walk."""
     try:
         _redis_client().set(key, json.dumps(cursor), ex=ttl)
     except Exception as e:

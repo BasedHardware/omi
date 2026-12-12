@@ -1,0 +1,87 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "conversations-write-cw-summary-app-missing",
+  "normalize": [],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "R4"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "App summary not found for this conversation"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 404
+  },
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": {
+      "app_id": "app",
+      "content": "Updated"
+    },
+    "method": "PATCH",
+    "path": "/v1/conversations/note/summary",
+    "query": []
+  }
+}

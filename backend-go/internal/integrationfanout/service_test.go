@@ -3,7 +3,7 @@ package integrationfanout
 import (
 	"testing"
 
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestOnlyEnabledCreatedTargetsAreEligible(t *testing.T) {
@@ -64,7 +64,7 @@ func TestRecoveryIndependentOfSendEligibility(t *testing.T) {
 			if err != nil || len(dest) != 0 {
 				t.Fatalf("destinations=%v err=%v", dest, err)
 			}
-			report, err := (Service{}).deliverPending(t.Context(), queue.GuardedForTest(t, "owner", "job"), event, dest, settled, Budget{})
+			report, err := (Service{}).deliverPending(t.Context(), queuetest.Guarded(t, "owner", "job"), event, dest, settled, Budget{})
 			if err != nil || len(report.Attempts) != 0 || len(report.Recovered) != 1 || report.Recovered[0] != original {
 				t.Fatalf("report=%+v err=%v", report, err)
 			}

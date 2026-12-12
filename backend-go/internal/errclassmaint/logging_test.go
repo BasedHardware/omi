@@ -106,7 +106,7 @@ func TestLoggingUnderfilledPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := reader.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind), Query{
+	got, err := reader.Read(t.Context(), queuetest.Guarded(t, Tenant, Kind), Query{
 		Pass: MainPass, Limit: cfg.Limit, Examine: cfg.Examine, Pages: cfg.pages(),
 	})
 	if err != nil || got.Stop != "" || len(got.Entries) != cfg.Examine || calls != 61 {
