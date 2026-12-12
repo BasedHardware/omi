@@ -42,6 +42,7 @@ class ActivationResult {
     this.overview = '',
     this.tasks = const [],
     this.notesPending = false,
+    this.conversationId,
   });
 
   final String transcript;
@@ -52,6 +53,9 @@ class ActivationResult {
 
   /// Omi had not finished its notes when the reader was moved on; they land on Home later.
   final bool notesPending;
+
+  /// The conversation matched by the capture, when it arrived before [finish] timed out.
+  final String? conversationId;
 
   /// Omi wrote notes from it; otherwise only [transcript] is shown.
   bool get hasNotes => title.isNotEmpty || overview.isNotEmpty;
@@ -611,7 +615,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       _handBack();
       final conversation = await created.future.timeout(timeout);
       final structured = conversation.structured;
-      if (conversation.discarded) return ActivationResult(transcript: transcript);
+      if (conversation.discarded) return ActivationResult(transcript: transcript, conversationId: conversation.id);
       return ActivationResult(
         transcript: transcript,
         emoji: '${structured.getEmoji()}',
@@ -623,6 +627,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
             .where((d) => d.isNotEmpty)
             .take(4)
             .toList(),
+        conversationId: conversation.id,
       );
     } catch (e) {
       Logger.debug('Activation notes not ready: $e');
@@ -718,6 +723,7 @@ class DemoActivationCapture implements ActivationCapture, VoiceSampleProgress {
       title: result.title,
       overview: result.overview,
       tasks: result.tasks,
+      conversationId: 'demo-first-memory',
     );
   }
 
