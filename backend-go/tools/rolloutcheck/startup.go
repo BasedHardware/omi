@@ -78,14 +78,24 @@ func execute(ctx context.Context, dir string, args []string, allowed ...int) ([]
 }
 
 func startup(ctx context.Context, r *row, dir string, p policy) {
-	out, err := execute(ctx, dir, p.args, 1)
+	if p.skipStartup != "" {
+		r.Startup.warn("skipped: " + p.skipStartup)
+		return
+	}
+	if p.configExits == nil {
+		p.configExits = []int{1}
+	}
+	if p.helpExits == nil {
+		p.helpExits = []int{0, 1, 2}
+	}
+	out, err := execute(ctx, dir, p.args, p.configExits...)
 	if err != nil {
 		r.Startup.fail("config: " + err.Error())
 	}
 	if len(out) > 0 && !jsonLogs(out) {
 		r.Logs.warn("startup output is not JSON slog")
 	}
-	if _, err := execute(ctx, dir, []string{"--help"}, 1, 2); err != nil {
+	if _, err := execute(ctx, dir, []string{"--help"}, p.helpExits...); err != nil {
 		r.Startup.fail("--help: " + err.Error())
 	}
 	if p.job {

@@ -16,7 +16,7 @@ import (
 
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
 
-var version = regexp.MustCompile(`^v?[0-9]+([.][0-9]+)*([-_][a-zA-Z0-9._-]+)?$`)
+var version = regexp.MustCompile(`^v?[0-9]+([.][0-9]+)+([-_][a-zA-Z0-9._-]+)?$`)
 var digest = regexp.MustCompile(`^sha256:[a-fA-F0-9]{64}$`)
 
 func pinned(image string) bool {
@@ -33,23 +33,24 @@ func pinned(image string) bool {
 
 // Match paths and their ancestors in order. A later negation can reopen
 // an excluded directory or just individual files below it.
-func ignored(file string, rules []string) bool {
-	excluded := false
+// Return the winning pattern so a broad parent grant cannot stand in for
+// a per-command allowlist entry.
+func ignored(file string, rules []string) (excluded bool, pattern string) {
 	for _, line := range rules {
-		pattern := strings.TrimSpace(line)
-		if pattern == "" || strings.HasPrefix(pattern, "#") {
+		rule := strings.TrimSpace(line)
+		if rule == "" || strings.HasPrefix(rule, "#") {
 			continue
 		}
-		pattern, include := strings.CutPrefix(pattern, "!")
-		pattern = strings.Trim(path.Clean(pattern), "/")
+		rule, include := strings.CutPrefix(rule, "!")
+		rule = strings.Trim(path.Clean(rule), "/")
 		for current := file; current != "."; current = path.Dir(current) {
-			if match(strings.Split(pattern, "/"), strings.Split(current, "/")) {
-				excluded = !include
+			if match(strings.Split(rule, "/"), strings.Split(current, "/")) {
+				excluded, pattern = !include, rule
 				break
 			}
 		}
 	}
-	return excluded
+	return excluded, pattern
 }
 
 func match(pattern, parts []string) bool {
@@ -142,13 +143,10 @@ func (im *image) copySource(src string, stage bool, file string) {
 	if isCmd {
 		name, _, _ = strings.Cut(name, "/")
 		finding = im.commands[name]
-		// Require an explicit per-binary grant in a deny-all build context.
-		if slices.Contains(rules, "**") && !slices.ContainsFunc(rules, func(rule string) bool {
-			return strings.HasPrefix(strings.TrimSpace(rule), "!"+strings.TrimSuffix(src, "/")+"/") || strings.TrimSpace(rule) == "!"+src
-		}) {
-			finding.fail(ignore + " lacks an explicit allowlist entry for " + src)
-		}
 	}
+	denyAll := slices.ContainsFunc(rules, func(rule string) bool {
+		return strings.TrimSpace(rule) == "**"
+	})
 	err = filepath.WalkDir(filepath.Join(root, src), func(f string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -157,11 +155,15 @@ func (im *image) copySource(src string, stage bool, file string) {
 			return nil
 		}
 		rel := strings.TrimPrefix(f, "../")
-		if ignored(rel, rules) {
-			if isCmd && strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") {
+		excluded, pattern := ignored(rel, rules)
+		if isCmd && strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") {
+			if excluded {
 				return fmt.Errorf("%s excludes %s", ignore, rel)
 			}
-		} else if !strings.HasSuffix(rel, ".go") && sensitive.MatchString(rel) && !knownVector(f) {
+			if denyAll && pattern != src && !strings.HasPrefix(pattern, src+"/") {
+				return fmt.Errorf("%s lacks an explicit allowlist entry for %s", ignore, rel)
+			}
+		} else if !excluded && !strings.HasSuffix(rel, ".go") && sensitive.MatchString(rel) && !knownVector(f) {
 			return fmt.Errorf("sensitive COPY %s", rel)
 		}
 		return nil
@@ -229,12 +231,13 @@ func inspectImage(file string, content string) image {
 
 func inspectImages() map[string]check {
 	results := map[string]check{}
-	files, err := filepath.Glob("Dockerfile*")
+	entries, err := os.ReadDir(".")
 	if err != nil {
 		return map[string]check{"Dockerfile": {Failures: []string{err.Error()}}}
 	}
-	for _, file := range files {
-		if strings.HasSuffix(file, ".dockerignore") {
+	for _, entry := range entries {
+		file := entry.Name()
+		if !strings.HasPrefix(file, "Dockerfile") || strings.HasSuffix(file, ".dockerignore") {
 			continue
 		}
 		data, err := os.ReadFile(file)

@@ -15,10 +15,11 @@ is an array of binary rows with status and optional warnings and failures
 per column. A filtered run reports only the selected commands.
 
 * **Build** discovers main packages under cmd except the offline batchcompare
-  utility. It builds with CGO disabled and checks direct importers of testing
-  across the dependency graph. Remove entries from the queue baseline as they
-  clear. The portable listend build cannot verify native Opus and Silero.
-* **Image** checks pinned stages, final user, COPY and ADD paths, and explicit
+  utility. It builds with CGO disabled and fails on any import of testing
+  across the dependency graph. The portable listend build cannot verify
+  native Opus and Silero.
+* **Image** checks stages pinned by SHA-256 digest or at least major.minor,
+  final user, COPY and ADD paths, and explicit
   per-command grants in deny-all contexts. Paths starting with backend-go/
   or backend/ use repository-root context. Broad or dynamic local copies
   require review. Secret detection uses filenames and cannot identify
@@ -26,8 +27,11 @@ per column. A filtered run reports only the selected commands.
 * **Startup** runs config and help separately in a temporary directory with
   PATH only, a four-second deadline per invocation and socket creation
   blocked by seccomp. Isolation failures fail the check. Add subcommands
-  and one-shot jobs in the policy table. Missing config must exit 1,
-  help 1 or 2, and maintd usage 2. Crashes always fail.
+  and one-shot jobs in the policy table. Missing config must exit 1 (2 for
+  batchreplayd), help may exit 0, 1 or 2, and maintd usage must exit 2.
+  Crashes always fail. The pushd startup check warns and skips both calls
+  because even `--help` starts its default shadow server. Its `drain`
+  subcommand also needs a socket. Build and static checks still run.
 * **Logs, probes and metrics** combine startup output with static evidence in
   compiled module files. Text logging, missing standard probe registrations
   and unresolved metric names warn. Known non-omi_ names fail. One-shot jobs

@@ -55,14 +55,13 @@ func TestDiscovery(t *testing.T) {
 }
 
 func TestHygiene(t *testing.T) {
-	for _, tc := range []struct{ name, importer, dep, want string }{
-		{"workerd", "internal/queue", "testing", "WARN"},
-		{"workerd", "cmd/workerd", "testing", "FAIL"},
-		{"future", "internal/queue", "testing", "FAIL"},
-		{"future", "cmd/future", "testing/fstest", "PASS"},
+	for _, tc := range []struct{ importer, dep, want string }{
+		{"cmd/workerd", "testing", "FAIL"},
+		{"internal/queue", "testing", "FAIL"},
+		{"cmd/future", "testing/fstest", "PASS"},
 	} {
 		var c check
-		hygiene(&c, []pkg{{ImportPath: "github.com/BasedHardware/omi/backend-go/" + tc.importer, Imports: []string{tc.dep}}}, policies[tc.name])
+		hygiene(&c, []pkg{{ImportPath: "github.com/BasedHardware/omi/backend-go/" + tc.importer, Imports: []string{tc.dep}}})
 		if c.status() != tc.want {
 			t.Errorf("%v: %v", tc, c)
 		}
@@ -110,6 +109,14 @@ func TestDocker(t *testing.T) {
 	if c := inspectImages()["example"]; c.status() != "FAIL" {
 		t.Fatal(c)
 	}
+	write(t, "Dockerfile.dockerignore", "**\n!cmd/\n!cmd/example/*.txt")
+	if c := inspectImages()["example"]; c.status() != "FAIL" {
+		t.Fatal(c)
+	}
+	write(t, "Dockerfile.dockerignore", "**\n!cmd/\n!/cmd/example/*.go")
+	if c := inspectImages()["example"]; c.status() != "PASS" {
+		t.Fatal(c)
+	}
 	write(t, "Dockerfile.dockerignore", "")
 	write(t, "cmd/example/.env", "fake")
 	if c := inspectImages()["example"]; c.status() != "FAIL" {
@@ -119,7 +126,16 @@ func TestDocker(t *testing.T) {
 
 func TestPinning(t *testing.T) {
 	hash := "@sha256:" + strings.Repeat("a", 64)
-	for ref, want := range map[string]bool{"host:5000/image": false, "base" + hash: true, "base:latest" + hash: false, "foo:edge": false, "foo:v3.4": true, "base@sha256:bad": false} {
+	for ref, want := range map[string]bool{
+		"host:5000/image":    false,
+		"base" + hash:        true,
+		"base:latest" + hash: false,
+		"foo:edge":           false,
+		"foo:v3.4":           true,
+		"base@sha256:bad":    false,
+		"base:1":             false,
+		"base:18":            false,
+	} {
 		if pinned(ref) != want {
 			t.Error(ref)
 		}
@@ -157,7 +173,8 @@ func TestIsolatedExecution(t *testing.T) {
  switch os.Args[1]{
  case "hang":time.Sleep(time.Minute)
  case "socket":net.Listen("tcp","127.0.0.1:0")
- case "--help":os.Exit(2)
+ case "--help":os.Exit(0)
+ case "replay":os.Exit(2)
  case "panic":panic("bad")
  }
  }
@@ -166,10 +183,24 @@ func TestIsolatedExecution(t *testing.T) {
 	if _, err := goTool(t.Context(), "0", "build", "-o", filepath.Join(dir, "service"), filepath.Join(dir, "main.go")); err != nil {
 		t.Fatal(err)
 	}
-	var r row
-	startup(t.Context(), &r, dir, policy{})
-	if r.Startup.status() != "PASS" {
-		t.Fatal(runtime.GOARCH, r)
+	replay := policies["batchreplayd"]
+	replay.args = []string{"replay"}
+	for _, tc := range []struct {
+		p    policy
+		want string
+	}{
+		{policy{}, "PASS"},
+		{replay, "PASS"},
+		{policies["batchreplayd"], "FAIL"},
+		{policy{args: replay.args}, "FAIL"},
+		{policy{helpExits: []int{2}}, "FAIL"},
+		{policies["pushd"], "WARN"},
+	} {
+		var r row
+		startup(t.Context(), &r, dir, tc.p)
+		if r.Startup.status() != tc.want {
+			t.Errorf("%s %+v: %+v", runtime.GOARCH, tc, r)
+		}
 	}
 	for _, arg := range []string{"socket", "panic"} {
 		if _, err := execute(t.Context(), dir, []string{arg}, 1, 2); err == nil {

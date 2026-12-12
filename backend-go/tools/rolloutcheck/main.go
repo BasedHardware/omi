@@ -17,20 +17,20 @@ import (
 )
 
 type policy struct {
-	args               []string
-	job, queueBaseline bool
-	native             string
+	args                   []string
+	configExits, helpExits []int
+	job                    bool
+	native                 string
+	skipStartup            string
 }
 
-// Remove queueBaseline entries as internal/queue stops importing testing.
-// No other direct importer or newly discovered command inherits the waiver.
 var policies = map[string]policy{
 	"listend":      {native: "production requires CGO=1 with libopus,silero; checking portable build"},
-	"maintd":       {args: []string{"messaging-cleanup"}, job: true, queueBaseline: true},
-	"batchshadowd": {args: []string{"serve"}, queueBaseline: true},
-	"jobd":         {args: []string{"serve"}, queueBaseline: true},
-	"batchreplayd": {queueBaseline: true},
-	"workerd":      {queueBaseline: true},
+	"maintd":       {args: []string{"messaging-cleanup"}, job: true},
+	"batchshadowd": {args: []string{"serve"}},
+	"jobd":         {args: []string{"serve"}},
+	"batchreplayd": {configExits: []int{2}},
+	"pushd":        {skipStartup: "empty environment and --help both start the shadow server"},
 }
 
 type check struct {
@@ -198,14 +198,9 @@ func dependencies(ctx context.Context, target string) ([]pkg, error) {
 	return packages, nil
 }
 
-func hygiene(c *check, packages []pkg, p policy) {
+func hygiene(c *check, packages []pkg) {
 	for _, dep := range packages {
-		if !slices.Contains(dep.Imports, "testing") {
-			continue
-		}
-		if p.queueBaseline && dep.ImportPath == "github.com/BasedHardware/omi/backend-go/internal/queue" {
-			c.warn("testing via internal/queue (baseline)")
-		} else {
+		if slices.Contains(dep.Imports, "testing") {
 			c.fail("testing imported by " + dep.ImportPath)
 		}
 	}
@@ -248,7 +243,7 @@ func verifyBinary(ctx context.Context, r *row) {
 		r.Metrics.warn("source unavailable")
 		r.Probes.warn("source unavailable")
 	} else {
-		hygiene(&r.Build, packages, p)
+		hygiene(&r.Build, packages)
 		observe(r, packages, p)
 	}
 	dir, err := os.MkdirTemp("", "rolloutcheck-")
