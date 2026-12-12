@@ -29,6 +29,7 @@ var policies = map[string]policy{
 	"maintd":       {args: []string{"messaging-cleanup"}, job: true},
 	"batchshadowd": {args: []string{"serve"}},
 	"jobd":         {args: []string{"serve"}},
+	"apiddiff":     {configExits: []int{2}},
 	"batchreplayd": {configExits: []int{2}},
 	"pushd":        {skipStartup: "empty environment and --help both start the shadow server"},
 }
@@ -114,6 +115,7 @@ func report(w io.Writer, rows []row, machine bool) int {
 }
 
 func main() {
+	isolate()
 	bins := flag.String("bins", "", "comma-separated cmd package names (default all main packages)")
 	machine := flag.Bool("json", false, "emit JSON")
 	flag.Parse()

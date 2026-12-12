@@ -52,6 +52,15 @@ type deps struct {
 func registry() []subcommand {
 	found := []subcommand{
 		messagingCleanup(),
+		{
+			name:    "messaging-cleanup-dry-run",
+			summary: "validate cleanup settings without opening stores or admitting work",
+			keys:    messagingCleanup().keys,
+			run: func(_ context.Context, d deps) error {
+				_, err := readMessagingCleanup(d.lookup)
+				return err
+			},
+		},
 	}
 	slices.SortFunc(found, func(a, b subcommand) int { return strings.Compare(a.name, b.name) })
 	return found
