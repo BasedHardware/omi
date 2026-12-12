@@ -1,11 +1,14 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
+	"github.com/BasedHardware/omi/backend-go/internal/api/desktop"
+	"github.com/BasedHardware/omi/backend-go/internal/api/edge"
+	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
@@ -14,7 +17,7 @@ import (
 type SelectionMode uint8
 
 const (
-	// ModeReadOnly permits only pure reads. No cache writes are approved.
+	// ModeReadOnly permits pure reads and individually approved cache reads.
 	ModeReadOnly SelectionMode = iota + 1
 	// ModeFull also permits units that construct write dependencies.
 	ModeFull
@@ -35,31 +38,51 @@ type Binding struct {
 type UnitDescriptor struct {
 	Declaration apix.Unit
 	Mode        SelectionMode
-	Build       func(context.Context) (map[RouteKey]Binding, error)
+	CacheReads  map[RouteKey]bool
+	Build       func(*batch) (map[RouteKey]Binding, error)
 }
-
-const registrySeriesBudget = 10_000
 
 type registry []UnitDescriptor
 
-// registeredUnits is the single D4 inventory. The local Candidate proof uses
-// its own exact-path handler and is not a deployable apix unit.
-func registeredUnits() registry { return nil }
+// Cache approvals are scoped to a single unit and exact GET pattern.
+func registeredUnits() registry {
+	catalog := appscatalog.Unit(appscatalog.Ports{})
+	catalog.Name = "appscatalog"
+	return registry{
+		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
+		readUnit(updates.Declaration(), (*batch).updates,
+			"/v2/firmware/latest", "/v2/firmware/stable", "/v2/firmware/version",
+			"/v2/desktop/appcast.xml", "/v2/desktop/download/latest", "/v2/desktop/download/beta",
+			"/v2/desktop/update-feed/windows", "/v2/desktop/download/windows"),
+		readUnit(catalog, (*batch).catalog,
+			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
+			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
+		readUnit(desktop.Declaration(), (*batch).desktop),
+	}
+}
+
+func (d UnitDescriptor) approveCache(method, pattern string) bool {
+	return d.CacheReads[RouteKey{method, pattern}]
+}
+
+func (d UnitDescriptor) readOnly(r apix.Route) bool {
+	return d.Mode == ModeReadOnly && r.AllowsReadOnly(d.approveCache)
+}
 
 // mount resolves the entire positive allowlist before invoking any constructor.
 // Call on a fresh server before listening and discard it on any error.
-func (reg registry) mount(ctx context.Context, server *apix.Server, mode SelectionMode, names []string) error {
+func (reg registry) mount(deps *batch, server *apix.Server, mode SelectionMode, names []string) error {
 	selected, err := reg.resolve(mode, names)
 	if err != nil {
 		return err
 	}
 	for _, d := range selected {
-		unit, buildErr := d.bind(ctx)
+		unit, buildErr := d.bind(deps)
 		if buildErr != nil {
 			return fmt.Errorf("build %s: %w", d.Declaration.Name, buildErr)
 		}
 		if mode == ModeReadOnly {
-			err = server.MountReadOnly(unit, nil)
+			err = server.MountReadOnly(unit, d.approveCache)
 		} else {
 			err = server.Mount(unit)
 		}
@@ -116,17 +139,17 @@ func (d UnitDescriptor) validate(mode SelectionMode, routes map[string]string) e
 		}
 		routes[key] = u.Name
 		e := r.Policy.Effect
-		if !e.Valid() || (d.Mode == ModeReadOnly && e != apix.EffectPureRead) {
+		if !e.Valid() || (d.Mode == ModeReadOnly && !d.readOnly(r)) {
 			return fmt.Errorf("%s: unsupported effect for %s", u.Name, key)
 		}
 	}
 	return nil
 }
 
-func (d UnitDescriptor) bind(ctx context.Context) (apix.Unit, error) {
+func (d UnitDescriptor) bind(deps *batch) (apix.Unit, error) {
 	u := d.Declaration
 	u.Routes = slices.Clone(u.Routes)
-	bindings, err := d.Build(ctx)
+	bindings, err := d.Build(deps)
 	if err != nil {
 		return apix.Unit{}, err
 	}

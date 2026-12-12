@@ -14,6 +14,7 @@ PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check deps linter test-public test-transcript-parity
 build:
+	$(GO) build -o bin/apid ./cmd/apid
 	$(GO) build -o bin/jobd ./cmd/jobd
 	$(GO) build -o bin/maintd ./cmd/maintd
 
