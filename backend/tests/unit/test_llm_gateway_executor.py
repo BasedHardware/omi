@@ -1484,7 +1484,8 @@ async def test_v3_summary_flex_requires_scoped_background_intent(
     monkeypatch, lane, switch, retry_switch, budget, expected_tier
 ):
     lane = f'omi:auto:{lane}'
-    monkeypatch.setenv(executor.OUTLINE_FLEX_SWITCH, switch)
+    monkeypatch.delenv(executor.OUTLINE_FLEX_SWITCH, raising=False)
+    monkeypatch.setenv(executor.SUMMARY_FLEX_SWITCH, switch)
     monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, retry_switch)
     monkeypatch.setenv(executor.FLEX_FIRST_LANES_ENV_VAR, lane)
     resolved = resolve_chat_completion_route(
@@ -1654,3 +1655,36 @@ async def test_background_outline_requires_explicit_opt_in(monkeypatch):
         resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=110_000
     )
     assert [call.request.get('service_tier') for call in provider.calls] == [None]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'outline_switch, summary_switch, expected',
+    [
+        ('on', None, {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
+        (None, 'on', {'conversation-v3-outline': None, 'conversation-v3-summary': 'flex'}),
+        ('on', 'on', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': 'flex'}),
+        ('on', 'off', {'conversation-v3-outline': 'flex', 'conversation-v3-summary': None}),
+    ],
+)
+async def test_outline_and_summary_flex_switch_independently(monkeypatch, outline_switch, summary_switch, expected):
+    """SCA-6906: outline Flex can ramp while summary stays Standard, and the reverse."""
+    for name, value in ((executor.OUTLINE_FLEX_SWITCH, outline_switch), (executor.SUMMARY_FLEX_SWITCH, summary_switch)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    monkeypatch.setenv(executor.BACKGROUND_FLEX_SWITCH, 'on')
+    _install_retry_clock(monkeypatch)
+    tiers = {}
+    for name, budget in (('conversation-v3-outline', 110_000), ('conversation-v3-summary', 57_000)):
+        lane = f'omi:auto:{name}'
+        resolved = resolve_chat_completion_route(
+            gateway_config(), {'model': lane, 'messages': [{'role': 'user', 'content': 'Synthetic prompt'}]}
+        )
+        provider = FakeChatCompletionProvider([fake_success_response(resolved.active_route.primary)])
+        await execute_chat_completion(
+            resolved, omi_credentials(), ProviderRegistry({'openai': provider}), background_flex_budget_ms=budget
+        )
+        tiers[name] = provider.calls[0].request.get('service_tier')
+    assert tiers == expected

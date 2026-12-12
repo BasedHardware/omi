@@ -163,15 +163,22 @@ func FlexFirstApplies(sw Switches, f FlexFacts) bool {
 }
 
 // BackgroundFlexApplies reports whether a request with a background budget may spend part
-// of it on Flex before Standard. The outline and summary lanes need their own switch; the
-// others must be flex-first lanes. Only a non-streaming, tool-free Luna primary qualifies.
+// of it on Flex before Standard. The outline and summary lanes each need their own switch;
+// the others must be flex-first lanes. Only a non-streaming, tool-free Luna primary qualifies.
 func BackgroundFlexApplies(sw Switches, pt PTPolicy, f FlexFacts) bool {
-	if f.Lane.Traits.BackgroundFlexGate == FlexGateOutlineSwitch {
+	switch f.Lane.Traits.BackgroundFlexGate {
+	case FlexGateOutlineSwitch:
 		if !sw.BackgroundOutlineFlex {
 			return false
 		}
-	} else if !FlexFirstLane(sw, f.Lane) {
-		return false
+	case FlexGateSummarySwitch:
+		if !sw.BackgroundSummaryFlex {
+			return false
+		}
+	default:
+		if !FlexFirstLane(sw, f.Lane) {
+			return false
+		}
 	}
 	_, callerTier := f.Forwarded["service_tier"]
 	return f.Primary == pt.LunaFallback &&

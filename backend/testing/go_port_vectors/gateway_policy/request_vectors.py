@@ -493,6 +493,11 @@ FLEX_ENVS: dict[str, dict[str, str]] = {
     'flex_first_empty': {'LLM_GATEWAY_FLEX_FIRST_LANES': ''},
     'flex_first_named': {'LLM_GATEWAY_FLEX_FIRST_LANES': 'omi:auto:memories, omi:auto:conv-structure,'},
     'outline_on': {'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX': 'on'},
+    'summary_on': {'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX': 'on'},
+    'outline_and_summary_on': {
+        'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX': 'on',
+        'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX': 'yes',
+    },
     'outline_on_flex_first_off': {
         'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX': 'true',
         'LLM_GATEWAY_FLEX_FIRST_LANES': 'none',
@@ -514,6 +519,7 @@ FLEX_DETAIL_LANES = frozenset(
 FLEX_ENV_KEYS = (
     'LLM_GATEWAY_FLEX_FIRST_LANES',
     'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX',
+    'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX',
     'LLM_GATEWAY_FLEX_FIRST_TIMEOUT_MS',
 )
 
