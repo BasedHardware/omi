@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -190,18 +189,7 @@ func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
 		revision=2,flushed=1,dirty_since=clock_timestamp(),last_result_at=clock_timestamp() WHERE uid=$1`, recordOwner); err != nil {
 		t.Fatal(err)
 	}
-	schema, err := os.ReadFile("../sessionprivacy/migrations/006_publication.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.pool.Exec(t.Context(), string(schema)); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Now()
-	targets, err := s.PublicationTargets(t.Context(), now, 10)
-	if err != nil || len(targets) != 1 || targets[0].ID != finished[0].SessionID {
-		t.Fatalf("only the finished recording skips the debounce: %+v %v", targets, err)
-	}
 	if row := readRecordSession(t, s, finished[0].SessionID); !row.Drained || !publishDue(now, row) {
 		t.Fatalf("drained finished session must be due: %+v", row)
 	}

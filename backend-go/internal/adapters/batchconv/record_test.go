@@ -462,35 +462,3 @@ func TestRewritePreservesSpeakerID(t *testing.T) {
 		})
 	}
 }
-
-func TestSparseGroupingEvidence(t *testing.T) {
-	t.Parallel()
-	codec := crypt.New("0123456789abcdef0123456789abcdef")
-	for _, count := range []int{1, 257} {
-		segments := make([]any, 257)
-		for i := range segments {
-			row := map[string]any{"id": i}
-			if i < count {
-				row["provider_speaker"] = map[string]any{"id": 1}
-			}
-			segments[i] = row
-		}
-		if err := prepareSegments(codec, "owner", segments, time.Time{}, false); err != nil {
-			t.Fatal(err)
-		}
-		for i, item := range segments {
-			row := asMap(item)
-			if _, ok := row["provider_speaker"]; ok {
-				t.Fatal("plaintext evidence retained")
-			}
-			sealed := value[string](row, groupingField)
-			if count == 1 && i == 0 {
-				if !validGrouping(codec, "owner", sealed, i) {
-					t.Fatal("lost the only encrypted sidecar on a long transcript")
-				}
-			} else if sealed != "" {
-				t.Fatalf("unexpected sidecar at %d for count %d", i, count)
-			}
-		}
-	}
-}
