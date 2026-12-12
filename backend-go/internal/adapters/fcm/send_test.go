@@ -34,6 +34,8 @@ func TestSend(t *testing.T) {
 		switch payload.Message.Token {
 		case "ok":
 			http.Error(w, `{"name":"sent"}`, http.StatusOK)
+		case "missing-project":
+			http.Error(w, `{"error":{"status":"NOT_FOUND"}}`, http.StatusNotFound)
 		case "gone":
 			http.Error(w, `{"error":{"details":[{"@type":"type.googleapis.com/google.firebase.fcm.v1.FcmError","errorCode":"UNREGISTERED"}]}}`, http.StatusNotFound)
 		case "invalid":
@@ -61,6 +63,11 @@ func TestSend(t *testing.T) {
 			t.Fatal(result, e)
 		}
 	}
+	t.Run("missing project preserves registration", func(t *testing.T) {
+		if result, e := send(ctx, "missing-project"); !cloudhttp.Status(e, http.StatusNotFound) || result.StaleToken {
+			t.Fatal(result, e)
+		}
+	})
 	if result, e := send(ctx, "bad"); !cloudhttp.Status(e, http.StatusBadRequest) || result.StaleToken {
 		t.Fatal(result, e)
 	}

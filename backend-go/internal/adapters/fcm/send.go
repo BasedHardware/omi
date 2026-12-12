@@ -68,7 +68,8 @@ func (s *Sender) Send(ctx context.Context, call apix.Call, msg usernotifications
 }
 
 func permanent(code string) bool {
-	return code == "NOT_FOUND" || code == "UNREGISTERED" || code == "INVALID_REGISTRATION_TOKEN"
+	// NOT_FOUND can refer to the Firebase project, even for a valid token.
+	return code == "UNREGISTERED" || code == "INVALID_REGISTRATION_TOKEN"
 }
 
 func stale(raw []byte) bool {
