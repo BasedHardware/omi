@@ -736,7 +736,7 @@ Two triggers start a planned close:
   gate's hangover has released the word boundary. Until the leg has heard any
   speech the threshold is the 20 s floor (`trigger="pre_speech"`): there are no
   words to finalize and no speaker scope yet, and the first onset reopens it.
-- **No client frames.** `SONIOX_IDLE_NO_FRAMES_SECONDS` (default `20`, floor
+- **No client frames.** `SONIOX_IDLE_NO_FRAMES_SECONDS` (default `10`, floor
   `10`, `0` disables only this trigger) of wall time in which the client sent no
   frames at all, in any VAD mode. VAD only runs on arriving frames, so a
   backgrounded app or a dropped pendant otherwise holds a billed socket open on

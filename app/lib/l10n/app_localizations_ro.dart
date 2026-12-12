@@ -17359,4 +17359,16 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Iată ce primești cu Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio-ul tău este salvat pe acest telefon. Omi va continua să încerce să îl încarce automat.';
+
+  @override
+  String get syncBackupChecking => 'Omi verifică dacă serverul a primit tot audio-ul înregistrat live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Aceasta șterge toate cele $count fișiere audio din această înregistrare.';
+  }
 }

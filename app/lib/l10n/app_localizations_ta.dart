@@ -17427,4 +17427,17 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Omi Pro மூலம் நீங்கள் பெறுவது இதோ.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'உங்கள் ஆடியோ இந்த ஃபோனில் சேமிக்கப்பட்டுள்ளது. Omi அதை தானாகவே பதிவேற்றுவதற்குத் தொடர்ந்து முயற்சிக்கும்.';
+
+  @override
+  String get syncBackupChecking =>
+      'நேரலையில் பதிவு செய்யப்பட்ட அனைத்து ஆடியோவையும் சர்வர் பெற்றுள்ளதா என்று Omi சரிபார்க்கிறது.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'இது இந்தப் பதிவில் உள்ள அனைத்து $count ஆடியோ கோப்புகளையும் நீக்கும்.';
+  }
 }

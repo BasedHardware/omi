@@ -1,0 +1,55 @@
+# Firmware and desktop update reads
+
+This gp-13 slice declares only GET routes. The application owns mounting and
+authentication. Python retains all nine mutations, including cache invalidation.
+
+## Python routes
+
+| Route | Python | What it decides |
+| --- | --- | --- |
+| `GET /v2/firmware/latest` | `firmware.py:497-549` | newest eligible release strictly newer than the device's version |
+| `GET /v2/firmware/stable` | `firmware.py:552-573` | newest eligible release for the device, any version (rollback path) |
+| `GET /v2/firmware/version` | `firmware.py:576-600` | one named published version, ignoring `rollout_percent`, honouring `blocked` |
+
+| Route | Python | Auth in Python |
+| --- | --- | --- |
+| `GET /v2/desktop/appcast.xml` | `updates.py:825-912` | public |
+| `GET /v2/desktop/download/latest` | `updates.py:915-968` | public |
+| `GET /v2/desktop/download/beta` | `updates.py:971-982` | public |
+| `GET /v2/desktop/update-feed/windows` | `updates.py:985-1029` | public |
+| `GET /v2/desktop/download/windows` | `updates.py:1032-1083` | public |
+| `GET /v2/desktop/previews/{slug}` | `updates.py:1093-1102` | public |
+| `GET /v2/desktop/previews/{slug}/{source_sha}` | `updates.py:1105-1114` | public |
+| `GET /v2/desktop/update-policy` | `updates.py:1174-1202` | public |
+| `GET /v2/desktop/releases/{release_id}` | `updates.py:1341-1349` | admin key |
+
+## Implicit state
+
+Firmware latest resolves the optional Firebase audience lazily. The caller's
+channel, device identifier and verified account may affect rollout. No caller
+identity enters a shared cache. The policy clock and maintenance notice affect
+the macOS banner. Legacy mode bypasses channel pointers.
+
+Firestore access uses ReadGlobal for manifests, channel pointers, previews
+and policy. GitHub access lists releases with GET, up to 20 pages per refresh.
+Only Redis cache fills and refreshes write data. Both runtimes share live
+and last-known-good keys. Go also records the release list refresh time.
+The process remembers the highest generation read from Firestore per channel.
+
+## Crash and race table
+
+| Event | Result |
+| --- | --- |
+| A GitHub page fails mid-refresh | Discard the partial list and serve the last good list if available. Otherwise return 503 with Retry-After 60. |
+| The process exits during a list cache fill | Missing entries refresh on demand. A missing timestamp means age unknown. |
+| Two pointer readers refresh out of order | Redis compares both cache generations atomically. The process rejects cached generations below its local floor. |
+| Redis cannot accept a refresh | Serve the source result. No authoritative state changes. |
+| The policy read fails | Use the inactive policy and apply any eligible maintenance notice. |
+
+## Intentional differences from Python
+
+The Go unit distinguishes upstream failure from an empty release list (U1–U3).
+The shell authenticates the admin manifest request before decoding it (U4).
+Go skips random reconciliation scans and reads pointers only on macOS (U6–U7).
+A missing publication timestamp falls back to creation time (U10).
+Closed query sets reject trailing newlines (U11).

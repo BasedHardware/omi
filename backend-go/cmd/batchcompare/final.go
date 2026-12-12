@@ -42,6 +42,10 @@ func readFinal(path string) (state batchcompare.FinalState, err error) {
 		return state, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	err = jsonv2.UnmarshalRead(file, &state, jsonv2.RejectUnknownMembers(true))
+	limited := &io.LimitedReader{R: file, N: maxInputBytes + 1}
+	err = jsonv2.UnmarshalRead(limited, &state, jsonv2.RejectUnknownMembers(true))
+	if limited.N == 0 {
+		return state, errors.New("final state too large")
+	}
 	return state, err
 }

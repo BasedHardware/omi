@@ -17296,4 +17296,16 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Det här får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ditt ljud är sparat på den här telefonen. Omi kommer att fortsätta försöka ladda upp det automatiskt.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollerar om servern har tagit emot allt ljud som har spelats in live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Detta raderar alla $count ljudfiler i den här inspelningen.';
+  }
 }

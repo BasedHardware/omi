@@ -106,13 +106,13 @@ func (x *exchange) checkFences(ctx context.Context) *reply {
 		p.Scopes = slices.Clone(p.Scopes)
 		p.Keys = slices.Clone(p.Keys)
 		next, refused := admit(ctx, p, in)
-		if !x.principal.sameIdentity(next) {
-			broken := fromRules(rules.Internal(string(ReasonUnknown)))
-			return &broken
-		}
 		if refused != nil {
 			r := fromError(refused, x.m.reasons)
 			return &r
+		}
+		if !x.principal.sameIdentity(next) {
+			broken := fromRules(rules.Internal(string(ReasonUnknown)))
+			return &broken
 		}
 		x.principal.Keys = next.Keys
 	}

@@ -192,7 +192,7 @@ FROM queue_tenants JOIN queue_jobs USING (uid) WHERE job_key=$1`)
 func TestReceiptPreservesAcceptanceAndRefusesDeletion(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	g := queue.GuardedForTest(t, "owner", "job")
+	g := queuetest.Guarded(t, "owner", "job")
 	s := Receipts{Store: bench.Store}
 	id := integrationfanout.Receipt{ConversationID: "conversation", Revision: 1, AppID: "app"}
 	for _, disposition := range []integrationfanout.Disposition{integrationfanout.Accepted, integrationfanout.Rejected} {

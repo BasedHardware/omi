@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestF22EnhancedAbsorbFlattensLineageAndContinuesSurvivor(t *testing.T) {
@@ -98,11 +99,11 @@ func admitEnhancedFollower(t *testing.T, store Store, bench docstoretest.Bench, 
 	path := benchPath(ref)
 	put(t, bench, path, document{"status": "in_progress", "has_content": true})
 	req := finalization.AdmissionRequest{Ref: ref, Trigger: prior.Intent.Trigger}
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, ref.Owner), req, decide)
 	if err != nil || intent.JobID == "" {
 		t.Fatalf("follower admit: %+v %v", intent, err)
 	}
-	g := queue.GuardedForTest(t, ref.Owner, intent.JobID)
+	g := queuetest.Guarded(t, ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 8}
 	beginClaim(t, store, g, claim)
 	row := read(t, bench, path)

@@ -8,7 +8,13 @@ from config import audio_archive
 from config.refactor_modes import default_on
 from database.audio_chunk_metadata import audio_chunk_entry
 from utils.other.audio_frame_table import append_projection_entries
-from utils.other.gcs_read_reuse import WAVE1_EVENTS, avoided, completed_listing, remember_chunk_metadata
+from utils.other.gcs_read_reuse import (
+    WAVE1_EVENTS,
+    avoided,
+    completed_listing,
+    discovery_fields,
+    remember_chunk_metadata,
+)
 from utils.other.playback_identity import source_fingerprint
 from utils.other.raw_audio_read import finish_audio_listing, raw_chunks_for_listing
 
@@ -45,6 +51,7 @@ def list_chunk_inventory(
     memo = None if bounded_or_strict else raw_memo
     list_memo = listing_memo or memo if not bounded_or_strict and default_on(_LIST_REUSE_FLAG_KEY) else None
     kwargs = {} if timeout is None else {'timeout': timeout, 'retry': retry, 'page_size': 1000}
+    kwargs.update(discovery_fields())
     bounds = (timeout, max_count)
     # Custom retry policies and deadlines belong to the live call that supplied them.
     if timeout is not None:

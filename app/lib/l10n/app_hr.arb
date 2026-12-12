@@ -12678,5 +12678,8 @@
     "deviceCalendarSynced": "Kalendar je sinkroniziran",
     "paywallTrialMonthlyNoTrial": "Bez besplatnog probnog razdoblja",
     "paywallTrialChargedToday": "{price}, naplaćuje se danas",
-    "paywallPlanHeadline": "Evo što dobivate uz Omi Pro."
+    "paywallPlanHeadline": "Evo što dobivate uz Omi Pro.",
+    "syncWaitingAutoRetry": "Tvoj audio spremljen je na ovom telefonu. Omi će ga i dalje pokušavati automatski učitati.",
+    "syncBackupChecking": "Omi provjerava je li poslužitelj primio sav audio snimljen uživo.",
+    "syncDeleteWholeRecording": "Ovo će obrisati sve audio datoteke u ovoj snimci ({count})."
 }
