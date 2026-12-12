@@ -30,6 +30,8 @@ array bodies, status codes, and rate buckets.
 | `constants.py` | Request bounds: batch cap 20, fetch/list/char limits (tools-list TTLs live in `versions.py`) |
 | `handlers/memories.py` | Memory tools incl. ledger-aware `edit_memory` via `update_content` |
 | `handlers/conversations.py` | Conversation list/get/search tools |
+| `handlers/conversation_create.py` | Hosted MCP `create_conversation` handler (isolated from read-only imports) |
+| `conversation_create_schema.py` | JSON Schema contracts for hosted MCP ``create_conversation`` |
 | `handlers/action_items.py` | Action-item read/write tools |
 | `handlers/other.py` | Screen activity, people, goals, chat, X posts, daily summaries |
 | `handlers/profile.py` | User-profile tool |

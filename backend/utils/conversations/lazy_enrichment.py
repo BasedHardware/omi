@@ -49,3 +49,12 @@ def enrich_settled(uid: str, conversation_id: str, language: str) -> None:
     # Existing writer applies deletion/privacy fences. A concurrent revision gets
     # its own dirty outbox version and a different input hash on the next run.
     conversations_db.record_demand_enrichment_checkpoint(uid, conversation_id, digest)
+    if (
+        isinstance(conversation.external_data, dict)
+        and conversation.external_data.get('mcp_derived_effects_state') == 'pending'
+    ):
+        conversations_db.update_conversation(
+            uid,
+            conversation_id,
+            {'external_data.mcp_derived_effects_state': 'completed'},
+        )

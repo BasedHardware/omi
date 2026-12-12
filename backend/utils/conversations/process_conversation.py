@@ -1805,54 +1805,57 @@ def _extract_memories_canonical(
         except Exception as exc:
             logger.warning("canonical memory extraction content_date_failed uid=%s reason=%s", uid, exc)
 
-    if conversation.source == ConversationSource.external_integration:
-        ext_data = conversation.external_data or {}
-        text_content = ext_data.get('text')
-        if text_content and len(text_content) > 0:
-            text_source = ext_data.get('text_source', 'other')
-            # Resolve hidden profile/date inputs once, then pass those exact
-            # values to both the fingerprint and the extractor.
-            external_kwargs = {}
-            if dedupe_enabled():
-                from utils.llm.memories import get_prompt_memories
-                from utils.llm.temporal import current_date_for_uid
+    ext_data = conversation.external_data or {}
+    text_content = ext_data.get('text')
+    if (
+        conversation.source == ConversationSource.external_integration
+        and isinstance(text_content, str)
+        and len(text_content) > 0
+    ):
+        text_source = ext_data.get('text_source', 'other')
+        # Resolve hidden profile/date inputs once, then pass those exact
+        # values to both the fingerprint and the extractor.
+        external_kwargs = {}
+        if dedupe_enabled():
+            from utils.llm.memories import get_prompt_memories
+            from utils.llm.temporal import current_date_for_uid
 
-                prompt_name, prompt_memories = get_prompt_memories(uid)
-                external_kwargs = {'user_name': prompt_name, 'memories_str': prompt_memories}
-                content_date = content_date or current_date_for_uid(uid)
-            known_spellings = conversation_known_spellings(uid)
-            if dedupe_enabled():
-                l1_digest, matched = llm_input_dedupe.l1_input(
-                    uid,
-                    conversation,
-                    {
-                        'text': text_content,
-                        'source': text_source,
-                        'language': language,
-                        'content_date': content_date,
-                        'known_spellings': known_spellings,
-                        'profile': external_kwargs,
-                        **({'memory_hygiene': True} if memory_gate.enabled else {}),
-                    },
-                    db_client=db_client,
-                )
-                if matched:
-                    return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
-            try:
-                extracted_memories = extract_memories_from_text(
-                    uid,
-                    text_content,
-                    text_source,
-                    language=language,
-                    content_date=content_date,
-                    strict=True,
-                    known_spellings=known_spellings,
-                    before_model_call=before_model_call,
-                    **external_kwargs,
-                )
-            except MemoryExtractionError as exc:
-                return _canonical_extraction_unavailable(conversation, source, exc)
-            capture_candidates = [(memory, [], "unknown", [], False) for memory in extracted_memories]
+            prompt_name, prompt_memories = get_prompt_memories(uid)
+            external_kwargs = {'user_name': prompt_name, 'memories_str': prompt_memories}
+            content_date = content_date or current_date_for_uid(uid)
+        known_spellings = conversation_known_spellings(uid)
+        if dedupe_enabled():
+            l1_digest, matched = llm_input_dedupe.l1_input(
+                uid,
+                conversation,
+                {
+                    'text': text_content,
+                    'source': text_source,
+                    'language': language,
+                    'content_date': content_date,
+                    'known_spellings': known_spellings,
+                    'profile': external_kwargs,
+                    **({'memory_hygiene': True} if memory_gate.enabled else {}),
+                },
+                db_client=db_client,
+            )
+            if matched:
+                return ConversationMemoryExtractionResult(count=0, source=source, path=PATH_CANONICAL)
+        try:
+            extracted_memories = extract_memories_from_text(
+                uid,
+                text_content,
+                text_source,
+                language=language,
+                content_date=content_date,
+                strict=True,
+                known_spellings=known_spellings,
+                before_model_call=before_model_call,
+                **external_kwargs,
+            )
+        except MemoryExtractionError as exc:
+            return _canonical_extraction_unavailable(conversation, source, exc)
+        capture_candidates = [(memory, [], "unknown", [], False) for memory in extracted_memories]
     else:
         raw_user_name = get_user_name(uid)
         user_name = raw_user_name.strip() if isinstance(raw_user_name, str) and raw_user_name.strip() else "the user"
@@ -2385,10 +2388,14 @@ def apply_settled_enrichment(
     effect_source: ConversationEffectSource | None = None,
 ) -> None:
     """Apply canonical enrichment and refresh the vector for demand enrichment by default."""
-    if effect_source is None:
-        extract_memories(uid, conversation)
-    else:
-        extract_memories(uid, conversation, effect_source=effect_source)
+    skip_memories = bool(
+        isinstance(conversation.external_data, dict) and conversation.external_data.get('skip_memory_extraction')
+    )
+    if not skip_memories:
+        if effect_source is None:
+            extract_memories(uid, conversation)
+        else:
+            extract_memories(uid, conversation, effect_source=effect_source)
     if people is None:
         people = _conversation_people(uid, conversation)
     _save_action_items(uid, conversation, people, ProcessingTrigger.SYNC_UPDATE)
@@ -2496,20 +2503,21 @@ def save_structured_vector(uid: str, conversation: Conversation, update_only: bo
         metadata: Dict[str, Any] = {}
 
         # Extract metadata based on conversation source
-        if conversation.source == ConversationSource.external_integration:
-            ext_data: Dict[str, Any] = conversation.external_data or {}
+        ext_data: Dict[str, Any] = conversation.external_data or {}
+        text_content = ext_data.get('text')
+        if (
+            conversation.source == ConversationSource.external_integration
+            and isinstance(text_content, str)
+            and len(text_content) > 0
+        ):
             text_source = ext_data.get('text_source')
-            text_content = ext_data.get('text')
-            if text_content and len(text_content) > 0 and text_content and len(text_content) > 0:
-                text_source_spec = ext_data.get('text_source_spec') or ''
-                if text_source == ExternalIntegrationConversationSource.message.value:
-                    metadata = retrieve_metadata_from_message(
-                        uid, conversation.created_at, text_content, tz, text_source_spec
-                    )
-                elif text_source == ExternalIntegrationConversationSource.other.value:
-                    metadata = retrieve_metadata_from_text(
-                        uid, conversation.created_at, text_content, tz, text_source_spec
-                    )
+            text_source_spec = ext_data.get('text_source_spec') or ''
+            if text_source == ExternalIntegrationConversationSource.message.value:
+                metadata = retrieve_metadata_from_message(
+                    uid, conversation.created_at, text_content, tz, text_source_spec
+                )
+            elif text_source == ExternalIntegrationConversationSource.other.value:
+                metadata = retrieve_metadata_from_text(uid, conversation.created_at, text_content, tz, text_source_spec)
         else:
             metadata = retrieve_metadata_fields_from_structured(
                 uid, conversation.created_at, conversation.structured, tz
@@ -2581,12 +2589,22 @@ def _is_ingress_create(
 
 # Bound for reject-log provenance only. Schema caps are larger; logs must stay
 # a single line even when the payload never passed validation.
-def _store_budget_waiting(uid, conversation, *, client_projection=None):
+def _store_budget_waiting(
+    uid,
+    conversation,
+    *,
+    client_projection=None,
+    conversation_id=None,
+    skip_memory_extraction=False,
+    external_data=None,
+):
     initial = _is_ingress_create(conversation)
     estimate = defer_estimate(conversation)
     # Model-free title only; preserve every transcript and external text field.
     structured = build_deferred_structured(conversation)
-    result = _get_conversation_obj(uid, structured, conversation, relevance_discarded=False)
+    result = _get_conversation_obj(
+        uid, structured, conversation, conversation_id=conversation_id, relevance_discarded=False
+    )
     effective_projection = (
         client_projection
         if client_summaries_at_cap_enabled() and client_projection is not None
@@ -2597,7 +2615,12 @@ def _store_budget_waiting(uid, conversation, *, client_projection=None):
     result.deferred = False
     result.discarded = False
     result.status = ConversationStatus.completed
-    result.external_data = {**(result.external_data or {}), 'processing_backlog_estimate': estimate}
+    ext_updates = {'processing_backlog_estimate': estimate}
+    if isinstance(external_data, dict):
+        ext_updates.update(external_data)
+    if skip_memory_extraction:
+        ext_updates['skip_memory_extraction'] = True
+    result.external_data = {**(result.external_data or {}), **ext_updates}
     payload = omit_null_processing_state(strip_client_processing(result.model_dump()))
     payload[TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
     if initial:
@@ -2871,7 +2894,12 @@ def _preserve_capture_steps(function):
             persisted = False
             if raw:
                 captured, persisted = _store_budget_waiting(
-                    uid, captured, client_projection=kwargs.get('client_projection')
+                    uid,
+                    captured,
+                    client_projection=kwargs.get('client_projection'),
+                    conversation_id=kwargs.get('conversation_id'),
+                    skip_memory_extraction=bool(kwargs.get('skip_memory_extraction')),
+                    external_data=kwargs.get('external_data'),
                 )
             if kwargs.get('persistence_observer') is not None:
                 kwargs['persistence_observer'](persisted)
@@ -2916,6 +2944,9 @@ def _process_conversation_steps(
     async_notes: bool = False,
     memory_deferred_observer: Callable[[], None] | None = None,
     idle_first_open_at: datetime | None = None,
+    conversation_id: Optional[str] = None,
+    skip_memory_extraction: bool = False,
+    external_data: Optional[Dict[str, Any]] = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -2925,7 +2956,7 @@ def _process_conversation_steps(
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
-    generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
+    generated_conversation_id = conversation_id or (str(uuid.uuid4()) if _is_ingress_create(conversation) else None)
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
     # A v3 backfill window runs the live notes path (same trigger, relevance, speakers, meeting
@@ -3051,7 +3082,14 @@ def _process_conversation_steps(
                 and conversation.structured == Structured()
             )
             if is_initial_creation or waiting or raw_capture:
-                stored, persisted = _store_budget_waiting(uid, conversation, client_projection=client_projection)
+                stored, persisted = _store_budget_waiting(
+                    uid,
+                    conversation,
+                    client_projection=client_projection,
+                    conversation_id=generated_conversation_id,
+                    skip_memory_extraction=skip_memory_extraction,
+                    external_data=external_data,
+                )
                 report_persistence(persisted, derived_effects=DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS)
                 return stored
             # A retry/reprocess of an existing enriched row must not replace its
@@ -3268,6 +3306,11 @@ def _process_conversation_steps(
     # integrations, vectors, memories, action items, audio artifacts, folders,
     # calendar links, usage, or webhooks from a stale in-memory snapshot.
     conversation.status = ConversationStatus.completed
+    if isinstance(external_data, dict) or skip_memory_extraction:
+        ext_updates = dict(external_data) if isinstance(external_data, dict) else {}
+        if skip_memory_extraction:
+            ext_updates['skip_memory_extraction'] = True
+        conversation.external_data = {**(conversation.external_data or {}), **ext_updates}
     content_excluded = exclude_from_derived(uid, conversation, consumer='notes')
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
     if settle_manual_deferral:
@@ -3516,7 +3559,19 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            owed = not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            skip_memories = bool(
+                skip_memory_extraction
+                or (
+                    isinstance(conversation.external_data, dict)
+                    and conversation.external_data.get('skip_memory_extraction')
+                )
+            )
+            owed = (
+                not lazy_effects
+                and not skip_memories
+                and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+                and not template_only
+            )
             if owed and defer_memory_extraction and memory_deferred_observer is not None:
                 memory_deferred_observer()  # the caller runs memory extraction as its own stage and owes it now
             if owed and not defer_memory_extraction:
@@ -3529,6 +3584,16 @@ def _process_conversation_steps(
                 except ConversationEffectFenced as error:
                     raise SyncConversationPersistenceFenced(str(error)) from error
                 memories_ran = True
+                if (
+                    isinstance(conversation.external_data, dict)
+                    and conversation.external_data.get('mcp_derived_effects_state') == 'pending'
+                ):
+                    conversations_db.update_conversation(
+                        uid,
+                        conversation.id,
+                        {'external_data.mcp_derived_effects_state': 'completed'},
+                    )
+                    conversation.external_data['mcp_derived_effects_state'] = 'completed'
             if lazy_effects:
                 pass  # Coalesced memory, vector and task work is durably owned above.
             elif template_only or app_failed:

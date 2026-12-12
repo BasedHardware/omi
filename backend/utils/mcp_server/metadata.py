@@ -24,6 +24,10 @@ SCOPE_PERMISSION_TEXT = {
     "memories.read": "Read your Omi memories",
     "memories.write": "Create, edit, and delete your Omi memories",
     "conversations.read": "Search and read your Omi conversations",
+    "conversations.write": (
+        "Create conversations in your Omi account from transcripts or text "
+        "(always runs summaries, action items, goals, and apps; extract_memories=false skips memory extraction only)"
+    ),
     "action_items.read": "Read your Omi action items",
     "action_items.write": "Create, update, and delete your Omi action items",
     "goals.read": "Read your Omi goals",

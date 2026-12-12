@@ -127,6 +127,10 @@ from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
+from utils.conversations.external_create import (
+    ExternalConversationValidationError,
+    validate_and_build_text_conversation,
+)
 from utils.conversations.process_conversation import continued_conversation_steps, process_conversation
 from utils.conversations.processing_steps import Steps, run_async, run_inline
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1718,38 +1722,21 @@ def create_conversation(
     - Returns the created conversation ID and status
     - Use GET /v1/dev/user/conversations/{id} to retrieve full details
     """
-    if not request.text or len(request.text.strip()) == 0:
-        raise HTTPException(status_code=422, detail="text cannot be empty")
-
-    if len(request.text) > 100000:
-        raise HTTPException(status_code=422, detail="text cannot exceed 100,000 characters")
-
-    # Set default timestamps
-    started_at = request.started_at if request.started_at is not None else datetime.now(timezone.utc)
-    finished_at = request.finished_at if request.finished_at is not None else started_at + timedelta(seconds=300)
-
-    # Validate finished_at is after started_at
-    if finished_at < started_at:
-        raise HTTPException(status_code=422, detail="finished_at must be after started_at")
-
-    # Process geolocation if provided (keeps the raw coordinates when the geocode lookup misses)
-    geolocation = resolve_geolocation(validated_geolocation_or_none(request.geolocation))
-
-    # Language defaults
-    language_code = request.language or 'en'
-
-    # Create conversation object
-    create_conversation_obj = ExternalIntegrationCreateConversation(
-        text=request.text.strip(),
-        text_source=request.text_source,
-        text_source_spec=request.text_source_spec,
-        started_at=started_at,
-        finished_at=finished_at,
-        language=language_code,
-        geolocation=geolocation,
-        source=ConversationSource.external_integration,
-        app_id=None,  # Not from a specific app, from developer API
-    )
+    try:
+        create_conversation_obj, language_code = validate_and_build_text_conversation(
+            text=request.text,
+            text_source=request.text_source,
+            text_source_spec=request.text_source_spec,
+            started_at=request.started_at,
+            finished_at=request.finished_at,
+            language=request.language,
+            geolocation=request.geolocation,
+            enforce_spec_limit=False,
+            normalize_spec_and_language=False,
+            resolve_geolocation_fn=resolve_geolocation,
+        )
+    except ExternalConversationValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # Process conversation
     conversation = process_conversation(uid, language_code, create_conversation_obj)

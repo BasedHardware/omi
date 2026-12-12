@@ -22,8 +22,9 @@ MCP_DEFAULT_API_KEY_SCOPES = [
 
 # Never granted implicitly -- not to legacy keys, not to newly created keys, not
 # by default. Dismissal is reversible in storage but removes a record from normal
-# product reads, so it requires an explicit request at key/consent time.
-MCP_OPT_IN_SCOPES = ["people.cleanup"]
+# product reads, and conversation writes create new records/enrichment, so both
+# require an explicit request at key/consent time.
+MCP_OPT_IN_SCOPES = ["people.cleanup", "conversations.write"]
 
 # Everything a caller may legitimately ask for.
 MCP_SUPPORTED_SCOPES = MCP_DEFAULT_API_KEY_SCOPES + MCP_OPT_IN_SCOPES
