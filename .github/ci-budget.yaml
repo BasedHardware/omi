@@ -4098,16 +4098,16 @@
       "runs_on": "ubuntu-latest"
     },
     "pr-metadata.yml/metadata-preflight": {
-      "budget_p50_minutes": 5,
+      "budget_p50_minutes": 2,
       "display_name": "PR Metadata Preflight",
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 1,
+      "expected_runs_per_day": 260,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Metadata-only pull_request edits (edited, labeled, unlabeled). Same preflight Repo Checks used to run inline; one short Linux job per metadata event.",
+      "rationale": "2026-12-12 SCA-8741 evaluates the duplicate-PR contract here at p50 2 minutes over ~260 runs/day (210 PRs created in the last 24 h, 763 in seven days, plus metadata edits): one shallow checkout and the API read on the code actions a PR first appears with, the existing metadata-only preflight on edited, labeled and unlabeled. The verdict reads the PR body, so it moves from Repo Checks' Hygiene lane, where a correct failure could only be cleared by a manual job re-run (PR #28188 and #28291).",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7901,13 +7901,16 @@
     "pr-metadata.yml": {
       "name": "PR Metadata",
       "owner": "CI maintainers",
-      "rationale": "Body and label preflight moved out of Repo Checks so metadata edits do not restart the code lane. The job name stays PR Metadata Preflight.",
+      "rationale": "Body and label preflight moved out of Repo Checks so metadata edits do not restart the code lane. The job name stays PR Metadata Preflight. 2026-12-12 SCA-8741 also evaluates the duplicate-PR contract on the code actions a PR first appears with, because that verdict reads the PR body: a body edit now clears it instead of leaving a red Repo Checks run for a manual re-run.",
       "triggers": {
         "pull_request": {
           "branches": [
             "main"
           ],
           "types": [
+            "opened",
+            "reopened",
+            "ready_for_review",
             "edited",
             "labeled",
             "unlabeled"

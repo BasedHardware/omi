@@ -921,6 +921,14 @@ class SelectionTests(unittest.TestCase):
         self.assertIn('--base "origin/${{ github.base_ref }}"', metadata_job)
         self.assertIn("scripts/pr-preflight --metadata-only", metadata_job)
         self.assertNotIn("--metadata-only", hygiene_job)
+        # SCA-8741: the duplicate-PR verdict is a function of the editable PR
+        # body, so it belongs to the lane a body edit re-runs. In Repo Checks it
+        # could only be cleared by a manual job re-run, which PR #28188 and
+        # #28291 both needed after declaring ISSUE_PR_SPLIT.
+        self.assertIn("check_issue_pr_duplicates.py", metadata_job)
+        self.assertNotIn("check_issue_pr_duplicates.py", hygiene_job)
+        for event in ("opened", "ready_for_review"):
+            self.assertIn(event, metadata_workflow.split("jobs:", 1)[0])
         # Repo Checks itself excludes metadata actions at the workflow trigger,
         # so its legacy job-level action guard is inert and cannot rerun here.
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow.split("jobs:", 1)[0])
