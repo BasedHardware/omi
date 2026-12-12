@@ -3,7 +3,10 @@ name: PR Metadata
 on:
   pull_request:
     branches: [main]
-    types: [edited, labeled, unlabeled]
+    # Code actions ride along only so the duplicate-PR contract (which reads
+    # editable PR metadata) is evaluated when a PR first appears; the metadata
+    # preflight itself stays on body and label edits.
+    types: [opened, reopened, ready_for_review, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -25,7 +28,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          # The metadata preflight resolves the merge base against the live base
+          # branch; on a code action only the duplicate-PR check runs, and it
+          # reads the API and the event payload rather than history.
+          fetch-depth: ${{ contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action) && '0' || '1' }}
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -35,6 +41,7 @@ jobs:
       # These checks read PR body or labels; keep them on metadata edits without
       # restarting the full Repo Checks workflow.
       - name: Run current PR metadata preflight
+        if: contains(fromJSON('["edited", "labeled", "unlabeled"]'), github.event.action)
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -44,3 +51,12 @@ jobs:
             --base "origin/${{ github.base_ref }}" \
             --repository "${{ github.repository }}" \
             --pr-number "${{ github.event.pull_request.number }}"
+
+      # Its verdict is a function of the PR body, so it belongs on the lane that
+      # re-runs when the body changes: appending `ISSUE_PR_SPLIT:` clears it by
+      # itself instead of leaving a red code-lane run for a manual re-run.
+      - name: Check one open PR per issue
+        if: github.event.pull_request.draft == false
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_issue_pr_duplicates.py

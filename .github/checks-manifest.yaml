@@ -2300,7 +2300,7 @@ exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
   - path: ".github/scripts/check_issue_pr_duplicates.py"
-    reason: "PR Hygiene runs it in CI only: it reads the open PR list from the GitHub API, which a diff-scoped local check cannot; issue-pr-duplicates-tests covers the rules"
+    reason: "PR Metadata runs it in CI only, on PR open and on metadata edits: it reads the open PR list from the GitHub API, which a diff-scoped local check cannot; issue-pr-duplicates-tests covers the rules"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
     reason: "named only in the emulator proofs' path preset inside .github/actions/ci-tier/backend_unit_scope.py (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"
