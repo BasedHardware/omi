@@ -16,8 +16,10 @@ starts, before any environment job.
     prod_train_lock.py status [--json]     exit 0 free, 10 held, 1 unknown
 
 A prod build-only run of gcp_backend.yml writes no prod surface and takes its own
-per-commit build group, not `prod-train` (David, 2026-12-01). Its run title says
-`prod build-only ... lock=build`, so it is not a holder when it runs main's workflow.
+per-commit build group, not `prod-train` (David, 2026-12-01). The immutable Go image
+publishes (listend-image-only, workerd-image-only) do the same per artifact and commit
+(David, 2026-12-12). Their run titles say `prod <mode> ... lock=build`, so they are not
+holders when they run main's workflow.
 
 The ramp controller (contract (g), lane 6) must refuse while `held` is true or
 the read fails. Dispatchers should also check before dispatching: GitHub keeps
@@ -77,7 +79,9 @@ STUCK_RUNS: dict[int, dict[str, Any]] = {
 RUN_URL = re.compile(r'/actions/runs/(\d+)')
 # The run title's lock label comes from the same mode test as the concurrency group, so any source value
 # (even one the workflow later rejects) takes the build group, not prod-train.
-BUILD_ONLY_TITLE = re.compile(r'Deploy Backend \(prod build-only service=\S+ source=\S* lock=build ')
+BUILD_ONLY_TITLE = re.compile(
+    r'Deploy Backend \(prod (?:build-only|listend-image-only|workerd-image-only) service=\S+ source=\S* lock=build '
+)
 EXIT_FREE, EXIT_UNKNOWN, EXIT_HELD = 0, 1, 10
 RUN_PAGE_SIZE, MAX_RUN_PAGES = 100, 10
 
@@ -192,7 +196,7 @@ def _active_runs(api: Api, workflow_id: int, workflow: str, state: str) -> list[
 
 
 def _outside_lock(run: Mapping[str, Any]) -> bool:
-    """A build-only run of main's gcp_backend.yml, titled with its own build group, never holds prod-train.
+    """A build-only or Go image-only run of main's gcp_backend.yml, titled with its own build group, never holds prod-train.
 
     The title is the workflow's run-name, so only a run of the workflow on main is trusted: a branch copy
     could title a deploying run build-only."""
