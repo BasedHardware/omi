@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
@@ -146,6 +147,7 @@ func fetch(ctx context.Context, client *http.Client, base string, c requestCase)
 	elapsed := time.Since(start).Microseconds()
 	err = errors.Join(err, resp.Body.Close())
 	r := apiddiff.Response{Status: resp.StatusCode, Micros: elapsed, Body: body}
+	r.CacheControl = strings.Join(resp.Header.Values("Cache-Control"), ", ")
 	if err != nil {
 		r.Error = failure(err)
 		return r
