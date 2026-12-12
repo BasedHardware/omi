@@ -2443,6 +2443,12 @@ FIELD_SITES = {
                 'updated_at',
             ),
         ),
+        (
+            'run_canonical_memory_outbox_worker_tick.process_one',
+            'status',
+            'prior if prior in _DUE_STATUSES else MemoryOutboxStatus.pending.value',
+            ('available_at', 'lease_expires_at', 'lease_owner', 'status', 'updated_at'),
+        ),
     ],
     'database/memory_vector_metadata.py': [
         ('_active_memory_vector_filter_clauses', 'status', "{'$eq': 'active'}", ('status',)),

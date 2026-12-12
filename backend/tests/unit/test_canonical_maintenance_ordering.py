@@ -11,6 +11,7 @@ from models.product_memory import MemoryItem, MemoryItemStatus, MemoryLayer, Pro
 from utils.memory.canonical_consolidation import RequiredIntakeCompletion
 from utils.memory.canonical_required_processing import RequiredMemoryProcessingReport
 from utils.memory.memory_system import MemorySystem
+from utils.memory import short_term_promotion
 from utils.memory.short_term_promotion import (
     CanonicalShortTermLifecycleReport,
     run_canonical_short_term_maintenance,
@@ -215,7 +216,7 @@ def test_blocked_l2_output_never_falls_through_to_generic_promotion():
     assert report.promoted_count == 0
 
 
-def test_projection_delete_callback_invalidates_keyword_kg_and_review_citations():
+def test_projection_delete_callback_invalidates_derived_citations_but_preserves_canonical_assertions():
     uid = "uid-canonical"
     client = MagicMock()
     client.document.return_value.get.return_value.exists = False
@@ -223,6 +224,10 @@ def test_projection_delete_callback_invalidates_keyword_kg_and_review_citations(
     assertion_delete = MagicMock()
     kg_prune = MagicMock(return_value=2)
     review_purge = MagicMock(return_value=["review-1"])
+    cleanup_order = MagicMock()
+    cleanup_order.attach_mock(keyword_delete, "keyword_delete")
+    cleanup_order.attach_mock(kg_prune, "kg_prune")
+    cleanup_order.attach_mock(review_purge, "review_purge")
 
     outbox_runs = []
 
@@ -256,10 +261,7 @@ def test_projection_delete_callback_invalidates_keyword_kg_and_review_citations(
             side_effect=run_outbox,
         ),
         patch("utils.memory.short_term_promotion.delete_atom_keyword_doc", keyword_delete),
-        patch(
-            "utils.memory.short_term_promotion.kg_db.delete_memory_graph_assertion",
-            assertion_delete,
-        ),
+        patch.object(short_term_promotion.kg_db, "delete_memory_graph_assertion", assertion_delete),
         patch("utils.memory.short_term_promotion.kg_db.prune_memory_citations_from_kg", kg_prune),
         patch(
             "utils.memory.short_term_promotion.purge_stale_review_conflicts_for_memories",
@@ -277,7 +279,7 @@ def test_projection_delete_callback_invalidates_keyword_kg_and_review_citations(
     assert report.outbox["delivered_count"] == 1
     assert report.outbox["retryable_failure_count"] == 0
     keyword_delete.assert_called_once_with(uid, "mem-retired", db_client=client)
-    assertion_delete.assert_called_once_with(uid, "mem-retired", db_client=client)
+    assertion_delete.assert_not_called()
     kg_prune.assert_called_once_with(uid, ["mem-retired"], db_client=client)
     review_purge.assert_called_once_with(
         uid,
@@ -285,6 +287,16 @@ def test_projection_delete_callback_invalidates_keyword_kg_and_review_citations(
         reason="memory_outbox_projection_deleted",
         db_client=client,
     )
+    assert cleanup_order.mock_calls == [
+        call.keyword_delete(uid, "mem-retired", db_client=client),
+        call.kg_prune(uid, ["mem-retired"], db_client=client),
+        call.review_purge(
+            uid,
+            ["mem-retired"],
+            reason="memory_outbox_projection_deleted",
+            db_client=client,
+        ),
+    ]
 
 
 def test_projection_delete_preserves_pending_review_for_active_review_archive():
@@ -359,10 +371,7 @@ def test_projection_delete_preserves_pending_review_for_active_review_archive():
             side_effect=run_outbox,
         ),
         patch("utils.memory.short_term_promotion.delete_atom_keyword_doc", keyword_delete),
-        patch(
-            "utils.memory.short_term_promotion.kg_db.delete_memory_graph_assertion",
-            assertion_delete,
-        ),
+        patch.object(short_term_promotion.kg_db, "delete_memory_graph_assertion", assertion_delete),
         patch("utils.memory.short_term_promotion.kg_db.prune_memory_citations_from_kg", kg_prune),
         patch(
             "utils.memory.short_term_promotion.purge_stale_review_conflicts_for_memories",
@@ -380,14 +389,18 @@ def test_projection_delete_preserves_pending_review_for_active_review_archive():
     assert report.outbox["delivered_count"] == 1
     assert report.outbox["retryable_failure_count"] == 0
     keyword_delete.assert_called_once_with(uid, review_item.memory_id, db_client=client)
-    assertion_delete.assert_called_once_with(uid, review_item.memory_id, db_client=client)
+    assertion_delete.assert_not_called()
     kg_prune.assert_called_once_with(uid, [review_item.memory_id], db_client=client)
     review_purge.assert_not_called()
 
 
-def test_projection_delete_failure_stays_retryable_and_does_not_partially_invalidate_citations():
+@pytest.mark.parametrize("delete_outcome", [False, RuntimeError("injected keyword delete failure")])
+def test_projection_delete_failure_stays_retryable_and_does_not_partially_invalidate_citations(delete_outcome):
     uid = "uid-canonical"
-    keyword_delete = MagicMock(return_value=True)
+    client = MagicMock()
+    client.document.return_value.get.return_value.exists = False
+    keyword_delete = MagicMock(side_effect=[delete_outcome])
+    assertion_delete = MagicMock()
     kg_prune = MagicMock()
     review_purge = MagicMock()
 
@@ -425,11 +438,8 @@ def test_projection_delete_failure_stays_retryable_and_does_not_partially_invali
             "utils.memory.short_term_promotion.run_canonical_memory_outbox_worker_tick",
             side_effect=run_outbox,
         ),
-        patch("utils.memory.short_term_promotion.delete_atom_keyword_doc", keyword_delete),
-        patch(
-            "utils.memory.short_term_promotion.kg_db.delete_memory_graph_assertion",
-            side_effect=RuntimeError("injected assertion delete failure"),
-        ),
+        patch.object(short_term_promotion, "delete_atom_keyword_doc", keyword_delete),
+        patch.object(short_term_promotion.kg_db, "delete_memory_graph_assertion", assertion_delete),
         patch("utils.memory.short_term_promotion.kg_db.prune_memory_citations_from_kg", kg_prune),
         patch(
             "utils.memory.short_term_promotion.purge_stale_review_conflicts_for_memories",
@@ -438,7 +448,7 @@ def test_projection_delete_failure_stays_retryable_and_does_not_partially_invali
     ):
         report = run_canonical_short_term_maintenance(
             uid,
-            db_client=MagicMock(),
+            db_client=client,
             now=NOW,
             run_id="run-retry",
         )
@@ -446,6 +456,7 @@ def test_projection_delete_failure_stays_retryable_and_does_not_partially_invali
     assert report.outbox is not None
     assert report.outbox["delivered_count"] == 0
     assert report.outbox["retryable_failure_count"] == 1
-    keyword_delete.assert_not_called()
+    keyword_delete.assert_called_once_with(uid, "mem-retry", db_client=client)
+    assertion_delete.assert_not_called()
     kg_prune.assert_not_called()
     review_purge.assert_not_called()
