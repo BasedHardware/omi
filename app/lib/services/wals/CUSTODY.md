@@ -308,26 +308,6 @@ single-recording upload and the daily recovery attempt are not held. The file, i
 only paces re-posts and tells display that the recording is a backup copy
 being checked (`walIsConversationCopy`), not audio waiting its turn.
 
-A 409 `sync_batch_privacy_blocked` used to be retried like a network failure,
-every 5 to 60 seconds for good (#28256). It is the one entry of a closed list
-(`isPacedUploadRefusal`); every other answer keeps the retry behaviour it had.
-The refused row now carries a wait (`refusal_wait_until`, `refusal_wait_seconds`,
-next to the record wait): the server's `Retry-After` held between 30 seconds
-and six hours, or 15 minutes without one; each refusal that answers a post made
-after the wait ran out doubles it, up to six hours, which then repeats for
-good. Only the rows of the refused request wait: the server gives this answer
-for an account, a conversation or one upload's own content, so a sibling may
-still be taken. A request of rows from no single known conversation is split
-and each row gets its own answer. Only a row's own answer ends its wait: any
-other answer, an acceptance or a status change. The wait never reaches past `orphanRecoveryWindowSeconds` after capture
-(two days inside the server lookback this build mirrors), and none is set after
-that, so it cannot carry a recording to the `backfill_lookback_exceeded`
-cutoff. The row stays `miss`, the file stays on the phone and in the queue,
-display is unchanged, and a deliberate single-recording upload and the daily
-recovery attempt go through. A pass whose every eligible row is waiting reports
-held, not completed. No automatic upload claims a live conversation while one
-of its rows is left out by this wait or by the long record wait.
-
 HTTP 400/413 is feedback for Omi, not a per-recording user repair. The ledger
 stores only a closed reason token, HTTP status, first refusal time and last
 attempt time. Daily attempts stop seven days after the first refusal, except

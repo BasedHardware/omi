@@ -1661,7 +1661,11 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     } else if (response.statusCode >= 500) {
       throw SyncUploadHttpException.server(response);
     }
-    throw SyncUploadHttpException.unhandled(response);
+    throw SyncUploadHttpException(
+      response.statusCode,
+      'Upload failed unexpectedly',
+      serverCode: syncUploadRefusalServerCode(response),
+    );
   } finally {
     lagWork.end(work);
   }

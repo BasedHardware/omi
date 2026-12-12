@@ -20,7 +20,6 @@ import 'package:omi/backend/schema/geolocation.dart';
 
 part 'wal_sync_display.dart';
 part 'wal_processing.dart';
-part 'wal_upload_waits.dart';
 
 const chunkSizeInSeconds = 60;
 
@@ -272,7 +271,11 @@ class Wal implements CustodyIndexRow {
     _changing();
     _status = value;
     if (value != WalStatus.uploaded) _serverHeld = false;
-    if (value != WalStatus.miss) _resetUploadWaits();
+    if (value != WalStatus.miss) {
+      _recordWaitCopy = false;
+      _recordWaitLongAnswers = 0;
+      _recordWaitUntil = 0;
+    }
     _changed();
   }
 
@@ -895,13 +898,40 @@ class Wal implements CustodyIndexRow {
   int _recordWaitUntil;
   int get recordWaitUntil => _recordWaitUntil;
 
-  /// Unix seconds before which the automatic drain leaves this recording out after a paced
-  /// refusal ([WalUploadWaits.noteRefusalWait]), and the length of that wait; 0 when unset.
-  /// Custody, deletion, retention and every label ignore both.
-  int _refusalWaitUntil;
-  int get refusalWaitUntil => _refusalWaitUntil;
-  int _refusalWaitSeconds;
-  int get refusalWaitSeconds => _refusalWaitSeconds;
+  /// Records one `record_capture_pending` answer. The server asks for its longest
+  /// wait only for bytes it has already compared, so from the fourth answer in a
+  /// row that carries that hint the phone waits [walRecordWaitLongSeconds]
+  /// before posting the same file again. A shorter hint ends that wait and starts the count again.
+  void noteRecordWait({required int nowSeconds, required bool longestServerHint}) {
+    // The count only has to tell "past the third"; capping it keeps a recording refused for
+    // weeks from rewriting its row on every answer.
+    final longAnswers = !longestServerHint
+        ? 0
+        : (_recordWaitLongAnswers > walRecordWaitLongAfterAnswers
+            ? _recordWaitLongAnswers
+            : _recordWaitLongAnswers + 1);
+    final until = longAnswers > walRecordWaitLongAfterAnswers ? nowSeconds + walRecordWaitLongSeconds : 0;
+    if (_recordWaitCopy && longAnswers == _recordWaitLongAnswers && until == _recordWaitUntil) return;
+    _changing();
+    _recordWaitCopy = true;
+    _recordWaitLongAnswers = longAnswers;
+    _recordWaitUntil = until;
+    _changed();
+  }
+
+  void clearRecordWait() {
+    if (!_recordWaitCopy && _recordWaitLongAnswers == 0 && _recordWaitUntil == 0) return;
+    _changing();
+    _recordWaitCopy = false;
+    _recordWaitLongAnswers = 0;
+    _recordWaitUntil = 0;
+    _changed();
+  }
+
+  /// Whether the long record wait still holds. A deadline further away than the
+  /// wait itself comes from a clock that moved back and is ignored.
+  bool recordWaitHolds(int nowSeconds) =>
+      _recordWaitUntil > nowSeconds && _recordWaitUntil - nowSeconds <= walRecordWaitLongSeconds;
 
   /// Why the server refused the last upload attempt, as a bounded
   /// [WalUploadRejection] token; null when the row was never refused.
@@ -1159,8 +1189,6 @@ class Wal implements CustodyIndexRow {
     bool recordWaitCopy = false,
     int recordWaitLongAnswers = 0,
     int recordWaitUntil = 0,
-    int refusalWaitUntil = 0,
-    int refusalWaitSeconds = 0,
     String? uploadRejectionReason,
     int uploadRejectionStatusCode = 400,
     int uploadRejectedAt = 0,
@@ -1228,10 +1256,6 @@ class Wal implements CustodyIndexRow {
         _recordWaitLongAnswers =
             status == WalStatus.miss && recordWaitCopy && recordWaitLongAnswers > 0 ? recordWaitLongAnswers : 0,
         _recordWaitUntil = status == WalStatus.miss && recordWaitCopy && recordWaitUntil > 0 ? recordWaitUntil : 0,
-        _refusalWaitUntil =
-            status == WalStatus.miss && refusalWaitUntil > 0 && refusalWaitSeconds > 0 ? refusalWaitUntil : 0,
-        _refusalWaitSeconds =
-            status == WalStatus.miss && refusalWaitUntil > 0 && refusalWaitSeconds > 0 ? refusalWaitSeconds : 0,
         _uploadRejectionReason = uploadRejectionReason,
         _uploadRejectionStatusCode = uploadRejectionStatusCode,
         _uploadRejectedAt = uploadRejectedAt,
@@ -1319,8 +1343,6 @@ class Wal implements CustodyIndexRow {
       recordWaitCopy: json['record_wait_copy'] == true,
       recordWaitLongAnswers: json['record_wait_long_answers'] is int ? json['record_wait_long_answers'] as int : 0,
       recordWaitUntil: json['record_wait_until'] is int ? json['record_wait_until'] as int : 0,
-      refusalWaitUntil: json['refusal_wait_until'] is int ? json['refusal_wait_until'] as int : 0,
-      refusalWaitSeconds: json['refusal_wait_seconds'] is int ? json['refusal_wait_seconds'] as int : 0,
       uploadRejectionReason: json['upload_rejection_reason'] == null
           ? null
           : WalUploadRejection.bounded(json['upload_rejection_reason'] as String?),
@@ -1402,8 +1424,6 @@ class Wal implements CustodyIndexRow {
       if (recordWaitCopy) 'record_wait_copy': true,
       if (recordWaitLongAnswers > 0) 'record_wait_long_answers': recordWaitLongAnswers,
       if (recordWaitUntil > 0) 'record_wait_until': recordWaitUntil,
-      if (refusalWaitUntil > 0) 'refusal_wait_until': refusalWaitUntil,
-      if (refusalWaitSeconds > 0) 'refusal_wait_seconds': refusalWaitSeconds,
       if (uploadRejectionReason != null) 'upload_rejection_reason': uploadRejectionReason,
       'upload_rejection_status_code': uploadRejectionStatusCode,
       'upload_rejected_at': uploadRejectedAt,
@@ -1487,8 +1507,6 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, recordWaitCopy ? 1 : 0);
     h = _mixFingerprint(h, recordWaitLongAnswers);
     h = _mixFingerprint(h, recordWaitUntil);
-    h = _mixFingerprint(h, refusalWaitUntil);
-    h = _mixFingerprint(h, refusalWaitSeconds);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionStatusCode);
     h = _mixFingerprint(h, uploadRejectedAt);

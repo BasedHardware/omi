@@ -347,58 +347,7 @@ int syncServerUnavailablePauseSeconds(int streak) {
 bool isDefinitiveUploadRefusal(Object error) =>
     error is SyncUploadHttpException && _kDefinitiveUploadRefusalStatusCodes.contains(error.statusCode);
 
-/// A refusal of the whole request that names no member. A 400/413 never does, and neither does
-/// a paced refusal of a request that carried rows of no single known conversation (legacy rows
-/// without an id share a request). Each member then gets its own single-file attempt and answer.
-bool isUnattributedBatchRefusal(SyncUploadHttpException e, List<Wal> batch) =>
-    batch.length > 1 &&
-    (isDefinitiveUploadRefusal(e) ||
-        (isPacedUploadRefusal(e) &&
-            batch.any((wal) => wal.conversationId == null || wal.conversationId != batch.first.conversationId)));
-
 typedef WalCoverageTelemetryEmitter = void Function(Map<String, Object?> fields);
-
-/// How the server's last answer to a recording's upload paces the automatic drain.
-extension UploadAnswerWaits on LocalWalSyncImpl {
-  /// The long record wait and the paced-refusal wait keep a recording out of the automatic
-  /// drain only. A deliberate single-recording upload and the daily coverage recovery still go through.
-  bool _recordWaitHolds(Wal wal, int nowSeconds) =>
-      (wal.recordWaitHolds(nowSeconds) || wal.refusalWaitHolds(nowSeconds)) &&
-      !syncWalCoverageRecoveryDue(wal.filePath);
-
-  bool _refusalWaitHolds(Wal wal, int nowSeconds) =>
-      wal.refusalWaitHolds(nowSeconds) && !syncWalCoverageRecoveryDue(wal.filePath);
-
-  /// Keeps each recording's waits in step with the answer its upload just got.
-  /// The gate's own pre-dispatch wait is not an answer and changes nothing.
-  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
-    if (e is SyncRecordingWaitException) return;
-    final recordWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
-    final longest = (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds;
-    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-    for (final wal in wals) {
-      if (wal.status != WalStatus.miss) continue;
-      recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
-    }
-    // Only the posted rows wait. The server also gives this refusal for one upload's own content,
-    // so a sibling of the same conversation may still be taken and gets its own answer.
-    final paced = isPacedUploadRefusal(e);
-    for (final wal in wals) {
-      if (wal.status != WalStatus.miss) continue;
-      if (!paced) {
-        wal.clearRefusalWait();
-        continue;
-      }
-      // The server refuses a capture older than its lookback for good. The wait ends while the
-      // recording is still as far inside that window as automatic orphan recovery requires.
-      wal.noteRefusalWait(
-        nowSeconds: nowSeconds,
-        retryAfterSeconds: e.retryAfterSeconds,
-        latestRetrySeconds: wal.timerStart + orphanRecoveryWindowSeconds,
-      );
-    }
-  }
-}
 
 /// The bounded refusal token for a terminal upload HTTP status.
 String uploadRejectionTokenForStatus(int statusCode) =>
