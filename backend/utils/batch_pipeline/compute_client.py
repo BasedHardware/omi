@@ -180,6 +180,7 @@ class ComputeClient:
                     conn.close()
                 raise OSError(f'compute HTTP {response.status}')
             return _PooledResponse(self._pool, key, conn, response)
+        raise AssertionError('unreachable')
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
         with self._lock:

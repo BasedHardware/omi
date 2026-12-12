@@ -144,8 +144,12 @@ class RemoteScheduler:
         ):
             raise ValueError('explicit HTTPS Go compute origin and OIDC audience required')
         self._url = base_url.rstrip('/') + _PATH
-        self._client = httpx.Client() if send is None else None
-        self._send = self._client.stream if self._client is not None else send
+        if send is None:
+            self._client = httpx.Client()
+            self._send = self._client.stream
+        else:
+            self._client = None
+            self._send = send
         self._token_source = token_source or partial(_fetch_oidc_token, audience)
         self._token_lock = threading.Lock()
         self._oidc, self._refresh_at = '', 0.0
