@@ -6,8 +6,8 @@ import 'package:omi/pages/entities/entity_page.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// Tasks grouped under the project each belongs to (a task's workstream is its project), largest
-/// project first and tasks without one last. Each project header opens that project's page.
+/// Tasks grouped under the project each belongs to (a task's workstream is its project), alphabetically
+/// by name and tasks without one last. Each project header opens that project's page.
 List<Widget> projectTaskSections({
   required BuildContext context,
   required List<ActionItemWithMetadata> items,
@@ -30,10 +30,8 @@ List<Widget> projectTaskSections({
   }
   final ordered = groups.keys.whereType<String>().toList()
     ..sort((a, b) {
-      final bySize = groups[b]!.length.compareTo(groups[a]!.length);
-      return bySize != 0
-          ? bySize
-          : (projects[a]?.name ?? a).toLowerCase().compareTo((projects[b]?.name ?? b).toLowerCase());
+      final byName = (projects[a]?.name ?? a).toLowerCase().compareTo((projects[b]?.name ?? b).toLowerCase());
+      return byName == 0 ? a.compareTo(b) : byName;
     });
   // One delegate across projects: one sliver per project would still lay out
   // the first row of every off-screen project to estimate its scroll extent.

@@ -5236,5 +5236,17 @@
     "taskProjectArchived": "Arşivlendi",
     "taskProjectMismatch": "Aynı hedefe sahip açık bir proje seçin.",
     "taskProjectAuto": "{name} projesine eklendi",
-    "taskProjectCreateFailed": "Yeni proje oluşturulamadı. Bu görevin zaten bir projesi olabilir."
+    "taskProjectCreateFailed": "Yeni proje oluşturulamadı. Bu görevin zaten bir projesi olabilir.",
+    "projectCreateAction": "Proje Oluştur",
+    "projectFirstTask": "İlk görev",
+    "projectChooseTask": "Mevcut bir görev seç",
+    "projectNoProjects": "Henüz proje yok",
+    "projectEmptyHint": "İlgili görevleri bir projede gruplayarak bir arada tutun.",
+    "projectAlreadyExists": "Bu ada sahip bir proje zaten var.",
+    "projectArchivedHint": "Görev eklemeden önce bu projeyi geri yükleyin.",
+    "projectSavedTaskRetry": "Görev kaydedildi. Projeyi oluşturmayı tamamlamak için tekrar deneyin.",
+    "projectUseTask": "Bu görevi kullan",
+    "projectChooseTitle": "Görev Seçin",
+    "projectCreatedFeedback": "Proje oluşturuldu",
+    "taskProjectPickerTitle": "Proje"
 }

@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "Архивиран",
     "taskProjectMismatch": "Изаберите отворени пројекат са истим циљем.",
     "taskProjectAuto": "Додат у {name}",
-    "taskProjectCreateFailed": "Прављење новог пројекта није успело. Овај задатак можда већ има пројекат."
+    "taskProjectCreateFailed": "Прављење новог пројекта није успело. Овај задатак можда већ има пројекат.",
+    "projectCreateAction": "Направи пројекат",
+    "projectFirstTask": "Први задатак",
+    "projectChooseTask": "Изабери постојећи задатак",
+    "projectNoProjects": "Још нема пројеката",
+    "projectEmptyHint": "Групишите повезане задатке у пројекат да буду заједно.",
+    "projectAlreadyExists": "Пројекат са овим називом већ постоји.",
+    "projectArchivedHint": "Вратите овај пројекат пре додавања задатака.",
+    "projectSavedTaskRetry": "Задатак је сачуван. Покушајте поново да бисте завршили прављење пројекта.",
+    "projectUseTask": "Користи овај задатак",
+    "projectChooseTitle": "Изабери задатак",
+    "projectCreatedFeedback": "Пројекат је направљен",
+    "taskProjectPickerTitle": "Пројекат"
 }

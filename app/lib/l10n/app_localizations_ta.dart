@@ -17535,4 +17535,40 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'புதிய திட்டத்தை உருவாக்க முடியவில்லை. இந்தப் பணிக்கு ஏற்கனவே ஒரு திட்டம் இருக்கலாம்.';
+
+  @override
+  String get projectCreateAction => 'ப்ராஜெக்டை உருவாக்கவும்';
+
+  @override
+  String get projectFirstTask => 'முதல் பணி';
+
+  @override
+  String get projectChooseTask => 'ஏற்கனவே உள்ள பணியைத் தேர்ந்தெடுக்கவும்';
+
+  @override
+  String get projectNoProjects => 'இன்னும் ப்ராஜெக்ட்கள் இல்லை';
+
+  @override
+  String get projectEmptyHint => 'தொடர்புடைய பணிகளை ஒரு ப்ராஜெக்டில் குழுவாக்கி ஒன்றாக வைக்கவும்.';
+
+  @override
+  String get projectAlreadyExists => 'இந்தப் பெயரில் ஒரு ப்ராஜெக்ட் ஏற்கனவே உள்ளது.';
+
+  @override
+  String get projectArchivedHint => 'பணிகளைச் சேர்க்கும் முன் இந்தப் ப்ராஜெக்டை மீட்டெடுக்கவும்.';
+
+  @override
+  String get projectSavedTaskRetry => 'பணி சேமிக்கப்பட்டது. ப்ராஜெக்டை உருவாக்குவதை முடிக்க மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get projectUseTask => 'இந்தப் பணியைப் பயன்படுத்தவும்';
+
+  @override
+  String get projectChooseTitle => 'பணியைத் தேர்ந்தெடுக்கவும்';
+
+  @override
+  String get projectCreatedFeedback => 'ப்ராஜெக்ட் உருவாக்கப்பட்டது';
+
+  @override
+  String get taskProjectPickerTitle => 'ப்ராஜெக்ட்';
 }

@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "مؤرشف",
     "taskProjectMismatch": "اختر مشروعًا مفتوحًا بالهدف نفسه.",
     "taskProjectAuto": "تمت الإضافة إلى {name}",
-    "taskProjectCreateFailed": "تعذّر إنشاء مشروع جديد. قد يكون لهذه المهمة مشروع بالفعل."
+    "taskProjectCreateFailed": "تعذّر إنشاء مشروع جديد. قد يكون لهذه المهمة مشروع بالفعل.",
+    "projectCreateAction": "إنشاء مشروع",
+    "projectFirstTask": "المهمة الأولى",
+    "projectChooseTask": "اختيار مهمة موجودة",
+    "projectNoProjects": "لا توجد مشاريع بعد",
+    "projectEmptyHint": "اجمع المهام المرتبطة في مشروع واحد لتبقى معًا.",
+    "projectAlreadyExists": "يوجد مشروع بهذا الاسم بالفعل.",
+    "projectArchivedHint": "استعد هذا المشروع قبل إضافة المهام.",
+    "projectSavedTaskRetry": "تم حفظ المهمة. حاول مرة أخرى لإنهاء إنشاء المشروع.",
+    "projectUseTask": "استخدام هذه المهمة",
+    "projectChooseTitle": "اختيار مهمة",
+    "projectCreatedFeedback": "تم إنشاء المشروع",
+    "taskProjectPickerTitle": "المشروع"
 }

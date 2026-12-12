@@ -17403,4 +17403,40 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Uutta projektia ei voitu luoda. Tällä tehtävällä voi jo olla projekti.';
+
+  @override
+  String get projectCreateAction => 'Luo projekti';
+
+  @override
+  String get projectFirstTask => 'Ensimmäinen tehtävä';
+
+  @override
+  String get projectChooseTask => 'Valitse olemassa oleva tehtävä';
+
+  @override
+  String get projectNoProjects => 'Ei vielä projekteja';
+
+  @override
+  String get projectEmptyHint => 'Ryhmitä aiheeseen liittyvät tehtävät projektiin, jotta ne pysyvät yhdessä.';
+
+  @override
+  String get projectAlreadyExists => 'Projekti tällä nimellä on jo olemassa.';
+
+  @override
+  String get projectArchivedHint => 'Palauta tämä projekti ennen tehtävien lisäämistä.';
+
+  @override
+  String get projectSavedTaskRetry => 'Tehtävä tallennettiin. Yritä uudelleen viimeistelläksesi projektin luomisen.';
+
+  @override
+  String get projectUseTask => 'Käytä tätä tehtävää';
+
+  @override
+  String get projectChooseTitle => 'Valitse tehtävä';
+
+  @override
+  String get projectCreatedFeedback => 'Projekti luotiin';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekti';
 }

@@ -1159,6 +1159,8 @@ class InitialOptionWidget extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 10),
           width: double.maxFinite,
+          // A one-line question sits in the middle of its 44pt card, not against the top edge.
+          alignment: AlignmentDirectional.centerStart,
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
           child: Text(optionText, style: Theme.of(context).textTheme.bodyMedium),
         ),

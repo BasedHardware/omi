@@ -17483,4 +17483,40 @@ class AppLocalizationsIt extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Impossibile creare un nuovo progetto. Questa attività potrebbe già avere un progetto.';
+
+  @override
+  String get projectCreateAction => 'Crea progetto';
+
+  @override
+  String get projectFirstTask => 'Prima attività';
+
+  @override
+  String get projectChooseTask => 'Scegli un\'attività esistente';
+
+  @override
+  String get projectNoProjects => 'Ancora nessun progetto';
+
+  @override
+  String get projectEmptyHint => 'Raggruppa le attività correlate in un progetto per tenerle insieme.';
+
+  @override
+  String get projectAlreadyExists => 'Esiste già un progetto con questo nome.';
+
+  @override
+  String get projectArchivedHint => 'Ripristina questo progetto prima di aggiungere attività.';
+
+  @override
+  String get projectSavedTaskRetry => 'Attività salvata. Riprova per completare la creazione del progetto.';
+
+  @override
+  String get projectUseTask => 'Usa questa attività';
+
+  @override
+  String get projectChooseTitle => 'Scegli un\'attività';
+
+  @override
+  String get projectCreatedFeedback => 'Progetto creato';
+
+  @override
+  String get taskProjectPickerTitle => 'Progetto';
 }

@@ -17303,4 +17303,40 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว';
+
+  @override
+  String get projectCreateAction => 'สร้างโปรเจกต์';
+
+  @override
+  String get projectFirstTask => 'งานแรก';
+
+  @override
+  String get projectChooseTask => 'เลือกงานที่มีอยู่';
+
+  @override
+  String get projectNoProjects => 'ยังไม่มีโปรเจกต์';
+
+  @override
+  String get projectEmptyHint => 'จัดกลุ่มงานที่เกี่ยวข้องไว้ในโปรเจกต์เพื่อให้อยู่ด้วยกัน';
+
+  @override
+  String get projectAlreadyExists => 'มีโปรเจกต์ที่ชื่อนี้อยู่แล้ว';
+
+  @override
+  String get projectArchivedHint => 'กู้คืนโปรเจกต์นี้ก่อนเพิ่มงาน';
+
+  @override
+  String get projectSavedTaskRetry => 'บันทึกงานแล้ว ลองอีกครั้งเพื่อสร้างโปรเจกต์ให้เสร็จ';
+
+  @override
+  String get projectUseTask => 'ใช้งานนี้';
+
+  @override
+  String get projectChooseTitle => 'เลือกงาน';
+
+  @override
+  String get projectCreatedFeedback => 'สร้างโปรเจกต์แล้ว';
+
+  @override
+  String get taskProjectPickerTitle => 'โปรเจกต์';
 }

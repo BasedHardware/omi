@@ -17388,4 +17388,40 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Kunne ikke opprette et nytt prosjekt. Denne oppgaven kan allerede ha et prosjekt.';
+
+  @override
+  String get projectCreateAction => 'Opprett prosjekt';
+
+  @override
+  String get projectFirstTask => 'Første oppgave';
+
+  @override
+  String get projectChooseTask => 'Velg en eksisterende oppgave';
+
+  @override
+  String get projectNoProjects => 'Ingen prosjekter ennå';
+
+  @override
+  String get projectEmptyHint => 'Grupper relaterte oppgaver i et prosjekt for å holde dem samlet.';
+
+  @override
+  String get projectAlreadyExists => 'Det finnes allerede et prosjekt med dette navnet.';
+
+  @override
+  String get projectArchivedHint => 'Gjenopprett dette prosjektet før du legger til oppgaver.';
+
+  @override
+  String get projectSavedTaskRetry => 'Oppgaven er lagret. Prøv igjen for å fullføre opprettingen av prosjektet.';
+
+  @override
+  String get projectUseTask => 'Bruk denne oppgaven';
+
+  @override
+  String get projectChooseTitle => 'Velg en oppgave';
+
+  @override
+  String get projectCreatedFeedback => 'Prosjektet er opprettet';
+
+  @override
+  String get taskProjectPickerTitle => 'Prosjekt';
 }

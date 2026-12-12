@@ -17403,4 +17403,40 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt.';
+
+  @override
+  String get projectCreateAction => 'Skapa projekt';
+
+  @override
+  String get projectFirstTask => 'Första uppgiften';
+
+  @override
+  String get projectChooseTask => 'Välj en befintlig uppgift';
+
+  @override
+  String get projectNoProjects => 'Inga projekt än';
+
+  @override
+  String get projectEmptyHint => 'Gruppera relaterade uppgifter i ett projekt så att de hålls ihop.';
+
+  @override
+  String get projectAlreadyExists => 'Det finns redan ett projekt med det här namnet.';
+
+  @override
+  String get projectArchivedHint => 'Återställ det här projektet innan du lägger till uppgifter.';
+
+  @override
+  String get projectSavedTaskRetry => 'Uppgiften har sparats. Försök igen för att slutföra skapandet av projektet.';
+
+  @override
+  String get projectUseTask => 'Använd den här uppgiften';
+
+  @override
+  String get projectChooseTitle => 'Välj en uppgift';
+
+  @override
+  String get projectCreatedFeedback => 'Projektet har skapats';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

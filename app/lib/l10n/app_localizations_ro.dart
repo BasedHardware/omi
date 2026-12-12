@@ -17466,4 +17466,40 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Nu s-a putut crea un proiect nou. Este posibil ca această sarcină să aibă deja un proiect.';
+
+  @override
+  String get projectCreateAction => 'Creează proiect';
+
+  @override
+  String get projectFirstTask => 'Prima sarcină';
+
+  @override
+  String get projectChooseTask => 'Alege o sarcină existentă';
+
+  @override
+  String get projectNoProjects => 'Încă nu există proiecte';
+
+  @override
+  String get projectEmptyHint => 'Grupează sarcinile asociate într-un proiect pentru a le păstra împreună.';
+
+  @override
+  String get projectAlreadyExists => 'Există deja un proiect cu acest nume.';
+
+  @override
+  String get projectArchivedHint => 'Restaurează acest proiect înainte de a adăuga sarcini.';
+
+  @override
+  String get projectSavedTaskRetry => 'Sarcina a fost salvată. Încearcă din nou pentru a finaliza crearea proiectului.';
+
+  @override
+  String get projectUseTask => 'Folosește această sarcină';
+
+  @override
+  String get projectChooseTitle => 'Alege o sarcină';
+
+  @override
+  String get projectCreatedFeedback => 'Proiectul a fost creat';
+
+  @override
+  String get taskProjectPickerTitle => 'Proiect';
 }

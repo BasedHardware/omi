@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "アーカイブ済み",
     "taskProjectMismatch": "同じゴールを持つ開いているプロジェクトを選択してください。",
     "taskProjectAuto": "{name}に追加しました",
-    "taskProjectCreateFailed": "新しいプロジェクトを作成できませんでした。このタスクにはすでにプロジェクトがある可能性があります。"
+    "taskProjectCreateFailed": "新しいプロジェクトを作成できませんでした。このタスクにはすでにプロジェクトがある可能性があります。",
+    "projectCreateAction": "プロジェクトを作成",
+    "projectFirstTask": "最初のタスク",
+    "projectChooseTask": "既存のタスクを選択",
+    "projectNoProjects": "プロジェクトはまだありません",
+    "projectEmptyHint": "関連するタスクをプロジェクトにまとめて管理できます。",
+    "projectAlreadyExists": "この名前のプロジェクトはすでに存在します。",
+    "projectArchivedHint": "タスクを追加する前に、このプロジェクトを復元してください。",
+    "projectSavedTaskRetry": "タスクを保存しました。プロジェクトの作成を完了するには、もう一度お試しください。",
+    "projectUseTask": "このタスクを使用",
+    "projectChooseTitle": "タスクを選択",
+    "projectCreatedFeedback": "プロジェクトを作成しました",
+    "taskProjectPickerTitle": "プロジェクト"
 }

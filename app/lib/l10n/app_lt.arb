@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Archyvuotas",
     "taskProjectMismatch": "Pasirinkite atvirą projektą su tokiu pačiu tikslu.",
     "taskProjectAuto": "Pridėta prie {name}",
-    "taskProjectCreateFailed": "Nepavyko sukurti naujo projekto. Gali būti, kad ši užduotis jau turi projektą."
+    "taskProjectCreateFailed": "Nepavyko sukurti naujo projekto. Gali būti, kad ši užduotis jau turi projektą.",
+    "projectCreateAction": "Sukurti projektą",
+    "projectFirstTask": "Pirmoji užduotis",
+    "projectChooseTask": "Pasirinkti esamą užduotį",
+    "projectNoProjects": "Kol kas nėra projektų",
+    "projectEmptyHint": "Susijusias užduotis grupuokite projekte, kad jos būtų kartu.",
+    "projectAlreadyExists": "Projektas tokiu pavadinimu jau yra.",
+    "projectArchivedHint": "Prieš pridėdami užduočių, atkurkite šį projektą.",
+    "projectSavedTaskRetry": "Užduotis išsaugota. Bandykite dar kartą, kad užbaigtumėte projekto kūrimą.",
+    "projectUseTask": "Naudoti šią užduotį",
+    "projectChooseTitle": "Pasirinkti užduotį",
+    "projectCreatedFeedback": "Projektas sukurtas",
+    "taskProjectPickerTitle": "Projektas"
 }

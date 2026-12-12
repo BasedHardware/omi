@@ -1022,8 +1022,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                     children: [
                       Column(
                         children: [
+                          // No trailing actions: Tasks keeps its own (Add, More, Projects) in its page
+                          // header, each of them once, so the switcher is the same line on both tabs.
                           HomeTabSwitcher(
-                            trailing: onHome ? null : _buildTasksActions(context),
                             onTabTap: (index, isRepeat) {
                               if (index == HomeProvider.tasksTab) {
                                 unawaited(context.read<ActionItemsProvider>().forceRefreshActionItems());
@@ -1118,42 +1119,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   Widget _buildChatBar(BuildContext context) {
     return HomeAskOmiButton(onTap: _openChat);
-  }
-
-  /// Export and the completed toggle, beside the switcher while Tasks is showing.
-  Widget _buildTasksActions(BuildContext context) {
-    return Consumer<ActionItemsProvider>(
-      builder: (context, actionItemsProvider, _) {
-        final showCompleted = actionItemsProvider.showCompletedView;
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            HeaderCircleButton(
-              semanticLabel: context.l10n.taskIntegrations,
-              icon: FaIcon(FontAwesomeIcons.arrowUpFromBracket, size: 16, color: OmiColors.textSecondary),
-              onTap: () {
-                OmiHaptics.selection();
-                PlatformManager.instance.analytics.exportTasksBannerClicked();
-                routeToPage(context, const TaskIntegrationsPage());
-              },
-            ),
-            HeaderCircleButton(
-              semanticLabel: context.l10n.completed,
-              color: showCompleted ? OmiColors.surface3 : OmiColors.surface1,
-              icon: FaIcon(
-                FontAwesomeIcons.solidCircleCheck,
-                size: 16,
-                color: showCompleted ? OmiColors.textPrimary : OmiColors.textSecondary,
-              ),
-              onTap: () {
-                OmiHaptics.light();
-                actionItemsProvider.toggleShowCompletedView();
-              },
-            ),
-          ],
-        );
-      },
-    );
   }
 
   /// The calendar button opens Your days: the week's recaps and the month's heat map. A run of days

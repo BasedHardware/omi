@@ -17390,4 +17390,40 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Không thể tạo dự án mới. Nhiệm vụ này có thể đã có dự án.';
+
+  @override
+  String get projectCreateAction => 'Tạo dự án';
+
+  @override
+  String get projectFirstTask => 'Nhiệm vụ đầu tiên';
+
+  @override
+  String get projectChooseTask => 'Chọn nhiệm vụ hiện có';
+
+  @override
+  String get projectNoProjects => 'Chưa có dự án nào';
+
+  @override
+  String get projectEmptyHint => 'Nhóm các nhiệm vụ liên quan vào một dự án để giữ chúng cùng nhau.';
+
+  @override
+  String get projectAlreadyExists => 'Đã có dự án với tên này.';
+
+  @override
+  String get projectArchivedHint => 'Khôi phục dự án này trước khi thêm nhiệm vụ.';
+
+  @override
+  String get projectSavedTaskRetry => 'Đã lưu nhiệm vụ. Hãy thử lại để hoàn tất việc tạo dự án.';
+
+  @override
+  String get projectUseTask => 'Dùng nhiệm vụ này';
+
+  @override
+  String get projectChooseTitle => 'Chọn nhiệm vụ';
+
+  @override
+  String get projectCreatedFeedback => 'Đã tạo dự án';
+
+  @override
+  String get taskProjectPickerTitle => 'Dự án';
 }

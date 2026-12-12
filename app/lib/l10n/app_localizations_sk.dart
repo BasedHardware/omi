@@ -17386,4 +17386,40 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Nepodarilo sa vytvoriť nový projekt. Táto úloha už môže mať projekt.';
+
+  @override
+  String get projectCreateAction => 'Vytvoriť projekt';
+
+  @override
+  String get projectFirstTask => 'Prvá úloha';
+
+  @override
+  String get projectChooseTask => 'Vybrať existujúcu úlohu';
+
+  @override
+  String get projectNoProjects => 'Zatiaľ žiadne projekty';
+
+  @override
+  String get projectEmptyHint => 'Zoskupujte súvisiace úlohy v projekte, aby zostali pohromade.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s týmto názvom už existuje.';
+
+  @override
+  String get projectArchivedHint => 'Pred pridaním úloh obnovte tento projekt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Úloha bola uložená. Skúste to znova, aby ste dokončili vytváranie projektu.';
+
+  @override
+  String get projectUseTask => 'Použiť túto úlohu';
+
+  @override
+  String get projectChooseTitle => 'Vybrať úlohu';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt bol vytvorený';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

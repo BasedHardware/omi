@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "הועבר לארכיון",
     "taskProjectMismatch": "בחר פרויקט פתוח עם אותה מטרה.",
     "taskProjectAuto": "נוסף ל-{name}",
-    "taskProjectCreateFailed": "לא ניתן היה ליצור פרויקט חדש. ייתכן שלמשימה הזו כבר יש פרויקט."
+    "taskProjectCreateFailed": "לא ניתן היה ליצור פרויקט חדש. ייתכן שלמשימה הזו כבר יש פרויקט.",
+    "projectCreateAction": "יצירת פרויקט",
+    "projectFirstTask": "משימה ראשונה",
+    "projectChooseTask": "בחר משימה קיימת",
+    "projectNoProjects": "עדיין אין פרויקטים",
+    "projectEmptyHint": "קבץ משימות קשורות בפרויקט כדי לשמור אותן יחד.",
+    "projectAlreadyExists": "פרויקט בשם הזה כבר קיים.",
+    "projectArchivedHint": "שחזר את הפרויקט הזה לפני הוספת משימות.",
+    "projectSavedTaskRetry": "המשימה נשמרה. נסה שוב כדי לסיים את יצירת הפרויקט.",
+    "projectUseTask": "השתמש במשימה הזו",
+    "projectChooseTitle": "בחירת משימה",
+    "projectCreatedFeedback": "הפרויקט נוצר",
+    "taskProjectPickerTitle": "פרויקט"
 }

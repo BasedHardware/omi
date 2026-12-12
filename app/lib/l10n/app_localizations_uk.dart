@@ -17428,4 +17428,40 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Не вдалося створити новий проєкт. Можливо, це завдання вже має проєкт.';
+
+  @override
+  String get projectCreateAction => 'Створити проєкт';
+
+  @override
+  String get projectFirstTask => 'Перше завдання';
+
+  @override
+  String get projectChooseTask => 'Вибрати наявне завдання';
+
+  @override
+  String get projectNoProjects => 'Проєктів ще немає';
+
+  @override
+  String get projectEmptyHint => 'Групуйте пов\'язані завдання в проєкті, щоб тримати їх разом.';
+
+  @override
+  String get projectAlreadyExists => 'Проєкт з такою назвою вже існує.';
+
+  @override
+  String get projectArchivedHint => 'Відновіть цей проєкт перед додаванням завдань.';
+
+  @override
+  String get projectSavedTaskRetry => 'Завдання збережено. Спробуйте ще раз, щоб завершити створення проєкту.';
+
+  @override
+  String get projectUseTask => 'Використати це завдання';
+
+  @override
+  String get projectChooseTitle => 'Вибрати завдання';
+
+  @override
+  String get projectCreatedFeedback => 'Проєкт створено';
+
+  @override
+  String get taskProjectPickerTitle => 'Проєкт';
 }

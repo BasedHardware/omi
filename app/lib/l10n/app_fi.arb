@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Arkistoitu",
     "taskProjectMismatch": "Valitse avoin projekti, jolla on sama tavoite.",
     "taskProjectAuto": "Lisätty projektiin {name}",
-    "taskProjectCreateFailed": "Uutta projektia ei voitu luoda. Tällä tehtävällä voi jo olla projekti."
+    "taskProjectCreateFailed": "Uutta projektia ei voitu luoda. Tällä tehtävällä voi jo olla projekti.",
+    "projectCreateAction": "Luo projekti",
+    "projectFirstTask": "Ensimmäinen tehtävä",
+    "projectChooseTask": "Valitse olemassa oleva tehtävä",
+    "projectNoProjects": "Ei vielä projekteja",
+    "projectEmptyHint": "Ryhmitä aiheeseen liittyvät tehtävät projektiin, jotta ne pysyvät yhdessä.",
+    "projectAlreadyExists": "Projekti tällä nimellä on jo olemassa.",
+    "projectArchivedHint": "Palauta tämä projekti ennen tehtävien lisäämistä.",
+    "projectSavedTaskRetry": "Tehtävä tallennettiin. Yritä uudelleen viimeistelläksesi projektin luomisen.",
+    "projectUseTask": "Käytä tätä tehtävää",
+    "projectChooseTitle": "Valitse tehtävä",
+    "projectCreatedFeedback": "Projekti luotiin",
+    "taskProjectPickerTitle": "Projekti"
 }

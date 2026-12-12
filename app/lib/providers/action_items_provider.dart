@@ -1003,6 +1003,10 @@ class ActionItemsProvider extends ChangeNotifier {
     orderedProjects = next.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
   }
 
+  // The project index contains names only. Preserve statuses learned from a
+  // detail read across reopenings without issuing a request per list row.
+  final Set<String> archivedProjects = {};
+  bool get projectsLoading => _projectLoad != null;
   bool projectsFailed = false;
   int _projectRead = 0;
   Future<void>? _projectLoad;
@@ -1043,6 +1047,11 @@ class ActionItemsProvider extends ChangeNotifier {
   }
 
   void recordProject(ProjectDetail detail) {
+    if (detail.status == 'archived') {
+      archivedProjects.add(detail.ref.entityId);
+    } else {
+      archivedProjects.remove(detail.ref.entityId);
+    }
     _projectRead++;
     _projectLoad = null;
     projects = {...projects, detail.ref.entityId: detail.ref};
@@ -1411,6 +1420,7 @@ class ActionItemsProvider extends ChangeNotifier {
     _taskWriteRevision++;
     _sessionGeneration++;
     projects = const {};
+    archivedProjects.clear();
     _projectRead++;
     _projectLoad = null;
     projectsFailed = false;

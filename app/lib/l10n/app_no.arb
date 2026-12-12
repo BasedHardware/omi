@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Arkivert",
     "taskProjectMismatch": "Velg et åpent prosjekt med samme mål.",
     "taskProjectAuto": "Lagt til i {name}",
-    "taskProjectCreateFailed": "Kunne ikke opprette et nytt prosjekt. Denne oppgaven kan allerede ha et prosjekt."
+    "taskProjectCreateFailed": "Kunne ikke opprette et nytt prosjekt. Denne oppgaven kan allerede ha et prosjekt.",
+    "projectCreateAction": "Opprett prosjekt",
+    "projectFirstTask": "Første oppgave",
+    "projectChooseTask": "Velg en eksisterende oppgave",
+    "projectNoProjects": "Ingen prosjekter ennå",
+    "projectEmptyHint": "Grupper relaterte oppgaver i et prosjekt for å holde dem samlet.",
+    "projectAlreadyExists": "Det finnes allerede et prosjekt med dette navnet.",
+    "projectArchivedHint": "Gjenopprett dette prosjektet før du legger til oppgaver.",
+    "projectSavedTaskRetry": "Oppgaven er lagret. Prøv igjen for å fullføre opprettingen av prosjektet.",
+    "projectUseTask": "Bruk denne oppgaven",
+    "projectChooseTitle": "Velg en oppgave",
+    "projectCreatedFeedback": "Prosjektet er opprettet",
+    "taskProjectPickerTitle": "Prosjekt"
 }

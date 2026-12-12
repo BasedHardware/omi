@@ -17460,4 +17460,41 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Не успеа да се создаде нов проект. Можеби оваа задача веќе има проект.';
+
+  @override
+  String get projectCreateAction => 'Креирај проект';
+
+  @override
+  String get projectFirstTask => 'Прва задача';
+
+  @override
+  String get projectChooseTask => 'Избери постоечна задача';
+
+  @override
+  String get projectNoProjects => 'Сè уште нема проекти';
+
+  @override
+  String get projectEmptyHint => 'Групирајте поврзани задачи во проект за да бидат заедно.';
+
+  @override
+  String get projectAlreadyExists => 'Проект со ова име веќе постои.';
+
+  @override
+  String get projectArchivedHint => 'Вратете го овој проект пред да додадете задачи.';
+
+  @override
+  String get projectSavedTaskRetry =>
+      'Задачата е зачувана. Обидете се повторно за да го завршите креирањето на проектот.';
+
+  @override
+  String get projectUseTask => 'Користи ја оваа задача';
+
+  @override
+  String get projectChooseTitle => 'Избери задача';
+
+  @override
+  String get projectCreatedFeedback => 'Проектот е креиран';
+
+  @override
+  String get taskProjectPickerTitle => 'Проект';
 }

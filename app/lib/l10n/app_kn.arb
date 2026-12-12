@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ",
     "taskProjectMismatch": "ಒಂದೇ ಗುರಿಯುಳ್ಳ ತೆರೆದ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.",
     "taskProjectAuto": "{name}ಗೆ ಸೇರಿಸಲಾಗಿದೆ",
-    "taskProjectCreateFailed": "ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು."
+    "taskProjectCreateFailed": "ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು.",
+    "projectCreateAction": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಿ",
+    "projectFirstTask": "ಮೊದಲ ಕಾರ್ಯ",
+    "projectChooseTask": "ಇರುವ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
+    "projectNoProjects": "ಇನ್ನೂ ಯಾವುದೇ ಪ್ರಾಜೆಕ್ಟ್‌ಗಳಿಲ್ಲ",
+    "projectEmptyHint": "ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳನ್ನು ಒಟ್ಟಿಗೆ ಇಟ್ಟುಕೊಳ್ಳಲು ಪ್ರಾಜೆಕ್ಟ್‌ನಲ್ಲಿ ಗುಂಪುಗೂಡಿಸಿ.",
+    "projectAlreadyExists": "ಈ ಹೆಸರಿನ ಪ್ರಾಜೆಕ್ಟ್ ಈಗಾಗಲೇ ಇದೆ.",
+    "projectArchivedHint": "ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸುವ ಮೊದಲು ಈ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಮರುಸ್ಥಾಪಿಸಿ.",
+    "projectSavedTaskRetry": "ಕಾರ್ಯ ಉಳಿಸಲಾಗಿದೆ. ಪ್ರಾಜೆಕ್ಟ್ ರಚನೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "projectUseTask": "ಈ ಕಾರ್ಯವನ್ನು ಬಳಸಿ",
+    "projectChooseTitle": "ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ",
+    "projectCreatedFeedback": "ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ",
+    "taskProjectPickerTitle": "ಪ್ರಾಜೆಕ್ಟ್"
 }

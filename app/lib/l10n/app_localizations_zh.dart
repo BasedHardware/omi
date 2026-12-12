@@ -17101,4 +17101,40 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => '无法创建新项目。该任务可能已有项目。';
+
+  @override
+  String get projectCreateAction => '创建项目';
+
+  @override
+  String get projectFirstTask => '首个任务';
+
+  @override
+  String get projectChooseTask => '选择现有任务';
+
+  @override
+  String get projectNoProjects => '暂无项目';
+
+  @override
+  String get projectEmptyHint => '将相关任务归入一个项目，集中管理。';
+
+  @override
+  String get projectAlreadyExists => '已存在同名项目。';
+
+  @override
+  String get projectArchivedHint => '请先恢复该项目，再添加任务。';
+
+  @override
+  String get projectSavedTaskRetry => '任务已保存。请重试以完成项目创建。';
+
+  @override
+  String get projectUseTask => '使用此任务';
+
+  @override
+  String get projectChooseTitle => '选择任务';
+
+  @override
+  String get projectCreatedFeedback => '项目已创建';
+
+  @override
+  String get taskProjectPickerTitle => '项目';
 }

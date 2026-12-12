@@ -17452,4 +17452,40 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Az új projekt létrehozása nem sikerült. Lehet, hogy ehhez a feladathoz már tartozik projekt.';
+
+  @override
+  String get projectCreateAction => 'Projekt létrehozása';
+
+  @override
+  String get projectFirstTask => 'Első feladat';
+
+  @override
+  String get projectChooseTask => 'Meglévő feladat kiválasztása';
+
+  @override
+  String get projectNoProjects => 'Még nincsenek projektek';
+
+  @override
+  String get projectEmptyHint => 'Csoportosítsd a kapcsolódó feladatokat egy projektbe, hogy együtt maradjanak.';
+
+  @override
+  String get projectAlreadyExists => 'Ilyen nevű projekt már létezik.';
+
+  @override
+  String get projectArchivedHint => 'Feladatok hozzáadása előtt állítsd vissza ezt a projektet.';
+
+  @override
+  String get projectSavedTaskRetry => 'A feladat mentve. Próbáld újra a projekt létrehozásának befejezéséhez.';
+
+  @override
+  String get projectUseTask => 'Használd ezt a feladatot';
+
+  @override
+  String get projectChooseTitle => 'Feladat kiválasztása';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt létrehozva';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

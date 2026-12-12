@@ -17384,4 +17384,40 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Nový projekt se nepodařilo vytvořit. Tento úkol už možná má projekt.';
+
+  @override
+  String get projectCreateAction => 'Vytvořit projekt';
+
+  @override
+  String get projectFirstTask => 'První úkol';
+
+  @override
+  String get projectChooseTask => 'Zvolit existující úkol';
+
+  @override
+  String get projectNoProjects => 'Zatím žádné projekty';
+
+  @override
+  String get projectEmptyHint => 'Související úkoly seskupte do projektu, abyste je měli pohromadě.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s tímto názvem již existuje.';
+
+  @override
+  String get projectArchivedHint => 'Před přidáním úkolů tento projekt obnovte.';
+
+  @override
+  String get projectSavedTaskRetry => 'Úkol byl uložen. Zkuste to znovu a dokončete vytvoření projektu.';
+
+  @override
+  String get projectUseTask => 'Použít tento úkol';
+
+  @override
+  String get projectChooseTitle => 'Zvolit úkol';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt vytvořen';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

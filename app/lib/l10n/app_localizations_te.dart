@@ -17457,4 +17457,41 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'కొత్త ప్రాజెక్ట్‌ను సృష్టించడం సాధ్యం కాలేదు. ఈ పనికి ఇప్పటికే ప్రాజెక్ట్ ఉండవచ్చు.';
+
+  @override
+  String get projectCreateAction => 'ప్రాజెక్ట్‌ను సృష్టించండి';
+
+  @override
+  String get projectFirstTask => 'మొదటి పని';
+
+  @override
+  String get projectChooseTask => 'ఇప్పటికే ఉన్న పనిని ఎంచుకోండి';
+
+  @override
+  String get projectNoProjects => 'ఇంకా ప్రాజెక్ట్‌లు లేవు';
+
+  @override
+  String get projectEmptyHint => 'సంబంధిత పనులను కలిపి ఉంచడానికి వాటిని ఒక ప్రాజెక్ట్‌లో గ్రూప్ చేయండి.';
+
+  @override
+  String get projectAlreadyExists => 'ఈ పేరుతో ఒక ప్రాజెక్ట్ ఇప్పటికే ఉంది.';
+
+  @override
+  String get projectArchivedHint => 'పనులను జోడించే ముందు ఈ ప్రాజెక్ట్‌ను పునరుద్ధరించండి.';
+
+  @override
+  String get projectSavedTaskRetry =>
+      'పని సేవ్ చేయబడింది. ప్రాజెక్ట్‌ను సృష్టించడం పూర్తి చేయడానికి మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get projectUseTask => 'ఈ పనిని ఉపయోగించండి';
+
+  @override
+  String get projectChooseTitle => 'పనిని ఎంచుకోండి';
+
+  @override
+  String get projectCreatedFeedback => 'ప్రాజెక్ట్ సృష్టించబడింది';
+
+  @override
+  String get taskProjectPickerTitle => 'ప్రాజెక్ట్';
 }

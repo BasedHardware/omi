@@ -5236,5 +5236,17 @@
     "taskProjectArchived": "Архивирован",
     "taskProjectMismatch": "Выберите открытый проект с той же целью.",
     "taskProjectAuto": "Добавлена в {name}",
-    "taskProjectCreateFailed": "Не удалось создать новый проект. Возможно, у этой задачи уже есть проект."
+    "taskProjectCreateFailed": "Не удалось создать новый проект. Возможно, у этой задачи уже есть проект.",
+    "projectCreateAction": "Создать проект",
+    "projectFirstTask": "Первая задача",
+    "projectChooseTask": "Выбрать существующую задачу",
+    "projectNoProjects": "Пока нет проектов",
+    "projectEmptyHint": "Группируйте связанные задачи в проекте, чтобы они были вместе.",
+    "projectAlreadyExists": "Проект с таким названием уже существует.",
+    "projectArchivedHint": "Восстановите этот проект, прежде чем добавлять задачи.",
+    "projectSavedTaskRetry": "Задача сохранена. Попробуйте снова, чтобы завершить создание проекта.",
+    "projectUseTask": "Использовать эту задачу",
+    "projectChooseTitle": "Выбрать задачу",
+    "projectCreatedFeedback": "Проект создан",
+    "taskProjectPickerTitle": "Проект"
 }

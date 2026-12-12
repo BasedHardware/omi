@@ -17371,4 +17371,40 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'नया प्रोजेक्ट नहीं बनाया जा सका। संभव है कि इस कार्य का पहले से कोई प्रोजेक्ट हो।';
+
+  @override
+  String get projectCreateAction => 'प्रोजेक्ट बनाएं';
+
+  @override
+  String get projectFirstTask => 'पहला कार्य';
+
+  @override
+  String get projectChooseTask => 'कोई मौजूदा कार्य चुनें';
+
+  @override
+  String get projectNoProjects => 'अभी कोई प्रोजेक्ट नहीं है';
+
+  @override
+  String get projectEmptyHint => 'संबंधित कार्यों को एक प्रोजेक्ट में समूहित करें ताकि वे एक साथ रहें।';
+
+  @override
+  String get projectAlreadyExists => 'इस नाम का प्रोजेक्ट पहले से मौजूद है।';
+
+  @override
+  String get projectArchivedHint => 'कार्य जोड़ने से पहले इस प्रोजेक्ट को पुनर्स्थापित करें।';
+
+  @override
+  String get projectSavedTaskRetry => 'कार्य सहेज लिया गया। प्रोजेक्ट बनाना पूरा करने के लिए फिर से प्रयास करें।';
+
+  @override
+  String get projectUseTask => 'इस कार्य का उपयोग करें';
+
+  @override
+  String get projectChooseTitle => 'कार्य चुनें';
+
+  @override
+  String get projectCreatedFeedback => 'प्रोजेक्ट बनाया गया';
+
+  @override
+  String get taskProjectPickerTitle => 'प्रोजेक्ट';
 }

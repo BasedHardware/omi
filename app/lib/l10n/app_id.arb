@@ -5236,5 +5236,17 @@
     "taskProjectArchived": "Diarsipkan",
     "taskProjectMismatch": "Pilih proyek terbuka dengan tujuan yang sama.",
     "taskProjectAuto": "Ditambahkan ke {name}",
-    "taskProjectCreateFailed": "Gagal membuat proyek baru. Tugas ini mungkin sudah memiliki proyek."
+    "taskProjectCreateFailed": "Gagal membuat proyek baru. Tugas ini mungkin sudah memiliki proyek.",
+    "projectCreateAction": "Buat Proyek",
+    "projectFirstTask": "Tugas pertama",
+    "projectChooseTask": "Pilih tugas yang sudah ada",
+    "projectNoProjects": "Belum ada proyek",
+    "projectEmptyHint": "Kelompokkan tugas terkait dalam satu proyek agar tetap terkumpul.",
+    "projectAlreadyExists": "Proyek dengan nama ini sudah ada.",
+    "projectArchivedHint": "Pulihkan proyek ini sebelum menambahkan tugas.",
+    "projectSavedTaskRetry": "Tugas tersimpan. Coba lagi untuk menyelesaikan pembuatan proyek.",
+    "projectUseTask": "Gunakan tugas ini",
+    "projectChooseTitle": "Pilih Tugas",
+    "projectCreatedFeedback": "Proyek dibuat",
+    "taskProjectPickerTitle": "Proyek"
 }

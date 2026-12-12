@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "संग्रहित",
     "taskProjectMismatch": "त्याच ध्येयाचा खुला प्रकल्प निवडा.",
     "taskProjectAuto": "{name} मध्ये जोडले",
-    "taskProjectCreateFailed": "नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो."
+    "taskProjectCreateFailed": "नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो.",
+    "projectCreateAction": "प्रोजेक्ट तयार करा",
+    "projectFirstTask": "पहिले कार्य",
+    "projectChooseTask": "विद्यमान कार्य निवडा",
+    "projectNoProjects": "अजून कोणतेही प्रोजेक्ट नाहीत",
+    "projectEmptyHint": "संबंधित कार्ये एकत्र ठेवण्यासाठी ती प्रोजेक्टमध्ये गटबद्ध करा.",
+    "projectAlreadyExists": "या नावाचा प्रोजेक्ट आधीच आहे.",
+    "projectArchivedHint": "कार्ये जोडण्यापूर्वी हा प्रोजेक्ट पुनर्संचयित करा.",
+    "projectSavedTaskRetry": "कार्य जतन केले आहे. प्रोजेक्ट तयार करणे पूर्ण करण्यासाठी पुन्हा प्रयत्न करा.",
+    "projectUseTask": "हे कार्य वापरा",
+    "projectChooseTitle": "कार्य निवडा",
+    "projectCreatedFeedback": "प्रोजेक्ट तयार झाला",
+    "taskProjectPickerTitle": "प्रोजेक्ट"
 }

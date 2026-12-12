@@ -17436,4 +17436,40 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Nije moguće stvoriti novi projekt. Moguće je da ovaj zadatak već ima projekt.';
+
+  @override
+  String get projectCreateAction => 'Kreiraj projekt';
+
+  @override
+  String get projectFirstTask => 'Prvi zadatak';
+
+  @override
+  String get projectChooseTask => 'Odaberi postojeći zadatak';
+
+  @override
+  String get projectNoProjects => 'Još nema projekata';
+
+  @override
+  String get projectEmptyHint => 'Grupiraj povezane zadatke u projekt kako bi ostali zajedno.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s ovim nazivom već postoji.';
+
+  @override
+  String get projectArchivedHint => 'Obnovi ovaj projekt prije dodavanja zadataka.';
+
+  @override
+  String get projectSavedTaskRetry => 'Zadatak je spremljen. Pokušaj ponovno da dovršiš stvaranje projekta.';
+
+  @override
+  String get projectUseTask => 'Koristi ovaj zadatak';
+
+  @override
+  String get projectChooseTitle => 'Odaberi zadatak';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt je kreiran';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

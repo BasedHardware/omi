@@ -17128,4 +17128,40 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => '新しいプロジェクトを作成できませんでした。このタスクにはすでにプロジェクトがある可能性があります。';
+
+  @override
+  String get projectCreateAction => 'プロジェクトを作成';
+
+  @override
+  String get projectFirstTask => '最初のタスク';
+
+  @override
+  String get projectChooseTask => '既存のタスクを選択';
+
+  @override
+  String get projectNoProjects => 'プロジェクトはまだありません';
+
+  @override
+  String get projectEmptyHint => '関連するタスクをプロジェクトにまとめて管理できます。';
+
+  @override
+  String get projectAlreadyExists => 'この名前のプロジェクトはすでに存在します。';
+
+  @override
+  String get projectArchivedHint => 'タスクを追加する前に、このプロジェクトを復元してください。';
+
+  @override
+  String get projectSavedTaskRetry => 'タスクを保存しました。プロジェクトの作成を完了するには、もう一度お試しください。';
+
+  @override
+  String get projectUseTask => 'このタスクを使用';
+
+  @override
+  String get projectChooseTitle => 'タスクを選択';
+
+  @override
+  String get projectCreatedFeedback => 'プロジェクトを作成しました';
+
+  @override
+  String get taskProjectPickerTitle => 'プロジェクト';
 }

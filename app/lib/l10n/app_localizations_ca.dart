@@ -17485,4 +17485,40 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'No s\'ha pogut crear un projecte nou. Pot ser que la tasca ja tingui un projecte.';
+
+  @override
+  String get projectCreateAction => 'Crea un projecte';
+
+  @override
+  String get projectFirstTask => 'Primera tasca';
+
+  @override
+  String get projectChooseTask => 'Tria una tasca existent';
+
+  @override
+  String get projectNoProjects => 'Encara no hi ha cap projecte';
+
+  @override
+  String get projectEmptyHint => 'Agrupeu les tasques relacionades en un projecte per mantenir-les juntes.';
+
+  @override
+  String get projectAlreadyExists => 'Ja existeix un projecte amb aquest nom.';
+
+  @override
+  String get projectArchivedHint => 'Restaureu aquest projecte abans d\'afegir-hi tasques.';
+
+  @override
+  String get projectSavedTaskRetry => 'La tasca s\'ha desat. Torneu-ho a provar per acabar de crear el projecte.';
+
+  @override
+  String get projectUseTask => 'Utilitza aquesta tasca';
+
+  @override
+  String get projectChooseTitle => 'Tria una tasca';
+
+  @override
+  String get projectCreatedFeedback => 'Projecte creat';
+
+  @override
+  String get taskProjectPickerTitle => 'Projecte';
 }

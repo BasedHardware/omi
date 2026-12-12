@@ -17138,4 +17138,40 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => '새 프로젝트를 만들지 못했습니다. 이 작업에 이미 프로젝트가 있을 수 있습니다.';
+
+  @override
+  String get projectCreateAction => '프로젝트 만들기';
+
+  @override
+  String get projectFirstTask => '첫 작업';
+
+  @override
+  String get projectChooseTask => '기존 작업 선택';
+
+  @override
+  String get projectNoProjects => '아직 프로젝트가 없습니다';
+
+  @override
+  String get projectEmptyHint => '관련 작업을 프로젝트로 묶어 한곳에서 관리하세요.';
+
+  @override
+  String get projectAlreadyExists => '이 이름의 프로젝트가 이미 있습니다.';
+
+  @override
+  String get projectArchivedHint => '작업을 추가하기 전에 이 프로젝트를 복원하세요.';
+
+  @override
+  String get projectSavedTaskRetry => '작업이 저장되었습니다. 다시 시도하여 프로젝트 만들기를 완료하세요.';
+
+  @override
+  String get projectUseTask => '이 작업 사용';
+
+  @override
+  String get projectChooseTitle => '작업 선택';
+
+  @override
+  String get projectCreatedFeedback => '프로젝트가 생성되었습니다';
+
+  @override
+  String get taskProjectPickerTitle => '프로젝트';
 }

@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Архівовано",
     "taskProjectMismatch": "Виберіть відкритий проєкт із такою самою ціллю.",
     "taskProjectAuto": "Додано до {name}",
-    "taskProjectCreateFailed": "Не вдалося створити новий проєкт. Можливо, це завдання вже має проєкт."
+    "taskProjectCreateFailed": "Не вдалося створити новий проєкт. Можливо, це завдання вже має проєкт.",
+    "projectCreateAction": "Створити проєкт",
+    "projectFirstTask": "Перше завдання",
+    "projectChooseTask": "Вибрати наявне завдання",
+    "projectNoProjects": "Проєктів ще немає",
+    "projectEmptyHint": "Групуйте пов'язані завдання в проєкті, щоб тримати їх разом.",
+    "projectAlreadyExists": "Проєкт з такою назвою вже існує.",
+    "projectArchivedHint": "Відновіть цей проєкт перед додаванням завдань.",
+    "projectSavedTaskRetry": "Завдання збережено. Спробуйте ще раз, щоб завершити створення проєкту.",
+    "projectUseTask": "Використати це завдання",
+    "projectChooseTitle": "Вибрати завдання",
+    "projectCreatedFeedback": "Проєкт створено",
+    "taskProjectPickerTitle": "Проєкт"
 }

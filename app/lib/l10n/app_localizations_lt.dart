@@ -17416,4 +17416,40 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Nepavyko sukurti naujo projekto. Gali būti, kad ši užduotis jau turi projektą.';
+
+  @override
+  String get projectCreateAction => 'Sukurti projektą';
+
+  @override
+  String get projectFirstTask => 'Pirmoji užduotis';
+
+  @override
+  String get projectChooseTask => 'Pasirinkti esamą užduotį';
+
+  @override
+  String get projectNoProjects => 'Kol kas nėra projektų';
+
+  @override
+  String get projectEmptyHint => 'Susijusias užduotis grupuokite projekte, kad jos būtų kartu.';
+
+  @override
+  String get projectAlreadyExists => 'Projektas tokiu pavadinimu jau yra.';
+
+  @override
+  String get projectArchivedHint => 'Prieš pridėdami užduočių, atkurkite šį projektą.';
+
+  @override
+  String get projectSavedTaskRetry => 'Užduotis išsaugota. Bandykite dar kartą, kad užbaigtumėte projekto kūrimą.';
+
+  @override
+  String get projectUseTask => 'Naudoti šią užduotį';
+
+  @override
+  String get projectChooseTitle => 'Pasirinkti užduotį';
+
+  @override
+  String get projectCreatedFeedback => 'Projektas sukurtas';
+
+  @override
+  String get taskProjectPickerTitle => 'Projektas';
 }

@@ -17441,4 +17441,40 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Kan geen nieuw project maken. Deze taak heeft mogelijk al een project.';
+
+  @override
+  String get projectCreateAction => 'Project maken';
+
+  @override
+  String get projectFirstTask => 'Eerste taak';
+
+  @override
+  String get projectChooseTask => 'Kies een bestaande taak';
+
+  @override
+  String get projectNoProjects => 'Nog geen projecten';
+
+  @override
+  String get projectEmptyHint => 'Groepeer gerelateerde taken in een project om ze bij elkaar te houden.';
+
+  @override
+  String get projectAlreadyExists => 'Er bestaat al een project met deze naam.';
+
+  @override
+  String get projectArchivedHint => 'Herstel dit project voordat je taken toevoegt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Taak opgeslagen. Probeer het opnieuw om het maken van het project af te ronden.';
+
+  @override
+  String get projectUseTask => 'Deze taak gebruiken';
+
+  @override
+  String get projectChooseTitle => 'Kies een taak';
+
+  @override
+  String get projectCreatedFeedback => 'Project gemaakt';
+
+  @override
+  String get taskProjectPickerTitle => 'Project';
 }

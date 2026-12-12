@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "Arhiviran",
     "taskProjectMismatch": "Izberi odprt projekt z istim ciljem.",
     "taskProjectAuto": "Dodana v {name}",
-    "taskProjectCreateFailed": "Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt."
+    "taskProjectCreateFailed": "Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt.",
+    "projectCreateAction": "Ustvari projekt",
+    "projectFirstTask": "Prva naloga",
+    "projectChooseTask": "Izberi obstoječo nalogo",
+    "projectNoProjects": "Ni še projektov",
+    "projectEmptyHint": "Sorodne naloge združite v projekt, da ostanejo skupaj.",
+    "projectAlreadyExists": "Projekt s tem imenom že obstaja.",
+    "projectArchivedHint": "Pred dodajanjem nalog obnovite ta projekt.",
+    "projectSavedTaskRetry": "Naloga je shranjena. Poskusite znova, da dokončate ustvarjanje projekta.",
+    "projectUseTask": "Uporabi to nalogo",
+    "projectChooseTitle": "Izberi nalogo",
+    "projectCreatedFeedback": "Projekt je ustvarjen",
+    "taskProjectPickerTitle": "Projekt"
 }

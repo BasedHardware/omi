@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
+import 'package:omi/pages/action_items/widgets/task_row_parts.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
@@ -776,13 +777,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     ];
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding:
-          EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, MediaQuery.paddingOf(context).bottom + 24),
+      // The gutter belongs to the grid: the Recent label and rows below carry their own, so they
+      // sit on the same left edge as the typed results instead of being indented twice.
+      padding: EdgeInsets.only(top: OmiSpacing.xs, bottom: MediaQuery.paddingOf(context).bottom + 24),
       children: [
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
+          // Explicit, so the nested grid does not also add the bottom safe-area inset above Recent.
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
           mainAxisSpacing: OmiSpacing.xs,
           crossAxisSpacing: OmiSpacing.xs,
           mainAxisExtent: 56 + MediaQuery.textScalerOf(context).scale(8),
@@ -853,11 +857,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           _SectionLabel(l10n.tasks),
           for (final task in r.tasks)
             _Row(
-              leading: Icon(
-                task.completed ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                size: 18,
-                color: OmiColors.textTertiary,
-              ),
+              // The same mark the Tasks page draws, so a task looks like one task in both searches.
+              leading: TaskCompletionMark(completed: task.completed, size: 18),
               title: task.description,
               onTap: () {
                 _remember(_query.text);
@@ -987,7 +988,11 @@ class _SearchTile extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
           child: Row(children: [
-            FaIcon(icon, size: 16, color: iconColor ?? OmiColors.textPrimary),
+            // One slot as wide as the widest glyph, so every label starts on the same line.
+            SizedBox(
+              width: 20,
+              child: Center(child: FaIcon(icon, size: 16, color: iconColor ?? OmiColors.textPrimary)),
+            ),
             const SizedBox(width: OmiSpacing.xs),
             Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: OmiType.footnote)),
             if (count != null) Text('$count', style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),

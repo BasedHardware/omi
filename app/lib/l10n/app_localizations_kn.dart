@@ -17446,4 +17446,40 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು.';
+
+  @override
+  String get projectCreateAction => 'ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಿ';
+
+  @override
+  String get projectFirstTask => 'ಮೊದಲ ಕಾರ್ಯ';
+
+  @override
+  String get projectChooseTask => 'ಇರುವ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ';
+
+  @override
+  String get projectNoProjects => 'ಇನ್ನೂ ಯಾವುದೇ ಪ್ರಾಜೆಕ್ಟ್‌ಗಳಿಲ್ಲ';
+
+  @override
+  String get projectEmptyHint => 'ಸಂಬಂಧಿತ ಕಾರ್ಯಗಳನ್ನು ಒಟ್ಟಿಗೆ ಇಟ್ಟುಕೊಳ್ಳಲು ಪ್ರಾಜೆಕ್ಟ್‌ನಲ್ಲಿ ಗುಂಪುಗೂಡಿಸಿ.';
+
+  @override
+  String get projectAlreadyExists => 'ಈ ಹೆಸರಿನ ಪ್ರಾಜೆಕ್ಟ್ ಈಗಾಗಲೇ ಇದೆ.';
+
+  @override
+  String get projectArchivedHint => 'ಕಾರ್ಯಗಳನ್ನು ಸೇರಿಸುವ ಮೊದಲು ಈ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಮರುಸ್ಥಾಪಿಸಿ.';
+
+  @override
+  String get projectSavedTaskRetry => 'ಕಾರ್ಯ ಉಳಿಸಲಾಗಿದೆ. ಪ್ರಾಜೆಕ್ಟ್ ರಚನೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get projectUseTask => 'ಈ ಕಾರ್ಯವನ್ನು ಬಳಸಿ';
+
+  @override
+  String get projectChooseTitle => 'ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ';
+
+  @override
+  String get projectCreatedFeedback => 'ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲಾಗಿದೆ';
+
+  @override
+  String get taskProjectPickerTitle => 'ಪ್ರಾಜೆಕ್ಟ್';
 }

@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "ఆర్కైవ్ చేయబడింది",
     "taskProjectMismatch": "ఒకే లక్ష్యం ఉన్న ఓపెన్ ప్రాజెక్ట్‌ను ఎంచుకోండి.",
     "taskProjectAuto": "{name}కు జోడించబడింది",
-    "taskProjectCreateFailed": "కొత్త ప్రాజెక్ట్‌ను సృష్టించడం సాధ్యం కాలేదు. ఈ పనికి ఇప్పటికే ప్రాజెక్ట్ ఉండవచ్చు."
+    "taskProjectCreateFailed": "కొత్త ప్రాజెక్ట్‌ను సృష్టించడం సాధ్యం కాలేదు. ఈ పనికి ఇప్పటికే ప్రాజెక్ట్ ఉండవచ్చు.",
+    "projectCreateAction": "ప్రాజెక్ట్‌ను సృష్టించండి",
+    "projectFirstTask": "మొదటి పని",
+    "projectChooseTask": "ఇప్పటికే ఉన్న పనిని ఎంచుకోండి",
+    "projectNoProjects": "ఇంకా ప్రాజెక్ట్‌లు లేవు",
+    "projectEmptyHint": "సంబంధిత పనులను కలిపి ఉంచడానికి వాటిని ఒక ప్రాజెక్ట్‌లో గ్రూప్ చేయండి.",
+    "projectAlreadyExists": "ఈ పేరుతో ఒక ప్రాజెక్ట్ ఇప్పటికే ఉంది.",
+    "projectArchivedHint": "పనులను జోడించే ముందు ఈ ప్రాజెక్ట్‌ను పునరుద్ధరించండి.",
+    "projectSavedTaskRetry": "పని సేవ్ చేయబడింది. ప్రాజెక్ట్‌ను సృష్టించడం పూర్తి చేయడానికి మళ్లీ ప్రయత్నించండి.",
+    "projectUseTask": "ఈ పనిని ఉపయోగించండి",
+    "projectChooseTitle": "పనిని ఎంచుకోండి",
+    "projectCreatedFeedback": "ప్రాజెక్ట్ సృష్టించబడింది",
+    "taskProjectPickerTitle": "ప్రాజెక్ట్"
 }

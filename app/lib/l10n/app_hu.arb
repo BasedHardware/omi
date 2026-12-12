@@ -5297,5 +5297,17 @@
     "taskProjectArchived": "Archiválva",
     "taskProjectMismatch": "Válassz egy nyitott projektet ugyanazzal a céllal.",
     "taskProjectAuto": "Hozzáadva ide: {name}",
-    "taskProjectCreateFailed": "Az új projekt létrehozása nem sikerült. Lehet, hogy ehhez a feladathoz már tartozik projekt."
+    "taskProjectCreateFailed": "Az új projekt létrehozása nem sikerült. Lehet, hogy ehhez a feladathoz már tartozik projekt.",
+    "projectCreateAction": "Projekt létrehozása",
+    "projectFirstTask": "Első feladat",
+    "projectChooseTask": "Meglévő feladat kiválasztása",
+    "projectNoProjects": "Még nincsenek projektek",
+    "projectEmptyHint": "Csoportosítsd a kapcsolódó feladatokat egy projektbe, hogy együtt maradjanak.",
+    "projectAlreadyExists": "Ilyen nevű projekt már létezik.",
+    "projectArchivedHint": "Feladatok hozzáadása előtt állítsd vissza ezt a projektet.",
+    "projectSavedTaskRetry": "A feladat mentve. Próbáld újra a projekt létrehozásának befejezéséhez.",
+    "projectUseTask": "Használd ezt a feladatot",
+    "projectChooseTitle": "Feladat kiválasztása",
+    "projectCreatedFeedback": "Projekt létrehozva",
+    "taskProjectPickerTitle": "Projekt"
 }

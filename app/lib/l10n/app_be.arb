@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "Архівавана",
     "taskProjectMismatch": "Выберыце адкрыты праект з той самай мэтай.",
     "taskProjectAuto": "Дададзена ў {name}",
-    "taskProjectCreateFailed": "Не атрымалася стварыць новы праект. Магчыма, гэтая задача ўжо мае праект."
+    "taskProjectCreateFailed": "Не атрымалася стварыць новы праект. Магчыма, гэтая задача ўжо мае праект.",
+    "projectCreateAction": "Стварыць праект",
+    "projectFirstTask": "Першая задача",
+    "projectChooseTask": "Выбраць наяўную задачу",
+    "projectNoProjects": "Пакуль няма праектаў",
+    "projectEmptyHint": "Групуйце звязаныя задачы ў праекце, каб трымаць іх разам.",
+    "projectAlreadyExists": "Праект з такой назвай ужо існуе.",
+    "projectArchivedHint": "Аднавіце гэты праект, перш чым дадаваць задачы.",
+    "projectSavedTaskRetry": "Задачу захавана. Паспрабуйце яшчэ раз, каб завяршыць стварэнне праекта.",
+    "projectUseTask": "Выкарыстаць гэту задачу",
+    "projectChooseTitle": "Выберыце задачу",
+    "projectCreatedFeedback": "Праект створаны",
+    "taskProjectPickerTitle": "Праект"
 }

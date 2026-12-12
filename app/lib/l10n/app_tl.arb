@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "Na-archive",
     "taskProjectMismatch": "Pumili ng bukas na proyekto na may parehong layunin.",
     "taskProjectAuto": "Idinagdag sa {name}",
-    "taskProjectCreateFailed": "Hindi makalikha ng bagong proyekto. Maaaring may proyekto na ang gawaing ito."
+    "taskProjectCreateFailed": "Hindi makalikha ng bagong proyekto. Maaaring may proyekto na ang gawaing ito.",
+    "projectCreateAction": "Gumawa ng Proyekto",
+    "projectFirstTask": "Unang gawain",
+    "projectChooseTask": "Pumili ng mayroon nang gawain",
+    "projectNoProjects": "Wala pang proyekto",
+    "projectEmptyHint": "I-group ang mga nauugnay na gawain sa isang proyekto para magkakasama sila.",
+    "projectAlreadyExists": "Mayroon nang proyekto na may ganitong pangalan.",
+    "projectArchivedHint": "Ibalik muna ang proyektong ito bago magdagdag ng mga gawain.",
+    "projectSavedTaskRetry": "Na-save ang gawain. Subukan ulit para tapusin ang paggawa ng proyekto.",
+    "projectUseTask": "Gamitin ang gawaing ito",
+    "projectChooseTitle": "Pumili ng Gawain",
+    "projectCreatedFeedback": "Nagawa ang proyekto",
+    "taskProjectPickerTitle": "Proyekto"
 }

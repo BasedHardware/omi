@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Gearchiveerd",
     "taskProjectMismatch": "Kies een open project met hetzelfde doel.",
     "taskProjectAuto": "Toegevoegd aan {name}",
-    "taskProjectCreateFailed": "Kan geen nieuw project maken. Deze taak heeft mogelijk al een project."
+    "taskProjectCreateFailed": "Kan geen nieuw project maken. Deze taak heeft mogelijk al een project.",
+    "projectCreateAction": "Project maken",
+    "projectFirstTask": "Eerste taak",
+    "projectChooseTask": "Kies een bestaande taak",
+    "projectNoProjects": "Nog geen projecten",
+    "projectEmptyHint": "Groepeer gerelateerde taken in een project om ze bij elkaar te houden.",
+    "projectAlreadyExists": "Er bestaat al een project met deze naam.",
+    "projectArchivedHint": "Herstel dit project voordat je taken toevoegt.",
+    "projectSavedTaskRetry": "Taak opgeslagen. Probeer het opnieuw om het maken van het project af te ronden.",
+    "projectUseTask": "Deze taak gebruiken",
+    "projectChooseTitle": "Kies een taak",
+    "projectCreatedFeedback": "Project gemaakt",
+    "taskProjectPickerTitle": "Project"
 }

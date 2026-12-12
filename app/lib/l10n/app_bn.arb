@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "আর্কাইভ করা হয়েছে",
     "taskProjectMismatch": "একই লক্ষ্যের একটি খোলা প্রজেক্ট বেছে নিন।",
     "taskProjectAuto": "{name}-এ যোগ করা হয়েছে",
-    "taskProjectCreateFailed": "নতুন প্রজেক্ট তৈরি করা যায়নি। এই কাজের ইতিমধ্যে একটি প্রজেক্ট থাকতে পারে।"
+    "taskProjectCreateFailed": "নতুন প্রজেক্ট তৈরি করা যায়নি। এই কাজের ইতিমধ্যে একটি প্রজেক্ট থাকতে পারে।",
+    "projectCreateAction": "প্রজেক্ট তৈরি করুন",
+    "projectFirstTask": "প্রথম কাজ",
+    "projectChooseTask": "বিদ্যমান কাজ বেছে নিন",
+    "projectNoProjects": "এখনও কোনো প্রজেক্ট নেই",
+    "projectEmptyHint": "সম্পর্কিত কাজগুলো একটি প্রজেক্টে গোষ্ঠীভুক্ত করুন যাতে সেগুলো একসাথে থাকে।",
+    "projectAlreadyExists": "এই নামে একটি প্রজেক্ট ইতিমধ্যে রয়েছে।",
+    "projectArchivedHint": "কাজ যোগ করার আগে এই প্রজেক্টটি পুনরুদ্ধার করুন।",
+    "projectSavedTaskRetry": "কাজ সংরক্ষিত হয়েছে। প্রজেক্ট তৈরি শেষ করতে আবার চেষ্টা করুন।",
+    "projectUseTask": "এই কাজটি ব্যবহার করুন",
+    "projectChooseTitle": "একটি কাজ বেছে নিন",
+    "projectCreatedFeedback": "প্রজেক্ট তৈরি হয়েছে",
+    "taskProjectPickerTitle": "প্রজেক্ট"
 }

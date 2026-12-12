@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "بایگانی‌شده",
     "taskProjectMismatch": "یک پروژه باز با همان هدف انتخاب کنید.",
     "taskProjectAuto": "به {name} اضافه شد",
-    "taskProjectCreateFailed": "ایجاد پروژه جدید ناموفق بود. ممکن است این وظیفه از قبل پروژه داشته باشد."
+    "taskProjectCreateFailed": "ایجاد پروژه جدید ناموفق بود. ممکن است این وظیفه از قبل پروژه داشته باشد.",
+    "projectCreateAction": "ایجاد پروژه",
+    "projectFirstTask": "اولین وظیفه",
+    "projectChooseTask": "انتخاب یک وظیفه موجود",
+    "projectNoProjects": "هنوز پروژه‌ای وجود ندارد",
+    "projectEmptyHint": "وظایف مرتبط را در یک پروژه گروه‌بندی کنید تا با هم بمانند.",
+    "projectAlreadyExists": "پروژه‌ای با این نام از قبل وجود دارد.",
+    "projectArchivedHint": "قبل از افزودن وظیفه، این پروژه را بازیابی کنید.",
+    "projectSavedTaskRetry": "وظیفه ذخیره شد. برای تکمیل ایجاد پروژه دوباره تلاش کنید.",
+    "projectUseTask": "استفاده از این وظیفه",
+    "projectChooseTitle": "انتخاب وظیفه",
+    "projectCreatedFeedback": "پروژه ایجاد شد",
+    "taskProjectPickerTitle": "پروژه"
 }

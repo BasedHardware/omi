@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Đã lưu trữ",
     "taskProjectMismatch": "Chọn một dự án đang mở có cùng mục tiêu.",
     "taskProjectAuto": "Đã thêm vào {name}",
-    "taskProjectCreateFailed": "Không thể tạo dự án mới. Nhiệm vụ này có thể đã có dự án."
+    "taskProjectCreateFailed": "Không thể tạo dự án mới. Nhiệm vụ này có thể đã có dự án.",
+    "projectCreateAction": "Tạo dự án",
+    "projectFirstTask": "Nhiệm vụ đầu tiên",
+    "projectChooseTask": "Chọn nhiệm vụ hiện có",
+    "projectNoProjects": "Chưa có dự án nào",
+    "projectEmptyHint": "Nhóm các nhiệm vụ liên quan vào một dự án để giữ chúng cùng nhau.",
+    "projectAlreadyExists": "Đã có dự án với tên này.",
+    "projectArchivedHint": "Khôi phục dự án này trước khi thêm nhiệm vụ.",
+    "projectSavedTaskRetry": "Đã lưu nhiệm vụ. Hãy thử lại để hoàn tất việc tạo dự án.",
+    "projectUseTask": "Dùng nhiệm vụ này",
+    "projectChooseTitle": "Chọn nhiệm vụ",
+    "projectCreatedFeedback": "Đã tạo dự án",
+    "taskProjectPickerTitle": "Dự án"
 }

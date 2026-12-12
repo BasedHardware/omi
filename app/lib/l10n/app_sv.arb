@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Arkiverat",
     "taskProjectMismatch": "Välj ett öppet projekt med samma mål.",
     "taskProjectAuto": "Lades till i {name}",
-    "taskProjectCreateFailed": "Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt."
+    "taskProjectCreateFailed": "Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt.",
+    "projectCreateAction": "Skapa projekt",
+    "projectFirstTask": "Första uppgiften",
+    "projectChooseTask": "Välj en befintlig uppgift",
+    "projectNoProjects": "Inga projekt än",
+    "projectEmptyHint": "Gruppera relaterade uppgifter i ett projekt så att de hålls ihop.",
+    "projectAlreadyExists": "Det finns redan ett projekt med det här namnet.",
+    "projectArchivedHint": "Återställ det här projektet innan du lägger till uppgifter.",
+    "projectSavedTaskRetry": "Uppgiften har sparats. Försök igen för att slutföra skapandet av projektet.",
+    "projectUseTask": "Använd den här uppgiften",
+    "projectChooseTitle": "Välj en uppgift",
+    "projectCreatedFeedback": "Projektet har skapats",
+    "taskProjectPickerTitle": "Projekt"
 }

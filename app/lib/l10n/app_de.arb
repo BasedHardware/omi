@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Archiviert",
     "taskProjectMismatch": "Wähle ein offenes Projekt mit demselben Ziel.",
     "taskProjectAuto": "Zu {name} hinzugefügt",
-    "taskProjectCreateFailed": "Neues Projekt konnte nicht erstellt werden. Die Aufgabe hat möglicherweise bereits ein Projekt."
+    "taskProjectCreateFailed": "Neues Projekt konnte nicht erstellt werden. Die Aufgabe hat möglicherweise bereits ein Projekt.",
+    "projectCreateAction": "Projekt erstellen",
+    "projectFirstTask": "Erste Aufgabe",
+    "projectChooseTask": "Vorhandene Aufgabe auswählen",
+    "projectNoProjects": "Noch keine Projekte",
+    "projectEmptyHint": "Gruppieren Sie zugehörige Aufgaben in einem Projekt, um sie zusammenzuhalten.",
+    "projectAlreadyExists": "Ein Projekt mit diesem Namen existiert bereits.",
+    "projectArchivedHint": "Stellen Sie dieses Projekt wieder her, bevor Sie Aufgaben hinzufügen.",
+    "projectSavedTaskRetry": "Aufgabe gespeichert. Versuchen Sie es erneut, um die Erstellung des Projekts abzuschließen.",
+    "projectUseTask": "Diese Aufgabe verwenden",
+    "projectChooseTitle": "Aufgabe auswählen",
+    "projectCreatedFeedback": "Projekt erstellt",
+    "taskProjectPickerTitle": "Projekt"
 }

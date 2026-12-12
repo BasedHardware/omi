@@ -632,7 +632,8 @@ class _SyncPageState extends State<SyncPage> {
           : l.syncCardProcessing;
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
-      title = l.syncCardNeedsAttention(_failed.attentionCount + _pending.attentionCount);
+      title =
+          '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_failed.attentionCount + _pending.attentionCount)}';
     } else if (audio.hasWaiting && !audio.hasNewAudio) {
       // Only backup copies of conversations the server already has: nothing is on its way
       // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
@@ -718,27 +719,31 @@ class _SyncPageState extends State<SyncPage> {
     Widget chip(WalStatusFilter filter, String label, int count) {
       final selected = syncProvider.statusFilter == filter;
       return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => syncProvider.setStatusFilter(filter),
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              count > 0 ? '$label  $count' : label,
-              style: TextStyle(
-                color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+        child: Semantics(
+            button: true,
+            selected: selected,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => syncProvider.setStatusFilter(filter),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  count > 0 ? '$label  $count' : label,
+                  style: TextStyle(
+                    color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
+            )),
       );
     }
 

@@ -155,71 +155,119 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Projects can start with a real first task when none are available', (tester) async {
-    final fixture = TaskDeliveryFixture();
-    var tasksCreated = 0;
-    var projectsCreated = 0;
-    Future<http.Response> send(ApiRequest request) async {
-      final path = Uri.parse(request.url).path;
-      if (path == '/v1/entities') {
-        return fixture.response({
-          'entities': [
-            if (projectsCreated > 0) {'entity_id': 'p', 'type': 'project', 'name': 'Orchid'}
-          ]
-        });
+  for (final failFirst in [false, true]) {
+    testWidgets('Projects creates a first task once, retry project: $failFirst', (tester) async {
+      final fixture = TaskDeliveryFixture();
+      var tasksCreated = 0;
+      var projectsCreated = 0;
+      var attempts = 0;
+      Future<http.Response> send(ApiRequest request) async {
+        final path = Uri.parse(request.url).path;
+        if (path == '/v1/entities') {
+          return fixture.response({
+            'entities': [
+              if (projectsCreated > 0) {'entity_id': 'p', 'type': 'project', 'name': 'Orchid'}
+            ]
+          });
+        }
+        if (path == '/v1/work-intents') {
+          expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
+          attempts++;
+          if (failFirst && attempts == 1) return http.Response('{}', 409);
+          projectsCreated++;
+          return fixture.response({'task_id': 'synthetic-task', 'workstream_id': 'p'});
+        }
+        if (path == '/v1/action-items/synthetic-task') return fixture.response({...fixture.task, 'workstream_id': 'p'});
+        return fixture.send(request);
       }
-      if (path == '/v1/work-intents') {
-        expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
-        projectsCreated++;
-        return fixture.response({'task_id': 'synthetic-task', 'workstream_id': 'p'});
-      }
-      if (path == '/v1/action-items/synthetic-task') return fixture.response({...fixture.task, 'workstream_id': 'p'});
-      return fixture.send(request);
-    }
 
-    final provider = ActionItemsProvider(
-        projectsApi: TaskProjectsApi(send: send),
-        actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: send),
-        createActionItemRequest: (
-            {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
-          tasksCreated++;
-          expect(description, 'Send notes');
-          return ActionItemWithMetadata(id: 'synthetic-task', description: description, completed: false);
-        });
+      final provider = ActionItemsProvider(
+          projectsApi: TaskProjectsApi(send: send),
+          actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: send),
+          createActionItemRequest: (
+              {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
+            tasksCreated++;
+            expect(description, 'Send notes');
+            return ActionItemWithMetadata(id: 'synthetic-task', description: description, completed: false);
+          });
+      addTearDown(provider.dispose);
+      await pump(
+          tester,
+          provider,
+          Builder(
+              builder: (context) =>
+                  TextButton(onPressed: () => showTaskProjects(context), child: const Text('Manage'))));
+      await tester.tap(find.text('Manage'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New Project'));
+      await tester.pumpAndSettle();
+      expect(find.text('Project name'), findsOneWidget);
+      expect(find.text('First task'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tasksCreated, 0);
+      expect(projectsCreated, 0);
+      await tester.tap(find.text('New Project'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('project_name_field')), 'Orchid');
+      await tester.enterText(find.byKey(const ValueKey('project_first_task_field')), 'Send notes');
+      await tester.pump();
+      expect(tasksCreated, 0);
+      expect(projectsCreated, 0);
+      await tester.tap(find.text('Create Project'));
+      await tester.pumpAndSettle();
+      if (failFirst) {
+        expect(find.text('Task saved. Try again to finish creating the project.'), findsOneWidget);
+        expect(find.text('Orchid'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('project_submit')));
+        await tester.pumpAndSettle();
+      }
+      expect(attempts, failFirst ? 2 : 1);
+      expect(tasksCreated, 1);
+      expect(projectsCreated, 1);
+      expect(provider.projects['p']?.name, 'Orchid');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('creating a project while editing a saved task stays a draft until the task is saved', (t) async {
+    final fixture = TaskDeliveryFixture()..accepted = true;
+    var creates = 0;
+    final provider = createProductionActionItemsProvider(send: (request) async {
+      final path = Uri.parse(request.url).path;
+      if (path == '/v1/entities') return fixture.response({'entities': []});
+      if (path == '/v1/work-intents') {
+        creates++;
+        return http.Response('{}', 409);
+      }
+      return fixture.send(request);
+    });
     addTearDown(provider.dispose);
+    await provider.ensureLoaded();
     await pump(
-        tester,
+        t,
         provider,
         Builder(
-            builder: (context) => TextButton(onPressed: () => showTaskProjects(context), child: const Text('Manage'))));
-    await tester.tap(find.text('Manage'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('New Project'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'Orchid');
-    await tester.pump();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    expect(tasksCreated, 0);
-    expect(projectsCreated, 0);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(tasksCreated, 0);
-    expect(projectsCreated, 0);
-    await tester.tap(find.text('New Project'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'Orchid');
-    await tester.pump();
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'Send notes');
-    await tester.pump();
-    await tester.tap(find.text('Create Task'));
-    await tester.pumpAndSettle();
-    expect(tasksCreated, 1);
-    expect(projectsCreated, 1);
-    expect(provider.projects['p']?.name, 'Orchid');
-    expect(tester.takeException(), isNull);
+            builder: (context) => TextButton(
+                onPressed: () => showActionItemFormSheet(context, actionItem: provider.actionItems.first),
+                child: const Text('Edit'))));
+    await t.tap(find.text('Edit'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('task_project_picker')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('New Project'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('project_name_field')), 'Orchid');
+    await t.pump();
+    await t.tap(find.byKey(const Key('project_submit')));
+    await t.pumpAndSettle();
+    expect(find.text('Orchid'), findsOneWidget);
+    expect(creates, 0);
+    expect(provider.actionItems.first.workstreamId, isNull);
+    await t.tap(find.byKey(const Key('task_save_button')));
+    await t.pumpAndSettle();
+    expect(creates, 1);
+    expect(find.text('Orchid'), findsOneWidget);
   });
 
   testWidgets('Projects manages existing workstreams, including archive and restore', (tester) async {
@@ -244,18 +292,33 @@ void main() {
     addTearDown(provider.dispose);
     await provider.ensureLoaded();
     await pump(tester, provider, const ActionItemsPage());
-    await tester.tap(find.text('Projects'));
+    await tester.tap(find.byKey(const ValueKey('tasks_projects_entry')));
     await tester.pumpAndSettle();
     for (final action in ['Archive Project', 'Restore Project']) {
-      await tester.tap(find.text('Orchid').first);
+      await tester.tap(find.byKey(const ValueKey('project_menu_p')));
       await tester.pumpAndSettle();
       await tester.tap(find.text(action));
       await tester.pumpAndSettle();
       expect(status, action.startsWith('Archive') ? 'archived' : 'open');
-      expect(find.text('Archived'), status == 'archived' ? findsOneWidget : findsNothing);
+      expect(provider.archivedProjects.contains('p'), status == 'archived');
     }
     expect(tester.takeException(), isNull);
   });
+
+  for (final language in ['pt', 'ar']) {
+    testWidgets('Task filters fit large text in $language', (tester) async {
+      final fixture = TaskDeliveryFixture()..accepted = true;
+      final provider = createProductionActionItemsProvider(send: fixture.send);
+      addTearDown(provider.dispose);
+      await provider.ensureLoaded();
+      await pump(tester, provider, const ActionItemsPage(), locale: Locale(language), scale: 2);
+      expect(find.byKey(const ValueKey('tasks_projects_entry')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.enterText(find.byType(EditableText).first, 'orchid');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('tasks_search_cancel')), findsOneWidget);
+    });
+  }
 
   testWidgets('empty Tasks offers approval and displays exactly one saved task', (tester) async {
     final fixture = TaskDeliveryFixture();

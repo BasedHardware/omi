@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "จัดเก็บแล้ว",
     "taskProjectMismatch": "เลือกโปรเจกต์ที่เปิดอยู่ซึ่งมีเป้าหมายเดียวกัน",
     "taskProjectAuto": "เพิ่มไปยัง {name} แล้ว",
-    "taskProjectCreateFailed": "ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว"
+    "taskProjectCreateFailed": "ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว",
+    "projectCreateAction": "สร้างโปรเจกต์",
+    "projectFirstTask": "งานแรก",
+    "projectChooseTask": "เลือกงานที่มีอยู่",
+    "projectNoProjects": "ยังไม่มีโปรเจกต์",
+    "projectEmptyHint": "จัดกลุ่มงานที่เกี่ยวข้องไว้ในโปรเจกต์เพื่อให้อยู่ด้วยกัน",
+    "projectAlreadyExists": "มีโปรเจกต์ที่ชื่อนี้อยู่แล้ว",
+    "projectArchivedHint": "กู้คืนโปรเจกต์นี้ก่อนเพิ่มงาน",
+    "projectSavedTaskRetry": "บันทึกงานแล้ว ลองอีกครั้งเพื่อสร้างโปรเจกต์ให้เสร็จ",
+    "projectUseTask": "ใช้งานนี้",
+    "projectChooseTitle": "เลือกงาน",
+    "projectCreatedFeedback": "สร้างโปรเจกต์แล้ว",
+    "taskProjectPickerTitle": "โปรเจกต์"
 }

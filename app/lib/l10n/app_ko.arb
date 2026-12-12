@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "보관됨",
     "taskProjectMismatch": "같은 목표를 가진 열려 있는 프로젝트를 선택하세요.",
     "taskProjectAuto": "{name}에 추가됨",
-    "taskProjectCreateFailed": "새 프로젝트를 만들지 못했습니다. 이 작업에 이미 프로젝트가 있을 수 있습니다."
+    "taskProjectCreateFailed": "새 프로젝트를 만들지 못했습니다. 이 작업에 이미 프로젝트가 있을 수 있습니다.",
+    "projectCreateAction": "프로젝트 만들기",
+    "projectFirstTask": "첫 작업",
+    "projectChooseTask": "기존 작업 선택",
+    "projectNoProjects": "아직 프로젝트가 없습니다",
+    "projectEmptyHint": "관련 작업을 프로젝트로 묶어 한곳에서 관리하세요.",
+    "projectAlreadyExists": "이 이름의 프로젝트가 이미 있습니다.",
+    "projectArchivedHint": "작업을 추가하기 전에 이 프로젝트를 복원하세요.",
+    "projectSavedTaskRetry": "작업이 저장되었습니다. 다시 시도하여 프로젝트 만들기를 완료하세요.",
+    "projectUseTask": "이 작업 사용",
+    "projectChooseTitle": "작업 선택",
+    "projectCreatedFeedback": "프로젝트가 생성되었습니다",
+    "taskProjectPickerTitle": "프로젝트"
 }

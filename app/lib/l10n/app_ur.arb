@@ -12707,5 +12707,17 @@
     "taskProjectArchived": "آرکائیو شدہ",
     "taskProjectMismatch": "ایک ہی ہدف والا کھلا پروجیکٹ منتخب کریں۔",
     "taskProjectAuto": "{name} میں شامل کر دیا گیا",
-    "taskProjectCreateFailed": "نیا پروجیکٹ نہیں بن سکا۔ ممکن ہے اس ٹاسک کا پہلے سے کوئی پروجیکٹ موجود ہو۔"
+    "taskProjectCreateFailed": "نیا پروجیکٹ نہیں بن سکا۔ ممکن ہے اس ٹاسک کا پہلے سے کوئی پروجیکٹ موجود ہو۔",
+    "projectCreateAction": "پروجیکٹ بنائیں",
+    "projectFirstTask": "پہلا کام",
+    "projectChooseTask": "موجودہ کام منتخب کریں",
+    "projectNoProjects": "ابھی کوئی پروجیکٹ نہیں ہے",
+    "projectEmptyHint": "متعلقہ کاموں کو ایک پروجیکٹ میں گروپ کریں تاکہ وہ ایک ساتھ رہیں۔",
+    "projectAlreadyExists": "اس نام کا ایک پروجیکٹ پہلے سے موجود ہے۔",
+    "projectArchivedHint": "کام شامل کرنے سے پہلے اس پروجیکٹ کو بحال کریں۔",
+    "projectSavedTaskRetry": "کام محفوظ ہو گیا۔ پروجیکٹ بنانا مکمل کرنے کے لیے دوبارہ کوشش کریں۔",
+    "projectUseTask": "اس کام کا استعمال کریں",
+    "projectChooseTitle": "کام منتخب کریں",
+    "projectCreatedFeedback": "پروجیکٹ بنا دیا گیا",
+    "taskProjectPickerTitle": "پروجیکٹ"
 }

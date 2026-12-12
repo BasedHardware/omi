@@ -17441,4 +17441,40 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Не удалось создать новый проект. Возможно, у этой задачи уже есть проект.';
+
+  @override
+  String get projectCreateAction => 'Создать проект';
+
+  @override
+  String get projectFirstTask => 'Первая задача';
+
+  @override
+  String get projectChooseTask => 'Выбрать существующую задачу';
+
+  @override
+  String get projectNoProjects => 'Пока нет проектов';
+
+  @override
+  String get projectEmptyHint => 'Группируйте связанные задачи в проекте, чтобы они были вместе.';
+
+  @override
+  String get projectAlreadyExists => 'Проект с таким названием уже существует.';
+
+  @override
+  String get projectArchivedHint => 'Восстановите этот проект, прежде чем добавлять задачи.';
+
+  @override
+  String get projectSavedTaskRetry => 'Задача сохранена. Попробуйте снова, чтобы завершить создание проекта.';
+
+  @override
+  String get projectUseTask => 'Использовать эту задачу';
+
+  @override
+  String get projectChooseTitle => 'Выбрать задачу';
+
+  @override
+  String get projectCreatedFeedback => 'Проект создан';
+
+  @override
+  String get taskProjectPickerTitle => 'Проект';
 }

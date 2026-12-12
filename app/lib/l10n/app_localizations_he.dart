@@ -17253,4 +17253,40 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'לא ניתן היה ליצור פרויקט חדש. ייתכן שלמשימה הזו כבר יש פרויקט.';
+
+  @override
+  String get projectCreateAction => 'יצירת פרויקט';
+
+  @override
+  String get projectFirstTask => 'משימה ראשונה';
+
+  @override
+  String get projectChooseTask => 'בחר משימה קיימת';
+
+  @override
+  String get projectNoProjects => 'עדיין אין פרויקטים';
+
+  @override
+  String get projectEmptyHint => 'קבץ משימות קשורות בפרויקט כדי לשמור אותן יחד.';
+
+  @override
+  String get projectAlreadyExists => 'פרויקט בשם הזה כבר קיים.';
+
+  @override
+  String get projectArchivedHint => 'שחזר את הפרויקט הזה לפני הוספת משימות.';
+
+  @override
+  String get projectSavedTaskRetry => 'המשימה נשמרה. נסה שוב כדי לסיים את יצירת הפרויקט.';
+
+  @override
+  String get projectUseTask => 'השתמש במשימה הזו';
+
+  @override
+  String get projectChooseTitle => 'בחירת משימה';
+
+  @override
+  String get projectCreatedFeedback => 'הפרויקט נוצר';
+
+  @override
+  String get taskProjectPickerTitle => 'פרויקט';
 }

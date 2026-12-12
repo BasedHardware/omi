@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Archivado",
     "taskProjectMismatch": "Elige un proyecto abierto con el mismo objetivo.",
     "taskProjectAuto": "Se ha añadido a {name}",
-    "taskProjectCreateFailed": "No se pudo crear un proyecto nuevo. Es posible que esta tarea ya tenga un proyecto."
+    "taskProjectCreateFailed": "No se pudo crear un proyecto nuevo. Es posible que esta tarea ya tenga un proyecto.",
+    "projectCreateAction": "Crear proyecto",
+    "projectFirstTask": "Primera tarea",
+    "projectChooseTask": "Elegir una tarea existente",
+    "projectNoProjects": "Aún no hay proyectos",
+    "projectEmptyHint": "Agrupa las tareas relacionadas en un proyecto para mantenerlas juntas.",
+    "projectAlreadyExists": "Ya existe un proyecto con este nombre.",
+    "projectArchivedHint": "Restaura este proyecto antes de añadir tareas.",
+    "projectSavedTaskRetry": "Tarea guardada. Inténtalo de nuevo para terminar de crear el proyecto.",
+    "projectUseTask": "Usar esta tarea",
+    "projectChooseTitle": "Elegir una tarea",
+    "projectCreatedFeedback": "Proyecto creado",
+    "taskProjectPickerTitle": "Proyecto"
 }

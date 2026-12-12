@@ -117,13 +117,22 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(l10n.selectedCount(preview.length), style: OmiType.subhead),
-          SizedBox(
-              height: preview.length == 1 ? 60 : 120,
-              child: ListView.builder(
-                  primary: false,
-                  itemCount: preview.length,
-                  itemBuilder: (context, index) => Text(preview[index].text,
-                      style: OmiType.footnote, key: ValueKey('speaker_preview_${preview[index].id}')))),
+          const SizedBox(height: OmiSpacing.sm),
+          Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(maxHeight: 160),
+            padding: const EdgeInsets.all(OmiSpacing.sm),
+            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+            child: ListView.separated(
+              primary: false,
+              shrinkWrap: true,
+              itemCount: preview.length,
+              separatorBuilder: (_, __) => Divider(color: OmiColors.border, height: OmiSpacing.md),
+              itemBuilder: (context, index) => Text(preview[index].text,
+                  style: OmiType.callout, key: ValueKey('speaker_preview_${preview[index].id}')),
+            ),
+          ),
+          const SizedBox(height: OmiSpacing.xs),
           if (widget.others.isNotEmpty)
             OmiSettingsRow.toggle(
                 key: const Key('speaker_include_other_lines'),

@@ -17415,4 +17415,40 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt.';
+
+  @override
+  String get projectCreateAction => 'Ustvari projekt';
+
+  @override
+  String get projectFirstTask => 'Prva naloga';
+
+  @override
+  String get projectChooseTask => 'Izberi obstoječo nalogo';
+
+  @override
+  String get projectNoProjects => 'Ni še projektov';
+
+  @override
+  String get projectEmptyHint => 'Sorodne naloge združite v projekt, da ostanejo skupaj.';
+
+  @override
+  String get projectAlreadyExists => 'Projekt s tem imenom že obstaja.';
+
+  @override
+  String get projectArchivedHint => 'Pred dodajanjem nalog obnovite ta projekt.';
+
+  @override
+  String get projectSavedTaskRetry => 'Naloga je shranjena. Poskusite znova, da dokončate ustvarjanje projekta.';
+
+  @override
+  String get projectUseTask => 'Uporabi to nalogo';
+
+  @override
+  String get projectChooseTitle => 'Izberi nalogo';
+
+  @override
+  String get projectCreatedFeedback => 'Projekt je ustvarjen';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Archivovaný",
     "taskProjectMismatch": "Vyberte otvorený projekt s rovnakým cieľom.",
     "taskProjectAuto": "Pridaná do {name}",
-    "taskProjectCreateFailed": "Nepodarilo sa vytvoriť nový projekt. Táto úloha už môže mať projekt."
+    "taskProjectCreateFailed": "Nepodarilo sa vytvoriť nový projekt. Táto úloha už môže mať projekt.",
+    "projectCreateAction": "Vytvoriť projekt",
+    "projectFirstTask": "Prvá úloha",
+    "projectChooseTask": "Vybrať existujúcu úlohu",
+    "projectNoProjects": "Zatiaľ žiadne projekty",
+    "projectEmptyHint": "Zoskupujte súvisiace úlohy v projekte, aby zostali pohromade.",
+    "projectAlreadyExists": "Projekt s týmto názvom už existuje.",
+    "projectArchivedHint": "Pred pridaním úloh obnovte tento projekt.",
+    "projectSavedTaskRetry": "Úloha bola uložená. Skúste to znova, aby ste dokončili vytváranie projektu.",
+    "projectUseTask": "Použiť túto úlohu",
+    "projectChooseTitle": "Vybrať úlohu",
+    "projectCreatedFeedback": "Projekt bol vytvorený",
+    "taskProjectPickerTitle": "Projekt"
 }

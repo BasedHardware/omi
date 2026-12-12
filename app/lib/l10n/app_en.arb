@@ -21652,5 +21652,53 @@
     "taskProjectCreateFailed": "Couldn’t create a new project. This task may already have a project.",
     "@taskProjectCreateFailed": {
         "description": "Mobile Tasks project management. taskProjectCreateFailed"
+    },
+    "projectCreateAction": "Create Project",
+    "@projectCreateAction": {
+        "description": "Primary button in New Project."
+    },
+    "projectFirstTask": "First task",
+    "@projectFirstTask": {
+        "description": "Field label. One task is needed to start a project."
+    },
+    "projectChooseTask": "Choose an existing task",
+    "@projectChooseTask": {
+        "description": "Option to start a new project with a task the user already has."
+    },
+    "projectNoProjects": "No projects yet",
+    "@projectNoProjects": {
+        "description": "Empty state in Projects."
+    },
+    "projectEmptyHint": "Group related tasks in a project to keep them together.",
+    "@projectEmptyHint": {
+        "description": "Short explanation for empty Projects."
+    },
+    "projectAlreadyExists": "A project with this name already exists.",
+    "@projectAlreadyExists": {
+        "description": "Validation in project editor."
+    },
+    "projectArchivedHint": "Restore this project before adding tasks.",
+    "@projectArchivedHint": {
+        "description": "Message when user selects an archived project."
+    },
+    "projectSavedTaskRetry": "Task saved. Try again to finish creating the project.",
+    "@projectSavedTaskRetry": {
+        "description": "Project failed after task saved. Retry links saved task without duplicating it."
+    },
+    "projectUseTask": "Use this task",
+    "@projectUseTask": {
+        "description": "Confirm the selected first task when creating a project."
+    },
+    "projectChooseTitle": "Choose a Task",
+    "@projectChooseTitle": {
+        "description": "Title of the searchable list for choosing a project’s first task."
+    },
+    "projectCreatedFeedback": "Project created",
+    "@projectCreatedFeedback": {
+        "description": "Confirmation shown after a project was saved."
+    },
+    "taskProjectPickerTitle": "Project",
+    "@taskProjectPickerTitle": {
+        "description": "Title of project picker used from task editor."
     }
 }

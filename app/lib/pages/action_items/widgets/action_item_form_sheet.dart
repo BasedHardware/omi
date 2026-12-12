@@ -131,7 +131,18 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
         if (dateChanged) {
           saved = await provider.updateActionItemDueDate(item, _selectedDueDate) && saved;
         }
-        if (saved && _savedProject != _projectId) {
+        final draft = _draftProjectName;
+        if (saved && draft != null) {
+          final id = await provider.createProjectForTask(item.id, draft, current);
+          if (!current()) return;
+          if (id == null) {
+            if (mounted) OmiFeedback.error(context, l10n.taskProjectCreateFailed);
+            saved = false;
+          } else {
+            _savedProject = _projectId = id;
+            _draftProjectName = null;
+          }
+        } else if (saved && _savedProject != _projectId) {
           saved = await provider.moveToProject(item.id, _projectId, current: current);
           if (saved) _savedProject = _projectId;
         }
@@ -394,32 +405,6 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
                 ),
               ),
             ),
-            ListTile(
-              key: const Key('task_project_picker'),
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.folder_outlined),
-              trailing: const Icon(Icons.expand_more),
-              title: Text(
-                  _projectId == null
-                      ? _draftProjectName ?? l10n.tasksNoProject
-                      : context.watch<ActionItemsProvider>().projects[_projectId]?.name ?? l10n.taskProjectUnknown,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis),
-              onTap: _isSaving
-                  ? null
-                  : () async {
-                      FocusScope.of(context).unfocus();
-                      final choice = await showTaskProjects(context,
-                          tasks: [if (widget.actionItem != null) widget.actionItem!], selected: _projectId);
-                      if (!mounted || choice == null) return;
-                      setState(() {
-                        _pickedProject = true;
-                        _projectId = choice.id;
-                        _draftProjectName = choice.draftName;
-                        if (choice.anchor != null) _savedProject = choice.id;
-                      });
-                    },
-            ),
             Wrap(
               spacing: OmiSpacing.xs,
               children: [
@@ -439,6 +424,39 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
                     side: BorderSide(color: OmiColors.border),
                   ),
               ],
+            ),
+            ListTile(
+              key: const Key('task_project_picker'),
+              contentPadding: EdgeInsets.zero,
+              minLeadingWidth: 20,
+              horizontalTitleGap: OmiSpacing.md,
+              leading: Icon(Icons.folder_outlined, size: 20, color: OmiColors.textSecondary),
+              trailing: Icon(Icons.chevron_right_rounded, color: OmiColors.textSecondary),
+              title: Text(
+                  _projectId == null
+                      ? _draftProjectName ?? l10n.tasksNoProject
+                      : context.watch<ActionItemsProvider>().projects[_projectId]?.name ?? l10n.taskProjectUnknown,
+                  style: OmiType.callout.copyWith(
+                      color: _projectId == null && _draftProjectName == null
+                          ? OmiColors.textTertiary
+                          : OmiColors.textPrimary),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
+              onTap: _isSaving
+                  ? null
+                  : () async {
+                      FocusScope.of(context).unfocus();
+                      final choice = await showTaskProjects(context,
+                          tasks: [if (widget.actionItem != null) widget.actionItem!],
+                          selected: _projectId,
+                          deferCreate: true);
+                      if (!mounted || choice == null) return;
+                      setState(() {
+                        _pickedProject = true;
+                        _projectId = choice.id;
+                        _draftProjectName = choice.draftName;
+                      });
+                    },
             ),
             // The counter only matters near the limit: it shows in the last 10%.
             if (_textController.text.characters.length >= _kTaskCounterThreshold)

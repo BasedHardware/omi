@@ -17520,4 +17520,41 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get taskProjectCreateFailed =>
       'Δεν ήταν δυνατή η δημιουργία νέου έργου. Ενδέχεται η εργασία να έχει ήδη έργο.';
+
+  @override
+  String get projectCreateAction => 'Δημιουργία έργου';
+
+  @override
+  String get projectFirstTask => 'Πρώτη εργασία';
+
+  @override
+  String get projectChooseTask => 'Επιλογή υπάρχουσας εργασίας';
+
+  @override
+  String get projectNoProjects => 'Δεν υπάρχουν έργα ακόμη';
+
+  @override
+  String get projectEmptyHint => 'Ομαδοποιήστε τις σχετικές εργασίες σε ένα έργο για να τις έχετε μαζί.';
+
+  @override
+  String get projectAlreadyExists => 'Υπάρχει ήδη ένα έργο με αυτό το όνομα.';
+
+  @override
+  String get projectArchivedHint => 'Επαναφέρετε αυτό το έργο πριν προσθέσετε εργασίες.';
+
+  @override
+  String get projectSavedTaskRetry =>
+      'Η εργασία αποθηκεύτηκε. Δοκιμάστε ξανά για να ολοκληρώσετε τη δημιουργία του έργου.';
+
+  @override
+  String get projectUseTask => 'Χρήση αυτής της εργασίας';
+
+  @override
+  String get projectChooseTitle => 'Επιλογή εργασίας';
+
+  @override
+  String get projectCreatedFeedback => 'Το έργο δημιουργήθηκε';
+
+  @override
+  String get taskProjectPickerTitle => 'Έργο';
 }

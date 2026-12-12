@@ -17282,4 +17282,40 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get taskProjectCreateFailed => 'تعذّر إنشاء مشروع جديد. قد يكون لهذه المهمة مشروع بالفعل.';
+
+  @override
+  String get projectCreateAction => 'إنشاء مشروع';
+
+  @override
+  String get projectFirstTask => 'المهمة الأولى';
+
+  @override
+  String get projectChooseTask => 'اختيار مهمة موجودة';
+
+  @override
+  String get projectNoProjects => 'لا توجد مشاريع بعد';
+
+  @override
+  String get projectEmptyHint => 'اجمع المهام المرتبطة في مشروع واحد لتبقى معًا.';
+
+  @override
+  String get projectAlreadyExists => 'يوجد مشروع بهذا الاسم بالفعل.';
+
+  @override
+  String get projectArchivedHint => 'استعد هذا المشروع قبل إضافة المهام.';
+
+  @override
+  String get projectSavedTaskRetry => 'تم حفظ المهمة. حاول مرة أخرى لإنهاء إنشاء المشروع.';
+
+  @override
+  String get projectUseTask => 'استخدام هذه المهمة';
+
+  @override
+  String get projectChooseTitle => 'اختيار مهمة';
+
+  @override
+  String get projectCreatedFeedback => 'تم إنشاء المشروع';
+
+  @override
+  String get taskProjectPickerTitle => 'المشروع';
 }

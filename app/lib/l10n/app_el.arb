@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Αρχειοθετημένο",
     "taskProjectMismatch": "Επιλέξτε ένα ανοιχτό έργο με τον ίδιο στόχο.",
     "taskProjectAuto": "Προστέθηκε στο {name}",
-    "taskProjectCreateFailed": "Δεν ήταν δυνατή η δημιουργία νέου έργου. Ενδέχεται η εργασία να έχει ήδη έργο."
+    "taskProjectCreateFailed": "Δεν ήταν δυνατή η δημιουργία νέου έργου. Ενδέχεται η εργασία να έχει ήδη έργο.",
+    "projectCreateAction": "Δημιουργία έργου",
+    "projectFirstTask": "Πρώτη εργασία",
+    "projectChooseTask": "Επιλογή υπάρχουσας εργασίας",
+    "projectNoProjects": "Δεν υπάρχουν έργα ακόμη",
+    "projectEmptyHint": "Ομαδοποιήστε τις σχετικές εργασίες σε ένα έργο για να τις έχετε μαζί.",
+    "projectAlreadyExists": "Υπάρχει ήδη ένα έργο με αυτό το όνομα.",
+    "projectArchivedHint": "Επαναφέρετε αυτό το έργο πριν προσθέσετε εργασίες.",
+    "projectSavedTaskRetry": "Η εργασία αποθηκεύτηκε. Δοκιμάστε ξανά για να ολοκληρώσετε τη δημιουργία του έργου.",
+    "projectUseTask": "Χρήση αυτής της εργασίας",
+    "projectChooseTitle": "Επιλογή εργασίας",
+    "projectCreatedFeedback": "Το έργο δημιουργήθηκε",
+    "taskProjectPickerTitle": "Έργο"
 }

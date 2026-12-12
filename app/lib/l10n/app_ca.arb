@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Arxivat",
     "taskProjectMismatch": "Trieu un projecte obert amb el mateix objectiu.",
     "taskProjectAuto": "Afegida a {name}",
-    "taskProjectCreateFailed": "No s'ha pogut crear un projecte nou. Pot ser que la tasca ja tingui un projecte."
+    "taskProjectCreateFailed": "No s'ha pogut crear un projecte nou. Pot ser que la tasca ja tingui un projecte.",
+    "projectCreateAction": "Crea un projecte",
+    "projectFirstTask": "Primera tasca",
+    "projectChooseTask": "Tria una tasca existent",
+    "projectNoProjects": "Encara no hi ha cap projecte",
+    "projectEmptyHint": "Agrupeu les tasques relacionades en un projecte per mantenir-les juntes.",
+    "projectAlreadyExists": "Ja existeix un projecte amb aquest nom.",
+    "projectArchivedHint": "Restaureu aquest projecte abans d'afegir-hi tasques.",
+    "projectSavedTaskRetry": "La tasca s'ha desat. Torneu-ho a provar per acabar de crear el projecte.",
+    "projectUseTask": "Utilitza aquesta tasca",
+    "projectChooseTitle": "Tria una tasca",
+    "projectCreatedFeedback": "Projecte creat",
+    "taskProjectPickerTitle": "Projecte"
 }

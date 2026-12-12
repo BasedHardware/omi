@@ -161,6 +161,30 @@ class _CarriedCaptureProvider extends AuditCaptureProvider {
 
 final speakerLabelScenarios = <AuditScenario>[
   AuditScenario(
+    id: 'speaker-labels-scope',
+    title: 'Choose the lines to correct before picking a speaker',
+    page: _transcript,
+    state: 'Two lines from the same voice and one reply',
+    run: (a) async {
+      final conversation = auditConversation('scope', title: 'Spring launch planning', segments: [
+        _line(0, 'I can send the revised plans by Friday.', 1),
+        _line(1, 'Great. Can you also confirm the date?', 0, isUser: true, source: 'auto'),
+        _line(2, 'Yes, I’ll check with the studio this afternoon.', 1),
+      ]);
+      await _pumpTranscript(a, conversation);
+      await _scrollToTop(a);
+      await a.tap(find.byKey(const Key('transcript_select_lines')));
+      await a.tap(find.byKey(const ValueKey('transcript_select_s0')));
+      await a.shot('Select one line in Transcript', step: 'selected');
+      await a.tap(find.byKey(const Key('speaker_labeling_assign')));
+      expect(find.byKey(const ValueKey('speaker_preview_s2')), findsNothing);
+      await a.shot('Preview only the selected line by default', step: 'preview');
+      await a.tap(find.byKey(const Key('speaker_include_other_lines')));
+      expect(find.byKey(const ValueKey('speaker_preview_s2')), findsOneWidget);
+      await a.shot('Include the other line by explicit choice', step: 'broader');
+    },
+  ),
+  AuditScenario(
     id: 'speaker-labels-transcript',
     title: 'Transcript labels: confirmed, likely and unnamed',
     page: _transcript,

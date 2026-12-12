@@ -5201,5 +5201,17 @@
     "taskProjectArchived": "Arhiveeritud",
     "taskProjectMismatch": "Valige sama eesmärgiga avatud projekt.",
     "taskProjectAuto": "Lisati projekti {name}",
-    "taskProjectCreateFailed": "Uue projekti loomine ebaõnnestus. Võimalik, et sellel ülesandel on juba projekt."
+    "taskProjectCreateFailed": "Uue projekti loomine ebaõnnestus. Võimalik, et sellel ülesandel on juba projekt.",
+    "projectCreateAction": "Looge projekt",
+    "projectFirstTask": "Esimene ülesanne",
+    "projectChooseTask": "Valige olemasolev ülesanne",
+    "projectNoProjects": "Projekte pole veel",
+    "projectEmptyHint": "Rühmitage seotud ülesanded projekti, et hoida need koos.",
+    "projectAlreadyExists": "Selle nimega projekt on juba olemas.",
+    "projectArchivedHint": "Taastage see projekt enne ülesannete lisamist.",
+    "projectSavedTaskRetry": "Ülesanne on salvestatud. Proovige uuesti, et projekti loomine lõpetada.",
+    "projectUseTask": "Kasutage seda ülesannet",
+    "projectChooseTitle": "Valige ülesanne",
+    "projectCreatedFeedback": "Projekt loodi",
+    "taskProjectPickerTitle": "Projekt"
 }
