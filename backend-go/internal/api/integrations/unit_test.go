@@ -1,0 +1,69 @@
+package integrations
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+func TestSlice1aSurface(t *testing.T) {
+	t.Parallel()
+	want := []string{
+		"GET /v1/calendar/meetings",
+		"GET /v1/calendar/meetings/{meeting_id}",
+		"GET /v1/calendar/onboarding/status",
+		"GET /v1/import/jobs",
+		"GET /v1/import/jobs/{job_id}",
+		"GET /v1/integrations/{app_key}",
+		"GET /v1/messaging/links",
+		"GET /v1/x/connection-status",
+		"GET /v1/x/posts",
+		"GET /v2/integrations/{app_id}/conversations",
+		"GET /v2/integrations/{app_id}/memories",
+		"GET /v2/integrations/{app_id}/tasks",
+		"POST /v2/integrations/{app_id}/search/conversations",
+	}
+	routes := Unit(Handlers{}).Routes
+	got := make([]string, 0, len(routes))
+	for _, route := range routes {
+		if route.Policy.Deletion != apix.GateEnforced {
+			t.Errorf("%s must enforce the deletion gate", route.Pattern)
+		}
+		wantBody := apix.BodyNone
+		if route.Method == http.MethodPost {
+			wantBody = 64 << 10
+		}
+		if route.Policy.MaxBodyBytes != wantBody {
+			t.Errorf("%s body limit = %d, want %d", route.Pattern, route.Policy.MaxBodyBytes, wantBody)
+		}
+		got = append(got, route.Method+" "+route.Pattern)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("Slice 1a routes = %v, want %v", got, want)
+	}
+}
+
+func TestMountReadOnlyRejectsFirstPartyActivity(t *testing.T) {
+	t.Parallel()
+	unit := Unit(Handlers{})
+	err := new(apix.Server).MountReadOnly(unit, func(string, string) bool { return true })
+	if err == nil {
+		t.Fatal("read-only mount accepted routes with implicit writes")
+	}
+	for _, route := range unit.Routes {
+		want := apix.EffectPureRead
+		if strings.HasPrefix(route.Pattern, "/v1/") {
+			want = apix.EffectMutation
+			if !strings.Contains(err.Error(), route.Method+" "+route.Pattern+":") {
+				t.Errorf("missing rejection for %s in %v", route.Pattern, err)
+			}
+		}
+		if route.Policy.Effect != want {
+			t.Errorf("%s effect = %v, want %v", route.Pattern, route.Policy.Effect, want)
+		}
+	}
+}
