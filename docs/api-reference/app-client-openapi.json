@@ -10825,24 +10825,6 @@
         "title": "ConversationActionItemsCountResponse",
         "type": "object"
       },
-      "ConversationActionItemsDeleteResponse": {
-        "properties": {
-          "deleted_count": {
-            "title": "Deleted Count",
-            "type": "integer"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "deleted_count"
-        ],
-        "title": "ConversationActionItemsDeleteResponse",
-        "type": "object"
-      },
       "ConversationActionItemsResponse": {
         "properties": {
           "action_items": {
@@ -54858,8 +54840,7 @@
     },
     "/v1/conversations/{conversation_id}/action-items": {
       "delete": {
-        "description": "Delete all action items for a specific conversation.",
-        "operationId": "delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete",
+        "operationId": "delete_action_item_v1_conversations__conversation_id__action_items_delete",
         "parameters": [
           {
             "in": "path",
@@ -54907,12 +54888,22 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteActionItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ConversationActionItemsDeleteResponse"
+                  "$ref": "#/components/schemas/ConversationStatusResponse"
                 }
               }
             },
@@ -54940,9 +54931,9 @@
             "firebaseBearer": []
           }
         ],
-        "summary": "Delete Conversation Action Items",
+        "summary": "Delete Action Item",
         "tags": [
-          "action-items"
+          "conversations"
         ]
       },
       "get": {

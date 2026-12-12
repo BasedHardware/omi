@@ -42,11 +42,6 @@
         },
         {
           "path": "backend/routers/action_items.py",
-          "symbol": "action_items_db.delete_action_items_for_conversation",
-          "discover": true
-        },
-        {
-          "path": "backend/routers/action_items.py",
           "symbol": "action_items_db.mark_action_item_completed",
           "discover": true
         },
