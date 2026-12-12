@@ -834,6 +834,54 @@
       "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
       "reviewed": "2026-12-03",
       "writes_per_unit_budget": 1383
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 16401,
+      "reads_per_day_budget": 4723488,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and aborts without streaming if count > 16384; otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_queues'",
+      "collection_pattern": "batch_pipeline_*_queues",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_control'",
+      "collection_pattern": "batch_pipeline_*_control",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "'pendant_journal_' + stage_name()",
+      "collection_pattern": "pendant_journal_*",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
     }
   ],
   "exempt": [

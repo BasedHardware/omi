@@ -505,6 +505,7 @@ and an explicit empty literal renders as `''`.
 | `BATCH_SOURCE_REUSE_ENABLED` | Default on; reuse byte-proven sync source files across upload bundles without paid redispatch or duplicate projection | backend | env | open | — | — | — | — | keep | keep | — | quality-lead |
 | `BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED` | Default on. Reuse versioned source size and metadata during batch reads | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED` | Default on. Reuse staging metadata in the second recovery result read | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
+| `BATCH_STAGING_VERIFIED_SIZE_REUSE_ENABLED` | Default on. Reuse verified upload sizes for generation-pinned staging reads | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `BATCH_SYNC_OFF_CENTROIDS_ENABLED` | Default on: temporary encrypted Omi-v2 centroids for sync-off authoritative batch speakers | backend | env | open | — | — | — | — | keep | keep | — | backlog-refactor |
 | `BATCH_TIMELINESS_ALARM_ENABLED` | Default on; batch queue sample exports the 2-hour unpublished-unit timeliness gauges (alert-only); false stops their Firestore reads | backend | env | open | — | — | — | — | keep | keep | — | backlog-refactor |
 | `BATCH_VENDOR_FAILOVER_ENABLED` | Default on; a vendor-side provider-STT failure may fail over to one other vendor the route table lists (paid once per vendor, two billed attempts per unit), and batch LID uses the self-hosted gate verdict when the vendor probe is down. false makes a failed attempt terminal failed_held and LID vendor-only, as before slice D | backend | env | open | — | — | — | — | keep | keep | — | two-lane lead |
@@ -1435,6 +1436,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `BATCH_SOURCE_REUSE_ENABLED` — Default on; reuse byte-proven sync source files across upload bundles without paid redispatch or duplicate projection (fail: open)
 - `BATCH_SOURCE_VERIFIED_METADATA_REUSE_ENABLED` — Default on. Reuse versioned source size and metadata during batch reads (fail: open)
 - `BATCH_STAGING_RECOVERY_METADATA_REUSE_ENABLED` — Default on. Reuse staging metadata in the second recovery result read (fail: open)
+- `BATCH_STAGING_VERIFIED_SIZE_REUSE_ENABLED` — Default on. Reuse verified upload sizes for generation-pinned staging reads (fail: open)
 - `BATCH_SYNC_OFF_CENTROIDS_ENABLED` — Default on: temporary encrypted Omi-v2 centroids for sync-off authoritative batch speakers (fail: open)
 - `BATCH_TIMELINESS_ALARM_ENABLED` — Default on; batch queue sample exports the 2-hour unpublished-unit timeliness gauges (alert-only); false stops their Firestore reads (fail: open)
 - `BATCH_TIMELINESS_ALL_TIME_COUNTS_ENABLED` — Default false; true samples exact all-time stock for quarantine_held_rows, assignment_held and projection with three COUNT aggregations per elected timeliness refresh (fail: closed)
