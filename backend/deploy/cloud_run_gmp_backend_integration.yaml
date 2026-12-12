@@ -1,4 +1,4 @@
-# Integration uses the shared sync scrape settings with Cloud Run revision attribution.
+# Integration uses the shared sync scrape settings with Cloud Run revision attribution. It also exports batch realtime dispatch outcomes.
 apiVersion: monitoring.googleapis.com/v1beta
 kind: RunMonitoring
 metadata:

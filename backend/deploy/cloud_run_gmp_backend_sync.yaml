@@ -1,5 +1,5 @@
 # backend-sync only. The backfill worker and backend-integration keep
-# cloud_run_gmp_sync.yaml unchanged; backend/listen retain the shared profile.
+# cloud_run_gmp_sync.yaml unchanged; backend/listen retain the shared profile. Sync also exports batch realtime dispatch outcomes.
 #
 # SCA-6161 backend-sync two-worker trial. Derived from the sync profile so the
 # same sync/resilience, journey, capture, Firestore and batch families keep
