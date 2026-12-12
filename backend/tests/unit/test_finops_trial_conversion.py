@@ -422,9 +422,10 @@ def test_trial_windows_hash_the_owner_and_keep_only_omi_plan_trials():
     assert art['status'] == 'ready'
     assert art['unmapped_trial_subs'] == 1
     by_hash = {r['uid_hash']: r for r in art['rows']}
-    # User-day producers hash the original ID, including surrounding whitespace.
+    # User-day producers hash canonical ids; the shared hash strips surrounding whitespace, so a
+    # padded Stripe uid still joins the user's canonical user-day row.
     user_a = hashlib.sha256(b'user-a').hexdigest()[:16]
-    user_b = hashlib.sha256(b' user-b ').hexdigest()[:16]
+    user_b = hashlib.sha256(b'user-b').hexdigest()[:16]
     assert set(by_hash) == {user_a, user_b}
     assert by_hash[user_a] == {
         'uid_hash': user_a,

@@ -571,7 +571,8 @@ def trial_windows(subscriptions) -> dict:
     `incomplete`/`incomplete_expired`, and only subscriptions with a real trial interval. The
     owning uid is `metadata.uid`, which checkout and the subscription webhooks write; a trial
     without it cannot be joined to a user-day and is only counted in `unmapped_trial_subs`.
-    The raw uid is hashed in flight; no subscription or customer id is written.
+    The uid is stripped of surrounding whitespace and hashed in flight, so a padded
+    `metadata.uid` joins the canonical user-day key; no subscription, customer id or raw uid is written.
     """
     rows, unmapped = [], 0
     for s in subscriptions:
