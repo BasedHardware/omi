@@ -1618,3 +1618,22 @@ def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
         assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
         if name == 'synthetic-worker':
             assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']
+
+
+def test_opt_in_changes_only_the_worker_queue_name():
+    def rendered(*args):
+        result = render_prod(*args)
+        assert result.returncode == 0, result.stderr
+        return [d for d in yaml.safe_load_all(result.stdout) if d]
+
+    expected = rendered()
+    changed = set()
+    for name, hpa in by_name(expected, 'HorizontalPodAutoscaler').items():
+        queue = hpa['spec']['metrics'][0]['external']['metric']
+        if queue['name'] == 'omi_batch_pipeline_admissible_ready_units':
+            queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
+            changed.add(name)
+    assert changed == {'synthetic-worker', 'synthetic-worker-borrow'}
+    assert rendered('--set', 'autoscaling.useClaimableReady=true') == expected
+    invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
+    assert invalid.returncode != 0

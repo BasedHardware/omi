@@ -5,6 +5,7 @@ import math
 import threading
 import time
 from enum import Enum
+from typing import NamedTuple
 
 from config import batch_ready_count_cap
 from config.firestore_read_levers import lever_enabled
@@ -242,6 +243,23 @@ class _HeldAgeGauge(Gauge):
                 yield metric
 
 
+class _Census(NamedTuple):
+    epoch: object
+    started: float
+    timestamp: float
+    token: str
+    counts: dict
+
+    def excluded(self, priority):
+        row = self.counts[priority]
+        return sum(row.values()) - row.get(None, 0)
+
+    def ready(self, priority, total):
+        # Treat all net growth as reachable so bursts need not wait for the
+        # next privacy walk. Only a complete walk may lower the baseline.
+        return max(self.counts[priority].get(None, 0), total - self.excluded(priority))
+
+
 class _ClaimableMetrics:
     """Publish a single immutable generation to a scrape. Never block the HPA heartbeat."""
 
@@ -256,6 +274,21 @@ class _ClaimableMetrics:
         # Invalidates an in-flight reader even if its lease survives a sampler reset.
         self.epoch = object()
         self.generation = None
+        self.capacity = None
+
+    def current(self):
+        generation = self.generation
+        if generation is None:
+            return None
+        epoch, started, _, token, _ = generation
+        if (
+            epoch is not self.epoch
+            or time.monotonic() - started >= claimable_ready.CENSUS_TTL
+            or self.leader.token != token
+            or not self.leader.is_current_holder()
+        ):
+            return None
+        return generation
 
     def refresh(self, store):
         primary = getattr(store, 'primary', store)
@@ -266,10 +299,12 @@ class _ClaimableMetrics:
         if observed < self.due or (self.future is not None and not self.future.done()):
             return
         self.due = observed + claimable_ready.INTERVAL
-        self.clear()
+        # Keep the last complete generation visible during a same-token renewal.
+        # Its own deadline, lease loss or a failed walk still invalidates it.
         try:
             self.future = submit_with_context(db_executor, self._run, primary, observed, self.epoch)
         except Exception:
+            self.clear()
             logging.getLogger(__name__).warning('event=batch_claimable outcome=submission_failed')
 
     def _run(self, store, submitted, epoch):
@@ -295,35 +330,38 @@ class _ClaimableMetrics:
             ):
                 raise claimable_ready.Incomplete('invalid counts')
             if epoch is self.epoch and self.leader.token == token and self.leader.is_current_holder():
-                self.generation = epoch, started, timestamp, token, counts
+                self.generation = _Census(epoch, started, timestamp, token, counts)
                 logging.getLogger(__name__).info(
                     'event=batch_claimable outcome=complete rows=%d points=%d', budget.rows, budget.points
                 )
         except Exception as error:
             self.clear()
             logging.getLogger(__name__).warning(
-                'event=batch_claimable outcome=unavailable rows=%d points=%d exception_type=%s',
+                'event=batch_claimable outcome=unavailable rows=%d points=%d exception_type=%s reason=%s',
                 budget.rows,
                 budget.points,
                 type(error).__name__,
+                str(error).replace(' ', '_') if isinstance(error, claimable_ready.Incomplete) else 'rpc_or_internal',
             )
 
     def collect(self):
-        generation = self.generation
+        generation = self.current()
         if generation is None:
             return
-        epoch, started, timestamp, token, counts = generation
-        if (
-            epoch is not self.epoch
-            or time.monotonic() - started >= QUEUE_SAMPLE_FRESH_SECONDS
-            or self.leader.token != token
-            or not self.leader.is_current_holder()
-        ):
+        _, observed, census_at, _, counts = generation
+        timestamp = census_at
+        capacity = self.capacity
+        # Never combine a new census with a refresh capped for its predecessor.
+        # The census itself is also a complete count at its snapshot time.
+        totals = {}
+        if capacity is not None and capacity[0] is generation:
+            _, observed, timestamp, totals = capacity
+        if time.monotonic() - observed >= claimable_ready.CAPACITY_TTL:
             return
         scope = ['worker_release', 'namespace']
         ready = GaugeMetricFamily(
             'omi_batch_pipeline_claimable_ready_units',
-            'Due units reachable by batch pulls in the shadow snapshot',
+            'Reachable units at census plus positive per-priority ready growth',
             labels=[*scope, 'priority'],
         )
         excluded = GaugeMetricFamily(
@@ -333,16 +371,22 @@ class _ClaimableMetrics:
         )
         clock = GaugeMetricFamily(
             'omi_batch_pipeline_claimable_refreshed_at_seconds',
-            'Start of the last complete shadow snapshot',
+            'Start of the complete capacity sample backing the claimable estimate',
+            labels=scope,
+        )
+        census_clock = GaugeMetricFamily(
+            'omi_batch_pipeline_claimable_census_at_seconds',
+            'Start of the last complete gate census',
             labels=scope,
         )
         for priority in claimable_ready.PRIORITIES:
             labels = [*self.scope, LABELS[priority]]
-            ready.add_metric(labels, counts[priority].get(None, 0))
+            ready.add_metric(labels, generation.ready(priority, totals.get(priority, 0)))
             for reason in claimable_ready.REASONS:
                 excluded.add_metric([*labels, reason], counts[priority].get(reason, 0))
         clock.add_metric(list(self.scope), timestamp)
-        yield from (ready, excluded, clock)
+        census_clock.add_metric(list(self.scope), census_at)
+        yield from (ready, excluded, clock, census_clock)
 
 
 class QueueMetrics:
@@ -869,11 +913,18 @@ class QueueMetrics:
         uncapped = cap is None or (observed >= self._uncapped_due and self._uncapped_elected())
         # Older injected stores may expose only the age contract. Their absent
         # capacity clock stays never-observed, so no adapter can fabricate zero.
+        generation = self.claimable.current() if self.claimable is not None else None
         sampler = getattr(store, 'ready_for_capacity', None)
         if self.capacity_sampling and callable(sampler):
             try:
                 for priority in (Priority.FRESH, Priority.RECENT, Priority.DEEP):
-                    count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=cap)
+                    # Only the census holder needs headroom above parked stock.
+                    # Reuse the existing three aggregates. The original HPA gauge
+                    # stays capped below, even if this query sees more rows.
+                    limit = cap
+                    if not uncapped and generation is not None:
+                        limit += generation.excluded(priority)
+                    count = sampler(int(priority), now) if uncapped else sampler(int(priority), now, cap=limit)
                     if type(count) is not int or count < 0:
                         raise ValueError('nonnegative integer capacity count required')
                     capacity.append((priority, count))
@@ -900,6 +951,8 @@ class QueueMetrics:
                     self.ready_units_uncapped.labels(*labels).set(count)
             self.capacity_refreshed_at.labels(*self.scope).set(now)
             self._capacity_observed = observed
+            if generation is not None:
+                self.claimable.capacity = generation, observed, now, dict(capacity)
             if uncapped:
                 self._uncapped_observed = observed
                 self._uncapped_due = observed + READY_UNCAPPED_SAMPLE_SECONDS
