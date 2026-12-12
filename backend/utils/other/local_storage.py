@@ -24,6 +24,7 @@ from google.api_core.exceptions import PreconditionFailed
 from google.oauth2 import service_account
 
 if os.name == 'nt':
+    import errno
     import msvcrt
 
     def _lock_file(file) -> None:
@@ -32,10 +33,10 @@ if os.name == 'nt':
             try:
                 msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
                 return
-            except PermissionError:
-                # LK_LOCK retries for about ten seconds before reporting
-                # contention. Match flock's blocking behavior across that bound.
-                continue
+            except OSError as exc:
+                # Only LK_LOCK's exhausted retry window should keep waiting like flock.
+                if exc.errno != errno.EDEADLK:
+                    raise
 
 else:
     import fcntl

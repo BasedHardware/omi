@@ -1,4 +1,6 @@
+import errno
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -21,22 +23,21 @@ def _configure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 
 @pytest.mark.skipif(not hasattr(local_storage_module, 'msvcrt'), reason='Windows file locking only')
 def test_windows_file_lock_keeps_waiting_after_crt_retry_window(monkeypatch, tmp_path):
-    attempts = []
-
-    def lock(fd, mode, size):
-        attempts.append((fd, mode, size))
-        if len(attempts) == 1:
-            raise PermissionError(13, 'Permission denied')
-
-    monkeypatch.setattr(local_storage_module.msvcrt, 'locking', lock)
-    state = tmp_path / 'session-state'
-    state.write_text('{}', encoding='utf-8')
-
-    with state.open('r+') as file:
+    crt = local_storage_module.msvcrt
+    lock = Mock(side_effect=[OSError(errno.EDEADLK, 'CRT retry window exhausted'), None])
+    monkeypatch.setattr(crt, 'locking', lock)
+    with (tmp_path / 'session-state').open('w+') as file:
         local_storage_module._lock_file(file)
+        assert lock.call_args_list == [call(file.fileno(), crt.LK_LOCK, 1)] * 2
 
-    assert len(attempts) == 2
-    assert all(mode == local_storage_module.msvcrt.LK_LOCK and size == 1 for _, mode, size in attempts)
+
+@pytest.mark.skipif(not hasattr(local_storage_module, 'msvcrt'), reason='Windows file locking only')
+def test_windows_file_lock_propagates_permission_errors(monkeypatch, tmp_path):
+    lock = Mock(side_effect=[PermissionError(errno.EACCES, 'access denied'), None])
+    monkeypatch.setattr(local_storage_module.msvcrt, 'locking', lock)
+    with (tmp_path / 'session-state').open('w+') as file, pytest.raises(PermissionError):
+        local_storage_module._lock_file(file)
+    lock.assert_called_once()
 
 
 def test_local_storage_round_trip_and_http_url(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
