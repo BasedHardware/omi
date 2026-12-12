@@ -35,6 +35,11 @@ import {
   type ContextDeliveryCursor,
 } from "./context-snapshot.js";
 import { repairPersistedAgentSpawnJournals } from "./agent-spawn-journal.js";
+import {
+  AGENT_FALLBACK_STAMP_KEY,
+  runMetadataWithAgentFallback,
+  withoutAgentFallbackMetadata,
+} from "./agent-fallback.js";
 import { renderAttachmentsSection } from "./attachment-prompt.js";
 import {
   materializeExternalSurfaceRunJournal,
@@ -1136,7 +1141,10 @@ export class KernelCore {
         inputJson: JSON.stringify({
           prompt: input.prompt,
           producingTurnId: input.producingTurnId ?? null,
-          metadata: input.metadata ?? {},
+          // Fallback keys are kernel-owned: whatever a caller wrote under them is
+          // dropped, and only a stamp from spawnBackgroundAgent is shown.
+          metadata: runMetadataWithAgentFallback(input.metadata, input.agentFallback),
+          ...(input.agentFallback ? { [AGENT_FALLBACK_STAMP_KEY]: input.agentFallback } : {}),
           // The surface this run was admitted for, which is not always the one
           // its session was first registered under: one shell means main Chat
           // and the floating bar share a session. Recorded here because the
@@ -1988,7 +1996,7 @@ export class KernelCore {
         mode: childRunInput.mode ?? "ask",
         inputJson: JSON.stringify({
           prompt: childRunInput.prompt,
-          metadata: childRunInput.metadata ?? {},
+          metadata: withoutAgentFallbackMetadata(childRunInput.metadata),
           contextSnapshotVersion: contextSnapshot.version,
           contextSnapshotGeneration: contextSnapshot.snapshotGeneration,
           contextRendererFingerprint: contextSnapshot.rendererFingerprint,
