@@ -347,6 +347,7 @@ def _start_maintenance() -> None:
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
     # Automatic moves to monthly left open (a crash mid-move): finished whatever the test's rule says.
+    # The same timer tells the notifications job, which has no flag store, whether that rule is on.
     start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')
     # Sole dispatcher of conversation batch-purge obligations (deletes only arm them).
     start_background_task(

@@ -58,6 +58,8 @@ _NOT_YET = frozenset(
     }
 )
 RECONCILE_INTERVAL_SECONDS = 300
+# How long the published rule state stands without a new pass of the backend's timer.
+RULE_STATE_TTL_SECONDS = 3600
 
 # The store holds an active rule for the test. No IO beyond the cached flag snapshot.
 rule_active = auto_monthly_rule.active
@@ -169,12 +171,29 @@ def reconcile_interrupted(now: int) -> dict[str, int]:
     return outcomes
 
 
+def publish_rule_state() -> None:
+    """Tell the notifications job whether the rule is on: it holds the night's notices and has no flag store.
+
+    An absent rule is published as off, like an inactive one. Never raises.
+    """
+    try:
+        store.note_rule_state(auto_monthly_rule.active(), RULE_STATE_TTL_SECONDS)
+    except Exception as error:  # noqa: BLE001 - an unpublished state holds the notices back, it sends none
+        logger.error('auto monthly rule state not published error_type=%s', type(error).__name__)
+
+
+def timer_pass(now: int) -> dict[str, int]:
+    """One pass of the backend's timer: publish the rule state, then finish open attempts."""
+    publish_rule_state()
+    return reconcile_interrupted(now)
+
+
 async def reconcile_forever(interval_seconds: int = RECONCILE_INTERVAL_SECONDS) -> None:
-    """The backend's timer for ``reconcile_interrupted``. Independent of the rule and of Stripe events."""
+    """The backend's timer for ``timer_pass``. Independent of the rule and of Stripe events."""
     while True:
         await asyncio.sleep(interval_seconds)
         try:
-            await run_blocking(stripe_executor, reconcile_interrupted, int(time.time()))
+            await run_blocking(stripe_executor, timer_pass, int(time.time()))
         except Exception as error:  # noqa: BLE001 - the timer outlives a pass that could not be scheduled
             logger.error('auto monthly reconcile pass failed error_type=%s', type(error).__name__)
 
@@ -186,6 +205,7 @@ def _notice(uid: str, sub: dict, invoice: dict, rule_settings: auto_monthly.Sett
     time_zone = _time_zone(uid)
     if _is_night(time_zone, now):
         store.add_push(uid, invoice['id'], store.BEFORE, now)
+        publish_rule_state()  # the job sends this one only while the rule is published as on
         return 'notice_deferred'
     return push.deliver_notice(uid, invoice['id'], fields, time_zone, now)
 

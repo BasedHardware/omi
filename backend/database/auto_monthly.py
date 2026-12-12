@@ -39,6 +39,7 @@ _STARTED_KEY = 'auto_monthly:started'
 _MOVED_KEY = 'auto_monthly:moved'
 _STOPPED_KEY = 'auto_monthly:stopped'
 _SAFETY_OK_KEY = 'auto_monthly:safety_ok'
+_RULE_STATE_KEY = 'auto_monthly:rule_state'
 
 BEFORE, AFTER = 'before', 'after'
 
@@ -214,6 +215,17 @@ def safety_passed() -> bool:
 
 def note_safety_passed(at: int, ttl: int) -> None:
     redis_db.r.set(_SAFETY_OK_KEY, int(at), ex=int(ttl))
+
+
+def note_rule_state(active: bool, ttl: int) -> None:
+    """The backend tells the notifications job, which cannot read the flag store, whether the rule is on."""
+    redis_db.r.set(_RULE_STATE_KEY, 'on' if active else 'off', ex=int(ttl))
+
+
+def rule_state() -> Optional[bool]:
+    """True or False as the backend last published it; None when it published nothing within the hour."""
+    raw = redis_db.r.get(_RULE_STATE_KEY)
+    return None if raw is None else _text(raw) == 'on'
 
 
 def stop(reason: str, at: int) -> None:

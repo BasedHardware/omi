@@ -51,7 +51,9 @@ at `users/{uid}.paywall_tests.yearly_decline` on the first eligible decline so i
      Neither names Settings > Plan & Usage: a plan whose charge was declined is stored as Basic and has no
      Cancel there. Update opens Stripe's page (titled Manage Payment Method), where the live portal lets the
      customer cancel at period end; a scheduled cancel stops the move. A notice held for the night is dropped
-     if the rule is inactive or the safety stop is set by the time it is due.
+     if the rule is inactive (or gone) or the safety stop is set by the time it is due. The notifications job
+     that sends it has no flag store, so the backend's timer publishes the rule's state to Redis
+     (`auto_monthly:rule_state`, on or off, kept one hour); while nothing is published the notice waits unsent.
   3. When a later automatic Stripe attempt, number N or above, fails softly again at least 48 hours after a
      device accepted that push, the server charges the monthly price once. Paid: the unpaid yearly invoice is
      voided, the plan is stored at once the way the one-tap switch stores it (the webhook stays the second
@@ -98,16 +100,17 @@ the lock, `Subscription.modify` (monthly price, `billing_cycle_anchor=now`, `pro
   seen landed, closes the attempt. A read that fails, or a subscription not yet seen on the monthly price,
   leaves the attempt open with the invoice paused; nothing is resumed on a guess.
 - A resume that Stripe does not accept keeps the attempt open, so reconciliation tries again.
-- Reconciliation: a timer in the backend (`auto_monthly_reconcile`, every 5 minutes, one Redis sorted-set
-  read per tick) and every failed-payment event look at attempts open for more than 10 minutes. It runs
+- Reconciliation: a timer in the backend (`auto_monthly_reconcile`, every 5 minutes per instance: one Redis
+  write of the rule's state, one sorted-set read) and every failed-payment event look at attempts open for
+  more than 10 minutes. It runs
   whatever the rule says (inactive, absent, safety stop): a move that landed is voided, recorded, stored and
   confirmed; one that did not has its collection resumed. One attempt that raises does not stop the others.
   It runs in the backend and not in the notifications job, which has no Stripe key.
 - A void that fails is retried by the `invoice.paid` webhook, and the invoice stays paused meanwhile.
 
-Without a rule document the feature reads Redis twice and nothing else: the notifications job asks
-`EXISTS auto_monthly:pushes` once per pass, and the backend timer reads the open-attempt set every 5 minutes.
-The subscription endpoint and the webhook read nothing.
+Without a rule document the feature touches Redis in two places and nothing else: the notifications job asks
+`EXISTS auto_monthly:pushes` once per pass, and each backend instance's timer, every 5 minutes, writes the
+rule's state (off) and reads the open-attempt set. The subscription endpoint and the webhook read nothing.
 
 **Unit and exposure.** One account. Exposure is `$feature_flag_called` with
 `$feature_flag = yearly-decline-step-down` and `$feature_flag_response` = the arm, sent by the app when the

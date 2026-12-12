@@ -572,6 +572,7 @@ def test_a_notice_held_for_the_night_is_dropped_once_the_test_is_off(world, swit
         world.rule = None
     else:
         store.stop('refunds_disputes 2/40', NIGHT + HOUR)
+    runner.timer_pass(NIGHT + HOUR)  # the backend's timer tells the job, which has no flag store
 
     assert _run_job(world, NIGHT + 10 * HOUR) == {'test_off': 1}
 
@@ -579,11 +580,44 @@ def test_a_notice_held_for_the_night_is_dropped_once_the_test_is_off(world, swit
     assert 'notice_at' not in world.record() and world.record()['notice_failed'] == 'test_off'
 
 
+def test_a_held_notice_waits_while_the_backend_has_said_nothing_about_the_rule(world):
+    assert _fail(world, 4, NIGHT) == 'notice_deferred'
+    assert store.rule_state() is True  # published when the notice was queued
+    world.redis.delete('auto_monthly:rule_state')  # the backend's timer has been silent for an hour
+
+    assert _run_job(world, NIGHT + 10 * HOUR) == {'rule_unknown': 1}
+    assert world.pushes == [] and store.pushes_exist()  # neither sent on a guess nor lost
+
+    runner.timer_pass(NIGHT + 10 * HOUR)
+    assert _run_job(world, NIGHT + 10 * HOUR + 60) == {'notice_sent': 1}
+    assert [sent['title'] for sent in _sent(world)] == [NOTICE['title']]
+
+
+def test_the_backends_timer_publishes_the_rule_for_the_job(world):
+    runner.timer_pass(NOW)
+    assert store.rule_state() is True
+    world.rule_active = False
+    runner.timer_pass(NOW)
+    assert store.rule_state() is False
+    world.rule_active, world.rule = True, None
+    runner.timer_pass(NOW)
+    assert store.rule_state() is False  # no rule at all is off too
+
+
+def test_the_job_that_sends_held_pushes_never_loads_the_flag_store():
+    # The notifications job has no flag store settings: a rule read there would always say "off".
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(backend, 'utils', 'other', 'auto_monthly_pushes.py')) as source:
+        text = source.read()
+    assert 'omi_flags' not in text and 'auto_monthly_rule' not in text
+
+
 def test_a_charge_already_made_is_still_confirmed_once_the_test_is_off(world):
     _noticed(world)
     moved_at = NIGHT + 3 * DAY
     assert _fail(world, 5, moved_at) == am.PAID
     world.rule_active = False
+    runner.timer_pass(moved_at)
     assert _run_job(world, moved_at + 10 * HOUR)['moved_sent'] == 1
     assert _sent(world)[1] == MOVED
 

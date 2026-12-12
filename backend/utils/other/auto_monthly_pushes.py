@@ -7,9 +7,11 @@ deferred trial decline pass, sends it in the owner's 10:00 hour. Each pass reads
 EXISTS) and does nothing else while no marker waits; with no ``yearly-decline-step-down`` rule there
 never is one.
 
-The job has no Stripe secret and imports no Stripe code. An advance notice is sent only while the
-test is on (an active rule and no safety stop: a notice held for the night is dropped unsent once the
-test is switched off), the stored plan is still unpaid and the owner's newest recorded Stripe
+The job has no Stripe secret and no flag store, and imports no Stripe code. Whether the rule is on
+reaches it through Redis, published by the backend (utils/auto_monthly_runner.py). An advance notice is
+sent only while the test is on: a notice held for the night is dropped unsent once the rule is published
+inactive or the safety stop is set, and waits unsent while the backend has published nothing (it expires
+like any other). It is also sent only while the stored plan is still unpaid and the owner's newest recorded Stripe
 subscription state, when there is one newer than the marker, is still past_due on the same invoice
 with no cancel scheduled. The 48 hours before the move count from this send. A marker older than 20
 hours, or whose owner has no usable time zone, is dropped unsent: no notice, so no automatic move for
@@ -28,7 +30,6 @@ import database.notifications as notification_db
 import database.trial_decline_deferred_push as owner_states
 from config.plan_catalog import PAID_PLAN_IDS
 from utils import auto_monthly_push as push
-from utils import auto_monthly_rule
 from utils import payment_recovery_push as quiet
 from utils.executors import db_executor, run_blocking
 
@@ -75,10 +76,13 @@ def _drop(pending: store.PendingPush, reason: str) -> str:
 
 def consider(pending: store.PendingPush, now: datetime) -> str:
     """Decide and act for one waiting push. Returns the outcome; a sent or dropped marker is removed."""
-    if pending.kind == store.BEFORE and (not auto_monthly_rule.active() or store.stopped()):
+    rule_on = store.rule_state() if pending.kind == store.BEFORE else True
+    if pending.kind == store.BEFORE and (rule_on is False or store.stopped()):
         return _drop(pending, 'test_off')  # no notice after a kill switch or the safety stop
     if now.timestamp() - pending.created > MAX_PUSH_AGE_SECONDS:
         return _drop(pending, 'expired')
+    if rule_on is None:
+        return 'rule_unknown'  # the backend published nothing: not sent on a guess, asked again next pass
     user = notification_db.get_silent_device_user(pending.uid)
     if user is None:
         return _drop(pending, 'account_gone')
