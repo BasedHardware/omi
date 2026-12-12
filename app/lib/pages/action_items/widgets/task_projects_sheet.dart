@@ -5,7 +5,6 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
-import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -39,17 +38,6 @@ class _ProjectsState extends State<_Projects> {
   bool busy = false;
   bool loading = true;
   final details = <String, ProjectDetail>{};
-
-  Map<String, EntityRef>? _lastIndex;
-  List<EntityRef> _ordered = const [];
-  List<EntityRef> _projects() {
-    final index = widget.provider.projects;
-    if (!identical(index, _lastIndex)) {
-      _lastIndex = index;
-      _ordered = index.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    }
-    return _ordered;
-  }
 
   @override
   void initState() {
@@ -192,7 +180,7 @@ class _ProjectsState extends State<_Projects> {
     return ListenableBuilder(
         listenable: widget.provider,
         builder: (context, _) {
-          final projects = _projects();
+          final projects = widget.provider.orderedProjects;
           final canCreate =
               (tasks ?? widget.provider.actionItems).any((t) => t.workstreamId == null && !t.id.startsWith('temp_'));
           return CustomScrollView(slivers: [

@@ -995,7 +995,14 @@ class ActionItemsProvider extends ChangeNotifier {
 
   final TaskProjectsApi? _projectsApi;
   TaskProjectsApi get projectsApi => _projectsApi ?? TaskProjectsApi();
-  Map<String, EntityRef> projects = const {};
+  Map<String, EntityRef> _projects = const {};
+  Map<String, EntityRef> get projects => _projects;
+  List<EntityRef> orderedProjects = const [];
+  set projects(Map<String, EntityRef> next) {
+    _projects = next;
+    orderedProjects = next.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  }
+
   bool projectsFailed = false;
   int _projectRead = 0;
   Future<void>? _projectLoad;
