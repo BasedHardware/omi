@@ -13,7 +13,9 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AuthComponent extends StatefulWidget {
-  final VoidCallback onSignIn;
+  /// The host's own step after a sign-in. It answers true only once it accepted the account and
+  /// completed its Auth step. Nothing or false says the sign-in went no further.
+  final Function() onSignIn;
 
   /// Host tests cannot set [Platform.isIOS]; this renders the Apple button there.
   @visibleForTesting

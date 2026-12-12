@@ -433,13 +433,14 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     final page = _entryPage;
     final pages = <Widget>[
       AuthComponent(
+        // Answers true only when the account was accepted and the Auth step completed below.
         onSignIn: () async {
-          if (!mounted) return;
+          if (!mounted) return false;
           final deletion = await context.read<AuthenticationProvider>().checkAccountDeletion();
-          if (!context.mounted) return;
+          if (!context.mounted) return false;
           if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) {
             Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
-            return;
+            return false;
           }
           PlatformManager.instance.analytics.onboardingStepCompleted('Auth');
           context.read<HomeProvider>().setupHasSpeakerProfile();
@@ -460,6 +461,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
           } else {
             _enterSteps();
           }
+          return true;
         },
       ),
       AiConsentWidget(

@@ -24,6 +24,8 @@ import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -212,11 +214,15 @@ class AuthenticationProvider extends BaseProvider {
   /// is offered at all; the authoritative gate is server-side.
   bool get isLocalDevProfile => Env.profile == AppEnvironmentProfile.localDev;
 
+  /// Asks the local harness for a credential. Tests stand in for the harness here.
+  @visibleForTesting
+  Future<UserCredential?> requestLocalDevCredential() => AuthService.instance.signInWithLocalDevToken();
+
   Future<void> onLocalDevSignIn(Function() onSignIn) async {
     if (loading) return;
     setLoadingState(true);
     try {
-      final credential = await AuthService.instance.signInWithLocalDevToken();
+      final credential = await requestLocalDevCredential();
       if (credential != null && _hasFirebaseUser) {
         await _signIn(onSignIn, credential: credential, authProvider: 'local_dev');
       } else {
@@ -246,12 +252,22 @@ class AuthenticationProvider extends BaseProvider {
   // One Apple or Google sign-in at a time. `loading` cannot say this: these handlers never set it.
   bool _oauthSignInInFlight = false;
 
+  // The buttons come back when a handler returns, while the app's own step may still be running,
+  // so a second attempt can start then. Overlapping work is one sign-in: a group opens when an
+  // attempt starts with nothing pending, closes when every attempt and every step has settled,
+  // and sends at most one Sign In Completed. This only counts. It never holds a button.
+  int _oauthWorkPending = 0;
+  bool _oauthGroupCompleted = false;
+
   Future<void> _oneOAuthSignIn(Future<void> Function() attempt) async {
     if (_oauthSignInInFlight) return;
     _oauthSignInInFlight = true;
+    if (_oauthWorkPending == 0) _oauthGroupCompleted = false;
+    _oauthWorkPending++;
     try {
       await attempt();
     } finally {
+      _oauthWorkPending--;
       _oauthSignInInFlight = false;
     }
   }
@@ -265,7 +281,12 @@ class AuthenticationProvider extends BaseProvider {
       try {
         final credential = await requestGoogleCredential();
         if (credential != null && _hasFirebaseUser) {
-          await _signIn(onSignIn, credential: credential, authProvider: 'google');
+          await _signIn(
+            onSignIn,
+            credential: credential,
+            authProvider: 'google',
+            completion: SignInCompletedProvider.google,
+          );
         } else if (credential == null && googleUsesNativeSheet) {
           // The reader closed Google's sheet: nothing to say, the same as cancelling Apple (D2).
           PlatformManager.instance.analytics.signInFailed('google', cancelled: true);
@@ -309,7 +330,12 @@ class AuthenticationProvider extends BaseProvider {
       try {
         final credential = await requestAppleCredential();
         if (credential != null && _hasFirebaseUser) {
-          await _signIn(onSignIn, credential: credential, authProvider: 'apple');
+          await _signIn(
+            onSignIn,
+            credential: credential,
+            authProvider: 'apple',
+            completion: SignInCompletedProvider.apple,
+          );
         } else {
           PlatformManager.instance.analytics.signInFailed('apple', cancelled: true);
           AppSnackbar.showSnackbarError(
@@ -358,7 +384,14 @@ class AuthenticationProvider extends BaseProvider {
     }
   }
 
-  Future<void> _signIn(Function() onSignIn, {required UserCredential credential, required String authProvider}) async {
+  /// [completion] is set for Apple and Google only. Local development sign-in passes none and
+  /// runs none of the Sign In Completed code.
+  Future<void> _signIn(
+    Function() onSignIn, {
+    required UserCredential credential,
+    required String authProvider,
+    SignInCompletedProvider? completion,
+  }) async {
     final token = await _getIdToken();
 
     if (token == null) {
@@ -403,15 +436,7 @@ class AuthenticationProvider extends BaseProvider {
       }
       notifyListeners();
       final step = onSignIn();
-      // Sign In Completed is for an accepted account only, after the app's own step has finished.
-      // The step is not awaited here, so an error inside it lands where it always did.
-      if (!accepted) return;
-      final signedInUid = credential.user?.uid;
-      if (step is Future) {
-        unawaited(step.then((_) => _reportSignInCompleted(authProvider, signedInUid)));
-      } else {
-        _reportSignInCompleted(authProvider, signedInUid);
-      }
+      if (completion != null && accepted) _completeAfterStep(step, completion, credential.user?.uid);
     } else {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.authUnexpectedError ?? 'Unexpected error signing in, please try again',
@@ -419,13 +444,46 @@ class AuthenticationProvider extends BaseProvider {
     }
   }
 
-  /// Sends the completion only while the account this attempt signed in still owns the session,
-  /// under that account's analytics identity. The auth listeners bind the same uid, so a late one
-  /// changes nothing and an early one already did this.
-  void _reportSignInCompleted(String authProvider, String? signedInUid) {
-    if (signedInUid == null || _auth.currentUser?.uid != signedInUid) return;
-    PlatformManager.instance.analytics.bindIdentity(signedInUid);
-    reportSignInCompleted(authProvider);
+  /// Sign In Completed is for an accepted account whose sign-in the app's own step took all the
+  /// way: the step answers true, now or when its Future completes. Any other answer sends nothing.
+  /// The step is not awaited by the handler, so an error inside it lands where it always did.
+  void _completeAfterStep(Object? step, SignInCompletedProvider provider, String? signedInUid) {
+    if (signedInUid == null) return;
+    if (step is! Future) {
+      if (step == true) _reportSignInCompleted(provider, signedInUid);
+      return;
+    }
+    _oauthWorkPending++;
+    unawaited(
+      step.then((Object? done) {
+        if (done == true) _reportSignInCompleted(provider, signedInUid);
+      }).whenComplete(() => _oauthWorkPending--),
+    );
+  }
+
+  /// Sends the one completion of this group of attempts, under the account this attempt signed in
+  /// and only while that account still owns the session.
+  ///
+  /// Analytics moves to the account when a Firebase auth listener binds it. This never binds it
+  /// itself: a bind drops every event still queued, the same as on any account change. If the
+  /// listener has not come yet, the completion goes out right after it does.
+  void _reportSignInCompleted(SignInCompletedProvider provider, String signedInUid) {
+    bool send() {
+      if (_oauthGroupCompleted || _auth.currentUser?.uid != signedInUid) return true;
+      if (AnalyticsManager.currentIdentity != signedInUid) return false;
+      _oauthGroupCompleted = true;
+      const TypedEvents().emit(SignInCompleted(provider: provider));
+      return true;
+    }
+
+    if (send()) return;
+    late final VoidCallback onIdentity;
+    onIdentity = () {
+      AnalyticsManager.identityChanges.removeListener(onIdentity);
+      // The bind clears the queue right after it notifies, so send once it is done.
+      scheduleMicrotask(send);
+    };
+    AnalyticsManager.identityChanges.addListener(onIdentity);
   }
 
   static const termsOfServiceUrl = 'https://www.omi.me/pages/terms-of-service';
