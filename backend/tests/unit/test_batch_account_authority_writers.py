@@ -163,10 +163,6 @@ KNOWN_RAW = {
         1,
         'Existing Dream channel enrollment may provision a root. Commit observer covers it.',
     ),
-    ('utils/email/lifecycle.py', 'set_lifecycle_opted_out', 'users', 'set'): (
-        1,
-        'Email lifecycle opt-out may provision a root. Keep the existing opt-out path.',
-    ),
     ('scripts/canonical_apply_control_retry_emulator_test.py', '_cleanup', 'account_deletions', 'delete'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
