@@ -381,6 +381,11 @@ runs:
     - name: Set up gcloud
       uses: google-github-actions/setup-gcloud@v3
 
+    - name: Verify production all-targets deploy can write Listen slot A
+      if: ${{ inputs.runtime_env == 'prod' && inputs.deploy_targets == 'all' && inputs.integration_only != 'true' }}
+      shell: bash
+      run: python3 "$DEPLOY_CONTROL_SCRIPTS/verify_backend_release_vector.py" --preflight-listen-slot-a
+
     - name: Verify serving sync ledger fence mode before deploy
       shell: bash
       env:

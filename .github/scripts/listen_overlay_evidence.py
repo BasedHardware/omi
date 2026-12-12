@@ -237,7 +237,10 @@ def active_target(reader):
     require(len(matchers) == 1 and not matchers[0].get('routeRules'), 'listen_route')
     paths = {'/v3/listen', '/v4/listen', '/v4/web/listen'}
     rules = [row for row in matchers[0]['pathRules'] if paths.intersection(row['paths'])]
-    require(len(rules) == 1 and set(rules[0]['paths']) == paths and len(rules[0]['paths']) == len(paths)
+    # Keep these in sync with PATHS and RULE_PATHS in backend/scripts/listen_canary_routes.py.
+    reviewed_paths = paths | {'/v4/live-words'}
+    require(len(rules) == 1 and paths <= set(rules[0]['paths']) <= reviewed_paths
+            and len(rules[0]['paths']) == len(set(rules[0]['paths']))
             and not rules[0].get('urlRedirect')
             and 'weightedBackendServices' not in rules[0].get('routeAction', {})
             and rules[0].get('service') in ROUTE_TARGETS, 'listen_route')

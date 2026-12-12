@@ -22,7 +22,9 @@ spec.loader.exec_module(evidence)
 
 def test_evidence_resolves_the_live_slot_and_refuses_an_unfinished_rollout():
     service = next(url for url, target in evidence.ROUTE_TARGETS.items() if target == evidence.SLOT_B)
-    rule = {'paths': ['/v3/listen', '/v4/listen', '/v4/web/listen'], 'service': service}
+    from scripts.listen_canary_routes import RULE_PATHS
+
+    rule = {'paths': sorted(RULE_PATHS), 'service': service}
     route = {
         'name': 'custom-domains-49a4',
         'fingerprint': 'test',

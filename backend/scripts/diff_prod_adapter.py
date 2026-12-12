@@ -12,10 +12,8 @@ import yaml
 API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
 
 SLOT_B_PODS = 'pod=~"prod-omi-backend-listen-slot-b-.*"'
-SLOT_B_TRAFFIC = (
-    'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
-    '{backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"}'
-)
+LISTEN_REQUEST_COUNT = 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
+SLOT_B_TARGET = 'backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"'
 SLOT_B_LISTEN_RULES = (
     {
         'name': {'as': 'backend_listen_active_ws_connections_per_pod_slot_b'},
@@ -25,10 +23,10 @@ SLOT_B_LISTEN_RULES = (
     },
     {
         'name': {'as': 'backend_listen_requests_per_pod_slot_b'},
-        'seriesQuery': SLOT_B_TRAFFIC,
+        'seriesQuery': f'{LISTEN_REQUEST_COUNT}{{{SLOT_B_TARGET}}}',
         'metricsQuery': (
-            f'avg_over_time((sum({SLOT_B_TRAFFIC})'
-            '/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:])'
+            f'avg_over_time((sum({LISTEN_REQUEST_COUNT}{{{SLOT_B_TARGET},response_code="101"}})'
+            '/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:]) or vector(0)'
         ),
         'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
     },

@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from scripts.listen_canary_cloud import Cloud, JOURNAL, MAP, RELEASES, ROOT, ZONES, main, prepare_slot_b, recover
-from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, plan
+from scripts.listen_canary_routes import DISPLAY_PATHS, INCUMBENT, PATHS, SECOND_SLOT, plan
 from tests.unit.test_listen_canary_routes import snapshot
 
 
@@ -71,6 +71,22 @@ class TestListenCanaryCloud(TestCase):
             ):
                 prepare_slot_b()
             self.assertEqual(writes, [])
+
+    def test_split_display_route_refuses_dispatch_before_any_mutation(self):
+        live = snapshot()
+        live['pathMatchers'][0]['pathRules'][0]['paths'] = sorted(PATHS)
+        live['pathMatchers'][0]['pathRules'].append({'paths': sorted(DISPLAY_PATHS), 'service': INCUMBENT})
+        cloud = Cloud('gcr.io/based-hardware/backend@sha256:' + 'b' * 64, '42', 'test-token', [])
+        with (
+            patch('scripts.listen_canary_cloud.compute', return_value=live) as compute,
+            patch('scripts.listen_canary_cloud.kube') as kube,
+            patch('scripts.listen_canary_cloud.command') as command,
+            self.assertRaisesRegex(ValueError, 'separate Listen display route'),
+        ):
+            cloud.record_dispatch()
+        compute.assert_called_once_with(MAP)
+        kube.assert_not_called()
+        command.assert_not_called()
 
     def test_denied_readback_refuses_preparation_without_moving_the_route(self):
         cloud = Cloud('gcr.io/based-hardware/backend@sha256:' + 'b' * 64, '42', 'test-token', [])
