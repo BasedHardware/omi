@@ -32,31 +32,9 @@ func (s *Store) check(ctx context.Context, c apix.Call, memory, write bool) erro
 
 func (s *Store) createRows(ctx context.Context, c apix.Call, w devtail.Change) (doc, error) {
 	memory := w.Resource == "memories"
-	if memory {
-		if err := s.check(ctx, c, true, true); err != nil {
-			return nil, err
-		}
-	}
-	rows, err := s.prepare(ctx, c, w, memory)
+	rows, err := s.commitCreate(ctx, c, w)
 	if err != nil {
 		return nil, err
-	}
-	principal := c.Principal()
-	err = s.Docs.Fenced(ctx, c, principal.Tenant, func(tx *docstore.Tx) error {
-		if memory {
-			if e := authorize(tx, principal, true); e != nil {
-				return e
-			}
-		}
-		return insert(tx, principal.Tenant, w.Resource, rows)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(rows) > 0 {
-		if err = s.afterCreate(ctx, c, rows, memory); err != nil {
-			return nil, err
-		}
 	}
 	for i, row := range rows {
 		rows[i] = response(row, memory)
@@ -115,7 +93,7 @@ func response(d doc, memory bool) doc {
 	return project(d, "id description completed due_at completed_at conversation_id created_at updated_at")
 }
 
-func (s *Store) afterCreate(ctx context.Context, c apix.Call, rows []doc, memory bool) error {
+func (s *Store) afterCreate(ctx context.Context, c apix.Call, rows []doc, memory bool, op string) error {
 	if err := c.Err(); err != nil {
 		return err
 	}
@@ -126,14 +104,14 @@ func (s *Store) afterCreate(ctx context.Context, c apix.Call, rows []doc, memory
 			ids = append(ids, text(row["id"]))
 			public = public || row["visibility"] == "public"
 		}
-		return s.Memories.Capture(ctx, c, c.Operation("capture"), ids, public)
+		return s.Memories.Capture(ctx, c, op, ids, public)
 	}
 	if err := s.invalidate(ctx, c); err != nil {
 		return err
 	}
 	for _, row := range rows {
 		if row["due_at"] != nil {
-			if err := s.notify(ctx, c, row, false); err != nil {
+			if err := s.notify(ctx, c, row, op+"-"+text(row["id"])); err != nil {
 				return err
 			}
 		}
@@ -147,18 +125,15 @@ func (s *Store) invalidate(ctx context.Context, c apix.Call) error {
 	return err
 }
 
-func (s *Store) notify(ctx context.Context, c apix.Call, d doc, deleted bool) error {
+func (s *Store) notify(ctx context.Context, c apix.Call, d doc, operation string) error {
 	if err := c.Err(); err != nil {
 		return err
 	}
-	r := Reminder{ID: text(d["id"]), Completed: deleted || d["completed"] == true, Deleted: deleted}
-	if !deleted {
-		r.Description, r.Status = text(d["description"]), text(d["status"])
-		if t, ok := d["due_at"].(time.Time); ok {
-			r.Due = &t
-		}
+	r := Reminder{ID: text(d["id"]), Completed: d["completed"] == true, Description: text(d["description"]), Status: text(d["status"])}
+	if t, ok := d["due_at"].(time.Time); ok {
+		r.Due = &t
 	}
-	return s.Notifications.Sync(ctx, c, c.Operation("reminder-"+r.ID), r)
+	return s.Notifications.Sync(ctx, c, operation, r)
 }
 
 func (s *Store) edit(ctx context.Context, c apix.Call, w devtail.Change) (doc, error) {
@@ -167,6 +142,9 @@ func (s *Store) edit(ctx context.Context, c apix.Call, w devtail.Change) (doc, e
 		return nil, err
 	}
 	memory := w.Resource == "memories"
+	if !memory && w.Method == remove {
+		return s.deleteAction(ctx, c, ref, w.ID)
+	}
 	var result doc
 	now := s.Clock.Now().UTC()
 	principal := c.Principal()
@@ -195,7 +173,7 @@ func (s *Store) edit(ctx context.Context, c apix.Call, w devtail.Change) (doc, e
 		if err = s.invalidate(ctx, c); err != nil {
 			return nil, err
 		}
-		if err = s.notify(ctx, c, result, w.Method == remove); err != nil {
+		if err = s.notify(ctx, c, result, c.Operation("reminder-"+w.ID)); err != nil {
 			return nil, err
 		}
 	}
@@ -251,7 +229,7 @@ func (s *Store) prepare(ctx context.Context, c apix.Call, w devtail.Change, memo
 	rows := make([]doc, 0, len(w.Rows))
 	for i, input := range w.Rows {
 		row := maps.Clone(input)
-		now := s.Clock.Now().UTC()
+		now := s.Clock.Now().UTC().Truncate(time.Microsecond)
 		row["created_at"], row["updated_at"] = now, now
 		id := uuid.NewString()
 		if memory {
@@ -284,9 +262,6 @@ func editAction(tx *docstore.Tx, ref docstore.Ref, row doc, w devtail.Change, no
 	}
 	row["id"] = w.ID
 
-	if w.Method == remove {
-		return tx.Delete(ref)
-	}
 	patch := maps.Clone(w.Rows[0])
 	patch["updated_at"] = now
 	completion(patch, now)

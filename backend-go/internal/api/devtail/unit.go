@@ -4,6 +4,7 @@ package devtail
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -14,9 +15,9 @@ type Document = map[string]any
 
 // Change holds one validated mutation, including empty batches.
 type Change struct {
-	Resource, Method, ID string
-	Batch, Progress      bool
-	Rows                 []Document
+	Resource, Method, ID   string
+	Batch, Progress, Keyed bool
+	Rows                   []Document
 }
 
 // Search is the bounded query passed to the index adapter.
@@ -116,8 +117,16 @@ func (r resource) write(s Store, method, suffix string) apix.Route {
 		r.limit = "memories_batch"
 		r.max = 15
 	}
+	policy := r.policy(false, method != "DELETE" && !progress)
+	createsRows := method == "POST" && (r.name == "memories" || r.name == "action_items")
+	if createsRows {
+		policy.Headers = []string{"Idempotency-Key"}
+	}
 	decode := func(in apix.Input) (Change, *apix.Error) {
 		w := Change{Method: method, Resource: r.name, Batch: suffix == "/batch", Progress: progress}
+		if createsRows && in.Header != nil {
+			w.Keyed = strings.TrimSpace(in.Header("Idempotency-Key")) != ""
+		}
 		if method != "POST" {
 			w.ID = in.Path(r.id)
 		}
@@ -138,7 +147,7 @@ func (r resource) write(s Store, method, suffix string) apix.Route {
 		}
 		return apix.Output{Body: d}
 	}
-	return apix.Route{Method: method, Pattern: r.path + suffix, Policy: r.policy(false, method != "DELETE" && !progress), Handle: apix.Typed(decode, execute, encode)}
+	return apix.Route{Method: method, Pattern: r.path + suffix, Policy: policy, Handle: apix.Typed(decode, execute, encode)}
 }
 
 func (r resource) search(s Store, vector bool) apix.Route {
