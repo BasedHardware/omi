@@ -30,41 +30,13 @@ taken after this document was first written:
 Since P1 was withdrawn it no longer reports any Stripe import either: `validate_publishable_catalog` now checks
 open decisions and cost-accounting completeness only, so **M1 is the sole remaining publishable gap**.
 
-One consequence of the B1 sentinel ruling is load-bearing and easy to get wrong. The rule is narrow and
-deliberately so: **retiring the sentinel must not silently reinterpret configuration that is already
-deployed.** It says nothing about configuration nobody has deployed.
+The catalog supplies transcription seconds for both plan display and admission. Words and insights
+are usage statistics. Released clients still require their integer limit fields, where zero means unlimited.
+The typed catalog uses `None` for unlimited and treats finite zero as zero.
 
-Only the **Basic** family is bridged, via `_legacy_overlay` in `backend/utils/subscription.py`, which maps a
-legacy `0` to unlimited. That is because production actually ships
-`BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH=0` and `BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH=0` on the old
-meaning; reading those as a finite zero would hand every Free user a zero allowance. The Basic minutes overlay
-is bridged too — charts set `300`, so the zero branch is latent, but a deployed `0` there would make
-`has_transcription_credits` false for every Free user.
-
-**D2 (2026-09-09): no repository configuration declares a `BASIC_TIER_*` overlay any more, and no serving
-identity will carry one once the prod dispatch runs.** They were deleted from both backend-listen charts and
-both pusher charts, and the four Cloud Run services (`backend`, `backend-sync`, `backend-sync-backfill`,
-`backend-integration`) declare them as `forbidden_env` in `backend/deploy/runtime_env/_base.yaml`, which the
-runtime-env validator turns into a required `--remove-env-vars` entry in
-`.github/actions/deploy-backend-stack` / `sync-backfill-lifecycle` and an absence check against the live
-service. Scope of the claim, because it is easy to overstate: the nine serving identities are those eight plus
-Cloud Run `desktop-backend`, which is **not** in the `cloud_run.services` manifest (its manifest section has no
-`forbidden_env` support) and is therefore covered by evidence rather than by a gate — read live on
-2026-09-09, dev and prod, and it carries none of the four names, nor does any desktop router read a plan
-transcription limit. The six Cloud Run jobs are outside the manifest pin and have no reader.
-`backend/tests/unit/test_plan_quota_env_retirement.py` pins the rest, and is selected by an edit to any chart,
-either composite deploy action, or the runtime-env manifest (`backend/testing/workflow_contracts.json`). The `_legacy_overlay` bridge stays
-in code only until the prod dispatch has removed the deployed values (the live check proves it); delete the bridge
-with its tests in the follow-up, never before. Behaviour change on that dispatch: prod `GET /v1/users/me/subscription`
-stops advertising 600 free minutes and reports the catalog's 300, which the listen plane already enforced (P9 ruling).
-
-The **chat overlays** (`FREE/NEO/OPERATOR_CHAT_QUESTIONS_PER_MONTH`, `ARCHITECT_CHAT_COST_USD_PER_MONTH`) and
-the **Plus transcription overlay** are deliberately **not** bridged: no chart or deploy file sets any of them,
-so there is no deployed configuration to protect, and under David's ruling a finite `0` means zero. That is
-pinned by `TestChatLimitZeroSemantics` in `backend/tests/unit/test_overage_catalog.py`. If one of those vars is
-ever set to `0` in a deploy, bridge it first or the meaning inverts silently.
-
-The catalog's own values always use the typed representation. D2 deletes the overlays and this bridge together.
+The deployment manifest forbids retired Basic quota settings. The chart and workflow checks in
+`backend/tests/unit/test_plan_quota_env_retirement.py` also verify that stale Basic or Plus settings
+cannot change the advertised or enforced transcription allowance. Chat quotas remain independent.
 
 ## Why a repository catalog
 
