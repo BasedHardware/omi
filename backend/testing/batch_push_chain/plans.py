@@ -33,7 +33,11 @@ class Timing:
     directly, past that clamp.
 
     ``hold`` is how long a policy-held unit stays away. The scheduler never re-offers a refused unit
-    sooner than 30 s, so 30 s is the shortest a compressed world can use.
+    sooner than 30 s, so 30 s is the shortest a compressed world can use. The units behind the held
+    one pass it once they have waited out the head wait, so the hold has to outlast their own commit
+    by a margin that survives a loaded runner: a compressed world uses 90 s against a 10 s head wait,
+    because CI run 46809256962 attempt 1 saw a follower's commit slip past a 30 s hold on a loaded
+    runner and the held unit then logged first.
 
     Not scalable, real in every mode: the wake's settle delay (0.5 s) and busy retries (0.5, 1, 2, 4 s),
     the head-wait timer's margin (1 s), spread (0-2 s) and retries (2 s, 5 s), the pump's maintenance
@@ -104,7 +108,8 @@ PRODUCTION = Timing(
 COMPRESSED = Timing(
     name='compressed',
     head_wait=10.0,  # 60 s in production: 6x
-    hold=30,  # 180 s in production: 6x, and the scheduler's floor
+    hold=90,  # 180 s in production; 30 s is the scheduler's floor, but the held unit must outlast a
+    # loaded runner's delay of the followers behind it (CI run 46809256962 attempt 1 beat a 30 s hold)
     serving_tick=10,
     tick=2.0,  # 20 s in production: 10x
     recent_window=12,  # 120 s in production: 10x

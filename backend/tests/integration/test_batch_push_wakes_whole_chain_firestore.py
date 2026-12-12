@@ -46,7 +46,7 @@ killed with head-wait timers pending; no writing instance up while units commit;
 failing; duplicate, early and late wakes; the closing step of every upload failing once.
 
 Time. The default mode compresses what has a setting so the run fits the emulator-proofs job
-(``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 30 s,
+(``testing/batch_push_chain/plans.py`` lists every value): head wait 60 to 10 s, policy hold 180 to 90 s,
 serving pass every 20 to 2 s, newest-commits window 120 to 12 s, the scan pace 300 to 20 s, empty-lane
 back-off 10 to 2 s. ``PUSH_CHAIN_TIMINGS=production`` runs the same tests with production's
 values. In both modes the scenario worlds start once the arms' worlds have stopped (the arms are the only
@@ -331,6 +331,13 @@ def test_every_arm_stores_the_same_text_per_account(runs):
     ), counts['new']
 
 
+def held_units(arm: dict, account: str) -> tuple[dict, list[dict]]:
+    """The held account's head and the units behind it."""
+    units = [unit for unit in arm['rows']['units'] if unit['owner'].split('-', 2)[2] == account]
+    head = next(unit for unit in units if unit['role'] == 'head')
+    return head, [unit for unit in units if unit['role'] != 'head']
+
+
 def test_the_log_order_is_the_same_in_every_arm(runs):
     arms = got(runs, 'arms')
     late = {
@@ -344,9 +351,36 @@ def test_the_log_order_is_the_same_in_every_arm(runs):
         for account, positions in sorted(late[name].items()):
             kind = account.split('-')[0]
             if kind == 'held':
-                # The held unit returns long after the wait of the units behind it, in every arm: it alone is late.
-                if positions != [0]:
-                    problems.append(f'{name}/{account}: late units {positions}, expected the held unit only')
+                # The head is refused once by policy and returns after TIMING.hold; the units behind it
+                # are ready at once and pass it after the head wait. Which one the log records first is
+                # a race between that return and their own commit: a loaded runner can delay a follower
+                # past the return and the head then commits first (CI run 46809256962 attempt 1 did).
+                # Require only what is independent of the machine: the held unit is the only one that
+                # may be late, it really waited its hold, and when a follower did go first it used a
+                # sanctioned release, never a skip of a head about to return.
+                head, followers = held_units(arm, account)
+                others = [position for position in positions if position != 0]
+                if others:
+                    problems.append(f'{name}/{account}: units {others} were passed; only the held unit may be late')
+                head_seq = head.get('log_sequence')
+                for unit in followers:
+                    seq = unit.get('log_sequence')
+                    if seq is None or head_seq is None or seq > head_seq:
+                        continue  # it committed after the head returned: it followed the head, it did not pass it
+                    flags = set(unit['flags'])
+                    if not flags & {'head_wait_bypass', 'gone_head_skip'}:
+                        problems.append(f"{name}/{unit['sid']}: passed the held head without a sanctioned release")
+                    if 'head_wait_bypass' in flags and unit['committed_at'] - unit['ready_at'] < TIMING.head_wait - 0.5:
+                        problems.append(f"{name}/{unit['sid']}: passed the held head before the wait ended")
+                returned, admitted = head.get('ready_at'), head.get('admitted_at')
+                held_for = (
+                    returned - admitted
+                    if isinstance(returned, (int, float)) and isinstance(admitted, (int, float))
+                    else None
+                )
+                if held_for is None or held_for < TIMING.hold - 1:
+                    took = 'no stamped return' if held_for is None else f'{held_for:.1f} s'
+                    problems.append(f'{name}/{account}: the held unit returned after {took}, before its hold')
             elif kind == 'slow' and TIMING is COMPRESSED:
                 continue  # judged below: a 10 s wait is close to the 5 s retry on a loaded machine
             elif positions:
@@ -362,9 +396,13 @@ def test_the_log_order_is_the_same_in_every_arm(runs):
             if 'head_wait_bypass' in unit['flags'] and waited < TIMING.head_wait - 0.5:
                 problems.append(f"{name}/{unit['sid']}: passed its head after {waited:.1f} s, before the wait ended")
     if TIMING is PRODUCTION:
-        assert late['baseline'] == late['accounts'] == late['new'], late
+        # The held head's order is the race judged above from each arm's own log; the rest is fixed.
+        fixed = lambda marks: {account: value for account, value in marks.items() if not account.startswith('held')}
+        assert fixed(late['baseline']) == fixed(late['accounts']) == fixed(late['new']), late
     else:
-        same = lambda marks: {account: value for account, value in marks.items() if not account.startswith('slow')}
+        same = lambda marks: {
+            account: value for account, value in marks.items() if not account.startswith(('slow', 'held'))
+        }
         assert same(late['baseline']) == same(late['accounts']) == same(late['new'])
     assert not problems, '\n'.join(problems)
 
