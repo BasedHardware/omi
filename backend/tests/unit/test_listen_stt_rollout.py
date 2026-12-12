@@ -202,7 +202,7 @@ def _adapter_query_result(query, series):
     metric, matchers = parsed.groups()
     predicates = []
     for matcher in matchers.split(',') if matchers else []:
-        parsed_matcher = re.fullmatch(r'([a-zA-Z_][a-zA-Z0-9_]*)(!=|=)("[^"]*")', matcher)
+        parsed_matcher = re.fullmatch(r'([a-zA-Z_][a-zA-Z0-9_]*)(!=|=~|!~|=)("[^"]*")', matcher)
         assert parsed_matcher, f'Unsupported matcher: {matcher}'
         label, operator, value = parsed_matcher.groups()
         predicates.append((label, operator, json.loads(value)))
@@ -210,14 +210,16 @@ def _adapter_query_result(query, series):
         tuple(sorted(labels.items())): value
         for labels, value in series
         if labels['__name__'] == metric
-        and all(
-            (labels.get(label, '') == expected) if operator == '=' else (labels.get(label, '') != expected)
-            for label, operator, expected in predicates
-        )
+        and all(_label_matches(labels.get(label, ''), operator, expected) for label, operator, expected in predicates)
     }
     if average:
         return {(): sum(selected.values()) / len(selected)} if selected else {}
     return selected
+
+
+def _label_matches(actual, operator, expected):
+    matches = re.fullmatch(expected, actual) is not None if operator.endswith('~') else actual == expected
+    return not matches if operator.startswith('!') else matches
 
 
 @pytest.fixture
@@ -295,6 +297,31 @@ def test_adapter_queries_preserve_old_results_except_canaries(listen_adapter_ser
             assert new_result == old_result
         else:
             assert new_result != old_result
+
+
+def test_weighted_slot_b_websockets_feed_only_the_slot_b_hpa(listen_adapter_series):
+    adapter = yaml.safe_load(
+        (ROOT / 'backend/charts/monitoring/prometheus-adapter/prod_omi_prometheus_adapter.yaml').read_text()
+    )
+    metrics = {rule['name']['as']: rule for rule in adapter['rules']['external']}
+    slot_a = metrics['backend_listen_active_ws_connections_per_pod']
+    slot_b = metrics['backend_listen_active_ws_connections_per_pod_slot_b']
+    weighted_pod = {
+        '__name__': 'backend_listen_active_ws_connections',
+        'job': 'backend-listen-metrics',
+        'namespace': 'prod-omi-backend',
+        'pod': 'prod-omi-backend-listen-slot-b-abc',
+    }
+    series = [*listen_adapter_series, (weighted_pod, 1000)]
+    queries = (ROOT / 'backend/docs/runbooks/listen-stt-canary-queries.promql').read_text()
+
+    assert _adapter_query_result(slot_a['seriesQuery'], series) == _adapter_query_result(
+        slot_a['seriesQuery'], listen_adapter_series
+    )
+    assert _adapter_query_result(slot_a['metricsQuery'], series) == {(): 35}
+    assert _adapter_query_result(slot_b['seriesQuery'], series) == {tuple(sorted(weighted_pod.items())): 1000}
+    assert _adapter_query_result(slot_b['metricsQuery'], series) == {(): 1000}
+    assert slot_b['metricsQuery'] in queries
 
 
 @pytest.mark.parametrize('image', ['gcr.io/based-hardware/backend:latest', 'gcr.io/based-hardware/backend:abc1234'])
