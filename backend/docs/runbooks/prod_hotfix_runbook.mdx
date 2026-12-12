@@ -24,7 +24,7 @@ Dispatch [Deploy Backend to Cloud RUN](https://github.com/BasedHardware/omi/acti
 
 ## Choosing a production release SHA
 
-For `mode=deploy`, use the full SHA of an eligible `main` commit. Before approval and again after the final deploy approval, the workflow compares each targeted Cloud Run service with `origin/main`. It refuses a positive `FIRESTORE_READ_LEVERS` percentage that is now zero or absent, or a candidate that would undo an active `*_KILL_SWITCH`. This includes a positive code default overridden to zero on `main`. An existing image or eligibility bypass cannot override a stop. Integration-only canaries retain the serving environment and skip this source comparison.
+For `mode=deploy`, use the full SHA of an eligible `main` commit. Before approval and again after the final deploy approval, the workflow compares each targeted Cloud Run service with `origin/main`. It refuses a positive `FIRESTORE_READ_LEVERS` percentage that is now zero or absent, or a candidate that would undo an active `*_KILL_SWITCH`. This includes a positive code default overridden to zero on `main`. An existing image or eligibility bypass cannot override a stop. Serving-snapshot canaries retain live read levers and skip this source comparison. The release floor still applies.
 
 If refused, use the `origin/main` SHA in the run summary once eligible, or another eligible commit that includes the stop. Building an image alone does not deploy it. Traffic repair and split recovery still use the existing release floor.
 

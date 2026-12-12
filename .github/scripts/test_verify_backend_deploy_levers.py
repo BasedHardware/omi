@@ -144,10 +144,12 @@ class DeployGuardTest(unittest.TestCase):
         self.assertNotIn('environment', boundary)
         self.assertEqual(boundary['permissions'], {'contents': 'read'})
         checkout, guard_step = boundary['steps'][-2:]
+        pin = '0714c5198be8f0183c8fd7dd3810d53c91af17a4'
         for step in (checkout, guard_step):
             self.assertEqual(
                 step['if'],
-                "inputs.environment == 'prod' && inputs.mode == 'deploy' && steps.boundary.outputs.integration_only != 'true'",
+                "inputs.environment == 'prod' && inputs.mode == 'deploy' && steps.boundary.outputs.integration_only != 'true' "
+                + f"&& inputs.release_sha != '{pin}'",
             )
             self.assertFalse(step.get('continue-on-error'))
         self.assertEqual(checkout['with']['ref'], '${{ github.workflow_sha }}')
@@ -163,13 +165,21 @@ class DeployGuardTest(unittest.TestCase):
         self.assertEqual(dispatch['with']['ref'], '${{ github.workflow_sha }}')
         self.assertEqual(
             recheck['if'],
-            "inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true'",
+            "inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' "
+            + f"&& needs.firestore_readiness.outputs.admitted_sha != '{pin}'",
         )
         self.assertEqual(recheck['env']['DEPLOY_SHA'], '${{ needs.firestore_readiness.outputs.admitted_sha }}')
         self.assertEqual(recheck['env']['CLOUD_RUN_SERVICE'], guard_step['env']['CLOUD_RUN_SERVICE'])
         self.assertEqual(recheck['run'], guard_step['run'])
         self.assertFalse(recheck.get('continue-on-error'))
         self.assertEqual(composite['uses'], './.github/actions/deploy-backend-stack')
+        self.assertIn(
+            f"needs.firestore_readiness.outputs.admitted_sha == '{pin}'", composite['with']['integration_canary']
+        )
+        self.assertIn(
+            "needs.validate-production-boundary.outputs.integration_only == 'true'",
+            composite['with']['integration_canary'],
+        )
         for job in ('repair-traffic', 'recover-bound-split'):
             self.assertNotIn(SCRIPT.name, str(jobs[job]))
 
