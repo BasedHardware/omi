@@ -18,7 +18,8 @@ spec:
     spec:
       serviceAccountName: {{ .Release.Name }}
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 35
+      # Allow two 25s shutdown phases plus up to 3s to release claims.
+      terminationGracePeriodSeconds: 65
       securityContext:
         runAsNonRoot: true
         seccompProfile:

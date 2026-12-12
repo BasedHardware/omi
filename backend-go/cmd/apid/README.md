@@ -104,10 +104,17 @@ The optional CA bundle is mounted only during module download.
 
 Serving requires an explicit mode and allowlist. Set `REDIS_DB_HOST`,
 `REDIS_DB_PORT` and, if needed, `REDIS_DB_PASSWORD`. All units except
-desktop also require `FIRESTORE_PROJECT`. For emulation, use a loopback
+desktop also require `FIRESTORE_PROJECT`. For real Firestore in `based-hardware`,
+set `FIRESTORE_DATABASE_ID=omi-uc1`. Missing, default or unlisted databases
+fail startup. Other projects use the default database. For emulation, use a loopback
 `FIRESTORE_EMULATOR_HOST` and demo projects. Set `OMI_FLAGS_FIRESTORE_PROJECT`
 to enable live flags and optionally `OMI_FLAGS_FIRESTORE_DATABASE` to select
 the database. Desktop refuses provider credentials.
+
+`SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
+The default leaves two seconds for closing clients within a ten-second stop window.
+Readiness turns unavailable first. The ops listener stays up while API requests
+finish, then drains for at most two seconds within the same deadline.
 
 Review, chat sessions, conversations, folders, phone calls and screen frames
 require an `ENCRYPTION_SECRET` of at least 32 bytes. Use a disposable secret

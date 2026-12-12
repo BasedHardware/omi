@@ -103,6 +103,7 @@ const (
 	reasonStore         = "store_unavailable"
 	reasonMigrations    = "queue_migrations_required"
 	reasonTimeout       = "timeout"
+	reasonDrain         = "drain_failed"
 	reasonJob           = "job_failed"
 	reasonUnknown       = "unknown"
 )
