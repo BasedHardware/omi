@@ -26,8 +26,8 @@ from typing import Any, Mapping, Optional
 import stripe
 
 import database.auto_monthly as store
-import database.notifications as notification_db
 import database.users as users_db
+from database import notifications as notification_db
 from utils import auto_monthly, auto_monthly_push as push, billing_recovery, monthly_switch, omi_flags
 from utils import payment_recovery_push as quiet
 from utils.observability.fallback import record_fallback
@@ -51,8 +51,9 @@ def _invoice_subscription(invoice: Mapping[str, Any]) -> Optional[str]:
     return owner if isinstance(owner, str) else (owner or {}).get('id')
 
 
-def _decide(uid: str, sub: Mapping[str, Any], invoice: Mapping[str, Any]) -> auto_monthly.Decision:
-    return auto_monthly.decide(uid, sub, invoice, billing_recovery.payment_issue_from_stripe(uid, sub, invoice))
+def _decide(uid: str, sub: Mapping[str, Any], invoice: Mapping[str, Any], now: int) -> auto_monthly.Decision:
+    issue = billing_recovery.payment_issue_from_stripe(uid, sub, invoice)
+    return auto_monthly.decide(uid, sub, invoice, issue, now)
 
 
 def _read(subscription_id: str, invoice_id: str) -> tuple[dict, dict]:
@@ -108,7 +109,7 @@ def _move(uid: str, subscription_id: str, invoice_id: str, now: int) -> str:
     try:
         # Everything is decided again on what Stripe holds now, under the lock.
         sub, invoice = _read(subscription_id, invoice_id)
-        decision = _decide(uid, sub, invoice)
+        decision = _decide(uid, sub, invoice, now)
         if decision.arm != auto_monthly.AUTO_MONTHLY or decision.settings is None:
             return decision.reason if decision.arm is None else decision.arm
         record = store.record(uid, invoice_id)
@@ -172,7 +173,7 @@ def handle_payment_failed(event_invoice: Mapping[str, Any], now: Optional[int] =
         stored = users_db.get_user_subscription(uid)
         if stored is None or stored.stripe_subscription_id != subscription_id:
             return 'not_the_stored_subscription'
-        decision = _decide(uid, sub, invoice)
+        decision = _decide(uid, sub, invoice, now)
         if decision.arm != auto_monthly.AUTO_MONTHLY or decision.settings is None:
             return decision.reason if decision.arm is None else decision.arm
         if not store.record(uid, invoice_id):

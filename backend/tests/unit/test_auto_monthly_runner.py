@@ -16,6 +16,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import asyncio  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
+import time  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
 import pytest  # noqa: E402
@@ -173,6 +174,19 @@ def test_a_declined_first_charge_after_a_trial_moves_the_same_way(world):
     world.sub = trial_subscription()
     _noticed(world)
     assert _fail(world, 5, NOW + 3 * DAY) == am.PAID
+
+
+def test_the_trial_end_is_judged_by_the_handlers_clock_not_the_wall_clock(world):
+    """A Stripe test clock runs ahead of this machine: only the time the handler was given decides."""
+    ahead = int(time.time()) + 30 * DAY
+    world.sub = subscription(
+        trial_start=ahead - 5 * DAY,
+        trial_end=ahead - 2 * DAY,
+        start_date=ahead - 5 * DAY,
+        current_period_start=ahead - 2 * DAY,
+    )
+    assert _fail(world, 4, ahead - 3 * DAY) == 'trial'
+    assert _fail(world, 4, ahead) in ('notice_sent', 'notice_deferred')
 
 
 def test_an_attempt_inside_the_48_hours_waits_for_the_next_one(world):

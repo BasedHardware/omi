@@ -15236,6 +15236,19 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Vaše roční platba $yearly neprošla. $date nebo později vás převedeme na měsíční tarif za $monthly měsíčně. Aktualizujte kartu, chcete-li zůstat u ročního, nebo předplatné zrušte v $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Nyní máte měsíční tarif';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date bylo strženo $price a tarif se obnovuje měsíčně. Zrušit jej můžete v $settings. O vrácení peněz napište na $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Váš plán Omi nezačal. Aktualizujte kartu a zapněte ho.';
 
   @override

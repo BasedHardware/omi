@@ -15273,6 +15273,19 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Bayaran tahunan anda sebanyak $yearly tidak berjaya. Pada atau selepas $date kami akan memindahkan anda ke pelan bulanan pada harga $monthly sebulan. Kemas kini kad anda untuk kekal dengan pelan tahunan, atau batalkan di $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Anda kini menggunakan pelan bulanan';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Pada $date, $price telah dicaj dan pelan diperbaharui setiap bulan. Batalkan di $settings. Untuk bayaran balik, tulis kepada $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Pelan Omi anda tidak bermula. Kemas kini kad anda untuk menghidupkannya.';
 
   @override

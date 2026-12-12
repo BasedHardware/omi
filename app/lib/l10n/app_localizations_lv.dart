@@ -15270,6 +15270,19 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Jūsu gada maksājums $yearly neizdevās. $date vai vēlāk mēs pārcelsim jūs uz mēneša plānu par $monthly mēnesī. Atjauniniet karti, lai paliktu pie gada plāna, vai atceliet šeit: $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Tagad jums ir mēneša plāns';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date tika iekasēti $price, un plāns atjaunojas katru mēnesi. Atceliet šeit: $settings. Lai saņemtu atmaksu, rakstiet uz $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.';
 
   @override

@@ -15020,6 +15020,19 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return '$yearly 연간 결제가 완료되지 않았습니다. $date 이후에 월 $monthly의 월간 요금제로 전환됩니다. 연간 요금제를 유지하려면 카드를 업데이트하거나 $settings에서 취소하세요.';
+  }
+
+  @override
+  String get monthlyMoveTitle => '이제 월간 요금제를 이용 중입니다';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return '$date에 $price가 결제되었으며 매월 갱신됩니다. $settings에서 취소할 수 있습니다. 환불을 원하시면 $email로 문의하세요.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.';
 
   @override

@@ -18685,6 +18685,46 @@
             }
         }
     },
+    "paymentDeclinedAutoMonthlyMessage": "Your yearly payment of {yearly} did not go through. On or after {date} we will move you to the monthly plan at {monthly} a month. Update your card to stay yearly, or cancel in {settings}.",
+    "@paymentDeclinedAutoMonthlyMessage": {
+        "description": "Home row line under 'Your card was declined' when the server will move a declined yearly plan to monthly by itself. yearly = the yearly amount that failed, e.g. US$269.91; date = a short date such as Dec 12; monthly = the monthly price, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'",
+        "placeholders": {
+            "yearly": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "monthly": {
+                "type": "String"
+            },
+            "settings": {
+                "type": "String"
+            }
+        }
+    },
+    "monthlyMoveTitle": "You are now on the monthly plan",
+    "@monthlyMoveTitle": {
+        "description": "Home row title after the server moved a declined yearly plan to the monthly price by itself"
+    },
+    "monthlyMoveMessage": "On {date}, {price} was charged and it renews monthly. Cancel in {settings}. For a refund, write to {email}.",
+    "@monthlyMoveMessage": {
+        "description": "Home row line under 'You are now on the monthly plan'. date = a short date such as Dec 12; price = the monthly amount charged, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'; email = a support address",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            },
+            "settings": {
+                "type": "String"
+            },
+            "email": {
+                "type": "String"
+            }
+        }
+    },
     "trialChargeDeclinedMessage": "Your Omi plan did not start. Update your card to turn it on.",
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."

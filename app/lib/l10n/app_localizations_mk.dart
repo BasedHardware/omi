@@ -15300,6 +15300,19 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Вашето годишно плаќање од $yearly не помина. На $date или потоа ќе ве префрлиме на месечниот план за $monthly месечно. Ажурирајте ја картичката за да останете на годишниот, или откажете во $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Сега сте на месечниот план';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'На $date беа наплатени $price и планот се обновува месечно. Откажете во $settings. За враќање на парите, пишете на $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Вашиот Omi план не започна. Ажурирајте ја картичката за да го вклучите.';
 
   @override

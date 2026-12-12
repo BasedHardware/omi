@@ -80,8 +80,8 @@ advance push exists only in `auto_monthly` and can bring more of that arm back t
 **Events.** Server, all unsampled by the keep-list: `Subscription Auto Monthly Notice Sent {deferred}`,
 `Subscription Auto Monthly Paid {attempt}`, `Subscription Auto Monthly Declined {decline_class}`,
 `Subscription Auto Monthly Skipped {reason}` (`no_notice` counts accounts never charged for lack of an accepted
-notice). App: the existing payment row and monthly switch events; `Subscription Monthly Move Confirmed` when
-the confirmation row is shown.
+notice). App: the existing payment row and monthly switch events; the confirmation row sends no event of its
+own.
 
 **Primary metric.** Stripe revenue per exposed account at day 30 after exposure (paid invoices net of refunds),
 by `metadata.uid`.

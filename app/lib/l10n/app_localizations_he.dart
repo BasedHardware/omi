@@ -15126,6 +15126,19 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'התשלום השנתי שלך בסך $yearly לא עבר. ב-$date או לאחר מכן נעביר אותך לתוכנית החודשית במחיר $monthly לחודש. עדכן את הכרטיס כדי להישאר בתוכנית השנתית, או בטל ב-$settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'עברת לתוכנית החודשית';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'ב-$date חויבו $price והתוכנית מתחדשת מדי חודש. אפשר לבטל ב-$settings. לקבלת החזר, כתוב אל $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'התוכנית שלך ב-Omi לא התחילה. עדכן את הכרטיס כדי להפעיל אותה.';
 
   @override

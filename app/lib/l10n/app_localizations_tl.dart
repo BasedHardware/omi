@@ -15357,6 +15357,19 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Hindi natuloy ang taunang bayad mong $yearly. Sa $date o pagkatapos nito, ililipat ka namin sa buwanang plan sa halagang $monthly kada buwan. I-update ang card mo para manatili sa taunang plan, o mag-cancel sa $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Nasa buwanang plan ka na ngayon';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Noong $date, siningil ang $price at nagre-renew ito buwan-buwan. Mag-cancel sa $settings. Para sa refund, sumulat sa $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Hindi nagsimula ang iyong Omi plan. I-update ang iyong card para i-on ito.';
 
   @override

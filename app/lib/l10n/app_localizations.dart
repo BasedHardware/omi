@@ -26877,6 +26877,24 @@ abstract class AppLocalizations {
   /// **'Update it, or get {plan} back for {price} a month'**
   String paymentDeclinedMonthlyMessage(String plan, String price);
 
+  /// Home row line under 'Your card was declined' when the server will move a declined yearly plan to monthly by itself. yearly = the yearly amount that failed, e.g. US$269.91; date = a short date such as Dec 12; monthly = the monthly price, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'
+  ///
+  /// In en, this message translates to:
+  /// **'Your yearly payment of {yearly} did not go through. On or after {date} we will move you to the monthly plan at {monthly} a month. Update your card to stay yearly, or cancel in {settings}.'**
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings);
+
+  /// Home row title after the server moved a declined yearly plan to the monthly price by itself
+  ///
+  /// In en, this message translates to:
+  /// **'You are now on the monthly plan'**
+  String get monthlyMoveTitle;
+
+  /// Home row line under 'You are now on the monthly plan'. date = a short date such as Dec 12; price = the monthly amount charged, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'; email = a support address
+  ///
+  /// In en, this message translates to:
+  /// **'On {date}, {price} was charged and it renews monthly. Cancel in {settings}. For a refund, write to {email}.'**
+  String monthlyMoveMessage(String date, String price, String settings, String email);
+
   /// Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price.
   ///
   /// In en, this message translates to:

@@ -1,4 +1,5 @@
-// Home shows one prompt. After payment and recordings at risk on this phone come voice setup,
+// Home shows one prompt. After payment (a declined charge, then the confirmation of an automatic
+// move to monthly) and recordings at risk on this phone come voice setup,
 // the device guide, the new-owner offer, free minutes, a locked row in Today and Review. Connect
 // an Agent and the quiet-payer row fill an empty slot, after the switch-to-yearly row on its days.
 
@@ -11,6 +12,7 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
@@ -23,6 +25,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
 import 'package:omi/pages/home/widgets/home_agent_card.dart';
+import 'package:omi/pages/home/widgets/monthly_move_row.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
@@ -37,11 +40,22 @@ import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
 /// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
-enum HomePrompt { payment, phoneOnly, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
+enum HomePrompt {
+  payment,
+  monthlyMove,
+  phoneOnly,
+  voiceProfile,
+  deviceGuide,
+  newOwnerOffer,
+  freeMinutes,
+  lockedRow,
+  review,
+}
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
+  bool monthlyMove = false,
   bool phoneOnlyAlert = false,
   required bool voiceProfileMissing,
   bool deviceGuideDue = false,
@@ -51,6 +65,8 @@ HomePrompt? homePrompt({
   required bool reviewWaiting,
 }) {
   if (paymentIssue) return HomePrompt.payment;
+  // The server charged a new price by itself: said once, before anything else asks for attention.
+  if (monthlyMove) return HomePrompt.monthlyMove;
   // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
   // full phone pausing recording): it can be lost, so it goes before every other prompt.
   if (phoneOnlyAlert) return HomePrompt.phoneOnly;
@@ -187,6 +203,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ));
     final uid = SharedPreferencesUtil().uid;
     if (_setup?.uid != uid) _setup = uid.isEmpty ? null : HomeSetupReminder(uid);
+    final moved = context.select<UsageProvider?, MonthlyMove?>(
+        (u) => u?.showSubscriptionUI == true ? u?.subscription?.monthlyMove : null);
     final setup = _setup;
     final voice = context.select<HomeProvider?, bool?>((h) {
       if (!deviceReady || h == null || h.isLoading || !h.speakerProfileKnown) return null;
@@ -209,6 +227,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
     final prompt = homePrompt(
       paymentIssue: payment,
+      monthlyMove: monthlyMoveDue(moved, uid),
       phoneOnlyAlert: phoneOnly != null,
       voiceProfileMissing: voiceMissing,
       deviceGuideDue: guide != null,
@@ -229,6 +248,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
+      HomePrompt.monthlyMove => MonthlyMoveRow(move: moved!, onAnswered: () => setState(() {})),
       HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
       HomePrompt.voiceProfile => HomePromptCardRow(
           key: const ValueKey('home-voice-setup'),
