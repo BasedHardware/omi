@@ -239,6 +239,8 @@ env:
 
 jobs:
   validate-production-boundary:
+    permissions:
+      contents: read
     outputs:
       integration_only: ${{ steps.boundary.outputs.integration_only }}
       integration_image: ${{ steps.boundary.outputs.integration_image }}
@@ -440,6 +442,31 @@ jobs:
           printf 'integration_only=%s\nintegration_image=%s\npost_wrap_guard=%s\nrollback_revision=%s\nregistered_max_instances=%s\n' \
             "$INTEGRATION_ONLY" "$INTEGRATION_IMAGE" "$POST_WRAP_GUARD" "$ROLLBACK_REVISION" "$REGISTERED_MAX_INSTANCES" >> "$GITHUB_OUTPUT"
 
+      # Only materialize the trusted guard. Fetch both manifests as Git blobs,
+      # without checking out candidate code or downloading the full history.
+      - name: Checkout immutable deploy lever guard
+        if: inputs.environment == 'prod' && inputs.mode == 'deploy'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          sparse-checkout: /.github/scripts/verify_backend_deploy_levers.py
+          sparse-checkout-cone-mode: false
+
+      - name: Reject stopped production levers before approval
+        if: inputs.environment == 'prod' && inputs.mode == 'deploy'
+        env:
+          DEPLOY_SHA: ${{ github.event.inputs.release_sha }}
+          CLOUD_RUN_SERVICE: ${{ github.event.inputs.cloud_run_service || 'all' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ || "$DEPLOY_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            echo '::error::release_sha must be a full lowercase commit SHA from main.'
+            exit 1
+          fi
+          git fetch --no-tags --depth=1 --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main "$DEPLOY_SHA"
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+          python3 .github/scripts/verify_backend_deploy_levers.py --sha "$DEPLOY_SHA" --service "$CLOUD_RUN_SERVICE"
+
   repair-traffic:
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -578,6 +605,9 @@ jobs:
       - name: Verify exact admitted main source
         id: admitted_source
         env:
+          WORKFLOW_CONTROL_SHA: ${{ github.workflow_sha }}
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          CLOUD_RUN_SERVICE: ${{ github.event.inputs.cloud_run_service || 'all' }}
           DEPLOY_SHA: ${{ github.event.inputs.release_sha }}
           RELEASE_BRANCH: ${{ inputs.release_branch }}
           WORKFLOW_MODE: ${{ inputs.mode }}
@@ -622,6 +652,12 @@ jobs:
           fi
 
           python3 .github/scripts/verify_backend_release_floor.py --sha "$DEPLOY_SHA"
+          # A stop can land while the run waits for production approval.
+          if [[ "$WORKFLOW_MODE" == deploy && "$DEPLOY_ENVIRONMENT" == prod ]]; then
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+            git show "$WORKFLOW_CONTROL_SHA:.github/scripts/verify_backend_deploy_levers.py" |
+              python3 - --sha "$DEPLOY_SHA" --service "$CLOUD_RUN_SERVICE"
+          fi
 
           if [[ "${SKIP_PROOF:-false}" == "true" ]]; then
             if [[ "$BREAK_GLASS_CONFIRM" != "deploy-without-proof" ]]; then
