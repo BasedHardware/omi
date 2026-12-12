@@ -17345,4 +17345,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Ezt kapod az Omi Próval.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'A hanganyagod el van mentve ezen a telefonon. Az Omi továbbra is megpróbálja automatikusan feltölteni.';
+
+  @override
+  String get syncBackupChecking => 'Az Omi ellenőrzi, hogy a szerver megkapta-e az élőben rögzített összes hangot.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ez törli a felvétel összes $count hangfájlját.';
+  }
 }

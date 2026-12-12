@@ -17378,4 +17378,16 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Això és el que obtens amb Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'El vostre àudio està desat en aquest telèfon. Omi seguirà intentant pujar-lo automàticament.';
+
+  @override
+  String get syncBackupChecking => 'Omi està comprovant si el servidor ha rebut tot l\'àudio enregistrat en directe.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Això eliminarà tots els $count fitxers d\'àudio d\'aquesta gravació.';
+  }
 }

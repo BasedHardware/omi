@@ -12678,5 +12678,8 @@
     "deviceCalendarSynced": "היומן סונכרן",
     "paywallTrialMonthlyNoTrial": "ללא תקופת ניסיון חינם",
     "paywallTrialChargedToday": "{price}, החיוב היום",
-    "paywallPlanHeadline": "זה מה שמקבלים עם Omi Pro."
+    "paywallPlanHeadline": "זה מה שמקבלים עם Omi Pro.",
+    "syncWaitingAutoRetry": "האודיו שלך נשמר בטלפון הזה. Omi ימשיך לנסות להעלות אותו באופן אוטומטי.",
+    "syncBackupChecking": "Omi בודק אם השרת קיבל את כל האודיו שהוקלט בשידור חי.",
+    "syncDeleteWholeRecording": "פעולה זו תמחק את כל {count} קובצי האודיו בהקלטה הזו."
 }

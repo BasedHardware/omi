@@ -5172,5 +5172,8 @@
     "deviceCalendarSynced": "Kalenteri synkronoitu",
     "paywallTrialMonthlyNoTrial": "Ei ilmaista kokeilua",
     "paywallTrialChargedToday": "{price}, veloitetaan tänään",
-    "paywallPlanHeadline": "Tämän saat Omi Prolla."
+    "paywallPlanHeadline": "Tämän saat Omi Prolla.",
+    "syncWaitingAutoRetry": "Äänesi on tallennettu tähän puhelimeen. Omi yrittää edelleen ladata sen automaattisesti.",
+    "syncBackupChecking": "Omi tarkistaa, onko palvelin vastaanottanut kaikki livenä tallennetut äänet.",
+    "syncDeleteWholeRecording": "Tämä poistaa tämän tallenteen kaikki {count} äänitiedostoa."
 }

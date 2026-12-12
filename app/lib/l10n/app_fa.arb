@@ -12678,5 +12678,8 @@
     "deviceCalendarSynced": "تقویم همگام‌سازی شد",
     "paywallTrialMonthlyNoTrial": "بدون دوره آزمایشی رایگان",
     "paywallTrialChargedToday": "{price}، امروز کسر می‌شود",
-    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید."
+    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید.",
+    "syncWaitingAutoRetry": "صدای شما روی این گوشی ذخیره شده است. Omi تلاش برای بارگذاری خودکار آن را ادامه می‌دهد.",
+    "syncBackupChecking": "Omi در حال بررسی این است که آیا سرور تمام صداهای ضبط‌شده به‌صورت زنده را دریافت کرده است.",
+    "syncDeleteWholeRecording": "این عمل تمام {count} فایل صوتی این ضبط را حذف می‌کند."
 }
