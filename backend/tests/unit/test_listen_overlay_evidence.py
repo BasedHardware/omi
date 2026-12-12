@@ -57,8 +57,12 @@ def indexed(doc):
     return evidence.documents(yaml.safe_dump(doc))
 
 
-@pytest.mark.parametrize('rollback', [False, True])
-@pytest.mark.parametrize('fault', [None, 'admission', 'sibling', 'reconnect', 'ambiguous'])
+@pytest.mark.parametrize(
+    ('rollback', 'fault'),
+    [(rollback, fault) for rollback in (False, True)
+     for fault in (None, 'admission', 'sibling', 'reconnect', 'ambiguous')]
+    + [(True, 'reversed'), (False, 'reconnect-ancestry'), (False, 'reconnect-drift')],
+)
 def test_image_only_reference_render_and_server_dry_run(rollback, fault):
     old = 'gcr.io/based-hardware/backend:96f0631'
     new = 'gcr.io/based-hardware/backend:6790e95'
@@ -69,7 +73,7 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
     primary['env'] += [
         {'name': 'SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'value': 'false'},
     ]
-    if fault == 'reconnect':
+    if fault in {'reconnect', 'reconnect-ancestry', 'reconnect-drift'}:
         primary['env'].append({'name': 'LISTEN_BATCH_RECONNECT_ENABLED', 'value': 'true'})
     if fault == 'ambiguous':
         installed['spec']['template']['spec']['initContainers'][0]['image'] = old
@@ -77,6 +81,8 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
     target = next(iter(indexed(installed)))
     live = copy.deepcopy(installed)
     live['spec']['template']['spec']['containers'][0]['image'] = before
+    if fault == 'reconnect-drift':
+        live['spec']['template']['spec']['containers'][0]['env'][-1]['value'] = 'false'
     admitted = copy.deepcopy(live)
     admitted['spec']['template']['spec']['containers'][0]['image'] = after
     if fault == 'admission':
@@ -89,6 +95,11 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
             calls.append(argv)
             if argv[0] == 'helm':
                 return raw.encode()
+            if argv[0] == 'git':
+                assert argv[3:] == ['merge-base', '--is-ancestor', evidence.RECONNECT_ACTIVATION, 'b' * 40]
+                if fault == 'reconnect-ancestry':
+                    raise evidence.Refused('read_failed')
+                return b''
             assert argv[-1] == '--dry-run=server'
             return json.dumps(admitted).encode()
 
@@ -102,8 +113,14 @@ def test_image_only_reference_render_and_server_dry_run(rollback, fault):
 
     with patch.object(evidence, 'release_revision', return_value=936):
         if fault:
-            with pytest.raises(evidence.Refused):
-                evidence.image_only_plan(Reader(), 936, before, after)
+            forward_source = 'b' * 40 if fault in {'reversed', 'reconnect-ancestry', 'reconnect-drift'} else None
+            reasons = {
+                'reversed': 'image_only_predecessor',
+                'reconnect-ancestry': 'image_only_reconnect_ancestry',
+                'reconnect-drift': 'reference_live_env_drift',
+            }
+            with pytest.raises(evidence.Refused, match=reasons.get(fault)):
+                evidence.image_only_plan(Reader(), 936, before, after, forward_source=forward_source)
             return
         command, _, desired, _, proof = evidence.image_only_plan(Reader(), 936, before, after)
     assert len(calls) == 2 and calls[-1] == [*command, '--dry-run=server']
@@ -895,6 +912,9 @@ def test_ordinary_image_only_apply_binds_observed_revision_and_digests(fault):
     source, candidate, control = 'a' * 40, 'b' * 40, 'd' * 40
     initial = deployment()
     initial['spec']['template']['spec']['containers'][0].update(name='backend-listen', image=old)
+    initial['spec']['template']['spec']['containers'][0]['env'].append(
+        {'name': 'LISTEN_BATCH_RECONNECT_ENABLED', 'value': 'true'},
+    )
     stored = copy.deepcopy(initial)
     target = next(iter(indexed(initial)))
 
@@ -947,7 +967,7 @@ def test_ordinary_image_only_apply_binds_observed_revision_and_digests(fault):
     ), patch.object(evidence.time, 'gmtime') as clock:
         clock.return_value.tm_hour = 14 if fault == 'peak' else 22
         # The evidence receipt's proof, produced by the same plan.
-        _, _, _, _, proof = evidence.image_only_plan(reader, 936, old, image)
+        _, _, _, _, proof = evidence.image_only_plan(reader, 936, old, image, forward_source=source)
         assert set(proof) == evidence.ORDINARY_PROOF and (proof['before'], proof['after']) == (old, image)
         if fault == 'proof':
             proof['after_manifest_sha256'] = '0' * 64
@@ -987,6 +1007,7 @@ def test_ordinary_image_only_apply_binds_observed_revision_and_digests(fault):
     git = [args[3:] for args in reader.commands if args[0] == 'git']
     assert ['merge-base', '--is-ancestor', source, candidate] in git
     assert ['merge-base', '--is-ancestor', candidate, control] in git
+    assert git.count(['merge-base', '--is-ancestor', evidence.RECONNECT_ACTIVATION, source]) == 2
     for required in evidence.REQUIRED_LISTEN_ANCESTORS:
         assert ['merge-base', '--is-ancestor', required, source] in git
 
