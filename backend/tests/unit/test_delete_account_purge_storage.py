@@ -252,6 +252,20 @@ def test_gcs_failure_blocks_firestore_wipe(users_service):
     m["delete_user_data"].assert_not_called()
 
 
+def test_speech_profile_duration_failure_blocks_wipe_completion(users_service):
+    patchers, collaborators = _purge_patches(users_service)
+    try:
+        with patch.object(
+            users_service.redis_db, 'delete_speech_profile_duration', side_effect=RuntimeError('cache unavailable')
+        ) as delete_duration:
+            assert users_service.background_wipe_user_data('uid1') is False
+            delete_duration.assert_called_once_with('uid1')
+        collaborators['delete_user_data'].assert_not_called()
+        collaborators['mark_user_deletion_wipe_completed'].assert_not_called()
+    finally:
+        _stop(patchers)
+
+
 def test_enumeration_failure_is_isolated(users_service):
     patchers, m = _purge_patches(users_service, get_conversation_ids={"side_effect": Exception("firestore read error")})
     try:

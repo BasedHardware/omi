@@ -16,7 +16,7 @@ from typing import Any, Callable, Literal, NotRequired, TypedDict, cast
 
 from firebase_admin import auth as firebase_auth
 
-from database import speaker_evidence_verification, vector_db
+from database import redis_db, speaker_evidence_verification, vector_db
 from database.sync_jobs import renew_job_run_lock
 from database import _client as database_client
 from database.legal_holds import (
@@ -229,6 +229,12 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
             result['operational_hold_blocked'] = True
         else:
             logger.error(f'delete_account purge owner storage failed for {uid}: {sanitize(str(e))}')
+
+    try:
+        redis_db.delete_speech_profile_duration(uid)
+    except Exception as e:
+        record_failure('required_failures', 'speech_profile_duration', e)
+        logger.error(f'delete_account purge speech profile duration failed for {uid}: {sanitize(str(e))}')
 
     try:
         # Firestore metadata is removed by the recursive user wipe below, but

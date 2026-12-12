@@ -1430,6 +1430,11 @@ def set_speech_profile_duration(uid: str, duration: float) -> None:
     _cache_set_fail_open(f'users:{uid}:speech_profile_duration', str(duration), None)
 
 
+def delete_speech_profile_duration(uid: str) -> None:
+    """Erase the cached duration; account wipe must retry a failed delete."""
+    r.delete(f'users:{uid}:speech_profile_duration')
+
+
 @try_catch_decorator
 def get_speech_profile_duration(uid: str) -> Optional[float]:
     """Read the cached speech profile duration in seconds (0.0 if unset; None if
