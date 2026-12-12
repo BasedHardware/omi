@@ -360,16 +360,16 @@ a broken chain, an incomplete read or lease loss leaves the series unavailable.
 The adapter matches the three classes and clock from the same source before
 deduplication. The live HPA continues to use the existing capacity signals.
 
-Production values hold a twelve-worker on-demand GPU floor (2026-12-01; six
-from 11-20, four from 11-01, three before) so batch keeps GPUs through vendor
-outages and L4 stockouts and starts the weekday peak with its nodes standing;
-the node pool minimum matches it and workers roll in place with
-`maxSurge: 0`. Twelve is also the pool's current maximum (it was lowered after
-the 3 -> 16 step described below), so the HPA may ask for up to 16 but the
-fleet stays at twelve until the operator raises that maximum; the step to
-make the ceiling reachable today is 12 -> 16 or higher. See `docs/runbooks/batch-vendor-routing-capacity.md`.
+Production values hold a six-worker on-demand GPU floor (David, 2026-11-20;
+four from 11-01, three before) so batch keeps GPUs through vendor outages and
+L4 stockouts; the node pool minimum matches it and workers roll in place with
+`maxSurge: 0`. A floor of twelve (2026-12-01, so the weekday peak starts with
+its nodes standing) was committed but never applied, and the owner set the
+floor back to six on 2026-12-09 on cost. Twelve is the pool's current maximum
+(it was lowered after the 3 -> 16 step described below), so the fleet cannot
+grow past twelve until the operator raises that maximum. See `docs/runbooks/batch-vendor-routing-capacity.md`.
 The qualified cutover shape (lead f05065, 10-28) is a single OD-pinned HPA,
-now at min12/max16: every replica pins to
+now at floor 6 with a ceiling target of 24: every replica pins to
 `batch-pipeline-pool`, so the guaranteed floor and scale-out never depend on
 Spot (persistent L4 Spot stockout; Spot L4 bills above on-demand). The latent
 balanced-pool machinery stays available for non-production explicit-budget
@@ -395,8 +395,8 @@ starved 35 minutes in the existing 24h replay. At the historical 4/16 bounds,
 the replacement had 3h fixture mean/max 4.34/5 with zero hot minutes and 24h
 mean/max 6.37/15 with zero starvation and backlog dominance. The historical
 current-volume step model had a worst wait of 3.35 minutes and caught up in
-10 minutes. The 3h fixture has mean/max 6.0/6 at the earlier 6/16 bounds and
-12.0/12 at the production floor of 12 with either ceiling (12, or the target 24), with zero hot minutes. These are fixture/model results, not production throughput or
+10 minutes. The 3h fixture has mean/max 6.0/6 at the production floor of 6 with either
+ceiling (12, or the target 24) and 12.0/12 at a floor of 12, with zero hot minutes. These are fixture/model results, not production throughput or
 p95 qualification. The [search frontier](batch-pipeline-hpa-frontier.md) records
 the grid, rejected candidates, model limitations, and reproducible command.
 
@@ -407,13 +407,13 @@ volume, watch one shed cycle plus 24h, and decide capacity before streaming
 retirement raises batch volume. Keep the 1800s stabilization and one pod per
 600s stockout policy; the older replay does not faithfully enforce that period.
 The chain metric and adapter stay unchanged. Kill switch: restore targets
-32/0.5 with the same floor of 12, the same ceiling (target 24; 12 until applied) and downscale policy, or roll back the Helm
+32/0.5 with the same floor of 6, the same ceiling (target 24; 12 until applied) and downscale policy, or roll back the Helm
 release after checking its saved values/image. No new environment setting.
 
 For this HPA retune's regression, the lead restores targets 32/0.5 with the HPA
-on, the floor of 12, the ceiling unchanged (target 24; 12 until applied) and the existing downscale policy. For a separate whole-worker
+on, the floor of 6, the ceiling unchanged (target 24; 12 until applied) and the existing downscale policy. For a separate whole-worker
 qualification failure, the lead restores the privately captured known-good
-image/runtime bindings while preserving the production floor of twelve Ready
+image/runtime bindings while preserving the production floor of six Ready
 on-demand workers. Capture release values/manifest before either operation;
 keep the image pinned and the 1500s SIGTERM drain intact. Verify the single OD
 deployment/image, HPA budget and count classes. Production has no Spot companion.
