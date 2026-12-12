@@ -78,7 +78,8 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 func custodyEnv(extra map[string]string) map[string]string {
 	values := map[string]string{
 		"PUSHD_CUSTODY": "live", "BUCKET_PRIVATE_CLOUD_SYNC": "private",
-		"ENCRYPTION_SECRET": "0123456789abcdef0123456789abcdef",
+		"ENCRYPTION_SECRET":      "0123456789abcdef0123456789abcdef",
+		producerProofCoverageKey: "pusher,pushd",
 	}
 	maps.Copy(values, extra)
 	return values
