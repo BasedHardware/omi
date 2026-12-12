@@ -1,4 +1,5 @@
 // Resolves Omi's enrollment gates and splits each enrolled account independently for PostHog.
+// PostHog records exposures and does not assign participants.
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';

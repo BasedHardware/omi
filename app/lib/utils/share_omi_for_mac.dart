@@ -17,7 +17,7 @@ Future<bool> shareOmiForMac(BuildContext context, {GlobalKey? anchorKey}) async 
     ));
     return true;
   } catch (_) {
-    if (context.mounted) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    if (context.mounted) OmiFeedback.error(context, context.l10n.wrappedFailedToShare);
     return false;
   }
 }

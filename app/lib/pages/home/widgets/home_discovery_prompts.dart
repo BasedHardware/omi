@@ -1,4 +1,5 @@
 // Schedules one eligible discovery prompt in Home's existing slot without reassigning control days.
+// Higher-priority Home prompts choose first, and every card keeps its own eligibility and cadence.
 import 'dart:async';
 
 import 'package:clock/clock.dart';
