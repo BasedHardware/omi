@@ -34,9 +34,7 @@ UserSubscriptionResponse _response(Subscription sub) => UserSubscriptionResponse
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 int _s(DateTime at) => at.millisecondsSinceEpoch ~/ 1000;

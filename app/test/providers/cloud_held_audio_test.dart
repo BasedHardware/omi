@@ -17,9 +17,7 @@ UserSubscriptionResponse subscription({CloudHeldAudio? held, int? remaining = 18
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(
         mode: remaining == 0 ? TranscriptionAllowanceSnapshot.modeOnDevice : TranscriptionAllowanceSnapshot.modeManaged,
         reason: remaining == 0 ? 'plan_allowance_exhausted' : 'plan_allowance',
@@ -199,9 +197,7 @@ void main() {
             transcriptionSecondsUsed: 0,
             transcriptionSecondsLimit: 18000,
             wordsTranscribedUsed: 0,
-            wordsTranscribedLimit: 0,
             insightsGainedUsed: 0,
-            insightsGainedLimit: 0,
             transcriptionAllowance: TranscriptionAllowanceSnapshot(
                 mode: TranscriptionAllowanceSnapshot.modeOnDevice, reason: reason, remainingSeconds: 0),
           );
@@ -217,9 +213,7 @@ void main() {
                 transcriptionSecondsUsed: 0,
                 transcriptionSecondsLimit: 18000,
                 wordsTranscribedUsed: 0,
-                wordsTranscribedLimit: 0,
                 insightsGainedUsed: 0,
-                insightsGainedLimit: 0,
                 transcriptionAllowance: const TranscriptionAllowanceSnapshot(
                     mode: TranscriptionAllowanceSnapshot.modeOnDevice,
                     reason: 'allowance_unavailable',

@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} од {limit} зборови користени овој месец",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} од {limit} увиди добиени овој месец",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Видливост",
     "visibilitySubtitle": "Контролирај кои разговори се појавуваат во твоја листа",
     "showShortConversations": "Покажи кратки разговори",

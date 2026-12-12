@@ -960,16 +960,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Bu ay $limit kelimeden $used kullanıldı';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Bu ay $limit içgörüden $used elde edildi';
-  }
-
-  @override
   String get visibility => 'Görünürlük';
 
   @override

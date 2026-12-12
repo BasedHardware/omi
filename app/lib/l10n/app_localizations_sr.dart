@@ -957,16 +957,6 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used од $limit речи коришћено овог месеца';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used од $limit увида стечено овог месеца';
-  }
-
-  @override
   String get visibility => 'Видљивост';
 
   @override

@@ -1,20 +1,4 @@
-"""D2 (plan-source-of-truth): the plan catalog is the only source of plan quotas.
-
-Before D2 the ``BASIC_TIER_*`` env overlays outranked ``config/plan_catalog.json``
-at runtime (``utils.subscription._basic_transcription_overlay``), so the prod API
-plane advertised 600 free minutes while the listen plane enforced 300. D2 deletes
-the overlays from every serving identity: both backend-listen charts, both pusher
-charts, and the Cloud Run services (via the manifest's ``forbidden_env`` contract,
-which the runtime-env validator turns into a required ``--remove-env-vars`` entry
-at deploy time and an absence check against the live service afterwards).
-
-Automatic-or-dead: re-adding an overlay to any chart fails the chart scan here;
-dropping a name from the deploy actions' ``--remove-env-vars`` fails the real
-workflow validator (driven below over the repository's own manifest and actions);
-deleting the manifest ``forbidden_env`` fails the manifest pin. The chart scan and
-the manifest pin are static checkers of declared configuration; the workflow
-validator run is behavioral (it is the code the deploy action executes).
-"""
+"""Keep retired plan settings out of deployments and ignore them on older hosts."""
 
 from __future__ import annotations
 
@@ -40,7 +24,6 @@ RETIRED_PLAN_QUOTA_ENV = frozenset(
         'BASIC_TIER_MINUTES_LIMIT_PER_MONTH',
         'BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH',
         'BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH',
-        # Never read by code; still present on the live Cloud Run services.
         'BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH',
     }
 )
@@ -143,22 +126,23 @@ def test_deploy_action_remove_lists_name_every_overlay(action: str) -> None:
         assert RETIRED_PLAN_QUOTA_ENV <= set(entry.split(',')), (action, entry)
 
 
-@pytest.mark.slow  # per-test fresh reload of utils.subscription (~1 s CPU); slow-guardrail lane
-def test_catalog_is_the_only_source_when_no_overlay_is_present(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With the overlays gone, Free transcription is the catalog's 300 minutes on every plane."""
-    for name in RETIRED_PLAN_QUOTA_ENV:
-        monkeypatch.delenv(name, raising=False)
+@pytest.mark.slow
+def test_plan_display_and_enforcement_ignore_retired_quota_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     from config.plan_catalog import PlanType, allocation_limit
-    from utils import subscription as sub_mod
+    from utils import subscription
 
-    sub_mod = importlib.reload(sub_mod)
+    for name in RETIRED_PLAN_QUOTA_ENV | {'PLUS_TIER_MINUTES_LIMIT_PER_MONTH'}:
+        monkeypatch.setenv(name, '7')
     try:
-        assert allocation_limit(PlanType.basic, 'transcription') == 18000
-        assert sub_mod.BASIC_TIER_MONTHLY_SECONDS_LIMIT == 18000
-        assert sub_mod.BASIC_TIER_MINUTES_LIMIT_PER_MONTH == 300
-        # Catalog "unlimited" is None; the legacy zero sentinel is no longer consulted.
-        assert sub_mod.BASIC_TIER_WORDS_TRANSCRIBED_LIMIT_PER_MONTH is None
-        assert sub_mod.BASIC_TIER_INSIGHTS_GAINED_LIMIT_PER_MONTH is None
+        importlib.reload(subscription)
+        for plan in PlanType:
+            limits = subscription.get_plan_limits(plan)
+            seconds = allocation_limit(plan, 'transcription')
+            assert limits.transcription_seconds == subscription.transcription_allowance_seconds(plan) == seconds
+            assert limits.words_transcribed is None
+            assert limits.insights_gained is None
+        assert '300 minutes of listening per month' in subscription.get_plan_features(PlanType.basic)
+        assert '1,500 minutes of transcription per month' in subscription.get_plan_features(PlanType.plus)
     finally:
         monkeypatch.undo()
-        importlib.reload(sub_mod)
+        importlib.reload(subscription)

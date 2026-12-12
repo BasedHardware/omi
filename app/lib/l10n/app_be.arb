@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} з {limit} слоў выкарыстана гэты месяц",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} з {limit} ўсвідомленняў атрыманы гэты месяц",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Рыштатнасць",
     "visibilitySubtitle": "Кантраляйце, якія размовы з'яўляюцца ў вашым спісе",
     "showShortConversations": "Паказаць коротка размовы",

@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "এই মাসে {limit} শব্দের মধ্যে {used} ব্যবহৃত হয়েছে",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "এই মাসে {limit} অন্তর্দৃষ্টির মধ্যে {used} প্রাপ্ত হয়েছে",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "দৃশ্যমানতা",
     "visibilitySubtitle": "নিয়ন্ত্রণ করুন কোন কথোপকথনগুলি আপনার তালিকায় উপস্থিত হয়",
     "showShortConversations": "সংক্ষিপ্ত কথোপকথন দেখান",

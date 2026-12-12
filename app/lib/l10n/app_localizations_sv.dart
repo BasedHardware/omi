@@ -960,16 +960,6 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used av $limit ord använt denna månad';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used av $limit insikter vunna denna månad';
-  }
-
-  @override
   String get visibility => 'Synlighet';
 
   @override

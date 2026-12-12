@@ -566,7 +566,7 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     # The LLM identity does not determine the resolved transcription budget.
     from utils.subscription import TranscriptionAllowance
 
-    basic_limits = users_router.PlanLimits(transcription_seconds=600, words_transcribed=8000)
+    basic_limits = users_router.PlanLimits(transcription_seconds=600)
     with patch.object(users_router.users_db, 'is_byok_active', MagicMock(return_value=True)), patch.object(
         users_router, 'request_has_llm_byok_key', MagicMock(return_value=True)
     ), patch.object(users_router, 'get_byok_key', MagicMock(return_value=None)), patch.object(
@@ -588,11 +588,12 @@ def test_byok_llm_only_subscription_meters_the_resolved_transcription_budget(rea
     assert response.subscription.limits.insights_gained is None
     assert response.insights_gained_used == 0
     assert response.insights_gained_limit == 0
-    # Transcription comes from the resolver; the existing words budget is preserved.
+    # Usage counts remain visible to released clients.
     assert response.subscription.limits.transcription_seconds == 600
     assert response.transcription_seconds_used == 120
     assert response.transcription_seconds_limit == 600
-    assert response.words_transcribed_limit == 8000
+    assert response.subscription.limits.words_transcribed is None
+    assert response.words_transcribed_limit == 0
     assert response.words_transcribed_used == 500
     assert response.cloud_screen_vectors is False
     real_subscription_authority.assert_called_once_with('uid1', provision=False)

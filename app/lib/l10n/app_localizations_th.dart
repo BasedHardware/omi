@@ -955,16 +955,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'ใช้ไป $used จาก $limit คำในเดือนนี้';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'ได้รับข้อมูลเชิงลึก $used จาก $limit รายการในเดือนนี้';
-  }
-
-  @override
   String get visibility => 'การมองเห็น';
 
   @override

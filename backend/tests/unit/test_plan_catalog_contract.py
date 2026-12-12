@@ -208,6 +208,12 @@ def test_typed_allocations_resolve_owner_policy_without_zero_unlimited_conventio
     assert get_plan_allocation(PlanType.unlimited_v2, 'chat')['exhaustion'] == {'kind': 'hard_cap'}
 
 
+@pytest.mark.parametrize('plan', list(PlanType))
+def test_words_and_insights_are_usage_statistics(plan):
+    assert allocation_limit(plan, 'words_transcribed') is None
+    assert allocation_limit(plan, 'insights_gained') is None
+
+
 def test_measurement_contract_makes_cost_visibility_explicit():
     assert MEASUREMENT_CONTRACTS['chat']['cost_status'] == 'partial'
     assert MEASUREMENT_CONTRACTS['transcription']['cost_status'] == 'missing'

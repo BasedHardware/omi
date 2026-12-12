@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} యొక్క {limit} పదాలు ఈ నెలలో ఉపయోగించబడ్డాయి",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} యొక్క {limit} అంతర్దృష్టులు ఈ నెలలో పొందబడ్డాయి",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "దృశ్యమానత",
     "visibilitySubtitle": "ఎటువంటి సంభాషణలు మీ జాబితాలో కనిపించాలో నియంత్రించండి",
     "showShortConversations": "చిన్న సంభాషణలను చూపండి",

@@ -55,9 +55,7 @@ Future<void> _mount(WidgetTester tester, {required bool hasVoice, bool trial = t
               transcriptionSecondsUsed: 0,
               transcriptionSecondsLimit: 0,
               wordsTranscribedUsed: 0,
-              wordsTranscribedLimit: 0,
               insightsGainedUsed: 0,
-              insightsGainedLimit: 0,
             ))),
     ],
     child: MaterialApp(
