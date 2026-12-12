@@ -19,7 +19,7 @@ for result in report['results']:
     }.get(report['routes'][result['route_index']]['path'])
     if not fields or result.get('differences') != [f'/{field}: string value' for field in fields]:
         continue
-    for port in (18101, 18102):
+    for port in (18080, 18102):
         url = f"http://127.0.0.1:{port}{case['path']}?{urlencode(case['query'])}"
         start = datetime.now(timezone.utc)
         with urlopen(Request(url, headers=case['headers']), timeout=10) as response:

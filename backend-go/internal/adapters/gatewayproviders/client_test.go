@@ -169,3 +169,30 @@ func TestTransportTimeoutBeforeAttemptDeadline(t *testing.T) {
 		t.Fatalf("timeout mapped to %v", got.Class)
 	}
 }
+
+func TestStreamRequiresCompleteFirstEventAndClosesOnce(t *testing.T) {
+	for _, data := range []string{"", "data: truncated\n", "data: " + strings.Repeat("x", 1<<20) + "\n\n", "data: first\r\ndata: second\r\n\r\n"} {
+		body := &closeFailure{Reader: strings.NewReader(data)}
+		closed := 0
+		client, err := New(Config{Endpoints: map[string]Endpoint{"openai": {BaseURL: "http://127.0.0.1:1", APIKey: "test"}}, OnCloseError: func() { closed++ }}, &http.Client{Transport: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream, fault := client.OpenChat(t.Context(), call(t), step(t), gateway.Credentials{}, time.Minute)
+		if strings.HasPrefix(data, "data: first") {
+			if fault != nil || body.closed {
+				t.Fatalf("open: %v", fault)
+			}
+			first, readErr := stream.Next()
+			stream.Close()
+			if readErr != nil || first != "first\nsecond" {
+				t.Fatalf("event %q %v", first, readErr)
+			}
+		} else if fault == nil || stream != nil {
+			t.Fatal("committed invalid stream")
+		}
+		if !body.closed || closed != 1 {
+			t.Fatalf("close count %d", closed)
+		}
+	}
+}

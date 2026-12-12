@@ -77,6 +77,9 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 }
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
+	if os.Getenv("APID_FIREBASE_JWKS_FILE") != "" && (!demoProject.MatchString(os.Getenv("FIRESTORE_PROJECT")) || !loopback(os.Getenv("FIRESTORE_EMULATOR_HOST"), false)) {
+		return nil, errors.New("APID_FIREBASE_JWKS_FILE requires a loopback demo emulator")
+	}
 	selected, err := reg.resolve(opt.mode, opt.names)
 	if err != nil {
 		return nil, err
@@ -235,16 +238,17 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	return configureAuth(auth, project, emulator)
+	return b.configureAuth(auth, project, emulator)
 }
 
-func configureAuth(auth apix.Authenticators, project, emulator string) error {
+func (b *batch) configureAuth(auth apix.Authenticators, project, emulator string) error {
 	var err error
 	client := &http.Client{Timeout: 3 * time.Second}
 	if keys := os.Getenv("APID_FIREBASE_JWKS_FILE"); keys != "" {
 		if !demoProject.MatchString(project) || !loopback(emulator, false) {
 			return errors.New("fixture JWKS requires a loopback demo emulator")
 		}
+		b.githubConfig.Base = "http://127.0.0.1:1"
 		client.Transport, err = loadFixture(keys)
 		if err != nil {
 			return err
@@ -262,8 +266,18 @@ func configureAuth(auth apix.Authenticators, project, emulator string) error {
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = admin, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
 	return nil
+}
+
+// The desktop release endpoint declares secret-key as a required FastAPI header.
+type registryAdmin struct{ apix.Authenticator }
+
+func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
+		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
+	}
+	return a.Authenticator.Authenticate(ctx, class, in)
 }
 
 type denyAdmin struct{}

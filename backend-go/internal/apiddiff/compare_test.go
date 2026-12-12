@@ -5,6 +5,12 @@ import (
 	"testing"
 )
 
+func TestCompareCacheControl(t *testing.T) {
+	if got := Compare(Response{CacheControl: "no-store"}, Response{}); !slices.Equal(got, []string{"cache_control"}) {
+		t.Fatalf("missing cache-control: %v", got)
+	}
+}
+
 func TestCompare(t *testing.T) {
 	for _, tc := range []struct {
 		a, b string

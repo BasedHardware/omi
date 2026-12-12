@@ -333,6 +333,17 @@ func TestCombinedHTTP(t *testing.T) {
 					t.Fatal("expected one activity admission")
 				}
 			}
+			if mode == "all" {
+				if got := apidRequest(t, client, "GET", base+"/v1/action-items/search?query=fixture", token, 200); strings.TrimSpace(string(got)) != `{"action_items":[]}` {
+					t.Fatalf("offline search: %s", got)
+				}
+				if got := apidRequest(t, client, "GET", base+"/v1/messaging/links", token, 200); bytes.Count(got, []byte("channel_disabled")) != 3 || !bytes.Contains(got, []byte(`"links":[]`)) {
+					t.Fatalf("disabled channels: %s", got)
+				}
+			}
+			if got := apidRequest(t, client, "GET", base+"/v2/desktop/releases/example", "", 422); !bytes.Contains(got, []byte(`"loc":["header","secret-key"]`)) {
+				t.Fatalf("required release header: %s", got)
+			}
 			apidRequest(t, client, "POST", base+"/v1/candidates/example/reject", "", want)
 		})
 	}
@@ -396,7 +407,7 @@ func TestFixtureRequiresDemoEmulator(t *testing.T) {
 	for _, tc := range []struct{ project, host string }{
 		{"demo-proof", ""}, {"ordinary", "127.0.0.1:18089"}, {"demo-proof", "192.0.2.1:18089"},
 	} {
-		if err := configureAuth(make(apix.Authenticators), tc.project, tc.host); err == nil {
+		if err := new(batch).configureAuth(make(apix.Authenticators), tc.project, tc.host); err == nil {
 			t.Error("accepted fixture outside a loopback demo project")
 		}
 	}

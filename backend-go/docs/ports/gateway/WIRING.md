@@ -22,4 +22,5 @@ HTTP provider stub. Use synthetic credentials. There is no live provider default
   for the recorded cases and limitations.
 
 The design and request notes preserve the original port's assumptions.
-Production shell integration, streaming and usage annotation remain separate work.
+The local compiled gateway also streams OpenAI chat events and annotates usage.
+See [the live parity report](../parity/parity-3.md) for coverage and limits.

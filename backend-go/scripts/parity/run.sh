@@ -1,73 +1,121 @@
 #!/usr/bin/env bash
-# Run from backend-go after installing backend's locked Python environment.
+# Run from a checkout with backend/.venv and the cached Firestore emulator.
 set -eo pipefail
+cd "$(dirname "$0")/../.."
 source ~/.local/omi-env.sh
 set -u
-cd "$(dirname "$0")/../.."
-root=$PWD
-python=$root/../backend/.venv/bin/python
-[[ -x $python ]] || { echo "Run ../backend/scripts/sync-python-deps.sh first" >&2; exit 2; }
-out=${1:-$(mktemp -d)/parity-2.json}
-work=$(mktemp -d)
+case ${1:---all} in
+    --all)
+        status=0
+        for cohort in 1 2 3; do
+            "$0" --cohort "$cohort" || status=$?
+        done
+        exit "$status" ;;
+    --cohort)
+        [[ ${2:-} =~ ^[123]$ ]] || exit 2
+        exec env -i HOME="$HOME" PATH="$PATH" LC_ALL=C.UTF-8 COHORT="$2" REVIEW_SURFACE_MODE="${REVIEW_SURFACE_MODE:-off}" \
+            ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/parity/run.sh --stores-ready ;;
+    --stores-ready) ;;
+    *) echo "Usage: $0 [--all | --cohort 1|2|3]" >&2; exit 2 ;;
+esac
+[[ $REDIS_TEST_ADDR == 127.0.0.1:* && $TEST_DATABASE_URL == postgres://postgres@127.0.0.1:* ]]
+out=$(mktemp -d "${TMPDIR:-/tmp}/parity-$COHORT.XXXXXXXX")
+echo "Reports and logs in $out"
 pids=()
 cleanup() {
-    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-    wait || true
-    rm -rf -- "$work"
+    if ((${#pids[@]})); then
+        kill "${pids[@]}" 2>/dev/null || true
+        wait || true
+    fi
+    rm -f "$out"/{jwks,cases,apid,apiddiff,gatewayd}
 }
 trap cleanup EXIT
-units=goals,folders,conversations,entitlements,memories,chat-sessions,insights,review,staged-tasks,users,telemetry
-go build -o "$work/" ./cmd/apid ./cmd/apiddiff
-# Never attach to an existing database or inherit a provider configuration.
-for port in 18089 19099 16389 18101 18102 18103; do
-    if (: >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then
-        echo "Parity requires free port $port" >&2
-        exit 2
-    fi
-done
-export CI=true FIREBASE_CLI_DISABLE_UPDATE_CHECK=true
-export HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=localhost,127.0.0.1
-cat >"$work/firebase.json" <<'JSON'
-{"emulators":{"auth":{"host":"127.0.0.1","port":19099},"firestore":{"host":"127.0.0.1","port":18089},"ui":{"enabled":false}}}
-JSON
-(cd "$work" && exec firebase emulators:start --only auth,firestore --project demo-parity) >"$work/firebase.log" 2>&1 &
-pids+=("$!")
-redis-server --bind 127.0.0.1 --port 16389 --dir "$work" --save '' >"$work/redis.log" 2>&1 &
-pids+=("$!")
-ready() {
-    for _ in {1..120}; do
-        if [[ -f "$work/$1.log" ]] && grep -q "$2" "$work/$1.log"; then return; fi
-        if ! kill -0 "$3" 2>/dev/null; then break; fi
-        sleep 1
+trap 'exit 130' INT TERM
+python=../backend/.venv/bin/python
+"$python" - <<'PY'
+import socket
+for port in [18102, 18104, 18103, 18105, 18080, 18081, 18085, 18089, 19099]:
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('127.0.0.1', port))
+PY
+go build -o "$out/" ./cmd/apid ./cmd/apiddiff ./cmd/gatewayd
+"$out/apid" --dump-routes --mode=all >"$out/all"
+export PARITY_DIR="$out" ADMIN_KEY=demo-admin-parity-only STT_SERVICE_MODELS=parakeet
+export GATEWAYD_LISTEN_ADDR=127.0.0.1:18104 GATEWAYD_OPS_ADDR=127.0.0.1:18105
+export FIRESTORE_EMULATOR_HOST=127.0.0.1:18085 FIRESTORE_PROJECT=demo-parity
+export GOOGLE_CLOUD_PROJECT=demo-parity GCLOUD_PROJECT=demo-parity FIREBASE_PROJECT_ID=demo-parity
+export FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:19099 OMI_HARNESS_INSTANCE=parity
+export GCE_METADATA_HOST=127.0.0.1:1 GCE_METADATA_IP=127.0.0.1:1
+export HTTP_PROXY=http://127.0.0.1:1 HTTPS_PROXY=http://127.0.0.1:1 NO_PROXY=127.0.0.1,localhost
+export REDIS_DB_HOST=127.0.0.1 REDIS_DB_PORT="${REDIS_TEST_ADDR##*:}" REDIS_DB_PASSWORD="$REDIS_TEST_PASSWORD"
+export APID_DATABASE_URL="$TEST_DATABASE_URL" APID_FIREBASE_JWKS_FILE="$out/jwks"
+export ENCRYPTION_SECRET=synthetic-fallback-secret-0123456789abcdef
+export GATEWAYD_LOG_SALT=0123456789abcdef LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT=demo-parity
+export LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT=local OMI_LLM_GATEWAY_SERVICE_TOKEN=fake-parity-token
+export LLM_GATEWAY_ACCOUNTING_ENABLED=false
+wait_port() {
+    local port=$1 pid=$2 log=$3
+    for _ in {1..600}; do
+        kill -0 "$pid" 2>/dev/null || break
+        if (echo >/dev/tcp/127.0.0.1/"$port") 2>/dev/null; then return; fi
+        sleep .2
     done
-    tail -40 "$work/$1.log" >&2
+    tail -30 "$log" >&2
     exit 2
 }
-ready firebase 'All emulators ready' "${pids[0]}"
-ready redis 'Ready to accept connections' "${pids[1]}"
-local_env=(env -i PATH="$PATH" HOME="$work" OMI_HARNESS_INSTANCE=parity PROVIDER_MODE=offline
-    FIRESTORE_EMULATOR_HOST=127.0.0.1:18089 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:19099
-    FIRESTORE_PROJECT=demo-parity FIREBASE_PROJECT_ID=demo-parity GOOGLE_CLOUD_PROJECT=demo-parity
-    REDIS_DB_HOST=127.0.0.1 REDIS_DB_PORT=16389 ENCRYPTION_SECRET=00000000000000000000000000000000
-    ADMIN_KEY=demo-admin-parity-only REVIEW_SURFACE_MODE="${REVIEW_SURFACE_MODE:-off}"
-    HTTP_PROXY="$HTTP_PROXY" HTTPS_PROXY="$HTTPS_PROXY" NO_PROXY="$NO_PROXY"
-    GCE_METADATA_HOST=127.0.0.1:1 PARITY_DIR="$work")
-apid=("${local_env[@]}" APID_FIREBASE_JWKS_FILE="$work/jwks" "$work/apid" --mode=read-only --allowlist="$units")
-"${apid[@]}" --dump-routes >"$work/routes"
-"${local_env[@]}" "$python" scripts/parity/seed.py
-(cd ../backend && exec "${local_env[@]}" STT_SERVICE_MODELS=parakeet OPENAI_API_KEY=sk-test-not-real \
-    "$python" -m uvicorn main:app --host 127.0.0.1 --port 18101 --loop asyncio) >"$work/python.log" 2>&1 &
+export CI=true FIREBASE_CLI_DISABLE_UPDATE_CHECK=true
+cat >"$out/firebase.json" <<'JSON'
+{"emulators":{"auth":{"host":"127.0.0.1","port":19099},"firestore":{"host":"127.0.0.1","port":18085},"ui":{"enabled":false}}}
+JSON
+(cd "$out" && exec firebase emulators:start --only auth,firestore --project demo-parity) >"$out/firebase.log" 2>&1 &
 pids+=("$!")
-"${apid[@]}" --listen=127.0.0.1:18102 --ops-listen=127.0.0.1:18103 >"$work/go.log" 2>&1 &
-pids+=("$!")
-ready go 'apid listening' "${pids[3]}"
-ready python 'Uvicorn running' "${pids[2]}"
-echo "Strict results in $out"
-status=0
-"$work/apiddiff" --require-coverage --manifest "$work/routes" --cases "$work/cases" \
-    --python-base http://127.0.0.1:18101 --go-base http://127.0.0.1:18102 \
-    --concurrency 3 --timeout 10s --json-out "$out" || status=$?
-if (( status < 2 )); then
-    "${local_env[@]}" "$python" scripts/parity/check_times.py "$out"
+wait_port 18085 "$!" "$out/firebase.log"
+wait_port 19099 "$!" "$out/firebase.log"
+mode=read-only
+case $COHORT in
+    1) units=edge,updates,appscatalog,desktop ;;
+    2) units=goals,folders,conversations,entitlements,memories,chat-sessions,insights,review,staged-tasks,users,telemetry ;;
+    3) mode=all ;;
+esac
+if [[ $mode == read-only ]]; then
+    "$out/apid" --dump-routes --mode="$mode" --allowlist="$units" >"$out/manifest"
+    echo "$units" >"$out/units"
 fi
+"$python" scripts/parity/seed.py "$out"
+"$out/apid" --listen=127.0.0.1:18102 --ops-listen=127.0.0.1:18103 --mode="$mode" --allowlist="$(cat "$out/units")" >"$out/apid.log" 2>&1 &
+pids+=("$!")
+wait_port 18102 "$!" "$out/apid.log"
+export OPENAI_API_KEY=sk-test-not-real OPENAI_BASE_URL=http://127.0.0.1:18089/v1
+if [[ $COHORT == 3 ]]; then
+    "$out/gatewayd" >"$out/gatewayd.log" 2>&1 &
+    pids+=("$!")
+    wait_port 18104 "$!" "$out/gatewayd.log"
+fi
+start_python() {
+    cd ../backend
+    exec .venv/bin/python -c 'import sys, uvicorn
+from testing.hermetic_network import block_outbound_network
+with block_outbound_network():
+    uvicorn.run(sys.argv[1]+":app", host="127.0.0.1", port=int(sys.argv[2]), loop="asyncio")' "$@"
+}
+if [[ $COHORT == 3 ]]; then
+    start_python llm_gateway.main 18081 >"$out/python-gateway.log" 2>&1 &
+    pids+=("$!")
+    wait_port 18081 "$!" "$out/python-gateway.log"
+fi
+PROVIDER_MODE=offline SONIOX_API_KEY=sk-test-not-real start_python main 18080 >"$out/python-api.log" 2>&1 &
+pids+=("$!")
+wait_port 18080 "$!" "$out/python-api.log"
+status=0
+if [[ $COHORT == 3 ]]; then
+    "$python" scripts/parity/gateway.py >"$out/gateway.json" || status=1
+fi
+"$out/apiddiff" --manifest "$out/manifest" --cases "$out/cases" --require-coverage \
+    --python-base http://127.0.0.1:18080 --go-base http://127.0.0.1:18102 \
+    --timeout 10s --json-out "$out/api.json" | tee "$out/routes.txt" || status=$?
+case $COHORT in
+    2) "$python" scripts/parity/check_times.py "$out/api.json" || status=2 ;;
+    3) "$python" scripts/parity/check.py "$out" || status=2 ;;
+esac
 exit "$status"
