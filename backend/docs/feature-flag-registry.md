@@ -818,6 +818,7 @@ and an explicit empty literal renders as `''`.
 | `ACCOUNT_DELETION_DISPATCH_MODE` | Select Cloud Tasks for account deletion | backend | env | closed | — | — | cloud_tasks (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen) | — | keep | keep | — | unowned |
 | `ACCOUNT_DELETION_GRACE_WINDOW_DAYS` | Account deletion grace window in whole days; defaults to 14 and clamps to 0..365 | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `ACTION_ITEM_REMINDER_REDESIGN_ENABLED` | Default on; explicit reminder validation and source-clock date precision on the existing staged conversation path; false stops new admission and undelivered owned exports | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
+| `ACTION_ITEM_WAITING_ON_ENABLED` | Default off. During one-on-one notes, keep a saved contact's clear promise to the owner as an ordinary task with a waiting_on label. | backend | env | closed | — | — | — | — | keep | keep | — | unowned |
 | `ANDROID_BILLING` | stripe (default) or play: how new Android Omi Pro purchases start; play also needs ANDROID_PLAY_BILLING_MIN_BUILD | backend | env | closed | — | — | {value: stripe, category: rollout} | — | keep | keep | — | billing |
 | `ANDROID_PLAY_BILLING_COHORT` | uid:<uid>,pct:<n> or all: users on Google Play Billing while ANDROID_BILLING stays stripe (internal-track test accounts); malformed admits none | backend | env | closed | — | — | {value: '', category: rollout} | — | keep | keep | — | billing |
 | `ANDROID_PLAY_BILLING_MIN_BUILD` | First Android version code with Google Play Billing; unset means no build is told to use Play | backend | env | closed | — | — | {value: '1617', category: rollout} | — | keep | keep | — | billing |
@@ -1297,6 +1298,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `ACCOUNT_DELETION_GRACE_WINDOW_DAYS` — Account deletion grace window in whole days; defaults to 14 and clamps to 0..365 (fail: open)
 - `ACTION_ITEM_REMINDER_REDESIGN_ENABLED` — Default on; explicit reminder validation and source-clock date precision on the existing staged conversation path; false stops new admission and undelivered owned exports (fail: closed)
 - `ACTION_ITEM_SOURCE_LINKS_ENABLED` — Default on; shared app/tool create validates supplied conversation sources within the authenticated account (fail: open)
+- `ACTION_ITEM_WAITING_ON_ENABLED` — Default off. During one-on-one notes, keep a saved contact's clear promise to the owner as an ordinary task with a waiting_on label. (fail: closed)
 - `ADMIN_KEY_AUTH_ENABLED` — Allow administrator-key authentication (fail: open)
 - `AI_PROFILE_BACKEND_REFRESH_ENABLED` — Default on; the backend regenerates users/{uid}.ai_user_profile at most once per owner per ~20h after a processed conversation or a stale GET, for owners admitted to generated compute (fail: open)
 - `APP_ICON_GENERATION_ENABLED` — Default off; controls mobile app icon generation after the provider retired the only priced image model. (fail: closed)

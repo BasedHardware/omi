@@ -739,6 +739,9 @@ PINNED_CONVERSATION_FIELDS: FrozenSet[str] = frozenset(
         'title_content_units',
         'notes_quality_filter_input_hash',
         'l1_llm_input_hash',
+        # Server-computed proof that a promise in the notes passed the transcript check
+        # (utils/conversations/waiting_on.py). A digest, never client-authored text, excluded from all dumps.
+        'waiting_on_input_hash',
         # Server-authored cross-surface event membership (#3244): member ids,
         # sources, and windows only, written solely by database.capture_groups.
         # No client-authored text, so not projection-family.
@@ -2436,6 +2439,7 @@ def test_llm_checkpoints_are_server_only_and_survive_projection_invalidation(ren
 def test_note_quality_metadata_is_excluded_from_client_and_integration_dumps():
     assert Conversation.model_fields['title_content_units'].exclude is True
     assert Conversation.model_fields['notes_quality_filter_input_hash'].exclude is True
+    assert Conversation.model_fields['waiting_on_input_hash'].exclude is True
 
 
 def test_idle_billing_receipt_is_server_only(render_mod):

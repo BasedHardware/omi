@@ -35,6 +35,7 @@ from database.action_items_cache import (
     read_cached_list,
     write_cached_list,
 )
+from config.action_item_extraction_policy import waiting_on_enabled
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
 from config.firestore_read_levers import lever_enabled
 from utils.action_items_list_guard import enforce_hot_client_list_ceiling, enforce_stale_client_list_refusal
@@ -456,11 +457,12 @@ def _action_items_list_cache_params(
     action_items_page cohort also caches exact date/conversation predicates;
     every page shares the existing write-bumped invalidation version.
     """
+    params = {"limit": limit, "offset": offset, "completed": completed}
+    if waiting_on_enabled():
+        params["waiting_on"] = True
     if uid and lever_enabled('action_items_page', uid):
         return {
-            'limit': limit,
-            'offset': offset,
-            'completed': completed,
+            **params,
             'conversation_id': conversation_id,
             'start_date': start_date.isoformat() if start_date is not None else None,
             'end_date': end_date.isoformat() if end_date is not None else None,
@@ -475,7 +477,7 @@ def _action_items_list_cache_params(
         or due_end_date is not None
     ):
         return None
-    return {"limit": limit, "offset": offset, "completed": completed}
+    return params
 
 
 def _serve_action_items_list_from_cache(

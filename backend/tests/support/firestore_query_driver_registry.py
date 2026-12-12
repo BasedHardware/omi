@@ -3883,6 +3883,7 @@ _add(
     DriverEntry(
         'database.action_item_refresh.reconcile',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
+        neutrals={'expected_waiting_on_hash': (None, 'no promises in the empty refresh batch')},
         domains={'donor_id': [None, 'donor-1']},
         setup=_refresh_seed,
         patchers=(_redis_noop('database.action_item_refresh.bump_action_items_list_version'),),

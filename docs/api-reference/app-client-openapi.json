@@ -1221,6 +1221,18 @@
             ],
             "title": "Updated At"
           },
+          "waiting_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person who committed to deliver this to the account owner",
+            "title": "Waiting On"
+          },
           "workstream_id": {
             "anyOf": [
               {

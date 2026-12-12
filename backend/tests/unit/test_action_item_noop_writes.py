@@ -51,6 +51,18 @@ def test_same_completion_and_description_preserve_version_and_timestamp(stored):
     assert state.row['updated_at'] == NOW
 
 
+def test_reassignment_clears_waiting_on_in_the_same_write(stored):
+    state, ref, bumps, _ = stored
+    state.row.update(owner='other', waiting_on='Supplier')
+    ref.update.side_effect = state.row.update
+    assert items.update_action_item('owner', 'task', {'owner': 'user'})
+    assert ref.get.call_count == ref.update.call_count == 1
+    assert state.row['owner'] == 'user' and state.row.get('waiting_on') is None
+    bumps.assert_called_once()
+    assert items.update_action_item('owner', 'task', {'owner': 'other'})
+    assert state.row.get('waiting_on') is None
+
+
 @pytest.mark.parametrize(
     'patch',
     [

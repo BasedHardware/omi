@@ -28,6 +28,18 @@ ACTION_ITEM_EXTRACTION_RULES = '''ACTION ITEM EXTRACTION RULES
 - Exclude observations and status statements such as "User is testing the new memory feature"
   or "Morgan is working on the proposal". An ongoing activity alone is not a commitment or request.'''
 
+# Only the one-shot writer for an identified pair receives this exception.
+PROMISED_TO_OWNER_RULE = (
+    'Exception for this one-on-one conversation only. Keep a clear commitment by the identified contact '
+    'to deliver something concrete directly to the account owner ("I will send you the quote"). '
+    'Set capture_owner "other", owner_name to the exact bound name, capture_kind "clear_commitment", '
+    'and concrete_deliverable true. Cite exactly two source_segment_ids, the promise first and the adjacent '
+    'owner request or acknowledgement second. Include the contact name in the task from the owner perspective. '
+    'Skip requests, uncertain intentions, third-party recipients and ambiguous speakers. '
+    'Do not set a reminder intent or target task ID.'
+)
+
+
 # Voice-work cards only (``followups_section.rules``): never part of the shared rules above.
 VOICE_WORK_ACTION_ITEM_RULE = (
     'VOICE WORK TASKS: this capture is dictation to software or an AI tool. A request or instruction addressed to an '

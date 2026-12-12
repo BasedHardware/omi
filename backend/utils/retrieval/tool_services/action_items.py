@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 def create_action_item(uid: str, data: Dict[str, Any], **kwargs) -> str:
     """Shared create boundary; callers retain their HTTP/tool error contracts."""
-    validate_task_sources(uid, [data])
+    summary = (kwargs.get('idempotency_key') or '').startswith('conversation-action-item:')
+    validate_task_sources(uid, [data], summary_promotion=summary)
     if data.get('conversation_id') is not None:
         # The preflight source-validation switch does not disable the commit fence.
         kwargs['check_undo_removals'] = True
