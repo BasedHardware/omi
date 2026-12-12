@@ -2,12 +2,13 @@ package taskintegrationsstore
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 
 // Feedback records a response and its attention override atomically. Candidate effects
 // happen after commit and run again when the client replays the receipt.
-func (s *Store) Feedback(ctx context.Context, call apix.Call, input Mutation) (taskintegrations.Document, error) {
+func (s *Store) Feedback(ctx context.Context, call apix.Call, input taskintegrations.Mutation) (taskintegrations.Document, error) {
 	record, err := fenced(ctx, call, s.docs, false, func(o ownerTx) (taskintegrations.Document, error) {
 		return o.writeFeedback(input)
 	})
@@ -30,7 +31,7 @@ func (s *Store) Feedback(ctx context.Context, call apix.Call, input Mutation) (t
 	return record, nil
 }
 
-func (o ownerTx) writeFeedback(input Mutation) (taskintegrations.Document, error) {
+func (o ownerTx) writeFeedback(input taskintegrations.Mutation) (taskintegrations.Document, error) {
 	if err := o.requireGeneration(input.Generation); err != nil {
 		return nil, err
 	}
@@ -38,7 +39,7 @@ func (o ownerTx) writeFeedback(input Mutation) (taskintegrations.Document, error
 	if err != nil {
 		return nil, err
 	}
-	id := taskintegrations.StableID("feedback", o.uid, genText(input.Generation), input.Key)
+	id := taskintegrations.StableID("feedback", o.uid, genText(input.Generation), string(input.Key))
 	record, err := o.feedbackRecord(input, id)
 	if err != nil {
 		return nil, err
@@ -67,7 +68,7 @@ func (o ownerTx) writeFeedback(input Mutation) (taskintegrations.Document, error
 	return record, o.writeOverride(input.Generation, record, expires, false)
 }
 
-func overrideExpiry(input Mutation) (time.Time, error) {
+func overrideExpiry(input taskintegrations.Mutation) (time.Time, error) {
 	switch input.Body["action"] {
 	case "later":
 		expires, provided := input.Body["later_until"].(time.Time)
@@ -75,7 +76,7 @@ func overrideExpiry(input Mutation) (time.Time, error) {
 			expires = input.Now.Add(laterTTL)
 		}
 		if !expires.After(input.Now) {
-			return time.Time{}, ErrInvalidWindow
+			return time.Time{}, taskintegrations.ErrInvalidWindow
 		}
 		return expires, nil
 	case "dismiss":
@@ -85,7 +86,7 @@ func overrideExpiry(input Mutation) (time.Time, error) {
 	}
 }
 
-func (o ownerTx) feedbackRecord(input Mutation, id string) (taskintegrations.Document, error) {
+func (o ownerTx) feedbackRecord(input taskintegrations.Mutation, id string) (taskintegrations.Document, error) {
 	body := input.Body
 	record := maps.Clone(body)
 	record["feedback_id"], record["created_at"] = id, input.Now
@@ -102,15 +103,15 @@ func (o ownerTx) feedbackRecord(input Mutation, id string) (taskintegrations.Doc
 		return nil, err
 	}
 	if source["account_generation"] != input.Generation {
-		return nil, ErrIntervention
+		return nil, taskintegrations.ErrIntervention
 	}
 	if fieldOr(source, "feedback_subject_kind", "subject_kind") != body["subject_kind"] ||
 		fieldOr(source, "feedback_subject_id", "subject_id") != body["subject_id"] {
-		return nil, ErrConflict
+		return nil, taskintegrations.ErrConflict
 	}
 	chain, dedupe := taskintegrations.String(source, "attribution_chain_id"), taskintegrations.String(source, "dedupe_key")
 	if chain == "" || dedupe == "" {
-		return nil, ErrMalformed
+		return nil, taskintegrations.ErrMalformed
 	}
 	record["attribution_chain_id"], record["dedupe_key"] = chain, dedupe
 	return record, nil
@@ -125,7 +126,7 @@ func fieldOr(row taskintegrations.Document, primary, fallback string) any {
 
 func (o ownerTx) replayFeedback(generation int64, hash string, stored taskintegrations.Document) (taskintegrations.Document, error) {
 	if stored["_request_hash"] != hash {
-		return nil, ErrConflict
+		return nil, taskintegrations.ErrConflict
 	}
 	record, err := storedModel(taskintegrations.FeedbackRecord, stored)
 	if err != nil {
@@ -157,27 +158,27 @@ func (o ownerTx) writeOverride(generation int64, record taskintegrations.Documen
 	})
 }
 
-func (s *Store) finishFeedback(ctx context.Context, call apix.Call, input Mutation, record taskintegrations.Document) error {
+func (s *Store) finishFeedback(ctx context.Context, call apix.Call, input taskintegrations.Mutation, record taskintegrations.Document) error {
 	kind := taskintegrations.String(record, "subject_kind")
 	id := taskintegrations.String(record, "subject_id")
 	reason := taskintegrations.String(record, "reason")
 	switch {
 	case kind == "candidate" && (reason == "already_handled" || reason == "not_mine"):
 		if s.candidates == nil {
-			return ErrPeerUnavailable
+			return taskintegrations.ErrPeerUnavailable
 		}
-		return s.candidates.RejectPending(ctx, call, id, reason, input.Generation)
+		return fenceError(s.candidates.RejectPending(ctx, call, id, reason, input.Generation))
 	case kind == "task" && reason == "already_handled":
 		if s.candidates == nil {
-			return ErrPeerUnavailable
+			return taskintegrations.ErrPeerUnavailable
 		}
 		feedbackID := taskintegrations.String(record, "feedback_id")
 		candidate, err := s.candidates.CompleteTask(ctx, call, id, feedbackID, input.Generation)
 		if err != nil {
-			return err
+			return fenceError(err)
 		}
 		if candidate == "" {
-			return ErrMalformed
+			return taskintegrations.ErrMalformed
 		}
 		if err := s.linkCandidate(ctx, call, input.Generation, feedbackID, candidate); err != nil {
 			return err
@@ -189,7 +190,7 @@ func (s *Store) finishFeedback(ctx context.Context, call apix.Call, input Mutati
 
 func (s *Store) linkCandidate(ctx context.Context, call apix.Call, generation int64, feedbackID, candidate string) error {
 	uid := call.Tenant()
-	return s.docs.Fenced(ctx, call, uid, func(tx *docstore.Tx) error {
+	err := s.docs.Fenced(ctx, call, uid, func(tx *docstore.Tx) error {
 		o := ownerTx{tx: tx, uid: uid}
 		if err := o.requireGeneration(generation); err != nil {
 			return err
@@ -203,11 +204,15 @@ func (s *Store) linkCandidate(ctx context.Context, call apix.Call, generation in
 			return err
 		}
 		if row["account_generation"] != generation {
-			return ErrGeneration
+			return taskintegrations.ErrGeneration
 		}
 		if row["proposed_completion_candidate_id"] == candidate {
 			return nil
 		}
 		return tx.Update(ref, map[string]any{"proposed_completion_candidate_id": candidate})
 	})
+	if errors.Is(err, taskintegrations.ErrGeneration) {
+		return taskintegrations.ErrLinkGeneration
+	}
+	return fenceError(err)
 }

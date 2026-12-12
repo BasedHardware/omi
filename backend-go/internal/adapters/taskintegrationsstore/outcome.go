@@ -3,40 +3,40 @@ package taskintegrationsstore
 import (
 	"slices"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 type subject struct{ kind, id string }
 
-func (s *Store) authorizeOutcome(o ownerTx, input Mutation) error {
+func (s *Store) authorizeOutcome(o ownerTx, input taskintegrations.Mutation) error {
 	source, err := o.chain(input)
 	if err != nil {
 		return err
 	}
 	target := subject{taskintegrations.String(input.Body, "subject_kind"), taskintegrations.String(input.Body, "subject_id")}
 	if target.kind != outcomeKind(taskintegrations.String(input.Body, "outcome_code")) {
-		return ErrConflict
+		return taskintegrations.ErrConflict
 	}
 
+	if target == *source {
+		return nil
+	}
 	if source.kind == "artifact" || source.kind == "decision" {
-		if target == *source {
-			return nil
-		}
-		return ErrConflict
+		return taskintegrations.ErrConflict
 	}
 
-	taskID, workstreams, err := s.destinations(o, *source)
+	taskID, workstreams, err := s.destinations(o, *source, target)
 	if err != nil {
 		return err
 	}
 	switch {
-	case target == *source, target.kind == "task" && target.id == taskID,
+	case target.kind == "task" && target.id == taskID,
 		target.kind == "workstream" && slices.Contains(workstreams, target.id):
 		return nil
 	case target.kind == "artifact" && len(workstreams) != 0:
 		if s.subjects == nil {
-			return ErrPeerUnavailable
+			return taskintegrations.ErrPeerUnavailable
 		}
 		for _, stream := range workstreams {
 			exists, err := s.subjects.ArtifactExists(o.tx, o.uid, stream, target.id)
@@ -45,10 +45,10 @@ func (s *Store) authorizeOutcome(o ownerTx, input Mutation) error {
 			}
 		}
 	}
-	return ErrConflict
+	return taskintegrations.ErrConflict
 }
 
-func (o ownerTx) chain(input Mutation) (*subject, error) {
+func (o ownerTx) chain(input taskintegrations.Mutation) (*subject, error) {
 	parent, err := docstore.Doc("users", o.uid)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func (o ownerTx) chain(input Mutation) (*subject, error) {
 			}, nil
 		}
 	}
-	return nil, ErrChain
+	return nil, taskintegrations.ErrChain
 }
 
 func preferredString(doc taskintegrations.Document, primary, fallback string) string {
@@ -85,13 +85,13 @@ func preferredString(doc taskintegrations.Document, primary, fallback string) st
 	return taskintegrations.String(doc, fallback)
 }
 
-func (s *Store) destinations(o ownerTx, source subject) (string, []string, error) {
+func (s *Store) destinations(o ownerTx, source, target subject) (string, []string, error) {
 	var taskID string
 	var streams []string
 	switch source.kind {
 	case "candidate":
 		if s.subjects == nil {
-			return "", nil, ErrPeerUnavailable
+			return "", nil, taskintegrations.ErrPeerUnavailable
 		}
 		result, err := s.subjects.Candidate(o.tx, o.uid, source.id)
 		if err != nil {
@@ -106,9 +106,12 @@ func (s *Store) destinations(o ownerTx, source subject) (string, []string, error
 	case "workstream":
 		streams = append(streams, source.id)
 	}
-	if taskID != "" {
+	// A candidate can identify the target directly. Read its task only when
+	// the workstream link can still change the authorization decision.
+	directStream := target.kind == "workstream" && slices.Contains(streams, target.id)
+	if taskID != "" && target.kind != "task" && !directStream {
 		if s.subjects == nil {
-			return "", nil, ErrPeerUnavailable
+			return "", nil, taskintegrations.ErrPeerUnavailable
 		}
 		stream, err := s.subjects.TaskWorkstream(o.tx, o.uid, taskID)
 		if err != nil {

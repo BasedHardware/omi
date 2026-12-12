@@ -1,8 +1,12 @@
 package taskintegrationsstore
 
 import (
+	"bytes"
+	"encoding/json"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 // StagingSubjects reads fixture data within the admitted owner's transaction.
@@ -35,7 +39,19 @@ func (StagingSubjects) OpenWorkstream(tx *docstore.Tx, uid, id string, generatio
 	if _, present := row["account_generation"]; !present {
 		stored = int64(0)
 	}
-	return row["status"] == "open" && stored == generation, err
+	if err != nil || stored != generation || row["status"] != "open" || row["workstream_id"] != id {
+		return false, err
+	}
+	// Match Python's extra-forbid Workstream reader without another document read.
+	delete(row, "account_generation")
+	raw, err := json.Marshal(row)
+	if err != nil {
+		return false, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var stream workstreams.Workstream
+	return decoder.Decode(&stream) == nil && stream.Valid(), nil
 }
 
 func stagingSubject(tx *docstore.Tx, uid string, path ...string) (map[string]any, error) {
@@ -43,13 +59,5 @@ func stagingSubject(tx *docstore.Tx, uid string, path ...string) (map[string]any
 	if err != nil {
 		return nil, err
 	}
-	var fields map[string]any
-	exists, err := tx.Get(ref, &fields)
-	if !exists || err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		fields = map[string]any{}
-	}
-	return fields, nil
+	return get(tx, ref)
 }

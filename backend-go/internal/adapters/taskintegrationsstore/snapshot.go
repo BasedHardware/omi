@@ -6,9 +6,9 @@ import (
 	"path"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 const (
@@ -16,20 +16,12 @@ const (
 	loopSnapshots    = "task_open_loop_snapshots"
 )
 
-// SnapshotRequest holds a validated body with its device binding applied, or a binding
-// error to report after checking generation.
-type SnapshotRequest struct {
-	Mutation
-	Kind         taskintegrations.Contract
-	BindingError error
-}
-
 type snapshotKey struct {
 	collection, storageID, publicID, receiptID string
 }
 
 // Snapshot replaces one device's bounded state and records the response atomically.
-func (s *Store) Snapshot(ctx context.Context, call apix.Call, input SnapshotRequest) (taskintegrations.Document, error) {
+func (s *Store) Snapshot(ctx context.Context, call apix.Call, input taskintegrations.SnapshotRequest) (taskintegrations.Document, error) {
 	record, err := fenced(ctx, call, s.docs, false, func(o ownerTx) (taskintegrations.Document, error) {
 		if err := o.requireGeneration(input.Generation); err != nil {
 			return nil, err
@@ -52,31 +44,31 @@ func (s *Store) Snapshot(ctx context.Context, call apix.Call, input SnapshotRequ
 	return record, nil
 }
 
-func (s *Store) validateSnapshot(o ownerTx, input SnapshotRequest) error {
+func (s *Store) validateSnapshot(o ownerTx, input taskintegrations.SnapshotRequest) error {
 	generated, expires := taskintegrations.Time(input.Body, "generated_at"), taskintegrations.Time(input.Body, "expires_at")
 	loop := input.Kind == taskintegrations.OpenLoopSnapshot
 	if loop && input.Body["owner"] != o.uid {
-		return ErrInvalidWindow
+		return taskintegrations.ErrInvalidWindow
 	}
 	if !generated.Before(expires) || !expires.After(input.Now) || expires.Sub(generated) > time.Hour ||
 		generated.After(input.Now.Add(5*time.Minute)) {
-		return ErrInvalidWindow
+		return taskintegrations.ErrInvalidWindow
 	}
 	if !loop {
 		return nil
 	}
 	if s.subjects == nil {
-		return ErrPeerUnavailable
+		return taskintegrations.ErrPeerUnavailable
 	}
 	id := taskintegrations.String(input.Body, "workstream_id")
 	allowed, err := s.subjects.OpenWorkstream(o.tx, o.uid, id, input.Generation)
 	if err == nil && !allowed {
-		return ErrInvalidWindow
+		return taskintegrations.ErrInvalidWindow
 	}
 	return err
 }
 
-func snapshotIdentity(input SnapshotRequest) snapshotKey {
+func snapshotIdentity(input taskintegrations.SnapshotRequest) snapshotKey {
 	generation := genText(input.Generation)
 	device := taskintegrations.String(input.Body, "device_id")
 	key := snapshotKey{collection: contextSnapshots, storageID: taskintegrations.StableID("context", generation, device),
@@ -86,11 +78,11 @@ func snapshotIdentity(input SnapshotRequest) snapshotKey {
 			taskintegrations.String(input.Body, "runtime_id"), taskintegrations.String(input.Body, "workstream_id"))
 		key.collection, key.storageID, key.publicID = loopSnapshots, id, id
 	}
-	key.receiptID = taskintegrations.StableID("snapshot-receipt", generation, string(input.Kind), input.Key)
+	key.receiptID = taskintegrations.StableID("snapshot-receipt", generation, string(input.Kind), string(input.Key))
 	return key
 }
 
-func (o ownerTx) writeSnapshot(input SnapshotRequest, key snapshotKey) (taskintegrations.Document, error) {
+func (o ownerTx) writeSnapshot(input taskintegrations.SnapshotRequest, key snapshotKey) (taskintegrations.Document, error) {
 	receiptRef, err := o.doc(receipts, key.receiptID)
 	if err != nil {
 		return nil, err
@@ -102,11 +94,11 @@ func (o ownerTx) writeSnapshot(input SnapshotRequest, key snapshotKey) (taskinte
 	hash := taskintegrations.RequestHash(input.Body)
 	if prior != nil {
 		if prior["request_hash"] != hash {
-			return nil, ErrConflict
+			return nil, taskintegrations.ErrConflict
 		}
 		record, issues := taskintegrations.Validate(taskintegrations.SnapshotReceipt, prior["receipt"])
 		if len(issues) != 0 {
-			return nil, ErrMalformed
+			return nil, taskintegrations.ErrMalformed
 		}
 		return record, nil
 	}
@@ -133,7 +125,7 @@ func (o ownerTx) writeSnapshot(input SnapshotRequest, key snapshotKey) (taskinte
 	})
 }
 
-func compareSnapshot(input SnapshotRequest, current taskintegrations.Document) error {
+func compareSnapshot(input taskintegrations.SnapshotRequest, current taskintegrations.Document) error {
 	if current == nil {
 		return nil
 	}
@@ -143,10 +135,10 @@ func compareSnapshot(input SnapshotRequest, current taskintegrations.Document) e
 	}
 	next, previous := taskintegrations.Time(input.Body, "generated_at"), taskintegrations.Time(stored, "generated_at")
 	if next.Before(previous) {
-		return ErrStale
+		return taskintegrations.ErrStale
 	}
 	if next.Equal(previous) && !taskintegrations.SameSnapshot(input.Body, stored) {
-		return ErrConflict
+		return taskintegrations.ErrConflict
 	}
 	return nil
 }

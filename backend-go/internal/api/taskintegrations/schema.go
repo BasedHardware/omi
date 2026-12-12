@@ -4,6 +4,7 @@ package taskintegrations
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -56,7 +57,7 @@ func object(fields ...field) check {
 			value, exists := raw[f.name]
 			switch {
 			case !exists && !f.optional:
-				issues = append(issues, Issue{[]any{f.name}, "missing", "Field required", nil})
+				issues = append(issues, Issue{[]any{f.name}, "missing", "Field required", raw})
 			case !exists || (value == nil && f.optional && f.fallback == nil):
 				out[f.name] = f.fallback
 			default:
@@ -95,9 +96,9 @@ func array(validate check, minItems, maxItems int) check {
 		case !ok:
 			return fail(input, "list_type", "Input should be a valid list")
 		case len(raw) < minItems:
-			return fail(input, "too_short", "List is too short")
+			return fail(input, "too_short", fmt.Sprintf("List should have at least %d item after validation, not %d", minItems, len(raw)))
 		case maxItems >= 0 && len(raw) > maxItems:
-			return fail(input, "too_long", "List is too long")
+			return fail(input, "too_long", fmt.Sprintf("List should have at most %d items after validation, not %d", maxItems, len(raw)))
 		}
 		out := make([]any, len(raw))
 		var issues []Issue
@@ -121,9 +122,9 @@ func text(minLength, maxLength int) check {
 		case !ok:
 			return fail(v, "string_type", "Input should be a valid string")
 		case utf8.RuneCountInString(s) < minLength:
-			return fail(v, "string_too_short", "String is too short")
+			return fail(v, "string_too_short", fmt.Sprintf("String should have at least %d character", minLength))
 		case maxLength >= 0 && utf8.RuneCountInString(s) > maxLength:
-			return fail(v, "string_too_long", "String is too long")
+			return fail(v, "string_too_long", fmt.Sprintf("String should have at most %d characters", maxLength))
 		}
 		return s, nil
 	}
@@ -132,7 +133,7 @@ func text(minLength, maxLength int) check {
 func stableID(v any) (any, []Issue) {
 	value, issues := text(1, 128)(v)
 	if s, ok := value.(string); ok && !validID(s) {
-		return fail(v, "string_pattern_mismatch", "String should match the stable ID pattern")
+		return fail(v, "string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:-]*$'")
 	}
 	return value, issues
 }
@@ -155,7 +156,7 @@ func sha256Text(v any) (any, []Issue) {
 		return fail(v, "string_type", "Input should be a valid string")
 	}
 	if len(s) != 64 || strings.Trim(s, "0123456789abcdef") != "" {
-		return fail(v, "string_pattern_mismatch", "String should be a lowercase SHA-256 hash")
+		return fail(v, "string_pattern_mismatch", "String should match pattern '^[a-f0-9]{64}$'")
 	}
 	return s, nil
 }
@@ -164,7 +165,8 @@ func enum(choices ...string) check {
 	return func(v any) (any, []Issue) {
 		s, ok := v.(string)
 		if !ok || !slices.Contains(choices, s) {
-			return fail(v, "enum", "Input should be one of: "+strings.Join(choices, ", "))
+			last := len(choices) - 1
+			return fail(v, "enum", "Input should be '"+strings.Join(choices[:last], "', '")+"' or '"+choices[last]+"'")
 		}
 		return s, nil
 	}
@@ -211,13 +213,16 @@ func number(minimum, maximum float64) check {
 		n, ok := numeric(v)
 		switch {
 		case !ok:
-			return fail(v, "float_parsing", "Input should be a valid number")
+			if _, isString := v.(string); isString {
+				return fail(v, "float_parsing", "Input should be a valid number, unable to parse string as a number")
+			}
+			return fail(v, "float_type", "Input should be a valid number")
 		case math.IsNaN(n) || math.IsInf(n, 0):
 			return fail(v, "finite_number", "Input should be a finite number")
 		case n < minimum:
-			return fail(v, "greater_than_equal", "Number is below its minimum")
+			return fail(v, "greater_than_equal", fmt.Sprintf("Input should be greater than or equal to %g", minimum))
 		case n > maximum:
-			return fail(v, "less_than_equal", "Number exceeds its maximum")
+			return fail(v, "less_than_equal", fmt.Sprintf("Input should be less than or equal to %g", maximum))
 		}
 		return n, nil
 	}
@@ -252,7 +257,35 @@ func boolean(v any) (any, []Issue) {
 func awareTime(v any) (any, []Issue) {
 	t, err := parseTime(v)
 	if err != nil {
-		return fail(v, "datetime_parsing", "Input should be a valid timezone-aware datetime")
+		switch value := v.(type) {
+		case string:
+			if _, err := time.Parse(time.DateOnly, value); err == nil {
+				return fail(v, "timezone_aware", "Input should have timezone info")
+			}
+			if _, err := parseTimeString(value + "Z"); err == nil {
+				return fail(v, "timezone_aware", "Input should have timezone info")
+			}
+			reason := "unexpected extra characters at the end of the input"
+			switch {
+			case len(value) < 10:
+				reason = "input is too short"
+			case strings.Trim(value[:4], "0123456789") != "":
+				reason = "invalid character in year"
+			case value[4] != '-':
+				reason = "invalid date separator, expected `-`"
+			case value[5:7] < "01" || value[5:7] > "12":
+				reason = "month value is outside expected range of 1-12"
+			default:
+				if _, err := time.Parse(time.DateOnly, value[:10]); err != nil {
+					reason = "day value is outside expected range"
+				}
+			}
+			return fail(v, "datetime_from_date_parsing", "Input should be a valid datetime or date, "+reason)
+		case json.Number, float64, int64:
+			return fail(v, "datetime_parsing", "Input should be a valid datetime")
+		default:
+			return fail(v, "datetime_type", "Input should be a valid datetime")
+		}
 	}
 	return t.Truncate(time.Microsecond), nil
 }
@@ -295,6 +328,10 @@ func parseTimeString(value string) (time.Time, error) {
 		if n := len(value); n >= 5 && strings.ContainsRune("+-", rune(value[n-5])) {
 			value = value[:n-2] + ":" + value[n-2:]
 		}
+	}
+	// Go normalizes +24:00 and +01:60, both invalid in Pydantic.
+	if n := len(value); n >= 6 && (value[n-6] == '+' || value[n-6] == '-') && (value[n-5:n-3] > "23" || value[n-2:] > "59") {
+		return time.Time{}, errors.New("invalid UTC offset")
 	}
 	return time.Parse(time.RFC3339Nano, value)
 }

@@ -6,12 +6,12 @@ import (
 	"os"
 	"testing"
 
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 )
 
 func TestRequestHashesAndNormalizedFieldsMatchPython(t *testing.T) {
 	t.Parallel()
-	data, err := os.ReadFile("../../testdata/parity/task-integrations/goldens/python-request-hashes.json")
+	data, err := os.ReadFile("../../../testdata/parity/task-integrations/goldens/python-request-hashes.json")
 	if err != nil {
 		t.Fatal(err)
 	}

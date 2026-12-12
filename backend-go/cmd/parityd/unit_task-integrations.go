@@ -8,11 +8,10 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore/httpunit"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 var _ unitFactory = mountTaskintegrations
@@ -24,7 +23,7 @@ func mountTaskintegrations(k *Kit) (Mount, error) {
 	}
 	completions := taskCompletionFixtures{candidates: stagedtaskstore.New(k.Docs)}
 	store := taskintegrationsstore.New(k.Docs, taskintegrationsstore.StagingSubjects{}, completions, k.Log)
-	unit := httpunit.Unit(store, k.Clock, func(platform, hash string) string {
+	unit := taskintegrations.Unit(store, k.Clock, func(platform, hash string) string {
 		return (pilot.Device{Platform: platform, Hash: hash}).ClientDeviceID()
 	})
 	return k.Serve(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}}), nil
@@ -36,7 +35,7 @@ type taskCompletionFixtures struct {
 }
 
 func (taskCompletionFixtures) RejectPending(context.Context, apix.Call, string, string, int64) error {
-	return taskintegrationsstore.ErrPeerUnavailable
+	return taskintegrations.ErrPeerUnavailable
 }
 
 func (f taskCompletionFixtures) CompleteTask(ctx context.Context, call apix.Call, task, feedback string, generation int64) (string, error) {
@@ -47,7 +46,7 @@ func (f taskCompletionFixtures) CompleteTask(ctx context.Context, call apix.Call
 	}
 	if candidate["candidate_id"] != id || candidate["task_id"] != task ||
 		candidate["proposed_action"] != "complete" || candidate["account_generation"] != generation {
-		return "", taskintegrationsstore.ErrPeerUnavailable
+		return "", taskintegrations.ErrPeerUnavailable
 	}
 	return id, nil
 }

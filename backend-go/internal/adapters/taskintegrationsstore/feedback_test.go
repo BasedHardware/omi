@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 func TestFeedbackSendsOneCandidateRejection(t *testing.T) {
@@ -27,7 +27,7 @@ func TestFeedbackSendsOneCandidateRejection(t *testing.T) {
 	peer := &rejectionRecorder{}
 	store := New(bench.Store, nil, peer, nil)
 	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
-	intervention, err := store.Intervene(ctx, call, Mutation{
+	intervention, err := store.Intervene(ctx, call, taskintegrations.Mutation{
 		Generation: generation, Key: "intervention-1", Now: now,
 		Body: taskintegrations.Document{
 			"surface": "suggested", "subject_kind": "candidate", "subject_id": candidate,
@@ -37,7 +37,7 @@ func TestFeedbackSendsOneCandidateRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.Feedback(ctx, call, Mutation{
+	_, err = store.Feedback(ctx, call, taskintegrations.Mutation{
 		Generation: generation, Key: "feedback-1", Now: now,
 		Body: taskintegrations.Document{
 			"subject_kind": "candidate", "subject_id": candidate, "intervention_id": intervention["intervention_id"],

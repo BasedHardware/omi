@@ -1,4 +1,4 @@
-package httpunit
+package taskintegrations
 
 import (
 	"bytes"
@@ -9,34 +9,32 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
-func decodeMutation(contract taskintegrations.Contract) func(apix.Input) (taskintegrationsstore.Mutation, *apix.Error) {
-	return func(in apix.Input) (taskintegrationsstore.Mutation, *apix.Error) {
+func decodeMutation(contract Contract) func(apix.Input) (Mutation, *apix.Error) {
+	return func(in apix.Input) (Mutation, *apix.Error) {
 		var input any
 		if len(in.Body) != 0 {
 			var rejection *apix.Error
 			input, rejection = rawBody(in.Body)
 			if rejection != nil {
-				return taskintegrationsstore.Mutation{}, rejection
+				return Mutation{}, rejection
 			}
 		}
 		key, generation, issues := mutationHeaders(in)
 		if input == nil {
 			issues = append(issues, issue("missing", "body", "", "Field required", nil))
-			return taskintegrationsstore.Mutation{}, apix.Invalid(issues...)
+			return Mutation{}, apix.Invalid(issues...)
 		}
-		doc, invalid := taskintegrations.Validate(contract, input)
+		doc, invalid := Validate(contract, input)
 		for _, item := range invalid {
 			issues = append(issues, apix.Issue{Type: item.Type, Loc: append([]any{"body"}, item.Path...), Msg: item.Message, Input: item.Input})
 		}
 		if len(issues) != 0 {
-			return taskintegrationsstore.Mutation{}, apix.Invalid(issues...)
+			return Mutation{}, apix.Invalid(issues...)
 		}
-		return taskintegrationsstore.Mutation{Body: doc, Key: key, Generation: generation}, nil
+		return Mutation{Body: doc, Key: IdempotencyKey(key), Generation: generation}, nil
 	}
 }
 
@@ -46,13 +44,14 @@ func rawBody(data []byte) (any, *apix.Error) {
 	var value any
 	if err := decoder.Decode(&value); err != nil {
 		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
-			return nil, apix.BadJSON(syntax.Offset - 1)
+			return nil, apix.BadJSON(int64(utf8.RuneCount(data[:syntax.Offset-1])))
 		}
-		return nil, apix.BadJSON(int64(len(data)))
+		return nil, apix.BadJSON(int64(utf8.RuneCount(data)))
 	}
 	end := decoder.InputOffset()
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return nil, apix.BadJSON(end + int64(len(data[end:])-len(bytes.TrimLeft(data[end:], " \t\r\n"))))
+		offset := len(data) - len(bytes.TrimLeft(data[end:], " \t\r\n"))
+		return nil, apix.BadJSON(int64(utf8.RuneCount(data[:offset])))
 	}
 	return value, nil
 }
@@ -69,8 +68,8 @@ func mutationHeaders(in apix.Input) (string, int64, []apix.Issue) {
 	case utf8.RuneCountInString(key) > 512:
 		issues = append(issues, issue("string_too_long", "header", idempotencyHeader, "String should have at most 512 characters", key))
 	}
-	raw := in.Header(generationHeader)
-	generation, err := parseGeneration(raw)
+	raw := headerText(in.Header(generationHeader))
+	generation, err := ParseGeneration(raw)
 	switch {
 	case len(in.HeaderValues(generationHeader)) == 0:
 		issues = append(issues, issue("missing", "header", generationHeader, "Field required", nil))
@@ -92,11 +91,20 @@ func headerText(raw string) string {
 	return text.String()
 }
 
-func parseGeneration(raw string) (int64, error) {
+// ParseGeneration accepts Pydantic integer strings from both headers and stored control documents.
+func ParseGeneration(raw string) (int64, error) {
 	// Pydantic accepts integer strings such as "3.0" as well as "3".
 	number := strings.TrimSpace(raw)
 	if integer, fractional, found := strings.Cut(number, "."); found && fractional != "" && strings.Trim(fractional, "0") == "" {
 		number = integer
+	}
+	if strings.Contains(number, "_") {
+		for i, c := range number {
+			if c == '_' && (i == 0 || i+1 == len(number) || number[i-1] < '0' || number[i-1] > '9' || number[i+1] < '0' || number[i+1] > '9') {
+				return 0, strconv.ErrSyntax
+			}
+		}
+		number = strings.ReplaceAll(number, "_", "")
 	}
 	return strconv.ParseInt(number, 10, 64)
 }
@@ -109,16 +117,8 @@ func issue(kind, source, name, message string, value any) apix.Issue {
 	return apix.Issue{Type: kind, Loc: loc, Msg: message, Input: value}
 }
 
-func (s service) decodeDebug(in apix.Input) (taskintegrationsstore.DebugRequest, *apix.Error) {
+func (s service) decodeDebug(in apix.Input) (DebugRequest, *apix.Error) {
 	var issues []apix.Issue
-	var enabled bool
-	if values := in.HeaderValues(debugHeader); len(values) != 0 {
-		var ok bool
-		enabled, ok = taskintegrations.Bool(values[0])
-		if !ok {
-			issues = append(issues, issue("bool_parsing", "header", debugHeader, "Input should be a valid boolean, unable to interpret input", values[0]))
-		}
-	}
 	var device *string
 	if values := in.Query("device_id"); len(values) != 0 {
 		raw := values[len(values)-1]
@@ -130,38 +130,47 @@ func (s service) decodeDebug(in apix.Input) (taskintegrationsstore.DebugRequest,
 			issues = append(issues, issue("string_too_long", "query", "device_id", "String should have at most 128 characters", raw))
 		}
 	}
+	var enabled bool
+	if values := in.HeaderValues(debugHeader); len(values) != 0 {
+		raw := headerText(values[0])
+		var ok bool
+		enabled, ok = Bool(raw)
+		if !ok {
+			issues = append(issues, issue("bool_parsing", "header", debugHeader, "Input should be a valid boolean, unable to interpret input", raw))
+		}
+	}
 	if len(issues) != 0 {
-		return taskintegrationsstore.DebugRequest{}, apix.Invalid(issues...)
+		return DebugRequest{}, apix.Invalid(issues...)
 	}
 	scope, err := s.bindDevice(in, device, false)
-	return taskintegrationsstore.DebugRequest{EvaluationID: in.Path("evaluation_id"), Enabled: enabled, Device: scope, BindingError: err}, nil
+	return DebugRequest{EvaluationID: in.Path("evaluation_id"), Enabled: enabled, Device: scope, BindingError: err}, nil
 }
 
-func (s service) decodeSnapshot(kind taskintegrations.Contract) func(apix.Input) (taskintegrationsstore.SnapshotRequest, *apix.Error) {
+func (s service) decodeSnapshot(kind Contract) func(apix.Input) (SnapshotRequest, *apix.Error) {
 	decode := decodeMutation(kind)
-	return func(in apix.Input) (taskintegrationsstore.SnapshotRequest, *apix.Error) {
+	return func(in apix.Input) (SnapshotRequest, *apix.Error) {
 		input, refused := decode(in)
 		if refused != nil {
-			return taskintegrationsstore.SnapshotRequest{}, refused
+			return SnapshotRequest{}, refused
 		}
-		requested := taskintegrations.String(input.Body, "device_id")
+		requested := String(input.Body, "device_id")
 		id, err := s.bindDevice(in, &requested, true)
 		input.Body["device_id"] = id
-		return taskintegrationsstore.SnapshotRequest{Mutation: input, Kind: kind, BindingError: err}, nil
+		return SnapshotRequest{Mutation: input, Kind: kind, BindingError: err}, nil
 	}
 }
 
 func (s service) bindDevice(in apix.Input, requested *string, required bool) (string, error) {
 	if s.devices == nil {
-		return "", taskintegrationsstore.ErrPeerUnavailable
+		return "", ErrPeerUnavailable
 	}
 	hash := in.Header(deviceHeader)
 	resolved := s.devices(in.Header(platformHeader), hash)
 	if resolved == "" && (required || requested != nil) {
-		return "", taskintegrationsstore.ErrDeviceMissing
+		return "", ErrDeviceMissing
 	}
 	if requested != nil && *requested != resolved && *requested != strings.ToLower(strings.TrimSpace(hash)) {
-		return "", taskintegrationsstore.ErrDeviceMismatch
+		return "", ErrDeviceMismatch
 	}
 	return resolved, nil
 }

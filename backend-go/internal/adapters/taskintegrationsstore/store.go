@@ -6,12 +6,10 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
-	"strings"
-	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 const (
@@ -23,22 +21,6 @@ const (
 	overrides     = "task_attention_overrides"
 	decisions     = "task_recommendation_decisions"
 	receipts      = "task_snapshot_receipts"
-)
-
-// Domain refusals use the Python routes' public error categories.
-var (
-	ErrGeneration      = errors.New("task intelligence generation mismatch")
-	ErrConflict        = errors.New("task intelligence idempotency conflict")
-	ErrStale           = errors.New("stale task snapshot")
-	ErrInvalidWindow   = errors.New("invalid task snapshot or intervention window")
-	ErrIntervention    = errors.New("task intervention not found")
-	ErrChain           = errors.New("task attribution chain not found")
-	ErrEvaluation      = errors.New("task evaluation not found")
-	ErrHidden          = errors.New("task evaluation is not visible")
-	ErrDeviceMissing   = errors.New("task device binding required")
-	ErrDeviceMismatch  = errors.New("task device binding mismatch")
-	ErrMalformed       = errors.New("invalid stored task intelligence record")
-	ErrPeerUnavailable = errors.New("task intelligence peer port unavailable")
 )
 
 // CandidateResult is the set of links a Candidate can grant to outcome attribution.
@@ -76,14 +58,6 @@ func New(docs *docstore.Store, subjects SubjectReads, candidates CandidateWrites
 	return &Store{docs: docs, subjects: subjects, candidates: candidates, log: log}
 }
 
-// Mutation contains a validated Python-shaped request and its generation and replay key.
-type Mutation struct {
-	Generation int64
-	Key        string
-	Body       taskintegrations.Document
-	Now        time.Time
-}
-
 type ownerTx struct {
 	tx  *docstore.Tx
 	uid string
@@ -101,7 +75,14 @@ func fenced[T any](ctx context.Context, call apix.Call, docs *docstore.Store, re
 		result = value
 		return err
 	})
-	return result, err
+	return result, fenceError(err)
+}
+
+func fenceError(err error) error {
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return errors.Join(err, apix.ErrAccountErased)
+	}
+	return err
 }
 
 func (o ownerTx) doc(collection, id string) (docstore.Ref, error) {
@@ -143,14 +124,14 @@ func controlGeneration(row taskintegrations.Document) (int64, error) {
 		switch field {
 		case "account_generation", "workflow_mode", "chat_first_ui_enabled":
 		default:
-			return 0, ErrMalformed
+			return 0, taskintegrations.ErrMalformed
 		}
 	}
 	if mode, present := row["workflow_mode"]; present {
 		switch mode {
 		case "off", "shadow", "write", "read":
 		default:
-			return 0, ErrMalformed
+			return 0, taskintegrations.ErrMalformed
 		}
 	}
 	value, present := row["account_generation"]
@@ -163,7 +144,7 @@ func controlGeneration(row taskintegrations.Document) (int64, error) {
 			return n, nil
 		}
 	case string:
-		if parsed, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil && parsed >= 0 {
+		if parsed, err := taskintegrations.ParseGeneration(n); err == nil && parsed >= 0 {
 			return parsed, nil
 		}
 	case bool:
@@ -176,13 +157,13 @@ func controlGeneration(row taskintegrations.Document) (int64, error) {
 			return int64(n), nil
 		}
 	}
-	return 0, ErrMalformed
+	return 0, taskintegrations.ErrMalformed
 }
 
 func (o ownerTx) requireGeneration(want int64) error {
 	got, err := o.generation()
 	if err == nil && got != want {
-		return ErrGeneration
+		return taskintegrations.ErrGeneration
 	}
 	return err
 }
@@ -190,7 +171,7 @@ func (o ownerTx) requireGeneration(want int64) error {
 func storedModel(contract taskintegrations.Contract, document taskintegrations.Document) (taskintegrations.Document, error) {
 	record, issues := taskintegrations.Validate(contract, taskintegrations.PublicFields(document))
 	if len(issues) != 0 {
-		return nil, ErrMalformed
+		return nil, taskintegrations.ErrMalformed
 	}
 	return record, nil
 }

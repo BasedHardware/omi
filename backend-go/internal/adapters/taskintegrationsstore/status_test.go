@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 func TestConnectionQueryRequestsOnlyConnectedAcrossPages(t *testing.T) {
@@ -50,15 +50,35 @@ func TestStoreFenceRefusesReceiptForDeletedOwner(t *testing.T) {
 	store := New(emulator.Store, nil, nil, nil)
 	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
 	call := apitest.CallForTest(t, uid)
-	input := Mutation{Now: now, Key: "would-recreate", Body: taskintegrations.Document{
+	input := taskintegrations.Mutation{Now: now, Key: "would-recreate", Body: taskintegrations.Document{
 		"surface": "suggested", "subject_kind": "task", "subject_id": "task-1",
 		"expires_at": now.Add(time.Hour), "dedupe_key": "dedupe-1",
 	}}
 	if _, err := store.Intervene(t.Context(), call, input); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("deleted owner was not refused: %v", err)
 	}
-	id := taskintegrations.StableID("intervention", uid, "0", "suggested", input.Key)
+	id := taskintegrations.StableID("intervention", uid, "0", "suggested", string(input.Key))
 	if emulator.Exists(t, "users/"+uid+"/task_interventions/"+id) {
 		t.Fatal("receipt recreated deleted account state")
+	}
+}
+
+func TestLegacyProviderFlagsUsePythonTruthiness(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	const owner = "uid-task-legacy"
+	for key, flag := range map[string]any{"zero": 0, "negative": -1, "empty": []any{}, "text": "false", "float": 0.5} {
+		if _, err := b.Raw.Doc("users/"+owner+"/task_integrations/"+key).Set(t.Context(), map[string]any{"connected": flag}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := New(b.Store, nil, nil, nil).Status(t.Context(), apitest.CallForTest(t, owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[taskintegrations.AppKey]bool{"zero": false, "negative": true, "empty": false, "text": true, "float": true} {
+		if c, ok := got.Connections[key]; !ok || c.Connected != want {
+			t.Errorf("%s: %+v, want connected=%v", key, c, want)
+		}
 	}
 }

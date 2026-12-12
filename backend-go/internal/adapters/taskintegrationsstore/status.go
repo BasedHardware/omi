@@ -4,61 +4,45 @@ import (
 	"context"
 	"path"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// Connection contains the entire permitted provider projection for the status API.
-type Connection struct {
-	AppKey    string `json:"app_key"`
-	Connected bool   `json:"connected"`
-}
-
-// Default is the selected app, even when it has no provider document.
-type Default struct {
-	App *string `json:"default_app"`
-}
-
-// Status returns the projected provider states and current selection.
-type Status struct {
-	Connections map[string]Connection `json:"integrations"`
-	Default
-}
-
 // Default reads only the user's selected default.
-func (s *Store) Default(ctx context.Context, call apix.Call) (Default, error) {
-	return fenced(ctx, call, s.docs, true, func(o ownerTx) (Default, error) {
+func (s *Store) Default(ctx context.Context, call apix.Call) (taskintegrations.Default, error) {
+	return fenced(ctx, call, s.docs, true, func(o ownerTx) (taskintegrations.Default, error) {
 		return o.defaultApp()
 	})
 }
 
 // Status reads the projected provider state and the default in one fenced snapshot.
-func (s *Store) Status(ctx context.Context, call apix.Call) (Status, error) {
-	return fenced(ctx, call, s.docs, true, func(o ownerTx) (Status, error) {
+func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.Status, error) {
+	return fenced(ctx, call, s.docs, true, func(o ownerTx) (taskintegrations.Status, error) {
 		parent, err := docstore.Doc("users", o.uid)
 		if err != nil {
-			return Status{}, err
+			return taskintegrations.Status{}, err
 		}
 		connections, err := scanConnections(parent, o.tx.ScanChildren)
 		if err != nil {
-			return Status{}, err
+			return taskintegrations.Status{}, err
 		}
 		selected, err := o.defaultApp()
-		return Status{Connections: connections, Default: selected}, err
+		return taskintegrations.Status{Connections: connections, Default: selected}, err
 	})
 }
 
-func scanConnections(parent docstore.Ref, scan func(docstore.Ref, docstore.GroupScan) ([]docstore.ScanRow, error)) (map[string]Connection, error) {
+func scanConnections(parent docstore.Ref, scan func(docstore.Ref, docstore.GroupScan) ([]docstore.ScanRow, error)) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
 	page := docstore.GroupScan{Collection: integrations, Fields: []string{"connected"}, Limit: 100}
-	result := make(map[string]Connection)
+	result := make(map[taskintegrations.AppKey]taskintegrations.Connection)
 	for {
 		rows, err := scan(parent, page)
 		if err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			key := path.Base(row.Path)
-			result[key] = Connection{AppKey: key, Connected: truthy(row.Fields["connected"])}
+			key := taskintegrations.AppKey(path.Base(row.Path))
+			result[key] = taskintegrations.Connection{AppKey: key, Connected: truthy(row.Fields["connected"])}
 		}
 		if len(rows) < page.Limit {
 			return result, nil
@@ -67,20 +51,21 @@ func scanConnections(parent docstore.Ref, scan func(docstore.Ref, docstore.Group
 	}
 }
 
-func (o ownerTx) defaultApp() (Default, error) {
+func (o ownerTx) defaultApp() (taskintegrations.Default, error) {
 	root, err := docstore.Doc("users", o.uid)
 	if err != nil {
-		return Default{}, err
+		return taskintegrations.Default{}, err
 	}
 	row, err := get(o.tx, root)
 	if err != nil || row["default_task_integration"] == nil {
-		return Default{}, err
+		return taskintegrations.Default{}, err
 	}
 	value, ok := row["default_task_integration"].(string)
 	if !ok {
-		return Default{}, ErrMalformed
+		return taskintegrations.Default{}, taskintegrations.ErrMalformed
 	}
-	return Default{App: &value}, nil
+	app := taskintegrations.AppKey(value)
+	return taskintegrations.Default{App: &app}, nil
 }
 
 func truthy(value any) bool {

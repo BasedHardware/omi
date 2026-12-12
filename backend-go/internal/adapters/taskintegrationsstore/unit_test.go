@@ -1,4 +1,4 @@
-package httpunit_test
+package taskintegrationsstore_test
 
 import (
 	"bytes"
@@ -7,20 +7,20 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore"
-	"github.com/BasedHardware/omi/backend-go/internal/adapters/taskintegrationsstore/httpunit"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pilot"
+	"github.com/BasedHardware/omi/backend-go/internal/api/taskintegrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/taskintegrations"
 )
 
 const (
@@ -44,7 +44,7 @@ func newFixture(t *testing.T, subjects taskintegrationsstore.SubjectReads, candi
 	gate := emulatorGate{b.Store}
 	now := time.Date(2026, time.December, 11, 12, 0, 0, 0, time.UTC)
 	store := taskintegrationsstore.New(b.Store, subjects, candidates, nil)
-	unit := httpunit.Unit(store, clock.Fixed{T: now}, func(platform, hash string) string {
+	unit := taskintegrations.Unit(store, clock.Fixed{T: now}, func(platform, hash string) string {
 		return (pilot.Device{Platform: platform, Hash: hash}).ClientDeviceID()
 	})
 	return fixture{t: t, bench: b, now: now, http: apitest.Handler(unit, apitest.Deps{Gate: gate, Limiter: apitest.Unlimited{}})}
@@ -354,7 +354,7 @@ func TestSnapshotsStoreBoundDeviceAndRejectOldState(t *testing.T) {
 func TestUnitRejectsMalformedIngressBeforeStorage(t *testing.T) {
 	t.Parallel()
 	store := taskintegrationsstore.New(nil, nil, nil, nil)
-	unit := httpunit.Unit(store, clock.Fixed{}, nil)
+	unit := taskintegrations.Unit(store, clock.Fixed{}, nil)
 	h := apitest.Handler(unit, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	r := httptest.NewRequestWithContext(t.Context(), "POST", base+"interventions", strings.NewReader(`{"surface":"suggested","secret":"extra"}`))
 	r.Header.Set("Authorization", "Bearer "+apitest.TestAdminKey+uid)
@@ -362,5 +362,115 @@ func TestUnitRejectsMalformedIngressBeforeStorage(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 422 || !strings.Contains(w.Body.String(), "extra_forbidden") || !strings.Contains(w.Body.String(), "Idempotency-Key") {
 		t.Fatalf("invalid ingress returned %d %s", w.Code, w.Body)
+	}
+}
+
+func TestOutcomeNeedsOnlyOwnedChainForDirectTask(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil, nil)
+	body := row{"attribution_chain_id": "chain", "subject_kind": "task", "subject_id": "task-1", "outcome_code": "task_completed"}
+	source := row{"attribution_chain_id": "chain", "subject_kind": "task", "subject_id": "task-1", "account_generation": 0}
+	f.seed("users/other/task_interventions/source", source)
+	f.call("POST", base+"outcomes", body, headers("same"), 404)
+	f.seed(root+"task_interventions/source", source)
+	// A direct match must succeed without a task or workstream lookup.
+	f.call("POST", base+"outcomes", body, headers("same"), 200)
+	f.call("POST", base+"outcomes", body, headers("same"), 200)
+}
+
+type rotatingPeer struct {
+	completion
+	rotate func()
+}
+
+func (p *rotatingPeer) CompleteTask(context.Context, apix.Call, string, string, int64) (string, error) {
+	p.rotate()
+	return "candidate-1", nil
+}
+
+func TestFeedbackGenerationChangedAfterCommit(t *testing.T) {
+	t.Parallel()
+	peer := &rotatingPeer{}
+	f := newFixture(t, nil, peer)
+	peer.rotate = func() { f.seed(root+"task_intelligence_control/state", row{"account_generation": 1}) }
+	intervention := f.call("POST", base+"interventions", f.intervention("task", "task-1"), headers("source"), 200)
+	data := row{"subject_kind": "task", "subject_id": "task-1", "action": "dismiss", "reason": "already_handled", "intervention_id": intervention["intervention_id"]}
+	got := f.call("POST", base+"feedback", data, headers("first"), 409)
+	if got["detail"] != "Recommendation generation mismatch." {
+		t.Fatalf("after commit: %v", got)
+	}
+	id := taskintegrations.StableID("feedback", uid, "0", "first")
+	if f.get(root + "task_feedback/" + id)["proposed_completion_candidate_id"] != nil {
+		t.Fatal("linked across generations")
+	}
+	if retry := f.call("POST", base+"feedback", data, headers("first"), 409); retry["detail"] != "account generation mismatch" {
+		t.Fatalf("before commit: %v", retry)
+	}
+}
+
+func TestOpenLoopRequiresCanonicalOwnedStream(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, taskintegrationsstore.StagingSubjects{}, nil)
+	body := row{"owner": uid, "device_id": "abcdef12", "runtime_id": "runtime", "workstream_id": "stream", "conversation_id": "conv", "context_packet_version": "packet", "generated_at": f.now, "expires_at": f.now.Add(time.Hour)}
+	stream := row{"workstream_id": "stream", "title": "Title", "objective": "Objective", "status": "open", "created_at": f.now, "updated_at": f.now}
+	path := base + "open-loop-snapshot"
+	f.seed("users/other/workstreams/stream", stream)
+	f.call("PUT", path, body, headers("same"), 422)
+	f.seed(root+"workstreams/stream", row{"status": "open"})
+	f.call("PUT", path, body, headers("same"), 422)
+	stream["account_generation"] = 1
+	f.seed(root+"workstreams/stream", stream)
+	f.call("PUT", path, body, headers("same"), 422)
+	stream["account_generation"] = 0
+	f.seed(root+"workstreams/stream", stream)
+	f.call("PUT", path, body, headers("same"), 200)
+}
+
+func TestSnapshotCleanupBoundAndTenant(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil, nil)
+	for i := range 51 {
+		f.seed(root+"task_snapshot_receipts/old-"+strconv.Itoa(i), row{"expires_at": f.now})
+	}
+	other := "users/other/task_snapshot_receipts/old"
+	f.seed(other, row{"expires_at": f.now})
+	body := row{"device_id": "abcdef12", "snapshot_id": "first", "generated_at": f.now, "expires_at": f.now.Add(time.Hour)}
+	f.call("PUT", base+"context-snapshot", body, headers("same"), 200)
+	remaining, err := f.bench.Raw.Collection(root + "task_snapshot_receipts").Documents(t.Context()).GetAll()
+	if err != nil || len(remaining) != 2 || !f.bench.Exists(t, other) {
+		t.Fatalf("want one expired and one live receipt, got %d, err=%v", len(remaining), err)
+	}
+}
+
+func TestFastAPIValidationOrderAndBounds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil, nil)
+	h := headers(strings.Repeat("k", 513))
+	h["X-Account-Generation"] = "-1"
+	body := f.intervention("task", strings.Repeat("a", 129))
+	body["expires_at"] = "2026-12-11T12:00:00"
+	got := f.call("POST", base+"interventions", body, h, 422)
+	assertIssues(t, got, "String should have at most 512 characters", "Input should be greater than or equal to 0", "String should have at most 128 characters", "Input should have timezone info")
+	h["X-Omi-Debug"] = "maybe"
+	assertIssues(t, f.call("GET", base+"debug/evaluations/e?device_id=", nil, h, 422), "String should have at least 1 character", "Input should be a valid boolean, unable to interpret input")
+	h = headers(strings.Repeat("k", 512))
+	h["X-Account-Generation"] = "0_0"
+	got = f.call("POST", base+"interventions", f.intervention("task", strings.Repeat("x", 128)), h, 200)
+	if items, ok := got["evidence_refs"].([]any); !ok || len(items) != 0 {
+		t.Fatalf("expected empty evidence array, got %v", got)
+	}
+}
+
+func assertIssues(t *testing.T, got row, want ...string) {
+	t.Helper()
+	issues, ok := got["detail"].([]any)
+	if !ok || len(issues) != len(want) {
+		t.Fatalf("issues: %v", got)
+	}
+	for i, msg := range want {
+		item, ok := issues[i].(row)
+		if !ok || item["msg"] != msg {
+			t.Fatalf("issue %d: %v, want %s", i, issues[i], msg)
+		}
 	}
 }

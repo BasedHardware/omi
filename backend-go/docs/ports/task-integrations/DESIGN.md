@@ -2,7 +2,7 @@
 
 DESIGN: Port 6 non-LLM task-intelligence routes and 2 connection-status reads to Go first. Then port 14 OAuth and provider routes behind one token-custody adapter. In that adapter, every Firestore write is `docstore.Fenced`, a token refresh never brings back a deleted connection, and an external create that a client retries with an `Idempotency-Key` is never sent twice. The two LLM routes and every background export worker stay in Python.
 
-Lane `gp-38-tasks-ecosystem`, unit `task-integrations`. Slice 1 is staged in `internal/taskintegrations` and `internal/adapters/taskintegrationsstore`, including its HTTP shell adapter. Captain wiring for the draft is tracked in `requests/slice-1-staging.md`.
+Lane `gp-38-tasks-ecosystem`, unit `task-integrations`. Slice 1 is staged in `internal/api/taskintegrations` with Firestore persistence in `internal/adapters/taskintegrationsstore`. Captain wiring for the draft is tracked in `requests/slice-1-staging.md`.
 
 SECURITY-FINDING: count=4 (redacted — see private tracker SCA-8351)
 
@@ -11,6 +11,10 @@ Slice 2 serves no traffic until every SCA-8351 item has a recorded disposition a
 Abbreviations: `ti` = `backend/routers/task_integrations.py`, `tr` = `backend/routers/task_recommendations.py`, `ops` = `backend/utils/task_integrations_ops.py`, `udb` = `backend/database/users.py`, `rdb` = `backend/database/task_recommendations.py`, `rec` = `backend/utils/task_intelligence/recommendations.py`.
 
 ## 1. Route inventory and slices (24 routes)
+
+The Go unit exposes routes 1–3 through a `PureRead` interface backed by `FencedRead`. Routes 4–8 are mutations. No mounted route fills a cache or accesses Redis. The shared `apix.Policy` at this revision has no effect field. The API limits the storage methods available to each read handler.
+
+Routes 9–22 below are design targets only. Treat OAuth URL creation, callbacks and refresh-capable lookups as mutations even on GET. ClickUp lookups currently make outbound reads without refresh. The Python evaluation GET also writes state and must stay out of the read group. There is no task webhook route in this inventory.
 
 ### Slice 1: connection-status reads and non-LLM recommendation reads and receipts (8)
 
@@ -129,14 +133,14 @@ Firestore counts exclude the shell's fence and marker reads (1 marker read per `
 
 | # | Firestore reads | Firestore writes | Redis | Provider calls | Notes |
 | --- | --- | --- | --- | --- | --- |
-| 1 | N docs (N = connected apps, ≤5 observed in code) + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected`. The root read supplies the default. |
+| 1 | All integration docs, including disconnected ones, + 1 root | 0 | 0 | 0 | The query masks every provider document to `connected`. The root read supplies the default. |
 | 2 | 1 | 0 | 0 | 0 | |
 | 3 | 2 control reads + 1 decision document | 0 | 0 | 0 | |
 | 4 | 2 (control, doc) | 0–1 | 0 | 0 | |
 | 5 | 2–4 (control, intervention, doc, override) | 1–2 | 0 | 0 | Plus the gp-31 Candidate port: 1 read + 0–1 write, or 1 create + 1 link. |
-| 6 | 2 chain queries (limit 1) + ≤4 subject docs + 2 (control, doc) | 0–1 | 0 | 0 | Go checks the chain and subject in the receipt's fenced transaction. |
+| 6 | 2 chain queries (limit 1) + ≤4 subject docs + 2 (control, doc) | 0–1 | 0 | 0 | Direct subject matches need no peer read. The chain and any links are checked in the receipt transaction. |
 | 7 | 3 (control, receipt, snapshot) + cleanup query ≤50 | 0–2 + ≤50 deletes | 0 | 0 | |
-| 8 | 7's reads + 1 workstream | as 7 | 0 | 0 | The workstream read goes through the gp-26 port. |
+| 8 | 7's reads + 1 workstream | as 7 | 0 | 0 | The staging adapter validates the owned document with gp-26’s Workstream model. |
 | 9 | 0 | 1 | 0 | 0 | |
 | 10 | 1 (exists) | 1 | 0 | 0 | |
 | 11 | 2 (doc, root) | 1–2 | 0 | 0 | Python reads 3. Go drops the dead re-read. |
@@ -163,7 +167,7 @@ Implicit state (what an absent or odd value means):
 
 The callback page is `backend/templates/oauth_callback.html` (Jinja autoescape). Go renders the same template text with a markupsafe-equivalent escaper in all three `redirect_url` positions, which keeps byte parity. Inside `<script>`, that escaping turns `&` into `&amp;` in the JS-navigated deep link (`oauth_callback.html:74`, `ti:769`). Go reproduces it, and the question goes to the Python owner (request `integration.md`).
 
-## 4. Crash, race and partial-failure matrix
+## Crash and race table
 
 | Event | Python today | Go requirement |
 | --- | --- | --- |
