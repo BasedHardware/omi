@@ -61,12 +61,7 @@ func TestGlobalCommitsEveryWriteOfOneTransactionTogether(t *testing.T) {
 	if found, err := b.Store.ReadGlobal(t.Context(), manifest, &written); err != nil || !found || written["version"] != "2.0" {
 		t.Fatalf("the manifest after the commit: %+v found=%v err=%v", written, found, err)
 	}
-	var found bool
-	if err := b.Store.Global(t.Context(), func(tx *docstore.GlobalTx) error {
-		var readErr error
-		found, readErr = tx.Get(audit, &written)
-		return readErr
-	}); err != nil || found {
+	if found, err := b.Store.ReadGlobal(t.Context(), audit, &written); err != nil || found {
 		t.Fatalf("the deleted audit: found=%v err=%v", found, err)
 	}
 }

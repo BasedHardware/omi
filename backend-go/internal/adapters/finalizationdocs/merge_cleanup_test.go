@@ -8,7 +8,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type recordedRetraction map[string]int
@@ -75,7 +74,7 @@ func cleanupFixture(t *testing.T) (Store, docstoretest.Bench, queue.Admitting, f
 	store, bench, req := setup(t)
 	owner := req.Ref.Owner
 	base := "users/" + owner + "/conversations/"
-	a := queuetest.Admitting(t, owner)
+	a := queue.AdmittingForTest(t, owner)
 	for _, id := range []string{"a", "b"} {
 		put(t, bench, base+id, document{"status": "completed"})
 	}

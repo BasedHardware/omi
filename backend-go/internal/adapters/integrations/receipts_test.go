@@ -52,7 +52,7 @@ func TestReceiptErrorsUseDeterministicOrTransientBudget(t *testing.T) {
 func malformedReceiptError(t *testing.T) error {
 	t.Helper()
 	bench := docstoretest.Open(t)
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	store := Receipts{Store: bench.Store}
 	id := integrationfanout.Receipt{ConversationID: "conversation", Revision: 1, AppID: "app"}
 	if err := store.Record(t.Context(), g, integrationfanout.Attempt{Receipt: id, Disposition: integrationfanout.Accepted}); err != nil {
@@ -77,7 +77,7 @@ func malformedReceiptError(t *testing.T) error {
 func TestPendingReceiptSurvivesFencedBookkeeping(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	store := Receipts{Store: bench.Store}
 	id := integrationfanout.Receipt{ConversationID: "cid", Revision: 3, AppID: "app"}
 	a := integrationfanout.Attempt{Receipt: id, Disposition: integrationfanout.Accepted, Status: 200, Message: "hello", Number: 2, ClaimToken: 9, RecordUsage: true, IdempotencyKey: "original"}

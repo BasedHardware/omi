@@ -351,7 +351,7 @@ func TestAnOwnersUnitsRunInOrderOneAtATime(t *testing.T) {
 		t.Fatalf("got %d calls, want %d", len(operations), len(want))
 	}
 	for i, key := range want {
-		if operations[i] != queuetest.Guarded(t, "owner", key).Operation(batchunit.StepSpeech) {
+		if operations[i] != queue.GuardedForTest(t, "owner", key).Operation(batchunit.StepSpeech) {
 			t.Errorf("call %d was not for %s", i, key)
 		}
 	}

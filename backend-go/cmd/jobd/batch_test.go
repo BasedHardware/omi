@@ -68,7 +68,7 @@ func TestBatchValidatesFundingAuthorityAndCustodyAtIntake(t *testing.T) {
 		{"other-owner", "different", batchunit.StepSpeech}, {"other-operation", "held", "other-step"},
 	} {
 		key := wire.BatchKey("held", tc.id)
-		g := queuetest.Guarded(t, tc.owner, key)
+		g := queue.GuardedForTest(t, tc.owner, key)
 		if err := server.kit.PutResult(ctx, g, key, g.Operation(tc.step), "unrelated"); err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,7 @@ func TestBatchHTTPFundingExemptions(t *testing.T) {
 			wantCalls := int32(1)
 			if !tc.byok {
 				wantResult, wantCalls = "previously stored", 0
-				g := queuetest.Guarded(t, owner, key)
+				g := queue.GuardedForTest(t, owner, key)
 				if err := server.kit.PutResult(ctx, g, key, g.Operation(batchunit.StepSpeech), wantResult); err != nil {
 					t.Fatal(err)
 				}

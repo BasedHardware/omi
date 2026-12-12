@@ -9,7 +9,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func setSyncRevision(t *testing.T, bench docstoretest.Bench, revision int64) {
@@ -95,7 +94,7 @@ func TestF35ManualRedrivePreservesGrantAndRejectsPriorEpoch(t *testing.T) {
 	job := read(t, bench, path)
 	job["attempt_count"], job["worker_claim_count"], job["task_retry_count"] = int64(5), int64(5), int64(4)
 	put(t, bench, path, job)
-	a := queuetest.Admitting(t, claim.Intent.Ref.Owner)
+	a := queue.AdmittingForTest(t, claim.Intent.Ref.Owner)
 	for range 2 {
 		if redriveErr := store.PrepareRedrive(t.Context(), a, claim.Intent, claim.Epoch, 1); redriveErr != nil {
 			t.Fatal(redriveErr)

@@ -13,7 +13,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const partialReply = `{
@@ -34,7 +33,7 @@ func TestModulateUploadsOnceAndRecoversPartialTranscript(t *testing.T) {
 		checkUpload(t, r, "managed-test-key", "audio.flac", "audio/flac", true)
 		writeReply(t, w, http.StatusOK, partialReply)
 	})
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	client := newClient(t, cfg)
 	got, err := client.Transcribe(t.Context(), g, "speech", Request{
 		Audio: []byte("fLaC synthetic audio"), Language: "en", OwnerKey: "ignore-unselected-key",
@@ -46,7 +45,7 @@ func TestModulateUploadsOnceAndRecoversPartialTranscript(t *testing.T) {
 	checkTranscript(t, got, err, want)
 
 	restarted := newClient(t, cfg)
-	next := queuetest.Guarded(t, "owner", "job")
+	next := queue.GuardedForTest(t, "owner", "job")
 	got, err = restarted.Recover(t.Context(), next, "speech")
 	checkTranscript(t, got, err, want)
 	got, err = restarted.Transcribe(t.Context(), next, "speech", Request{})
@@ -63,7 +62,7 @@ func TestModulateRecoversValidSilence(t *testing.T) {
 		writeReply(t, w, http.StatusOK, `{"duration_ms":1200,"utterances":[]}`)
 	})
 	client := newClient(t, cfg)
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	got, err := client.Transcribe(t.Context(), g, "speech", Request{
 		Audio: []byte("RIFF synthetic audio"), DisableDiarization: true, UseOwnerKey: true,
 		OwnerKey: "owner-test-key", Language: "ja",
@@ -82,7 +81,7 @@ func TestModulateLostReplyNeverUploadsAgain(t *testing.T) {
 		w.Header().Set("Content-Length", "900")
 		writeReply(t, w, http.StatusOK, `{"text":"a truncated response`)
 	})
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	in := Request{Audio: []byte("RIFF synthetic audio")}
 	_, err := newClient(t, cfg).Transcribe(t.Context(), g, "speech", in)
 	checkCause(t, err, CauseUnresolved)
@@ -110,7 +109,7 @@ func TestModulateDoesNotFollowOrReplayRedirects(t *testing.T) {
 		w.WriteHeader(http.StatusSeeOther)
 	})
 	client := newClient(t, cfg)
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	for range 2 {
 		_, err := client.Transcribe(t.Context(), g, "speech", Request{Audio: []byte("RIFF synthetic audio")})
 		checkCause(t, err, CauseUnresolved)
@@ -147,7 +146,7 @@ func TestModulateSeparatesOwnerAndManagedRejections(t *testing.T) {
 				writeReply(t, w, tc.status, tc.body)
 			})
 			client := newClient(t, cfg)
-			g := queuetest.Guarded(t, "owner", "job")
+			g := queue.GuardedForTest(t, "owner", "job")
 			in := Request{Audio: []byte("RIFF synthetic audio"), UseOwnerKey: tc.owner, OwnerKey: "owner-test-key"}
 			for range 2 {
 				_, err := client.Transcribe(t.Context(), g, "speech", in)
@@ -189,7 +188,7 @@ func TestModulateRetriesConfirmedManagedRateLimit(t *testing.T) {
 		}
 		writeReply(t, w, http.StatusOK, partialReply)
 	})
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	in := Request{Audio: []byte("RIFF synthetic audio")}
 	_, err := newClient(t, cfg).Transcribe(t.Context(), g, "speech", in)
 	if got := queue.FromError(err, "fallback"); got != queue.Retry(CauseProviderRateLimit, 0) {
@@ -229,7 +228,7 @@ func TestModulateInvalidAndOversizedRepliesNeverUploadAgain(t *testing.T) {
 				posts.Add(1)
 				writeReply(t, w, http.StatusOK, tc.body)
 			})
-			g := queuetest.Guarded(t, "owner", "job")
+			g := queue.GuardedForTest(t, "owner", "job")
 			in := Request{Audio: []byte("RIFF synthetic audio")}
 			for range 2 {
 				_, err := newClient(t, cfg).Transcribe(t.Context(), g, "speech", in)
@@ -256,7 +255,7 @@ func TestModulateRequiresGuardAndCredentialBeforeUploading(t *testing.T) {
 		t.Fatalf("zero guard error = %v", err)
 	}
 
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	_, err = client.Transcribe(t.Context(), g, "speech", in)
 	checkCause(t, err, CauseOwnerKey)
 	in.OwnerKey = "invalid\nkey"

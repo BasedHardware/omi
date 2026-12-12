@@ -13,7 +13,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestModulateConcurrentReservationsSendOneUpload(t *testing.T) {
@@ -37,8 +36,8 @@ func TestModulateConcurrentReservationsSendOneUpload(t *testing.T) {
 	defer cancel()
 	first := newClient(t, cfg)
 	second := newClient(t, cfg)
-	g1 := queuetest.Guarded(t, "owner", "job")
-	g2 := queuetest.Guarded(t, "owner", "job")
+	g1 := queue.GuardedForTest(t, "owner", "job")
+	g2 := queue.GuardedForTest(t, "owner", "job")
 	in := Request{Audio: []byte("RIFF synthetic audio")}
 	finished := make(chan error, 1)
 	go func() {
@@ -74,7 +73,7 @@ func TestModulateStoresEncryptedReplyAndFencesDeletedOwner(t *testing.T) {
 	})
 	cfg.Docs = b.Store
 	client := newClient(t, cfg)
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	in := Request{Audio: []byte("RIFF synthetic audio"), Language: "private-fallback"}
 	_, err := client.Transcribe(t.Context(), g, "speech", in)
 	if err != nil {
@@ -96,7 +95,7 @@ func TestModulateStoresEncryptedReplyAndFencesDeletedOwner(t *testing.T) {
 		t.Fatal("vendor reply and fallback must be stored encrypted")
 	}
 
-	other := queuetest.Guarded(t, "other", "job")
+	other := queue.GuardedForTest(t, "other", "job")
 	if _, recoverErr := client.Recover(t.Context(), other, "speech"); !errors.Is(recoverErr, ErrNotCommitted) {
 		t.Fatalf("other owner recovered operation: %v", recoverErr)
 	}
@@ -121,7 +120,7 @@ func TestModulateFencesDeletionActivatedAfterReservation(t *testing.T) {
 	})
 	cfg.Docs = b.Store
 	client := newClient(t, cfg)
-	g := queuetest.Guarded(t, "owner", "job")
+	g := queue.GuardedForTest(t, "owner", "job")
 	ref, err := operationRef(g, "speech")
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +152,7 @@ func (g *guardCleanup) Cleanup(end func()) { g.end = end }
 func TestModulatePropagatesLeaseLossBeforeFinishing(t *testing.T) {
 	t.Parallel()
 	guard := &guardCleanup{TB: t}
-	g := queuetest.Guarded(guard, "owner", "job")
+	g := queue.GuardedForTest(guard, "owner", "job")
 	t.Cleanup(guard.end)
 	var posts atomic.Int32
 	cfg := fakeVendor(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -166,7 +165,7 @@ func TestModulatePropagatesLeaseLossBeforeFinishing(t *testing.T) {
 	if !errors.Is(err, queue.ErrLease) {
 		t.Fatalf("transcribe error = %v, want lease loss", err)
 	}
-	next := queuetest.Guarded(t, "owner", "job")
+	next := queue.GuardedForTest(t, "owner", "job")
 	_, err = client.Recover(t.Context(), next, "speech")
 	if !errors.Is(err, ErrNotCommitted) || posts.Load() != 1 {
 		t.Fatalf("recover error = %v, vendor POSTs = %d, want no saved reply and one POST", err, posts.Load())

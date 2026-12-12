@@ -13,7 +13,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const okCompletion = `{"id":"test","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"title\":\"Example\"}"}}],"usage":{"prompt_tokens":20,"completion_tokens":5}}`
@@ -117,7 +116,7 @@ func TestCompleteSendsFeatureLaneAndAccounting(t *testing.T) {
 			if tc.feature == MemoryL1 {
 				in.UsageFeature = MemoryL1
 			}
-			got, err := client.Complete(t.Context(), queuetest.Guarded(t, "test-owner", "job"), in)
+			got, err := client.Complete(t.Context(), queue.GuardedForTest(t, "test-owner", "job"), in)
 			if err != nil || got != `{"title":"Example"}` {
 				t.Fatalf("Complete = %q, %v", got, err)
 			}
@@ -154,7 +153,7 @@ func TestStructuredBundlesUseStrictSchemaAndVersionMetadata(t *testing.T) {
 			}))
 			in := prompt()
 			in.Feature, in.Schema = tc.feature, &StrictSchema{Name: tc.name, JSON: []byte(schema)}
-			if _, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), in); err != nil {
+			if _, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), in); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -177,7 +176,7 @@ func TestOperationIDSurvivesReplayAndSeparatesJobsAndSteps(t *testing.T) {
 	} {
 		in := prompt()
 		in.Step = item.step
-		if _, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", item.job), in); err != nil {
+		if _, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", item.job), in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -196,7 +195,7 @@ func TestInvalidRequestsDoNotCallGateway(t *testing.T) {
 		t.Error("unexpected paid call")
 		writeResponse(t, w, http.StatusOK, okCompletion)
 	}))
-	guard := queuetest.Guarded(t, "owner", "job")
+	guard := queue.GuardedForTest(t, "owner", "job")
 	var dead queue.Guarded
 	if _, err := client.Complete(t.Context(), dead, prompt()); !errors.Is(err, queue.ErrLease) {
 		t.Fatalf("Complete without guard = %v", err)
@@ -235,7 +234,7 @@ func TestRecoverLooksUpTheSameKeyWithoutPosting(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			guard := queuetest.Guarded(t, "owner", "job")
+			guard := queue.GuardedForTest(t, "owner", "job")
 			client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				const key = "d2241ab4-95e3-880b-bda8-23f7e5334859"
 				if r.Method != http.MethodGet || r.URL.Path != "/v1/chat/completions/operations/"+key ||
@@ -262,7 +261,7 @@ func TestCompleteRejectsUnacknowledgedSuccess(t *testing.T) {
 		w.Header().Del(idempotencyAck)
 		writeResponse(t, w, http.StatusOK, okCompletion)
 	}))
-	_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
+	_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
 	checkFailure(t, err, CauseIndeterminate, http.StatusOK, queue.Fail(CauseIndeterminate))
 }
 
@@ -281,7 +280,7 @@ func TestBYOKEnvelopeDoesNotRetryOrFallBack(t *testing.T) {
 	in := prompt()
 	in.BYOK = &BYOK{Provider: BYOKOpenAI, Key: "test-user-key"}
 	in.AppPlatform = "unrecognized"
-	_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), in)
+	_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), in)
 	checkFailure(t, err, CauseBYOK, http.StatusUnauthorized, queue.Fail(CauseBYOK))
 	if calls.Load() != 1 {
 		t.Fatalf("requests = %d", calls.Load())
@@ -349,7 +348,7 @@ func TestGatewayFailureEnvelopesMapToQueueOutcomes(t *testing.T) {
 				w.Header().Set("Retry-After", "12")
 				writeResponse(t, w, tc.status, tc.body)
 			}))
-			_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
+			_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
 			outcome := queue.Fail(tc.cause)
 			if tc.retry {
 				outcome = queue.Retry(tc.cause, 12*time.Second)
@@ -373,7 +372,7 @@ func TestTransportFailureIsTransient(t *testing.T) {
 	client := testClient(t, http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 		panic(http.ErrAbortHandler)
 	}))
-	_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
+	_, err := client.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
 	checkFailure(t, err, CauseTransient, 0, queue.Retry(CauseTransient, 0))
 }
 
@@ -391,7 +390,7 @@ func TestNotesAbsenceRequiresCompleteEnvelope(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeResponse(t, w, http.StatusNotFound, tc.body) }))
-			_, err := client.LookupNotesV2(t.Context(), queuetest.Admitting(t, "owner"), "12345678-1234-4234-8234-123456789abc")
+			_, err := client.LookupNotesV2(t.Context(), queue.AdmittingForTest(t, "owner"), "12345678-1234-4234-8234-123456789abc")
 			if tc.absent {
 				if !errors.Is(err, ErrNotesV2Absent) {
 					t.Fatalf("expected absent, got %v", err)
