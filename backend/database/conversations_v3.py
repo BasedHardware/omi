@@ -85,10 +85,12 @@ from config.conversations_v3 import (
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
+    upload_copy_hold_enabled,
 )
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    COPY_HOLD,
     DUPLICATE_OVERLAP_SLACK,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
@@ -119,6 +121,7 @@ from utils.conversations.v3 import (
     request_log_trace_id,
     sync_repeats,
 )
+from utils.conversations.v3 import copy_hold
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -1682,6 +1685,7 @@ def load(
         if policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False}):
             raise Conflict('recording_decode_unavailable')
     _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
+    _hold_upload_copies(coll, recordings, datetime.now(timezone.utc))
     attach_finish_predecessors(coll, recordings, existing)
     attach_home_owners(client, coll, existing)
     if hold_siblings and sibling_reads and not sibling_reads.failed:
@@ -1805,6 +1809,32 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
             cursor = page[-1]
 
 
+def _hold_upload_copies(coll, recordings, now):
+    """Mark each unplaced upload copy whose live batch capture still owes its transcript (``copy_hold``, COPY_HOLD).
+
+    The capture is the loaded row when this pass loaded it, else one read of its capture fields: at most
+    COPY_TARGET_READS per pass, and a copy whose capture was not read groups as before."""
+    if not upload_copy_hold_enabled():
+        return
+    bound = {}
+    for row in recordings.values():
+        if (target := copy_hold.target_id(row)) is not None:
+            bound.setdefault(target, []).append(row)
+    reads = 0
+    for target_id in sorted(bound):
+        target = recordings.get(target_id)
+        if target is None:
+            if reads >= COPY_TARGET_READS:
+                break
+            reads += 1
+            snapshot = coll.document(target_id).get(field_paths=SUCCESSOR_FIELDS)
+            target = (snapshot.to_dict() or {}) if snapshot.exists else {}
+        for row in bound[target_id]:
+            until = copy_hold.until(row, target, now)
+            if until is not None:
+                row[COPY_HOLD] = copy_hold.look_again(target, until, now)
+
+
 def _hold_on_first(source, docs, device, now, landed):
     """Hold ``source`` on its first successor in ``docs`` that still awaits; True once decided.
 
@@ -1907,6 +1937,8 @@ def _capture_landed(uid, cid, row, firestore_client):
 # spans about two minutes around a cut, so in practice one page of one or two documents.
 SUCCESSOR_PAGE = 16
 SUCCESSOR_READS = 64
+# The live captures one pass reads for the upload copies it holds (``_hold_upload_copies``); in practice one.
+COPY_TARGET_READS = 8
 # The optional ledger read is on the builder's path: never let it stall the pass.
 LEDGER_TIMEOUT = 3.0
 # The lane a live socket's capture records in; a reconnect's successor is one (utils/conversations/lifecycle.py).

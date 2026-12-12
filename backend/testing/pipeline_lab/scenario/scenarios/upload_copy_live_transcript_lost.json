@@ -1,0 +1,688 @@
+{
+  "name": "upload_copy_live_transcript_lost",
+  "description": "#27916, synthetic: the bound. One phone, one 52-minute meeting on the batch lane: Live captures 0-3120 s. From minute 10 the phone uploads its own copy of the same audio, bound to Live by sync (sync_bridge_pending): the copy's recording U1 is created at 836 s and grows as pieces arrive at 1710, 2510 and 3095 s, each more than 5 minutes after the one before. Live seals at 3120 s and its transcript never lands. The copy is held while Live captures and for 15 minutes after it seals (until 4020 s), then its speech groups on its own: a lost live transcript never hides the copy's speech for good.",
+  "origins": [
+    {
+      "id": "Phone",
+      "source": "phone"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Live",
+      "origin": "Phone",
+      "session": "S1",
+      "audio": [
+        0,
+        3120
+      ],
+      "speech": [
+        {
+          "fill": [
+            1,
+            3119
+          ],
+          "every": 60,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "U1",
+      "origin": "Phone",
+      "audio": [
+        600,
+        830
+      ],
+      "arrives_at": 836,
+      "bridge_target": "Live",
+      "speech": [
+        {
+          "at": 601.3,
+          "end": 631.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 631.05,
+          "end": 660.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 661.3,
+          "end": 691.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 691.05,
+          "end": 720.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 721.3,
+          "end": 751.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 751.05,
+          "end": 780.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 781.3,
+          "end": 811.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 811.05,
+          "end": 830,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        }
+      ]
+    },
+    {
+      "id": "U2",
+      "origin": "Phone",
+      "audio": [
+        830,
+        1700
+      ],
+      "arrives_at": 1710,
+      "appends_to": "U1",
+      "speech": [
+        {
+          "at": 841.3,
+          "end": 871.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 871.05,
+          "end": 900.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 901.3,
+          "end": 931.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 931.05,
+          "end": 960.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 961.3,
+          "end": 991.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 991.05,
+          "end": 1020.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1021.3,
+          "end": 1051.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1051.05,
+          "end": 1080.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1081.3,
+          "end": 1111.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1111.05,
+          "end": 1140.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1141.3,
+          "end": 1171.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1171.05,
+          "end": 1200.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1201.3,
+          "end": 1231.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1231.05,
+          "end": 1260.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1261.3,
+          "end": 1291.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1291.05,
+          "end": 1320.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1321.3,
+          "end": 1351.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1351.05,
+          "end": 1380.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1381.3,
+          "end": 1411.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1411.05,
+          "end": 1440.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1441.3,
+          "end": 1471.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1471.05,
+          "end": 1500.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1501.3,
+          "end": 1531.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1531.05,
+          "end": 1560.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1561.3,
+          "end": 1591.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1591.05,
+          "end": 1620.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1621.3,
+          "end": 1651.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1651.05,
+          "end": 1680.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1681.3,
+          "end": 1700,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        }
+      ]
+    },
+    {
+      "id": "U3",
+      "origin": "Phone",
+      "audio": [
+        1700,
+        2500
+      ],
+      "arrives_at": 2510,
+      "appends_to": "U1",
+      "speech": [
+        {
+          "at": 1741.3,
+          "end": 1771.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1771.05,
+          "end": 1800.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1801.3,
+          "end": 1831.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1831.05,
+          "end": 1860.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1861.3,
+          "end": 1891.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1891.05,
+          "end": 1920.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 1921.3,
+          "end": 1951.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1951.05,
+          "end": 1980.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 1981.3,
+          "end": 2011.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2011.05,
+          "end": 2040.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2041.3,
+          "end": 2071.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2071.05,
+          "end": 2100.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2101.3,
+          "end": 2131.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2131.05,
+          "end": 2160.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2161.3,
+          "end": 2191.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2191.05,
+          "end": 2220.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2221.3,
+          "end": 2251.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2251.05,
+          "end": 2280.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2281.3,
+          "end": 2311.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2311.05,
+          "end": 2340.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2341.3,
+          "end": 2371.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2371.05,
+          "end": 2400.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2401.3,
+          "end": 2431.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2431.05,
+          "end": 2460.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2461.3,
+          "end": 2491.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2491.05,
+          "end": 2500,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        }
+      ]
+    },
+    {
+      "id": "U4",
+      "origin": "Phone",
+      "audio": [
+        2500,
+        3090
+      ],
+      "arrives_at": 3095,
+      "appends_to": "U1",
+      "speech": [
+        {
+          "at": 2521.3,
+          "end": 2551.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2551.05,
+          "end": 2580.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2581.3,
+          "end": 2611.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2611.05,
+          "end": 2640.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2641.3,
+          "end": 2671.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2671.05,
+          "end": 2700.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2701.3,
+          "end": 2731.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2731.05,
+          "end": 2760.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2761.3,
+          "end": 2791.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2791.05,
+          "end": 2820.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2821.3,
+          "end": 2851.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2851.05,
+          "end": 2880.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2881.3,
+          "end": 2911.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2911.05,
+          "end": 2940.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 2941.3,
+          "end": 2971.05,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 2971.05,
+          "end": 3000.8,
+          "text": "hazel tundra velvet cobalt fennel.",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        },
+        {
+          "at": 3001.3,
+          "end": 3031.05,
+          "text": "Lantern harbor maple pebble orchard",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 3031.05,
+          "end": 3060.8,
+          "text": "canvas meadow copper willow saffron.",
+          "speaker": "SPEAKER_00",
+          "is_user": true
+        },
+        {
+          "at": 3061.3,
+          "end": 3090,
+          "text": "Beacon thistle juniper quarry marble",
+          "speaker": "SPEAKER_01",
+          "is_user": false
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "at": 3280,
+      "label": "copy_held_after_seal",
+      "conversation_of": "U1",
+      "holders": 0
+    },
+    {
+      "label": "copy_shown_after_bound",
+      "conversation_of": "U1",
+      "recordings": [
+        "U1"
+      ],
+      "holders": 1,
+      "visible": true,
+      "on_home": true
+    }
+  ],
+  "budget": {
+    "reads": 485,
+    "writes": 114,
+    "deletes": 1,
+    "noop_writes": 16,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 7
+    },
+    "note": "Measured 2026-12-10 at the change (439 reads, 103 writes, 1 delete, 16 no-op, 0 STT, 6 LLM; caps about +10%). The copy hold adds a pass every 5 minutes while Live captures and one at the bound (4020 s). noop_writes=16 is the current count, not a target: every one is database/conversations_v3_leases.py renew (the builder lease rewritten with the until it was claimed at). The lab clock does not move inside one event; production's does, so this is a lab-clock repeat."
+  }
+}

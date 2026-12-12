@@ -230,6 +230,13 @@ def pending_capture_hold_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
 
 
+def upload_copy_hold_enabled() -> bool:
+    """Default on. The phone's upload copy of a live batch capture stays out of grouping until that capture's
+    transcript lands, bounded (``v3/copy_hold.py``), so the copy does not become conversations of its own beside the
+    live one (#27916). Off restores grouping the copy as soon as it lands and skips the target read."""
+    return default_on('CONVERSATIONS_V3_UPLOAD_COPY_HOLD')
+
+
 def sitdown_at_default_enabled() -> bool:
     """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
     default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one

@@ -280,6 +280,10 @@ FINISH_HELD = Counter(
     'omi_conversations_v3_finish_held_total',
     'Builder passes that kept a manual-end cut open while its own or a preceding batch transcript was pending',
 )
+COPY_HELD = Counter(
+    'omi_conversations_v3_upload_copy_held_total',
+    'Upload copies a builder pass left out of grouping while their live batch capture owed its transcript (#27916)',
+)
 
 _settle_older = None
 _settle_older_lock = Lock()

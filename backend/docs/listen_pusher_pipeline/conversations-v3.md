@@ -100,6 +100,17 @@ wait under either setting, and a processing successor holds until 15 minutes aft
 Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
 
+`CONVERSATIONS_V3_UPLOAD_COPY_HOLD` defaults to `on`. An upload (device sync) recording whose
+`sync_bridge_pending.target_id` names a `batch_live_v1` recording from the same `client_device_id`, opened no
+later than the upload's start (60 s of skew allowed), is a copy of that capture's audio. It stays out of grouping
+until the capture's transcript lands (`policy.awaiting_batch_transcript` false). The wait is the successor bound
+(`policy.successor_hold_until`) with a 2 hour capture window: at most 15 minutes after the capture's first close,
+5 after its Finish request, none after a failure receipt. Then the copy groups as before, so a lost live
+transcript never hides the copy's speech for good. While the capture records, the builder looks at a held copy
+again every 5 minutes from the capture's open. A pass reads at most 8 captures it did not load. Set it to `off`
+on the v3 builder to group copies as soon as they land; rows already written keep their boundaries. See
+[the change note](changes/2026-12-10-v3-upload-copy-hold.md).
+
 Server-only reliability flag `manual_end_landing_wake` defaults off. An admitted owner's earliest
 held cut can get one immediate wake when its last awaited batch transcript projects. The
 authenticated reconcile task carries optional `finish_landed_at` (UTC timestamp of the triggering
