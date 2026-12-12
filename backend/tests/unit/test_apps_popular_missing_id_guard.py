@@ -84,3 +84,10 @@ def test_popular_apps_still_returns_every_well_formed_record(monkeypatch, from_c
     apps = _popular(monkeypatch, [_valid_app('a1'), _valid_app('a2')], from_cache=from_cache)
 
     assert sorted(app.id for app in apps) == ['a1', 'a2']
+
+
+@pytest.mark.parametrize('from_cache', [False, True], ids=['from_db', 'from_redis_cache'])
+def test_popular_listing_keeps_only_public_apps(monkeypatch, from_cache):
+    apps = _popular(monkeypatch, [_valid_app('a1'), {**_valid_app('a2'), 'private': True}], from_cache=from_cache)
+
+    assert [app.id for app in apps] == ['a1']

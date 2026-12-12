@@ -1277,6 +1277,8 @@ def update_app(
         update_dict.setdefault('disabled_failure_duration_hours', 0)
 
     update_app_in_db(update_dict)
+    if ('private' in update_dict or 'approved' in update_dict) and app.get('is_popular'):
+        invalidate_popular_apps_cache()
 
     # payment link
     upsert_app_payment_link(
@@ -1290,8 +1292,6 @@ def update_app(
 
     if app['approved'] and (app['private'] is None or app['private'] is False):
         invalidate_approved_apps_cache()
-    if ('private' in update_dict or 'approved' in update_dict) and app.get('is_popular') and has_mcp_integration(app):
-        invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}
 
@@ -1378,13 +1378,8 @@ def get_app_details(
 ):
     app = get_available_app_by_id_with_reviews(app_id, uid)
     app = _safe_app_from_dict(app)
-    if not app:
+    if not app or (app.uid != uid and (app.private or not app.approved)):
         raise HTTPException(status_code=404, detail='App not found')
-    if not app.approved and app.uid != uid:
-        raise HTTPException(status_code=404, detail='App not found')
-    if app.private is not None:
-        if app.private and app.uid != uid:
-            raise HTTPException(status_code=403, detail='You are not authorized to view this app')
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1609,6 +1604,9 @@ def reply_to_review(app_id: str, data: ReplyToReviewRequest, uid: str = Depends(
 
 @router.get('/v1/apps/{app_id}/reviews', tags=['v1'], response_model=List[AppReview])
 def app_reviews(app_id: str):
+    app = get_app_by_id_db(app_id)
+    if not app or app.get('private'):
+        return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
     return reviews
@@ -1634,7 +1632,7 @@ def change_app_visibility(app_id: str, private: bool, uid: str = Depends(auth.ge
     # (issue #3783).
     if app.approved:
         invalidate_approved_apps_cache()
-    if app.is_popular and app_data and has_mcp_integration(app_data):
+    if app.is_popular:
         invalidate_popular_apps_cache()
     delete_app_cache_by_id(app_id)
     return {'status': 'ok'}

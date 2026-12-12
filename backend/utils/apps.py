@@ -398,11 +398,7 @@ def get_popular_apps() -> List[App]:
             set_generic_cache(cache_key, reduced_apps, 60 * 30)  # 30 minutes cached
             popular_apps = reduced_apps
 
-        usable_apps = [
-            app
-            for app in _records_with_ids(popular_apps)
-            if not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
-        ]
+        usable_apps = [app for app in _records_with_ids(popular_apps) if app.get('approved') and not app.get('private')]
 
         # Process apps (add installs, reviews, ratings)
         app_ids = [app['id'] for app in usable_apps]
