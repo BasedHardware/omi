@@ -58,3 +58,35 @@ duplicate warning logs.
 Lint reported 0 issues. Firestore emulator tests passed under
 `go test -race -count=1` for `conversationwritestore`, `conversationwrites/...`,
 and `docstore`. Lanecheck against `f310f4d4638f` reported 0 violations.
+
+## Slice 1 hardening review
+
+Reviewed the five implemented PATCH handlers against Python at
+`8c06ec6afd44a89ddb303bb5491c4ba5122479a1`. The lane recorder uses
+`02637f6a4fba`, the last commit on this branch touching the registered
+Python sources. The review and the recorded oracle therefore have distinct
+provenance.
+
+The 17 new recordings cover R2 populated notes and timing, R4 summary
+constraints and legacy flags, and R5 coercion and validation errors.
+The 70-case replay compares 1,655 values. A separate malformed JSON
+recording has a one-read platform difference documented in
+[the gate request](requests/malformed-json-gate.md).
+
+Title and starred use the shared pure renderer on the staged row. The
+mutation response restores stored timing and model fields missing from
+the detail projection. The live request guard never enters the renderer.
+A failed projection aborts the transaction, including Home, Dream and
+search writes. Only the successful commit supplies the response revision.
+
+The Firestore emulator exercises concurrent disjoint edits, event replay,
+malformed arrays, a tombstone inserted during recovery, and owner mismatch
+before billing. A nonempty conflicting owner_uid returns 404 even if the
+physical path belongs to the caller. This is stricter than Python's
+path-only check. Redis visibility changes use a single script. A private
+update leaves another tenant's cached mapping intact. The cache is still
+a hint and same-owner calls arriving out of order can leave a stale hint.
+
+Production registration remains gated as described above. The shared
+policy needs [mutation classification](requests/mutation-policy.md).
+R6 through R21 in DESIGN.md are outside the implemented route set.

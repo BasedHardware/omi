@@ -77,7 +77,7 @@ func TestDeletionFenceAndTombstoneRefuseEdits(t *testing.T) {
 				t.Fatal(err)
 			}
 			edit := conversationwrites.Edit{ID: "note", Kind: conversationwrites.Title, Text: "new"}
-			if _, err := s.Apply(t.Context(), call, edit); !errors.Is(err, tc.want) {
+			if _, err := s.Apply(t.Context(), call, edit, nil); !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 			if row := readNote(t, b); row["user_title"] != nil || b.Exists(t, intentPath()) ||
@@ -108,7 +108,7 @@ func TestIntentAndDreamCommitWithEdit(t *testing.T) {
 				"summary_covers_through": 42, "owner_uid": owner, "home_list_transcript": "stale",
 				"home_list_transcript_source_version": "prior", "apps_results": []any{map[string]any{"app_id": "app", "content": "old", "extra": true}}})
 			tc.edit.ID = "note"
-			committed, err := s.Apply(t.Context(), call, tc.edit)
+			committed, err := s.Apply(t.Context(), call, tc.edit, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +192,7 @@ func intentPath() string {
 func TestDreamFailureRollsBackAllEffects(t *testing.T) {
 	b, s, call := setup(t, nil)
 	s.Dream = testDream{fail: true}
-	if _, err := s.Apply(t.Context(), call, conversationwrites.Edit{ID: "note", Kind: conversationwrites.Title, Text: "new"}); err == nil {
+	if _, err := s.Apply(t.Context(), call, conversationwrites.Edit{ID: "note", Kind: conversationwrites.Title, Text: "new"}, nil); err == nil {
 		t.Fatal("expected edit to fail")
 	}
 	if readNote(t, b)["user_title"] != nil || b.Exists(t, intentPath()) ||
@@ -209,8 +209,8 @@ func (f healFixture) Heal(ctx context.Context, call apix.Call, id string) conver
 
 type fixtureView struct{}
 
-func (fixtureView) Render(_ context.Context, _ apix.Call, row conversationwrites.Committed, _ conversationwrites.Kind) (map[string]any, error) {
-	return row.Fields, nil
+func (fixtureView) Render(row map[string]any, _ conversationwrites.Kind) (map[string]any, error) {
+	return row, nil
 }
 
 func TestHealGatesAndRereadOnFirestore(t *testing.T) {
@@ -288,7 +288,7 @@ func TestStaleVersionRejectsWriteAfterConcurrentEdit(t *testing.T) {
 	edit := conversationwrites.Edit{ID: "note", Kind: conversationwrites.Starred, Starred: true}
 	done := make(chan error, 1)
 	go func() {
-		_, writeErr := s.Apply(t.Context(), call, edit)
+		_, writeErr := s.Apply(t.Context(), call, edit, nil)
 		done <- writeErr
 	}()
 	if writeErr := <-done; writeErr != nil {

@@ -41,7 +41,7 @@ type Committed struct {
 
 // Store applies one edit and returns its committed projection input.
 type Store interface {
-	Apply(context.Context, apix.Call, Edit) (Committed, error)
+	Apply(context.Context, apix.Call, Edit, ViewFunc) (Committed, error)
 }
 
 // HealResult controls whether the handler opens a fresh edit transaction.
@@ -59,8 +59,22 @@ type Heal interface {
 	Heal(context.Context, apix.Call, string) HealResult
 }
 
-// ViewFunc renders the edited snapshot for title and starred responses.
-type ViewFunc func(context.Context, apix.Call, Committed, Kind) (map[string]any, error)
+// ViewFunc renders the staged snapshot without I/O or access to the request guard.
+type ViewFunc func(map[string]any, Kind) (map[string]any, error)
+
+// Project runs before commit, so an unsupported view aborts the entire edit.
+// The transaction may retry. Renderers must perform no I/O.
+func (render ViewFunc) Project(fields map[string]any, kind Kind) (map[string]any, error) {
+	view, err := render(fields, kind)
+	if err != nil {
+		return nil, err
+	}
+	if view == nil {
+		return nil, errors.New("missing conversation projection")
+	}
+	mutationFields(view, fields)
+	return view, nil
+}
 
 // Hints refreshes derived caches after commit.
 type Hints interface {
@@ -122,11 +136,15 @@ func (p Ports) route(kind Kind, limit int64) apix.Route {
 }
 
 func (p Ports) apply(ctx context.Context, call apix.Call, edit Edit) (map[string]any, error) {
-	row, err := p.Store.Apply(ctx, call, edit)
+	var project ViewFunc
+	if edit.Kind == Title || edit.Kind == Starred {
+		project = p.View
+	}
+	row, err := p.Store.Apply(ctx, call, edit, project)
 	if errors.Is(err, rules.ErrLocked) {
 		switch p.Heal.Heal(ctx, call, edit.ID) {
 		case Healed:
-			row, err = p.Store.Apply(ctx, call, edit)
+			row, err = p.Store.Apply(ctx, call, edit, project)
 		case NotEligible:
 		case RecoveryUnavailable:
 			fallthrough
@@ -144,16 +162,8 @@ func (p Ports) apply(ctx context.Context, call apix.Call, edit Edit) (map[string
 	case Events:
 		p.Hints.PeopleStats(ctx, call)
 	case Title, Starred:
-		view, err := p.View(ctx, call, row, edit.Kind)
-		if err != nil {
-			return nil, err
-		}
-		// The mutation response carries stored timing. The detail renderer
-		// also derives timing for legacy rows served by the read endpoint.
-		for _, key := range []string{"arrival_at", "clock", "recorded_start", "recorded_end"} {
-			view[key] = row.Fields[key]
-		}
-		body["conversation"] = view
+		row.Fields["updated_at"] = wireScalar(row.Version)
+		body["conversation"] = row.Fields
 	case Summary:
 	}
 	return body, nil

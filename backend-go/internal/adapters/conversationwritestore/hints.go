@@ -2,9 +2,8 @@ package conversationwritestore
 
 import (
 	"context"
-	"errors"
+	"encoding/hex"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,20 +20,23 @@ type Hints struct {
 
 // Visibility refreshes the shared link lookup and public membership.
 func (h Hints) Visibility(ctx context.Context, call apix.Call, id, value string) {
-	const public = "public-memories"
 	if call.Err() != nil {
 		return
 	}
-	key := "memories-visibility:" + id
-	if value == "private" {
-		_, delErr := h.Redis.Del(ctx, key)
-		_, setErr := h.Redis.Do(ctx, "SREM", public, id)
-		h.report(ctx, errors.Join(delErr, setErr))
-		return
-	}
-	keyErr := h.Redis.SetEX(ctx, key, call.Tenant(), 24*time.Hour)
-	_, setErr := h.Redis.Do(ctx, "SADD", public, id)
-	h.report(ctx, errors.Join(keyErr, setErr))
+	// A delayed unpublish must not evict a different tenant's mapping.
+	const update = `
+ if ARGV[3] == 'private' then
+   local owner = redis.call('GET', KEYS[1])
+   if owner and owner ~= ARGV[1] then return 0 end
+   redis.call('DEL', KEYS[1])
+   return redis.call('SREM', KEYS[2], ARGV[2])
+ end
+ redis.call('SET', KEYS[1], ARGV[1], 'EX', 86400)
+ return redis.call('SADD', KEYS[2], ARGV[2])`
+	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	_, err := h.Redis.Do(ctx, "EVAL", update, "2", "memories-visibility:"+id, "public-memories", call.Tenant(), id, value)
+	h.report(ctx, err)
 }
 
 // PeopleStats advances the cache generation used by readers.
@@ -50,7 +52,7 @@ func (h Hints) PeopleStats(ctx context.Context, call apix.Call) {
 	ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
 	defer cancel()
 	h.report(ctx, h.Redis.SetEX(ctx, "people_stats:v1:"+call.Tenant()+":generation",
-		strings.ReplaceAll(id.String(), "-", ""), 24*time.Hour))
+		hex.EncodeToString(id[:]), 24*time.Hour))
 }
 
 func (h Hints) report(ctx context.Context, err error) {

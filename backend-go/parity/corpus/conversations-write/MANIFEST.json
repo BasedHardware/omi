@@ -41,12 +41,40 @@
       "sha256": "90247c8886a4c335db5991b884fcaf5bac177f8afa64627de0ac09a503df7a4a"
     },
     {
+      "id": "conversations-write-cw-events-coerced-missing",
+      "sha256": "02afe65cf15bfba8f9d6f52ea132de0e0d46b0bba044740a9c0fb5cd09d59d73"
+    },
+    {
+      "id": "conversations-write-cw-events-digit-separator",
+      "sha256": "94697566e873cc88c964d7b05d849f2448f628a8b7e1265c480d098460d2f20c"
+    },
+    {
+      "id": "conversations-write-cw-events-invalid",
+      "sha256": "49756932d8a38d43861c1948477b519d83000a102d94f5c068bb73e159c7a7d0"
+    },
+    {
+      "id": "conversations-write-cw-events-length-coerced",
+      "sha256": "76146b18fb5ef86030ce7f7ff19fae1af3b46c0ab98252213b344dd76f6b637f"
+    },
+    {
       "id": "conversations-write-cw-events-length",
       "sha256": "c836f10148b7d396169ffe784c60ba23e3ce38b65a396efd3cc5ba85299ed0ba"
     },
     {
+      "id": "conversations-write-cw-events-missing",
+      "sha256": "15e0b60b995d5ed6ab90dbcaaa362f69ff721e1e068fd297f85f33f25a5dee90"
+    },
+    {
+      "id": "conversations-write-cw-events-null-list",
+      "sha256": "0c8fcfbccf20f9a59df604a496abd696b9b620cd778621bc183927344076e81a"
+    },
+    {
       "id": "conversations-write-cw-events-out-of-range",
       "sha256": "df148ac7c0f90627284b6e5784aafd4726e019ccedcf80fbbb02929f2c910027"
+    },
+    {
+      "id": "conversations-write-cw-events-types",
+      "sha256": "6182a9d2e374c1b0455ba568d6f323ec3ea0475dc3307300437609fb4c63c08e"
     },
     {
       "id": "conversations-write-cw-locked-processing-deferred-events",
@@ -157,6 +185,14 @@
       "sha256": "5183826176cfce8d59cff2150d585c645a1c1a89248b83f28acd0a2199f41f11"
     },
     {
+      "id": "conversations-write-cw-starred-stored-timing",
+      "sha256": "93d23820b395472089870c6b107c274b472d6760626527e593574ec3748f07f0"
+    },
+    {
+      "id": "conversations-write-cw-starred-structured",
+      "sha256": "f0c5de20d27ca692827c2656a6b7305ccc3d6a826acce3325bcaa2fab1999f8e"
+    },
+    {
       "id": "conversations-write-cw-summary-app-ambiguous",
       "sha256": "c60078cd8ad9f67854796d5a8c020ffa1cd82c683797440594338bace0e498c7"
     },
@@ -169,8 +205,40 @@
       "sha256": "57f108a483fca8868d0aab5deafd8f5edf560a40aad530231e6b047d01483ff9"
     },
     {
+      "id": "conversations-write-cw-summary-app-type",
+      "sha256": "872a38139919c5db47b9d0ab4759c4ea6d0af3d0a612221b1a9a2bcbd56c520f"
+    },
+    {
       "id": "conversations-write-cw-summary-clear-native",
       "sha256": "1348d8bc8367f3cae243a2c7fa53da5323eefe4451e5caf654bbd81adad384ed"
+    },
+    {
+      "id": "conversations-write-cw-summary-empty",
+      "sha256": "67e14d8f8bc66fd82ba44e1fd67fbe283c807c7de0a5fa5e1ec939d07e97571c"
+    },
+    {
+      "id": "conversations-write-cw-summary-field-case",
+      "sha256": "bfb333eab9022409d1f6d8cf610ed01bfe0dfe1643dc4ecbc82c77f00254f893"
+    },
+    {
+      "id": "conversations-write-cw-summary-legacy-flags",
+      "sha256": "048b59eb87fd936df81f2ff4350305a642f67e5b150f63ca2d829b82f18dfca4"
+    },
+    {
+      "id": "conversations-write-cw-summary-model-type",
+      "sha256": "71d845fa867a071b9b026e22419b050175cac509b97f303d9d70d5da75eb29ec"
+    },
+    {
+      "id": "conversations-write-cw-summary-null-body",
+      "sha256": "2c316d6e58516945673694c0ffe2299e3950fb2b47dcd535c9a4d0037920dd10"
+    },
+    {
+      "id": "conversations-write-cw-summary-null",
+      "sha256": "59683db62d88ac3ff93ab8da08f6cd2a8a494a0ca84fe09f16650e162fce1dbd"
+    },
+    {
+      "id": "conversations-write-cw-summary-too-long",
+      "sha256": "0583e94c70011d27083d11e3ac840ec0d90bc8f9b0eb41c42cc97f855101c8e9"
     },
     {
       "id": "conversations-write-cw-title-empty",

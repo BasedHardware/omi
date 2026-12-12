@@ -1,8 +1,6 @@
 package main
 
 import (
-	"context"
-
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationwritestore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/conversationwrites"
@@ -23,8 +21,8 @@ func mountConversationwrites(b *builder) (apix.Unit, error) {
 	}), nil
 }
 
-func renderConversationWrite(_ context.Context, _ apix.Call, row conversationwrites.Committed, kind conversationwrites.Kind) (map[string]any, error) {
-	return conversationviews.RenderCommitted(row.Fields, conversationviews.RenderOptions{
-		Version: row.Version, ApplyHold: kind == conversationwrites.Starred,
+func renderConversationWrite(row map[string]any, kind conversationwrites.Kind) (map[string]any, error) {
+	return conversationviews.RenderCommitted(row, conversationviews.RenderOptions{
+		ApplyHold: kind == conversationwrites.Starred,
 	})
 }

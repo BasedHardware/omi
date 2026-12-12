@@ -42,7 +42,7 @@ func (s Store) IndexedEditsReady() bool {
 }
 
 // Apply commits an edit and returns its projected row.
-func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrites.Edit) (conversationwrites.Committed, error) {
+func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrites.Edit, render conversationwrites.ViewFunc) (conversationwrites.Committed, error) {
 	owner := call.Tenant()
 	ref, err := docstore.Doc("users", owner, "conversations", edit.ID)
 	if err != nil {
@@ -58,12 +58,15 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 		if readErr != nil {
 			return readErr
 		}
+		if tombstoned {
+			return rules.ErrMissing
+		}
 		var row map[string]any
 		version, readErr := tx.GetVersion(ref, &row)
 		if readErr != nil {
 			return readErr
 		}
-		if refusal := rules.Valid(row, !version.IsZero(), tombstoned); refusal != nil {
+		if refusal := rules.Valid(row, !version.IsZero(), owner); refusal != nil {
 			return refusal
 		}
 		fields, stageErr := s.stage(ctx, tx, owner, edit, ref, version, row)
@@ -74,7 +77,10 @@ func (s Store) Apply(ctx context.Context, call apix.Call, edit conversationwrite
 			project(row, path, value)
 		}
 		committed = row
-		return nil
+		if render != nil {
+			committed, stageErr = render.Project(row, edit.Kind)
+		}
+		return stageErr
 	})
 	if err != nil {
 		return conversationwrites.Committed{}, err
@@ -141,21 +147,34 @@ func patch(edit conversationwrites.Edit, uid string, row map[string]any, now tim
 		results, err := rules.AppSummary(results, *edit.AppID, edit.Text)
 		return map[string]any{"apps_results": results, "updated_at": now}, err
 	case conversationwrites.Events:
-		revision, err := uuid.NewRandom()
-		if err != nil {
-			return nil, err
-		}
-		var events []any
-		if structured, ok := row["structured"].(map[string]any); ok {
-			if stored, ok := structured["events"].([]any); ok {
-				events = stored
-			}
-		}
-		return map[string]any{"structured.events": rules.Events(events, edit.Indices, edit.Values),
-			"user_events_revision": strings.ReplaceAll(revision.String(), "-", "")}, nil
+		return eventsPatch(row, edit)
 	default:
 		return nil, errors.New("unknown conversation edit")
 	}
+}
+
+func eventsPatch(row map[string]any, edit conversationwrites.Edit) (map[string]any, error) {
+	revision, err := uuid.NewRandom()
+	if err != nil {
+		return nil, err
+	}
+	structured, ok := row["structured"].(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid conversation structure")
+	}
+	var events []any
+	if raw, present := structured["events"]; present {
+		events, ok = raw.([]any)
+		if !ok {
+			return nil, errors.New("invalid conversation events")
+		}
+	}
+	updated, err := rules.Events(events, edit.Indices, edit.Values)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"structured.events": updated,
+		"user_events_revision": hex.EncodeToString(revision[:])}, nil
 }
 
 func stageIntent(tx *docstore.Tx, uid, id string, now time.Time) error {

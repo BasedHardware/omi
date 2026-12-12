@@ -9,13 +9,13 @@ import (
 
 func TestValidity(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		row                map[string]any
-		missing, tombstone bool
-		want               error
+		name    string
+		row     map[string]any
+		missing bool
+		want    error
 	}{
 		{name: "missing", missing: true, want: ErrMissing},
-		{name: "tombstone beats lock", row: map[string]any{"is_locked": true}, tombstone: true, want: ErrMissing},
+		{name: "foreign owner beats lock", row: map[string]any{"is_locked": true, "owner_uid": "other"}, want: ErrMissing},
 		{name: "soft deleted", row: map[string]any{"deleted": true}, want: ErrMissing},
 		{name: "recording flag", row: map[string]any{"recording": true}, want: ErrMissing},
 		{name: "recording status", row: map[string]any{"status": "recording", "is_locked": true}, want: ErrMissing},
@@ -24,24 +24,10 @@ func TestValidity(t *testing.T) {
 		{name: "discarded is editable", row: map[string]any{"discarded": true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Valid(tc.row, !tc.missing, tc.tombstone); !errors.Is(got, tc.want) {
+			if got := Valid(tc.row, !tc.missing, "owner"); !errors.Is(got, tc.want) {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestRevisionMatchesWirePrecision(t *testing.T) {
-	base := time.Unix(100, 123000)
-	for _, tc := range []struct {
-		delta time.Duration
-		want  bool
-	}{
-		{-time.Nanosecond, false}, {0, true}, {999 * time.Nanosecond, true}, {time.Microsecond, false},
-	} {
-		if got := RevisionMatches(base, base.Add(tc.delta)); got != tc.want {
-			t.Errorf("delta %v: got %v", tc.delta, got)
-		}
 	}
 }
 
@@ -60,8 +46,6 @@ func TestEditRules(t *testing.T) {
 			"structured.overview": " \t", "updated_at": now, "v3_native_manual_notes_visibility": nil,
 			"v3_notes_written": false, "summary_covers_through": nil}},
 		{"nonblank overview keeps native projection", Overview(row, "note", now), map[string]any{"structured.overview": "note", "updated_at": now}},
-		{"events skip out of bounds and last update wins", Events([]any{map[string]any{"created": true, "title": "event"}},
-			[]int{-1, 0, 5, 0}, []bool{true, true, true, false}), []any{map[string]any{"created": false, "title": "event"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if !sameJSON(t, tc.got, tc.want) {
@@ -109,4 +93,25 @@ func sameJSON(t *testing.T, a, b any) bool {
 		t.Fatal(err)
 	}
 	return string(left) == string(right)
+}
+
+func TestEventOrderAndDefaults(t *testing.T) {
+	original := map[string]any{"created": true, "title": "event", "extra": "keep"}
+	updated, err := Events([]any{original}, []int{-1, 0, 5, 0}, []bool{true, true, true, false})
+	if err != nil || !sameJSON(t, updated, []any{map[string]any{"created": false, "title": "event", "description": "", "duration": 30, "extra": "keep"}}) || original["created"] != true {
+		t.Fatalf("events %v, err %v", updated, err)
+	}
+	if _, err := Events([]any{original}, []int{0}, nil); err == nil {
+		t.Fatal("mismatched event arrays accepted")
+	}
+}
+
+func TestLegacyFlagsAndBlankNativeNotes(t *testing.T) {
+	if !errors.Is(Valid(map[string]any{"is_locked": int64(1), "processing_deferred": "yes"}, true, "owner"), ErrDeferred) {
+		t.Fatal("legacy flags bypassed lock")
+	}
+	patch := Overview(map[string]any{"v3_native_manual_notes_visibility": true}, "\x1c \t", time.Time{})
+	if patch["v3_notes_written"] != false {
+		t.Fatal(patch)
+	}
 }
