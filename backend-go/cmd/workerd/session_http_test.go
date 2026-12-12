@@ -307,3 +307,24 @@ func TestSessionSettlesPositiveVADWithoutRecoverableWords(t *testing.T) {
 		t.Fatalf("mismatched worker speech accepted: %v", err)
 	}
 }
+
+func TestSessionRejectsIncompleteEvidence(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		outcome rules.Outcome
+		raw     string
+	}{
+		{rules.Silence, `{"audio_seconds":2,"words":[]}`},
+		{rules.Silence, `{"audio_seconds":2,"speech_seconds":null,"words":[]}`},
+		{rules.Silence, `{"audio_seconds":2,"speech_seconds":0}`},
+		{rules.NoRecoverableSpeech, `{"audio_seconds":2,"speech_seconds":1,"words":null}`},
+		{rules.Success, `{"audio_seconds":1.95,"speech_seconds":2,"words":[{"word":"hi","timestamp":[0,1]}]}`},
+	} {
+		if _, err := speechResult([]byte(tc.raw), 2, &batch.ResultReceipt{Outcome: tc.outcome}); !errors.Is(err, session.ErrInvalid) {
+			t.Errorf("accepted invalid %s evidence: %s", tc.outcome, tc.raw)
+		}
+	}
+	if _, err := speechResult([]byte(`{"audio_seconds":2,"speech_seconds":0,"words":[]}`), 2, &batch.ResultReceipt{Outcome: rules.Silence}); err != nil {
+		t.Fatal(err)
+	}
+}

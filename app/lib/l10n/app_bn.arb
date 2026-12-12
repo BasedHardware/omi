@@ -12678,5 +12678,8 @@
     "deviceCalendarSynced": "ক্যালেন্ডার সিঙ্ক হয়েছে",
     "paywallTrialMonthlyNoTrial": "কোনো ফ্রি ট্রায়াল নেই",
     "paywallTrialChargedToday": "{price}, আজই চার্জ হবে",
-    "paywallPlanHeadline": "Omi Pro-তে আপনি যা পাবেন।"
+    "paywallPlanHeadline": "Omi Pro-তে আপনি যা পাবেন।",
+    "syncWaitingAutoRetry": "আপনার অডিও এই ফোনে সংরক্ষিত আছে। Omi এটি স্বয়ংক্রিয়ভাবে আপলোড করার চেষ্টা চালিয়ে যাবে।",
+    "syncBackupChecking": "Omi যাচাই করছে সার্ভার লাইভে রেকর্ড করা সমস্ত অডিও পেয়েছে কিনা।",
+    "syncDeleteWholeRecording": "এটি এই রেকর্ডিংয়ের মোট {count}টি অডিও ফাইল মুছে ফেলবে।"
 }

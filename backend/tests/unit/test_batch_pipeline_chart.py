@@ -4,6 +4,7 @@ from pathlib import Path
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -486,6 +487,26 @@ def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
 
+def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    monitors = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'PodMonitoring')
+    for name in ('synthetic-worker', 'synthetic-worker-t4', 'synthetic-worker-borrow'):
+        (endpoint,) = monitors[name]['spec']['endpoints']
+        assert endpoint['interval'] == '15s'
+        (rule,) = endpoint['metricRelabeling']
+        assert rule['action'] == 'drop' and rule['sourceLabels'] == ['__name__']
+        drops = re.compile(rule['regex']).fullmatch
+        assert drops('omi_batch_pipeline_stage_seconds_bucket')
+        for suffix in ('sum', 'count'):
+            assert not drops('omi_batch_pipeline_stage_seconds_' + suffix)
+        for suffix in ('bucket', 'sum', 'count'):
+            assert drops('omi_batch_pipeline_inter_upload_gap_seconds_' + suffix)
+            assert not drops('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
+        assert not drops('omi_batch_pipeline_sampler_observed_at_seconds')
+        assert not drops('omi_batch_pipeline_metrics_refreshed_at_seconds')
+
+
 def test_production_cutover_preserves_single_od_hpa_min12_max24():
     # The production shape (floor 12 of 2026-12-01, superseding floor 6 of 2026-11-20;
     # ceiling 24, a target of 2026-12-01 that follows the pool maximum; it supersedes David's
@@ -570,6 +591,25 @@ def test_production_workloads_are_on_the_regional_database():
     result = render_prod()
     assert result.returncode == 0, result.stderr
     assert set(firestore_database_by_workload(result).values()) == {'omi-uc1'}
+
+
+@pytest.mark.parametrize('replicas', [0, 1])
+def test_prod_t4_uses_the_primary_firestore_binding_even_while_dormant(replicas):
+    result = render_prod('--set', f't4Fallback.replicas={replicas}')
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
+    assert deployments['synthetic-worker-t4']['spec']['replicas'] == replicas
+    for name in ('synthetic-worker', 'synthetic-worker-t4'):
+        [worker] = [c for c in deployments[name]['spec']['template']['spec']['containers'] if c['name'] == 'worker']
+        for key, value in [('FIRESTORE_DATABASE_ID', 'omi-uc1'), ('OMI_CUSTOMER_DATA_PROJECT', 'based-hardware')]:
+            assert [entry.get('value') for entry in worker['env'] if entry['name'] == key] == [value], name
+
+
+@pytest.mark.parametrize('database', ['', '(default)', '  '])
+def test_active_prod_t4_refuses_default_firestore(database):
+    result = render_prod('--set', 't4Fallback.replicas=1', '--set-string', f'firestoreDatabaseId={database}')
+    assert result.returncode != 0
+    assert 'active production T4 requires a named firestoreDatabaseId' in result.stderr
 
 
 def test_rollback_value_returns_every_workload_to_the_default_database():
@@ -1566,3 +1606,15 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
         'worker.goComputeEnabled=1,worker.goComputeUrl=https://workerd-intake.internal.omi.me',
     )
     assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
+
+
+def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    hpas = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'HorizontalPodAutoscaler')
+    assert 'synthetic-worker' in hpas
+    for name, hpa in hpas.items():
+        metrics = [m['external']['metric']['name'] for m in hpa['spec']['metrics'] if 'external' in m]
+        assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
+        if name == 'synthetic-worker':
+            assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']

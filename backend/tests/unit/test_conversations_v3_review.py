@@ -116,6 +116,9 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
 
     monkeypatch.setattr(store, 'load', load)
     monkeypatch.setattr(service.context, 'cache_key', lambda *a: 'fingerprint')
+    monkeypatch.setattr(service.context, 'lines_key', lambda *a: 'fingerprint')  # the stored key by default
+    first_open = Mock()
+    monkeypatch.setattr(conversation_routes.v3_first_open, 'note', first_open)
     monkeypatch.setattr(leases, 'require_current', Mock())
     monkeypatch.setattr(leases, 'mark_llm_preemptible', Mock())
     save_outline = Mock()
@@ -166,6 +169,7 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         assert (await client.get(detail)).status_code == 200
         assert (await client.get(detail + '?status_poll=1', headers=opened)).status_code == 200
+        first_open.assert_not_called()  # neither a read without the header nor a status poll is an open
         assert mcp_handlers.fetch_conversation_for_detail('u', cid)['id'] == cid
         assert len(commits) == 1
         assert not standard_prompts
@@ -202,6 +206,7 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
             assert response.json()['id'] == cid
             assert response.json()['tile_state'] == 'failed'
         assert len(standard_prompts) == 1
+        assert first_open.call_args.args[0] == 'u' and first_open.call_args.args[1]['id'] == cid
         _, recovery = commits
         (recovered,) = recovery[4]
         assert recovered['id'] == cid

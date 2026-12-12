@@ -17298,4 +17298,16 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Omi Pro ile elde ettikleriniz.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Sesiniz bu telefona kaydedildi. Omi bunu otomatik olarak yüklemeyi denemeye devam edecek.';
+
+  @override
+  String get syncBackupChecking => 'Omi, sunucunun canlı kaydedilen tüm sesleri alıp almadığını kontrol ediyor.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Bu işlem, bu kayıttaki $count ses dosyasının tamamını silecektir.';
+  }
 }

@@ -291,7 +291,7 @@ func TestGlobalRootDeniedBeforeIO(t *testing.T) {
 func TestGlobalReadableRoots(t *testing.T) {
 	t.Parallel()
 	b := open(t)
-	for _, root := range []string{"catalog", "announcements", "plugins", "trends", "desktop_update_channels", "desktop_release_manifests", "desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy"} {
+	for _, root := range []string{"catalog", "announcements", "plugins", "plugins_data", "trends", "omi_flags", "omi_flags_meta", "desktop_update_channels", "desktop_release_manifests", "desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy"} {
 		if found, err := b.Store.ReadGlobal(t.Context(), ref(t, root, "missing"), &catalogEntry{}); err != nil || found {
 			t.Errorf("%s: found=%v err=%v", root, found, err)
 		}

@@ -376,3 +376,29 @@ func TestTransportFailureIsTransient(t *testing.T) {
 	_, err := client.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
 	checkFailure(t, err, CauseTransient, 0, queue.Retry(CauseTransient, 0))
 }
+
+func TestNotesAbsenceRequiresCompleteEnvelope(t *testing.T) {
+	t.Parallel()
+	missing := gatewayError("", "idempotency_not_found", "")
+	for _, tc := range []struct {
+		name, body string
+		absent     bool
+	}{
+		{"valid", missing + "\n", true},
+		{"trailing data", missing + "{}", false},
+		{"over limit", missing + strings.Repeat(" ", maxErrorEnvelopeBytes), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			client := testClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { writeResponse(t, w, http.StatusNotFound, tc.body) }))
+			_, err := client.LookupNotesV2(t.Context(), queuetest.Admitting(t, "owner"), "12345678-1234-4234-8234-123456789abc")
+			if tc.absent {
+				if !errors.Is(err, ErrNotesV2Absent) {
+					t.Fatalf("expected absent, got %v", err)
+				}
+				return
+			}
+			checkFailure(t, err, CauseTransient, http.StatusNotFound, queue.Retry(CauseTransient, 0))
+		})
+	}
+}

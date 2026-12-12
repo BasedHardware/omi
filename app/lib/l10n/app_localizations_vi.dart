@@ -17284,4 +17284,16 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Đây là những gì bạn nhận được với Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Âm thanh của bạn đã được lưu trên điện thoại này. Omi sẽ tiếp tục cố gắng tải lên tự động.';
+
+  @override
+  String get syncBackupChecking => 'Omi đang kiểm tra xem máy chủ đã nhận tất cả âm thanh được ghi trực tiếp hay chưa.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Thao tác này sẽ xóa tất cả $count tệp âm thanh trong bản ghi này.';
+  }
 }

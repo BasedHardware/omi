@@ -14,11 +14,15 @@ data, no credentials) and records the frames to
   for field and value for value, with nonzero STT, fees and infra in the input;
 - the ledger target returns the ledger rows, the other target an empty frame;
 - an empty cost frame is no query error for either target;
-- the chart title distinguishes ledger unavailability from healthy, gap-only and legacy responses.
+- the chart title distinguishes ledger unavailability from healthy, gap-only and legacy responses;
+- the Variable margin tile returns its two numbers (cash MRR, trial-adjusted)
+  in ledger mode, and in legacy mode (no `trialAdjustedMarginPct` in the API)
+  the cash number unchanged beside an all-null trial-adjusted field.
 
 With `--shell <chrome-headless-shell>` it also renders the pre-ledger and new
 panels on the legacy fixture and records whether the PNGs are pixel-identical,
-and, over the DevTools pipe, hovers each help-variable panel (Health, Cost vs
+writes a kiosk screenshot of the Variable margin tile in each mode beside the
+ledger Cost vs revenue panel (`--shots DIR`, never committed), and, over the DevTools pipe, hovers each help-variable panel (Health, Cost vs
 revenue, Variable margin) in a legacy and a ledger board and records the
 description tooltip text Grafana actually shows.
 
@@ -77,7 +81,7 @@ def ledger_rows():
     """Ledger cost rows (lib/wall-ledger.ts ledgerCostFrame shape), one old-method gap day."""
     groups = ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable", "gcpFixed", "saasInfra", "otherFixed"]
     detail = ["openai", "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone",
-              "ptMemo", "devMemo", "modulateModelled", "codingPlansMemo", "engineeringTooling"]
+              "ptMemo", "devMemo", "modulateModelled", "codingPlansMemo", "engineeringTooling", "gcpOneTimeMemo"]
     rows = []
     for i, day in enumerate(DAYS):
         row = {"date": f"{day}T00:00:00Z", "live": 0, "costSource": "ledger", "basisVersion": "2026-11-28.1",
@@ -90,9 +94,32 @@ def ledger_rows():
                        saasInfra=200, otherFixed=None, variableTotal=1780, allInTotal=3280, total=3280,
                        memoTotal=420, revenuePerDay=3300, openai=150, anthropic=40, vertexPaygo=310, soniox=200,
                        modulate=60, stripeSubscription=40, pinecone=80, ptMemo=380, devMemo=40,
-                       modulateModelled=55, codingPlansMemo=15, engineeringTooling=185)
+                       modulateModelled=55, codingPlansMemo=15, engineeringTooling=185,
+                       gcpOneTimeMemo=640 if i == 4 else None)
         rows.append(row)
     return rows
+
+
+def margin_rows(mode):
+    """Variable margin rows: ledger (lib/wall-ledger.ts ledgerVariableMargin,
+    with `trialAdjustedMarginPct`), ledger whose newest trial-adjusted value is
+    null, and legacy (wall-series legacy healthFrames: no trial field at all)."""
+    rows = []
+    for i, day in enumerate(DAYS):
+        row = {"date": f"{day}T00:00:00Z", "marginPct": 46.0 + 0.5 * i, "live": 0, "costPerMonth": 51000,
+               "mrr": 100000, "goalCost": 50000}
+        if mode != "margin_legacy":
+            row.update(trialAdjustedMarginPct=52.0 + 0.5 * i, allInMarginPct=20.0 + 0.5 * i,
+                       dayMarginPct=46.0 + 0.5 * i, dayTrialAdjustedMarginPct=52.0 + 0.5 * i,
+                       allInPerMonth=80000, basisVersion="2026-11-28.1", gap=None)
+        rows.append(row)
+    if mode == "margin_ledger_no_trial":
+        rows[-1].update(trialAdjustedMarginPct=None, dayTrialAdjustedMarginPct=None)
+    return rows
+
+
+MARGIN_SOURCES = {"margin_ledger": "7d settled · Nov 26", "margin_ledger_no_trial": "7d settled · Nov 26",
+                  "margin_legacy": "Settled · Nov 26"}
 
 
 FIXTURES = {"legacy": legacy_rows(), "one": legacy_rows()[:1], "ledger": ledger_rows(), "empty": []}
@@ -105,7 +132,7 @@ COST_TITLES = {
     "ledger_unavailable": "Ledger unavailable",
 }
 LEDGER_STATUS = {
-    "ledger": "Settled · Nov 26",
+    "ledger": "7d settled · Nov 26",
     "no_usable_day": "No usable ledger day",
     "ledger_unavailable": "Ledger unavailable",
 }
@@ -115,15 +142,21 @@ class Fixtures(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # /<mode>/api/omi/stats/wall/series/health
         request = urlsplit(self.path)
         mode = request.path.strip("/").split("/")[0]
-        if mode not in FIXTURES and mode not in LEDGER_STATUS:
+        if mode not in FIXTURES and mode not in LEDGER_STATUS and mode not in MARGIN_SOURCES:
             self.send_error(404)
             return
         frames = {"cost": FIXTURES.get(mode, [])}
+        if mode in MARGIN_SOURCES:
+            if mode != "margin_legacy":
+                frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
+                frames["cost"] = FIXTURES["ledger"]
+            frames["variableMargin"] = margin_rows(mode)
+            frames["variableMarginSource"] = [{"text": MARGIN_SOURCES[mode], "costTitle": "Cost vs revenue"}]
         if mode in LEDGER_STATUS:
             frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
         if "titleFixture" in parse_qs(request.query):
             frames["variableMarginSource"] = [{
-                "text": LEDGER_STATUS.get(mode, "Settled · Nov 26"),
+                "text": LEDGER_STATUS.get(mode, "7d settled · Nov 26"),
                 "costTitle": COST_TITLES.get(mode, "Cost vs revenue"),
             }]
         body = json.dumps({"name": "health", "frames": frames}).encode()
@@ -254,6 +287,12 @@ def title_fixture(variable):
 HELP_PANELS = {"Health": "healthHelp", "Cost vs revenue": "costHelp", "Variable margin": "marginHelp"}
 
 
+def gmp_uptime_source(text):
+    """The pinned pre-ledger text with the uptime sidecar's current source."""
+    return text and text.replace("read from in-cluster Prometheus by the board's own sidecar",
+                                 "read from Google Managed Service for Prometheus (GMP) by the board's own sidecar")
+
+
 VALUES = """(() => {
   const vars = window.__grafanaSceneContext?.state?.$variables?.state?.variables || [];
   return Object.fromEntries(vars.map(v => [v.state.name, v.state.value]));
@@ -281,6 +320,32 @@ def help_board(mode):
 
 
 HELP_MODES = ("pre_ledger", "legacy", "ledger")
+
+
+def margin_board():
+    """The Variable margin tile and its source line at their wall size (5 × 3
+    and 5 × 1), one column per mode, beside the ledger Cost vs revenue panel at
+    its wall size (4 × 12), for the kiosk screenshot."""
+    from build_wall_dashboard import GEOMETRY, STAT_H
+    _, w = GEOMETRY["Revenue"]
+    _, cost_w = GEOMETRY["Health"]
+    panels = []
+    for i, mode in enumerate(MARGIN_SOURCES):
+        for panel, y, h in ((builder.variable_margin_stat(), 0, STAT_H), (builder.margin_source_line(), STAT_H, 1)):
+            p = rewrite(panel, mode)
+            p.pop("timeFrom", None)
+            p.pop("hideTimeOverride", None)
+            p.update(gridPos={"x": w * i, "y": y, "w": w, "h": h})
+            panels.append(p)
+    cost = rewrite(dict(builder.cost_vs_revenue(), title="Cost vs revenue · ledger"), "margin_ledger")
+    cost.update(gridPos={"x": w * len(MARGIN_SOURCES), "y": 0, "w": cost_w, "h": 12})
+    cost.pop("timeFrom", None)
+    cost.pop("hideTimeOverride", None)
+    panels.append(cost)
+    for i, p in enumerate(panels):
+        p["id"] = i + 1
+    return {"uid": "margin-verify", "title": "margin-verify", "schemaVersion": 39, "timezone": "utc",
+            "panels": panels, "time": {"from": "2026-11-18T00:00:00Z", "to": "2026-11-28T00:00:00Z"}}
 
 
 def query(panel):
@@ -320,6 +385,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--shell", help="chrome-headless-shell binary: legacy render and help-text checks")
     parser.add_argument("--keep", action="store_true", help="leave the container running (debugging)")
+    parser.add_argument("--shots", help="directory for the Variable margin kiosk screenshot (with --shell)")
     args = parser.parse_args()
     fixtures = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())
     pre, new = fixtures["panels"]["Cost vs revenue"], builder.cost_vs_revenue()
@@ -347,12 +413,14 @@ def main():
                 "apiVersion: 1\nproviders:\n  - name: cost-verify\n    type: file\n"
                 "    options:\n      path: /var/lib/grafana/boards\n")
             (tmp / "board.json").write_text(json.dumps(board))
+            (tmp / "margin.json").write_text(json.dumps(margin_board()))
             for mode in HELP_MODES:
                 (tmp / f"help-{mode}.json").write_text(json.dumps(help_board(mode)))
             run("docker", "cp", str(tmp / "ds.yaml"), f"{NAME}:/etc/grafana/provisioning/datasources/omi.yaml")
             run("docker", "cp", str(tmp / "prov.yaml"), f"{NAME}:/etc/grafana/provisioning/dashboards/omi.yaml")
             run("docker", "exec", NAME, "mkdir", "-p", "/var/lib/grafana/boards")
             run("docker", "cp", str(tmp / "board.json"), f"{NAME}:/var/lib/grafana/boards/board.json")
+            run("docker", "cp", str(tmp / "margin.json"), f"{NAME}:/var/lib/grafana/boards/margin.json")
             for mode in HELP_MODES:
                 run("docker", "cp", str(tmp / f"help-{mode}.json"), f"{NAME}:/var/lib/grafana/boards/help-{mode}.json")
         run("docker", "restart", NAME)
@@ -384,6 +452,7 @@ def main():
             "input": FIXTURES,
             "pre_ledger_panel": {"legacy": query(panels[0])},
             "panel": {mode: query(panels[2 + i]) for i, mode in enumerate(modes)},
+            "margin_tile": {mode: query(rewrite(builder.variable_margin_stat(), mode)) for mode in MARGIN_SOURCES},
         }
         if args.shell:
             shots = []
@@ -396,14 +465,31 @@ def main():
                                 f"&from={FROM_MS}&to={TO_MS}&tz=UTC&theme=dark"], check=True, capture_output=True)
                 shots.append(out)
             golden["legacy_render_pixel_identical"] = pixels(shots[0]) == pixels(shots[1])
+            shots_dir = Path(args.shots or tempfile.gettempdir())
+            shots_dir.mkdir(parents=True, exist_ok=True)
+            out = shots_dir / "omi-tv-variable-margin-modes.png"
+            subprocess.run([args.shell, "--headless", "--disable-gpu", "--hide-scrollbars",
+                            "--window-size=1920,1080", "--virtual-time-budget=20000",
+                            "--run-all-compositor-stages-before-draw", f"--screenshot={out}",
+                            f"http://127.0.0.1:{GRAFANA_PORT}/d/margin-verify/margin-verify?orgId=1&kiosk"
+                            f"&from={FROM_MS}&to={TO_MS}&tz=UTC&theme=dark"], check=True, capture_output=True)
+            print(f"wrote {out}")
             golden["help_values"], golden["help_rendered"] = {}, {}
             for mode in HELP_MODES:
                 uid = help_board(mode)["uid"]
-                devtools = DevTools(args.shell)
-                try:
+                names = json.dumps(list(HELP_PANELS.values()))
+                resolved = f"(() => {{ const v = {VALUES}; return {names}.every(n => v[n]); }})()"
+                # A help variable is queried once per page load and a load can
+                # miss it (seen on a busy VM): reopen until every one resolves.
+                for attempt in range(3):
+                    devtools = DevTools(args.shell)
                     devtools.open(f"http://127.0.0.1:{GRAFANA_PORT}/d/{uid}/{uid}?orgId=1&kiosk"
                                   f"&from={FROM_MS}&to={TO_MS}&tz=UTC")
                     devtools.wait("document.querySelectorAll('h2').length >= 3", 90)
+                    if mode == "pre_ledger" or devtools.wait(resolved, 30) or attempt == 2:
+                        break
+                    devtools.close()
+                try:
                     time.sleep(3)
                     if mode != "pre_ledger":
                         golden["help_values"][mode] = devtools.eval(VALUES)
@@ -413,10 +499,21 @@ def main():
             texts = builder.help_texts()
             for mode, which in (("ledger", 0), ("legacy", 1)):
                 for name, pair in texts.items():
-                    if golden["help_values"][mode].get(name) != pair[which]:
-                        raise SystemExit(f"{mode} {name}: Grafana resolved a different text")
-            if golden["help_rendered"]["legacy"] != golden["help_rendered"]["pre_ledger"]:
-                raise SystemExit("legacy help tooltips differ from the pre-PR panels' tooltips")
+                    got = golden["help_values"][mode].get(name)
+                    if got != pair[which]:
+                        at = next((i for i, (a, b) in enumerate(zip(got or "", pair[which])) if a != b),
+                                  min(len(got or ""), len(pair[which])))
+                        raise SystemExit(f"{mode} {name}: Grafana resolved a different text at character {at}: "
+                                         f"{(got or '')[max(at - 40, 0):at + 40]!r} vs {pair[which][max(at - 40, 0):at + 40]!r}")
+            # The pinned pre-ledger Health text predates the uptime sidecar's
+            # move to GMP; that one sentence is the only allowed difference
+            # (the same normalization as test_build_wall_dashboard.py).
+            pre_rendered = {t: gmp_uptime_source(v) for t, v in golden["help_rendered"]["pre_ledger"].items()}
+            if golden["help_rendered"]["legacy"] != pre_rendered:
+                differ = {t: (golden["help_rendered"]["legacy"].get(t), pre_rendered.get(t))
+                          for t in HELP_PANELS
+                          if golden["help_rendered"]["legacy"].get(t) != pre_rendered.get(t)}
+                raise SystemExit(f"legacy help tooltips differ from the pre-PR panels' tooltips: {differ}")
             if not all(golden["help_rendered"]["ledger"].values()):
                 raise SystemExit("a ledger help tooltip rendered empty")
         GOLDEN.write_text(json.dumps(golden, indent=1, ensure_ascii=False) + "\n")

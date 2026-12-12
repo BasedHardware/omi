@@ -77,6 +77,7 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | Funding comes from the proof, never the body, and a retry keeps the first decision | `TestSessionAdmissionStampsFundingFromProofOnly` |
 | GPU leases carry the admission funding | `TestSessionUnitCarriesAdmissionFunding` |
 | BYOK chunks bypass the entitlement hold and owner metering; platform chunks keep both | `TestBYOKChunksBypassEntitlementHoldAndMetering`, `TestBYOKVendorAndExpiredGrantsAreNotMetered` in sessionstore |
+| A six-minute vendor pass has 30 seconds for settlement before expiry, with one paid outcome | `TestVendorSettlementRacesExpiry` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 
 ## Preflight
@@ -102,9 +103,9 @@ DSNs, bucket objects or remote error text. The exit status is zero only for `pas
 | `vendor_modulate_key`, `vendor_soniox_key` | session | Presence only |
 | `tls_erase_keypair`, `tls_intake_keypair` | `ERASE_PORT` / `INTAKE_PORT` set | Loads the key pair and checks the validity window |
 
-Every session check fails `invalid` before any remote call when the session runtime would
-refuse its own configuration (`sessionWiringValid`: edge key of at least 32 bytes, staging
-bucket and namespace, `GO_BATCH_COMPUTE_AUDIENCE` and `GO_BATCH_COMPUTE_SUBJECT`).
+Serving and preflight share session validation. Invalid edge, staging, compute, BYOK,
+native record, vendor key or summary dispatch settings fail the config check before
+any remote calls. Enabled sessions require both vendor keys.
 
 `permission_denied` means the identity lacks a role. `permission_or_not_found` is the
 summary queue answering with no permissions: Cloud Tasks reports a missing queue that way
@@ -118,10 +119,10 @@ about the wiring. These probes never run from
 | Rule | Test |
 | --- | --- |
 | Preflight probes only the surfaces the environment turns on | `TestPreflightSkipsSurfacesTheEnvironmentLeavesOff`, `TestPreflightProbesEveryConfiguredSurface` |
-| Session checks apply the session runtime's own predicate before any remote call | `TestPreflightAppliesTheSessionRuntimePredicate` |
+| Session checks apply the session runtime's own predicate before any remote call | `TestSessionConfigPreflightAndRuntimeAgree` |
 | Failures map to closed causes and exit nonzero; transient faults are `unverified` | `TestPreflightReportsClosedCausesAndExitsNonzero`, `TestClassifyProbeSeparatesTransientFromWiringFaults`, `TestSessionSchemaErrorKeepsConnectionAndPrivilegeCauses` |
 | Each probe is bounded even when a client ignores its context | `TestPreflightBoundsEachProbe` |
-| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightFailsMissingVendorKeyWithoutReadingIt`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
+| The report never carries secrets, key lengths or remote text | `TestPreflightOutputLeaksNoSecretsOrRemoteText`, `TestPreflightInvalidConfigurationReportsOnlyAClosedCause` |
 | Storage and Cloud Tasks probes are read-only | `TestStagingProbeIsReadOnlyAndNeedsObjectPermissions`, `TestSummaryQueueProbeOnlyTestsPermissions`, `TestPreflightMarkerReadWritesNothing` |
 | Schema probes follow real migrations | `TestPreflightSchemaProbesFollowRealMigrations` |
 

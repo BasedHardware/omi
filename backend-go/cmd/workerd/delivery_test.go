@@ -46,3 +46,66 @@ func TestF14DeliveryUsesActiveFinalizationGuardAndReceipt(t *testing.T) {
 		t.Fatalf("expected retry and one final drop, got %d calls", calls)
 	}
 }
+
+func TestDeliveryBooksAttemptsEvenOnRetry(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	guard := queuetest.Guarded(t, "owner", "job")
+	sender := guardedRecipient(func(_ context.Context, _ queue.Guarded, d integrationfanout.Delivery) (integrationfanout.Result, error) {
+		if d.AppID == "retry" {
+			return integrationfanout.Result{Disposition: integrationfanout.Transient, Status: 503, Failure: integrationfanout.HTTPFailure}, nil
+		}
+		return integrationfanout.Result{Disposition: integrationfanout.Accepted, Status: 200, Message: "hello"}, nil
+	})
+	port := integrationDelivery{service: integrationfanout.Service{Sender: sender, Receipts: integrations.Receipts{Store: bench.Store}}}
+	targets := []finalization.Target{{AppID: "market", Enabled: true, Created: true, URL: "https://synthetic.invalid"}, {AppID: "retry", Enabled: true, Created: true, URL: "https://synthetic.invalid"}}
+	for _, epoch := range []int64{7, 7, 8} {
+		if _, err := port.Deliver(t.Context(), guard, finalization.IntegrationEvent{ConversationID: "cid", Revision: 1}, targets, finalization.DeliveryBudget{Attempt: 1, Epoch: epoch}); err == nil {
+			t.Fatal("missing retry")
+		}
+	}
+	owner := bench.Raw.Collection("users").Doc("owner")
+	health, err := owner.Collection("integration_attempts").Documents(t.Context()).GetAll()
+	if err != nil || len(health) != 3 {
+		t.Fatalf("want three distinct health attempts, got %d, %v", len(health), err)
+	}
+	effects, err := owner.Collection("integration_terminal_effects").Documents(t.Context()).GetAll()
+	if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["message"] != "hello" {
+		t.Fatalf("missing unique usage and message: %v %v", effects, err)
+	}
+}
+
+func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	guard := queuetest.Guarded(t, "owner", "job")
+	calls := 0
+	sender := guardedRecipient(func(context.Context, queue.Guarded, integrationfanout.Delivery) (integrationfanout.Result, error) {
+		calls++
+		return integrationfanout.Result{Disposition: integrationfanout.Rejected, Status: 400, Failure: integrationfanout.HTTPFailure}, nil
+	})
+	service := func() integrationfanout.Service {
+		return integrationfanout.Service{Sender: sender, Receipts: integrations.Receipts{Store: bench.Store}}
+	}
+	event := integrationfanout.Event{ConversationID: "cid", Revision: 1, FanoutKey: "conversation:cid:finalization:1"}
+	target := integrationfanout.Target{Enabled: true, Created: true, URL: "https://synthetic.invalid"}
+	// Simulate a crash before the worker can consume the successful receipt write.
+	if _, err := service().DeliverGuarded(t.Context(), guard, event, []integrationfanout.Target{target}, integrationfanout.Budget{Number: 1, ClaimToken: 7}); err != nil {
+		t.Fatal(err)
+	}
+	for _, epoch := range []int64{8, 9} {
+		dropped, err := (integrationDelivery{service: service()}).Deliver(t.Context(), guard, finalization.IntegrationEvent(event), []finalization.Target{finalization.Target(target)}, finalization.DeliveryBudget{Attempt: 2, Epoch: epoch})
+		if !dropped || err != nil || calls != 1 {
+			t.Fatalf("dropped=%v err=%v sends=%d", dropped, err, calls)
+		}
+	}
+	owner := bench.Raw.Collection("users").Doc("owner")
+	effects, err := owner.Collection("integration_terminal_effects").Documents(t.Context()).GetAll()
+	if err != nil || len(effects) != 1 || effects[0].Data()["claim_token"] != int64(7) || effects[0].Data()["dead_letter"] != true || effects[0].Data()["idempotency_key"] != event.FanoutKey {
+		t.Fatalf("missing recovered DLQ descriptor: %v %v", effects, err)
+	}
+	attempts, err := owner.Collection("integration_attempts").Documents(t.Context()).GetAll()
+	if err != nil || len(attempts) != 1 || attempts[0].Data()["claim_token"] != int64(7) || attempts[0].Data()["status"] != int64(400) {
+		t.Fatalf("lost original attempt: %v %v", attempts, err)
+	}
+}

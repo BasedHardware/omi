@@ -513,6 +513,37 @@ def test_swallowed_socket_attempt_still_fails(monkeypatch):
     assert any('network connection attempt' in error.error for error in result.errors)
 
 
+def test_payload_exemptions_leave_all_recorded_queries_and_composites_untouched(driver_results):
+    # Include operator-only queries. In particular, enrichment redrive needs a job binding subfield.
+    manifest = export_mod.load_manifest(MANIFEST_PATH)
+    exempt = {
+        ('batch_pipeline_prod_jobs', 'policy'),
+        ('batch_pipeline_prod_jobs', 'policy_parts'),
+        ('batch_pipeline_prod_results', 'projection'),
+        ('transcript_parts', 'blob'),
+    }
+    for group, field in exempt:
+        assert {'collectionGroup': group, 'fieldPath': field, 'ttl': False, 'indexes': []} in manifest['fieldOverrides']
+    for index in manifest['indexes']:
+        for field in index['fields']:
+            assert (index['collectionGroup'], field['fieldPath'].split('.')[0]) not in exempt
+
+    redrive_seen = False
+    for result in driver_results.values():
+        for shape in result.shapes:
+            fields = {f.field for f in shape.filters} | {name for name, _ in shape.orders}
+            fields.update(a.field for a in shape.aggregations if a.field)
+            for field in fields:
+                assert (shape.collection_group, field.split('.')[0]) not in exempt, (shape.calling_function, field)
+            if (
+                shape.collection_group == 'batch_pipeline_prod_jobs'
+                and 'projection_binding.target_conversation_id' in fields
+            ):
+                redrive_seen = True
+                assert is_served(shape, manifest)
+    assert redrive_seen
+
+
 def test_export_has_zero_serving_debt(export_payload):
     """The whole recorded serving surface is covered by the checked-in manifest."""
     computed = export_mod.evaluate_shapes(export_payload['shapes'])

@@ -1,0 +1,273 @@
+{
+  "uid": "test:\u00fc",
+  "keys": {
+    "audio_bytes": {
+      "raw": {
+        "setting": "users:test:\u00fc:developer:webhook:audio_bytes",
+        "status": "users:test:\u00fc:developer:webhook_status:audio_bytes",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:audio_bytes"
+      },
+      "enum": {
+        "setting": "users:test:\u00fc:developer:webhook:WebhookType.audio_bytes",
+        "status": "users:test:\u00fc:developer:webhook_status:WebhookType.audio_bytes",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:audio_bytes"
+      }
+    },
+    "audio_bytes_websocket": {
+      "raw": {
+        "setting": "users:test:\u00fc:developer:webhook:audio_bytes_websocket",
+        "status": "users:test:\u00fc:developer:webhook_status:audio_bytes_websocket",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:audio_bytes_websocket"
+      },
+      "enum": {
+        "setting": "users:test:\u00fc:developer:webhook:WebhookType.audio_bytes_websocket",
+        "status": "users:test:\u00fc:developer:webhook_status:WebhookType.audio_bytes_websocket",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:audio_bytes_websocket"
+      }
+    },
+    "realtime_transcript": {
+      "raw": {
+        "setting": "users:test:\u00fc:developer:webhook:realtime_transcript",
+        "status": "users:test:\u00fc:developer:webhook_status:realtime_transcript",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:realtime_transcript"
+      },
+      "enum": {
+        "setting": "users:test:\u00fc:developer:webhook:WebhookType.realtime_transcript",
+        "status": "users:test:\u00fc:developer:webhook_status:WebhookType.realtime_transcript",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:realtime_transcript"
+      }
+    },
+    "memory_created": {
+      "raw": {
+        "setting": "users:test:\u00fc:developer:webhook:memory_created",
+        "status": "users:test:\u00fc:developer:webhook_status:memory_created",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:memory_created"
+      },
+      "enum": {
+        "setting": "users:test:\u00fc:developer:webhook:WebhookType.memory_created",
+        "status": "users:test:\u00fc:developer:webhook_status:WebhookType.memory_created",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:memory_created"
+      }
+    },
+    "day_summary": {
+      "raw": {
+        "setting": "users:test:\u00fc:developer:webhook:day_summary",
+        "status": "users:test:\u00fc:developer:webhook_status:day_summary",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:day_summary"
+      },
+      "enum": {
+        "setting": "users:test:\u00fc:developer:webhook:WebhookType.day_summary",
+        "status": "users:test:\u00fc:developer:webhook_status:WebhookType.day_summary",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:day_summary"
+      }
+    },
+    "button_event": {
+      "raw": {
+        "setting": "users:test:\u00fc:developer:webhook:button_event",
+        "status": "users:test:\u00fc:developer:webhook_status:button_event",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:button_event"
+      },
+      "enum": {
+        "setting": "users:test:\u00fc:developer:webhook:WebhookType.button_event",
+        "status": "users:test:\u00fc:developer:webhook_status:WebhookType.button_event",
+        "enabled": "true",
+        "disabled": "false",
+        "health": "dev_webhook_health:test:\u00fc:button_event"
+      }
+    }
+  },
+  "dlq": "dev_webhook_dlq:test:\u00fc",
+  "unknown": "dev_webhook_dlq:unknown",
+  "statuses": [
+    {
+      "value": null,
+      "enabled": null
+    },
+    {
+      "value": "",
+      "enabled": false
+    },
+    {
+      "value": "true",
+      "enabled": true
+    },
+    {
+      "value": "false",
+      "enabled": false
+    },
+    {
+      "value": "True",
+      "enabled": false
+    },
+    {
+      "value": "1",
+      "enabled": false
+    },
+    {
+      "value": " true ",
+      "enabled": false
+    }
+  ],
+  "settings": [
+    {
+      "kind": "audio_bytes",
+      "value": " \u001chttps://example.org/path,7\t",
+      "endpoint": "https://example.org/path",
+      "seconds": 7
+    },
+    {
+      "kind": "audio_bytes_websocket",
+      "value": " \u001chttps://example.org/path,7\t",
+      "endpoint": "https://example.org/path,7",
+      "seconds": null
+    },
+    {
+      "kind": "realtime_transcript",
+      "value": " \u001chttps://example.org/path,7\t",
+      "endpoint": "https://example.org/path,7",
+      "seconds": null
+    },
+    {
+      "kind": "memory_created",
+      "value": " \u001chttps://example.org/path,7\t",
+      "endpoint": "https://example.org/path,7",
+      "seconds": null
+    },
+    {
+      "kind": "day_summary",
+      "value": " \u001chttps://example.org/path,7\t",
+      "endpoint": "https://example.org/path,7",
+      "seconds": null
+    },
+    {
+      "kind": "button_event",
+      "value": " \u001chttps://example.org/path,7\t",
+      "endpoint": "https://example.org/path,7",
+      "seconds": null
+    },
+    {
+      "kind": "audio_bytes",
+      "value": null,
+      "endpoint": "",
+      "seconds": null
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "",
+      "endpoint": "",
+      "seconds": null
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "  ",
+      "endpoint": "",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": ",5",
+      "endpoint": "",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "https://example.org",
+      "endpoint": "https://example.org",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,",
+      "endpoint": "x",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,0",
+      "endpoint": "x",
+      "seconds": 0
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,-2",
+      "endpoint": "x",
+      "seconds": -2
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x, +1_2 ",
+      "endpoint": "x",
+      "seconds": 12
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,\uff11\uff12",
+      "endpoint": "x",
+      "seconds": 12
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,999999999999999999999",
+      "endpoint": "x",
+      "seconds": 999999999999999999999
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,3,4",
+      "endpoint": "x",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,1__2",
+      "endpoint": "x",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,1_",
+      "endpoint": "x",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "x,no",
+      "endpoint": "x",
+      "seconds": 5
+    },
+    {
+      "kind": "audio_bytes",
+      "value": "{\"url\":\"x\",\"seconds\":9}",
+      "endpoint": "{\"url\":\"x\"",
+      "seconds": 5
+    },
+    {
+      "kind": "memory_created",
+      "value": "{\"url\":\"x\",\"seconds\":9}",
+      "endpoint": "{\"url\":\"x\",\"seconds\":9}",
+      "seconds": null
+    }
+  ]
+}

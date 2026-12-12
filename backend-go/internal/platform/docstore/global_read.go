@@ -145,7 +145,7 @@ func (*GlobalPathError) Unwrap() error { return ErrPath }
 func globalReadable(path string) bool {
 	root, _, _ := strings.Cut(path, "/")
 	switch root {
-	case "catalog", "announcements", "plugins", "trends",
+	case "catalog", "announcements", "plugins", "plugins_data", "trends", "omi_flags", "omi_flags_meta",
 		"desktop_update_channels", "desktop_release_manifests",
 		"desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy":
 		return true

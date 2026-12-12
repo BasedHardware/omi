@@ -36,6 +36,7 @@ from config.conversations_v3 import (
     multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
+    outline_policy,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
     SPEECH_LANDED_FIELD,
@@ -737,6 +738,128 @@ def _can_reuse_unpinned_outline(group, ownership: planner.Ownership) -> bool:
     )
 
 
+PLACEHOLDER_OUTLINE = {
+    'first_line': 1,
+    'title': '',
+    'line': '',
+    'kind': 'conversation',
+    'people': [],
+    'sections': [],
+    'emoji': '💬',
+}
+
+
+async def _outlines_by_lines(
+    uid,
+    key,
+    token,
+    groups,
+    cached,
+    report,
+    *,
+    policy_name,
+    silence_seconds,
+    silence_gap,
+    cohesion,
+    custom_timing,
+    on_open,
+    unlocked_page,
+    retry_failed_outlines,
+    preserve_open_cache,
+    evidence,
+    flex_owner_deadline,
+    clock,
+    end_watch,
+    derive,
+):
+    """A stretch's outlines under ``OMI_V3_OUTLINE_POLICY`` ``key`` (the default) and ``key_np``.
+
+    A stored outline is found by what was said alone (``context.lines_key``, which is also its stored
+    fingerprint), and stored outlines of stretches this pass did not visit are kept. The account background
+    (profile, bound people, the day's earlier titles) is read only for a model call. ``key_np`` also leaves the
+    preceding conversation out of the key; it stays in the prompt.
+    """
+    if retry_failed_outlines:
+        cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
+    stored = {row.get('lines_key') or row['fingerprint']: row for row in cached}
+    preview_prefix = f'{silence_seconds}:'
+    scoped_preview_keys = {f"{preview_prefix}{group['key']}" for group in groups} if custom_timing else set()
+    previews = {row['preview_key']: row for row in cached if row.get('preview_key', '').startswith(preview_prefix)}
+    unmatched_previews = {key: row for key, row in previews.items() if key not in scoped_preview_keys}
+    consumed_previews = set()
+    outlines, cache = [], []
+    sources = None
+    tz = await capture_timezone.outline_timezone(uid) if groups else timezone.utc
+    await owner_language.pin(uid, groups)  # titles and lines in the language of the notes written from them
+    for group in groups:
+        await _renew_lease(uid, key, token, clock)
+        messages = outline.messages(group, tz, cohesion=cohesion, silence_gap=silence_gap)
+        previous = outlines[-1][-1] if outlines else None
+        preceding = (
+            [('human', 'Preceding conversation: ' + previous['title'] + '\n' + previous['line'])] if previous else []
+        )
+        preview_key = f"{preview_prefix}{group['key']}" if custom_timing else None
+        said = messages, [] if policy_name == 'key_np' else preceding
+        lines_key = context.lines_key(group, *said)
+        hit = stored.get(lines_key)
+        preview = previews.get(preview_key) if preview_key else None
+        if preview_key and preview is None and hit is None:
+            matched_key = outline.matching_preview(group, unmatched_previews)
+            if matched_key is not None:
+                preview = unmatched_previews.pop(matched_key)
+                consumed_previews.add(matched_key)
+        asked = group['outline_ready'] or on_open
+        preview_fields = {}
+        if hit:
+            entries = hit['entries']
+            report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+            metrics.outline_reused(outline.reuse_source(hit, group, on_open))
+        elif preview is not None:
+            entries = outline.reuse_preview(group, preview)
+            report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+        elif asked:
+            # Paid outlines are cached before the next group. A retry can finish
+            # the projection without paying for the outlines it already has.
+            pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
+            if sources is None:
+                sources = await run_blocking(db_executor, context.outline_sources, uid, groups)
+            titles = [entry['title'] for entries in outlines for entry in entries]
+            messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
+            short = planner.word_count(group['lines']) < MIN_TASK_WORDS
+            with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
+                entries, preview_fields = await _derive_outline(
+                    uid,
+                    key,
+                    token,
+                    group,
+                    messages,
+                    lines_key,
+                    report,
+                    cohesion=cohesion,
+                    silence_gap=silence_gap,
+                    preview_key=preview_key,
+                    flex_owner_deadline=flex_owner_deadline,
+                    end_watch=end_watch,
+                    tz=tz,
+                    call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
+                )
+        else:
+            # First speech is visible before either the title preview or the outline is ready.
+            entries = [dict(PLACEHOLDER_OUTLINE)]
+        evidence.visited(not hit and preview is None and asked)
+        outlines.append(entries)
+        outline_failed = any(entry.get('_outline_failed') for entry in entries)
+        if (hit or asked or preview is not None) and (not retry_failed_outlines or not outline_failed):
+            if preview_key and not group['locked'] and not outline_failed:
+                preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
+            cache.append({'fingerprint': lines_key, 'entries': entries, 'lines_key': lines_key, **preview_fields})
+
+    partial = preserve_open_cache or _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    if partial or not derive:
+        cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
+    return outlines, cache
+
+
 async def _reconcile_outlines(
     uid,
     key,
@@ -758,9 +881,37 @@ async def _reconcile_outlines(
     preserve_open_cache=False,
     clock=None,
     end_watch=None,
+    derive=False,
     existing=None,
 ):
-    evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)  # why a model call missed: labels only
+    evidence = outline_calls.Evidence(cached, retry_failed_outlines, existing)
+    by_lines = outline_policy()
+    if by_lines != 'off':
+        return await _outlines_by_lines(
+            uid,
+            key,
+            token,
+            groups,
+            cached,
+            report,
+            policy_name=by_lines,
+            silence_seconds=silence_seconds,
+            silence_gap=silence_gap,
+            cohesion=cohesion,
+            custom_timing=custom_timing,
+            on_open=on_open,
+            unlocked_page=unlocked_page,
+            retry_failed_outlines=retry_failed_outlines,
+            preserve_open_cache=preserve_open_cache,
+            evidence=evidence,
+            flex_owner_deadline=flex_owner_deadline,
+            clock=clock,
+            end_watch=end_watch,
+            derive=derive,
+        )
+    # TODO(SCA-6906, #27703): delete the rest of this function, ``_can_reuse_unpinned_outline`` and experiments
+    # ``outline_keep_stored`` and ``outline_context_on_demand`` once ``key`` has served cleanly for one release.
+    # It is reached only under OMI_V3_OUTLINE_POLICY=off, the kill switch.
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
     if retry_failed_outlines:
         cached = [row for row in cached if not any(entry.get('_outline_failed') for entry in row['entries'])]
@@ -1787,6 +1938,7 @@ async def reconcile(
             keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
             preserve_open_cache=promote_outline,
             end_watch=end_watch,
+            derive=derive,
             existing=existing,
             **({'clock': clock} if lean else {}),
         )
