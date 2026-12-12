@@ -1,0 +1,48 @@
+# Exact repo-relative Python source paths of the unit `scheduled-jobs`, in the style of
+# backend-go/docs/port-map.yaml (which this lane does not edit; the captain merges this
+# list). Read at origin/main e9e08bd04a0830f85bf77a0f7e02686989cde551.
+#
+# `ported` is the Python this lane's Go replaces. `shared` is Python the port reads the
+# contract of but does not replace (other callers remain). `inventory` is where
+# INVENTORY.md's rows come from; nothing there is ported by this lane.
+scheduled-jobs:
+  ported:
+    - backend/utils/messaging/maintenance.py          # entry point: retention floor, exit code, log line
+    - backend/deploy/messaging/maintenance-job.json   # Cloud Run job: command, env, timeout, retries
+  shared:
+    - backend/database/messaging.py                   # MessagingStore.cleanup (:842-892) only; the rest is the messaging-channels unit
+    - backend/config/messaging.py                     # OMI_MESSAGING_RETENTION_DAYS is read by the entry point, not here
+    - backend/deploy/messaging/log-metrics.json       # omi_messaging_maintenance_failures: filter changes at cutover (WIRING.md)
+    - backend/deploy/messaging/alert-policies.json    # failure alert on the job's executions
+    - backend/deploy/scheduler/jobs.yaml              # messaging-maintenance-hourly (:127-145)
+    - backend/docs/runbooks/messaging-channels.md     # operator contract: overlap, retention, prepare-launch
+    - backend/firestore.indexes.json                  # the four indexes the scans need (DESIGN.md, Reads)
+    - backend/services/users/account_deletion.py      # the wipe that owns an owner's messaging rows (:500)
+  not_ported:
+    - backend/charts/messaging-maintenance/values.yaml  # enabled: false
+  python_tests_read:
+    - backend/tests/unit/test_messaging_firestore.py
+    - backend/tests/unit/test_messaging_launch_hardening.py
+  inventory:
+    - backend/deploy/scheduler/jobs.yaml
+    - backend/main.py
+    - backend/app_roles.py
+    - backend/config/process_role.py
+    - backend/runtime_images.json
+    - backend/modal/day3_reengagement_email_job.py
+    - backend/modal/frame_request_retention_job.py
+    - backend/modal/job.py
+    - backend/modal/x_connector_sync_job.py
+    - backend/routers/app_review_config_sweep.py
+    - backend/routers/candidate_integration_sweep.py
+    - backend/routers/conversations_v3_tasks.py
+    - backend/routers/dream_sweep.py
+    - backend/routers/enrichment.py
+    - backend/routers/error_class_sweep.py
+    - backend/routers/new_owner_offer.py
+    - backend/routers/play_billing.py
+    - backend/routers/summary_auto_retry.py
+    - backend/routers/sync.py
+    - backend/services/frame_request_retention.py
+    - backend/utils/other/fsr_leader_lease.py
+    - backend/utils/other/notifications.py
