@@ -246,15 +246,16 @@ def sanitize_pii(value: object) -> str:
     truncated = len(text) > 200
     if truncated:
         text = text[:200]
-    # Handle emails first, then mask remaining words
-    text = _EMAIL_PATTERN.sub(_mask_email, text)
-    # Mask each word in the text (skip already-masked email domains)
+    # Mask each word: emails keep their domain, everything else is length-masked.
     words = text.split()
     masked: list[str] = []
     for word in words:
-        # Skip already-masked email addresses (contain @)
-        if '@' in word:
-            masked.append(word)
+        # Only a word the email pattern actually masked keeps its domain. A word that
+        # merely contains '@' (an @handle, a non-ASCII local part, or an email cut by
+        # the truncation above) is not an email match and must still be masked.
+        masked_email, email_count = _EMAIL_PATTERN.subn(_mask_email, word)
+        if email_count:
+            masked.append(masked_email)
             continue
         n = len(word)
         if n <= 4:
