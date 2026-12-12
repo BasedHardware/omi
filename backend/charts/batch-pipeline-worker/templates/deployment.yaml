@@ -279,6 +279,9 @@ spec:
             # Pump processes sharing this pod's GPU; "1" is the single-process kill switch.
             - {name: BATCH_PIPELINE_WORKER_PROCESSES, value: {{ $processes | quote }}}
             - {name: BATCH_PIPELINE_WORKER_IO_CONCURRENCY, value: {{ .Values.worker.ioConcurrency | default 5 | quote }}}
+            {{- with .Values.worker.pytorchCudaAllocConf }}
+            - {name: PYTORCH_CUDA_ALLOC_CONF, value: {{ . | quote }}}
+            {{- end }}
             {{- with .Values.worker.mpsClientMemoryLimit }}
             - {name: BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT, value: {{ . | quote }}}
             {{- end }}

@@ -118,7 +118,7 @@ def test_fixture_reproduces_the_pinned_pool():
     # window pins the fleet near its ceiling, which is what the live pool did
     # once the chain metric was served.
     series = _load()
-    # Pin the historical bounds too: today's floor and ceiling (12/24) are not
+    # Pin the historical bounds too: today's floor and ceiling (6/12) are not
     # the 4/16 the bug ran under, and this witness must keep detecting that bug.
     config = dict(_config(), ready_target=16, chain_target=0.5, down_stab=1800, min_replicas=4, max_replicas=16)
     trace = _replay(series, _metrics(config, 'chain_2m_both_scrape_jobs'), config)
@@ -157,19 +157,15 @@ def test_fleet_held_at_the_live_size_sheds_to_the_floor():
 
 
 def test_fleet_at_the_ceiling_sheds_to_the_floor_one_worker_per_ten_minutes():
-    # With the floor at 12 the test above starts on the floor and cannot fail. Start at the
-    # ceiling of 24 instead (a target of 2026-12-01): on this quiet window nothing holds the
-    # extra workers, and the fleet gives one back every DOWN_PERIOD until it is on the floor.
-    # This replay starts with no retained recommendations; a live HPA first waits out its
-    # 1800 s stabilization window, so a real return to the floor takes up to 30 minutes longer.
-    # The ceiling is pinned here so that a ceiling rollback in the values leaves this reading in place.
-    config = dict(_config(), max_replicas=24)
+    # The replay starts without retained recommendations. A live HPA may
+    # first wait out its 1800 s stabilization window.
+    config = _config()
     series = _load()
     trace = _replay(series, _metrics(config, _served_chain_column()), config, start=config['max_replicas'])
     extra = config['max_replicas'] - config['min_replicas']
     reached = next(i for i, replicas in enumerate(trace) if replicas <= config['min_replicas'])
-    # The first worker goes in the first minute, then one per DOWN_PERIOD: 110 minutes for 12.
-    assert reached == (extra - 1) * DOWN_PERIOD // STEP_SECONDS == 110
+    # The first worker goes in the first minute, then one per DOWN_PERIOD: 50 minutes for six.
+    assert reached == (extra - 1) * DOWN_PERIOD // STEP_SECONDS == 50
     assert all(later <= earlier for earlier, later in zip(trace, trace[1:]))
     assert trace[-1] == config['min_replicas']
 

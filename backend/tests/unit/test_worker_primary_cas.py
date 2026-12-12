@@ -179,7 +179,7 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     assert SYNTHETIC_UID not in literal.stdout + literal.stderr
 
     preview_flags = ('--set', 'rollout.primaryOnlyPreview=true', '--show-only', 'templates/primary-only-preview.yaml')
-    preview = render(kubeconfig, *preview_flags)
+    preview = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=4')
     assert preview.returncode == 0, preview.stderr
     assert SYNTHETIC_UID not in preview.stdout + preview.stderr
     summary = carrier.preview(yaml.safe_load(preview.stdout))
@@ -208,7 +208,7 @@ def test_connected_render_and_carrier_preview_never_print_live_allowlist(cluster
     assert SYNTHETIC_UID not in output and 'differentSyntheticAccountId' not in output
 
     live.update(expected)
-    rollback = render(kubeconfig, *preview_flags, '--set', 'worker.pipelineDepth=3')
+    rollback = render(kubeconfig, *preview_flags)
     assert rollback.returncode == 0, rollback.stderr
     assert SYNTHETIC_UID not in rollback.stdout + rollback.stderr
     patch, _ = carrier.plan(live, carrier.preview(yaml.safe_load(rollback.stdout)))
