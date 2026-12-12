@@ -13,6 +13,7 @@ def _isolate_firestore_collection_iterators(monkeypatch):
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "export_plugin_user_state", MagicMock(return_value={}))
 
 
 def _stub_all_sections(monkeypatch, **overrides):
@@ -254,6 +255,7 @@ def test_streaming_export_complete_marker_is_last_section_content(monkeypatch):
         "memory_ledger_data",
         "jit_data",
         "people",
+        "plugin_integrations",
         "action_items",
         "task_data",
         "chat_messages",

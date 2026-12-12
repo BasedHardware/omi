@@ -104,6 +104,15 @@ signed URL (7 days at most) signed through IAM, with no key file. Send the link
 only to the account's verified email. The support owner approves each export on
 the ticket; the agent checks the uid matches the ticket's contact first.
 
+Load the production Redis settings before running the export: `REDIS_DB_HOST`
+and `REDIS_DB_PORT` must match the shared production plugins Redis target in
+`backend/deploy/runtime_env/prod.overlay.yaml` (currently
+`redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com:13151`), and
+`REDIS_DB_PASSWORD` (plus `REDIS_DB_USERNAME` when configured) must come from
+the production operator secrets. The command refuses an unset, local, or dev
+Redis target or a missing password. Plugin-state reads use bounded Redis
+timeouts.
+
 ## Account operations
 
 `account summary <uid>`: profile basics, plan, hold and deletion state. Write

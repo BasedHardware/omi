@@ -63,6 +63,7 @@ def test_account_erasure_clears_retired_list_data_even_when_user_root_is_missing
             get_all=lambda refs, *, field_paths: iter(()),
         ),
     )
+    monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
 
     def recursive(subcollection, **kwargs):
         rows[subcollection.id].clear()

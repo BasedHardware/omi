@@ -182,6 +182,7 @@ def test_account_purge_erases_cohort_membership_and_retries_failures(monkeypatch
     monkeypatch.setattr('database.user_data_deletion.search_apps_db', lambda _uid, my_apps: [])
     data_plane = MagicMock(name='data_plane_client')
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
+    monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     client.collection.return_value.document.return_value.get.return_value.exists = False
     audit = MagicMock(name='go_finalization_audit')
     cohort_doc = data_plane.collection.return_value.document.return_value
@@ -223,6 +224,7 @@ def test_account_purge_removes_creator_owned_public_apps_and_nested_data(monkeyp
         lambda uid, my_apps: [{'id': 'creator-app'}] if uid == 'creator' and my_apps else [],
     )
     monkeypatch.setattr('database.user_data_deletion.get_data_plane_firestore_client', lambda: data_plane)
+    monkeypatch.setattr('database.user_data_deletion.purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr('database.user_data_deletion.delete_generic_cache', delete_generic_cache)
     monkeypatch.setattr('database.user_data_deletion.delete_app_cache_by_id', delete_app_cache)
     monkeypatch.setattr('database.user_data_deletion.purge_finalization_jobs', lambda *_a, **_kw: None)
