@@ -403,6 +403,12 @@ class QueueMetrics:
         self.held_expired_observed_at = Gauge(
             'omi_batch_held_expired_observed_at_seconds', 'Last successful held-expired stock sample', registry=registry
         )
+        self.record_admission_attempts = Counter(
+            'omi_batch_record_admission_attempts_total',
+            'Claimed record drain attempts by last admission stage and final disposition, including peer progress',
+            ['stage', 'outcome', 'reason'],
+            registry=registry,
+        )
         self.record_dead_letter = Counter(
             'omi_batch_record_dead_letter_total',
             'Committed record barrier aged dead letters; custody retained',

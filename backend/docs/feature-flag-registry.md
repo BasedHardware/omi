@@ -701,6 +701,7 @@ and an explicit empty literal renders as `''`.
 | `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` | Default on; reuse verified manifest bodies in private-sync playback inventory | backend | env | open | — | — | — | — | keep | keep | — | audio-storage |
 | `PRIVATE_SYNC_KNOWN_KEY_LIST_REUSE_ENABLED` | Default on. Reuse the verified unique custody-manifest key within a playback operation | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED` | Default on; use generation-pinned listing metadata for gapped custody manifest body reads | backend | env | open | — | — | — | — | keep | keep | — | audio-storage |
+| `PRIVATE_SYNC_LIST_FIELDS_ENABLED` | Default on. Request only the object fields used by private audio discovery | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED` | Default on. Reuse verified manifest and full-pack reads within one authorized operation | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED` | Default on. Reuse generation-pinned private audio chunk metadata in playback | backend | env | open | — | — | — | — | keep | keep | — | goal-margin |
 | `PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED` | Default on; expire unresolved class 11 recovery_structure_unavailable attention items seven days after creation | backend | env | open | {value: 'true', category: ops_kill} | true (backend-listen (chart), pusher (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher) | true (backend-listen (chart), pusher (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen, gke/pusher) | — | keep | keep | — | refactor-lead |
@@ -741,7 +742,7 @@ and an explicit empty literal renders as `''`.
 | `SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED` | Fallback to keyword search for screen activity | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `SCREEN_TASK_STOP` | Stop screen-task gate and flagged extraction admission; default false; clients poll every 30 seconds with a 55-second lease | backend | env | inverted | — | — | — | — | keep | keep | — | auditfix |
 | `SERVER_BATCH_ONLY_ENABLED` | Default on; consented supported-language platform sessions reserve durable batch ownership and open no managed live STT | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
-| `SONIOX_IDLE_CLOSE_SECONDS` | Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 20 s with no client frames; 0 or off is the kill switch | backend | env | open | — | — | — | — | keep | keep | — | backend |
+| `SONIOX_IDLE_CLOSE_SECONDS` | Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 10 s with no client frames; 0 or off is the kill switch | backend | env | open | — | — | — | — | keep | keep | — | backend |
 | `SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED` | Default on. Verify the post-root speaker evidence sweep with one name-only child list per swept conversation. Off skips verification reads and records disabled coverage. | backend | env | open | — | — | — | — | keep | keep | — | Backend / SCA-4262 |
 | `SPEAKER_IDENTITY_REPAIR_ENABLED` | Default on; repair unsupported notes participant bindings while preserving People-spelled prose mentions and owner names | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_RECURRING_VOICES_ENABLED` | Default on; private recurring voices learned only after the batch final pass revalidates | backend | env | open | — | — | — | — | keep | keep | — | speaker rollout lead |
@@ -1708,6 +1709,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PRIVATE_SYNC_INVENTORY_MANIFEST_BODY_CACHE_ENABLED` — Default on; reuse verified manifest bodies in private-sync playback inventory (fail: open)
 - `PRIVATE_SYNC_KNOWN_KEY_LIST_REUSE_ENABLED` — Default on. Reuse the verified unique custody-manifest key within a playback operation (fail: open)
 - `PRIVATE_SYNC_LISTED_MANIFEST_READ_ENABLED` — Default on; use generation-pinned listing metadata for gapped custody manifest body reads (fail: open)
+- `PRIVATE_SYNC_LIST_FIELDS_ENABLED` — Default on. Request only the object fields used by private audio discovery (fail: open)
 - `PRIVATE_SYNC_REQUEST_READ_MEMO_ENABLED` — Default on. Reuse verified manifest and full-pack reads within one authorized operation (fail: open)
 - `PRIVATE_SYNC_VERIFIED_METADATA_REUSE_ENABLED` — Default on. Reuse generation-pinned private audio chunk metadata in playback (fail: open)
 - `PROJECTION_DRAIN_CLAIM_AWARE` — Default on; read-only fleet claim admission and jittered backoff for redundant claim-busy owner-drain requests (fail: open)
@@ -1760,7 +1762,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `SELFHEAL_MODE` — Conversation self-heal sweeper mode: off/detect-only/nudge/heal (fail: closed)
 - `SERVER_BATCH_ONLY_ENABLED` — Default on; consented supported-language platform sessions reserve durable batch ownership and open no managed live STT (fail: open)
 - `SERVER_BATCH_ONLY_PLATFORMS` — Default macos,windows; comma-separated desktop platforms admitted to server batch-only capture; linux supported explicitly (fail: closed)
-- `SONIOX_IDLE_CLOSE_SECONDS` — Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 20 s with no client frames; 0 or off is the kill switch (fail: open)
+- `SONIOX_IDLE_CLOSE_SECONDS` — Default on at 45 s; close paid Soniox transports after continuous active-VAD silence or 10 s with no client frames; 0 or off is the kill switch (fail: open)
 - `SPACES_SYNC_API_ENABLED` — Default off; /v1/spaces change-feed, snapshot, mutation and cursor endpoints over the cell store (fail: closed)
 - `SPEAKER_AUTO_ENROLL_ENABLED` — Default on; explicit speaker tags teach an encrypted vector-only roster for retained private-cloud sync users (fail: closed)
 - `SPEAKER_BATCH_STORE_ENABLED` — Default on; a final:batch unit speaker window refused for overlapping stores is proven and cut only on its admission-stamped timing store, inside the per-window cohort (fail: closed)
