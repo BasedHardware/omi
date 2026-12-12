@@ -37,20 +37,12 @@ ENTRYPOINTS = {
 
 # Duplicates whose shadowing semantics are load-bearing today. An entry is an
 # explicit mount-order decision backed by evidence, not a silent pass; keep this
-# set minimal and remove an entry once its client migration lands.
-# ("main", "delete", "/v1/conversations/{}/action-items"): shipped Flutter
-#   clients send the description-body DELETE to the first-mounted conversations
-#   handler (app/lib/backend/http/api/conversations.dart sends
-#   {'completed', 'description'} and expects 204), so serving the path from the
-#   second-mounted action_items handler would turn a single-item swipe-delete
-#   into delete-all-items-for-conversation on already-shipped builds. Follow-up:
-#   migrate those callers to the per-item DELETE /v1/action-items/{id}, then
-#   dedupe this registration. Evidence:
-#   omi-knowledge-base/projects/monorepo-cleanup/evidence/
-#   2026-09-03-pr12697-highrisk-audit.md (FINDING B).
-KNOWN_DUPLICATES = {
-    ("main", "delete", "/v1/conversations/{}/action-items"),
-}
+# set minimal and remove an entry once its client migration lands. Each entry is
+# ("main" | "desktop_backend" | "pusher", method, normalized path).
+# The former ("main", "delete", "/v1/conversations/{}/action-items") entry was
+# removed with the dead action_items handler it exempted (ANX
+# ev-42888036e38b2549a229), so a re-introduced shadow fails again.
+KNOWN_DUPLICATES: set[tuple[str, str, str]] = set()
 
 ROUTER_DEF = re.compile(r"(\w+)\s*=\s*APIRouter\(([^)]*)\)", re.S)
 PREFIX_KW = re.compile(r"prefix\s*=\s*['\"]([^'\"]+)['\"]")

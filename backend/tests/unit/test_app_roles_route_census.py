@@ -210,5 +210,22 @@ def test_duplicate_route_checker_still_sees_main_routes():
         text=True,
     )
     assert result.returncode == 0, result.stdout
-    # The one load-bearing duplicate is only visible when main's mounts resolve.
-    assert '[main] DELETE /v1/conversations/{}/action-items' in result.stdout
+    # An empty main app would report a handful of combinations; the real table has hundreds.
+    match = re.search(r'across (\d+) mounted', result.stdout)
+    assert match and int(match.group(1)) > 500, result.stdout
+
+
+def test_conversation_action_items_delete_has_one_handler():
+    """The shadowed bulk delete in routers/action_items.py is gone; conversations' handler serves the path."""
+    from routers import action_items, conversations
+
+    def handlers(router):
+        return [
+            route.endpoint.__name__
+            for route in router.routes
+            if getattr(route, 'path', None) == '/v1/conversations/{conversation_id}/action-items'
+            and 'DELETE' in getattr(route, 'methods', set())
+        ]
+
+    assert handlers(action_items.router) == []
+    assert handlers(conversations.router) == ['delete_action_item']
