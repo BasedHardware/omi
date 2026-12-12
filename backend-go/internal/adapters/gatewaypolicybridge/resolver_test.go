@@ -1,7 +1,6 @@
 package gatewaypolicybridge
 
 import (
-	policy "github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy/rules"
 	"slices"
 	"testing"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway"
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy"
+	policy "github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
