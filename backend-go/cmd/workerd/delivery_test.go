@@ -126,7 +126,7 @@ func TestRecoverUsageWithoutEligibleTargets(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
 			bench := docstoretest.Open(t)
-			guard := queue.GuardedForTest(t, "owner", "job")
+			guard := queuetest.Guarded(t, "owner", "job")
 			store := integrations.Receipts{Store: bench.Store}
 			port := integrationDelivery{service: integrationfanout.Service{Receipts: store}}
 			event := finalization.IntegrationEvent{ConversationID: "cid", Revision: 1, Locked: state == "locked", Discarded: state == "discarded"}
@@ -177,7 +177,7 @@ func TestServingSyncReplayBooksReceiptBeforeStaleFence(t *testing.T) {
 	wireFinalizationDocuments(service, finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}, SyncOnly: true}, nil, true)
 	ref := finalization.Ref{Owner: "owner", ID: "cid"}
 	jobID := finalization.JobID(ref, 1)
-	guard := queue.GuardedForTest(t, ref.Owner, jobID)
+	guard := queuetest.Guarded(t, ref.Owner, jobID)
 	id := integrationfanout.Receipt{ConversationID: ref.ID, Revision: 1, AppID: "market"}
 	if err := store.Record(t.Context(), guard, integrationfanout.Attempt{Receipt: id, Disposition: integrationfanout.Accepted, RecordUsage: true, ClaimToken: 7}); err != nil {
 		t.Fatal(err)
