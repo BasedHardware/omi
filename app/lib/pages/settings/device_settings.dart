@@ -572,7 +572,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           title: l10n.offlineSync,
           trailing: pendingSeconds > 0 ? _PendingSyncChip(seconds: pendingSeconds) : null,
           showChevron: true,
-          onTap: () => openDeviceOfflineSync(context, provider),
+          onTap: () {
+            // Saved phone audio remains accessible even with a separate wearable backlog.
+            final sync = context.read<SyncProvider?>();
+            if (sync != null && sync.allWals.any((w) => w.storage == WalStorage.disk)) {
+              openOfflineSyncDetails(context, sync, phoneLocal: true, multiFileSync: provider.supportsMultiFileSync);
+            } else {
+              openDeviceOfflineSync(context, provider);
+            }
+          },
         ),
         if (PhoneCallsFeature.visible)
           OmiSettingsRow(

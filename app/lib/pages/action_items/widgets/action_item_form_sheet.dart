@@ -125,14 +125,9 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
         final descriptionChanged = _textController.text.trim() != item.description;
         final dateChanged = _selectedDueDate != item.dueAt;
         saved = true;
-        if (descriptionChanged) {
-          saved = await provider.updateActionItemDescription(item, _textController.text.trim()) && saved;
-        }
-        if (dateChanged) {
-          saved = await provider.updateActionItemDueDate(item, _selectedDueDate) && saved;
-        }
+        // Check an existing anchor before sending any edits from this save.
         final draft = _draftProjectName;
-        if (saved && draft != null) {
+        if (draft != null) {
           final id = await provider.createProjectForTask(item.id, draft, current);
           if (!current()) return;
           if (id == null) {
@@ -142,7 +137,16 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
             _savedProject = _projectId = id;
             _draftProjectName = null;
           }
-        } else if (saved && _savedProject != _projectId) {
+        }
+        if (saved) {
+          if (descriptionChanged) {
+            saved = await provider.updateActionItemDescription(item, _textController.text.trim());
+          }
+          if (dateChanged && current()) {
+            saved = await provider.updateActionItemDueDate(item, _selectedDueDate) && saved;
+          }
+        }
+        if (saved && _savedProject != _projectId) {
           saved = await provider.moveToProject(item.id, _projectId, current: current);
           if (saved) _savedProject = _projectId;
         }

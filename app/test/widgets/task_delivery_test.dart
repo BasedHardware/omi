@@ -29,6 +29,9 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 import '../../integration_test/support/task_delivery_fixture.dart';
+import '../helpers/private_cloud_sync_auth_fixture.dart';
+
+const _projectId = 'workstream_9f9e3bba9cc06bd604ee67d227ec438c';
 
 class _LoadedIntegrations extends TaskIntegrationProvider {
   @override
@@ -40,7 +43,7 @@ class _LoadedIntegrations extends TaskIntegrationProvider {
 
 void main() {
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'account-a'});
     await SharedPreferencesUtil.init();
     Env.overrideApiBaseUrl('http://127.0.0.1:18965/');
   });
@@ -108,21 +111,29 @@ void main() {
     final fixture = TaskDeliveryFixture();
     var tasksCreated = 0;
     var projectsAttempted = 0;
-    final provider = ActionItemsProvider(projectsApi: TaskProjectsApi(send: (request) async {
-      final path = Uri.parse(request.url).path;
-      if (path == '/v1/entities') return fixture.response({'entities': []});
-      if (path == '/v1/work-intents') {
-        projectsAttempted++;
-        expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
-        return http.Response('{}', 409);
-      }
-      return fixture.send(request);
-    }), createActionItemRequest: (
-        {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
-      tasksCreated++;
-      expect(workstreamId, isNull);
-      return ActionItemWithMetadata(id: 'synthetic-task', description: description, completed: false);
-    });
+    final provider = ActionItemsProvider(
+        actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: fixture.send),
+        projectsApi: TaskProjectsApi(
+            auth: PrivateCloudSyncAuthFixture().service,
+            send: (request) async {
+              final path = Uri.parse(request.url).path;
+              if (path == '/v1/entities') return fixture.response({'entities': []});
+              if (path == '/v1/workstreams/$_projectId') {
+                return fixture.response({'detail': 'Workflow resource not found'}, 404);
+              }
+              if (path == '/v1/work-intents') {
+                projectsAttempted++;
+                expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
+                return http.Response('{}', 409);
+              }
+              return fixture.send(request);
+            }),
+        createActionItemRequest: (
+            {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
+          tasksCreated++;
+          expect(workstreamId, isNull);
+          return ActionItemWithMetadata(id: 'synthetic-task', description: description, completed: false);
+        });
     addTearDown(provider.dispose);
     await pump(
         tester,
@@ -166,23 +177,28 @@ void main() {
         if (path == '/v1/entities') {
           return fixture.response({
             'entities': [
-              if (projectsCreated > 0) {'entity_id': 'p', 'type': 'project', 'name': 'Orchid'}
+              if (projectsCreated > 0) {'entity_id': _projectId, 'type': 'project', 'name': 'Orchid'}
             ]
           });
+        }
+        if (path == '/v1/workstreams/$_projectId') {
+          return fixture.response({'detail': 'Workflow resource not found'}, 404);
         }
         if (path == '/v1/work-intents') {
           expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
           attempts++;
           if (failFirst && attempts == 1) return http.Response('{}', 409);
           projectsCreated++;
-          return fixture.response({'task_id': 'synthetic-task', 'workstream_id': 'p'});
+          return fixture.response({'task_id': 'synthetic-task', 'workstream_id': _projectId});
         }
-        if (path == '/v1/action-items/synthetic-task') return fixture.response({...fixture.task, 'workstream_id': 'p'});
+        if (path == '/v1/action-items/synthetic-task') {
+          return fixture.response({...fixture.task, 'workstream_id': _projectId});
+        }
         return fixture.send(request);
       }
 
       final provider = ActionItemsProvider(
-          projectsApi: TaskProjectsApi(send: send),
+          projectsApi: TaskProjectsApi(auth: PrivateCloudSyncAuthFixture().service, send: send),
           actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: send),
           createActionItemRequest: (
               {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
@@ -225,23 +241,116 @@ void main() {
       expect(attempts, failFirst ? 2 : 1);
       expect(tasksCreated, 1);
       expect(projectsCreated, 1);
-      expect(provider.projects['p']?.name, 'Orchid');
+      expect(provider.projects[_projectId]?.name, 'Orchid');
       expect(tester.takeException(), isNull);
     });
   }
 
-  testWidgets('creating a project while editing a saved task stays a draft until the task is saved', (t) async {
-    final fixture = TaskDeliveryFixture()..accepted = true;
-    var creates = 0;
-    final provider = createProductionActionItemsProvider(send: (request) async {
+  testWidgets('Projects lets the user replace a detached anchor without reattaching or creating a task', (t) async {
+    final fixture = TaskDeliveryFixture();
+    const other = 'workstream_827795ce399185e5c7b58add74827679';
+    final writes = <String>[];
+    final fresh = {...fixture.task, 'id': 'another-task', 'description': 'Fresh first task'};
+    Future<http.Response> send(ApiRequest request) async {
       final path = Uri.parse(request.url).path;
+      if (request.method != 'GET') writes.add('${request.method} $path');
+      switch (path) {
+        case '/v1/action-items':
+          return fixture.response({
+            'action_items': [fixture.task, fresh],
+            'has_more': false
+          });
+        case '/v1/entities':
+          return fixture.response({
+            'entities': [
+              if (writes.isNotEmpty) {'entity_id': other, 'type': 'project', 'name': 'Orchid'}
+            ]
+          });
+        case '/v1/workstreams/$_projectId':
+          return fixture.response({
+            'workstream': {'workstream_id': _projectId, 'title': 'Old name', 'status': 'open'},
+            'tasks': [],
+          });
+        case '/v1/workstreams/$other':
+          return fixture.response({'detail': 'Workflow resource not found'}, 404);
+        case '/v1/work-intents':
+          expect(jsonDecode(request.body)['task_id'], 'another-task');
+          return fixture.response({'task_id': 'another-task', 'workstream_id': other});
+        case '/v1/action-items/another-task':
+          return fixture.response({...fresh, 'workstream_id': other});
+        default:
+          return fixture.send(request);
+      }
+    }
+
+    final provider = ActionItemsProvider(
+      projectsApi: TaskProjectsApi(auth: PrivateCloudSyncAuthFixture().service, send: send),
+      actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: send),
+      createActionItemRequest: (
+          {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
+        writes.add('unexpected new task');
+        return null;
+      },
+    );
+    addTearDown(provider.dispose);
+    await provider.ensureLoaded();
+    await pump(
+        t,
+        provider,
+        Builder(
+            builder: (context) => TextButton(onPressed: () => showTaskProjects(context), child: const Text('Manage'))));
+    Future<void> tap(Finder target) async {
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    Future<void> choose(String task) async {
+      await tap(find.text('Choose an existing task'));
+      await tap(find.text(task));
+      await tap(find.text('Use this task'));
+      await tap(find.byKey(const Key('project_submit')));
+    }
+
+    await tap(find.text('Manage'));
+    await tap(find.text('New Project'));
+    await t.enterText(find.byKey(const ValueKey('project_name_field')), 'Orchid');
+    await t.pump();
+    await choose(TaskDeliveryFixture.description);
+    expect(writes, isEmpty);
+    expect(find.textContaining('Couldn’t create a new project'), findsOneWidget);
+    await tap(find.byTooltip('Clear selection'));
+    await choose('Fresh first task');
+    expect(writes, ['POST /v1/work-intents']);
+    expect(provider.projects[other]?.name, 'Orchid');
+    expect(provider.actionItems.firstWhere((task) => task.id == 'synthetic-task').workstreamId, isNull);
+  });
+
+  testWidgets('a reused anchor prevents both project creation and task edits on Save', (t) async {
+    final fixture = TaskDeliveryFixture()..accepted = true;
+    var writes = 0;
+    var lookups = 0;
+    Future<http.Response> send(ApiRequest request) async {
+      final path = Uri.parse(request.url).path;
+      if (request.method != 'GET') writes++;
       if (path == '/v1/entities') return fixture.response({'entities': []});
-      if (path == '/v1/work-intents') {
-        creates++;
-        return http.Response('{}', 409);
+      if (path == '/v1/workstreams/$_projectId') {
+        lookups++;
+        return fixture.response({
+          'workstream': {'workstream_id': _projectId, 'title': 'Renamed', 'status': 'archived'},
+          'tasks': [],
+        });
       }
       return fixture.send(request);
-    });
+    }
+
+    final provider = ActionItemsProvider(
+      projectsApi: TaskProjectsApi(auth: PrivateCloudSyncAuthFixture().service, send: send),
+      actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: send),
+      updateActionItemRequest: (id, {description, completed, dueAt}) async {
+        writes++;
+        return null;
+      },
+    );
     addTearDown(provider.dispose);
     await provider.ensureLoaded();
     await pump(
@@ -253,6 +362,7 @@ void main() {
                 child: const Text('Edit'))));
     await t.tap(find.text('Edit'));
     await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'Unsaved edit');
     await t.tap(find.byKey(const Key('task_project_picker')));
     await t.pumpAndSettle();
     await t.tap(find.text('New Project'));
@@ -262,11 +372,17 @@ void main() {
     await t.tap(find.byKey(const Key('project_submit')));
     await t.pumpAndSettle();
     expect(find.text('Orchid'), findsOneWidget);
-    expect(creates, 0);
+    expect(lookups, 0);
+    expect(writes, 0);
     expect(provider.actionItems.first.workstreamId, isNull);
     await t.tap(find.byKey(const Key('task_save_button')));
     await t.pumpAndSettle();
-    expect(creates, 1);
+    expect(lookups, 1);
+    expect(writes, 0);
+    expect(provider.actionItems.first.workstreamId, isNull);
+    expect(provider.actionItems.first.description, TaskDeliveryFixture.description);
+    expect(find.text('Unsaved edit'), findsOneWidget);
+    expect(find.textContaining('Couldn’t create a new project'), findsOneWidget);
     expect(find.text('Orchid'), findsOneWidget);
   });
 
