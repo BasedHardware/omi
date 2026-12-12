@@ -97,13 +97,18 @@ def _model_timeout(deadline: Optional[float], *, now: Optional[float] = None) ->
     ``deadline`` is the dispatcher's absolute monotonic deadline for the whole
     pass. The attempt gets at most ``_PRIMARY_TIMEOUT_SECONDS``, and less when
     the pass's reads and rendering already used part of the budget, so parsing
-    and the store writes keep ``_POST_CALL_RESERVE_SECONDS`` to finish. Without
-    a deadline (direct callers and tests) the cap applies unchanged.
+    and the store writes keep ``_POST_CALL_RESERVE_SECONDS`` to finish. The
+    value is whole seconds: the gateway client cache is keyed on the timeout,
+    so a fractional remainder would create one cached client per pass. ``0``
+    means the budget is already spent and the model call must be skipped.
+    Without a deadline (direct callers and tests) the cap applies unchanged.
     """
     if deadline is None:
         return float(_PRIMARY_TIMEOUT_SECONDS)
     remaining = deadline - (monotonic() if now is None else now) - _POST_CALL_RESERVE_SECONDS
-    return max(1.0, min(float(_PRIMARY_TIMEOUT_SECONDS), remaining))
+    if remaining <= 0:
+        return 0.0
+    return float(min(_PRIMARY_TIMEOUT_SECONDS, int(remaining)))
 
 
 def _iso(value: Any) -> Optional[str]:
@@ -516,12 +521,15 @@ def _run_claimed_pass(
         default=str,
     )
 
+    timeout_seconds = _model_timeout(model_deadline)
+    if timeout_seconds <= 0:
+        raise TimeoutError('open-loops pass budget is spent before the model call')
     model = (
         llm
         if llm is not None
         else get_llm(
             'open_loop_daily',
-            request_timeout=_model_timeout(model_deadline),
+            request_timeout=timeout_seconds,
             max_retries=0,
         )
     )

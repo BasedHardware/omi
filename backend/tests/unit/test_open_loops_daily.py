@@ -572,15 +572,36 @@ def test_timeout_fails_open_with_one_degraded_metric(pass_env, monkeypatch, capl
 def test_model_timeout_is_capped_by_the_remaining_pass_budget():
     """The 40 s cap is shortened by pre-model work, keeping a post-call reserve:
     the dispatcher cancels the whole pass at 45 s, and an attempt that outlived
-    it would strand the per-day claim."""
+    it would strand the per-day claim. Whole seconds keep one cached client."""
     assert daily._model_timeout(None) == 40
     assert daily._model_timeout(None, now=123.0) == 40
     # Fresh pass: the full cap, because 45 s is more than 40 + 3.
     assert daily._model_timeout(deadline=145.0, now=100.0) == 40
-    # Slow reads and rendering: only the time the budget still leaves.
+    # Slow reads and rendering: only the time the budget still leaves, rounded
+    # down so the gateway client cache stays bounded.
     assert daily._model_timeout(deadline=145.0, now=140.0) == 2
-    # Budget spent: at least one second, never a non-positive timeout.
-    assert daily._model_timeout(deadline=145.0, now=150.0) == 1
+    fractional = daily._model_timeout(deadline=145.0, now=139.4)
+    assert fractional == 2 and fractional.is_integer()
+    # Budget spent: no timeout, the caller must skip the model call.
+    assert daily._model_timeout(deadline=145.0, now=142.5) == 0
+    assert daily._model_timeout(deadline=145.0, now=150.0) == 0
+
+
+def test_a_spent_budget_skips_the_model_call(pass_env, monkeypatch):
+    """A worker that opens after its deadline must not pay for a model call it
+    cannot finish; the claim is released for the bounded retry instead."""
+    _seed_loops(pass_env, [_loop()])
+    get_llm = Mock()
+    monkeypatch.setattr(daily, 'get_llm', get_llm)
+
+    with pytest.raises(TimeoutError):
+        _run(pass_env, None, model_deadline=daily.monotonic() - 1)
+
+    get_llm.assert_not_called()
+    assert get_loops(UID, firestore_client=pass_env.fake) == []
+    assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
+    claim = daily.open_loops_db._claim_ref(UID, DATE_STR, pass_env.fake).get().to_dict()
+    assert claim['state'] == 'failed' and claim['attempts'] == 1
 
 
 def test_the_dispatcher_hands_the_pass_its_model_deadline(pass_env, monkeypatch):

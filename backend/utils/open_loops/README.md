@@ -42,9 +42,9 @@ served yet; Review surfacing and the mobile UI arrive in PR 3.
   first, work first, at most 3).
 - `daily.py` — the daily pass: one structured result per user per local day
   (feature key `open_loop_daily`, gpt-6-luna, usage-tracked), one attempt
-  capped at 40 seconds and shortened to what the 45-second dispatcher budget
-  still leaves after the pass's reads and rendering. The pass
-  fails open
+  capped at 40 seconds, shortened to what the 45-second dispatcher budget
+  still leaves after the pass's reads and rendering, and skipped when the
+  budget is spent. The pass fails open
   and runs **off the recap critical path**: the recap worker finishes summary, push,
   backfill and webhook first and only returns a pass request, which the
   coordinator dispatches onto the dedicated `open_loops_executor` under

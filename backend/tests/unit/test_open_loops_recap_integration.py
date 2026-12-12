@@ -153,7 +153,7 @@ def test_a_slow_pass_past_its_deadline_is_abandoned_cleanly(recap_env, monkeypat
     started = []
     release = threading.Event()
 
-    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         started.append(uid)
         release.wait(10)
 
@@ -177,7 +177,7 @@ def test_webhook_delivery_is_never_delayed_by_a_slow_pass(recap_env, monkeypatch
 
     monkeypatch.setattr(notif, 'day_summary_webhook', fake_webhook)
 
-    def slow_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def slow_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         events.append('pass_started')
         time.sleep(0.1)
 
@@ -263,7 +263,7 @@ def test_a_slow_pass_never_delays_the_next_batch(recap_env, monkeypatch):
     drains the passes once at the end."""
     events = []
 
-    def slow_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def slow_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         events.append(f'pass_started:{uid}')
         time.sleep(0.3)
         events.append(f'pass_done:{uid}')
@@ -305,7 +305,7 @@ def test_a_large_group_queues_for_slots_instead_of_saturating(recap_env, monkeyp
     peak = {'now': 0, 'max': 0}
     lock = threading.Lock()
 
-    def pass_fn(uid, date_str, start_utc, end_utc, tz_name):
+    def pass_fn(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         with lock:
             peak['now'] += 1
             peak['max'] = max(peak['max'], peak['now'])
@@ -321,6 +321,25 @@ def test_a_large_group_queues_for_slots_instead_of_saturating(recap_env, monkeyp
     asyncio.run(_dispatch(requests))
     assert fallbacks == []  # nothing saturated, timed out or was dropped
     assert peak['max'] <= notif.OPEN_LOOPS_PASS_CONCURRENCY
+
+
+def test_the_dispatch_hands_the_worker_its_absolute_deadline(recap_env, monkeypatch):
+    """The budget clock starts at slot acquisition and travels to the worker: a
+    thread that opens late must not restart a 45 s budget of its own."""
+    from time import monotonic
+
+    seen = []
+
+    def pass_fn(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
+        seen.append(model_deadline)
+
+    monkeypatch.setattr(notif, '_run_open_loops_daily_pass', pass_fn)
+    started = monotonic()
+    asyncio.run(_dispatch([('u1', recap_env.today, None, None, 'UTC')]))
+
+    assert len(seen) == 1
+    assert started + notif.OPEN_LOOPS_PASS_BUDGET_SECONDS <= seen[0]
+    assert seen[0] <= monotonic() + notif.OPEN_LOOPS_PASS_BUDGET_SECONDS
 
 
 def test_the_single_luna_attempt_fits_the_pass_and_drain_budget():
@@ -340,7 +359,7 @@ def test_the_single_luna_attempt_fits_the_pass_and_drain_budget():
 def test_the_job_drain_cancels_and_counts_what_misses_its_budget(recap_env, monkeypatch):
     release = threading.Event()
 
-    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name):
+    def wedged_pass(uid, date_str, start_utc, end_utc, tz_name, model_deadline=None):
         release.wait(10)
 
     monkeypatch.setattr(notif, '_run_open_loops_daily_pass', wedged_pass)
