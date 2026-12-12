@@ -958,16 +958,6 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used of $limit ಪದ ಈ ತಿಂಗಳು ಬಳಕೆ';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used of $limit ಸೂಚನೆ ಈ ತಿಂಗಳು ಗುಳಿದ';
-  }
-
-  @override
   String get visibility => 'ಗೋಚರತೆ';
 
   @override

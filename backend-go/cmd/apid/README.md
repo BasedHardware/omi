@@ -1,14 +1,16 @@
 # Candidate control proof
 
 Run from `backend-go` with a loopback Firestore emulator and an RSA public JWKS
-for test Firebase tokens. The Firestore project and the token audience must be
+for test Firebase tokens. Only the `apidfixture` build reads the fixture key set;
+the production binary (no build tag) verifies against Google's published keys
+and never reads `APID_FIREBASE_JWKS_FILE`, so it refuses this proof. The Firestore project and the token audience must be
 the same `demo-*` project.
 
 ```sh
 FIRESTORE_PROJECT=demo-apid \
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 \
 APID_FIREBASE_JWKS_FILE=/path/to/local-public-jwks.json \
-go run ./cmd/apid --allowlist candidatescontrol
+go run -tags apidfixture ./cmd/apid --allowlist candidatescontrol
 ```
 
 The listener defaults to `127.0.0.1:8080`. `/healthz` checks the listener,
@@ -102,10 +104,17 @@ The optional CA bundle is mounted only during module download.
 
 Serving requires an explicit mode and allowlist. Set `REDIS_DB_HOST`,
 `REDIS_DB_PORT` and, if needed, `REDIS_DB_PASSWORD`. All units except
-desktop also require `FIRESTORE_PROJECT`. For emulation, use a loopback
+desktop also require `FIRESTORE_PROJECT`. For real Firestore in `based-hardware`,
+set `FIRESTORE_DATABASE_ID=omi-uc1`. Missing, default or unlisted databases
+fail startup. Other projects use the default database. For emulation, use a loopback
 `FIRESTORE_EMULATOR_HOST` and demo projects. Set `OMI_FLAGS_FIRESTORE_PROJECT`
 to enable live flags and optionally `OMI_FLAGS_FIRESTORE_DATABASE` to select
 the database. Desktop refuses provider credentials.
+
+`SHUTDOWN_SECONDS` (5–300, default 8) bounds API and ops shutdown together.
+The default leaves two seconds for closing clients within a ten-second stop window.
+Readiness turns unavailable first. The ops listener stays up while API requests
+finish, then drains for at most two seconds within the same deadline.
 
 Review, chat sessions, conversations, folders, phone calls and screen frames
 require an `ENCRYPTION_SECRET` of at least 32 bytes. Use a disposable secret
@@ -130,8 +139,8 @@ loopback addresses, including inside the container. No production traffic
 is routed here.
 
 For the local parity cohort, use `scripts/parity/run.sh` as described in
-[the comparison report](../../docs/ports/parity/parity-2.md). Batch mode
-accepts `APID_FIREBASE_JWKS_FILE` only with a loopback Firestore emulator
-and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
+[the comparison report](../../docs/ports/parity/parity-2.md). It builds apid
+with `-tags apidfixture`; that build accepts `APID_FIREBASE_JWKS_FILE` only with a
+loopback Firestore emulator and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
 Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
 flag does not connect a Spaces directory or cell database.

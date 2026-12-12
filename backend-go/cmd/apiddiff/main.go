@@ -21,7 +21,7 @@ import (
 )
 
 type config struct {
-	requireCoverage                      bool
+	requireCoverage, coverageOnly        bool
 	python, goBase, manifest, cases, out string
 	workers                              int
 	timeout                              time.Duration
@@ -39,6 +39,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	f.StringVar(&c.cases, "cases", "", "JSON array or JSONL file")
 	f.StringVar(&c.out, "json-out", "", "optional report file")
 	f.BoolVar(&c.requireCoverage, "require-coverage", false, "fail if any eligible route has no cases")
+	f.BoolVar(&c.coverageOnly, "coverage-only", false, "validate case coverage without dispatch (requires --require-coverage and no origins)")
 	f.IntVar(&c.workers, "concurrency", 4, "concurrent requests (1-64)")
 	f.DurationVar(&c.timeout, "timeout", 5*time.Second, "per-request timeout")
 	if err := f.Parse(args); err != nil {
@@ -48,6 +49,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		return 2
 	}
 	if f.NArg() != 0 || c.workers < 1 || c.workers > 64 || c.timeout <= 0 || c.cases == "" || c.cases == "-" && c.manifest == "-" {
+		f.Usage()
+		return 2
+	}
+	if c.coverageOnly && (!c.requireCoverage || c.python != "" || c.goBase != "" || c.out != "") {
 		f.Usage()
 		return 2
 	}
@@ -69,14 +74,6 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 
 func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, error) {
 	var empty apiddiff.Report
-	py, err := localBase(c.python)
-	if err != nil {
-		return empty, fmt.Errorf("python-base: %w", err)
-	}
-	g, err := localBase(c.goBase)
-	if err != nil {
-		return empty, fmt.Errorf("go-base: %w", err)
-	}
 	data, err := load(c.manifest, in)
 	if err != nil {
 		return empty, err
@@ -97,6 +94,18 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 		return empty, err
 	}
 
+	if c.coverageOnly {
+		// Never manufacture observations or report an unexecuted case as a match.
+		return coverage(routes, cases), nil
+	}
+	py, err := localBase(c.python)
+	if err != nil {
+		return empty, fmt.Errorf("python-base: %w", err)
+	}
+	g, err := localBase(c.goBase)
+	if err != nil {
+		return empty, fmt.Errorf("go-base: %w", err)
+	}
 	client := &http.Client{Timeout: c.timeout, Transport: &http.Transport{DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	results := make([]apiddiff.Result, len(cases))
@@ -192,4 +201,17 @@ func writeReport(out io.Writer, file string, r apiddiff.Report) error {
 		}
 	}
 	return w.Flush()
+}
+
+func coverage(routes []apiddiff.Route, cases []requestCase) apiddiff.Report {
+	r := apiddiff.Summarize(routes, nil)
+	for _, c := range cases {
+		s := &r.Routes[c.route]
+		if s.Cases == 0 {
+			r.Uncovered--
+		}
+		s.State = "covered"
+		s.Cases++
+	}
+	return r
 }
