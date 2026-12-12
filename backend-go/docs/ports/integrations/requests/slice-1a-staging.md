@@ -1,9 +1,9 @@
 # Register the staged Slice 1a draft
 
-The draft declares rows 1–13 in `integrationsstore.Unit`. It contains no production mount.
-Its domain types live in `internal/integrations`. The requested lane scope keeps the HTTP
-shell adapter in `internal/adapters/integrationsstore` because `make arch` reserves the top-level
-domain package for code without `apix` dependencies.
+The API unit in `internal/api/integrations` declares rows 1–13. Both staging binaries
+pass it handlers from `integrationsstore.Bind`. The domain in `internal/integrations`
+has no HTTP dependency. See [the Wave 5 replay](../ORACLE.md) for current staging
+coverage and the remaining owner requests below.
 
 ## Captain wiring
 

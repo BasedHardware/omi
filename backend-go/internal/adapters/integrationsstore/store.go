@@ -1,5 +1,4 @@
-// Package integrationsstore wires the Slice 1a HTTP routes to projected Firestore reads
-// and to the owners of shared developer views.
+// Package integrationsstore provides projected Firestore reads and shared developer views.
 package integrationsstore
 
 import (
@@ -10,16 +9,11 @@ import (
 	"strings"
 	"time"
 
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-)
-
-const (
-	readFailed    apix.Reason = "integration_read_failed"
-	plansUnported apix.Reason = "plans_unported"
-	viewUnported  apix.Reason = "integration_view_unported"
 )
 
 // Store owns integration-specific reads.
@@ -41,7 +35,7 @@ func responseError(status int, reason apix.Reason, detail any) *apix.Error {
 }
 
 func internalReadError() *apix.Error {
-	return &apix.Error{Status: http.StatusInternalServerError, Reason: readFailed,
+	return &apix.Error{Status: http.StatusInternalServerError, Reason: integrationapi.ReadFailed,
 		Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 }
 

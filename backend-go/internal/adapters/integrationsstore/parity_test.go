@@ -9,13 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
+
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -46,32 +47,22 @@ type fixture struct {
 	Reads        int64                     `json:"reads"`
 }
 
-func TestSlice1aSurface(t *testing.T) {
-	t.Parallel()
-	want := []string{
-		"GET /v1/calendar/meetings",
-		"GET /v1/calendar/meetings/{meeting_id}",
-		"GET /v1/calendar/onboarding/status",
-		"GET /v1/import/jobs",
-		"GET /v1/import/jobs/{job_id}",
-		"GET /v1/integrations/{app_key}",
-		"GET /v1/messaging/links",
-		"GET /v1/x/connection-status",
-		"GET /v1/x/posts",
-		"GET /v2/integrations/{app_id}/conversations",
-		"GET /v2/integrations/{app_id}/memories",
-		"GET /v2/integrations/{app_id}/tasks",
-		"POST /v2/integrations/{app_id}/search/conversations",
-	}
-	routes := integrationsstore.Unit(nil, nil, integrationsstore.ChannelConfig{}, integrationsstore.Views{}).Routes
-	got := make([]string, 0, len(routes))
-	for _, route := range routes {
-		got = append(got, route.Method+" "+route.Pattern)
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, want) {
-		t.Fatalf("Slice 1a routes = %v, want %v", got, want)
-	}
+func TestMessagingSharedReads(t *testing.T) {
+	// Two deletion checks, one links query, one switch and one plan.
+	runCase(t, fixture{ID: "messaging_shared_reads", Method: "GET", Path: "/v1/messaging/links", Auth: "user",
+		Docs: map[string]map[string]any{
+			"config/messaging": {"telegram": true, "imessage": true, "whatsapp": false},
+			"users/" + owner:   {"paid": true},
+		}, Status: 200, Reads: 5, Response: json.RawMessage(`{"links":[],"availability":{
+ "telegram":{"available":true,"reason":null,"waitlisted":false},
+ "imessage":{"available":true,"reason":null,"waitlisted":false},
+ "whatsapp":{"available":false,"reason":"channel_disabled","waitlisted":false}
+ }}`)})
+}
+
+func TestSearchSpeakerType(t *testing.T) {
+	runCase(t, fixture{ID: "search_invalid_speaker", Method: "POST", Path: "/v2/integrations/" + app + "/search/conversations?uid=" + owner, Auth: "app",
+		Body: json.RawMessage(`{"speaker_id":42}`), Status: 422, Reads: 2, Response: json.RawMessage(`{"detail":[{"loc":["body","speaker_id"],"type":"string_type","msg":"Input should be a valid string","input":42}]}`)})
 }
 
 func TestSlice1aHTTPParity(t *testing.T) {
@@ -192,9 +183,9 @@ func fixtureHandler(t *testing.T, docs *docstore.Store, client *redisx.Client, c
 	} else if c.GateOpen {
 		deletionGate = apitest.OpenGate{}
 	}
-	owners := fixtureViews{}
+	owners := fixtureViews{readPlan: c.ID == "messaging_shared_reads"}
 	policies := fixtureChannels(c.ID)
-	unit := integrationsstore.Unit(store, owners, policies, integrationsstore.Views{Memories: owners, Conversations: owners, Tasks: owners})
+	unit := integrationapi.Unit(integrationsstore.Bind(store, owners, policies, integrationsstore.Views{Memories: owners, Conversations: owners, Tasks: owners}))
 	auth := make(apix.Authenticators)
 	auth[apix.AuthDevAPIKey] = store
 	return apitest.Open(t, unit, apitest.Deps{

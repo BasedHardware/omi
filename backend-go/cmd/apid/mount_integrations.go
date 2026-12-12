@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/staging"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
@@ -17,5 +18,5 @@ func mountIntegrations(b *builder) (apix.Unit, error) {
 		}
 	}
 	plans, views := staging.IntegrationPorts(b.Docs, b.Redis, b.Clock, secret)
-	return integrationsstore.Unit(store, plans, integrationsstore.ChannelConfig{}, views), nil
+	return integrationapi.Unit(integrationsstore.Bind(store, plans, integrationsstore.ChannelConfig{}, views)), nil
 }

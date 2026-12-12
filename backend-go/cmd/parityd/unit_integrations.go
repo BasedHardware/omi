@@ -7,6 +7,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/apigate"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
@@ -23,7 +24,7 @@ func (k *Kit) MountIntegrations(plans integrationsstore.Plans, channels integrat
 	}
 	auth := make(apix.Authenticators)
 	auth[apix.AuthDevAPIKey] = store
-	return k.Serve(integrationsstore.Unit(store, plans, channels, views), apitest.Deps{
+	return k.Serve(integrationapi.Unit(integrationsstore.Bind(store, plans, channels, views)), apitest.Deps{
 		Gate: gate, Limiter: apitest.Unlimited{}, Auth: auth,
 	}), nil
 }

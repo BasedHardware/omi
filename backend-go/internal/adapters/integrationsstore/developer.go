@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -157,8 +158,8 @@ func (u unit) memories(ctx context.Context, call apix.Call, req appRequest[integ
 	}
 	out.Memories = make([]map[string]json.RawMessage, 0, len(rows))
 	for _, row := range rows {
-		var content string
-		if err := json.Unmarshal(row.Fields["content"], &content); err != nil {
+		var content *string
+		if err := json.Unmarshal(row.Fields["content"], &content); err != nil || content == nil {
 			continue
 		}
 		fields := make(map[string]json.RawMessage, len(row.Fields))
@@ -168,7 +169,7 @@ func (u unit) memories(ctx context.Context, call apix.Call, req appRequest[integ
 			}
 		}
 		if row.Locked {
-			preview, err := json.Marshal(integrations.Preview(content))
+			preview, err := json.Marshal(integrations.Preview(*content))
 			if err != nil {
 				return out, failedRead(err)
 			}
@@ -300,5 +301,5 @@ func (u unit) tasks(ctx context.Context, call apix.Call, req appRequest[taskRequ
 }
 
 func viewMissing() *apix.Error {
-	return responseError(http.StatusInternalServerError, viewUnported, "Internal Server Error")
+	return responseError(http.StatusInternalServerError, integrationapi.ViewUnported, "Internal Server Error")
 }

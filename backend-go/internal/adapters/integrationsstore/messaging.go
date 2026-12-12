@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -42,7 +44,7 @@ type linksResponse struct {
 
 func (u unit) links(ctx context.Context, call apix.Call, _ struct{}) (linksResponse, error) {
 	if u.plans == nil {
-		return linksResponse{}, responseError(http.StatusInternalServerError, plansUnported, "Internal Server Error")
+		return linksResponse{}, responseError(http.StatusInternalServerError, integrationapi.PlansUnported, "Internal Server Error")
 	}
 	out := linksResponse{Availability: make(map[string]integrations.Availability, 3)}
 	owner := call.Tenant()
@@ -58,12 +60,16 @@ func (u unit) links(ctx context.Context, call apix.Call, _ struct{}) (linksRespo
 		for _, row := range rows {
 			view, valid := linkView(row)
 			if !valid {
-				return responseError(http.StatusInternalServerError, readFailed, "Internal Server Error")
+				return responseError(http.StatusInternalServerError, integrationapi.ReadFailed, "Internal Server Error")
 			}
 			out.Links = append(out.Links, view)
 		}
+		// Share the two common reads only within this transaction attempt.
+		// Disabled channels should still need no subscription lookup.
+		switches := sync.OnceValue(func() map[string]any { return u.channelSwitches(tx) })
+		plan := sync.OnceValues(func() (integrations.Plan, error) { return u.plans.Plan(ctx, tx, owner) })
 		for _, channel := range []string{"telegram", "imessage", "whatsapp"} {
-			out.Availability[channel] = u.channelAvailability(ctx, tx, owner, channel)
+			out.Availability[channel] = u.channelAvailability(tx, owner, channel, switches, plan)
 		}
 		return nil
 	})
@@ -95,12 +101,13 @@ func linkView(row docstore.ScanRow) (link, bool) {
 	return view, true
 }
 
-func (u unit) channelAvailability(ctx context.Context, tx *docstore.Tx, owner, channel string) integrations.Availability {
+func (u unit) channelAvailability(tx *docstore.Tx, owner, channel string,
+	switches func() map[string]any, readPlan func() (integrations.Plan, error)) integrations.Availability {
 	policy := u.channels.Policies[channel]
-	if !policy.AllowsOwner(owner) || !u.channelRemotelyEnabled(tx, channel) {
+	if !policy.AllowsOwner(owner) || (u.channels.KillSwitchPath != "" && switches()[channel] != true) {
 		return integrations.Availability{Reason: new("channel_disabled")}
 	}
-	plan, err := u.plans.Plan(ctx, tx, owner)
+	plan, err := readPlan()
 	switch {
 	case err != nil:
 		return integrations.Availability{Reason: new("unavailable")}
@@ -115,16 +122,16 @@ func (u unit) channelAvailability(ctx context.Context, tx *docstore.Tx, owner, c
 	}
 }
 
-func (u unit) channelRemotelyEnabled(tx *docstore.Tx, channel string) bool {
-	if u.channels.KillSwitchPath == "" {
-		return true
-	}
+func (u unit) channelSwitches(tx *docstore.Tx) map[string]any {
 	parts := strings.Split(u.channels.KillSwitchPath, "/")
 	if len(parts) < 2 {
-		return false
+		return nil
 	}
 	row, err := get(tx, parts[0], parts[1], parts[2:]...)
-	return err == nil && row[channel] == true
+	if err != nil {
+		return nil
+	}
+	return row
 }
 
 func seatState(tx *docstore.Tx, owner, channel string, seatCap int64) integrations.Availability {

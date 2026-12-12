@@ -64,6 +64,13 @@ func searchQuery(body map[string]any) (searchRequest, []apix.Issue) {
 			issues = append(issues, issue("body", "include_discarded", "bool_parsing", "Input should be a valid boolean, unable to interpret input", raw))
 		}
 	}
+	// SearchRequest validates speaker_id even though the integration router
+	// does not forward it to the search provider.
+	if raw := body["speaker_id"]; raw != nil {
+		if _, ok := raw.(string); !ok {
+			issues = append(issues, issue("body", "speaker_id", "string_type", "Input should be a valid string", raw))
+		}
+	}
 	return out, issues
 }
 

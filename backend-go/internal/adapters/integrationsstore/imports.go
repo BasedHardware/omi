@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	integrationapi "github.com/BasedHardware/omi/backend-go/internal/api/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -55,7 +56,7 @@ func (s *Store) job(ctx context.Context, call apix.Call, id string) (integration
 		var valid bool
 		out, valid = jobView(row, true)
 		if !valid {
-			return responseError(http.StatusInternalServerError, readFailed, "Internal Server Error")
+			return responseError(http.StatusInternalServerError, integrationapi.ReadFailed, "Internal Server Error")
 		}
 		return nil
 	})

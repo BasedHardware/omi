@@ -12,11 +12,22 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-type fixtureViews struct{}
+type fixtureViews struct{ readPlan bool }
 
-func (fixtureViews) Plan(_ context.Context, _ *docstore.Tx, uid string) (integrations.Plan, error) {
+func (v fixtureViews) Plan(_ context.Context, tx *docstore.Tx, uid string) (integrations.Plan, error) {
 	if uid != owner {
 		return integrations.Plan{}, errors.New("wrong owner")
+	}
+	if v.readPlan {
+		ref, err := docstore.Doc("users", uid)
+		if err != nil {
+			return integrations.Plan{}, err
+		}
+		var row map[string]any
+		if _, err := tx.Get(ref, &row); err != nil {
+			return integrations.Plan{}, err
+		}
+		return integrations.Plan{ID: "operator", Paid: row["paid"] == true}, nil
 	}
 	return integrations.Plan{ID: "operator", Paid: true}, nil
 }
@@ -29,7 +40,10 @@ func (fixtureViews) Memories(_ context.Context, call apix.Call, q integrations.P
 		"id": json.RawMessage(`"m1"`), "uid": json.RawMessage(`"uid-test-integrations"`),
 		"content": json.RawMessage(`"` + strings.Repeat("x", 75) + `"`), "is_locked": json.RawMessage(`true`),
 		"app_id": json.RawMessage(`null`),
-	}}, {Fields: map[string]json.RawMessage{"id": json.RawMessage(`"malformed"`)}}}, nil
+	}},
+		{Fields: map[string]json.RawMessage{"id": json.RawMessage(`"malformed"`)}},
+		{Locked: true, Fields: map[string]json.RawMessage{"content": json.RawMessage(`null`)}},
+	}, nil
 }
 
 func (fixtureViews) Conversations(_ context.Context, call apix.Call, q integrations.ConversationQuery) ([]integrations.Conversation, error) {
@@ -64,6 +78,12 @@ func fixtureConversation() integrations.Conversation {
 }
 
 func fixtureChannels(id string) integrationsstore.ChannelConfig {
+	if id == "messaging_shared_reads" {
+		enabled := integrations.ChannelPolicy{Enabled: true, AllOwners: true}
+		return integrationsstore.ChannelConfig{KillSwitchPath: "config/messaging", Policies: map[string]integrations.ChannelPolicy{
+			"telegram": enabled, "imessage": enabled, "whatsapp": enabled,
+		}}
+	}
 	if !strings.HasPrefix(id, "messaging_seat") {
 		return integrationsstore.ChannelConfig{}
 	}

@@ -1,24 +1,45 @@
 # Slice 1a oracle
 
-Round 13 base `4eea163ae93f5d84aabd7a75c7ad367708a26f55`. The stock Go replay
-used loopback Firestore and Redis, the Python recording at
-`e30f1df08688c5a4dfdf9f3319072f8717418e10`, and harness digest `64c899de79eb`.
+## Wave 5 verification
 
-| Check | Round 13 result |
+Base `45998c2c0619652cf3d627c75602b4cca1924fac`. Source comparison used Python
+`origin/main` at `8c06ec6afd44a89ddb303bb5491c4ba5122479a1`. Replay used the
+unchanged recording at `e30f1df08688c5a4dfdf9f3319072f8717418e10` and harness
+`64c899de79eb`. The [Round 13 expectations](requests/round-13-expectations.md)
+are unchanged.
+
+| Check | Result |
 | --- | --- |
-| `make parity UNIT=integrations` | **43/47 (0.91)**, 47 executed, 0 execution errors, 5 unexplained differences, 1 read-cost overrun, no stale or uncovered rules |
-| `make parity-selftest UNIT=integrations` | **204/204 (100%)** comparator mutations and **8/8** token mutations detected |
-| `make parity-mutate UNIT=integrations SEED=1` | 20 buildable mutants selected. The runner requires every baseline case to pass before replaying mutants. The official kill rate and survivor count are unmeasured. |
-| `go build ./...`, `go vet ./...`, `make arch`, `make lint` | Passed, 0 lint issues |
-| `lanecheck -unit integrations` | 0 violations against Round 13 |
-| Firestore and Redis `go test -race -count=1` | Passed for `internal/integrations`, `internal/adapters/integrationsstore`, `cmd/parityd`, and `cmd/apid` |
+| `make parity UNIT=integrations` | **43/47** passed. 47 executed, 463 comparisons, 4 failing cases, 5 unexplained differences, 1 read overrun, 0 execution errors, 0 stale sources and 0 uncovered rules |
+| `make parity-selftest UNIT=integrations` | 204/204 comparator mutations and 8/8 token mutations detected |
+| `make parity-mutate UNIT=integrations SEED=1` | 20 mutants written. Baseline failed so the runner skipped replay. Kill rate and survivors unmeasured |
+| `make vet`, `make arch`, `golangci-lint run ./...` | All passed, 0 lint issues |
+| `go test -race -count=1` with loopback Firestore and Redis | 87 tests including subtests passed, 0 skipped. API 1, domain 2, adapter 54, apid 19, parityd 11 |
 
-Round 13 applied the [case-specific expectations](requests/round-13-expectations.md)
-on the integration branch. The 47 recorded cases cover all 13 Slice 1a routes.
-The shared staging mount is limited to local demo emulators. Slices 1b, 2b, and 3
-remain gated and unmounted.
+### Lane changes
 
-## Dependencies for the four failing cases
+- Audit 3 route ownership is fixed. `internal/api/integrations` declares all 12 GETs
+  and one read-only search POST. Both binaries use the same unit. The adapter supplies
+  typed handlers. No OAuth, registration or webhook writer is mounted or exercised.
+- The 50 local HTTP fixtures use test owner projections. They assert exact Firestore
+  reads and zero writes. The memory fixture now includes null content, which is
+  skipped like a malformed Python `MemoryDB` instead of becoming an empty preview.
+- `TestMessagingSharedReads` measures five reads and zero writes for three channels.
+  The switch and subscription are each fetched once per transaction attempt.
+  Compare `routers/messaging.py` and `utils/messaging/access.py`.
+- `TestSearchSpeakerType` verifies 422 for a numeric speaker ID as specified by
+  `models/conversation.py` SearchRequest. The shell still spends two reads on admission.
+
+### Cross-lane dependencies
+
+All four Round 13 cases still fail on the shared mount. No expected answers or read
+ceilings were changed. `cmd/internal/staging/integrations.go` supplies no memory
+reader and uses a first-party conversation view. Python `routers/integration.py`
+uses `MemoryService.read` and validates the presented rows from
+`database/conversations.py` against `models/integrations.py`.
+The shell's `apix/admit.go` supplies only path values, query and headers to
+authentication. The four developer routes all use the same `{app_id}` parameter.
+`apix/pipeline.go` admits the request before the typed decoder runs.
 
 | Case suffix after `integrations-` | Measured difference | Required owner change |
 | --- | --- | --- |
