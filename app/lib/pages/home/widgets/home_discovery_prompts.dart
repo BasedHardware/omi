@@ -1,3 +1,4 @@
+// Schedules one eligible discovery prompt in Home's existing slot without reassigning control days.
 import 'dart:async';
 
 import 'package:clock/clock.dart';
@@ -122,12 +123,13 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     switch (prompt) {
       case HomeDiscoveryPrompt.mac:
         if (!canShowMac ||
-            !_showTest(prompt!, uid, HomeDiscoveryPromptGate.macArm, HomeDiscoveryPromptGate.recordMac)) {
+            !_showTest(
+                HomeDiscoveryPrompt.mac, uid, HomeDiscoveryPromptGate.macArm, HomeDiscoveryPromptGate.recordMac)) {
           return widget.fallback;
         }
         return _observed(
             uid,
-            prompt!,
+            HomeDiscoveryPrompt.mac,
             now,
             const HomeMacCardShown(),
             HomePromptCardRow(
@@ -151,13 +153,14 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
             ));
       case HomeDiscoveryPrompt.tasks:
         if (!canShowTasks ||
-            !_showTest(prompt!, uid, HomeDiscoveryPromptGate.tasksArm, HomeDiscoveryPromptGate.recordTasks)) {
+            !_showTest(HomeDiscoveryPrompt.tasks, uid, HomeDiscoveryPromptGate.tasksArm,
+                HomeDiscoveryPromptGate.recordTasks)) {
           return widget.fallback;
         }
-        final count = taskCount!;
+        final count = taskCount;
         return _observed(
             uid,
-            prompt!,
+            HomeDiscoveryPrompt.tasks,
             now,
             HomeTasksCardShown(count: count),
             HomePromptCardRow(
@@ -180,7 +183,8 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
       case HomeDiscoveryPrompt.agent:
         if (agent == null) return widget.fallback;
         if (!flags.agent ||
-            _showTest(prompt!, uid, HomeDiscoveryPromptGate.agentArm, HomeDiscoveryPromptGate.recordAgent)) {
+            _showTest(HomeDiscoveryPrompt.agent, uid, HomeDiscoveryPromptGate.agentArm,
+                HomeDiscoveryPromptGate.recordAgent)) {
           return agent;
         }
         return widget.fallback;

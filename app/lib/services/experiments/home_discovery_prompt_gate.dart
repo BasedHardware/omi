@@ -1,3 +1,4 @@
+// Resolves Omi's enrollment gates and splits each enrolled account independently for PostHog.
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';

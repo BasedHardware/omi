@@ -1,3 +1,4 @@
+// Shares the Mac installer link from mobile without starting the installer download on the phone.
 import 'package:flutter/widgets.dart';
 import 'package:share_plus/share_plus.dart';
 
