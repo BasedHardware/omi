@@ -309,3 +309,21 @@ def test_a_failed_activity_read_is_unknown(fail):
 def test_an_unreadable_jobs_answer_is_unknown():
     with pytest.raises(lock.LockReadError):
         lock.read_status(StuckApi([_stuck_run()], jobs={'jobs': []}))
+
+
+def test_title_modes_match_the_workflow_build_lanes():
+    """The run-name's lock=build modes, the concurrency group's off-train modes and BUILD_ONLY_TITLE agree."""
+
+    import re
+
+    import yaml
+
+    workflow = Path(__file__).resolve().parents[3] / '.github/workflows/gcp_backend.yml'
+    doc = yaml.safe_load(workflow.read_text())
+    build_branch = re.search(r"inputs\.environment == 'prod' && \(([^)]*)\) && 'build'", doc['run-name'])
+    assert build_branch, 'run-name lost its lock=build branch'
+    titled = set(re.findall(r"inputs\.mode == '([a-z-]+)'", build_branch.group(1)))
+    group = doc['concurrency']['group'].split("'prod-train'")[0]
+    grouped = set(re.findall(r"github\.event\.inputs\.mode == '([a-z-]+)'", group))
+    trusted = set(re.search(r'\(\?:([^)]*)\)', lock.BUILD_ONLY_TITLE.pattern).group(1).split('|'))
+    assert titled == grouped == trusted == {'build-only', 'listend-image-only', 'workerd-image-only'}
