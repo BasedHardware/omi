@@ -90,13 +90,18 @@ func (b *batch) desktop() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return desktop.New(desktop.Config{
-		ReleaseTag: optionalEnv("RELEASE_TAG"), ReleaseSHA: optionalEnv("RELEASE_SHA"), ReleaseChannel: optionalEnv("RELEASE_CHANNEL"),
-		BackendReleaseSHA: optionalEnv("BACKEND_RELEASE_SHA"), BackendReleaseChannel: optionalEnv("BACKEND_RELEASE_CHANNEL"),
+		ReleaseTag:            optionalEnv("OMI_DESKTOP_RELEASE_TAG"),
+		ReleaseSHA:            optionalEnv("OMI_DESKTOP_RELEASE_SHA"),
+		ReleaseChannel:        optionalEnv("OMI_DESKTOP_RELEASE_CHANNEL"),
+		BackendReleaseSHA:     optionalEnv("OMI_DESKTOP_BACKEND_RELEASE_SHA"),
+		BackendReleaseChannel: optionalEnv("OMI_DESKTOP_BACKEND_RELEASE_CHANNEL"),
+		FallbackBackendSHA:    os.Getenv("OMI_BACKEND_RELEASE_SHA"),
 	}, probe, func(key string) bool { _, ok := os.LookupEnv(key); return ok })
 }
 
 func (b *batch) updates() (apix.Unit, error) {
 	c := clock.System{}
+	b.githubConfig.Token = os.Getenv("GITHUB_TOKEN")
 	github, err := githubreleases.New(b.githubConfig, safehttp.NewBreakers(c), c)
 	if err != nil {
 		return apix.Unit{}, err

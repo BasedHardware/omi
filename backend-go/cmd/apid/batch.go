@@ -203,9 +203,13 @@ func (b *batch) Take(ctx context.Context, limit apix.RateLimit, key string) (api
 	if b.redis == nil {
 		return apix.Count{}, errors.New("rate limiter unavailable")
 	}
-	const script = `local n=redis.call('INCR',KEYS[1])
- if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end
- return {n,redis.call('TTL',KEYS[1])}`
+	const script = `local n = redis.call('INCR', KEYS[1])
+ local ttl = redis.call('TTL', KEYS[1])
+ if n == 1 or ttl < 0 then
+   redis.call('EXPIRE', KEYS[1], ARGV[1])
+   ttl = tonumber(ARGV[1])
+ end
+ return {n, ttl}`
 	v, err := b.redis.Do(ctx, "EVAL", script, "1", "rl:"+limit.Name+":"+key, strconv.FormatInt(int64(limit.Window/time.Second), 10))
 	if err != nil || len(v.Items) != 2 {
 		return apix.Count{}, errors.New("rate counter unavailable")

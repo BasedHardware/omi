@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,7 +83,47 @@ func TestBatchRejectsBeforeBoot(t *testing.T) {
 	}
 }
 
+func TestBatchRepairsPersistentCounter(t *testing.T) {
+	b := &batch{redis: redistest.Open(t, os.Getenv)}
+	limit := apix.RateLimit{Name: "test", Window: time.Minute, Max: 10}
+	key := redistest.Unique(t, "apid-")
+	counter := "rl:" + limit.Name + ":" + key
+	ctx := t.Context()
+	if _, err := b.Take(ctx, limit, key); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := b.redis.Do(ctx, "PERSIST", counter); err != nil || v.Int != 1 {
+		t.Fatalf("PERSIST = %d, %v", v.Int, err)
+	}
+	got, err := b.Take(ctx, limit, key)
+	if err != nil || got.Current != 2 || got.TTLSeconds <= 0 || got.TTLSeconds > 60 {
+		t.Fatalf("second Take = %+v, %v", got, err)
+	}
+	if ttl, err := b.redis.Do(ctx, "TTL", counter); err != nil || ttl.Int <= 0 {
+		t.Fatalf("repaired TTL = %d, %v", ttl.Int, err)
+	}
+}
+
 func TestBatchHTTP(t *testing.T) {
+	t.Setenv("OMI_BACKEND_RELEASE_SHA", "fallback")
+	t.Setenv("OMI_DESKTOP_BACKEND_RELEASE_CHANNEL", "prod")
+	t.Setenv("OMI_DESKTOP_BACKEND_RELEASE_SHA", "desktop")
+	t.Setenv("GITHUB_TOKEN", "test-token")
+	t.Run("authenticated", func(t *testing.T) {
+		testBatchHTTP(t, []string{"Bearer test-token"}, "desktop")
+	})
+	t.Run("anonymous", func(t *testing.T) {
+		for _, key := range []string{"GITHUB_TOKEN", "OMI_DESKTOP_BACKEND_RELEASE_SHA"} {
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		testBatchHTTP(t, nil, "fallback")
+	})
+}
+
+func testBatchHTTP(t *testing.T, wantAuth []string, wantSHA string) {
+	t.Helper()
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
 	host, port, err := net.SplitHostPort(redis.Addr)
@@ -116,7 +157,7 @@ func TestBatchHTTP(t *testing.T) {
 	}
 	var calls atomic.Int32
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/BasedHardware/omi/releases" || r.Header.Get("Authorization") != "" {
+		if r.URL.Path != "/repos/BasedHardware/omi/releases" || !slices.Equal(r.Header.Values("Authorization"), wantAuth) {
 			t.Error("unexpected GitHub request")
 			http.Error(w, "", http.StatusBadRequest)
 			return
@@ -135,6 +176,11 @@ func TestBatchHTTP(t *testing.T) {
 	defer client.CloseIdleConnections()
 	for _, path := range []string{"/healthz", "/readyz"} {
 		apidRequest(t, client, "GET", "http://"+ops.String()+path, "", 200)
+	}
+	body := apidRequest(t, client, "GET", base+"/health", "", 200)
+	var health map[string]any
+	if err := json.Unmarshal(body, &health); err != nil || health["backend_release_sha"] != wantSHA || health["backend_release_channel"] != "prod" {
+		t.Errorf("unexpected desktop health: %s", body)
 	}
 	const stable = "/v2/firmware/stable?device_model=Omi+CV+1"
 	for _, tc := range []struct{ path, want string }{
