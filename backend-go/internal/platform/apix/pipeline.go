@@ -257,7 +257,7 @@ func (x *exchange) serve(request context.Context, out Output) {
 		reason = ReasonAdminImpersonation
 	}
 	undeclared := false
-	if out.Reason != "" && reason != ReasonAdminImpersonation {
+	if out.Reason != "" && out.Reason != ReasonOK && reason != ReasonAdminImpersonation {
 		reason = out.Reason
 		if !x.m.reasons[reason] {
 			reason, undeclared = ReasonUnknown, true
