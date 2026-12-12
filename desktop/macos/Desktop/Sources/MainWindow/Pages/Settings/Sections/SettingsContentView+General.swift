@@ -371,10 +371,10 @@ extension SettingsContentView {
       get: { audioRecordingMode },
       set: { mode in
         let previousMode = audioRecordingMode
+        AssistantSettings.shared.audioRecordingMode = mode
         audioRecordingModeRaw = mode.rawValue
         AnalyticsManager.shared.settingToggled(
           setting: "audio_recording_mode_\(mode.rawValue)", enabled: mode != .off)
-        AssistantSettings.shared.audioRecordingMode = mode
         // The mode-change observer restores capture automatically, and automatic
         // starts never raise the TCC sheet. Enabling listening here IS an explicit
         // user action, so it owns the one-shot permission request itself (same

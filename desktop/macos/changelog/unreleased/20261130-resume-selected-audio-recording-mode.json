@@ -1,0 +1,3 @@
+{
+  "change": "Fixed audio recording switches forgetting Always after turning recording off and back on"
+}
