@@ -332,9 +332,17 @@ def test_step_census_refuses_an_unclassified_new_step():
         "(inputs.cloud_run_service == 'all' || inputs.cloud_run_service == 'backend' || "
         "inputs.cloud_run_service == 'backend-sync' || inputs.cloud_run_service == 'backend-integration') }}"
     )
+    # The slot-A preflight reads the URL map only for production deploys that include Listen.
+    listen = step('Verify production all-targets deploy can write Listen slot A')
+    assert listen['if'] == (
+        "${{ inputs.runtime_env == 'prod' && inputs.deploy_targets == 'all' && inputs.integration_only != 'true' }}"
+    )
+    assert listen['run'] == (
+        'python3 "$DEPLOY_CONTROL_SCRIPTS/verify_backend_release_vector.py" --preflight-listen-slot-a'
+    )
     assert (
         hashlib.sha256(json.dumps([s['name'] for s in STEPS]).encode()).hexdigest()
-        == "6c8daf89d74f06f89c9b15650d6035a0f697e526566f37a67320b04968ca3275"
+        == "48f3d2257ceace34424bf3095be113f30306acd96ed791da50d72041804fb27e"
     )
 
 
