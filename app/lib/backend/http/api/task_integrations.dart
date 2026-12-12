@@ -133,6 +133,7 @@ Future<Map<String, dynamic>?> createTaskViaIntegration(
   required String title,
   String? description,
   DateTime? dueDate,
+  bool Function()? canSend,
 }) async {
   var requestBody = {
     'title': title,
@@ -144,6 +145,11 @@ Future<Map<String, dynamic>?> createTaskViaIntegration(
     url: '${Env.apiBaseUrl}v1/task-integrations/$appKey/tasks',
     headers: {},
     method: 'POST',
+    // The external create has no idempotency key. A lost response must
+    // not cause the transport to submit the same task again.
+    retries: 0,
+    canSend: canSend,
+    signOutOn401: canSend == null,
     body: jsonEncode(requestBody),
   );
 

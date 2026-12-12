@@ -1,7 +1,13 @@
-import 'package:omi/utils/platform/platform_manager.dart';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import 'package:omi/backend/http/api/action_items.dart';
+import 'package:omi/backend/http/api/task_integrations.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/integrations/apple_reminders_service.dart';
 import 'package:omi/services/integrations/asana_service.dart';
@@ -9,124 +15,135 @@ import 'package:omi/services/integrations/clickup_service.dart';
 import 'package:omi/services/integrations/google_tasks_service.dart';
 import 'package:omi/services/integrations/todoist_service.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
-enum ExportResult { success, alreadyExported, failed }
+enum ExportResult { success, alreadyExported, createdPendingSync, failed }
 
-/// Headless single-item exporter used by the bulk-export flow.
-///
-/// Returns [ExportResult.success] on success, [ExportResult.alreadyExported]
-/// when the item was previously exported, or [ExportResult.failed] on auth
-/// failure or platform error. The caller (provider) aggregates outcomes into
-/// a single snackbar, so this service deliberately stays quiet — no UI side
-/// effects.
+/// The provider owns feedback. Only a confirmed remote creation needs a
+/// receipt: retries then repair the Omi status without another external POST.
 class ActionItemExportService {
-  static Future<ExportResult> export(ActionItemWithMetadata item, TaskIntegrationApp platform) async {
+  ActionItemExportService({
+    AuthSessionSnapshot? Function()? capture,
+    bool Function(AuthSessionSnapshot)? isCurrent,
+    Future<bool> Function(ActionItemWithMetadata, TaskIntegrationApp, bool Function())? create,
+    Future<ActionItemWithMetadata?> Function(String, String, DateTime, bool Function())? mark,
+    void Function(String, String, DateTime)? track,
+  })  : _capture = capture ?? (() => AuthService.instance.captureSessionSnapshot()),
+        _isCurrent = isCurrent ?? ((owner) => AuthService.instance.isSessionSnapshotCurrent(owner)),
+        _create = create ?? _createTask,
+        _mark = mark ??
+            ((id, key, time, current) =>
+                updateActionItem(id, exported: true, exportDate: time, exportPlatform: key, canSend: current)),
+        _track = track ??
+            ((id, name, time) => PlatformManager.instance.analytics
+                .actionItemExported(actionItemId: id, appName: name, timestamp: time));
+
+  static final _shared = ActionItemExportService();
+
+  static Future<ExportResult> export(ActionItemWithMetadata item, TaskIntegrationApp platform) =>
+      _shared.exportItem(item, platform);
+
+  final AuthSessionSnapshot? Function() _capture;
+  final bool Function(AuthSessionSnapshot) _isCurrent;
+  final Future<bool> Function(ActionItemWithMetadata, TaskIntegrationApp, bool Function()) _create;
+  final Future<ActionItemWithMetadata?> Function(String, String, DateTime, bool Function()) _mark;
+  final void Function(String, String, DateTime) _track;
+  final _inFlight = <String, Future<ExportResult>>{};
+  final _unsaved = <String, int>{};
+
+  Future<ExportResult> exportItem(ActionItemWithMetadata item, TaskIntegrationApp platform) async {
     if (item.exported) return ExportResult.alreadyExported;
+    if (platform == TaskIntegrationApp.appleReminders) return _exportAppleReminders(item);
+    if (platform == TaskIntegrationApp.trello || platform == TaskIntegrationApp.monday) return ExportResult.failed;
 
-    switch (platform) {
-      case TaskIntegrationApp.appleReminders:
-        return _exportAppleReminders(item);
-      case TaskIntegrationApp.todoist:
-        return _exportTodoist(item);
-      case TaskIntegrationApp.asana:
-        return _exportAsana(item);
-      case TaskIntegrationApp.googleTasks:
-        return _exportGoogleTasks(item);
-      case TaskIntegrationApp.clickup:
-        return _exportClickUp(item);
-      case TaskIntegrationApp.trello:
-      case TaskIntegrationApp.monday:
+    final owner = _capture();
+    if (owner == null || owner.ownerUid.isEmpty || !_isCurrent(owner) || item.id.isEmpty) return ExportResult.failed;
+    final identity = jsonEncode([owner.ownerUid, item.id, platform.key]);
+    final key = 'pendingTaskExport:${sha256.convert(utf8.encode(identity))}';
+    return _inFlight.putIfAbsent(
+        key,
+        () => _exportCloud(item, platform, owner, key).whenComplete(() {
+              _inFlight.remove(key);
+            }));
+  }
+
+  static Future<bool> _createTask(
+      ActionItemWithMetadata item, TaskIntegrationApp platform, bool Function() current) async {
+    final connected = switch (platform) {
+      TaskIntegrationApp.todoist => TodoistService().isAuthenticated,
+      TaskIntegrationApp.asana => AsanaService().isAuthenticated,
+      TaskIntegrationApp.googleTasks => GoogleTasksService().isAuthenticated,
+      TaskIntegrationApp.clickup => ClickUpService().isAuthenticated,
+      _ => false,
+    };
+    if (!connected) return false;
+    final result = await createTaskViaIntegration(
+      platform.key,
+      title: item.description,
+      description: 'From Omi',
+      dueDate: item.dueAt,
+      canSend: current,
+    );
+    return result?['success'] == true;
+  }
+
+  Future<ExportResult> _exportCloud(
+    ActionItemWithMetadata item,
+    TaskIntegrationApp platform,
+    AuthSessionSnapshot owner,
+    String key,
+  ) async {
+    bool current() => _isCurrent(owner);
+    final prefs = SharedPreferencesUtil();
+    var timestamp = _unsaved[key] ?? prefs.getInt(key);
+    if (timestamp == 0) {
+      try {
+        if (!await _create(item, platform, current)) return ExportResult.failed;
+      } catch (error) {
+        Logger.debug('Task export creation failed: ${error.runtimeType}');
         return ExportResult.failed;
+      }
+      // The receipt contains only the original creation timestamp. If
+      // sign-out raced the response, never repopulate cleared preferences.
+      timestamp = DateTime.now().millisecondsSinceEpoch;
+      _unsaved[key] = timestamp;
     }
-  }
 
-  static Future<ExportResult> _exportTodoist(ActionItemWithMetadata item) async {
-    final service = TodoistService();
-    if (!service.isAuthenticated) return ExportResult.failed;
+    if (!current()) return ExportResult.createdPendingSync;
+    if (_unsaved.containsKey(key)) {
+      try {
+        if (await prefs.saveInt(key, timestamp)) _unsaved.remove(key);
+      } catch (error) {
+        Logger.debug('Task export receipt retained in memory: ${error.runtimeType}');
+      }
+    }
 
+    final time = DateTime.fromMillisecondsSinceEpoch(timestamp);
+    if (!current()) return ExportResult.createdPendingSync;
     try {
-      final ok = await service.createTask(content: item.description, description: 'From Omi', dueDate: item.dueAt);
-      if (!ok) return ExportResult.failed;
-
-      final exportTime = DateTime.now();
-      await updateActionItem(item.id, exported: true, exportDate: exportTime, exportPlatform: 'todoist');
-      PlatformManager.instance.analytics.actionItemExported(
-        actionItemId: item.id,
-        appName: 'Todoist',
-        timestamp: exportTime,
-      );
-      return ExportResult.success;
-    } catch (e) {
-      Logger.debug('Todoist bulk export failed for ${item.id}: $e');
-      return ExportResult.failed;
+      final saved = await _mark(item.id, platform.key, time, current);
+      if (!current() ||
+          saved == null ||
+          saved.id != item.id ||
+          !saved.exported ||
+          saved.exportPlatform != platform.key) {
+        return ExportResult.createdPendingSync;
+      }
+    } catch (error) {
+      Logger.debug('Task export status pending: ${error.runtimeType}');
+      return ExportResult.createdPendingSync;
     }
-  }
 
-  static Future<ExportResult> _exportAsana(ActionItemWithMetadata item) async {
-    final service = AsanaService();
-    if (!service.isAuthenticated) return ExportResult.failed;
-
+    // Cleanup or telemetry failures cannot undo a confirmed export.
+    _unsaved.remove(key);
     try {
-      final ok = await service.createTask(name: item.description, notes: 'From Omi', dueDate: item.dueAt);
-      if (!ok) return ExportResult.failed;
-
-      final exportTime = DateTime.now();
-      await updateActionItem(item.id, exported: true, exportDate: exportTime, exportPlatform: 'asana');
-      PlatformManager.instance.analytics.actionItemExported(
-        actionItemId: item.id,
-        appName: 'Asana',
-        timestamp: exportTime,
-      );
-      return ExportResult.success;
-    } catch (e) {
-      Logger.debug('Asana bulk export failed for ${item.id}: $e');
-      return ExportResult.failed;
+      await prefs.remove(key);
+      if (current()) _track(item.id, platform.displayName, time);
+    } catch (error) {
+      Logger.debug('Task export post-processing failed: ${error.runtimeType}');
     }
-  }
-
-  static Future<ExportResult> _exportGoogleTasks(ActionItemWithMetadata item) async {
-    final service = GoogleTasksService();
-    if (!service.isAuthenticated) return ExportResult.failed;
-
-    try {
-      final ok = await service.createTask(title: item.description, notes: 'From Omi', dueDate: item.dueAt);
-      if (!ok) return ExportResult.failed;
-
-      final exportTime = DateTime.now();
-      await updateActionItem(item.id, exported: true, exportDate: exportTime, exportPlatform: 'google_tasks');
-      PlatformManager.instance.analytics.actionItemExported(
-        actionItemId: item.id,
-        appName: 'Google Tasks',
-        timestamp: exportTime,
-      );
-      return ExportResult.success;
-    } catch (e) {
-      Logger.debug('Google Tasks bulk export failed for ${item.id}: $e');
-      return ExportResult.failed;
-    }
-  }
-
-  static Future<ExportResult> _exportClickUp(ActionItemWithMetadata item) async {
-    final service = ClickUpService();
-    if (!service.isAuthenticated) return ExportResult.failed;
-
-    try {
-      final ok = await service.createTask(name: item.description, description: 'From Omi', dueDate: item.dueAt);
-      if (!ok) return ExportResult.failed;
-
-      final exportTime = DateTime.now();
-      await updateActionItem(item.id, exported: true, exportDate: exportTime, exportPlatform: 'clickup');
-      PlatformManager.instance.analytics.actionItemExported(
-        actionItemId: item.id,
-        appName: 'ClickUp',
-        timestamp: exportTime,
-      );
-      return ExportResult.success;
-    } catch (e) {
-      Logger.debug('ClickUp bulk export failed for ${item.id}: $e');
-      return ExportResult.failed;
-    }
+    return ExportResult.success;
   }
 
   static Future<ExportResult> _exportAppleReminders(ActionItemWithMetadata item) async {
