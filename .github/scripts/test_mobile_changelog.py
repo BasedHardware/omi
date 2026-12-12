@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -178,11 +179,11 @@ class SinceLiveNotesTests(unittest.TestCase):
 
             def git(*args, when=None):
                 stamp = {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when} if when else {}
-                subprocess.run(
+                return subprocess.run(
                     ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null",
                      "-c", "commit.gpgsign=false", *args],
-                    cwd=root, env={**env, **stamp}, check=True, capture_output=True,
-                )
+                    cwd=root, env={**env, **stamp}, check=True, capture_output=True, text=True,
+                ).stdout.strip()
 
             def add(name, data, when):
                 unreleased.mkdir(parents=True, exist_ok=True)  # git drops it on checking out an older commit
@@ -213,20 +214,22 @@ class SinceLiveNotesTests(unittest.TestCase):
             git("checkout", "-q", "main")
             git("merge", "-q", "--no-ff", "-m", "merge feature", "feature", when="2026-12-11T12:00:00Z")
 
-            release = changelog.collect("1.0.608", "2026-12-12", added_after=live_notes_set)
+            release = changelog.release_since("1.0.608", "2026-12-12", live_notes_set, source_commit=git("rev-parse", "HEAD"))
+            changelog.write_json(changelog.RELEASES_DIR / "1.0.608.json", release)
 
             # Filename order, as collect always used.
             self.assertEqual(release["changes"], ["Search across all your memories", "Calls now show live transcription"])
-            self.assertEqual([p.name for p in unreleased.glob("*.json")], ["20261201-old.json"])
+            self.assertEqual(len(list(unreleased.glob("*.json"))), 4)
             notes = changelog.store_notes("1.0.608", "ios")
             self.assertNotIn("Already in the live version", notes)
             self.assertEqual(notes, "- Search across all your memories\n- Calls now show live transcription")
 
     def test_nothing_new_since_the_live_notes_gives_the_generic_text(self) -> None:
-        with self.dated_repo() as (_, add, unreleased):
+        with self.dated_repo() as (git, add, unreleased):
             add("20261201-old.json", {"change": "Already in the live version"}, "2026-12-01T10:00:00Z")
             add("20261210-internal.json", {"kind": "none"}, "2026-12-10T10:00:00Z")
-            release = changelog.collect("1.0.608", "2026-12-12", added_after=datetime(2026, 12, 9, tzinfo=timezone.utc))
+            release = changelog.release_since("1.0.608", "2026-12-12", datetime(2026, 12, 9, tzinfo=timezone.utc), source_commit=git("rev-parse", "HEAD"))
+            changelog.write_json(changelog.RELEASES_DIR / "1.0.608.json", release)
             self.assertEqual(release["changes"], [])
             self.assertEqual(changelog.store_notes("1.0.608", "ios"), changelog.EMPTY_RELEASE_NOTES)
             self.assertEqual(changelog.store_notes("1.0.608", "android"), "Bug fixes and improvements")
@@ -234,11 +237,11 @@ class SinceLiveNotesTests(unittest.TestCase):
 
     def test_history_that_does_not_reach_the_boundary_repeats_nothing(self) -> None:
         # A shallow checkout (or a boundary before the first commit) would make every fragment look new.
-        with self.dated_repo() as (_, add, _unreleased):
+        with self.dated_repo() as (git, add, _unreleased):
             add("20261201-old.json", {"change": "Already in the live version"}, "2026-12-01T10:00:00Z")
             before_history = datetime(2026, 11, 1, tzinfo=timezone.utc)
             self.assertEqual(changelog.fragments_added_after(before_history), set())
-            release = changelog.collect("1.0.608", "2026-12-12", added_after=before_history)
+            release = changelog.release_since("1.0.608", "2026-12-12", before_history, source_commit=git("rev-parse", "HEAD"))
             self.assertEqual(release["changes"], [])
 
     def test_boundary_in_the_future_selects_nothing(self) -> None:
@@ -247,6 +250,133 @@ class SinceLiveNotesTests(unittest.TestCase):
     def test_naive_boundary_is_refused(self) -> None:
         with self.assertRaises(changelog.ChangelogError):
             changelog.fragments_added_after(datetime(2026, 12, 9))
+
+    def test_store_train_snapshots_are_independent_in_both_orders(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "mobile_daily_train", Path(__file__).resolve().parents[2] / "app/scripts/mobile_daily_train.py"
+        )
+        train = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = train
+        spec.loader.exec_module(train)
+        for order in (("ios", "android"), ("android", "ios")):
+            with self.subTest(order=order), self.dated_repo() as (git, add, unreleased):
+                add("early.json", {"change": "Early improvement"}, "2026-12-10T10:00:00Z")
+                add("late.json", {"change": "Later improvement"}, "2026-12-11T10:00:00Z")
+                git("tag", "v1.0.608+1700-ios-cm")
+                git("tag", "v1.0.608+1700-android-cm")
+                manual = changelog.RELEASES_DIR / "1.0.608.json"
+                changelog.write_json(manual, {"version": "1.0.608", "date": "2026-12-01",
+                                              "changes": ["Manual release must not leak"]})
+                before = {path: path.read_bytes() for path in [manual, *unreleased.glob("*.json")]}
+                boundaries = {"ios": datetime(2026, 12, 9, tzinfo=timezone.utc),
+                              "android": datetime(2026, 12, 11, tzinfo=timezone.utc)}
+                paths = {}
+                with unittest.mock.patch.object(train, "spec_from_file_location", return_value=unittest.mock.Mock(loader=unittest.mock.Mock())), unittest.mock.patch.object(train, "module_from_spec", return_value=changelog):
+                    for store in order:
+                        paths[store] = train.ensure_release_notes(
+                            "1.0.608", "2026-12-12", write=True, store=store, build="1700",
+                            since=lambda store=store: boundaries[store],
+                        )
+                    self.assertNotEqual(paths["ios"], paths["android"])
+                    # The real submission helper must render its supplied path,
+                    # not silently read releases/<version>.json again.
+                    self.assertEqual(train.promote.require_notes(paths["ios"], "1.0.608", "ios"),
+                                     "- Early improvement\n- Later improvement")
+                    self.assertEqual(train.promote.require_notes(paths["android"], "1.0.608", "android"),
+                                     "Later improvement")
+                    unknown = train.ensure_release_notes("1.0.608", "2026-12-12", write=True,
+                                                         store=order[1], since=lambda: None, build="1700")
+                    self.assertEqual(train.promote.require_notes(unknown, "1.0.608", order[1]),
+                                     changelog.EMPTY_RELEASE_NOTES)
+                    unproven = train.ensure_release_notes("1.0.608", "2026-12-12", write=True,
+                                                          store=order[1], since=lambda: boundaries[order[1]], build="1701")
+                    self.assertEqual(train.promote.require_notes(unproven, "1.0.608", order[1]), changelog.EMPTY_RELEASE_NOTES)
+                    self.assertIsNone(train._release_notes_source(unproven))
+                self.assertEqual({path: path.read_bytes() for path in before}, before)
+                self.assertEqual(train._release_notes_source(paths[order[0]]),
+                                 datetime(2026, 12, 11, 10, tzinfo=timezone.utc))
+
+    def test_other_platform_only_delta_gets_generic_notes(self) -> None:
+        with self.dated_repo() as (git, add, _):
+            add("ios.json", {"change": "A new widget", "platforms": ["ios"]}, "2026-12-10T10:00:00Z")
+            git("tag", "v1.0.608+1700-android-cm")
+            source = changelog.source_commit_for_build("1.0.608", "1700", "android")
+            release = changelog.release_since("1.0.608", "2026-12-12", datetime(2026, 12, 9, tzinfo=timezone.utc), source_commit=source)
+            path = changelog.RELEASES_DIR / "android.json"
+            changelog.write_json(path, release)
+            self.assertEqual(changelog.store_notes("1.0.608", "android", release_path=path), changelog.EMPTY_RELEASE_NOTES)
+
+    def test_candidate_snapshot_excludes_later_commits_and_later_fragment_edits(self) -> None:
+        with self.dated_repo() as (git, add, unreleased):
+            add("included.json", {"change": "In the candidate"}, "2026-12-10T10:00:00Z")
+            git("tag", "v1.0.608+1700-ios-cm")
+            add("later.json", {"change": "Not in the binary"}, "2026-12-11T10:00:00Z")
+            add("included.json", {"change": "Edited after the binary"}, "2026-12-11T11:00:00Z")
+            source = changelog.source_commit_for_build("1.0.608", "1700", "ios")
+            release = changelog.release_since("1.0.608", "2026-12-12", datetime(2026, 12, 9, tzinfo=timezone.utc), source_commit=source)
+            self.assertEqual(release["changes"], ["In the candidate"])
+            self.assertEqual(datetime.fromisoformat(release["notes_source_time"]), datetime(2026, 12, 10, 10, tzinfo=timezone.utc))
+            self.assertEqual(json.loads((unreleased / "included.json").read_text())["change"], "Edited after the binary")
+
+    def test_missing_conflicting_and_non_main_build_tags_are_not_source_proof(self) -> None:
+        with self.dated_repo() as (git, add, _):
+            add("first.json", {"change": "First"}, "2026-12-10T10:00:00Z")
+            self.assertIsNone(changelog.source_commit_for_build("1.0.608", "1700", "ios"))
+            release = changelog.release_since("1.0.608", "2026-12-12", datetime(2026, 12, 9, tzinfo=timezone.utc))
+            self.assertEqual(release["changes"], [])
+            self.assertNotIn("notes_source_time", release)
+            git("tag", "v1.0.608+1700-ios-cm")
+            add("second.json", {"change": "Second"}, "2026-12-11T10:00:00Z")
+            git("tag", "v1.0.608+1700-mobile-cm")
+            self.assertIsNone(changelog.source_commit_for_build("1.0.608", "1700", "ios"))
+            git("checkout", "-q", "-b", "branch")
+            add("branch.json", {"change": "Not on main"}, "2026-12-11T11:00:00Z")
+            git("tag", "v1.0.609+1701-ios-cm")
+            git("checkout", "-q", "main")
+            self.assertIsNone(changelog.source_commit_for_build("1.0.609", "1701", "ios"))
+
+    def test_actual_writer_history_bootstrap_recovers_a_depth_one_checkout(self) -> None:
+        repo = Path(__file__).resolve().parents[2]
+        workflow = (repo / ".github/workflows/mobile_daily_train.yml").read_text().split("  run-direct:", 1)[1]
+        checkout = workflow.split("- uses: actions/checkout@", 1)[1].split("- name:", 1)[0]
+        self.assertIn("fetch-depth: 0", checkout)
+        codemagic = (repo / "codemagic.yaml").read_text().split("  mobile-daily-train:", 1)[1].split("  mobile-rollout-advance:", 1)[0]
+        bootstrap = "bash ../.github/scripts/prepare-mobile-changelog-history.sh"
+        self.assertLess(codemagic.index(bootstrap), codemagic.index("--platform both"))
+        with self.dated_repo() as (_, add, _), tempfile.TemporaryDirectory() as tmp:
+            add("old.json", {"change": "Already live"}, "2026-12-01T10:00:00Z")
+            add("new.json", {"change": "New change"}, "2026-12-10T10:00:00Z")
+            clone = Path(tmp) / "clone"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(["git", "clone", "-q", "--depth=1", changelog.ROOT.as_uri(), str(clone)],
+                           check=True, env=env, capture_output=True)
+            subprocess.run(["git", "config", "core.hooksPath", "/dev/null"], cwd=clone, env=env, check=True)
+            head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=clone, env=env)
+            with unittest.mock.patch.object(changelog, "ROOT", clone), unittest.mock.patch.object(
+                changelog, "UNRELEASED_DIR", clone / "app/changelog/unreleased"
+            ):
+                boundary = datetime(2026, 12, 9, tzinfo=timezone.utc)
+                self.assertEqual(changelog.fragments_added_after(boundary), set())
+                # Run the very script invoked by Codemagic, not a mocked fetch.
+                script = repo / ".github/scripts/prepare-mobile-changelog-history.sh"
+                subprocess.run(["bash", str(script)], cwd=clone / "app", env=env, check=True, capture_output=True)
+                self.assertEqual(changelog.fragments_added_after(boundary), {"new.json"})
+                self.assertEqual(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=clone, env=env), head)
+                # Full history is a no-op even when the remote is unavailable.
+                subprocess.run(["git", "remote", "set-url", "origin", str(Path(tmp) / "missing")], cwd=clone, env=env, check=True)
+                subprocess.run(["bash", str(script)], cwd=clone / "app", env=env, check=True, capture_output=True)
+
+    def test_history_bootstrap_failure_stops_the_writer(self) -> None:
+        script = Path(__file__).with_name("prepare-mobile-changelog-history.sh").resolve()
+        with self.dated_repo() as (_, add, _), tempfile.TemporaryDirectory() as tmp:
+            add("new.json", {"change": "New change"}, "2026-12-10T10:00:00Z")
+            clone = Path(tmp) / "clone"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            subprocess.run(["git", "clone", "-q", "--depth=1", changelog.ROOT.as_uri(), str(clone)], check=True, env=env, capture_output=True)
+            subprocess.run(["git", "remote", "set-url", "origin", str(Path(tmp) / "missing")], cwd=clone, env=env, check=True)
+            result = subprocess.run(["bash", str(script)], cwd=clone, env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
 
 
 class StoreNotesTests(unittest.TestCase):

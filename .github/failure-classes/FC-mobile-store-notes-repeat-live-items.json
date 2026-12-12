@@ -3,7 +3,7 @@
   "id": "FC-mobile-store-notes-repeat-live-items",
   "family": "state-single-owner",
   "violated_contract": "A store version's release notes must list only changes that reached main after the live version's notes were set. The daily train folded every unreleased fragment into releases/<version>.json in its own checkout and never committed it, so the consumed set had no durable owner: unreleased/ never drained on main and every store version (1.0.605, 1.0.607, ...) repeated the whole backlog since 1.0.603, cut off at the character limit.",
-  "canonical_prevention": "Derive the boundary from the store itself (iOS: the live version's newest COMPLETE review submission; Play: the train's gate stamp in the live release name) and fold only fragments merged to main after it, by first-parent history. Fail closed to the generic EMPTY_RELEASE_NOTES when the boundary or the history can't answer, never to the full backlog.",
+  "canonical_prevention": "Build an isolated per-store notes snapshot from the exact candidate source and a trustworthy live source boundary. Resolve existing version/build tags rather than assuming the train checkout is the binary source; bound both first-parent history and fragment contents to that commit. Preserve the immutable Android notes origin through mutable gate/rollout receipts. Never consume fragments or append another store's artifact. Unknown source, boundary or history produces generic EMPTY_RELEASE_NOTES, never the full backlog; manual collection remains explicit.",
   "canonical_prevention_artifact": [
     ".github/scripts/mobile-changelog.py",
     ".github/scripts/test_mobile_changelog.py",

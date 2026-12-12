@@ -45,6 +45,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from functools import cache
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
@@ -117,6 +118,9 @@ ROLLOUT_HOP_MIN_HOURS = 4.0
 # ladder's observation window. The receipt is server-side Play state: it
 # survives ephemeral build machines, needs no repo-side storage, and
 # PRODUCTION_NAME_VERSION_RE already tolerates the "(...)" suffix on names.
+# Compact paired receipts keep automatic release names short. The gate changes
+# at each exposure step; the notes source stays fixed for the entire rollout.
+PAIRED_RECEIPT_RE = re.compile(r"\(g:([0-9a-f]{8}),n:([0-9a-f]{8}|-)\)")
 GATE_RECEIPT_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})-(\d{4})(\d{2})?\)")
 ANDROID_AUTO_REVIEW = " (daily review)"
 ANDROID_AUTO_ROLLOUT = " (daily rollout)"
@@ -129,6 +133,9 @@ GATE_RECEIPT_LEGACY_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})\)")
 
 def _gate_receipt_dt(name: str) -> datetime | None:
     """Parse a release-name gate receipt into an aware UTC datetime (None if absent)."""
+    paired = PAIRED_RECEIPT_RE.search(name)
+    if paired:
+        return datetime.fromtimestamp(int(paired.group(1), 16), timezone.utc)
     match = GATE_RECEIPT_RE.search(name)
     if match:
         seconds = match.group(3) or "00"
@@ -1352,16 +1359,20 @@ def wait_for_version_state(asc: ASCCall, version_id: str, expected: str) -> None
     raise TrainError(f"App Store version {version_id} did not reach {expected}")
 
 
-def ensure_release_notes(
-    version: str, release_date: str, *, write: bool, since: Callable[[], datetime | None] | None = None
-) -> Path:
-    """Fold unreleased fragments into releases/<version>.json so notes are never empty.
+@cache
+def _train_notes_directory() -> tempfile.TemporaryDirectory:
+    # Retain the context until process exit; both stores can safely keep their paths.
+    return tempfile.TemporaryDirectory(prefix="omi-train-notes-")
 
-    `since` returns when the live store version's notes were set. The train never commits a collect,
-    so every fragment since the last committed release stays in unreleased/; folding them all made each
-    store version repeat the previous one's notes. With `since`, only fragments merged to main after it
-    are folded, and a version with nothing new gets the generic "Bug fixes and improvements". When the
-    store can't say (`since` returns None), nothing is folded: a short generic note beats a repeat.
+
+def ensure_release_notes(
+    version: str, release_date: str, *, write: bool, since: Callable[[], datetime | None] | None = None,
+    store: str | None = None, build: str | None = None,
+) -> Path:
+    """Prepare an isolated per-store delta, or use the explicit manual release workflow.
+
+    Train snapshots never edit committed releases or consume fragments. Dry runs
+    keep the existing read-only behavior and do not query a store's notes boundary.
     """
     spec = spec_from_file_location(
         "mobile_changelog", Path(__file__).resolve().parents[2] / ".github/scripts/mobile-changelog.py"
@@ -1376,23 +1387,24 @@ def ensure_release_notes(
         if not release_path.is_file() and not fragments:
             raise TrainError(f"no release notes for {version}: no releases/{version}.json and no unreleased fragments")
         return release_path
-    added_after = None
-    if since is not None:
-        added_after = since()
-        if added_after is None:
-            log("the live version's notes date is unreadable; store notes fall back to the generic text")
-            added_after = datetime.max.replace(tzinfo=timezone.utc)
     try:
-        release = changelog.collect(version, release_date, added_after=added_after)
+        if since is not None:
+            if store not in ("ios", "android"):
+                raise TrainError("a train notes snapshot requires its store")
+            boundary = since()
+            if boundary is None:
+                log("the live version's notes date is unreadable; store notes fall back to the generic text")
+            source = changelog.source_commit_for_build(version, build or "", store)
+            if source is None:
+                log("the candidate has no verified source tag; store notes fall back to the generic text")
+            release = changelog.release_since(version, release_date, boundary, source_commit=source)
+            release_path = Path(_train_notes_directory().name) / f"{store}-{version}.json"
+            changelog.write_json(release_path, release)
+            log(f"{store} notes contain {len(release['changes'])} change(s) merged after the live version's notes")
+        else:
+            changelog.collect(version, release_date)
     except changelog.ChangelogError as exc:
         raise TrainError(f"release notes for {version} are unavailable: {exc}") from exc
-    if since is not None:
-        log(f"releases/{version}.json folded {len(release['changes'])} change(s) merged after the live version's notes")
-    elif fragments:
-        log(
-            f"collected {len(fragments)} unreleased fragment(s) into releases/{version}.json in this checkout only; "
-            f"commit the same with `python3 .github/scripts/mobile-changelog.py collect --version {version}`"
-        )
     return release_path
 
 
@@ -1400,21 +1412,22 @@ def _live_version_id(asc: ASCCall, state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
 
 
-def ios_live_notes_set_at(asc: ASCCall, live_version_id: str) -> datetime | None:
-    """When the live version's What's New was last submitted: its newest completed review submission."""
-    submissions = _asc_list(
-        asc, f"/v1/apps/{APP_ID}/reviewSubmissions", **{"filter[platform]": "IOS", "filter[state]": "COMPLETE"}
+def ios_live_notes_set_at(asc: ASCCall, live_version_id: str, live_version: str) -> datetime | None:
+    """Use the live binary's source identity, not a later resubmission timestamp."""
+    build = _asc_get(asc, f"/v1/appStoreVersions/{live_version_id}/build", optional=True)
+    if build is None:
+        return None
+    number = _attributes(build).get("version")
+    if not isinstance(number, str):
+        return None
+    spec = spec_from_file_location(
+        "mobile_changelog", Path(__file__).resolve().parents[2] / ".github/scripts/mobile-changelog.py"
     )
-    dated = [(_asc_timestamp(_attributes(row).get("submittedDate")), _resource_id(row)) for row in submissions]
-    for submitted, submission_id in sorted((d for d in dated if d[0] is not None), reverse=True):
-        items = _asc_list(asc, f"/v1/reviewSubmissions/{submission_id}/items", include="appStoreVersion")
-        if any(
-            (item.get("relationships") or {}).get("appStoreVersion", {}).get("data")
-            == {"type": "appStoreVersions", "id": live_version_id}
-            for item in items
-        ):
-            return submitted
-    return None
+    if spec is None or spec.loader is None:
+        return None
+    changelog = module_from_spec(spec)
+    spec.loader.exec_module(changelog)
+    return changelog.source_commit_time(changelog.source_commit_for_build(live_version, number, "ios"))
 
 
 def _testflight_request(path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -1635,7 +1648,8 @@ def run_ios(
     if admit_verdict.should_hold:
         return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
     release_path = ensure_release_notes(
-        candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id)
+        candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id, state.live_version), store="ios",
+        build=str(candidate.build_number)
     )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
@@ -1686,23 +1700,34 @@ def play_live_version(production: object) -> str | None:
     return newest_version(versions)
 
 
-GATE_STAMP_RE = re.compile(r"\(gate (\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})?\)")
+def _notes_receipt_dt(name: str) -> datetime | None:
+    match = PAIRED_RECEIPT_RE.search(name)
+    if match and match.group(2) != "-":
+        return datetime.fromtimestamp(int(match.group(2), 16), timezone.utc)
+    return None
 
 
-def play_live_notes_set_at(production: object) -> datetime | None:
-    """When the train staged the live production release (and its notes): the gate stamp in its name."""
-    live = play_live_version(production)
-    for release in _releases(production, "production"):
+def play_live_notes_set_at(
+    production: object, *, excluded_release: dict[str, object] | None = None
+) -> datetime | None:
+    """Use the immutable notes source, never a mutable rollout observation stamp."""
+    releases = [release for release in _releases(production, "production") if release is not excluded_release]
+    live = play_live_version({"track": "production", "releases": releases})
+    for release in releases:
         name = release.get("name")
         if release.get("status") not in ACTIVE_PLAY_STATUSES or not isinstance(name, str):
             continue
-        if promote.production_release_version(name, release.get("versionCodes")) != live:
-            continue
-        match = GATE_STAMP_RE.search(name)
-        if match:
-            year, month, day, hour, minute, second = (int(part or 0) for part in match.groups())
-            return datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+        if promote.production_release_version(name, release.get("versionCodes")) == live:
+            return _notes_receipt_dt(name)
     return None
+
+
+def _release_notes_source(path: Path) -> datetime | None:
+    try:
+        value = datetime.fromisoformat(json.loads(path.read_text())["notes_source_time"])
+        return value if value.tzinfo is not None else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def pick_play_candidate(sources: dict[str, object], production: object) -> PlayCandidate | None:
@@ -1845,13 +1870,26 @@ def _staged_release_notes(staged: dict[str, object]) -> str | None:
     return None
 
 
-def _staged_name_with_receipt(version: str, *, observed: bool = False) -> str:
-    """Use second precision and round up for an observed publication."""
+def _staged_name_with_receipt(
+    version: str, *, observed: bool = False, notes_source: datetime | None = None
+) -> str:
+    """Refresh the gate while preserving the supplied immutable notes origin.
+
+    Hex UTC epoch seconds keep both receipts plus the automatic lifecycle marker
+    within the existing short release-name envelope. Legacy gate-only names
+    remain readable, but do not acquire an invented notes origin on a ladder hop.
+    """
     now = datetime.now(timezone.utc)
     if observed:
         now = now.replace(microsecond=0) + timedelta(seconds=bool(now.microsecond))
-        return f"{version} (gate {now:%Y-%m-%d-%H%M%S}){ANDROID_AUTO_ROLLOUT}"
-    return f"{version} (gate {now:%Y-%m-%d-%H%M})"
+    else:
+        now = now.replace(second=0, microsecond=0)
+    origin = "-"
+    if notes_source is not None and notes_source.tzinfo is not None:
+        seconds = int(notes_source.timestamp())
+        if 0 <= seconds <= 0xffffffff:
+            origin = f"{seconds:08x}"
+    return f"{version} (g:{int(now.timestamp()):08x},n:{origin})" + (ANDROID_AUTO_ROLLOUT if observed else "")
 
 
 def _observe_android_publication(
@@ -1897,7 +1935,9 @@ def _observe_android_publication(
             user_fraction=fraction,
             extra_codes=codes[1:],
             base_release=staged,
-            release_name=_staged_name_with_receipt(version, observed=True),
+            release_name=_staged_name_with_receipt(
+                version, observed=True, notes_source=_notes_receipt_dt(release_name)
+            ),
             retained_releases=retained,
             automatic_review=True,
         )
@@ -2103,7 +2143,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 )
                 release_path = ensure_release_notes(
                     candidate.version, release_date, write=not dry_run,
-                    since=lambda: play_live_notes_set_at(production),
+                    since=lambda: play_live_notes_set_at(production, excluded_release=staged), store="android",
+                    build=candidate.version_code,
                 )
                 if dry_run:
                     return (
@@ -2139,7 +2180,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                         notes,
                         status="inProgress",
                         user_fraction=current,
-                        release_name=_staged_name_with_receipt(candidate.version),
+                        release_name=_staged_name_with_receipt(candidate.version, notes_source=_release_notes_source(release_path)),
                         retained_releases=retained,
                     )
                     promote.record_review_submission("android", candidate.version, candidate.version_code)
@@ -2199,7 +2240,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     user_fraction=current,
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version, observed=automatic_review),
+                    release_name=_staged_name_with_receipt(
+                        staged_version, observed=automatic_review,
+                        notes_source=_notes_receipt_dt(str(staged.get("name", ""))),
+                    ),
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
                 )
@@ -2277,12 +2321,14 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     status="completed",
                     extra_codes=codes[1:],
                     base_release=staged,
-                    release_name=_staged_name_with_receipt(staged_version)
+                    release_name=_staged_name_with_receipt(staged_version, notes_source=_notes_receipt_dt(str(staged.get("name", ""))))
                     + (ANDROID_AUTO_ROLLOUT if automatic_review else ""),
                     automatic_review=automatic_review,
                 )
             else:
-                next_name = _staged_name_with_receipt(staged_version) + (ANDROID_AUTO_REVIEW if automatic_review else "")
+                next_name = _staged_name_with_receipt(
+                    staged_version, notes_source=_notes_receipt_dt(str(staged.get("name", "")))
+                ) + (ANDROID_AUTO_REVIEW if automatic_review else "")
                 promote.submit_android(
                     client,
                     edit_id,
@@ -2372,7 +2418,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             + (f", replacing draft {draft.get('versionCodes')}" if draft else "")
         )
     release_path = ensure_release_notes(
-        candidate.version, release_date, write=not dry_run, since=lambda: play_live_notes_set_at(production)
+        candidate.version, release_date, write=not dry_run, since=lambda: play_live_notes_set_at(production), store="android",
+        build=candidate.version_code
     )
     if dry_run:
         if STAGED_ROLLOUT_FRACTION is not None:
@@ -2387,7 +2434,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             tracks[candidate.track], production, candidate.version, candidate.version_code, source_track=candidate.track
         )
         if STAGED_ROLLOUT_FRACTION is not None:
-            next_name = _staged_name_with_receipt(candidate.version) + (ANDROID_AUTO_REVIEW if automatic_review else "")
+            next_name = _staged_name_with_receipt(
+                candidate.version, notes_source=_release_notes_source(release_path)
+            ) + (ANDROID_AUTO_REVIEW if automatic_review else "")
             held = promote.submit_android(
                 client,
                 edit_id,
@@ -2403,7 +2452,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             )
             promote.record_review_submission("android", candidate.version, candidate.version_code)
         else:
-            promote.submit_android(client, edit_id, candidate.version, candidate.version_code, notes, status="draft")
+            promote.submit_android(
+                client, edit_id, candidate.version, candidate.version_code, notes, status="draft",
+                release_name=_staged_name_with_receipt(candidate.version, notes_source=_release_notes_source(release_path)),
+            )
     except promote.PromotionError as exc:
         raise TrainError(str(exc)) from exc
     if STAGED_ROLLOUT_FRACTION is not None:

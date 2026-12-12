@@ -74,9 +74,32 @@ removes the consumed fragments. `store-notes --version X.Y.Z --store ios|android
 derives the submission text on demand; a release collected from only `none`
 fragments yields "Bug fixes and improvements".
 
-The daily store train collects at run time with `added_after` set to when the
-live store version's notes were set (iOS: its newest completed review
-submission; Play: the `(gate …)` stamp in the live release name). Each store
-version then lists only fragments merged to main after that, never repeating
-what the live version showed. With nothing new, or no readable boundary, it
-ships "Bug fixes and improvements".
+The daily store train builds a fresh, temporary snapshot for each store. It
+selects fragments present in the exact candidate build source and merged after
+that store's live boundary (iOS: the source of the exact live binary; Play: the
+immutable notes-source receipt in the release name). It does not consume
+fragments, append to a committed release file, or reuse the other store's version artifact. Manual
+`collect` and `store-notes` remain the explicit durable release workflow above.
+Detailed notes require an existing strict `v<version>+<build>-ios-cm`,
+`-android-cm`, or legacy `-mobile-cm` tag for the exact candidate. The tag must
+resolve uniquely to the first-parent history of the checkout. iOS also needs
+that identity for its live version/build; mutable review/resubmission dates
+are not source proof. Both fragment history and text are read at the candidate
+commit, so newer checkout edits cannot appear in an older binary's notes.
+Automatic builds without these source tags, conflicting tags, missing history,
+unknown live boundaries, and empty platform deltas use "Bug fixes and
+improvements". This change does not create tags or add a provider integration;
+it does not claim detailed notes are available for untagged automatic builds.
+
+Play train names carry `(g:<hex UTC epoch>,n:<hex UTC epoch or ->)` receipts.
+`g` records the current exposure/observation step; `n` records the exact
+candidate binary's source commit time. Publication observation and all
+rollout hops preserve `n` and the exact notes, while refreshing `g`. Legacy
+`(gate …)` names still control rollout waiting, but cannot prove a notes
+boundary: they use generic notes until a new train release records one.
+The receipts precede the existing automatic-review/rollout suffixes.
+
+The direct GitHub Actions writer checks out full history and tags. The Codemagic
+writer unshallows with tags before submission, without switching HEAD.
+Missing history still fails closed to generic notes; a failed bootstrap fetch
+stops submission. These are repository-only tests and do not publish a release.
