@@ -1,6 +1,7 @@
 package apix
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -406,15 +408,23 @@ func checkJSON(contentType string, body []byte) *reply {
 			return nil
 		}
 	}
+	// Starlette passes bytes to json.loads, which strips a leading UTF-8 BOM.
+	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})
+	if !utf8.Valid(body) {
+		r := fromError(&Error{Status: 400, Reason: ReasonBadJSON, Detail: "There was an error parsing the body"}, nil)
+		return &r
+	}
 	if json.Valid(body) {
 		return nil
 	}
-	var syntax *json.SyntaxError
+	// FastAPI uses zero-based character positions. Go counts bytes through
+	// the offending byte, except at EOF where the position is already past it.
 	var raw json.RawMessage
-	var offset int64
-	if err := json.Unmarshal(body, &raw); errors.As(err, &syntax) {
-		offset = syntax.Offset
+	err := json.Unmarshal(body, &raw)
+	offset := int64(len(body))
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok && syntax.Error() != "unexpected end of JSON input" {
+		offset = syntax.Offset - 1
 	}
-	r := fromError(BadJSON(offset), nil)
+	r := fromError(BadJSON(int64(utf8.RuneCount(body[:offset]))), nil)
 	return &r
 }

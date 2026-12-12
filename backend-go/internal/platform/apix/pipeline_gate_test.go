@@ -199,8 +199,13 @@ func TestJSONSyntaxBeforeDependenciesAndSchemaAfterGate(t *testing.T) {
 		name, body, media      string
 		raw, anonymous, outage bool
 		status, reads          int
+		location               string
 	}{
 		{name: "syntax", body: "{", status: 422},
+		{name: "BOM", body: "\ufeff{}", status: 403, reads: 1},
+		{name: "BOM and multibyte", body: "\ufeff" + `{"é":1,}`, anonymous: true, status: 422, location: `"loc":["body",7]`},
+		{name: "multibyte EOF", body: `{"é":`, anonymous: true, status: 422, location: `"loc":["body",5]`},
+		{name: "invalid UTF-8", body: "\"\xff\"", anonymous: true, status: 400},
 		{name: "before auth", body: "{", media: "application/json", anonymous: true, status: 422},
 		{name: "vendor", body: "{}{}", media: "Application/Problem+Json; charset=utf-8", outage: true, status: 422},
 		{name: "whitespace", body: "  ", media: "application/json", status: 422},
@@ -232,7 +237,7 @@ func TestJSONSyntaxBeforeDependenciesAndSchemaAfterGate(t *testing.T) {
 			if got.Code != tc.status || b.gate.reads != tc.reads {
 				t.Fatalf("status %d, reads %d, body %s", got.Code, b.gate.reads, got.Body)
 			}
-			if tc.status == 422 && !strings.Contains(got.Body.String(), `"type":"json_invalid"`) {
+			if tc.status == 422 && (!strings.Contains(got.Body.String(), `"type":"json_invalid"`) || !strings.Contains(got.Body.String(), tc.location)) {
 				t.Fatal(got.Body)
 			}
 		})
