@@ -3,6 +3,7 @@ package chatstream
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -127,11 +128,15 @@ func TestGoldenStreams(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := os.ReadFile("testdata/" + variant + ".golden")
+			fixture, err := os.ReadFile("testdata/" + variant + ".golden")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(got) != string(want) {
+			var want string
+			if err = json.Unmarshal(fixture, &want); err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != want {
 				t.Fatalf("got %s\nwant %s", got, want)
 			}
 			if variant == "desktop" {
