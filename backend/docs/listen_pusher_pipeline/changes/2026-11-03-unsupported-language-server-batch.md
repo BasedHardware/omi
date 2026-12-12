@@ -1,6 +1,6 @@
 # Allowlisted unsupported languages on server batch
 
-[Admission contract](../../listen_pusher_pipeline.mdx#server-batch-only-capture-by-platform).
+[Admission contract](../record-admission.md#server-batch-only-capture-by-platform).
 
 David approved this experiment on 2026-11-03, excluding Japanese. Dev/prod
 listen ships with `SERVER_BATCH_UNSUPPORTED_LANGUAGES` empty, preserving previous

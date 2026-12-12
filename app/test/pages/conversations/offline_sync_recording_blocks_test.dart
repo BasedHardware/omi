@@ -23,6 +23,7 @@ import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/wals/local_wal_sync.dart' show PhoneRecordingReview;
 import 'package:omi/services/wals/server_cancel_pause.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/storage_clear.dart';
@@ -79,12 +80,33 @@ Future<void> _frame(WidgetTester tester, String name) async {
   });
 }
 
+class _Review extends Fake implements PhoneRecordingReview {
+  @override
+  int get seconds => 60;
+
+  @override
+  int get count => 1;
+}
+
 /// Offline Sync lists recordings, not the 75 s / 3 min files capture writes. A customer's day of
 /// recording read as dozens of identical rows, and ten "too old" files from one afternoon were ten
 /// Delete buttons.
 
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _Sync(this.wals, {this.removeOnDelete = true, this.relistOnDiscover = const []});
+
+  PhoneRecordingReview? review;
+  final confirmed = <PhoneRecordingReview>[];
+
+  @override
+  bool get canReviewPhoneRecordings => review != null;
+  @override
+  PhoneRecordingReview? reviewPhoneRecordings() => review;
+  @override
+  Future<bool> confirmPhoneRecordings(PhoneRecordingReview snapshot) async {
+    confirmed.add(snapshot);
+    return true;
+  }
 
   final List<Wal> wals;
   final bool removeOnDelete;
@@ -292,6 +314,58 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  testWidgets('phone-only recordings stay on the phone unless the reviewed subset is confirmed', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+    Wal phone(int offset, int seconds) => Wal(
+          timerStart: start + offset,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'phone',
+          filePath: 'fixture-$offset.pcm',
+          onDeviceOnly: true,
+        );
+    final sync = await _pump(tester, [phone(600, 120), phone(0, 60)], render: true);
+    expect(find.text('All recordings synced'), findsNothing);
+    expect(find.textContaining('3m on this phone'), findsOneWidget);
+    expect(find.text('Waiting to sync'), findsNothing);
+    expect(find.text('Review recordings'), findsNothing);
+
+    final review = _Review();
+    sync.review = review;
+    sync.notifyListeners();
+    await tester.pumpAndSettle();
+    await _frame(tester, 'phone-recordings');
+    await tester.tap(find.text('Review recordings'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Send 1 min of recordings'), findsOneWidget);
+    expect(find.textContaining('This uses cloud minutes.'), findsOneWidget);
+    await _frame(tester, 'phone-recordings-confirm');
+    await tester.tap(find.text('Keep on phone'));
+    await tester.pumpAndSettle();
+    expect(sync.confirmed, isEmpty);
+
+    await tester.tap(find.text('Review recordings'));
+    await tester.pumpAndSettle();
+    sync.review = _Review();
+    await tester.tap(find.text('Send to cloud'));
+    await tester.pumpAndSettle();
+    expect(sync.confirmed.single, same(review));
+    expect(sync.manuallyRetried, isEmpty);
+
+    // Eligibility can change between drawing the row and opening the review.
+    sync.review = null;
+    await tester.tap(find.text('Review recordings'));
+    await tester.pumpAndSettle();
+    final l = AppLocalizations.of(tester.element(find.byType(AutoSyncPage)));
+    expect(find.text(l.syncPhoneReviewFailed), findsOneWidget);
+    expect(find.text('Send to cloud'), findsNothing);
+    expect(sync.confirmed, hasLength(1));
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('Offline Sync shows a single No date group and opens the grouped files', (tester) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -62,6 +64,60 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  group('Changing the capture route', () {
+    tearDown(() => SharedPreferencesUtil.beforeSttRouteChange = null);
+
+    test('failed seal keeps a private choice and pin, then the next change can retry', () async {
+      final prefs = SharedPreferencesUtil();
+      await PhoneTranscriptionChoice.adopt(_onDevice(), prefs);
+      SharedPreferencesUtil.beforeSttRouteChange = () async => throw StateError('disk full');
+      await expectLater(PhoneTranscriptionChoice.release(prefs), throwsStateError);
+      expect(PhoneTranscriptionChoice.isPinned(prefs), isTrue);
+      expect(prefs.onDeviceSttSelected, isTrue);
+      SharedPreferencesUtil.beforeSttRouteChange = null;
+      expect(await PhoneTranscriptionChoice.release(prefs), isTrue);
+      expect(prefs.onDeviceSttSelected, isFalse);
+    });
+
+    test('rapid phone then custom writes wait for each prior cut and preserve the selected provider', () async {
+      final prefs = SharedPreferencesUtil();
+      final started = Completer<void>();
+      final sealed = Completer<void>();
+      final routes = <SttProvider>[];
+      SharedPreferencesUtil.beforeSttRouteChange = () async {
+        routes.add(prefs.customSttConfig.provider);
+        if (!started.isCompleted) started.complete();
+        await sealed.future;
+      };
+      final phone = prefs.saveCustomSttConfig(_onDevice());
+      final custom = prefs.saveCustomSttConfig(_custom);
+      await started.future;
+      expect(prefs.customSttConfig.provider, SttProvider.omi);
+      sealed.complete();
+      await Future.wait([phone, custom]);
+      expect(routes, [SttProvider.omi, SttProvider.onDeviceWhisper]);
+      expect(prefs.customSttConfig.provider, SttProvider.deepgramLive);
+    });
+
+    test('a late at-cap readiness result cannot replace a newer custom choice', () async {
+      final prefs = SharedPreferencesUtil();
+      final revision = prefs.sttRevision;
+      final ready = Completer<FreemiumReadiness>();
+      final decision = SttModeResolver(
+        flagReader: () => true,
+        killSwitchReader: () async => false,
+        allowanceReader: () => atCapSnapshot,
+        onDeviceConfigBuilder: _onDevice,
+        readinessReader: ({String? language}) => ready.future,
+      ).decide(persistedCustomStt: _default, codec: BleAudioCodec.opus, isCurrent: () => prefs.sttRevision == revision);
+      await prefs.saveCustomSttConfig(_custom);
+      ready.complete(FreemiumReadiness.ready);
+      expect((await decision).blockSocket, isTrue);
+      expect(prefs.customSttConfig.provider, SttProvider.deepgramLive);
+      expect(prefs.paywallOnDeviceSttConfigId, isEmpty);
+    });
   });
 
   group('SttModeResolver matrix', () {
@@ -164,6 +220,19 @@ void main() {
       );
       expect(decision.path, SttResolvedPath.managed);
       expect(decision.reason, SttModeResolver.reasonUnsupportedCodec);
+    });
+
+    test('unsupported custom codecs respect raw audio permission and retain phone-only custody', () {
+      final phone = _resolve(persisted: _onDevice(), codec: BleAudioCodec.aac);
+      expect(phone.blockSocket, isTrue);
+      expect(phone.keepsPhoneAudio, isTrue);
+      expect(phone.transcribesOnPhone, isFalse);
+      final private = _resolve(persisted: _custom.copyWith(sendRawAudioToOmi: false), codec: BleAudioCodec.aac);
+      expect(private.blockSocket, isTrue);
+      expect(private.keepsPhoneAudio, isFalse);
+      final fallback = _resolve(persisted: _custom, codec: BleAudioCodec.aac);
+      expect(fallback.opensManagedOmiSocket, isTrue);
+      expect(fallback.socketIdentity, 'omi:default');
     });
 
     test('unknown allowance mode is not proof of the cap: today\'s Omi socket', () {

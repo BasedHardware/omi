@@ -74,6 +74,7 @@ from utils.llm.meeting_notes_validation import (
 from config.refactor_modes import serving_for
 from config.open_loops import open_loops_enabled
 from utils.llm.notes_packet import PACKET_RULES, select_notes_packet, _local_started_at_iso
+from utils.llm.output_language import normalize_language
 from utils.llm.notes_output_contract import finish_notes_contract, OUTPUT_RULES
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
@@ -99,6 +100,7 @@ from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
 from utils.llm.finalization_notes_operation import notes_operation_active, recovered_notes_text
 from utils.llm.shaped_notes_transport import isolated_notes_model
 from utils.llm.model_config import FOREGROUND_REQUEST_TIMEOUT_SECONDS
+from utils.llm.provider_route_errors import invoke_notes_model_with_route_fallback
 from utils.llm.prompt_cache import (
     EXPLICIT_CACHE_MINIMUM_TOKENS,
     EXPLICIT_CACHE_OPTIONS,
@@ -532,12 +534,17 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
         mount = replace(mount, instructions=reminder_policy.instructions(mount.instructions))
     if open_loops_enabled():
         mount = replace(mount, instructions=mount.instructions + '\n\n' + OPEN_LOOP_EXTRACTION_RULES)
+    response_language = (
+        normalize_language(kwargs.get('output_language_code'))
+        or normalize_language(kwargs.get('language_code'))
+        or 'en'
+    )
     evidence = [
         {
             'role': 'user',
             'content': json.dumps(
                 {
-                    'response_language': kwargs.get('output_language_code') or kwargs['language_code'],
+                    'response_language': response_language,
                     'timezone': kwargs['tz'],
                     'started_at': kwargs['started_at'].isoformat(),
                     'task_intelligence_capture': kwargs['task_intelligence_capture'],
@@ -571,7 +578,6 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
     kwargs['notes_identity'] = notes_identity(prefix, kwargs, packet)
     if kwargs.get('quality_rules'):
         # Owner grounding belongs to this conversation and stays outside the shared prompt prefix.
-        response_language = kwargs.get('output_language_code') or kwargs.get('language_code')
         effective_rules = followups_section.filter_rules_for_language(kwargs['quality_rules'], response_language)
         if effective_rules:
             legacy_packet['writer_rules'] = effective_rules
@@ -727,7 +733,10 @@ def _shaped_conversation_notes_steps(
 
             async def model_turn(shape: Mount, messages: list[Any]) -> Turn:
                 async with v3_models.summary_model_attempt():
-                    response = await call_model.ainvoke(messages)
+                    # A provider that excludes every endpoint of this route by
+                    # account data policy reroutes once instead of failing the
+                    # notes step (SCA-5512); every other failure is unchanged.
+                    response = await invoke_notes_model_with_route_fallback(call_model, messages)
                 content = getattr(response, 'content', response)
                 if isinstance(content, list):
                     content = ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)

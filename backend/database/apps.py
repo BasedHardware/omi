@@ -9,11 +9,13 @@ from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 from pydantic import TypeAdapter, ValidationError
 
 from models.app import App, ChatTool, UsageHistoryType, has_mcp_integration, redact_app_credentials
-from .redis_db import (
-    PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY,
-    get_generic_cache,
-    set_generic_cache,
+from .cache import get_memory_cache, get_pubsub_manager
+from .apps_catalog_cache import (
+    delete_public_approved_apps_cache,
+    get_public_approved_apps_cache,
+    set_public_approved_apps_cache,
 )
+from .redis_db import PUBLIC_APPROVED_APPS_CACHE_KEY as PUBLIC_APPROVED_APPS_CACHE_KEY
 from ._client import db, get_firestore_client
 import json
 import logging
@@ -90,18 +92,50 @@ def get_public_approved_apps_db() -> List[Dict[str, Any]]:
     return [_typed_doc(doc) for doc in public_apps]
 
 
-def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
-    """The approved+public app set, read through the marketplace's shared 10-minute Redis cache.
+# Redis and process lifetimes of the shared approved+public catalog. The process copy is invalidated
+# across instances over pub/sub (`database.cache` subscribes to `PUBLIC_APPROVED_APPS_CACHE_KEY*`),
+# so its TTL only bounds staleness when an invalidation message is lost.
+PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS = 60 * 10
+PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS = 60 * 10
+PUBLIC_APPROVED_APPS_REVIEW_KEYS = tuple(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))
 
-    Same key, TTL, reduction and invalidation as `utils.apps.get_approved_available_apps`, so a
-    reader here can never serve a staler view than the list the user just came from.
-    """
-    cached = get_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
+
+def _fetch_public_approved_apps() -> List[Dict[str, Any]]:
+    cached = get_public_approved_apps_cache()
     if cached:
-        return [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached)]
+        logger.info('get_public_approved_apps_data from Redis cache')
+        return [redact_app_credentials(app) for app in cached]
+    logger.info('get_public_approved_apps_data from db')
     reduced = [App.reduce_dict(app) for app in get_public_approved_apps_db()]
-    set_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY, reduced, 60 * 10)  # 10 minutes cached
+    set_public_approved_apps_cache(reduced, PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS)
     return reduced
+
+
+def get_public_approved_apps_cached_db() -> List[Dict[str, Any]]:
+    """The approved+public app set (reduced, credential-redacted records) through the shared caches.
+
+    One process-wide copy (singleflight, `PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS`) in front of one
+    compressed Redis copy (`PUBLIC_APPROVED_APPS_REDIS_TTL_SECONDS`) in front of Firestore. The
+    marketplace list builders in `utils.apps` and `search_apps_db` all read this one entry, so no
+    reader can serve a staler view than the list the user just came from.
+
+    The returned list and its records are shared by every caller in the process: copy a record
+    before changing it.
+    """
+    apps = get_memory_cache().get_or_fetch(
+        PUBLIC_APPROVED_APPS_CACHE_KEY, _fetch_public_approved_apps, ttl=PUBLIC_APPROVED_APPS_MEMORY_TTL_SECONDS
+    )
+    return cast(List[Dict[str, Any]], apps or [])
+
+
+def invalidate_public_approved_apps_cache() -> None:
+    """Drop the catalog and the list views built from it here, in Redis, and on every other instance."""
+    keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *PUBLIC_APPROVED_APPS_REVIEW_KEYS]
+    memory_cache = get_memory_cache()
+    for key in keys:
+        memory_cache.delete(key)
+    delete_public_approved_apps_cache()
+    get_pubsub_manager().publish_invalidation(keys)
 
 
 def get_popular_apps_db() -> List[Dict[str, Any]]:
@@ -179,7 +213,8 @@ def search_apps_db(
     # Execute query with all filters
     apps: List[Dict[str, Any]] = []
     if reads_public_set:
-        apps = get_public_approved_apps_cached_db()
+        # Shallow copies: callers annotate these records per user, and the cached set is shared.
+        apps = [dict(app) for app in get_public_approved_apps_cached_db()]
     elif filters:
         query = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters))
         apps = [_typed_doc(doc) for doc in query.stream()]

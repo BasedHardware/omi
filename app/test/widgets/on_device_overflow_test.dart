@@ -578,6 +578,114 @@ void main() {
     });
   });
 
+  group('settings entry without the storefront flag', () {
+    OnDeviceTranscriptionController phoneFirst({
+      OnDeviceModelStatus status = const OnDeviceModelStatus(phase: OnDeviceModelPhase.installed),
+      String? engine,
+      bool storefront = false,
+      bool phoneFirst = true,
+    }) =>
+        OnDeviceTranscriptionController(
+            model: FakeOnDeviceModel(status, engine), power: const UnknownPhonePowerSource())
+          ..debugActivate(settings: const OnDeviceSettings(), storefront: storefront, phoneFirst: phoneFirst);
+
+    testWidgets('phone-first with a downloaded model shows the row, without the opt-in subtitle or value',
+        (tester) async {
+      await _pump(tester, OnDeviceSettingsEntry(controller: phoneFirst()));
+      expect(find.byKey(const Key('on_device_settings_entry')), findsOneWidget);
+      expect(find.text(l10n.onDeviceTranscription), findsOneWidget);
+      expect(find.text(l10n.onDeviceEntrySubtitle), findsNothing);
+      expect(find.text(l10n.off), findsNothing);
+    });
+
+    testWidgets('phone-first with audio waiting shows the row before any model is downloaded', (tester) async {
+      final controller = phoneFirst(status: const OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded))
+        ..setPendingSeconds(600);
+      await _pump(tester, OnDeviceSettingsEntry(controller: controller));
+      expect(find.byKey(const Key('on_device_settings_entry')), findsOneWidget);
+    });
+
+    testWidgets('no row when nothing on this phone uses on-device transcription', (tester) async {
+      await _pump(
+          tester,
+          OnDeviceSettingsEntry(
+              controller: phoneFirst(status: const OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded))));
+      expect(find.byKey(const Key('on_device_settings_entry')), findsNothing);
+      // An OS-managed engine's installed assets are not a download the reader made.
+      await _pump(tester, OnDeviceSettingsEntry(controller: phoneFirst(engine: 'speech_analyzer')));
+      expect(find.byKey(const Key('on_device_settings_entry')), findsNothing);
+      // Phone-first switched off: the downloaded model alone does not show it.
+      await _pump(tester, OnDeviceSettingsEntry(controller: phoneFirst(phoneFirst: false)));
+      expect(find.byKey(const Key('on_device_settings_entry')), findsNothing);
+    });
+
+    testWidgets('the storefront keeps its subtitle and On/Off value', (tester) async {
+      await _pump(tester, OnDeviceSettingsEntry(controller: phoneFirst(storefront: true, phoneFirst: false)));
+      expect(find.text(l10n.onDeviceEntrySubtitle), findsOneWidget);
+      expect(find.text(l10n.off), findsOneWidget);
+    });
+
+    testWidgets('the page keeps schedule and Remove model but not the opt-in or meter', (tester) async {
+      await _pump(
+        tester,
+        OnDeviceSettingsView(
+          controller: phoneFirst(),
+          usage: const StorefrontUsage(
+            kind: 'usage_budget',
+            percent: 80,
+            resetLabel: 'resets Nov 1',
+            meterLine: '80% used · about 3 hours of recording left · resets Nov 1',
+            hoursLeft: 3,
+            moreLabel: 'Get more usage',
+          ),
+          showSaveUsage: true,
+          pendingSeconds: 0,
+          pendingBytes: 0,
+          plansSheetAvailable: true,
+          onGetMoreUsage: () {},
+        ),
+        page: true,
+      );
+      expect(find.byKey(const Key('on_device_settings_when')), findsOneWidget);
+      expect(find.byKey(const Key('on_device_settings_enabled')), findsNothing);
+      expect(find.byKey(const Key('on_device_settings_keep')), findsNothing);
+      expect(find.byKey(const Key('on_device_settings_save_hours')), findsNothing);
+      expect(find.byKey(const Key('on_device_settings_more_usage')), findsNothing);
+      expect(find.text('80% used · about 3 hours of recording left · resets Nov 1'), findsNothing);
+      await tester.scrollUntilVisible(find.byKey(const Key('on_device_settings_remove')), 200);
+      expect(find.byKey(const Key('on_device_settings_remove')), findsOneWidget);
+    });
+
+    testWidgets('without the opt-in, Remove waits while kept audio is waiting', (tester) async {
+      await _pump(
+        tester,
+        OnDeviceSettingsView(
+          controller: phoneFirst(),
+          usage: null,
+          showSaveUsage: false,
+          pendingSeconds: 600,
+          pendingBytes: 1024,
+          plansSheetAvailable: false,
+          onGetMoreUsage: () {},
+        ),
+        page: true,
+      );
+      expect(find.byKey(const Key('on_device_settings_when')), findsOneWidget);
+      expect(find.byKey(const Key('on_device_settings_remove')), findsNothing);
+    });
+
+    testWidgets('picking a schedule without the storefront never turns the opt-in on', (tester) async {
+      final controller = phoneFirst();
+      await _pump(tester, OnDeviceSchedulePage(controller: controller), page: true);
+      await _tap(tester, find.byKey(const Key('on_device_schedule_every_few_hours')));
+      await tester.pump();
+      await _tap(tester, find.byKey(const Key('on_device_schedule_done')));
+      await tester.pumpAndSettle();
+      expect(controller.settings.schedule, OnDeviceSchedule.everyFewHours);
+      expect(controller.settings.enabled, isFalse);
+    });
+  });
+
   group('engine detection', () {
     Future<void> mockChannel(Future<dynamic> Function(MethodCall call) handler) async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

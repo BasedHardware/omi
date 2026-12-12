@@ -1,16 +1,27 @@
 """Capture-clock queue sample for the worker's Firestore jobs collection."""
 
 import math
+import time
 from dataclasses import dataclass
 from typing import Iterable, cast
 
-from google.cloud.firestore import FieldFilter, transactional
+from google.cloud.firestore import FieldFilter
 
 from config.batch_pipeline import live_window_seconds
 from database.batch_pipeline_store import is_admissible_ready
 from utils.batch_pipeline.contracts import MAX_CAPTURE_DURATION_SECONDS
 
 QUERY_TIMEOUT_SECONDS = 10
+# Four Firestore reads are made in sequence. Preserve the established 10 s
+# per-query cap while bounding the complete sample to their 40 s total.
+READ_DEADLINE_SECONDS = 4 * QUERY_TIMEOUT_SECONDS
+
+
+def _remaining_timeout(deadline: float, *, reserve_seconds: float = 0.0) -> float:
+    remaining = deadline - time.monotonic() - reserve_seconds
+    if remaining <= 0:
+        raise TimeoutError('live-ready read deadline exceeded')
+    return min(QUERY_TIMEOUT_SECONDS, remaining)
 
 
 @dataclass(frozen=True)
@@ -44,6 +55,7 @@ def summarize(jobs: Iterable[dict], now: float, window: int, unmeasured: int) ->
 
 
 def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
+    deadline = time.monotonic() + READ_DEADLINE_SECONDS
     window = live_window_seconds()
     due = (
         client.collection(f'{namespace}_jobs')
@@ -53,44 +65,47 @@ def sample_live_ready(client, namespace: str, now: float) -> LiveReady:
         .where(filter=FieldFilter('available_at', '<=', now))
     )
 
-    @transactional
-    def read(transaction):
-        def count(query):
-            value = query.count().get(transaction=transaction, retry=None, timeout=QUERY_TIMEOUT_SECONDS)[0][0].value
-            # The pinned SDK may decode an integer zero as a double zero.
-            if type(value) not in (int, float) or (type(value) is float and value != 0) or value < 0:
-                raise ValueError('invalid ready count')
-            return int(value)
-
-        measured = (
-            due.where(filter=FieldFilter('capture_at', '>=', 0))
-            .where(filter=FieldFilter('duration_seconds', '>', 0))
-            .where(filter=FieldFilter('duration_seconds', '<=', MAX_CAPTURE_DURATION_SECONDS))
+    def count(query):
+        value = (
+            query.count()
+            .get(retry=None, timeout=_remaining_timeout(deadline, reserve_seconds=QUERY_TIMEOUT_SECONDS))[0][0]
+            .value
         )
-        untrusted_measured = count(measured.where(filter=FieldFilter('capture_time_trust', '==', 'untrusted')))
-        unmeasured = count(due) - count(measured) + untrusted_measured
-        if unmeasured < 0:
-            raise ValueError('inconsistent ready counts')
-        # A valid capture starting before this bound cannot overlap the window,
-        # even at the admission duration ceiling.
-        candidates = (
-            measured.where(filter=FieldFilter('capture_at', '>=', now - window - MAX_CAPTURE_DURATION_SECONDS))
-            .order_by('capture_at')
-            .order_by('duration_seconds')
-            .order_by('available_at')
-            .select(
-                [
-                    'state',
-                    'merge_pending',
-                    'compute_decision.outcome',
-                    'available_at',
-                    'capture_at',
-                    'capture_time_trust',
-                    'duration_seconds',
-                ]
-            )
-        )
-        docs = candidates.stream(transaction=transaction, retry=None, timeout=QUERY_TIMEOUT_SECONDS)
-        return summarize((doc.to_dict() for doc in docs), now, window, unmeasured)
+        # The pinned SDK may decode an integer zero as a double zero.
+        if type(value) not in (int, float) or (type(value) is float and value != 0) or value < 0:
+            raise ValueError('invalid ready count')
+        return int(value)
 
-    return read(client.transaction(read_only=True, max_attempts=1))
+    measured = (
+        due.where(filter=FieldFilter('capture_at', '>=', 0))
+        .where(filter=FieldFilter('duration_seconds', '>', 0))
+        .where(filter=FieldFilter('duration_seconds', '<=', MAX_CAPTURE_DURATION_SECONDS))
+    )
+    untrusted_measured = count(measured.where(filter=FieldFilter('capture_time_trust', '==', 'untrusted')))
+    due_count = count(due)
+    measured_count = count(measured)
+    # These independent metric reads may observe queue transitions between
+    # queries. Keep the estimate within the sampled due total instead of
+    # turning a transient count race into a failed sample.
+    unmeasured = min(due_count, max(0, due_count - measured_count + untrusted_measured))
+    # A valid capture starting before this bound cannot overlap the window,
+    # even at the admission duration ceiling.
+    candidates = (
+        measured.where(filter=FieldFilter('capture_at', '>=', now - window - MAX_CAPTURE_DURATION_SECONDS))
+        .order_by('capture_at')
+        .order_by('duration_seconds')
+        .order_by('available_at')
+        .select(
+            [
+                'state',
+                'merge_pending',
+                'compute_decision.outcome',
+                'available_at',
+                'capture_at',
+                'capture_time_trust',
+                'duration_seconds',
+            ]
+        )
+    )
+    docs = candidates.stream(retry=None, timeout=_remaining_timeout(deadline))
+    return summarize((doc.to_dict() for doc in docs), now, window, unmeasured)

@@ -56,6 +56,21 @@ const (
 	Soniox Route = "soniox"
 )
 
+// Funding records who funds a chunk's compute. The edge decides it once at
+// admission from the signed owner proof; it is never read from the request
+// body. An empty value is platform funding, so rows admitted before BYOK
+// support keep their meaning.
+type Funding string
+
+const (
+	// PlatformFunded chunks wait on platform entitlement and are metered in owner_usage.
+	PlatformFunded Funding = ""
+	// BYOKFunded chunks belong to an owner whose validated keys exempt them from
+	// platform allowance. As in Python's batch route, speech still uses managed
+	// credentials: no customer key reaches this service.
+	BYOKFunded Funding = "byok"
+)
+
 // ObjectRef identifies a version of a staged object.
 type ObjectRef struct {
 	URI        string
@@ -78,6 +93,7 @@ type Chunk struct {
 	Result        json.RawMessage
 	SpeechSeconds float64
 	Paid          bool
+	Kind          Kind
 }
 
 // Session tracks the publication state of a group of captured chunks.
@@ -100,6 +116,14 @@ type Session struct {
 	FirstFlush          bool
 	Empty, DrainedEmpty bool
 	ConversationVersion time.Time
+	Kind                Kind
+	RecordRanges        []RecordRange
+	// Finish is a native recording's explicit Finish. FinishedAt is when its
+	// promotion was published; it is cleared when a later Finish replaces it.
+	Finish     *Finish
+	FinishedAt time.Time
+	// Drained means no chunk of the session awaits compute.
+	Drained bool
 }
 
 // OwnerUsage is incremented in the same transaction that settles a chunk.
@@ -153,6 +177,9 @@ type Metadata struct {
 	UntrustedCapture  bool         `json:"untrusted_capture"`
 	VendorSpans       []SpeechSpan `json:"vendor_spans,omitempty"`
 	VendorSkip        bool         `json:"vendor_skip,omitempty"`
+	// Funding is set by the edge from the owner proof. A request body that
+	// supplies it is refused.
+	Funding Funding `json:"funding,omitempty"`
 }
 
 // SpeechSpan is a strict local VAD interval on a normalized chunk's clock.

@@ -33,6 +33,7 @@ from database import (
     people as people_db,
     users as users_db,
 )
+from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import get_customer_firestore_client
 from database.go_queue_erase import ERASE_LEASE_SECONDS
@@ -674,8 +675,7 @@ def get_store_recording_permission(uid: str = Depends(auth.get_current_user_uid)
 
 @router.delete('/v1/users/store-recording-permission', tags=['v1'], response_model=UserStatusResponse)
 def delete_permission_and_recordings(uid: str = Depends(auth.get_current_user_uid)):
-    set_user_store_recording_permission(uid, False)
-    delete_all_conversation_recordings(uid)
+    revoke_journal_recordings(uid, delete_recordings=delete_all_conversation_recordings)
     return {'status': 'ok'}
 
 

@@ -141,12 +141,24 @@ extension _WalServerCancel on LocalWalSyncImpl {
   }
 
   /// Keep the drain from sending a new tombstone while its local delete can still fail.
-  Future<bool> _deleteWalWithServerCancel(Wal target, String jobId, int generation) => _serverCancelLocked(() async {
-        if (!_isCurrent(generation) || !_isTrackedWal(target) || target.isSyncing) return false;
+  Future<bool> _deleteWalWithServerCancel(Wal target, String jobId, int generation) =>
+      _deleteWalsWithServerCancel([target], jobId, generation);
+
+  /// Records all confirmed targets for [jobId] in one tombstone before any local delete or server
+  /// cancel runs, so a fenced reply never restores a selected sibling to `miss` for re-upload.
+  Future<bool> _deleteWalsWithServerCancel(List<Wal> targets, String jobId, int generation) =>
+      _serverCancelLocked(() async {
+        if (!_isCurrent(generation)) return false;
+        final eligible = [
+          for (final target in targets)
+            if (_isTrackedWal(target) && !target.isSyncing) target,
+        ];
+        if (eligible.isEmpty) return false;
         final tombstones = await _serverCancelStore.load();
         final prior = tombstones.where((t) => t.jobId == jobId).firstOrNull;
-        final targetWalIds = {...?prior?.targetWalIds, target.id};
-        final ownerUid = target.ownerUid == 'legacy' ? _currentWalOwnerUid() : target.ownerUid;
+        final targetWalIds = {...?prior?.targetWalIds, ...eligible.map((w) => w.id)};
+        final firstOwner = eligible.first.ownerUid;
+        final ownerUid = firstOwner == 'legacy' ? _currentWalOwnerUid() : firstOwner;
         if (!await _serverCancelStore.save([
           ...tombstones.where((t) => t.jobId != jobId),
           WalServerCancelTombstone(
@@ -161,7 +173,11 @@ extension _WalServerCancel on LocalWalSyncImpl {
         ])) {
           return false;
         }
-        if (!await _deleteWal(target, generation: generation)) {
+        var anyDeleted = false;
+        for (final target in eligible) {
+          if (await _deleteWal(target, generation: generation)) anyDeleted = true;
+        }
+        if (!anyDeleted) {
           if (prior == null) await _serverCancelStore.save(tombstones);
           return false;
         }
@@ -249,5 +265,53 @@ extension _WalServerCancel on LocalWalSyncImpl {
       await _saveWalsToFile(generation);
       _notifyUpdated(generation);
     }
+  }
+}
+
+extension WalBatchServerCancel on LocalWalSyncImpl {
+  /// Deletes confirmed local WALs that share one server upload job in a single tombstone update,
+  /// so a fenced cancellation reply never requeues selected siblings for re-upload.
+  Future<SyncJobCancelResult?> deleteUploadedJobWals(List<Wal> wals, String jobId) async {
+    final generation = _sessionGeneration;
+    final targets = <Wal>[];
+    for (final wal in wals) {
+      Wal? target;
+      for (final candidate in _wals) {
+        if (identical(candidate, wal)) {
+          target = candidate;
+          break;
+        }
+      }
+      target ??= _wals
+          .where(
+            (w) =>
+                w.id == wal.id &&
+                w.storage == wal.storage &&
+                w.codec == wal.codec &&
+                w.ownerUid == wal.ownerUid &&
+                w.recordingSessionId == wal.recordingSessionId &&
+                (wal.filePath == null ||
+                    wal.filePath!.isEmpty ||
+                    ((w.filePath != null && w.filePath!.isNotEmpty) ? w.filePath!.split('/').last : w.getFileName()) ==
+                        wal.filePath!.split('/').last),
+          )
+          .singleOrNull;
+      if (target != null &&
+          !target.isSyncing &&
+          target.status == WalStatus.uploaded &&
+          target.jobId == jobId &&
+          !targets.any((existing) => identical(existing, target))) {
+        targets.add(target);
+      }
+    }
+    if (targets.isEmpty) {
+      _notifyUpdated(generation);
+      return null;
+    }
+    final deleted = await _deleteWalsWithServerCancel(targets, jobId, generation);
+    _notifyUpdated(generation);
+    if (!deleted) return const SyncJobCancelResult(SyncJobCancelOutcome.retryLater);
+    final pass = await _drainServerCancels(generation, only: jobId);
+    return pass.answered[jobId] ?? const SyncJobCancelResult(SyncJobCancelOutcome.retryLater);
   }
 }

@@ -1,5 +1,6 @@
-// pushd serves the listen→pusher WebSocket (/v1/trigger/listen) in Go. This build runs in
-// shadow mode: the full wire protocol, bounded queues and drain, with counting adapters.
+// pushd serves the listen→pusher WebSocket (/v1/trigger/listen) in Go. It runs in shadow
+// mode by default: the full wire protocol, bounded queues and drain, with counting adapters
+// for every port whose production adapter is not selected.
 package main
 
 import (
@@ -16,7 +17,23 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "drain" {
+		os.Exit(drain())
+	}
 	os.Exit(serve())
+}
+
+// drain runs the preStop hook against this pod's own server.
+func drain() int {
+	addr := ":8080"
+	if v, ok := os.LookupEnv("PUSHD_ADDR"); ok && v != "" {
+		addr = v
+	}
+	if err := requestDrain(context.Background(), addr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
 }
 
 // serve returns the process exit code, so every deferred cleanup runs before os.Exit.
@@ -29,14 +46,25 @@ func serve() int {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, cfg, shadowSinks(cfg.shadowSettings), newMetrics(), log); err != nil {
+	m := newMetrics()
+	s, closeSinks, err := openSinks(ctx, cfg, m)
+	if err != nil {
+		log.Error("pushd adapters failed to open", "error_type", errorType(err))
+		return 1
+	}
+	defer func() {
+		if err := closeSinks(); err != nil {
+			log.Error("pushd adapters failed to close", "error_type", errorType(err))
+		}
+	}()
+	if err := run(ctx, cfg, s, m, log); err != nil {
 		log.Error("pushd exited", "error", err.Error())
 		return 1
 	}
 	return 0
 }
 
-// run serves until ctx ends, then drains. Sockets and finalizations live under their own
+// run serves until ctx ends, then drains. Sockets live under their own
 // lifetime context, cancelled only after the drain, so SIGTERM never cuts work mid-call.
 func run(ctx context.Context, cfg config, s sinks, m *metrics, log *slog.Logger) error {
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -67,7 +95,7 @@ func serveUntil(ctx context.Context, srv *server, httpServer *http.Server, serve
 		return fmt.Errorf("pushd serve: %w", err)
 	case <-ctx.Done():
 	}
-	deadline := cfg.shutdownGrace + cfg.drainTimeout + cfg.finalizeTimeout + 15*time.Second
+	deadline := cfg.shutdownGrace + cfg.drainTimeout + 15*time.Second
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	drainErr := srv.shutdown(drain)

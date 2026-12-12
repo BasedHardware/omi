@@ -212,7 +212,8 @@ class RemoteScheduler:
             or not isinstance(identity['job_key'], str)
             or not 1 <= len(identity['job_key']) <= 512
             or item['route'] != 'parakeet'
-            or item['funding'] not in {'platform', 'already_paid'}
+            # Go decides the grant at authorize; BYOK is its admission-time funding label.
+            or item['funding'] not in {'platform', 'already_paid', 'byok'}
             or type(item['privacy_generation']) is not int
             or item['privacy_generation'] < 0
         ):

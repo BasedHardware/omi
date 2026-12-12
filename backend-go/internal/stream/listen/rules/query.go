@@ -139,7 +139,21 @@ func unquote(s string) string {
 		}
 	}
 	if !utf8.Valid(out) {
-		return strings.ToValidUTF8(string(out), string(utf8.RuneError))
+		// Python replaces each maximal ill-formed subsequence separately.
+		// A truncated prefix consumes its continuation bytes, while an
+		// invalid next byte starts a new sequence.
+		var decoded strings.Builder
+		for len(out) > 0 {
+			r, n := utf8.DecodeRune(out)
+			if r == utf8.RuneError && n == 1 {
+				for n < len(out) && !utf8.FullRune(out[:n+1]) {
+					n++
+				}
+			}
+			decoded.WriteRune(r)
+			out = out[n:]
+		}
+		return decoded.String()
 	}
 	return string(out)
 }

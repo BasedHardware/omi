@@ -2328,8 +2328,6 @@
     "omi_batch_projection_finish_reads_total",
     "omi_batch_projection_native_audio_prefetch_total",
     "omi_batch_projection_obligation_oldest_age_seconds",
-    "omi_batch_projection_pump_last_success_seconds",
-    "omi_batch_projection_pump_last_tick_seconds",
     "omi_batch_record_dead_letter_observed_at_seconds",
     "omi_batch_record_dead_letter_total",
     "omi_batch_record_dead_letter_units",
@@ -2431,6 +2429,10 @@
     "omi_batch_pipeline_census_sample_failures_total",
     "omi_batch_pipeline_vendor_attempt_audio_seconds_total",
     "omi_batch_pipeline_vendor_attempt_audio_seconds_by_bucket_total",
+    "omi_batch_pipeline_vendor_vad_audio_seconds_total",
+    "omi_batch_pipeline_vendor_vad_speech_seconds_total",
+    "omi_batch_pipeline_vendor_vad_candidate_retained_seconds_total",
+    "omi_listen_receive_failures_total",
     "omi_held_content_paid_oldest_age_seconds",
     "omi_held_content_paid_observed_at_seconds",
     "omi_cap_hold_redrive_owners_total"
@@ -2467,7 +2469,10 @@
   },
   "admission_holds": {
     "omi-sync-intake-fragmented": "Paused live 2026-10-13: each evaluation pages 30m of raw Cloud Logging lines (thousands per window), timed out with context deadline exceeded, dropped ticks and loaded Grafana into 502s. Re-admit only on a bounded signal: a log-based counter metric or the omi_sync_intake_total counter once backend-sync exports it.",
-    "omi-queue-oldest-ready": "memory_outbox (230k pending, no prod consumer), vector_repair_outbox and candidate_integration_outbox (3.3k failed, no retry worker) exceed the sampler cap, so sample_unknown=1 on every publisher; admit after their consumers and an ordered age sampler land."
+    "omi-queue-oldest-ready": "memory_outbox (230k pending, no prod consumer), vector_repair_outbox and candidate_integration_outbox (3.3k failed, no retry worker) exceed the sampler cap, so sample_unknown=1 on every publisher; admit after their consumers and an ordered age sampler land.",
+    "omi-pipeline-ledger-stuck": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)",
+    "omi-pipeline-ledger-sample-stale": "C2 census never scheduled in prod; add back when a scheduler job runs it (SCA-1763)",
+    "omi-pipeline-projection-drain-stall": "Retired while the projection pump is off by design (backend-projection-pump at 0 instances, BATCH_PIPELINE_PROJECTION_PUMP_ENABLED=false). Its progress inputs, the log metrics omi_pipeline_owner_drain_advanced and omi_pipeline_owner_drain_claim_busy (batch-projection/log-metrics.json), were never created in prod, so the rule reduced to 'projection debt exists' and paged daily on 173 rows unchanged since 2026-11-14. Returns with the pump, after those two log metrics are created (SCA-7910, David Zhang 2026-12-09)."
   },
   "datasource_metrics": {
     "gmp-cloud-run": {
@@ -2503,9 +2508,17 @@
         "omi_queue_hold_review_by_seconds",
         "omi_queue_input_observed",
         "omi_queue_runnable_depth",
-        "omi_queue_window_rows"
+        "omi_queue_window_rows",
+        "omi_batch_pipeline_vendor_overflow_diverted_total",
+        "omi_batch_pipeline_vendor_in_flight",
+        "omi_batch_pipeline_vendor_in_flight_limit",
+        "omi_log_exception_events_total",
+        "omi_batch_leader_lease_total",
+        "omi_scan_loop_rows_total",
+        "omi_scan_loop_last_pass_timestamp_seconds",
+        "omi_scan_loop_last_progress_timestamp_seconds"
       ],
-      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog."
+      "declaration_evidence": "Log metrics are declared in backend/charts/monitoring/batch-projection/log-metrics.json and backend/charts/monitoring/cloud-run-start-failures.log-metric.json. The batch privacy counters, stock gauges and late-sweep census gauges are declared in backend/database/privacy_check_metrics.py and backend/database/batch_privacy_dead_letter_stock.py and admitted by the Cloud Run scrape filters and backend-listen fastMetrics. These are source declarations, not observed production series. Queue flow sources are defined in queue-flow/recording-rules.json, the census and the native Cloud Tasks catalog. SCA-7910 loop-progress rules: the overflow diverted counter and vendor in-flight gauges are declared in backend/utils/batch_pipeline/vendor_route_contracts.py and vendor_health.py (ro-prod GMP read 2026-12-09T23:30Z showed them on backend-integration and backend-sync); omi_log_exception_events_total in backend/utils/observability/exception_events.py; the omi_scan_loop_* families in the SCA-7909 guarded-scan helper (not yet serving). The serving supervisor uses the upload_coalescing_scan role of omi_batch_leader_lease_total in backend/utils/batch_pipeline/leader.py, admitted by cloud_run_gmp_backend_integration.yaml."
     }
   }
 }

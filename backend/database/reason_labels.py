@@ -64,6 +64,8 @@ class ReasonFamily(StrEnum):
     MONTHLY_USAGE_SHADOW = 'monthly_usage_shadow'
     SYNC_PLAYBACK_AUDIO_FILES = 'sync_playback_audio_files'
     SUMMARY_AUTO_RETRY = 'summary_auto_retry'
+    BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
+    BATCH_CLEANUP = 'batch_cleanup'
 
 
 REASON_UNKNOWN_TOTAL = Counter(

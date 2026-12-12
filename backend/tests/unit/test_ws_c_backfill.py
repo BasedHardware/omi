@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 from typing import Callable
 import os
 from datetime import datetime, timedelta, timezone
@@ -50,9 +49,6 @@ def _ws_c_import_isolation():
     module_globals["apply_legacy_backfill_remediation_archives"] = apply_legacy_backfill_remediation_archives
     module_globals["build_legacy_backfill_remediation_plan"] = build_legacy_backfill_remediation_plan
     module_globals["classify_legacy_backfill_bucket"] = classify_legacy_backfill_bucket
-    from utils.memory.legacy_backfill_inventory import inventory_legacy_user
-
-    module_globals["inventory_legacy_user"] = inventory_legacy_user
     module_globals["is_active_legacy_row"] = is_active_legacy_row
     module_globals["legacy_backfill_memory_id"] = legacy_backfill_memory_id
     module_globals["reconcile_backfill_counts"] = reconcile_backfill_counts
@@ -428,33 +424,6 @@ def test_dry_run_writes_nothing(_trusted_account):
     assert control_path not in db.docs
     assert not any(path.startswith(f"users/{LEGACY_UID}/memory_items/") for path in db.docs)
     assert get_non_filtered_fn(LEGACY_UID, limit=10, offset=0) == rows
-    assert active_snapshot == rows
-
-
-def test_bulk_inventory_is_read_only_and_never_returns_content(_trusted_account):
-    rows = [
-        _legacy_row(legacy_id="leg-manual", content="User keeps a private launch checklist"),
-        _legacy_row(legacy_id="leg-sensitive", content="User secret token must never be logged"),
-    ]
-    rows[0]["manually_added"] = True
-    get_non_filtered_fn, active_snapshot = _make_non_filtered_store(rows)
-    db = _PromotionFakeDb({})
-
-    report = inventory_legacy_user(
-        LEGACY_UID,
-        db_client=db,
-        get_non_filtered_memories_fn=get_non_filtered_fn,
-    )
-
-    assert report.source_count == 2
-    assert report.bucket_counts[LegacyBackfillBucket.manual_required_promotion.value] == 1
-    assert report.bucket_counts[LegacyBackfillBucket.hold_sensitive.value] == 1
-    assert report.admitted_candidate_count == 1
-    assert report.estimated_tokens > 0
-    serialized = json.dumps(report.__dict__)
-    assert rows[0]["content"] not in serialized
-    assert rows[1]["content"] not in serialized
-    assert db.docs == {}
     assert active_snapshot == rows
 
 

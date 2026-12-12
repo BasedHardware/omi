@@ -47,6 +47,7 @@ type config struct {
 	statusAudience, statusCaller         string
 	syncControlAudience                  string
 	syncAdmissionCaller, syncOperator    string
+	session                              sessionConfig
 }
 
 type lookupEnv func(string) (string, bool)
@@ -97,6 +98,9 @@ func readConfig(lookup lookupEnv, migrate bool) (config, error) {
 		return config{}, err
 	}
 	if err := cfg.readEraseConfig(lookup); err != nil {
+		return config{}, err
+	}
+	if err := cfg.session.read(lookup); err != nil {
 		return config{}, err
 	}
 	if err := cfg.readIntakeConfig(lookup); err != nil {

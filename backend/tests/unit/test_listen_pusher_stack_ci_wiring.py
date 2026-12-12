@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,7 +54,7 @@ def test_listen_pusher_stack_gauntlet_has_a_deterministic_hermetic_ci_job() -> N
         0
     ]
 
-    assert 'timeout-minutes: 25' in job
+    assert 'timeout-minutes: 30' in job
     assert 'uses: actions/setup-python@v6' in job
     assert 'uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a' in job
     assert 'uv venv .venv' in job
@@ -180,7 +178,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
     assert 'uses: ./.github/actions/detect-changes' in scope
     assert 'PR_BASE_REF: origin/${{ github.base_ref }}' in scope_action
     assert 'github.event.merge_group.base_sha' in scope_action
-    assert 'timeout-minutes: 10' in scope
+    assert 'timeout-minutes: 15' in scope
     assert 'fetch-depth: 0' not in scope_action
     assert 'git fetch --unshallow --filter=blob:none --no-tags' in scope_action
     assert '--filter=blob:none' in scope_action
@@ -215,9 +213,7 @@ def test_backend_hermetic_gate_is_always_reported_and_fails_closed() -> None:
 
     gate = workflow.split('  merge-gate:\n', 1)[1]
     assert 'name: Backend Hermetic Merge Gate' in gate
-    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split(
-        '\n  replay-harness-phase0a-gauntlet:\n', 1
-    )[0]
+    pipeline_lab = workflow.split('  pipeline-lab-scenarios:\n', 1)[1].split('\n  hermetic-e2e-merge-group:\n', 1)[0]
     assert "github.event_name != 'pull_request'" in pipeline_lab
     assert "github.event_name != 'push'" in pipeline_lab
     merge_gate = gate.split('\n  post-merge-failure-issues:\n', 1)[0]
@@ -281,6 +277,66 @@ def test_hermetic_scope_checkout_materializes_only_the_paths_it_reads() -> None:
         assert action.startswith('./.github/'), action
 
 
+def test_sparse_checkouts_retry_lazy_blob_hydration() -> None:
+    """A truncated lazy blob pack must not fail a job on a clean commit.
+
+    Every job here checks out a blobless sparse tree, so its blobs arrive inside
+    actions/checkout's own `git checkout`, which retries only its ref fetch. Run
+    48612694343 attempt 1 (job 149401504096, "Sync Cloud Tasks Stack Gauntlet")
+    died there with "fatal: early EOF" / "could not fetch a599ea2... from
+    promisor remote" and passed on attempt 2 of the same commit. Keep the job
+    alive on a checkout failure and retry the hydration, verified against HEAD,
+    so a transient pack never reaches the merge gate as red.
+    """
+    workflow = yaml.safe_load((_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text())
+
+    # The scope job hydrates `.github` alone; the gauntlets hydrate the four
+    # paths their tests open. All of them are blobless and all of them retry.
+    expected_patterns = {
+        'scope': ['.github'],
+        'hermetic-e2e': ['.github', 'backend', 'contracts', 'scripts'],
+        'listen-pusher-stack-gauntlet': ['.github', 'backend', 'contracts', 'scripts'],
+        'sync-cloud-tasks-stack-gauntlet': ['.github', 'backend', 'contracts', 'scripts'],
+        'pipeline-lab-scenarios': ['.github', 'backend', 'contracts', 'scripts'],
+    }
+    for job_name, patterns in expected_patterns.items():
+        job = workflow['jobs'][job_name]
+        steps = job['steps']
+        checkout_index = next(
+            index
+            for index, step in enumerate(steps)
+            if step.get('name') == 'Checkout code' and step.get('uses', '').startswith('actions/checkout@')
+        )
+        checkout = steps[checkout_index]
+
+        assert checkout['id'] == 'checkout', job_name
+        assert checkout['continue-on-error'] is True, job_name
+        # Explicit, so the recovery's premise (lazy blob hydration) stays true.
+        assert checkout['with']['filter'] == 'blob:none', job_name
+        assert str(checkout['with']['sparse-checkout']).split() == patterns, job_name
+
+        recover = steps[checkout_index + 1]
+        assert recover['name'] == 'Recover checkout after a truncated blob fetch', job_name
+        assert recover['if'] == "steps.checkout.outcome == 'failure'", job_name
+        assert recover['timeout-minutes'] == 5, job_name
+        assert recover['env']['TARGET_SHA'] == '${{ inputs.nightly_main_sha || github.sha }}', job_name
+        assert recover['env']['SPARSE_PATTERNS'] == ' '.join(patterns), job_name
+        run = recover['run']
+        assert 'for attempt in 1 2 3' in run, job_name
+        assert '--filter=blob:none --depth=1 origin "$TARGET_SHA"' in run, job_name
+        assert 'git sparse-checkout set "${sparse_paths[@]}"' in run, job_name
+        assert 'git checkout --progress --force "$TARGET_SHA"' in run, job_name
+        # A tree that still differs from HEAD must fail, never read as recovered.
+        assert 'git diff --quiet HEAD --' in run, job_name
+        assert run.rstrip().endswith('exit 1'), job_name
+
+        # The recovery must fit inside the job ceiling alongside the checkout and
+        # the work: a job killed by its own timeout reports as cancelled, which
+        # the PR gate reads as superseded work rather than a failure.
+        slack = job['timeout-minutes'] - checkout['timeout-minutes'] - recover['timeout-minutes']
+        assert slack >= 5, job_name
+
+
 def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
     job = workflow.split('  hermetic-e2e:\n', 1)[1].split('\n  listen-pusher-stack-gauntlet:\n', 1)[0]
@@ -295,9 +351,9 @@ def test_hermetic_e2e_tokenizer_warmup_is_cached_and_bounded() -> None:
 def test_hermetic_gauntlet_redis_apt_installs_are_bounded() -> None:
     workflow = (_REPO_ROOT / '.github' / 'workflows' / 'backend-hermetic-e2e.yml').read_text(encoding='utf-8')
 
-    assert workflow.count(_REDIS_APT_UPDATE) == 3
-    assert workflow.count(_REDIS_APT_INSTALL) == 3
-    assert workflow.count('Dir::Etc::sourceparts "-"') == 3
+    assert workflow.count(_REDIS_APT_UPDATE) == 2
+    assert workflow.count(_REDIS_APT_INSTALL) == 2
+    assert workflow.count('Dir::Etc::sourceparts "-"') == 2
     assert 'sudo apt-get install --yes redis-server' not in workflow
 
 
@@ -335,72 +391,10 @@ def test_listen_pusher_stack_free_ports_are_strictly_distinct_and_bindable() -> 
             s.close()
 
 
-@pytest.mark.skipif(os.name == 'nt', reason='Unix shell scope-fetch integration fixture')
-@pytest.mark.parametrize('event', ['pull_request', 'merge_group'])
-@pytest.mark.parametrize('changed_path, applies', [('backend/probe.py', 'true'), ('docs/probe.md', 'false')])
-def test_targeted_scope_fetch_preserves_shallow_checkout_diff(tmp_path, event, changed_path, applies):
-    """Execute the workflow shell against a depth-one merge, without network."""
-
-    def git(cwd, *args):
-        return subprocess.check_output(['git', '-C', str(cwd), *args], text=True).strip()
-
-    source = tmp_path / 'source'
-    source.mkdir()
-    git(source, 'init', '-b', 'main')
-    identity = ('-c', 'user.name=Scope Test', '-c', 'user.email=scope@example.invalid')
-    # A `.github` tree exists at the base so the scope job's sparse pattern
-    # materializes something to check.
-    (source / '.github' / 'workflows').mkdir(parents=True)
-    (source / '.github' / 'workflows' / 'probe.yml').write_text('name: probe\n')
-    git(source, 'add', '.')
-    git(source, *identity, 'commit', '-m', 'base')
-    base = git(source, 'rev-parse', 'HEAD')
-    git(source, 'checkout', '-b', 'pr-merge')
-    changed = source / changed_path
-    changed.parent.mkdir()
-    changed.write_text('probe\n')
-    git(source, 'add', '.')
-    git(source, *identity, 'commit', '-m', 'change')
-    # Model a PR merge ref whose first parent is main, as actions/checkout sees it.
-    git(source, 'checkout', '-b', 'merge', base)
-    git(source, *identity, 'merge', '--no-ff', 'pr-merge', '-m', 'merge')
-    checkout = tmp_path / 'checkout'
-    subprocess.run(
-        ['git', 'clone', '--no-local', '--depth=1', '--branch=merge', str(source), str(checkout)], check=True
-    )
-    assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
-    expected = git(source, 'diff', '--name-only', f'{base}...HEAD')
-    workflow = yaml.safe_load((_REPO_ROOT / '.github/workflows/backend-hermetic-e2e.yml').read_text())
-    action = yaml.safe_load((_REPO_ROOT / '.github/actions/detect-changes/action.yml').read_text())
-    steps = action['runs']['steps']
-    fetch = next(step['run'] for step in steps if step.get('name') == 'Fetch hermetic scope base history')
-    scope = next(step['run'] for step in steps if step.get('id') == 'backend')
-    output = tmp_path / 'output'
-    environment = os.environ | {
-        'EVENT_NAME': event,
-        'PR_BASE_REF': 'main',
-        'MERGE_GROUP_BASE_SHA': base,
-        'FULL_CI': 'true',
-        'NIGHTLY_MAIN_SHA': '',
-        'GITHUB_OUTPUT': str(output),
-    }
-    subprocess.run(['bash', '-e', '-c', fetch], cwd=checkout, env=environment, check=True, timeout=15)
-    if event == 'merge_group':
-        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'true'
-    else:
-        assert git(checkout, 'rev-parse', '--is-shallow-repository') == 'false'
-    result = subprocess.run(
-        ['bash', '-e', '-c', scope],
-        cwd=checkout,
-        env=environment | {'PR_BASE_REF': 'origin/main'},
-        text=True,
-        capture_output=True,
-        check=True,
-        timeout=15,
-    )
-    assert result.stdout.strip() == expected
-    assert f'applies={applies}' in output.read_text().splitlines()
-    assert not git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr-merge')
+# The merge-group scope-fetch fixture lives in
+# .github/scripts/test_detect_changes_scope_fetch.py: it guards the CI workflow
+# shell, and the deterministic manifest runs it in a job that installs only
+# pyyaml, so it cannot be a pytest node here.
 
 
 class _TimingOutFinalizeClient:
@@ -444,11 +438,11 @@ def test_rest_finalization_burst_reports_its_own_timeout(monkeypatch):
 
 
 def test_rest_finalization_burst_budget_clears_contended_transaction_rounds() -> None:
-    """The burst budget must cover the retry chain the scenario deliberately creates.
+    """Runner speed must not fail the burst.
 
-    Four parties race one finalization-intent transaction, so a healthy run costs
-    4-13s on an idle machine (measured) before any CI-runner slowdown. A 15s
-    budget produced intermittent `httpx.ReadTimeout` flakes on shared runners.
+    A 15s budget produced intermittent `httpx.ReadTimeout` flakes on shared
+    runners while four parties raced one finalization-intent transaction. The
+    harness now admits them one at a time (listener_app.py); the budget stays wide.
     """
     runner = (_REPO_ROOT / 'backend' / 'testing' / 'listen_pusher_stack' / 'run.py').read_text(encoding='utf-8')
     assert 'timeout=REST_FINALIZATION_RACE_TIMEOUT_SECONDS' in runner

@@ -5,6 +5,7 @@
 // state rather than the stored flag (the OS may have revoked a granted
 // permission), and the static FGS call here stays an App UI handoff -- capture
 // ownership belongs to CaptureSessionOwner (app/lib/services/capture/OWNERSHIP.md).
+import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
@@ -67,6 +68,7 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
+import 'package:omi/services/integrations/device_calendar_service.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/first_run_launch.dart';
@@ -159,6 +161,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (usage.subscription?.trialEligible != true) return;
     PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
+    if (await PaywallRouter.openSuperwallInstead(context, source: 'home_next_launch')) return;
+    if (!mounted) return;
     final bought = await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
     if (bought != true && mounted) await NewOwnerCloseOffer.showAfterClose(context, source: 'home_next_launch');
   }
@@ -170,6 +174,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
       // Check actual system permission state — the SharedPreferences flag may
       // be stale (e.g. user granted via Settings > Permissions, or reinstall).
       final notifGranted = await Permission.notification.isGranted;
@@ -433,6 +439,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       unawaited(_maybeOfferHomePrompts());
       unawaited(_syncNotificationsTurnedOnElsewhere());
       unawaited(TimeZoneSync.instance.syncIfChanged());
+      // Throttled and fail-soft: never blocks capture or the home surface.
+      unawaited(DeviceCalendarService().syncIfDue());
 
       // Reload convos
       if (mounted) {

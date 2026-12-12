@@ -175,11 +175,13 @@ def test_eligible_conversations_gate_holds_with_media_noise_mode_unset(monkeypat
 def test_zero_owner_guard_blocks_only_a_conclusive_owner_absence(monkeypatch):
     bystander = card(transcript_segments=[segment('room talk one two three', status='not_user')])
     unknown = card(transcript_segments=[segment('room talk one two three', status='no_match')])
-    implicit = card(transcript_segments=[segment('room talk one two three')])  # is_user False, no status
+    implicit = card(transcript_segments=[segment('room talk one two three')])  # is_user False, no status (unenrolled)
     owner = card(transcript_segments=[segment('my own words', is_user=True)])
     assert admission.blocks_personal_extraction(bystander, 'memories')
     assert admission.blocks_personal_extraction(bystander, 'action_items')
-    assert admission.blocks_personal_extraction(implicit, 'memories')
+    assert not admission.blocks_personal_extraction(implicit, 'memories')
+    assert not admission.blocks_personal_extraction(implicit, 'action_items')
+    assert not admission.blocks_personal_extraction(implicit, 'short_tasks')
     assert not admission.blocks_personal_extraction(unknown, 'memories')  # inconclusive: owner_words=unknown
     assert not admission.blocks_personal_extraction(owner, 'memories')
     assert not admission.blocks_personal_extraction(bystander, 'daily_summary')  # not a personal consumer

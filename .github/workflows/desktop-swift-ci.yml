@@ -639,7 +639,11 @@ jobs:
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
           (always())
       }}
-    runs-on: ubuntu-latest
+    # A few seconds of shell with no checkout: ubuntu-slim keeps this gate out of
+    # the saturated ubuntu-latest queue (2026-12-10: wait p50 0.9 min against 21).
+    # Kill switch: repository variable OMI_CI_SLIM_DISABLED=true.
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
+    timeout-minutes: 5
     steps:
       - name: Require static contracts and Swift tests
         if: ${{ github.event_name == 'merge_group' || !cancelled() }}

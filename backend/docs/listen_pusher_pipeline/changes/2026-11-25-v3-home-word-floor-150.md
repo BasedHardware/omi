@@ -25,4 +25,4 @@ Readback after serving: the share of newly committed, finished, non-manual v3 wi
 No Prometheus series counts Home visibility by reason; read it as an aggregate count over derived
 conversations.
 
-See the [v3 pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+See the [v3 pipeline contract](../conversations-v3.md#recording-derived-conversations-v3).

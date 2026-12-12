@@ -7,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -32,12 +34,18 @@ class _LocalSyncs {
   _LocalSyncs(this.phone);
 
   final LocalWalSyncImpl phone;
+  int passes = 0;
   bool get isStorageSyncing => false;
   bool get isSdCardSyncing => false;
 
+  Future<void> refreshWalsFromDevice({String? firmwareVersion}) async {}
+
   Future<List<Wal>> getAllWals() => phone.getAllWals();
 
-  Future<dynamic> syncAll({IWalSyncProgressListener? progress}) => phone.syncAll(progress: progress);
+  Future<dynamic> syncAll({IWalSyncProgressListener? progress}) {
+    passes++;
+    return phone.syncAll(progress: progress);
+  }
 
   Future<dynamic> syncWal({required Wal wal, IWalSyncProgressListener? progress}) =>
       phone.syncWal(wal: wal, progress: progress);
@@ -74,6 +82,7 @@ void main() {
   Object? uploadFailure;
   late SyncUploadGate gate;
   late LocalWalSyncImpl localSync;
+  late _LocalSyncs stores;
   SyncProvider? provider;
 
   setUp(() async {
@@ -139,7 +148,7 @@ void main() {
   Future<SyncProvider> start(List<Wal> wals) async {
     localSync.testWals = wals;
     final syncProvider = SyncProvider(
-      walService: _WalService(_LocalSyncs(localSync)),
+      walService: _WalService(stores = _LocalSyncs(localSync)),
       uploadGate: gate,
       startBackgroundSync: false,
     );
@@ -147,6 +156,51 @@ void main() {
     await syncProvider.initialized;
     return syncProvider;
   }
+
+  test('Use this month’s minutes reaches the allowance ledger through the real provider', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final kept = (await diskWal('kept.bin', timerStart: now - 900))
+      ..onDeviceOnly = true
+      ..keptForAllowance = true;
+    final private = (await diskWal('private.bin', timerStart: now - 600))..onDeviceOnly = true;
+    final syncProvider = await start([kept, private]);
+    expect(await syncProvider.uploadPhoneKeptAudio(), 1);
+    expect(uploads, [
+      ['kept.bin']
+    ]);
+    expect(private.onDeviceOnly, isTrue);
+  });
+
+  test('the provider skips a phone-only backlog and sends only the reviewed historical files', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    SharedPreferencesUtil().uid = 'owner';
+    TranscriptionAllowanceCache.replace(
+        const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 6000));
+    addTearDown(TranscriptionAllowanceCache.clear);
+    final private = (await diskWal('private.bin', timerStart: now - 3 * 86400))
+      ..capturedOnDeviceOnly = true
+      ..onDeviceOnly = true
+      ..ownerUid = 'owner'
+      ..totalFrames = 3000;
+    final copy = (await diskWal('copy.bin', timerStart: now - 600))
+      ..capturedOnDeviceOnly = true
+      ..onDeviceOnly = true
+      ..ownerUid = 'owner'
+      ..totalFrames = 3000
+      ..conversationId = 'live';
+    final syncProvider = await start([private, copy]);
+    await syncProvider.drainForTesting();
+    expect(uploads, isEmpty);
+    expect(stores.passes, 0, reason: 'no eligible files means no empty sync pass');
+    expect(syncProvider.phoneOnlyPendingSeconds, 120);
+    final review = syncProvider.reviewPhoneRecordings()!;
+    expect(review.seconds, 60);
+    expect(await syncProvider.confirmPhoneRecordings(review), isTrue);
+    expect(uploads, [
+      ['private.bin']
+    ]);
+    expect(copy.onDeviceOnly, isTrue);
+  });
 
   test('the Needs Attention retry uploads a recording whose automatic budget is spent', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -309,7 +363,7 @@ void main() {
     // measures the startup re-arm itself, not a racing upload.
     SharedPreferencesUtil().autoSyncOfflineRecordings = false;
     final syncProvider = SyncProvider(
-      walService: _WalService(_LocalSyncs(localSync)),
+      walService: _WalService(stores = _LocalSyncs(localSync)),
       uploadGate: gate,
       startBackgroundSync: true,
       startRecovery: () async {},

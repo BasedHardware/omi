@@ -4,8 +4,10 @@ from utils.generated_compute import generated_compute_allowed, require_generated
 # async-blockers: no-changed-range-scope  # pre-existing patterns surfaced by type-annotation import changes
 import asyncio
 import os
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
+from itertools import islice
 from threading import Event
 from time import monotonic
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -366,12 +368,8 @@ def _env_int(name: str, default: int) -> int:
 
 
 # --- Budgets for the daily-summary Cloud Run Job (#12530) --------------------
-# The job's Cloud Run task timeout is 600s. Before this, an execution simply ran
-# until SIGKILL: whoever sat past the 600s mark was never reached and never
-# produced an error attributable to them, so their recap silently vanished.
-#
-# The job now runs to its own budget (below the task timeout), checkpoints where
-# it stopped, and reports what it could not serve.
+# End before the next scheduler tick, checkpoint the remaining work and
+# report who was deferred. The platform task timeout is a separate backstop.
 DAILY_SUMMARY_JOB_BUDGET_SECONDS = _env_float('DAILY_SUMMARY_JOB_BUDGET_SECONDS', 480.0)
 # One account cannot own the job. A recap is one LLM call plus Firestore reads;
 # 90s is generous for that and still bounds a wedged provider call.
@@ -465,16 +463,11 @@ class DailySummaryJobStats:
     recipient_docs_selected: int = 0
     recipient_queries: int = 0
     retry_recipients: Dict[str, bool] = field(default_factory=dict)
-    retry_hour: Optional[int] = None
-    retry_uid: Optional[str] = None
     # Recipients already carrying a failure from the previous pass. A second
     # failure is final, so one dead recipient cannot hold the cohort open.
     prior_retry_uids: frozenset = frozenset()
     retry_pending: int = 0
     retries_exhausted: int = 0
-    # Set when the pass did not reach every recipient (budget, read failure).
-    # Only then does the next pass need to re-walk the cohort.
-    walk_incomplete: bool = False
 
     def as_log(self) -> str:
         return (
@@ -525,6 +518,8 @@ async def start_cron_job() -> None:
             _record_daily_summary_fallback(
                 from_mode='run_locked', to_mode='run_unlocked', reason='other', outcome='degraded'
             )
+            # An acquire may have reached Redis before its reply was lost.
+            await run_blocking(db_executor, redis_db.release_notifications_job_run_lock, token)
         else:
             if not acquired:
                 logger.warning(
@@ -540,7 +535,7 @@ async def start_cron_job() -> None:
         # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
         silent_pass = asyncio.ensure_future(_run_push_passes(acquired))
         try:
-            summary_outcome = await send_daily_summary_notification()
+            summary_outcome = await send_daily_summary_notification(run_locked=acquired)
         finally:
             await silent_pass
         if not summary_outcome.ok:
@@ -556,8 +551,11 @@ async def _acquire_notifications_job_run_lock(token: str) -> bool:
         return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
     except Exception as error:
         logger.warning('notifications_job_run_lock_acquire_retry error=%s', error)
-    await asyncio.sleep(_RUN_LOCK_RETRY_DELAY_SECONDS)
-    return await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token)
+        await asyncio.sleep(_RUN_LOCK_RETRY_DELAY_SECONDS)
+        if await run_blocking(db_executor, redis_db.try_acquire_notifications_job_run_lock, token):
+            return True
+        # The retry may have found the lease from the first SET.
+        raise
 
 
 async def _run_push_passes(run_locked: bool) -> None:
@@ -594,285 +592,204 @@ async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
         logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
 
 
-async def send_daily_summary_notification() -> DailySummaryCronOutcome:
+async def send_daily_summary_notification(*, run_locked: bool = True) -> DailySummaryCronOutcome:
     """Run the due cohorts, then drain their open-loops passes once."""
     try:
-        return await _send_daily_summary_cohorts()
+        return await _send_daily_summary_cohorts(run_locked=run_locked)
     finally:
         await _drain_open_loops_passes()
 
 
-async def _send_daily_summary_cohorts() -> DailySummaryCronOutcome:
-    """Resume the original due cohort before selecting the current local hours.
+@dataclass
+class _CohortTurn:
+    """A tick's in-memory view. Only unserved partitions go into the checkpoint."""
 
-    A cursor without its UTC selection instant only reorders *today's* query;
-    after an hour rollover it cannot reach the owners deferred yesterday's tick.
-    Preserve the instant through selection and generation (including the noon
-    date split), then run the current cohort if the saved one completes.
-    """
-    now = datetime.now(pytz.utc)
-    cursor = await run_blocking(db_executor, summary_budget.read_job_cursor, summary_budget.job_cursor_key())
-    resumed_at = summary_budget.cursor_cohort_utc(cursor)
-    cursor_age_seconds = (now - resumed_at).total_seconds() if resumed_at is not None else 0.0
-    daily_summary_metrics.RESUMED_COHORT_AGE.set(cursor_age_seconds)
-    cursor_key = summary_budget.job_cursor_key()
-    # The Redis TTL is supposed to be the staleness bound (daily_summary_budget.py),
-    # but every tick that resumes this cohort rewrites the checkpoint and renews
-    # that TTL, so a recipient who can never succeed (e.g. a permanently invalid
-    # FCM token) keeps the checkpoint alive forever. That pins every execution on
-    # the same stale cohort and the *current* cohort below is never reached, so
-    # every other recipient's recap silently stops too. Age the cohort out by
-    # the same bound independent of the TTL renewal.
-    if resumed_at is not None and now - resumed_at > timedelta(seconds=summary_budget.JOB_CURSOR_TTL_SECONDS):
-        logger.error(
-            'daily_summary_cursor_abandoned_stale cohort_utc=%s age_seconds=%s hour=%s uid=%s',
-            resumed_at.isoformat(),
-            (now - resumed_at).total_seconds(),
-            summary_budget.cursor_hour(cursor),
-            summary_budget.cursor_uid(cursor),
-        )
-        await run_blocking(db_executor, summary_budget.clear_job_cursor, cursor_key)
-        resumed_at = None
-        cursor = None
-    # A local hour can roll over at :15/:30/:45 within the same UTC hour.
-    if resumed_at is not None and resumed_at.replace(
-        minute=(resumed_at.minute // 15) * 15, second=0, microsecond=0
-    ) != now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0):
-        resumed = await _send_daily_summary_cohort(resumed_at, cursor, cursor_age_seconds=cursor_age_seconds)
-        if not resumed.complete:
-            return resumed
-        current = await _send_daily_summary_cohort(now, None, cursor_age_seconds=cursor_age_seconds)
-        return DailySummaryCronOutcome(
-            ok=resumed.ok and current.ok,
-            error_text=resumed.error_text or current.error_text,
-            complete=current.complete,
-        )
-    return await _send_daily_summary_cohort(now, cursor, cursor_age_seconds=cursor_age_seconds)
+    cohort: summary_budget.DueCohort
+    stats: DailySummaryJobStats = field(default_factory=DailySummaryJobStats)
+    rows: deque = field(default_factory=deque)
+    retries: deque = field(default_factory=deque)
+    remaining: int = field(init=False)
 
+    def __post_init__(self) -> None:
+        # Failed queries and newly owed retries move to the back for the next
+        # tick, never into a hot loop in this one.
+        self.remaining = len(self.cohort.parts)
 
-async def _send_daily_summary_cohort(
-    cohort_utc: datetime, cursor: Optional[dict], *, cursor_age_seconds: float = 0.0
-) -> DailySummaryCronOutcome:
-    """
-    Send daily summary notifications to users based on their local hour preference.
+    def finish_partition(self, *, unread: bool = False) -> None:
+        part = self.cohort.parts.pop(0)
+        self.remaining -= 1
+        self.rows.clear()
+        self.retries.clear()
+        if unread:
+            self.cohort.parts.append(part)
+        elif part.retry_recipients:
+            part.retry_only = True
+            part.uid = ''
+            self.cohort.parts.append(part)
 
-    Groups timezones by their current local hour, then for each hour group,
-    queries users in those timezones who have that hour preference.
-    Survivability contract (#12530). This runs as a Cloud Run Job with a hard
-    600s task timeout, over tens of thousands of users:
+    async def advance(self, deadline: float) -> ProcessOutcome:
+        """Read one pending partition or advance its cached rows by one batch."""
+        part = self.cohort.parts[0]
+        stats = self.stats
+        if not self.rows and not self.retries:
+            stats.groups_attempted += 1
+            stats.recipient_queries += 1
+            try:
+                users, error, complete = await asyncio.wait_for(
+                    _get_users_for_daily_summary(part.zones, part.hour), timeout=max(0, deadline - monotonic())
+                )
+                if error or not complete:
+                    raise RuntimeError(str(error or 'incomplete daily summary query'))
+                pending, retries = part.select(users, self.cohort.legacy)
+                self.rows.extend(pending)
+                self.retries.extend(retries)
+            except Exception as exc:
+                stats.groups_failed += 1
+                self.finish_partition(unread=True)
+                logger.error('daily_summary_group_failed hour=%s reason=user_query error=%s', part.hour, exc)
+                return ProcessOutcome.reject(str(exc), reason='user_query')
 
-    * **Nothing aborts the whole run.** One hour group's Firestore read or one
-      user's provider error is caught where it happens; the run continues.
-    * **The run has its own budget**, below the task timeout, so it ends by
-      *deciding* to stop rather than by being killed mid-batch.
-    * **Progress is checkpointed** in Redis and the next execution rotates the
-      work to start at the unfinished tail. Before this, every execution
-      restarted at the head and died in the same place, so the users after that
-      point were never reached on any run — a permanent, silent tail loss.
-    * **The run reports itself**: a structured line per failed user and one
-      job-end line with attempted/succeeded/failed/skipped counts.
-    """
-    deadline = monotonic() + DAILY_SUMMARY_JOB_BUDGET_SECONDS
-    saved_retries = dict((cursor or {}).get('retry_recipients', {}))
-    stats = DailySummaryJobStats(retry_recipients=saved_retries, prior_retry_uids=frozenset(saved_retries))
-    # A pass that walked the whole cohort and left only failures behind is resumed
-    # by retrying those recipients alone. Re-walking every served recipient made
-    # each resume as slow as the original pass, so it ended near the deadline,
-    # produced a fresh timeout, and pinned the cohort again until the 2h cutoff.
-    retry_only = summary_budget.cursor_retry_only(cursor) and bool(saved_retries)
-    cursor_key = summary_budget.job_cursor_key()
+            stats.recipient_docs_selected += len(users)
+            daily_summary_metrics.RECIPIENTS.labels(outcome='selected').inc(len(self.rows) + len(self.retries))
+            if not self.rows and not self.retries:
+                self.finish_partition()
+                return ProcessOutcome.ack()
 
-    try:
-        timezones_by_hour = _get_timezones_grouped_by_hour(cohort_utc)
-    except Exception as e:
-        logger.error(f"Error grouping daily summary timezones: {e}")
-        daily_summary_metrics.COHORT_COMPLETE.labels(outcome='incomplete').inc()
-        return DailySummaryCronOutcome(ok=False, error_text=str(e), complete=False)
-
-    resume_hour = summary_budget.cursor_hour(cursor)
-    resume_uid = summary_budget.cursor_uid(cursor)
-
-    # Deterministic order, rotated to the checkpoint: the tail is served first
-    # and the head is still covered in the same pass.
-    ordered_hours = summary_budget.rotate_to(sorted(timezones_by_hour.keys()), resume_hour)
-    completed_all = True
-
-    stop_processing = False
-
-    async def process_hour(group: Tuple[int, List[str]]) -> ProcessOutcome:
-        nonlocal completed_all, resume_uid, stop_processing
-
-        target_hour, timezones = group
-        if stop_processing or monotonic() >= deadline:
-            completed_all = False
-            stats.walk_incomplete = True
-            stop_processing = True
-            await _checkpoint(cursor_key, target_hour, None, cohort_utc, stats.retry_recipients)
-            _record_daily_summary_fallback(
-                from_mode='full_run', to_mode='resumable_tail', reason='timeout', outcome='degraded'
-            )
-            logger.warning('daily_summary_job_budget_exhausted resume_hour=%s', target_hour)
+        if monotonic() >= deadline:
             return ProcessOutcome.retry('daily summary budget exhausted', reason='timeout')
 
-        stats.groups_attempted += 1
-        stats.recipient_queries += (len(timezones) + 29) // 30
-        try:
-            users, query_error, group_fully_read = await _get_users_for_daily_summary(timezones, target_hour)
-        except Exception as e:
-            # One hour group's read failing must not cost the other 23 groups.
-            stats.groups_failed += 1
-            completed_all = False
-            stats.walk_incomplete = True
-            await _checkpoint(cursor_key, target_hour, None, cohort_utc, stats.retry_recipients)
-            logger.error('daily_summary_group_failed hour=%s reason=user_query error=%s', target_hour, e)
-            return ProcessOutcome.reject(str(e), reason='user_query')
-
-        if query_error and not users:
-            stats.groups_failed += 1
-            completed_all = False
-            stats.walk_incomplete = True
-            await _checkpoint(cursor_key, target_hour, None, cohort_utc, stats.retry_recipients)
-            logger.error('daily_summary_group_failed hour=%s reason=user_query error=%s', target_hour, query_error)
-            return ProcessOutcome.reject(str(query_error), reason='user_query')
-
-        if not group_fully_read:
-            # A dropped timezone chunk means this hour was only *partially*
-            # enumerated. Serving what did read is right, but declaring the run
-            # complete afterwards would clear the checkpoint and retire users the
-            # job never even listed. Keep the run resumable and point the next
-            # execution at this hour.
-            completed_all = False
-            stats.walk_incomplete = True
-            await _checkpoint(cursor_key, target_hour, None, cohort_utc, stats.retry_recipients)
-            _record_daily_summary_fallback(
-                from_mode='full_run', to_mode='resumable_tail', reason='other', outcome='degraded'
-            )
-
-        if retry_only:
-            users = [user for user in users if str(user[0]) in stats.prior_retry_uids]
-
-        stats.recipient_docs_selected += len(users)
-        daily_summary_metrics.RECIPIENTS.labels(outcome='selected').inc(len(users))
-        if not users:
-            return ProcessOutcome.ack()
-
-        ordered_users = summary_budget.rotate_to(
-            sorted(users, key=lambda user: str(user[0])),
-            _resume_user(users, resume_uid) if target_hour == resume_hour else None,
-        )
-        resume_uid = None
-
-        logger.info(f"Sending daily summary to {len(ordered_users)} users at local hour {target_hour}")
+        # Share a batch between retries and the tail. New failures wait until
+        # the next tick, and only normal rows can move the lower bound.
+        retry_count = min(len(self.retries), max(_BATCH_SIZE // 2, _BATCH_SIZE - len(self.rows)))
+        normal_count = min(len(self.rows), _BATCH_SIZE - retry_count)
+        batch = list(islice(self.rows, normal_count)) + list(islice(self.retries, retry_count))
+        stats.retry_recipients = part.retry_recipients
+        stats.prior_retry_uids = frozenset(str(user[0]) for user in batch[normal_count:])
         pending_before = stats.retry_pending
-        finished_group = await _send_bulk_summary_notification(
+        finished = await _send_bulk_summary_notification(
             [
                 (
                     *user,
-                    cohort_utc,
-                    stats.retry_recipients.get(str(user[0]), False),
-                    str(user[0]) in stats.retry_recipients,
+                    self.cohort.at,
+                    part.retry_recipients.get(str(user[0]), False),
+                    str(user[0]) in stats.prior_retry_uids,
                 )
-                for user in ordered_users
+                for user in batch
             ],
             deadline=deadline,
             stats=stats,
-            target_hour=target_hour,
-            cursor_key=cursor_key,
-            cohort_utc=cohort_utc,
+            target_hour=part.hour,
         )
-        if not finished_group:
-            completed_all = False
-            stats.walk_incomplete = True
-            stop_processing = True
-            return ProcessOutcome.retry('daily summary group budget exhausted', reason='timeout')
-        # Exhausted retries are logged and final; only failures still owed a
-        # retry keep the cohort open.
-        hour_send_failures = stats.retry_pending - pending_before
-        if hour_send_failures:
-            completed_all = False
+        if not finished and stats.timed_out < DAILY_SUMMARY_MAX_ABANDONED_USERS:
+            # The deadline passed before dispatch. Keep the batch on the frontier.
+            return ProcessOutcome.retry('daily summary budget exhausted', reason='timeout')
+        for _ in range(normal_count):
+            self.rows.popleft()
+        for _ in range(retry_count):
+            self.retries.popleft()
+        part.uid = str(self.rows[0][0]) if self.rows else ''
+        part.retry_only = not self.rows
+        if not self.rows and not self.retries:
+            self.finish_partition()
+        failures = stats.retry_pending - pending_before
+        if failures:
             return ProcessOutcome.reject(
-                f'{hour_send_failures} user send(s) failed at hour {target_hour}',
-                reason='hour_send_failed',
+                f'{failures} user send(s) failed at hour {part.hour}', reason='hour_send_failed'
             )
-        if query_error:
-            stats.groups_failed += 1
-            return ProcessOutcome.reject(str(query_error), reason='user_query')
         return ProcessOutcome.ack()
 
-    groups = [(hour, timezones_by_hour[hour]) for hour in ordered_hours]
-    results = await drain_isolated_async(groups, process_hour)
-    failures = [result for result in results if result.outcome.kind != ProcessOutcome.ack().kind]
-    for result in failures:
-        logger.error(
-            "Daily summary hour group failed hour=%s reason=%s error=%s",
-            result.item[0],
-            result.outcome.reason,
-            result.outcome.error_text,
+
+async def _send_daily_summary_cohorts(*, run_locked: bool) -> DailySummaryCronOutcome:
+    """Give each admitted cohort one batch per turn under a single job deadline."""
+    now = datetime.now(pytz.utc)
+    deadline = monotonic() + DAILY_SUMMARY_JOB_BUDGET_SECONDS
+    key = summary_budget.job_cursor_key()
+    # An unlocked fail-open sweep can serve the current hour under day locks,
+    # but must never race the lock holder on saved retries or queue progress.
+    can_checkpoint = run_locked
+    cursor = None
+    try:
+        if run_locked:
+            cursor = await run_blocking(db_executor, summary_budget.read_job_cursor, key, raise_on_error=True)
+    except Exception:
+        # A transient GET failure must not let a later SET wipe an unseen queue.
+        can_checkpoint = False
+        _record_daily_summary_fallback(
+            from_mode='resumable_tail', to_mode='full_run', reason='other', outcome='degraded'
+        )
+    try:
+        cohorts, age = summary_budget.admit_cohorts(now, cursor, _get_timezones_grouped_by_hour)
+    except Exception as exc:
+        logger.error('daily_summary_admission_failed error=%s', exc)
+        daily_summary_metrics.COHORT_COMPLETE.labels(outcome='incomplete').inc()
+        return DailySummaryCronOutcome(ok=False, error_text=str(exc), complete=False)
+    daily_summary_metrics.RESUMED_COHORT_AGE.set(age)
+    turns = [_CohortTurn(cohort) for cohort in cohorts]
+    active = deque(turns)
+    deferred = []
+
+    async def save() -> None:
+        if not can_checkpoint:
+            return
+        # The deque head owns the next turn, including after a process restart.
+        pending = [turn.cohort for turn in active] + deferred
+        await run_blocking(
+            db_executor, summary_budget.write_job_cursor, key, summary_budget.schedule_cursor(now, pending)
         )
 
-    if stats.retry_uid is not None:
-        # Later batches/groups may checkpoint their progress. Keep the earliest
-        # failed recipient and the original cohort after the entire pass, so a
-        # final-tick failure survives both those writes and the local-hour boundary.
-        completed_all = False
-        await _checkpoint(
-            cursor_key,
-            stats.retry_hour,
-            stats.retry_uid,
-            cohort_utc,
-            stats.retry_recipients,
-            retry_only=not stats.walk_incomplete,
+    await save()
+    errors = []
+    abandoned = 0
+    while active and monotonic() < deadline and abandoned < DAILY_SUMMARY_MAX_ABANDONED_USERS:
+        turn = active.popleft()
+        before = turn.stats.timed_out
+        (result,) = await drain_isolated_async([deadline], turn.advance)
+        abandoned += turn.stats.timed_out - before
+        if result.raised:
+            # Keep the last known lower bound and isolate a malformed partition.
+            turn.finish_partition(unread=True)
+        if result.outcome.kind != ProcessOutcome.ack().kind:
+            errors.append(result.outcome.error_text or 'hour_failed')
+        if turn.remaining:
+            active.append(turn)
+        elif turn.cohort.parts:
+            deferred.append(turn.cohort)
+        await save()
+
+    if active:
+        errors.append('daily summary budget exhausted')
+        _record_daily_summary_fallback(
+            from_mode='full_run', to_mode='resumable_tail', reason='timeout', outcome='degraded'
         )
-    if completed_all:
-        await run_blocking(db_executor, summary_budget.clear_job_cursor, cursor_key)
+        for turn in active:
+            part = turn.cohort.parts[0]
+            skipped = len(turn.rows) + len(turn.retries)
+            turn.stats.skipped_for_budget += skipped
+            daily_summary_metrics.RECIPIENTS.labels(outcome='skipped_budget').inc(skipped)
+            logger.warning(
+                'daily_summary_group_budget_exhausted hour=%s served=%d deferred=%d resume_uid=%s cohort_utc=%s',
+                part.hour,
+                turn.stats.attempted,
+                skipped,
+                part.uid,
+                turn.cohort.at.isoformat(),
+            )
 
-    daily_summary_metrics.COHORT_COMPLETE.labels(outcome='complete' if completed_all else 'incomplete').inc()
-    logger.info(
-        'daily_summary_job_summary complete=%s %s cohort_utc=%s cursor_age_seconds=%s resumed=%s',
-        completed_all,
-        stats.as_log(),
-        cohort_utc.isoformat(),
-        cursor_age_seconds,
-        summary_budget.cursor_cohort_utc(cursor) is not None,
-    )
-    if failures:
-        return DailySummaryCronOutcome(
-            ok=False,
-            error_text='; '.join(result.outcome.error_text or 'hour_failed' for result in failures),
-            complete=completed_all,
+    for turn in turns:
+        cohort = turn.cohort
+        complete = not cohort.parts
+        turn.stats.retry_recipients = {uid: flag for p in cohort.parts for uid, flag in p.retry_recipients.items()}
+        daily_summary_metrics.COHORT_COMPLETE.labels(outcome='complete' if complete else 'incomplete').inc()
+        logger.info(
+            'daily_summary_job_summary complete=%s %s cohort_utc=%s cursor_age_seconds=%s resumed=%s',
+            complete,
+            turn.stats.as_log(),
+            cohort.at.isoformat(),
+            (now - cohort.at).total_seconds(),
+            cohort.resumed,
         )
-    return DailySummaryCronOutcome(ok=True, complete=completed_all)
-
-
-def _resume_user(users: List[Tuple[Any, ...]], resume_uid: Optional[str]) -> Optional[Tuple[Any, ...]]:
-    """Map a checkpointed uid back onto this run's user tuple, if still present."""
-    if not resume_uid:
-        return None
-    for user in users:
-        if str(user[0]) == resume_uid:
-            return user
-    return None
-
-
-async def _checkpoint(
-    cursor_key: str,
-    target_hour: Optional[int],
-    uid: Optional[str],
-    cohort_utc: Optional[datetime] = None,
-    retry_recipients: Optional[Dict[str, bool]] = None,
-    *,
-    retry_only: bool = False,
-) -> None:
-    cursor = summary_budget.make_cursor(target_hour, uid, cohort_utc)
-    if retry_recipients:
-        cursor['retry_recipients'] = dict(retry_recipients)
-        if retry_only:
-            cursor['retry_only'] = True
-    await run_blocking(
-        db_executor,
-        summary_budget.write_job_cursor,
-        cursor_key,
-        cursor,
+    return DailySummaryCronOutcome(
+        ok=not errors, error_text='; '.join(errors) or None, complete=not active and not deferred
     )
 
 
@@ -1327,8 +1244,6 @@ async def _send_bulk_summary_notification(
     deadline: Optional[float] = None,
     stats: Optional[DailySummaryJobStats] = None,
     target_hour: Optional[int] = None,
-    cursor_key: Optional[str] = None,
-    cohort_utc: Optional[datetime] = None,
 ) -> bool:
     """Send one hour group's summaries. Returns True if the whole group was served.
 
@@ -1348,8 +1263,6 @@ async def _send_bulk_summary_notification(
         if deadline is not None and monotonic() >= deadline:
             counters.skipped_for_budget += len(users) - i
             daily_summary_metrics.RECIPIENTS.labels(outcome='skipped_budget').inc(len(users) - i)
-            if cursor_key:
-                await _checkpoint(cursor_key, target_hour, str(users[i][0]), cohort_utc, counters.retry_recipients)
             _record_daily_summary_fallback(
                 from_mode='full_run', to_mode='resumable_tail', reason='timeout', outcome='degraded'
             )
@@ -1398,8 +1311,6 @@ async def _send_bulk_summary_notification(
                     or isinstance(result, (DailySummaryDeliveryError, asyncio.TimeoutError, TimeoutError))
                 )
                 counters.retry_pending += 1
-                if counters.retry_uid is None:
-                    counters.retry_hour, counters.retry_uid = target_hour, uid
             else:
                 counters.retry_recipients.pop(uid, None)
             if isinstance(result, (asyncio.TimeoutError, TimeoutError)):
@@ -1446,11 +1357,6 @@ async def _send_bulk_summary_notification(
                 'open_loops_daily_passes_dropped reason=job_budget count=%d hour=%s',
                 len(pass_requests),
                 target_hour,
-            )
-
-        if cursor_key and i + _BATCH_SIZE < len(users):
-            await _checkpoint(
-                cursor_key, target_hour, str(users[i + _BATCH_SIZE][0]), cohort_utc, counters.retry_recipients
             )
 
         if counters.timed_out >= DAILY_SUMMARY_MAX_ABANDONED_USERS:

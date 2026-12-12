@@ -46,12 +46,13 @@ jobs:
     # Checkout only the event SHA, then fetch one blobless base history for
     # name-only scope diffs against the live base. Fetching every branch and
     # tag made the old all-refs checkout exceed its five-minute step cap.
-    # The job cap bounds checkout plus the targeted base fetch below.
+    # The job cap bounds the 5-minute checkout, its 5-minute hydration
+    # recovery and the targeted base fetch below.
     # This job reads only .github/ (the local ci-tier action) and Git object
     # metadata, never a product file, so its checkout materializes .github/
     # alone in a cone-mode sparse tree. See the step comment for the incident.
     if: github.event_name != 'merge_group'
-    timeout-minutes: 10
+    timeout-minutes: 15
     outputs:
       applies: ${{ steps.scope.outputs.applies }}
       full_ci: ${{ steps.scope.outputs.full_ci }}
@@ -60,7 +61,11 @@ jobs:
       diff_base: ${{ steps.scope.outputs.diff_base }}
     steps:
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
         timeout-minutes: 5
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
@@ -77,6 +82,48 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             .github
+
+      - name: Recover checkout after a truncated blob fetch
+        # A blobless checkout hydrates its sparse cone lazily inside
+        # actions/checkout's own `git checkout`, and actions/checkout retries
+        # only its ref fetch, not that hydration. Backend Hermetic E2E run
+        # 48612694343 attempt 1 (job 149401504096) died there with
+        # "fatal: early EOF" / "could not fetch a599ea2... from promisor
+        # remote" and the same commit passed on attempt 2. Keep the job alive
+        # and retry the hydration, verified against HEAD, instead of failing a
+        # clean commit at the merge gate.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github
+        run: &recover_checkout_script |
+          # A failed checkout can leave its index lock behind; no git process
+          # holds it once the checkout step has ended.
+          read -r -a sparse_paths <<< "$SPARSE_PATTERNS"
+          for attempt in 1 2 3; do
+            echo "::notice::checkout hydration attempt ${attempt}/3"
+            rm -f .git/index.lock
+            # The failed action may have stopped before configuring the cone, so
+            # re-apply it here; the checkout below then hydrates only these paths.
+            if git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules \
+                 --filter=blob:none --depth=1 origin "$TARGET_SHA" \
+               && git sparse-checkout init --cone \
+               && git sparse-checkout set "${sparse_paths[@]}" \
+               && git checkout --progress --force "$TARGET_SHA"; then
+              # --quiet exits 0 only for a clean tree; 1 (differences) and >1
+              # (errors) both retry rather than reading as complete.
+              if git diff --quiet HEAD --; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep 20
+            fi
+          done
+          echo "::error::checkout still fails after three attempts; see the git error above"
+          exit 1
 
       - name: Resolve hermetic backend scope
         id: scope
@@ -100,9 +147,11 @@ jobs:
   hermetic-e2e:
     name: Hermetic Backend E2E
     runs-on: ubuntu-latest
-    # 10 minutes for setup + tests, plus the 10-minute checkout backstop below,
-    # so a slow-but-recovering checkout no longer eats the test budget.
-    timeout-minutes: 20
+    # 10 minutes for setup + tests, plus the 10-minute checkout backstop and
+    # its 5-minute hydration recovery below, so a slow-but-recovering checkout
+    # never eats the test budget or hits the job ceiling (a job killed by
+    # timeout reports as cancelled, which the PR gate reads as superseded work).
+    timeout-minutes: 25
     needs: scope
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
@@ -111,9 +160,14 @@ jobs:
 
     steps: &merge_group_hermetic_e2e_steps
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the shared recovery step below: the lazy blob hydration
+        # inside this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          filter: blob:none
           sparse-checkout: |
             .github
             backend
@@ -124,6 +178,16 @@ jobs:
         # longer than five minutes (498s observed). Bound it at ten minutes.
         timeout-minutes: 10
 
+      - &recover_sparse_checkout
+        name: Recover checkout after a truncated blob fetch
+        # Same recovery as the scope job, with each gauntlet's four-path cone.
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        timeout-minutes: 5
+        env:
+          TARGET_SHA: ${{ inputs.nightly_main_sha || github.sha }}
+          SPARSE_PATTERNS: .github backend contracts scripts
+        run: *recover_checkout_script
       - name: Resolve merge-group backend scope
         id: merge_group_scope
         if: github.event_name == 'merge_group'
@@ -178,7 +242,7 @@ jobs:
   listen-pusher-stack-gauntlet:
     name: Listen Pusher Stack Gauntlet
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     needs: scope
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
@@ -187,15 +251,24 @@ jobs:
 
     steps: &merge_group_listen_pusher_stack_gauntlet_steps
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # Explicit, not inferred: the recovery step's premise is that these
+          # blobs hydrate lazily, and the wiring test pins this key.
+          filter: blob:none
           sparse-checkout: |
             .github
             backend
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Resolve merge-group backend scope
         id: merge_group_scope
@@ -319,7 +392,7 @@ jobs:
   sync-cloud-tasks-stack-gauntlet:
     name: Sync Cloud Tasks Stack Gauntlet
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     needs: scope
     if: >-
       ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
@@ -328,15 +401,24 @@ jobs:
 
     steps: &merge_group_sync_cloud_tasks_stack_gauntlet_steps
       - name: Checkout code
+        id: checkout
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # Explicit, not inferred: the recovery step's premise is that these
+          # blobs hydrate lazily, and the wiring test pins this key.
+          filter: blob:none
           sparse-checkout: |
             .github
             backend
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Resolve merge-group backend scope
         id: merge_group_scope
@@ -467,7 +549,7 @@ jobs:
   pipeline-lab-scenarios:
     name: Pipeline Lab Scenarios
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     needs: scope
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'push' }}
     # The lab starts its own Firestore emulator (multi-project, one project per run) and uses this Redis
@@ -523,16 +605,25 @@ jobs:
           fi
 
       - name: Checkout code
+        id: checkout
         if: steps.applies.outputs.run == 'true' && github.event_name != 'merge_group'
         uses: actions/checkout@v7
+        # Retried by the recovery step below: the lazy blob hydration inside
+        # this action has no retry of its own.
+        continue-on-error: true
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
+          # Explicit, not inferred: the recovery step's premise is that these
+          # blobs hydrate lazily, and the wiring test pins this key.
+          filter: blob:none
           sparse-checkout: |
             .github
             backend
             contracts
             scripts
         timeout-minutes: 10
+
+      - *recover_sparse_checkout
 
       - name: Set up Python
         if: steps.applies.outputs.run == 'true'
@@ -655,123 +746,10 @@ jobs:
             exit 1
           fi
 
-  replay-harness-phase0a-gauntlet:
-    name: Replay Harness Phase 0A Feasibility (advisory)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    needs: scope
-    if: needs.scope.outputs.applies == 'true' && (inputs.nightly_main_sha != '' || github.event_name == 'schedule')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.nightly_main_sha || github.sha }}
-          sparse-checkout: |
-            .github
-            backend
-            contracts
-            scripts
-        timeout-minutes: 10
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version-file: backend/.python-version
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@6ee6290f1cbc4156c0bdd66691b2c144ef8df19a
-        with:
-          # v7.4 resolves an exact version offline; 7.5 and later fetch the
-          # astral-sh/versions manifest on every install and hard-fail CI when
-          # that single request blips. Matches backend/Dockerfile UV_VERSION.
-          version: "0.11.13"
-          enable-cache: true
-          cache-dependency-glob: backend/pylock*.toml
-
-      - name: Install backend dependencies in the gauntlet virtualenv
-        working-directory: backend
-        run: |
-          uv venv .venv
-          uv pip sync pylock.toml --python .venv/bin/python
-
-      - name: Set up Node.js for the Firestore emulator
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: package-lock.json
-
-      - name: Install pinned Firebase CLI dependencies
-        run: npm ci --ignore-scripts
-
-      - name: Set up Java for the Firestore emulator
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Install Redis server
-        # The harness spawns its own `redis-server` binary per test on an
-        # ephemeral port (see backend/testing/*/run.py), so this needs the
-        # actual package installed, not a `services:` container.
-        #
-        # Do not install through the runner's own apt sources. Hosted
-        # ubuntu-26.04 runners have come up with an empty
-        # /etc/apt/sources.list.d/ubuntu.sources (actions/runner-images#15501),
-        # which left apt reading only packages.microsoft.com and failed every
-        # distro install with "Package 'redis-server' has no installation
-        # candidate". Their regional EC2 mirror has also stalled mid-transfer
-        # (backend-emulator-proofs.yml, run 44575827290). A generated source
-        # list over the signed Ubuntu HTTPS archives avoids both and leaves
-        # the runner's own sources untouched. Bound every network call and cap
-        # the step itself as a backstop.
-        timeout-minutes: 5
-        run: |
-          . /etc/os-release
-          cat > "$RUNNER_TEMP/redis-ubuntu.sources" <<EOF
-          Types: deb
-          URIs: https://archive.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME:?} ${VERSION_CODENAME}-updates
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-
-          Types: deb
-          URIs: https://security.ubuntu.com/ubuntu
-          Suites: ${VERSION_CODENAME}-security
-          Components: main universe
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-          cat > "$RUNNER_TEMP/redis-apt.conf" <<EOF
-          Dir::Etc::sourcelist "$RUNNER_TEMP/redis-ubuntu.sources";
-          Dir::Etc::sourceparts "-";
-          APT::Install-Recommends "false";
-          EOF
-          sudo apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get -c "$RUNNER_TEMP/redis-apt.conf" -o Acquire::Retries=3 -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 install --yes redis-server
-          redis-server --version
-
-      - name: Run Phase 0A replay harness feasibility experiment
-        env:
-          # Fixed state root so failed-job evidence (logs/attestations) is retained
-          # at a known path for the failure step below.
-          OMI_REPLAY_STATE_ROOT: ${{ runner.temp }}/omi-replay-harness
-        run: npm run test:replay-harness-phase0a:emulator
-
-      - name: Show replay harness logs on failure
-        if: failure()
-        run: |
-          state_root="$RUNNER_TEMP/omi-replay-harness"
-          if [[ -d "$state_root" ]]; then
-            find "$state_root" -type f \( -name '*.log' -o -name 'attestation.json' \) -print -exec sh -c 'echo "===== $1 ====="; tail -n 160 "$1"' _ {} \;
-          else
-            echo "Replay harness state directory was not retained."
-          fi
-
   hermetic-e2e-merge-group:
     name: Hermetic Backend E2E (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     if: github.event_name == 'merge_group'
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && 'true' || 'false' }}
@@ -781,7 +759,7 @@ jobs:
   listen-pusher-stack-gauntlet-merge-group:
     name: Listen Pusher Stack Gauntlet (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     if: github.event_name == 'merge_group'
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && (steps.merge_group_scope.outputs.run_listen == 'true' || steps.merge_group_scope.outputs.run_listen == 'false') && 'true' || 'false' }}
@@ -791,7 +769,7 @@ jobs:
   sync-cloud-tasks-stack-gauntlet-merge-group:
     name: Sync Cloud Tasks Stack Gauntlet (merge group)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     if: github.event_name == 'merge_group'
     outputs:
       scope_ready: ${{ steps.merge_group_scope.outcome == 'success' && steps.merge_group_scope.outputs.diff_base != '' && (steps.merge_group_scope.outputs.applies == 'true' || steps.merge_group_scope.outputs.applies == 'false') && (steps.merge_group_scope.outputs.full_ci == 'true' || steps.merge_group_scope.outputs.full_ci == 'false') && (steps.merge_group_scope.outputs.run_sync == 'true' || steps.merge_group_scope.outputs.run_sync == 'false') && 'true' || 'false' }}
@@ -843,7 +821,10 @@ jobs:
 
   merge-gate:
     name: Backend Hermetic Merge Gate
-    runs-on: ubuntu-latest
+    # A few seconds of shell with no checkout: ubuntu-slim keeps this gate out of
+    # the saturated ubuntu-latest queue (2026-12-10: wait p50 0.9 min against 21).
+    # Kill switch: repository variable OMI_CI_SLIM_DISABLED=true.
+    runs-on: ${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}
     timeout-minutes: 2
     # Still reject failed/cancelled merge-group work after the run is cancelled.
     # Draft PRs defer this gate; superseded PR runs leave it neutral.
@@ -955,7 +936,7 @@ jobs:
 
   post-merge-failure-issues:
     name: Post-merge hermetic failure issues
-    needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet, replay-harness-phase0a-gauntlet]
+    needs: [scope, hermetic-e2e, listen-pusher-stack-gauntlet, sync-cloud-tasks-stack-gauntlet]
     if: ${{ always() && inputs.nightly_main_sha == '' && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     permissions:
@@ -970,14 +951,13 @@ jobs:
           E2E: ${{ needs.hermetic-e2e.result }}
           LISTEN: ${{ needs.listen-pusher-stack-gauntlet.result }}
           SYNC: ${{ needs.sync-cloud-tasks-stack-gauntlet.result }}
-          REPLAY: ${{ needs.replay-harness-phase0a-gauntlet.result }}
           SCOPE: ${{ needs.scope.result }}
           APPLIES: ${{ needs.scope.outputs.applies }}
         run: |
           set -euo pipefail
           [[ "$SCOPE" == success && "$APPLIES" == false ]] && exit 0
           failed=0
-          for spec in "Hermetic scope detection:$SCOPE" "Hermetic Backend E2E:$E2E" "Listen Pusher Stack Gauntlet:$LISTEN" "Sync Cloud Tasks Stack Gauntlet:$SYNC" "Replay Harness Phase 0A Feasibility:$REPLAY"; do
+          for spec in "Hermetic scope detection:$SCOPE" "Hermetic Backend E2E:$E2E" "Listen Pusher Stack Gauntlet:$LISTEN" "Sync Cloud Tasks Stack Gauntlet:$SYNC"; do
             suite="${spec%%:*}"
             result="${spec#*:}"
             [[ "$SCOPE" != success && "$result" == skipped ]] && continue

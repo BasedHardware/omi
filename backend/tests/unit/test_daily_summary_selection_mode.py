@@ -177,8 +177,8 @@ def _install_send_spies(notifications: ModuleType) -> list[str]:
     async def fake_daily() -> None:
         calls.append('daily')
 
-    async def fake_summary() -> Any:
-        calls.append('summary')
+    async def fake_summary(*, run_locked: bool) -> Any:
+        calls.append('summary' if run_locked else 'summary_unlocked')
         return notifications.DailySummaryCronOutcome(ok=True)
 
     notifications.send_daily_notification = fake_daily
@@ -240,10 +240,41 @@ def test_start_cron_job_fails_open_when_acquire_raises(caplog) -> None:
             asyncio.run(notifications.start_cron_job())
 
         assert len(attempts) == 2
-        assert calls == ['summary']
-        assert released == []
+        assert calls == ['summary_unlocked']
+        assert released == [attempts[0]]
         assert 'notifications_job_run_lock_acquire_failed' in caplog.text
         assert 'redis down' in caplog.text
+
+
+def test_start_cron_job_fails_open_and_releases_lock_after_lost_acquire_reply(caplog) -> None:
+    with _loaded_notifications() as (notifications, _db, redis_db):
+        attempts: list[str] = []
+        owner: str | None = None
+
+        def acquire(token: str) -> bool:
+            nonlocal owner
+            attempts.append(token)
+            if owner is not None:
+                return False
+            owner = token
+            raise TimeoutError('Redis applied SET but the reply was lost')
+
+        def release(token: str) -> None:
+            nonlocal owner
+            if owner == token:
+                owner = None
+
+        redis_db.try_acquire_notifications_job_run_lock = acquire
+        redis_db.release_notifications_job_run_lock = release
+        calls = _install_send_spies(notifications)
+
+        with caplog.at_level(logging.WARNING):
+            asyncio.run(notifications.start_cron_job())
+
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert calls == ['summary_unlocked']
+        assert owner is None
+        assert 'notifications_job_run_lock_acquire_failed' in caplog.text
 
 
 def test_start_cron_job_retries_acquire_once_and_runs_locked(caplog) -> None:
@@ -319,7 +350,7 @@ def test_the_recap_runs_beside_the_silent_device_pass_not_after_it() -> None:
             calls.append('daily')
             events.update(pass_started=asyncio.Event(), recap_done=asyncio.Event())
 
-        async def slow_recap() -> Any:
+        async def slow_recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
             await asyncio.wait_for(events['pass_started'].wait(), 5)  # the pass starts while the recap is in flight
             calls.append('recap_done')
@@ -348,7 +379,7 @@ def test_a_recap_that_raises_still_waits_for_the_silent_device_pass() -> None:
         redis_db.release_notifications_job_run_lock = lambda token: released.append(token)
         calls = _install_send_spies(notifications)
 
-        async def failing_recap() -> Any:
+        async def failing_recap(*, run_locked: bool) -> Any:
             raise RuntimeError('recap failed')
 
         async def the_pass() -> None:
@@ -400,7 +431,7 @@ def test_silent_device_pass_is_skipped_without_the_run_lock() -> None:
         notifications.run_silent_device_push = spy_pass
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['summary_unlocked']
 
 
 def test_trial_decline_pass_runs_after_the_silent_device_pass_in_the_same_task() -> None:
@@ -432,7 +463,7 @@ def test_the_recap_starts_at_the_same_point_with_the_trial_decline_pass_on_or_of
         async def fake_daily() -> None:
             calls.append('daily')
 
-        async def recap() -> Any:
+        async def recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
             await asyncio.sleep(0)
             return notifications.DailySummaryCronOutcome(ok=True)
@@ -471,7 +502,7 @@ def test_trial_decline_pass_is_skipped_without_the_run_lock() -> None:
         notifications.trial_decline_push_mode = lambda: 'on'
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['summary_unlocked']
 
 
 def test_a_failing_silent_pass_still_runs_the_trial_decline_pass_and_its_failure_keeps_the_recap(caplog) -> None:
@@ -623,7 +654,7 @@ def test_recap_starts_and_ends_the_same_with_the_summary_ready_pass_on_or_off(mo
             calls.append('daily')
             events.update(silent_started=asyncio.Event(), recap_done=asyncio.Event())
 
-        async def recap() -> Any:
+        async def recap(*, run_locked: bool) -> Any:
             calls.append('recap_started')
             await asyncio.wait_for(events['silent_started'].wait(), 5)
             calls.append('recap_done')
@@ -686,7 +717,7 @@ def test_summary_ready_pass_is_skipped_without_the_run_lock(monkeypatch) -> None
         monkeypatch.setattr(summary_ready, 'run_summary_ready_push', spy_pass)
         asyncio.run(notifications.start_cron_job())
 
-        assert calls == ['summary']
+        assert calls == ['summary_unlocked']
 
 
 @pytest.mark.parametrize('value', [None, '', 'off', 'onn', 'true'])

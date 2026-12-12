@@ -357,8 +357,15 @@ the shutdown it then retries. A strike is a windowed legacy pass that loses the
 link (stream closed or connection epoch changed; not an app cancel or the 15 s
 idle expiry) within 15 s of its first READ while charging is not known true.
 Three strikes defer automatic passes for 5, then 15, then 60 minutes; a pass is
-admitted at expiry as a probe. A completed pass, a read that reaches 20 s,
-charging observed true, or a manual sync clears it. Unknown charging defers.
+admitted at expiry as a probe. A completed pass, a read that kept receiving
+transfer data for 20 s after its first READ (measured to the last DATA, not to
+when the pass ended), charging observed true, or a manual sync clears it. A
+pass that ends later without a lost link and without 20 s of data (the pendant
+went silent and the idle timer ended it, or the app cancelled) leaves the
+strikes unchanged: it is neither evidence of a brownout nor of a healthy read.
+A user's Sync tap counts as manual on both paths: the independent drain and,
+with `mobile-pendant-independent-ring-drain` off, the coordinated pass that
+`WalSyncs.prepareManualRetry` arms. Unknown charging defers.
 State is per device in SharedPreferences (`legacyRingBrownoutBackoffV1`, 8
 devices, 24 h expiry, entries more than 60 minutes ahead ignored as a clock
 jump). The gate runs in `syncAll` before sync state changes and does no I/O
