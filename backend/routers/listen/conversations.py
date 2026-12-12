@@ -331,7 +331,7 @@ class LiveConversationController:
             self.host.batch_record_capture or {}
         ):
             return False
-        # A provider-free socket needs durable capture ownership. Reconnect re-reads admission.
+        # A batch-only socket needs durable custody. Reconnecting allows live STT admission.
         self.host.state.close_code = 1013
         self.host.state.active = False
         await self.host.request.websocket.close(code=1013, reason='Capture policy changed; reconnect')
@@ -872,13 +872,18 @@ class LiveConversationController:
             await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
             return
 
+        server_batch_continuation = bool(
+            getattr(self.host, 'server_batch_only', False)
+            and server_batch_owned(getattr(self.host, 'batch_record_capture', None) or {})
+        )
+        server_batch_requested = server_batch_request_eligible(self.host, existing_capture=server_batch_continuation)
         context = self.host.client_device_context
         external_data: dict[str, Any] = {
             'conversation_role': request.conversation_role,
             'recording_session_id': self.host.recording_session_id,
         }
         if self.host.client_conversation_id and (
-            sync_lineage_resolve_enabled() or (listen_reconnect.enabled() and server_batch_request_eligible(self.host))
+            sync_lineage_resolve_enabled() or (listen_reconnect.enabled() and server_batch_requested)
         ):
             # Every rollover generation names the client's recording, which the
             # phone also stamps on its WALs, so sync can find them all.
@@ -901,7 +906,6 @@ class LiveConversationController:
             # Finalization parses the stamp as CalendarMeetingContext even when
             # its window means continuity hydration has nothing left to fetch.
             external_data['calendar_meeting_context']['title'] = meeting.get('title') or ''
-        server_batch_requested = server_batch_request_eligible(self.host)
         conversation = Conversation(
             id=conversation_id,
             created_at=self.clock(),
@@ -964,10 +968,7 @@ class LiveConversationController:
             **(
                 {
                     'server_batch_requested': True,
-                    'server_batch_continuation': bool(
-                        getattr(self.host, 'server_batch_only', False)
-                        and server_batch_owned(getattr(self.host, 'batch_record_capture', None) or {})
-                    ),
+                    'server_batch_continuation': server_batch_continuation,
                 }
                 if server_batch_requested
                 else {}
@@ -1223,9 +1224,8 @@ class LiveConversationController:
         if not server_batch_capture_compatible(self.host, existing):
             await self.create_new_in_progress_conversation(rollover=True)
             return None
+        # STT initializes after prepare and selects a provider from the capture we adopt here.
         self.host.batch_record_capture = capture_snapshot(existing)
-        if await self._close_if_unowned_batch_capture():
-            return None
         if not await self._claim_batch_producer(existing['id'], existing):
             await self.create_new_in_progress_conversation(rollover=True)
             return None
