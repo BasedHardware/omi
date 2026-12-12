@@ -40,10 +40,7 @@ func Export(ctx context.Context, c apix.Call, src Source, stream bool) ([]byte, 
 		if t.Key == "" {
 			continue
 		}
-		rows := snap.Rows[t.Key]
-		if rows == nil {
-			rows = []Record{}
-		}
+		rows := visible(t.Key, snap.Rows[t.Key])
 		var include bool
 		rows, include, err = optional(ctx, c, src, t.Key, rows)
 		if err != nil {
@@ -150,5 +147,38 @@ func optional(ctx context.Context, c apix.Call, src Source, key string, rows []R
 		return rows, len(rows) > 0, nil
 	default:
 		return rows, true, nil
+	}
+}
+
+// visible drops soft-deleted rows from the sections whose Python export readers
+// drop them: iter_all_conversations (is_soft_deleted) and iter_all_action_items.
+// Every other section, including dismissed people, is exported whole.
+func visible(key string, rows []Record) []Record {
+	filter := key == "conversations" || key == "action_items"
+	out := make([]Record, 0, len(rows))
+	for _, row := range rows {
+		if filter && truthy(row["deleted"]) {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// truthy matches Python's bool() for the Firestore scalar types.
+func truthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != ""
+	case int64:
+		return x != 0
+	case float64:
+		return x != 0
+	default:
+		return true
 	}
 }

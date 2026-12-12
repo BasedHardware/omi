@@ -24,6 +24,12 @@ const (
 	day     = 24 * time.Hour
 	lease   = 5 * time.Minute
 	pending = "pending_deletion"
+	// maxAttempts bounds Go claims of one job, including attempts whose worker
+	// died before Finish. At the bound the Go unit refuses the job for good
+	// (ErrDeadLettered) and records go_dead_lettered_at. The shared wipe_status
+	// stays "failed", so the owner stays fenced and Python's reconciler, which
+	// never makes an accepted deletion terminal, keeps its backoff retries.
+	maxAttempts = 5
 )
 
 // Request joins existing grace without extending it or reviving a stale job.
@@ -149,6 +155,7 @@ func (s Store) Claim(ctx context.Context, c apix.Call, job string) (api.Claim, e
 			return nil, nil, err
 		}
 		m := d.Marker
+		m["go_wipe_attempts"] = field[int64](m["go_wipe_attempts"]) + 1
 		m["wipe_status"] = "running"
 		m["go_lease"] = a.Token
 		m["wipe_updated_at"] = now
@@ -165,9 +172,13 @@ func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
 	if !valid(m, uid) || m["wipe_job_id"] != job {
 		return api.ErrInactive
 	}
-	switch m["wipe_status"] {
-	case "completed":
+	if m["wipe_status"] == "completed" {
 		return api.ErrCompleted
+	}
+	if field[int64](m["go_wipe_attempts"]) >= maxAttempts {
+		return api.ErrDeadLettered
+	}
+	switch m["wipe_status"] {
 	case pending, "failed":
 		if g != nil && (g["uid"] != uid || g["schema_version"] != "legal_hold_deletion_gate.v1" || g["remote_inflight"] == true || (g["state"] != "completed" && g["state"] != "failed")) {
 			return api.ErrBusy
@@ -210,6 +221,14 @@ func (s Store) update(ctx context.Context, c apix.Call, a api.Claim, phase strin
 		if phase != "running" {
 			d.Gate["finished_at"] = now
 			delete(d.Marker, "go_lease")
+		}
+		if phase == "failed" {
+			// Python's reconciler backs off on these two fields.
+			d.Marker["wipe_failed_at"] = now
+			d.Marker["wipe_attempts"] = field[int64](d.Marker["wipe_attempts"]) + 1
+			if field[int64](d.Marker["go_wipe_attempts"]) >= maxAttempts {
+				d.Marker["go_dead_lettered_at"] = now
+			}
 		}
 		return d.Marker, d.Gate, nil
 	})

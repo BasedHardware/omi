@@ -346,3 +346,43 @@ func TestTaskOwner(t *testing.T) {
 		t.Fatal("wrong task owner")
 	}
 }
+
+func TestDeadLetter(t *testing.T) {
+	b, s, c, now, f := setup(t)
+	ctx := t.Context()
+	put(t, b, "users/owner", api.Record{"name": "n"})
+	a, err := s.Request(ctx, c, api.Admission{Grace: true, WindowDays: 30})
+	check(t, err)
+	now.T = a.Due
+	// A worker that dies mid-run never calls Finish; its attempt still counts.
+	_, err = s.Claim(ctx, c, a.Job)
+	check(t, err)
+	now.T = now.T.Add(lease)
+	f.fail = "recordings"
+	for range maxAttempts - 1 {
+		if err = s.Wipe(ctx, c, a.Job); err == nil || errors.Is(err, api.ErrDeadLettered) {
+			t.Fatalf("retry before the bound: %v", err)
+		}
+	}
+	f.fail, f.calls = "", nil
+	if err = s.Wipe(ctx, c, a.Job); !errors.Is(err, api.ErrDeadLettered) || len(f.calls) != 0 {
+		t.Fatalf("exhausted job ran again: %v %v", err, f.calls)
+	}
+	snap, err := b.Raw.Collection(docstore.MarkerCollection).Doc("owner").Get(ctx)
+	check(t, err)
+	m := snap.Data()
+	// The shared status keeps the owner fenced and leaves Python's retries in charge.
+	if m["wipe_status"] != "failed" || m["go_wipe_attempts"] != int64(maxAttempts) ||
+		m["wipe_attempts"] != int64(maxAttempts-1) || m["go_dead_lettered_at"] == nil || m["wipe_failed_at"] == nil {
+		t.Fatalf("dead-letter marker: %v", m)
+	}
+	if !b.Exists(t, "users/owner") {
+		t.Fatal("refused job erased data")
+	}
+	ref, err := docstore.Doc("users", "owner")
+	check(t, err)
+	err = b.Store.Fenced(ctx, c, "owner", func(tx *docstore.Tx) error { return tx.Set(ref, api.Record{"live": true}) })
+	if !errors.Is(err, docstore.ErrOwnerDeleting) {
+		t.Fatalf("dead-lettered owner unfenced: %v", err)
+	}
+}

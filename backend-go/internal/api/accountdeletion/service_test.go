@@ -58,3 +58,44 @@ func TestExport(t *testing.T) {
 		t.Fatalf("stream %s: %v", data, err)
 	}
 }
+
+func TestExportDropsSoftDeleted(t *testing.T) {
+	ctx := t.Context()
+	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	src := source{Snapshot{Rows: map[string][]Record{
+		"conversations": {{"id": "kept", "discarded": true}, {"id": "gone", "deleted": true}, {"id": "false", "deleted": false}},
+		"action_items":  {{"id": "kept"}, {"id": "gone", "deleted": true}, {"id": "empty", "deleted": ""}},
+		"people":        {{"id": "dismissed", "deleted": true, "is_dismissed": true}},
+	}}}
+	data, err := Export(ctx, c, src, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Conversations, ActionItems, People []Record
+	}
+	if err = json.Unmarshal(data, &struct {
+		Conversations *[]Record `json:"conversations"`
+		ActionItems   *[]Record `json:"action_items"`
+		People        *[]Record `json:"people"`
+	}{&doc.Conversations, &doc.ActionItems, &doc.People}); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(rows []Record) (out []string) {
+		for _, row := range rows {
+			out = append(out, textField(row["id"]))
+		}
+		return out
+	}
+	// Python drops soft-deleted conversations and action items only; discarded
+	// conversations and every other section stay portable.
+	if got := strings.Join(ids(doc.Conversations), ","); got != "kept,false" {
+		t.Errorf("conversations = %s", got)
+	}
+	if got := strings.Join(ids(doc.ActionItems), ","); got != "kept,empty" {
+		t.Errorf("action_items = %s", got)
+	}
+	if got := strings.Join(ids(doc.People), ","); got != "dismissed" {
+		t.Errorf("people = %s", got)
+	}
+}
