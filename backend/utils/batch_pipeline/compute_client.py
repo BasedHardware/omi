@@ -4,13 +4,14 @@ import http.client
 import json
 import math
 import os
+import queue
+import ssl
 import threading
 import time
+from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
-from urllib.error import URLError
 
-import urllib3
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
@@ -28,21 +29,108 @@ class InvalidReceipt(ValueError):
 
 
 def failure_outcome(error):
-    if isinstance(error, (TimeoutError, urllib3.exceptions.TimeoutError)) or (
-        isinstance(error, URLError) and isinstance(error.reason, TimeoutError)
-    ):
+    if isinstance(error, TimeoutError) or (isinstance(error, URLError) and isinstance(error.reason, TimeoutError)):
         return 'timeout'
     return 'invalid_receipt' if isinstance(error, InvalidReceipt) else 'transport'
 
 
-def _is_stale_socket_error(error: BaseException) -> bool:
-    if isinstance(error, urllib3.exceptions.NewConnectionError):
-        return True
-    if not isinstance(error, urllib3.exceptions.ProtocolError):
+_STALE_SOCKET_ERRORS = (
+    http.client.RemoteDisconnected,
+    http.client.BadStatusLine,
+    ConnectionResetError,
+    BrokenPipeError,
+)
+
+
+class _PooledResponse:
+    def __init__(self, pool, key, conn, response):
+        self._pool = pool
+        self._key = key
+        self._conn = conn
+        self._response = response
+        self._reusable = False
+
+    def __enter__(self):
+        return self
+
+    def read(self, amt=None):
+        data = self._response.read(amt)
+        self._reusable = not self._response.will_close and self._response.isclosed()
+        return data
+
+    def close(self):
+        conn, self._conn = self._conn, None
+        if conn is None:
+            return
+        if self._reusable:
+            self._pool.release(self._key, conn)
+        else:
+            try:
+                self._response.close()
+            finally:
+                conn.close()
+
+    def __exit__(self, exc_type, _exc, _tb):
+        if exc_type is not None:
+            self._reusable = False
+        self.close()
         return False
-    return any(
-        isinstance(arg, (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError)) for arg in error.args
-    )
+
+
+class _KeepAlivePool:
+    """Thread-safe stdlib HTTP/HTTPS keep-alive pool (zero third-party imports)."""
+
+    def __init__(self, *, maxsize: int = 8):
+        self._maxsize = maxsize
+        self._ssl_context = ssl.create_default_context()
+        self._lock = threading.Lock()
+        self._pools: dict[tuple[str, str, int], queue.LifoQueue] = {}
+
+    def _bucket(self, key: tuple[str, str, int]) -> queue.LifoQueue:
+        with self._lock:
+            bucket = self._pools.get(key)
+            if bucket is None:
+                bucket = queue.LifoQueue(maxsize=self._maxsize)
+                self._pools[key] = bucket
+            return bucket
+
+    def acquire(self, scheme: str, host: str, port: int, timeout: float):
+        key = (scheme, host, port)
+        bucket = self._bucket(key)
+        try:
+            conn = bucket.get_nowait()
+            conn.timeout = timeout
+            if conn.sock is not None:
+                conn.sock.settimeout(timeout)
+            return key, conn, True
+        except queue.Empty:
+            if scheme == 'https':
+                conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=self._ssl_context)
+            else:
+                conn = http.client.HTTPConnection(host, port, timeout=timeout)
+            return key, conn, False
+
+    def release(self, key: tuple[str, str, int], conn):
+        bucket = self._bucket(key)
+        try:
+            bucket.put_nowait(conn)
+        except queue.Full:
+            conn.close()
+
+    def clear(self):
+        with self._lock:
+            buckets = list(self._pools.values())
+            self._pools.clear()
+        for bucket in buckets:
+            while True:
+                try:
+                    conn = bucket.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
 
 class ComputeClient:
@@ -56,8 +144,8 @@ class ComputeClient:
         self.base_url = base_url.rstrip('/')
         self.audience, self.stage = audience, stage
         self._token_source = token or (lambda: fetch_id_token(GoogleRequest(), audience))
-        # One thread-safe connection pool per worker authority. Never replay a POST.
-        self._pool = urllib3.PoolManager(maxsize=8, retries=False)
+        # One thread-safe stdlib keep-alive pool per worker authority.
+        self._pool = _KeepAlivePool(maxsize=8)
         self._send = send
         self._token, self._refresh_at = '', 0.0
         self._lock = threading.Lock()
@@ -65,27 +153,33 @@ class ComputeClient:
     def _post(self, request, *, timeout, retry_stale_socket: bool = False):
         if self._send is not None:
             return self._send(request, timeout=timeout)
+        parsed = urlsplit(request.full_url)
+        scheme = parsed.scheme
+        host = parsed.hostname
+        port = parsed.port or (443 if scheme == 'https' else 80)
+        target = parsed.path or '/'
+        if parsed.query:
+            target = f'{target}?{parsed.query}'
+        headers = dict(request.header_items())
+        headers.setdefault('Connection', 'keep-alive')
         for attempt in range(2 if retry_stale_socket else 1):
+            key, conn, reused = self._pool.acquire(scheme, host, port, timeout)
             try:
-                response = self._pool.request(
-                    'POST',
-                    request.full_url,
-                    body=request.data,
-                    headers=dict(request.header_items()),
-                    timeout=timeout,
-                    redirect=False,
-                    preload_content=False,
-                    decode_content=False,
-                )
-            except urllib3.exceptions.HTTPError as error:
+                conn.request('POST', target, body=request.data, headers=headers)
+                response = conn.getresponse()
+            except Exception as error:
+                conn.close()
                 self._pool.clear()
-                if retry_stale_socket and attempt == 0 and _is_stale_socket_error(error):
+                if retry_stale_socket and attempt == 0 and reused and isinstance(error, _STALE_SOCKET_ERRORS):
                     continue
                 raise
             if response.status != 200:
-                response.close()
+                try:
+                    response.close()
+                finally:
+                    conn.close()
                 raise OSError(f'compute HTTP {response.status}')
-            return response
+            return _PooledResponse(self._pool, key, conn, response)
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
         with self._lock:

@@ -3,8 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
-import threading
 import json
+import socket
+import threading
 from urllib.error import URLError
 from unittest.mock import Mock
 
@@ -210,8 +211,6 @@ def test_worker_clients_reuse_one_connection_across_threads_without_replaying_de
 
 def test_authorize_recovers_once_from_closed_pooled_socket_without_replaying_shadow_recover():
     """Cloud Run idle keep-alive close retries once on authorize, never on shadow_recover."""
-    import socket
-
     events = []
     ready = threading.Event()
     stop = threading.Event()
