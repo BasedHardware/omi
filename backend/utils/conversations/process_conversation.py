@@ -3410,10 +3410,11 @@ def _process_conversation_steps(
                             user_folders=user_folders,
                             category_folder_id=folders_db.resolve_category_folder_id(cat, user_folders),
                         )
-                    if folder_id:
+                    if folder_id and conversations_db.update_conversation(
+                        uid, conversation.id, {'folder_id': folder_id}, only_if_folder_unassigned=True
+                    ):
                         conversation.folder_id = folder_id
                         assigned_folder_id = folder_id
-                        conversations_db.update_conversation(uid, conversation.id, {'folder_id': folder_id})
                         logger.info(
                             f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f}): {reasoning}"
                         )
