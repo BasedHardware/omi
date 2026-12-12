@@ -92,7 +92,14 @@ func list(tx docstore.TenantReadTx, req goals.Read, now time.Time) (any, error) 
 }
 
 func compareCreated(a, b goals.Document) int {
-	return stamp(a["created_at"], time.Time{}).Compare(stamp(b["created_at"], time.Time{}))
+	// Python's _coerce_created_at treats even parseable strings as dateless.
+	created := func(g goals.Document) time.Time {
+		if t, ok := g["created_at"].(time.Time); ok {
+			return t
+		}
+		return time.Time{}
+	}
+	return created(a).Compare(created(b))
 }
 
 func focusPriority(g goals.Document) int {
