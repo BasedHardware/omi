@@ -3,7 +3,9 @@
 Offline: Cloud Logging is an in-memory fake keyed on the filter it receives.
 """
 
+import io
 import json
+import urllib.error
 from unittest.mock import Mock, patch
 
 import pytest
@@ -250,3 +252,45 @@ def test_policy_rejects_the_blanket_exclusion_and_malformed_specs(monkeypatch, t
     monkeypatch.setattr(guard_eval, 'CONFIG', broken)
     with pytest.raises(ValueError):
         guard_eval.policy_for('backend-sync')
+
+
+def test_logs_are_read_from_the_default_view(telemetry):
+    bodies = []
+    with patch.object(telemetry, 'request', side_effect=lambda url, params, body: bodies.append(body) or {}):
+        list(telemetry.entries(['resource.type="cloud_run_revision"'], 'entries'))
+    assert bodies[0]['resourceNames'] == ['projects/based-hardware/locations/global/buckets/_Default/views/_Default']
+
+
+@pytest.mark.parametrize(
+    'failing, url, endpoint',
+    [
+        (
+            'service_counts',
+            'https://monitoring.googleapis.com/v1/projects/based-hardware/location/global/prometheus/api/v1/query?q=1',
+            'monitoring.googleapis.com/v1/projects/based-hardware/location/global/prometheus/api/v1/query',
+        ),
+        (
+            'log_counts',
+            'https://logging.googleapis.com/v2/entries:list?fields=entries',
+            'logging.googleapis.com/v2/entries:list',
+        ),
+    ],
+)
+def test_http_refusal_names_the_endpoint_and_fails_closed(telemetry, failing, url, endpoint):
+    series = {CANDIDATE: {'2xx': 900}, INVERSE: {'2xx': 900}}
+    refused = urllib.error.HTTPError(url, 403, 'Forbidden', {}, None)
+    patches = {'service_counts': {'return_value': series}, 'log_counts': {'return_value': {}}}
+    patches[failing] = {'side_effect': refused}
+    with patch.object(guard_eval, 'Telemetry', return_value=telemetry), patch.object(
+        telemetry, 'service_counts', **patches['service_counts']
+    ), patch.object(telemetry, 'log_counts', **patches['log_counts']):
+        result = guard_eval.read_window('backend-sync', CANDIDATE, INVERSE, START, END, route_names=[])
+    assert (result['verdict'], result['reason'], result['endpoint'], result['checks']) == (
+        'INSUFFICIENT_DATA',
+        'telemetry_http_403',
+        endpoint,
+        {},
+    )
+    stream = io.StringIO()
+    guard_eval.print_summary(result, stream)
+    assert f'telemetry_http_403 from {endpoint}' in stream.getvalue()
