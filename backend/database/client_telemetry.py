@@ -329,7 +329,13 @@ def merge_day_for_query(summary: dict[str, Any], shards: dict[str, dict[str, Any
     return merged
 
 
-def seal_day(day: str, *, firestore_client: Any = None, now: datetime | None = None) -> dict[str, Any]:
+def seal_day(
+    day: str,
+    *,
+    firestore_client: Any = None,
+    now: datetime | None = None,
+    minimum_idle: timedelta | None = None,
+) -> dict[str, Any]:
     """Record a rollup health receipt. A recent event alone does not seal a day."""
     moment = now or datetime.now(timezone.utc)
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -346,6 +352,16 @@ def seal_day(day: str, *, firestore_client: Any = None, now: datetime | None = N
             "series": {},
             "voice": {},
         }
+        last_accepted = current.get("last_accepted_at")
+        if minimum_idle is not None and isinstance(last_accepted, str):
+            try:
+                accepted_at = datetime.fromisoformat(last_accepted).astimezone(timezone.utc)
+            except ValueError:
+                accepted_at = None
+            if accepted_at is not None and moment - accepted_at < minimum_idle:
+                raise TelemetryContractError(
+                    409, "telemetry_conflict", "day has a recent acceptance; retry after writes settle"
+                )
         current["rollup_sealed"] = True
         current["sealed_at"] = iso_z(moment)
         transaction.set(ref(client, DAYS, day), current)

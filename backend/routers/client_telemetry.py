@@ -277,4 +277,4 @@ async def post_enroll_channel(
         record_ingest(_metric_for(error))
         raise _error(error) from error
     record_ingest("enrolled")
-    return JSONResponse(document)
+    return document
