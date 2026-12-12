@@ -22,7 +22,7 @@ func digest(parts ...string) string {
 
 // once keeps remote effects outside retriable Firestore callbacks. Ambiguous outcomes
 // must be recovered by the provider under the same key, including after lease expiry.
-func (p Ports) once(ctx context.Context, c apix.Call, kind, identity string, run func(string) (any, error)) (output, error) {
+func (p Ports) once(ctx context.Context, c apix.Call, kind, identity string, run func(apix.Call, string) (any, error)) (output, error) {
 	if p.Ledger == nil {
 		return output{}, unavailable()
 	}
@@ -37,7 +37,7 @@ func (p Ports) once(ctx context.Context, c apix.Call, kind, identity string, run
 	if err = c.Err(); err != nil {
 		return output{}, err
 	}
-	v, opErr := run(key)
+	v, opErr := run(c, key)
 	var data []byte
 	if opErr == nil {
 		data, err = json.Marshal(v)
@@ -126,7 +126,7 @@ func (p Ports) upgrade(ctx context.Context, c apix.Call, in apix.Input) (output,
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "upgrade", digest(scope(a), o.Price, strconv.FormatBool(o.Now)), func(key string) (any, error) {
+	return p.once(ctx, c, "upgrade", digest(scope(a), o.Price, strconv.FormatBool(o.Now)), func(c apix.Call, key string) (any, error) {
 		return p.Stripe.Upgrade(ctx, c, BillingCommand{Key: key, Account: a, Order: o})
 	})
 }
@@ -152,7 +152,7 @@ func (p Ports) cancel(ctx context.Context, c apix.Call, in apix.Input) (output, 
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "cancel", scope(a), func(key string) (any, error) {
+	return p.once(ctx, c, "cancel", scope(a), func(c apix.Call, key string) (any, error) {
 		message, e := p.Stripe.Cancel(ctx, c, BillingCommand{Key: key, Account: a, Order: o})
 		return object{"status": "ok", "message": message}, e
 	})
@@ -176,7 +176,7 @@ func (p Ports) monthly(ctx context.Context, c apix.Call, in apix.Input) (output,
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "monthly", scope(a), func(key string) (any, error) {
+	return p.once(ctx, c, "monthly", scope(a), func(c apix.Call, key string) (any, error) {
 		e := p.Stripe.Monthly(ctx, c, BillingCommand{Key: key, Account: a, Order: o})
 		return object{"status": "switched", "message": "You're on monthly now."}, e
 	})
@@ -221,7 +221,7 @@ func (p Ports) promo(ctx context.Context, c apix.Call, in apix.Input) (output, e
 	if a.Subscription == "" {
 		return output{}, fail(400, "Start your plan first, then redeem your code.")
 	}
-	return p.once(ctx, c, "promo", digest(a.Subscription, value), func(key string) (any, error) {
+	return p.once(ctx, c, "promo", digest(a.Subscription, value), func(c apix.Call, key string) (any, error) {
 		discount, e := p.Stripe.Redeem(ctx, c, key, value)
 		var problem *ProviderError
 		if e != nil && !errors.As(e, &problem) {
@@ -250,7 +250,7 @@ func (p Ports) prepaid(ctx context.Context, c apix.Call, in apix.Input) (output,
 	if value == "" {
 		return output{}, fail(400, "invalid_code")
 	}
-	return p.once(ctx, c, "prepaid", value, func(key string) (any, error) {
+	return p.once(ctx, c, "prepaid", value, func(c apix.Call, key string) (any, error) {
 		if !a.Free() && a.Period > p.Clock.Now().Unix() {
 			return nil, fail(409, "has_plan")
 		}

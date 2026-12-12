@@ -17,7 +17,7 @@ func (p Ports) retention(ctx context.Context, c apix.Call, in apix.Input) (outpu
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "retention", scope(a), func(key string) (any, error) {
+	return p.once(ctx, c, "retention", scope(a), func(c apix.Call, key string) (any, error) {
 		return p.Stripe.Retain(ctx, c, BillingCommand{Key: key, Account: a})
 	})
 }
@@ -53,7 +53,7 @@ func (p Ports) accept(ctx context.Context, c apix.Call, in apix.Input) (output, 
 	if p.Stripe == nil {
 		return output{}, unavailable()
 	}
-	return p.once(ctx, c, "cancel-flow", scope(a), func(key string) (any, error) {
+	return p.once(ctx, c, "cancel-flow", scope(a), func(c apix.Call, key string) (any, error) {
 		terms, e := p.Stripe.CancelFlow(ctx, c, BillingCommand{Key: key, Account: a, Order: o}, true)
 		terms.Experiment = "cancel-flow-offer"
 		terms.Arm = "offer"

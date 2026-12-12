@@ -186,10 +186,11 @@ func (s *Store) Assign(ctx context.Context, c apix.Call, now time.Time, f paymen
 
 // Refer atomically grants the one-time desktop trial.
 func (s *Store) Refer(ctx context.Context, c apix.Call, now time.Time, referrer string) (bool, error) {
+	tenant := c.Tenant()
 	var granted bool
 	err := s.user(ctx, c, func(tx *docstore.Tx, ref docstore.Ref, r row) error {
 		a := account(r)
-		granted = a.Free() && !a.Referred && c.Tenant() != referrer
+		granted = a.Free() && !a.Referred && tenant != referrer
 		if !granted {
 			return nil
 		}

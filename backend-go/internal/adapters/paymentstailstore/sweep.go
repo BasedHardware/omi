@@ -46,11 +46,10 @@ func (s *Store) Due(ctx context.Context, c apix.Call, now time.Time) ([]string, 
 // retaining the original request lifetime without minting an apix.Call.
 type recipient struct {
 	owner string
-	check func() error
+	docstore.Live
 }
 
 func (r recipient) Tenant() string { return r.owner }
-func (r recipient) Err() error     { return r.check() }
 
 // Reserve rechecks the deadline, plan and deletion marker before marking the call sent.
 func (s *Store) Reserve(ctx context.Context, c apix.Call, uid string, now time.Time) (bool, error) {
@@ -66,7 +65,7 @@ func (s *Store) Reserve(ctx context.Context, c apix.Call, uid string, now time.T
 		return false, err
 	}
 	var send bool
-	err = s.Docs.Fenced(ctx, recipient{uid, c.Err}, uid, func(tx *docstore.Tx) error {
+	err = s.Docs.Fenced(ctx, recipient{owner: uid, Live: c}, uid, func(tx *docstore.Tx) error {
 		send = false
 		var w, r row
 		if _, e := tx.Get(offer, &w); e != nil {

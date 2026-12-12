@@ -57,7 +57,7 @@ func (p Ports) authenticate(in apix.Input, now time.Time, kind string) (apix.Pri
 	return apix.Principal{Tenant: ev.Owner, RateKey: digest(kind, ev.ID)}, nil
 }
 
-func (p Ports) delivery(ctx context.Context, c apix.Call, run func(string) (any, error)) (output, error) {
+func (p Ports) delivery(ctx context.Context, c apix.Call, run func(apix.Call, string) (any, error)) (output, error) {
 	principal := c.Principal()
 	if principal.Class != apix.AuthSignedToken || principal.RateKey == "" || c.Tenant() == "" {
 		return output{}, fail(403, "Forbidden")
@@ -71,7 +71,7 @@ func (p Ports) delivery(ctx context.Context, c apix.Call, run func(string) (any,
 }
 
 func (p Ports) stripeEvent(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-	return p.delivery(ctx, c, func(key string) (any, error) {
+	return p.delivery(ctx, c, func(c apix.Call, key string) (any, error) {
 		var event StripeEvent
 		if json.Unmarshal(in.Body, &event) != nil || event.Type == "" || event.ID == "" || digest("stripeEvent", event.ID) != c.Principal().RateKey {
 			return nil, fail(400, "Invalid payload")
@@ -93,7 +93,7 @@ func (p Ports) stripeEvent(ctx context.Context, c apix.Call, in apix.Input) (out
 }
 
 func (p Ports) connectEvent(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-	return p.delivery(ctx, c, func(_ string) (any, error) {
+	return p.delivery(ctx, c, func(c apix.Call, _ string) (any, error) {
 		var event struct {
 			Type string `json:"type"`
 			Data struct {
@@ -120,7 +120,7 @@ func (p Ports) connectEvent(ctx context.Context, c apix.Call, in apix.Input) (ou
 }
 
 func (p Ports) shopify(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-	return p.delivery(ctx, c, func(key string) (any, error) {
+	return p.delivery(ctx, c, func(c apix.Call, key string) (any, error) {
 		state, err := p.Campaign.Settle(ctx, c, key, in.Body)
 		return object{"state": state}, err
 	})
