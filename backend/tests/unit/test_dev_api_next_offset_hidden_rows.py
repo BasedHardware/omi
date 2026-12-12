@@ -124,27 +124,19 @@ def api(monkeypatch):
     monkeypatch.setenv("OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED", "false")
     store = FakeStore([])
     stubs = {name: AutoMockModule(name) for name in STUBBED_MODULES}
-    stubs["firebase_admin.auth"].InvalidIdTokenError = type(
-        "InvalidIdTokenError", (Exception,), {}
-    )
+    stubs["firebase_admin.auth"].InvalidIdTokenError = type("InvalidIdTokenError", (Exception,), {})
     with stub_modules(stubs):
         from routers import developer
 
         app = FastAPI()
         app.include_router(developer.router)
-        app.dependency_overrides[developer.get_auth_with_conversations_read] = (
-            lambda: SimpleNamespace(
-                uid="owner", app_id="app", key_id="key", scopes=["conversations:read"]
-            )
+        app.dependency_overrides[developer.get_auth_with_conversations_read] = lambda: SimpleNamespace(
+            uid="owner", app_id="app", key_id="key", scopes=["conversations:read"]
         )
-        monkeypatch.setattr(
-            developer, "check_conversation_transcript_read_limit", lambda *a, **k: None
-        )
+        monkeypatch.setattr(developer, "check_conversation_transcript_read_limit", lambda *a, **k: None)
         monkeypatch.setattr(developer, "populate_speaker_names", lambda *a, **k: None)
         monkeypatch.setattr(developer, "populate_folder_names", lambda *a: None)
-        monkeypatch.setattr(
-            developer.conversations_db, "get_conversations_without_photos", store.read
-        )
+        monkeypatch.setattr(developer.conversations_db, "get_conversations_without_photos", store.read)
         yield TestClient(app), store, developer
 
 
