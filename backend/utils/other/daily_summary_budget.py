@@ -1,6 +1,6 @@
 """Bounding primitives for the daily-summary notifications job (#12530).
 
-The daily-summary cron is a Cloud Run Job with a hard 600s task timeout. Two
+The daily-summary cron is a time-limited Cloud Run Job. Two
 unbounded quantities used to make it unsurvivable:
 
 1. **Per-user input.** ``generate_comprehensive_daily_summary`` renders *every*
@@ -8,7 +8,7 @@ unbounded quantities used to make it unsurvivable:
    model context window (observed ~290k tokens against a 272k limit), which
    raised a provider 400 every single day for the same account.
 2. **Job scope.** Every execution restarted the hour groups from the beginning,
-   so whoever sat past the 600s mark was never reached — a silent, permanent
+   so whoever sat past the deadline was never reached — a silent, permanent
    tail loss rather than a visible failure.
 
 This module holds the two bounds, kept out of ``utils/other/notifications.py``
@@ -310,6 +310,7 @@ def admit_cohorts(
 def schedule_cursor(now: datetime, queue: List[DueCohort]) -> dict:
     """One SET commits both admission and progress. Never store selected rows or tokens."""
     return {
+        'version': 2,
         'admitted_utc': now.isoformat(),
         'cohorts': [
             {'cohort_utc': c.at.isoformat(), 'parts': [vars(part) for part in c.parts], 'legacy': c.legacy}

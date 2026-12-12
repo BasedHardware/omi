@@ -64,7 +64,9 @@ task retries and should be compared with Scheduler/audit execution counts.
   cutoff. Each gets one query or eight-user batch per turn. The next turn is
   saved after every batch, including the last batch in a partition. The
   original two-hour age limit applies even when Redis renews the key.
-  Redis outages and persistent overload can still lose work. Check recap
+  An unlocked sweep or failed checkpoint read can serve the current hour
+  without consuming retries or writing the queue. Redis outages and
+  persistent overload can still lose work. Check recap
   generation and delivery receipts independently of job exit status.
 - Rollback to the previous image resumes current-hour selection immediately.
   Its cursor reader ignores the queue and admission fields. It clears or

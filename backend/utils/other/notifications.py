@@ -368,12 +368,8 @@ def _env_int(name: str, default: int) -> int:
 
 
 # --- Budgets for the daily-summary Cloud Run Job (#12530) --------------------
-# The job's Cloud Run task timeout is 600s. Before this, an execution simply ran
-# until SIGKILL: whoever sat past the 600s mark was never reached and never
-# produced an error attributable to them, so their recap silently vanished.
-#
-# The job now runs to its own budget (below the task timeout), checkpoints where
-# it stopped, and reports what it could not serve.
+# End before the next scheduler tick, checkpoint the remaining work and
+# report who was deferred. The platform task timeout is a separate backstop.
 DAILY_SUMMARY_JOB_BUDGET_SECONDS = _env_float('DAILY_SUMMARY_JOB_BUDGET_SECONDS', 480.0)
 # One account cannot own the job. A recap is one LLM call plus Firestore reads;
 # 90s is generous for that and still bounds a wedged provider call.
@@ -539,7 +535,7 @@ async def start_cron_job() -> None:
         # Beside the recap, never ahead of it: the recap starts on time whatever the pass does.
         silent_pass = asyncio.ensure_future(_run_push_passes(acquired))
         try:
-            summary_outcome = await send_daily_summary_notification()
+            summary_outcome = await send_daily_summary_notification(run_locked=acquired)
         finally:
             await silent_pass
         if not summary_outcome.ok:
@@ -596,10 +592,10 @@ async def _run_trial_decline_deferred_push(silent_timed_out: bool) -> None:
         logger.error('trial_decline_deferred_push pass failed error_type=%s', type(error).__name__)
 
 
-async def send_daily_summary_notification() -> DailySummaryCronOutcome:
+async def send_daily_summary_notification(*, run_locked: bool = True) -> DailySummaryCronOutcome:
     """Run the due cohorts, then drain their open-loops passes once."""
     try:
-        return await _send_daily_summary_cohorts()
+        return await _send_daily_summary_cohorts(run_locked=run_locked)
     finally:
         await _drain_open_loops_passes()
 
@@ -703,18 +699,21 @@ class _CohortTurn:
         return ProcessOutcome.ack()
 
 
-async def _send_daily_summary_cohorts() -> DailySummaryCronOutcome:
+async def _send_daily_summary_cohorts(*, run_locked: bool) -> DailySummaryCronOutcome:
     """Give each admitted cohort one batch per turn under a single job deadline."""
     now = datetime.now(pytz.utc)
     deadline = monotonic() + DAILY_SUMMARY_JOB_BUDGET_SECONDS
     key = summary_budget.job_cursor_key()
-    can_checkpoint = True
+    # An unlocked fail-open sweep can serve the current hour under day locks,
+    # but must never race the lock holder on saved retries or queue progress.
+    can_checkpoint = run_locked
+    cursor = None
     try:
-        cursor = await run_blocking(db_executor, summary_budget.read_job_cursor, key, raise_on_error=True)
+        if run_locked:
+            cursor = await run_blocking(db_executor, summary_budget.read_job_cursor, key, raise_on_error=True)
     except Exception:
         # A transient GET failure must not let a later SET wipe an unseen queue.
         can_checkpoint = False
-        cursor = None
         _record_daily_summary_fallback(
             from_mode='resumable_tail', to_mode='full_run', reason='other', outcome='degraded'
         )

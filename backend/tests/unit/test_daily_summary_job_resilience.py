@@ -1,6 +1,6 @@
 """Survivability contract for the daily-summary notifications job (#12530).
 
-The job is a Cloud Run Job with a 600s task timeout serving tens of thousands
+The job is a time-limited Cloud Run Job serving tens of thousands
 of users. Before this contract, an execution that ran out of wall clock was
 killed mid-batch and the next execution restarted at the head, so the users
 after the kill point were never reached on any run and produced no error of
@@ -375,6 +375,23 @@ def test_admission_crash_and_missed_quarter_hour_are_recoverable(after_commit):
         asyncio.run(n.send_daily_summary_notification())
         assert reads == [(['Asia/Kathmandu'], 22)]
         assert _schedule(n)['cohorts'] == []
+
+
+def test_unlocked_sweep_cannot_claim_retries_or_overwrite_the_lock_holders_queue():
+    with _loaded_job() as (n, db, redis, _fallbacks):
+        now = datetime(2026, 10, 3, 23, tzinfo=timezone.utc)
+        _fixed_clock(n, now)
+        n._get_timezones_grouped_by_hour = lambda at: {at.hour: ['UTC']}
+        saved = n.summary_budget.make_cursor(22, 'uid-00', now - timedelta(minutes=15))
+        saved.update(retry_only=True, retry_recipients={'uid-00': True})
+        n.summary_budget.write_job_cursor(n.summary_budget.job_cursor_key(), saved)
+        before = redis.store.copy()
+        db.get_users_for_daily_summary_indexed = lambda *_args: _users(1)
+        attempts = []
+        n._send_summary_notification = lambda user: attempts.append(user[3:6])
+        assert asyncio.run(n.send_daily_summary_notification(run_locked=False)).ok
+        assert attempts == [(now, False, False)]
+        assert redis.store == before
 
 
 def test_transient_cursor_read_failure_cannot_overwrite_the_saved_tail(monkeypatch):
