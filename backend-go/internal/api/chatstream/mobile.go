@@ -21,19 +21,24 @@ const (
 type answer struct {
 	strings.Builder
 	pending     string
+	tail        strings.Builder
+	lineDone    bool
 	hidden, nps bool
 }
 
 // Keep a possible split delimiter out of the mobile transcript.
 func (a *answer) visible(text string) string {
 	if a.hidden {
+		a.capture(text)
 		return ""
 	}
 	text = a.pending + text
-	visible, _, found := strings.Cut(text, delimiter)
+	visible, tail, found := strings.Cut(text, delimiter)
 	a.hidden = found
 	a.pending = ""
-	if !found {
+	if found {
+		a.capture(tail)
+	} else {
 		for i := min(len(text), len(delimiter)-1); i > 0; i-- {
 			if strings.HasSuffix(text, delimiter[:i]) {
 				a.pending = delimiter[:i]
@@ -85,9 +90,7 @@ func (p Ports) mobile(ctx context.Context, call apix.Call, t Turn, s *stream) er
 		if writeErr := s.frame("data", a.pending); writeErr != nil {
 			return writeErr
 		}
-		if len(a.pending) < 2 {
-			_, _ = a.WriteString(a.pending)
-		}
+		_, _ = a.WriteString(a.pending)
 	}
 	text := a.String()
 	if a.hidden {
@@ -103,6 +106,9 @@ func (p Ports) mobile(ctx context.Context, call apix.Call, t Turn, s *stream) er
 		}
 	}
 	reply := Reply{ID: p.ID(), Text: text, AppID: t.AppID, SessionID: t.SessionID, CreatedAt: p.Clock.Now().UTC().Truncate(time.Microsecond)}
+	if err == nil && a.hidden {
+		reply.FollowUp = a.question()
+	}
 	saveErr := p.Messages.SaveReply(ctx, call, reply)
 	if ctx.Err() != nil {
 		return ctx.Err()

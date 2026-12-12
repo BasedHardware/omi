@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -45,14 +46,26 @@ func TestStreamReplyHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	var r struct {
-		ID   string `json:"id"`
-		Text string `json:"text"`
-		App  string `json:"app_id"`
+		ID     string `json:"id"`
+		Text   string `json:"text"`
+		Blocks []any  `json:"content_blocks"`
+		App    string `json:"app_id"`
 	}
 	if err = json.Unmarshal(payload, &r); err != nil || r.ID != "logical" || r.Text != "private answer" || r.App != "app" {
 		t.Fatalf("reply %s %v", payload, err)
 	}
 	row := get(t, b, "/messages/doc-key")
+	want := map[string]any{"type": "followUp", "id": "logical:followup", "text": "Who joined next?"}
+	for _, value := range []any{r.Blocks, row["content_blocks"]} {
+		blocks, valid := value.([]any)
+		if !valid || len(blocks) != 1 {
+			t.Fatalf("unexpected blocks %v", value)
+		}
+		block, valid := blocks[0].(map[string]any)
+		if !valid || !maps.Equal(block, want) {
+			t.Fatalf("unexpected block %v", blocks[0])
+		}
+	}
 	if row["text"] == r.Text || row["id"] != r.ID || row["plugin_id"] != "app" || row["data_protection_level"] != "enhanced" {
 		t.Fatal("invalid stored reply")
 	}
@@ -69,7 +82,7 @@ func TestStreamReplyHistory(t *testing.T) {
 type replyModel struct{}
 
 func (replyModel) Stream(_ context.Context, _ apix.Call, _ chatstream.Turn, emit func(chatstream.Delta) error) (chatstream.Completion, error) {
-	return chatstream.Completion{}, emit(chatstream.Delta{Text: "private answer"})
+	return chatstream.Completion{}, emit(chatstream.Delta{Text: "private answer<<<FOLLOWUP>>> Who joined next?"})
 }
 func (replyModel) Execute(context.Context, apix.Call, chatstream.ToolCall, chatstream.DeviceDispatch) (string, error) {
 	return "", errors.New("unexpected tool")

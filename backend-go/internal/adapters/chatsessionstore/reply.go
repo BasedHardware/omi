@@ -64,7 +64,7 @@ func (s *Store) SaveReply(ctx context.Context, call apix.Call, r chatstream.Repl
 			"id": r.ID, "text": text, "sender": "ai", "type": "text", "created_at": r.CreatedAt,
 			"data_protection_level": level, "app_id": app, "plugin_id": app, "chat_session_id": session,
 			"session_id": nil, "reported": false, "from_external_integration": false,
-			"files_id": []string{}, "memories_id": []string{}, "content_blocks": []any{}, "rating": nil,
+			"files_id": []string{}, "memories_id": []string{}, "content_blocks": r.ContentBlocks(), "rating": nil,
 		})
 	}))
 }

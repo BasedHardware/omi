@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -52,6 +53,25 @@ type Turn struct {
 
 // DesktopRequest keeps structured content and client tool definitions intact.
 type DesktopRequest struct {
+	RequestID           string          `json:"-"`
+	FrequencyPenalty    json.RawMessage `json:"frequency_penalty,omitempty"`
+	LogitBias           json.RawMessage `json:"logit_bias,omitempty"`
+	Logprobs            json.RawMessage `json:"logprobs,omitempty"`
+	MaxCompletionTokens json.RawMessage `json:"max_completion_tokens,omitempty"`
+	Metadata            json.RawMessage `json:"metadata,omitempty"`
+	N                   json.RawMessage `json:"n,omitempty"`
+	PresencePenalty     json.RawMessage `json:"presence_penalty,omitempty"`
+	PromptCacheKey      json.RawMessage `json:"prompt_cache_key,omitempty"`
+	PromptCacheOptions  json.RawMessage `json:"prompt_cache_options,omitempty"`
+	ResponseFormat      json.RawMessage `json:"response_format,omitempty"`
+	Seed                json.RawMessage `json:"seed,omitempty"`
+	ServiceTier         json.RawMessage `json:"service_tier,omitempty"`
+	Stop                json.RawMessage `json:"stop,omitempty"`
+	StreamOptions       json.RawMessage `json:"stream_options,omitempty"`
+	TopLogprobs         json.RawMessage `json:"top_logprobs,omitempty"`
+	TopP                json.RawMessage `json:"top_p,omitempty"`
+	User                json.RawMessage `json:"user,omitempty"`
+
 	Model       string            `json:"model"`
 	Messages    []json.RawMessage `json:"messages"`
 	Tools       []json.RawMessage `json:"tools"`
@@ -92,6 +112,7 @@ type Usage struct{ Prompt, Completion int }
 // Reply is the logical message, independent of its storage document ID.
 type Reply struct {
 	ID, Text, SessionID string
+	FollowUp            string
 	AppID               *string
 	CreatedAt           time.Time
 }
@@ -107,9 +128,10 @@ func Unit(p Ports) (apix.Unit, error) {
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainChat,
 		RateLimit: apix.RateLimit{Name: "chat:send_message", Subject: apix.SubjectUID, Max: 120, Window: time.Hour, Outage: apix.OutageAllow}}
 	desktop := mobile
-	desktop.MaxBodyBytes = 8 << 20
+	desktop.MaxBodyBytes = 16 << 20
+	desktop.Headers = []string{contractHeader, "X-Omi-Request-Id"}
 	desktop.RateLimit = apix.RateLimit{Name: "desktop_chat", Subject: apix.SubjectUID, Max: 120, Window: time.Minute, Outage: apix.OutageRefuse}
-	return apix.Unit{Name: "chatstream", Reasons: []apix.Reason{"chat_session_missing", "chat_history_gated", "chat_store_failed", "chat_generation_failed"}, Routes: []apix.Route{
+	return apix.Unit{Name: "chatstream", Reasons: []apix.Reason{"chat_contract_unsupported", "chat_session_missing", "chat_history_gated", "chat_store_failed", "chat_generation_failed"}, Routes: []apix.Route{
 		{Method: "POST", Pattern: "/v2/messages", Policy: mobile, Handle: apix.Typed(decodeMobile, p.prepare, output)},
 		{Method: "POST", Pattern: "/v2/chat/completions", Policy: desktop, Handle: apix.Typed(decodeDesktop, p.prepare, output)},
 	}}, nil
@@ -143,11 +165,25 @@ func optional(s string) *string {
 	return &s
 }
 
+const contractHeader = "X-Omi-Chat-Contract-Version"
+
 func decodeDesktop(in apix.Input) (Turn, *apix.Error) {
-	var d DesktopRequest
-	if json.Unmarshal(in.Body, &d) != nil || !d.Stream || len(d.Messages) == 0 || d.Model == "" {
-		return Turn{}, apix.Invalid(apix.Issue{Type: "value_error", Loc: []any{"body"}, Msg: "Expected streaming completion with model and messages"})
+	if versions := in.HeaderValues(contractHeader); len(versions) > 1 || (len(versions) == 1 && versions[0] != "1") {
+		return Turn{}, &apix.Error{Status: 426, Reason: "chat_contract_unsupported", Detail: "Unsupported chat contract version"}
 	}
+	var d DesktopRequest
+	// An omitted model leaves the pointer intact. An explicit null is invalid.
+	body := struct {
+		*DesktopRequest
+		Model *string `json:"model"`
+	}{&d, &d.Model}
+	if json.Unmarshal(in.Body, &body) != nil || body.Model == nil || !d.Stream || len(d.Messages) == 0 {
+		return Turn{}, apix.Invalid(apix.Issue{Type: "value_error", Loc: []any{"body"}, Msg: "Expected streaming completion with messages"})
+	}
+	if strings.TrimSpace(d.Model) == "" {
+		d.Model = "omi:auto:chat-agent"
+	}
+	d.RequestID = in.Header("X-Omi-Request-Id")
 	return Turn{Desktop: &d}, nil
 }
 
@@ -162,6 +198,11 @@ func (p Ports) prepare(ctx context.Context, call apix.Call, t Turn) (apix.Output
 	headers := map[string]string{"Content-Type": "text/event-stream; charset=utf-8"}
 	if t.Desktop != nil {
 		headers["Cache-Control"] = "no-cache"
+		headers[contractHeader] = "1"
+		if t.Desktop.RequestID == "" {
+			t.Desktop.RequestID = p.ID()
+		}
+		headers["X-Request-Id"] = t.Desktop.RequestID
 	}
 	return apix.Output{Header: headers, StreamWithCall: func(ctx context.Context, live apix.Call, w apix.StreamWriter) error {
 		s := &stream{check: ctx.Err, w: w}
