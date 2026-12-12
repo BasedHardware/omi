@@ -15,19 +15,27 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	jobs           *queue.Store
+	mode           SelectionMode
+	secret         string
+	cursorKey      string
+	unsubscribe    []byte
 	docs, flagDocs *docstore.Store
 	redis          *redisx.Client
 	metrics        *prometheus.Registry
@@ -38,6 +46,9 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	if b.jobs != nil {
+		b.jobs.Close()
+	}
 	if b.github != nil {
 		b.github.Close()
 	}
@@ -64,28 +75,15 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 }
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
-	if _, err := reg.resolve(opt.mode, opt.names); err != nil {
+	selected, err := reg.resolve(opt.mode, opt.names)
+	if err != nil {
 		return nil, err
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
-	var err error
-	needsDocs := slices.Contains(opt.names, "edge") || slices.Contains(opt.names, "updates") || slices.Contains(opt.names, "appscatalog")
-	if needsDocs || slices.Contains(opt.names, "desktop") {
-		host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-		if host == "" || port == "" {
-			return nil, errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
-		}
-		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
-		if err != nil {
-			return nil, err
-		}
-	}
-	if needsDocs {
-		if err = b.openDocs(startup, auth, opt.names); err != nil {
-			return nil, err
-		}
+	if err = b.openSelected(startup, opt, selected, auth); err != nil {
+		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
 	salt := make([]byte, 32)
@@ -106,7 +104,77 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	return server, nil
 }
 
+func (b *batch) configure(opts options) error {
+	for _, name := range opts.names {
+		switch name {
+		case "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+			b.secret = os.Getenv("ENCRYPTION_SECRET")
+			if err := crypt.Check(b.secret); err != nil {
+				return err
+			}
+		case "insights":
+			b.cursorKey = rand.Text()
+		case "telemetry":
+			if opts.mode == ModeFull {
+				b.unsubscribe = []byte(os.Getenv("LIFECYCLE_EMAIL_SIGNING_SECRET"))
+			}
+		}
+	}
+	return nil
+}
+
+func (b *batch) openSelected(startup context.Context, opt options, selected registry, auth apix.Authenticators) error {
+	var err error
+	b.mode = opt.mode
+	needsDocs := slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsDocs })
+	if err = b.configure(opt); err != nil {
+		return err
+	}
+	if opt.mode == ModeFull && slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Mode == ModeFull }) && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+		return errors.New("full write units require the loopback Firestore emulator")
+	}
+	if slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis }) {
+		host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
+		if host == "" || port == "" {
+			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
+		}
+		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
+		if err != nil {
+			return err
+		}
+	}
+	if needsDocs {
+		if err = b.openDocs(startup, auth, opt.names); err != nil {
+			return err
+		}
+	}
+	if opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
+		return b.openQueue(startup)
+	}
+	return nil
+}
+
+func (b *batch) openQueue(startup context.Context) error {
+	var err error
+	url := os.Getenv("APID_DATABASE_URL")
+	if url == "" {
+		return errors.New("APID_DATABASE_URL required for full action-items")
+	}
+	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
+		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
+	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
+	if err != nil {
+		return errors.New("cannot open action-item queue")
+	}
+	return nil
+}
+
 func (b *batch) readiness(server *apix.Server) error {
+	if b.jobs != nil {
+		if err := server.AddReadiness("postgres", b.jobs.Ping); err != nil {
+			return err
+		}
+	}
 	if b.redis != nil {
 		if err := server.AddReadiness("redis", func(ctx context.Context) error {
 			v, e := b.redis.Do(ctx, "PING")

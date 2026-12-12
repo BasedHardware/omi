@@ -22,7 +22,7 @@ import (
 )
 
 func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...string) UnitDescriptor {
-	d := UnitDescriptor{Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
+	d := UnitDescriptor{needsDocs: u.Name != "desktop", needsRedis: true, Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
 	for _, path := range cached {
 		d.CacheReads[RouteKey{"GET", path}] = true
 	}

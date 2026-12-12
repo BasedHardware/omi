@@ -129,7 +129,7 @@ func authClassOf(mechanism string) (class apix.AuthClass, ok bool) {
 		return apix.AuthMCPOAuth, true
 	case "service_oidc", "google_compute_identity_token":
 		return apix.AuthInternalOIDC, true
-	case "webhook_signature", "plugin_capability", "beta_promotion_token", "codemagic_submission_token",
+	case "lifecycle_email_token", "webhook_signature", "plugin_capability", "beta_promotion_token", "codemagic_submission_token",
 		"desktop_preview_publish_key":
 		return apix.AuthSignedToken, true
 	}
@@ -267,6 +267,22 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 		entry, listed := manifest[key]
 		if !listed {
 			note("%s: policy first stated in Go (no entry in %s)", key, manifestPath)
+		}
+		// Python describes the HTTP entry point. Go verifies the unsubscribe
+		// token before admission and charges telemetry by UID inside the unit.
+		// Require both representations on these routes, including the stricter
+		// Go auth class and the unit-owned limiter (no second shell charge).
+		switch key {
+		case "POST /email/unsubscribe":
+			if !slices.Equal(entry.mechanisms, []string{"public"}) || !slices.Equal(route.Policy.Auth, []apix.AuthClass{apix.AuthSignedToken}) {
+				problems = append(problems, key+": expected a public link with signed-token admission")
+			}
+			entry.mechanisms = []string{"lifecycle_email_token"}
+		case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet":
+			if entry.rateSubject != "uid" {
+				problems = append(problems, key+": expected UID accounting")
+			}
+			entry.rateSubject = string(apix.SubjectCustom)
 		}
 		for _, difference := range differences(route.Policy, entry) {
 			problems = append(problems, key+": "+difference)

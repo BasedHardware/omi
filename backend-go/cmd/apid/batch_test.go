@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
@@ -172,7 +173,12 @@ func TestBatchHTTP(t *testing.T) {
 
 func startBatch(t *testing.T, b *batch) (net.Addr, net.Addr) {
 	t.Helper()
-	opt, err := parseArgs([]string{"--mode=read-only", batchUnits, "--listen=127.0.0.1:0", "--ops-listen=127.0.0.1:0"})
+	return startSelected(t, b, "read-only", batchUnits)
+}
+
+func startSelected(t *testing.T, b *batch, mode, units string) (net.Addr, net.Addr) {
+	t.Helper()
+	opt, err := parseArgs([]string{"--mode=" + mode, units, "--listen=127.0.0.1:0", "--ops-listen=127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,4 +208,44 @@ func startBatch(t *testing.T, b *batch) (net.Addr, net.Addr) {
 		t.Fatal("listeners unavailable")
 	}
 	return nil, nil
+}
+
+func TestCombinedHTTP(t *testing.T) {
+	bench := docstoretest.Open(t)
+	redis := redistest.Config(t, os.Getenv)
+	host, port, err := net.SplitHostPort(redis.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REDIS_DB_HOST", host)
+	t.Setenv("REDIS_DB_PORT", port)
+	t.Setenv("REDIS_DB_PASSWORD", redis.Password)
+	t.Setenv("FIRESTORE_PROJECT", strings.Split(bench.Raw.Doc("test/doc").Path, "/")[1])
+	t.Setenv("ENCRYPTION_SECRET", strings.Repeat("x", 32))
+	for _, mode := range []string{"read-only", "all"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "all" {
+				t.Setenv("APID_DATABASE_URL", pgtest.New(t))
+			} else {
+				t.Setenv("APID_DATABASE_URL", "invalid")
+			}
+			var names []string
+			for _, d := range registeredUnits() {
+				if mode == "all" || d.Mode == ModeReadOnly || d.Reads != nil {
+					names = append(names, d.Declaration.Name)
+				}
+			}
+			api, ops := startSelected(t, &batch{}, mode, "--allowlist="+strings.Join(names, ","))
+			client := &http.Client{Timeout: 5 * time.Second}
+			defer client.CloseIdleConnections()
+			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)
+			base := "http://" + api.String()
+			apidRequest(t, client, "GET", base+"/v1/candidates/control", "", 401)
+			want := 401
+			if mode == "read-only" {
+				want = 404
+			}
+			apidRequest(t, client, "POST", base+"/v1/candidates/example/reject", "", want)
+		})
+	}
 }

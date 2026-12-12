@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run from backend-go. Pass Docker build options (for example a build_ca secret) as arguments.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+reads=action-items,appscatalog,chat-sessions,conversations,desktop,edge,entitlements,folders,goals,insights,memories,review,screen-frames,staged-tasks,telemetry,updates,user-content,users
+docker build "$@" -f Dockerfile.apid --iidfile "$work/image" .
+image=$(cat "$work/image")
+test "$(docker image inspect -f '{{.Config.User}}' "$image")" = 65532:65532
+compare_manifest() {
+    local name=$1
+    shift
+    go run ./cmd/apid --dump-routes "$@" >"$work/$name.json"
+    docker run --rm --network none --read-only --user 65532:65532 "$image" \
+        --dump-routes "$@" >"$work/$name.docker"
+    cmp "$work/$name.json" "$work/$name.docker"
+    sha256sum "$work/$name.json"
+}
+compare_manifest all --mode=all
+compare_manifest inventory --mode=read-only
+compare_manifest selected --mode=read-only --allowlist="$reads"
+python3 - "$work" "$reads" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+all_routes, inventory, selected = [
+    json.loads((root / f"{name}.json").read_bytes())
+    for name in ("all", "inventory", "selected")
+]
+assert len(all_routes) == len(inventory) == 258
+assert len({row["unit"] for row in inventory}) == 23
+assert len({(row["method"], row["path"]) for row in inventory}) == 258
+assert inventory == sorted(inventory, key=lambda r: (r["unit"], r["method"], r["path"]))
+assert all_routes == [dict(row, mountable_in_mode=True) for row in inventory]
+names = set(sys.argv[2].split(","))
+assert selected == [r for r in inventory if r["unit"] in names]
+mounted = [r for r in inventory if r["mountable_in_mode"]]
+assert len(mounted) == 110
+assert {r["unit"] for r in mounted} == names
+assert mounted == [r for r in inventory if r["effect"] in ("pure_read", "read_with_cache")]
+print("23 units, 258 unique routes, 110 reads across 18 units, 3 byte-identical dumps")
+PY

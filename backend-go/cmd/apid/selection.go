@@ -38,6 +38,9 @@ type Binding struct {
 type UnitDescriptor struct {
 	Declaration apix.Unit
 	Mode        SelectionMode
+	Reads       *UnitDescriptor
+	needsDocs   bool
+	needsRedis  bool
 	CacheReads  map[RouteKey]bool
 	Build       func(*batch) (map[RouteKey]Binding, error)
 }
@@ -58,6 +61,25 @@ func registeredUnits() registry {
 			"/v1/apps", "/v2/apps", "/v2/apps/capability/{capability_id}/grouped", "/v2/apps/search",
 			"/v1/approved-apps", "/v1/apps/popular", "/v1/apps/{app_id}"),
 		readUnit(desktop.Declaration(), (*batch).desktop),
+		reads((*batch).entitlements),
+		reads((*batch).memories),
+		reads((*batch).review),
+		mixed((*batch).actionItems),
+		mixed((*batch).chats, "/v2/desktop/messages", "/v2/desktop/messages/reconcile"),
+		mixed((*batch).conversations),
+		mixed((*batch).folders),
+		mixed((*batch).goals),
+		mixed((*batch).insights),
+		mixed((*batch).frames, "/v1/conversations/{conversation_id}/shared/screenshots"),
+		mixed((*batch).tasks, "/v1/staged-tasks"),
+		mixed((*batch).telemetry),
+		mixed((*batch).content),
+		mixed((*batch).users, "/v1/users/language", "/v1/users/transcription-preferences"),
+		full((*batch).sessions),
+		full((*batch).phone),
+		full((*batch).pilot),
+		full((*batch).notifications),
+		full((*batch).workstreams),
 	}
 }
 
@@ -66,6 +88,9 @@ func (d UnitDescriptor) approveCache(method, pattern string) bool {
 }
 
 func (d UnitDescriptor) readOnly(r apix.Route) bool {
+	if d.Reads != nil {
+		return d.Reads.readOnly(r)
+	}
 	return d.Mode == ModeReadOnly && r.AllowsReadOnly(d.approveCache)
 }
 
@@ -116,6 +141,9 @@ func (reg registry) resolve(mode SelectionMode, names []string) (registry, error
 			return nil, errors.New("unknown or repeated unit in allowlist")
 		}
 		delete(byName, name)
+		if mode == ModeReadOnly && d.Reads != nil {
+			d = *d.Reads
+		}
 		if err := d.validate(mode, routes); err != nil {
 			return nil, err
 		}
