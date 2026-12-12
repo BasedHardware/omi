@@ -6,6 +6,14 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 from utils.conversations.datetime_utils import coerce_utc_datetime
 
 
+def event_start_utc(event: Dict[str, Any]) -> Optional[datetime]:
+    """Read the start independently of the end for calendar ordering and deduplication."""
+    start = event.get('start')
+    if not isinstance(start, dict):
+        return None
+    return coerce_utc_datetime(start.get('dateTime') or start.get('date'))
+
+
 def parse_event_times(event: Dict[str, Any]) -> Tuple[Optional[datetime], Optional[datetime]]:
     """Parse start and end times from a Google Calendar event dict.
 

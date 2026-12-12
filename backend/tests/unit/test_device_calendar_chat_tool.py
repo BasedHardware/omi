@@ -303,6 +303,23 @@ def test_google_and_device_merge_without_duplicates(calendar_tools, store):
     assert "Calendar Events (3 found, soonest first):" in result
 
 
+def test_malformed_google_start_survives_device_calendar_merge(calendar_tools, store):
+    _google_connected(calendar_tools, [])
+
+    async def google_response(*args, **kwargs):
+        return {'items': [{'id': 'broken', 'summary': 'Missing start', 'start': 123, 'end': {}}]}
+
+    calendar_tools.google_api_request = google_response
+    store.integrations['device_calendar'] = {'connected': True}
+    store.meetings = [_meeting('Dentist', _hour(6), source='android_calendar')]
+
+    result = _run(calendar_tools)
+
+    assert 'Calendar Events (2 found, soonest first)' in result
+    assert 'unknown time' in result.split('Missing start', 1)[1]
+    assert 'Dentist' in result
+
+
 def test_google_only_output_unchanged_without_device_calendar(calendar_tools, store):
     events = [_google_event('Standup', _hour(3)), _google_event('Board meeting', _hour(30))]
     _google_connected(calendar_tools, events)
