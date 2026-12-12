@@ -13,6 +13,10 @@ operation and takes no legal-hold gate.
 | Fingerprints, thresholds, smoothing, bucket pruning, max merge and firing gauges follow Python | `TestPythonGoldenVectors` |
 | Redis keys, record shape and expiration match Python. A stale snapshot cannot clobber a newer one | `TestRedisPythonKeyspaceAndTTLs`, `TestRedisConcurrentSnapshotRejectsLostUpdate`, `TestRedisMultiBatch` |
 | Redis failure produces a retry with a closed cause and no firings in the receipt | `TestStoreFailuresMapToDeclaredCauses` |
+| Queue cancellation, lease loss and classified errors retain their identity through both adapters | `TestQueueInterruptions`, `TestRedisCommandIdentity`, `TestAdaptersCheckGuardBeforeIO` |
+| Invalid configuration and ticks return `ErrInvalid`. Tenant rejection preserves `queue.ErrErased` | `TestInvalidInputs`, `TestAdmissionErrors` |
+| A failed page retains partial counts. Unknown stops fail closed and inconsistent receipts cannot publish metrics | `TestLoggingFailure`, `TestInvalidStopFailsClosed`, `TestStoredRejectsInvalidClasses` |
+| A malformed Redis reply or commit deadline cannot produce a firing | `TestRedisInvalidReply`, `TestCommitDeadlineRetriesWithoutFirings` |
 
 Run from `backend-go` with `./scripts/with-postgres.sh ./scripts/with-redis.sh go test -race -count=1 -v ./internal/errclassmaint/...`.
 The Python oracle uses the checked-out sentinel, baseline and fingerprint modules with local

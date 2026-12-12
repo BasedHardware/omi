@@ -78,10 +78,10 @@ func loggingTime(at time.Time) string {
 }
 
 // Read returns the bounded pass, including entries examined before a failed page.
-func (r *LoggingReader) Read(ctx context.Context, g queue.Guarded, q Query) LogRead {
-	if q.Pages < 1 || q.Pages > rules.MaxEntries/rules.MaxPage ||
+func (r *LoggingReader) Read(ctx context.Context, g queue.Guarded, q Query) (LogRead, error) {
+	if q.Pass != MainPass && q.Pass != WarningPass || q.Pages < 1 || q.Pages > rules.MaxEntries/rules.MaxPage ||
 		q.Examine < 1 || q.Examine > rules.MaxEntries || q.Limit < 1 || q.Limit > rules.MaxPage {
-		return LogRead{Stop: StopRead}
+		return LogRead{Stop: StopRead}, nil
 	}
 	request := logRequest{
 		ResourceNames: []string{"projects/" + r.project}, Filter: loggingFilter(q),
@@ -90,45 +90,58 @@ func (r *LoggingReader) Read(ctx context.Context, g queue.Guarded, q Query) LogR
 	var read LogRead
 	for range q.Pages {
 		request.PageSize = min(q.Limit, q.Examine-len(read.Entries))
-		page, stop := r.page(ctx, g, request)
+		page, stop, err := r.page(ctx, g, request)
+		if err != nil {
+			return read, err
+		}
 		if stop != "" {
 			read.Stop = stop
-			return read
+			return read, nil
 		}
 		remaining := q.Examine - len(read.Entries)
 		read.Entries = append(read.Entries, page.Entries[:min(remaining, len(page.Entries))]...)
 		if len(page.Entries) > remaining || len(read.Entries) == q.Examine && page.NextToken != "" {
 			read.Stop = StopEntries
-			return read
+			return read, nil
 		}
 		if page.NextToken == "" {
-			return read
+			return read, nil
 		}
 		request.PageToken = page.NextToken
 	}
 	read.Stop = StopPages
-	return read
+	return read, nil
 }
 
-func (r *LoggingReader) page(ctx context.Context, g queue.Guarded, request logRequest) (logPage, Stop) {
+func (r *LoggingReader) page(ctx context.Context, g queue.Guarded, request logRequest) (logPage, Stop, error) {
 	if err := g.Err(); err != nil {
-		return logPage{}, StopRead
+		return logPage{}, "", err
+	}
+	if err := ctx.Err(); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return logPage{}, StopDeadline, nil
+		}
+		return logPage{}, "", err
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
-		return logPage{}, StopRead
+		return logPage{}, StopRead, nil
 	}
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	status, raw, err := r.post(call, g, body)
-	var page logPage
+	var page *logPage
 	switch {
+	case errors.Is(call.Err(), context.Canceled):
+		return logPage{}, "", call.Err()
+	case interruptsJob(err):
+		return logPage{}, "", err
 	case status == 403:
-		return page, StopPermission
-	case errors.Is(call.Err(), context.DeadlineExceeded):
-		return page, StopDeadline
-	case err != nil || status != 200 || json.Unmarshal(raw, &page) != nil:
-		return logPage{}, StopRead
+		return logPage{}, StopPermission, nil
+	case errors.Is(call.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return logPage{}, StopDeadline, nil
+	case err != nil || status != 200 || json.Unmarshal(raw, &page) != nil || page == nil:
+		return logPage{}, StopRead, nil
 	}
-	return page, ""
+	return *page, "", nil
 }

@@ -17,7 +17,9 @@ import (
 
 type logStub func(context.Context, queue.Guarded, Query) LogRead
 
-func (f logStub) Read(ctx context.Context, g queue.Guarded, q Query) LogRead { return f(ctx, g, q) }
+func (f logStub) Read(ctx context.Context, g queue.Guarded, q Query) (LogRead, error) {
+	return f(ctx, g, q), nil
+}
 
 type baselineStub struct {
 	loads atomic.Int32

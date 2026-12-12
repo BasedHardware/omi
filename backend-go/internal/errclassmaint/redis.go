@@ -74,6 +74,28 @@ func evalArgs(script string, fields []string) []string {
 
 var errBaseline = errors.New("errclassmaint: Redis baseline unavailable or changed")
 
+// Keep the command cause inspectable without including remote text in Error.
+type baselineError struct{ cause error }
+
+func (e *baselineError) Error() string        { return errBaseline.Error() }
+func (e *baselineError) Unwrap() error        { return e.cause }
+func (e *baselineError) Is(target error) bool { return target == errBaseline }
+
+func (r *RedisBaseline) run(ctx context.Context, g queue.Guarded, args []string, ops *int) ([]string, error) {
+	if err := g.Err(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	*ops++
+	values, err := r.command(ctx, g, args...)
+	if err != nil {
+		return nil, &baselineError{cause: err}
+	}
+	return values, nil
+}
+
 // Load takes a bounded snapshot of the observed classes from the Python keyspace.
 func (r *RedisBaseline) Load(ctx context.Context, g queue.Guarded, fields []string) (Snapshot, int, error) {
 	snapshot := Snapshot{
@@ -84,9 +106,11 @@ func (r *RedisBaseline) Load(ctx context.Context, g queue.Guarded, fields []stri
 	for offset := 0; offset < len(fields); offset += redisBatch {
 		batch := fields[offset:min(offset+redisBatch, len(fields))]
 		args := append(evalArgs(loadScript, batch), batch...)
-		ops++
-		values, err := r.command(ctx, g, args...)
-		if err != nil || len(values) != 2*len(batch) {
+		values, err := r.run(ctx, g, args, &ops)
+		if err != nil {
+			return Snapshot{}, ops, err
+		}
+		if len(values) != 2*len(batch) {
 			return Snapshot{}, ops, errBaseline
 		}
 		if err := decodeSnapshot(&snapshot, batch, values); err != nil {
@@ -103,11 +127,11 @@ func decodeSnapshot(s *Snapshot, fields, values []string) error {
 			return errBaseline
 		}
 		if raw != "" {
-			var record rules.Record
-			if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			var record *rules.Record
+			if err := json.Unmarshal([]byte(raw), &record); err != nil || record == nil {
 				return errBaseline
 			}
-			s.Baseline.Records[field] = record
+			s.Baseline.Records[field] = *record
 		}
 		s.Baseline.Alerted[field] = exists == "1"
 	}
@@ -128,9 +152,11 @@ func (r *RedisBaseline) Commit(ctx context.Context, g queue.Guarded, s Snapshot,
 		if err != nil {
 			return ops, err
 		}
-		ops++
-		values, err := r.command(ctx, g, args...)
-		if err != nil || len(values) != 1 || values[0] != "ok" {
+		values, err := r.run(ctx, g, args, &ops)
+		if err != nil {
+			return ops, err
+		}
+		if len(values) != 1 || values[0] != "ok" {
 			return ops, errBaseline
 		}
 	}

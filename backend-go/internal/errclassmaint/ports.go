@@ -23,7 +23,7 @@ const (
 	WarningPass Pass = "warning"
 )
 
-// Query bounds one pass. Each request is no larger than Limit; Examine and Pages
+// Query bounds one pass. Each request is no larger than Limit. Examine and Pages
 // cap the entire pass, including pages that contain only a continuation token.
 type Query struct {
 	Start, End            time.Time
@@ -37,9 +37,10 @@ type LogRead struct {
 	Stop    Stop
 }
 
-// LogReader performs a bounded ascending read for one pass.
+// LogReader performs a bounded ascending read for one pass. Read returns a stop for a failed window
+// and an error when queue control flow must interrupt the job.
 type LogReader interface {
-	Read(context.Context, queue.Guarded, Query) LogRead
+	Read(context.Context, queue.Guarded, Query) (LogRead, error)
 }
 
 // Snapshot carries parsed Redis state and the opaque comparison values used by Commit.

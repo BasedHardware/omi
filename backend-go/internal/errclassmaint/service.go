@@ -3,6 +3,7 @@ package errclassmaint
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -62,19 +63,22 @@ func (s *Service) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	if err != nil {
 		return queue.FromError(err, CauseStepFailed)
 	}
-	var baselineErr error
+	retryBaseline := false
 	if receipt.Outcome == SweepOK {
-		baselineErr = s.evaluate(attempt, r, entries, &receipt)
-		if baselineErr != nil {
-			receipt.Outcome = SweepError
+		if err = s.evaluate(attempt, r, entries, &receipt); err != nil {
+			return queue.FromError(err, CauseStepFailed)
 		}
+		retryBaseline = receipt.Outcome == SweepError
+	}
+	if ctx.Err() != nil {
+		return queue.FromError(ctx.Err(), CauseStepFailed)
 	}
 	receipt.FinishedAt = s.clock.Now().UTC()
 	checkpoint, err := json.Marshal(receipt)
 	if err != nil {
 		return queue.Fail(CauseStepFailed)
 	}
-	if baselineErr == nil {
+	if !retryBaseline {
 		return queue.DoneAt(StepSwept, checkpoint)
 	}
 	if err := r.Save(ctx, StepSweep, checkpoint); err != nil {
@@ -93,15 +97,25 @@ func (s *Service) read(ctx context.Context, r *queue.Run, receipt *Receipt) ([]E
 		read := LogRead{Stop: StopDeadline}
 		if ctx.Err() == nil {
 			err := r.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-				read = s.logs.Read(ctx, g, Query{
+				var readErr error
+				read, readErr = s.logs.Read(ctx, g, Query{
 					Start: start, End: end, Pass: pass,
 					Limit: s.config.Limit, Examine: s.config.Examine, Pages: s.config.pages(),
 				})
-				return nil
+				return readErr
 			})
-			if err != nil && ctx.Err() == nil {
+			if err != nil {
 				return nil, err
 			}
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, ctx.Err()
+		}
+		if read.Stop == "" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			read.Stop = StopDeadline
+		}
+		if !read.Stop.valid() {
+			read.Stop = StopRead
 		}
 		receipt.Passes[pass] = PassReceipt{Examined: len(read.Entries), Exhausted: read.Stop == "", Stop: read.Stop}
 		receipt.Outcome = sweepOutcome(receipt.Outcome, read.Stop)
@@ -116,6 +130,8 @@ func sweepOutcome(current SweepOutcome, stop Stop) SweepOutcome {
 	switch stop {
 	case StopPermission:
 		return SweepDenied
+	case "":
+		return current
 	case StopRead, StopDeadline:
 		if current != SweepDenied {
 			return SweepError
@@ -128,6 +144,12 @@ func sweepOutcome(current SweepOutcome, stop Stop) SweepOutcome {
 	return current
 }
 
+// Let the queue decide lease loss, cancellation and explicit adapter outcomes.
+func interruptsJob(err error) bool {
+	_, classified := errors.AsType[queue.Classified](err)
+	return classified || errors.Is(err, queue.ErrLease) || errors.Is(err, context.Canceled)
+}
+
 func (s *Service) evaluate(ctx context.Context, r *queue.Run, entries []Entry, receipt *Receipt) error {
 	observed := observations(entries)
 	fingerprints := make(map[string]bool)
@@ -138,15 +160,24 @@ func (s *Service) evaluate(ctx context.Context, r *queue.Run, entries []Entry, r
 		snapshot, ops, err := s.baseline.Load(ctx, g, slices.Sorted(maps.Keys(fingerprints)))
 		receipt.RedisOps += ops
 		if err != nil {
-			return err
+			return baselineFailure(receipt, err)
 		}
 		result := rules.Evaluate(observed, snapshot.Baseline, receipt.Now)
 		ops, err = s.baseline.Commit(ctx, g, snapshot, result, receipt.Now.Unix())
 		receipt.RedisOps += ops
 		if err != nil {
-			return err
+			return baselineFailure(receipt, err)
 		}
 		receipt.Classes, receipt.Fired = len(result.Records), result.Fired
 		return nil
 	})
+}
+
+// Only ordinary store failures get a retry receipt. Guard errors escape separately.
+func baselineFailure(receipt *Receipt, err error) error {
+	if interruptsJob(err) {
+		return err
+	}
+	receipt.Outcome = SweepError
+	return nil
 }

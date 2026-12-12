@@ -101,6 +101,14 @@ const (
 	StopRead Stop = "read_error"
 )
 
+func (s Stop) valid() bool {
+	switch s {
+	case "", StopPermission, StopRead, StopDeadline, StopPages, StopEntries:
+		return true
+	}
+	return false
+}
+
 // SweepOutcome matches the Python dead-man metric labels.
 type SweepOutcome string
 
@@ -140,6 +148,26 @@ type Receipt struct {
 func Stored(checkpoint json.RawMessage) (Receipt, bool) {
 	var receipt Receipt
 	if err := json.Unmarshal(checkpoint, &receipt); err != nil || !tickValid(receipt.Tick) || receipt.Now.IsZero() {
+		return Receipt{}, false
+	}
+	// Never publish a foreign metric label or clear gauges from a partial read.
+	if len(receipt.Passes) != 2 {
+		return Receipt{}, false
+	}
+	outcome := SweepOK
+	for _, pass := range []Pass{MainPass, WarningPass} {
+		row, ok := receipt.Passes[pass]
+		if !ok || !row.Stop.valid() || row.Exhausted != (row.Stop == "") {
+			return Receipt{}, false
+		}
+		outcome = sweepOutcome(outcome, row.Stop)
+	}
+	// A baseline failure is the only error after two complete reads.
+	baselineFailed := outcome == SweepOK && receipt.Outcome == SweepError
+	if receipt.Outcome != outcome && !baselineFailed {
+		return Receipt{}, false
+	}
+	if receipt.Outcome != SweepOK && len(receipt.Fired) > 0 {
 		return Receipt{}, false
 	}
 	return receipt, true

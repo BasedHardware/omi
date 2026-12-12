@@ -50,8 +50,11 @@ func TestLoggingBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := r.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind),
+			got, readErr := r.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind),
 				Query{Pass: MainPass, Limit: 2, Examine: tc.examine, Pages: len(tc.pages)})
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
 			if len(got.Entries) != tc.n || got.Stop != tc.stop || i != len(tc.pages) {
 				t.Fatalf("entries=%d stop=%q requests=%d", len(got.Entries), got.Stop, i)
 			}
