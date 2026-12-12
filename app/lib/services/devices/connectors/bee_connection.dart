@@ -43,7 +43,8 @@ enum BeeEncryptionStatus {
   /// The bracelet didn't send a session nonce.
   noSessionNonce,
 
-  /// Audio arrives but doesn't decrypt to AAC: the key isn't this bracelet's.
+  /// [BeeDeviceConnection.keyCheckBytes] of decrypted audio held no whole AAC
+  /// frame: the key isn't this bracelet's.
   keyDoesNotDecrypt,
 
   /// The setup failed for another reason.
@@ -76,8 +77,20 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   BeeAudioDecryptor? _decryptor;
   List<int>? _nonce;
   final _adts = BeeAdtsAssembler();
-  bool _firstPacketLogged = false;
   bool _dropLogged = false;
+
+  /// A whole AAC frame has come out of this session's decrypted audio.
+  bool _keyVerified = false;
+
+  /// Decrypted bytes seen in this session before any whole frame.
+  int _unverifiedBytes = 0;
+
+  /// How much decrypted audio may pass without one whole ADTS frame before the
+  /// key is called wrong. A frame is at most [BeeAdtsAssembler.maxFrameLength]
+  /// bytes, so even a session that starts mid-frame holds a whole frame and the
+  /// next header within twice that. A packet can start mid-frame, so the first
+  /// packet alone can't tell a wrong key from a right one.
+  static const int keyCheckBytes = 2 * BeeAdtsAssembler.maxFrameLength + 2;
 
   /// The handshake has run at least once on this connection object, so a link
   /// that comes back without a new [connect] needs it run again.
@@ -260,14 +273,28 @@ class BeeDeviceConnection extends CustomDeviceConnection {
       _dropOnce('packet too short (${data.length} bytes)');
       return const [];
     }
-    if (!_firstPacketLogged) {
-      _firstPacketLogged = true;
-      final adts = beeLooksLikeAdts(plaintext);
-      Logger.debug(
-          '[Bee] first decrypted packet: ${plaintext.length} bytes, ${adts ? "ADTS ok" : "not ADTS (wrong key?)"}');
-      if (!adts) _report(device.id, BeeEncryptionStatus.keyDoesNotDecrypt);
+    final frames = _adts.append(plaintext);
+    if (!_keyVerified) _checkKey(plaintext.length);
+    return frames;
+  }
+
+  /// Judges the key by whole frames, not by how one packet starts.
+  void _checkKey(int decryptedBytes) {
+    if (_adts.framesFound > 0) {
+      _keyVerified = true;
+      Logger.debug('[Bee] decrypted audio holds AAC frames; key ok');
+      // A slow start may have been called a wrong key; take that back.
+      if (encryptionStatus.value[device.id] == BeeEncryptionStatus.keyDoesNotDecrypt) {
+        _report(device.id, BeeEncryptionStatus.ready);
+      }
+      return;
     }
-    return _adts.append(plaintext);
+    final before = _unverifiedBytes;
+    _unverifiedBytes += decryptedBytes;
+    if (before < keyCheckBytes && _unverifiedBytes >= keyCheckBytes) {
+      Logger.debug('[Bee] $_unverifiedBytes decrypted bytes with no AAC frame (wrong key?)');
+      _report(device.id, BeeEncryptionStatus.keyDoesNotDecrypt);
+    }
   }
 
   void _dropOnce(String why) {
@@ -295,8 +322,24 @@ class BeeDeviceConnection extends CustomDeviceConnection {
     _decryptor = null;
     _nonce = null;
     _adts.reset();
-    _firstPacketLogged = false;
     _dropLogged = false;
+    _keyVerified = false;
+    _unverifiedBytes = 0;
+  }
+
+  /// Drops everything kept for [deviceId]: its stored key, and the status and
+  /// secure id kept in memory. Called when the bracelet is forgotten, so the key
+  /// doesn't outlive the pairing and a new pairing starts clean.
+  static Future<void> forget(String deviceId) async {
+    _clearStatus(deviceId);
+    if (secureDeviceIds.value.containsKey(deviceId)) {
+      secureDeviceIds.value = Map.of(secureDeviceIds.value)..remove(deviceId);
+    }
+    try {
+      await BeeKeyStore.clear(deviceId);
+    } catch (e) {
+      Logger.debug('[Bee] could not clear the stored key: $e');
+    }
   }
 
   /// The link came back without a new [connect] (a native auto-reconnect keeps

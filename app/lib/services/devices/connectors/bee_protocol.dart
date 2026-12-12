@@ -267,6 +267,10 @@ class BeeAdtsAssembler {
 
   final List<int> _buffer = [];
   int _warmup;
+  int _framesFound = 0;
+
+  /// Whole, valid frames found since the last [reset], warm-up frames included.
+  int get framesFound => _framesFound;
 
   BeeAdtsAssembler({int warmup = defaultWarmup}) : _warmup = warmup;
 
@@ -294,6 +298,7 @@ class BeeAdtsAssembler {
         i++; // the frame doesn't end at another header, so this one was false
         continue;
       }
+      _framesFound++;
       if (_warmup > 0) {
         _warmup--;
       } else {
@@ -309,13 +314,9 @@ class BeeAdtsAssembler {
   void reset({int warmup = defaultWarmup}) {
     _buffer.clear();
     _warmup = warmup;
+    _framesFound = 0;
   }
 }
-
-/// Whether plaintext starts with an ADTS sync word. Checked on the first
-/// decrypted packet: anything else means the key (or framing) is wrong.
-bool beeLooksLikeAdts(List<int> plaintext) =>
-    plaintext.length >= 2 && plaintext[0] == 0xFF && (plaintext[1] & 0xF0) == 0xF0;
 
 /// Firmware 0.6.1 and later encrypts audio (Omi's existing threshold).
 /// Returns null when the version string can't be read.

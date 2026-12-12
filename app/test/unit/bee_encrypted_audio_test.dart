@@ -328,6 +328,56 @@ void main() {
       }
       expect(frames, vStreamFrames);
     });
+
+    BeeDeviceConnection nullConnection() => BeeDeviceConnection(
+          BtDevice(id: 'test-bee-device', name: 'Bee Test', type: DeviceType.bee, rssi: -40),
+          _NullTransport(),
+        );
+    BeeEncryptionStatus? nullStatus() => BeeDeviceConnection.encryptionStatus.value['test-bee-device'];
+
+    test('a stream that starts mid-frame is not called a wrong key', () {
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      final conn = nullConnection();
+      conn.debugSetEncryptedSession(vKey, vNonce);
+      // The second packet starts inside a frame, as a packet after a reconnect can.
+      for (final p in vStreamPackets.skip(1)) {
+        conn.processAudioFrames(p);
+      }
+      expect(nullStatus(), isNot(BeeEncryptionStatus.keyDoesNotDecrypt));
+    });
+
+    test('audio with no whole frame is called a wrong key', () {
+      BeeDeviceConnection.encryptionStatus.value = const {};
+      final conn = nullConnection();
+      conn.debugSetEncryptedSession(vKey, vNonce);
+      // Ciphertext that wasn't made with this key decrypts to noise.
+      final packets = [
+        for (var seq = 0; seq < 40; seq++) [0, 0, 0, seq, for (var j = 0; j < 200; j++) (seq * 31 + j * 7) & 0xFF],
+      ];
+      var bytes = 0;
+      for (final p in packets) {
+        expect(nullStatus(), isNull, reason: 'called wrong after only $bytes bytes');
+        conn.processAudioFrames(p);
+        bytes += p.length - 4;
+        if (bytes >= BeeDeviceConnection.keyCheckBytes) break;
+      }
+      expect(nullStatus(), BeeEncryptionStatus.keyDoesNotDecrypt);
+    });
+
+    test('forgetting a bracelet drops its key, status and secure id', () async {
+      BeeKeyStore.backendForTesting = InMemoryBeeSecureBackend();
+      const id = 'forget-bee';
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      BeeDeviceConnection.encryptionStatus.value = {id: BeeEncryptionStatus.ready, 'other': BeeEncryptionStatus.ready};
+      BeeDeviceConnection.secureDeviceIds.value = {id: '0102030405060708', 'other': '0807060504030201'};
+
+      await BeeDeviceConnection.forget(id);
+
+      expect(await BeeKeyStore.load(id), isNull);
+      expect(BeeKeyStore.hasKeyCached(id), isFalse);
+      expect(BeeDeviceConnection.encryptionStatus.value, {'other': BeeEncryptionStatus.ready});
+      expect(BeeDeviceConnection.secureDeviceIds.value, {'other': '0807060504030201'});
+    });
   });
 
   group('handshake', () {

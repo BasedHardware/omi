@@ -9,6 +9,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/discovery/apple_watch_discoverer.dart';
@@ -576,6 +577,8 @@ class DeviceService {
 
     _devices.removeWhere((d) => d.id == deviceId);
     _scannedIds.remove(deviceId);
+    // A Bee bracelet's audio key and setup status belong to this pairing.
+    await BeeDeviceConnection.forget(deviceId);
     if (!removeAccessory) return;
     // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
     // be set up again through the picker. Nothing to remove elsewhere.
