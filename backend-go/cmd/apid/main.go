@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,7 +32,7 @@ import (
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, os.Args[1:])
+	err := run(ctx, os.Args[1:], os.Stdout, registeredUnits())
 	stop()
 	if err != nil {
 		slog.Error("apid stopped", "reason", err)
@@ -48,38 +49,80 @@ func loopback(addr string, allowZero bool) bool {
 	return err == nil && endpoint.Addr().IsLoopback() && endpoint.Addr().Zone() == "" && (allowZero || endpoint.Port() != 0)
 }
 
-func listenAddress(args []string) (string, error) {
-	flags := flag.NewFlagSet("apid", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	allowed := false
-	flags.Func("allowlist", "unit to serve", func(value string) error {
-		if allowed || value != candidateUnit {
-			return errors.New("invalid allowlist")
-		}
-		allowed = true
-		return nil
-	})
-	addr := ""
-	flags.Func("listen", "loopback host:port", func(value string) error {
-		if addr != "" || !loopback(value, true) {
-			return errors.New("invalid listener")
-		}
-		addr = value
-		return nil
-	})
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || !allowed {
-		return "", errors.New("expected --allowlist candidatescontrol [--listen loopback-IP:port]")
-	}
-	if addr == "" {
-		addr = "127.0.0.1:8080"
-	}
-	return addr, nil
+type options struct {
+	addr  string
+	mode  SelectionMode
+	names []string
+	dump  bool
 }
 
-func run(ctx context.Context, args []string) (err error) {
-	addr, err := listenAddress(args)
+func parseArgs(args []string) (options, error) {
+	flags := flag.NewFlagSet("apid", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var opt options
+	flags.BoolFunc("dump-routes", "print the route inventory", func(value string) error {
+		if opt.dump || value != "true" {
+			return errors.New("invalid dump flag")
+		}
+		opt.dump = true
+		return nil
+	})
+	flags.Func("mode", "read-only or all", func(value string) error {
+		if opt.mode != 0 {
+			return errors.New("duplicate mode")
+		}
+		switch value {
+		case "read-only":
+			opt.mode = ModeReadOnly
+		case "all":
+			opt.mode = ModeFull
+		default:
+			return errors.New("invalid mode")
+		}
+		return nil
+	})
+	flags.Func("allowlist", "comma-separated unit names", func(value string) error {
+		if opt.names != nil || value == "" {
+			return errors.New("invalid allowlist")
+		}
+		opt.names = strings.Split(value, ",")
+		return nil
+	})
+	flags.Func("listen", "loopback host:port", func(value string) error {
+		if opt.addr != "" || !loopback(value, true) {
+			return errors.New("invalid listener")
+		}
+		opt.addr = value
+		return nil
+	})
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
+		return options{}, errors.New("invalid apid flags")
+	}
+	if opt.dump {
+		if opt.addr != "" {
+			return options{}, errors.New("dump cannot listen")
+		}
+		if opt.mode == 0 {
+			opt.mode = ModeReadOnly
+		}
+		return opt, nil
+	}
+	if opt.mode != 0 || len(opt.names) != 1 || opt.names[0] != candidateUnit {
+		return options{}, errors.New("expected --allowlist candidatescontrol [--listen loopback-IP:port]")
+	}
+	if opt.addr == "" {
+		opt.addr = "127.0.0.1:8080"
+	}
+	return opt, nil
+}
+
+func run(ctx context.Context, args []string, stdout io.Writer, reg registry) (err error) {
+	opt, err := parseArgs(args)
 	if err != nil {
 		return err
+	}
+	if opt.dump {
+		return reg.dumpRoutes(stdout, opt.mode, opt.names)
 	}
 	project, emulator, keys := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("APID_FIREBASE_JWKS_FILE")
 	if !demoProject.MatchString(project) || !loopback(emulator, false) || keys == "" {
@@ -106,11 +149,11 @@ func run(ctx context.Context, args []string) (err error) {
 
 	server := newServer(docs, verifier)
 	var lc net.ListenConfig
-	listener, err := lc.Listen(ctx, "tcp", addr)
+	listener, err := lc.Listen(ctx, "tcp", opt.addr)
 	if err != nil {
 		return err
 	}
-	if _, printErr := fmt.Fprintln(os.Stdout, listener.Addr()); printErr != nil {
+	if _, printErr := fmt.Fprintln(stdout, listener.Addr()); printErr != nil {
 		return errors.Join(printErr, listener.Close())
 	}
 	slog.Info("apid listening", "address", listener.Addr().String(), "unit", candidateUnit)

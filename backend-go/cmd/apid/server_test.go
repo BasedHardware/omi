@@ -27,15 +27,15 @@ func TestListenAddress(t *testing.T) {
 		{allow, "--listen=127.0.0.1:65536"},
 		{allow, "--listen=[::]:80"},
 		{allow, "--listen=127.0.0.1:1", "--listen=127.0.0.1:2"}} {
-		if _, err := listenAddress(args); err == nil {
+		if _, err := parseArgs(args); err == nil {
 			t.Errorf("accepted %v", args)
 		}
 	}
-	if addr, err := listenAddress([]string{allow}); err != nil || addr != "127.0.0.1:8080" {
-		t.Fatalf("default %q, %v", addr, err)
+	if opt, err := parseArgs([]string{allow}); err != nil || opt.addr != "127.0.0.1:8080" {
+		t.Fatalf("default %+v, %v", opt, err)
 	}
-	if addr, err := listenAddress([]string{allow, "--listen=[::1]:0"}); err != nil || addr != "[::1]:0" {
-		t.Fatalf("IPv6 %q, %v", addr, err)
+	if opt, err := parseArgs([]string{allow, "--listen=[::1]:0"}); err != nil || opt.addr != "[::1]:0" {
+		t.Fatalf("IPv6 %+v, %v", opt, err)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestBootRejectsInvalidConfig(t *testing.T) {
 		t.Setenv("FIRESTORE_EMULATOR_HOST", tc.host)
 		t.Setenv("APID_FIREBASE_JWKS_FILE", tc.file)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		err := run(ctx, []string{"--allowlist", candidateUnit, "--listen", "127.0.0.1:0"})
+		err := run(ctx, []string{"--allowlist", candidateUnit, "--listen", "127.0.0.1:0"}, os.Stdout, registeredUnits())
 		cancel()
 		if err == nil || !strings.Contains(err.Error(), "APID_FIREBASE_JWKS_FILE") {
 			t.Errorf("config %+v: %v", tc, err)

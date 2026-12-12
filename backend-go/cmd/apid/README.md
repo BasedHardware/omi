@@ -30,3 +30,16 @@ unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
 The bound address is printed on stdout and JSON logs go to stderr. An unavailable
 emulator returns 503 on readiness while health stays live. SIGTERM and SIGINT
 allow up to ten seconds for HTTP requests to drain.
+
+## Cutover inventory
+
+Run `go run ./cmd/apid --dump-routes --mode=read-only` without credentials,
+stores or a listener. Omit `--allowlist` for every registered unit, or supply
+comma-separated unit names. The local Candidate proof and probes are outside
+the deployable registry, so an empty registry prints `[]`.
+
+Rows sort by unit, method and path. The default `read-only` mode marks only
+pure reads in read-only units as mountable. Full-only wiring, cache writes and
+mutations (including GETs) stay visible with `mountable_in_mode` false.
+`--mode=all` reports eligibility for full wiring. Neither mode builds handlers
+or checks runtime dependencies.
