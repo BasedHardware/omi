@@ -1,12 +1,10 @@
 package goalstore
 
 import (
-	"context"
 	"math"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -81,32 +79,17 @@ func dailyScore(tx docstore.TenantReadTx, req goals.Read, now time.Time) (goals.
 	return daily, nil
 }
 
-// TenantReadTx lacks CountChildren. Keep the six indexed counts and
-// deletion adjustment in one owner-checked snapshot without scanning all tasks.
-func (s *Store) aggregate(ctx context.Context, call apix.Call, req goals.Read, now time.Time) (goals.Document, error) {
-	owner := call.Tenant()
-	parent, err := docstore.Doc("users", owner)
+func aggregateScores(tx docstore.TenantReadTx, req goals.Read, now time.Time) (goals.Document, error) {
+	local, err := localTime(tx.Get, nil, now)
 	if err != nil {
-		return nil, unavailable(err)
+		return nil, err
 	}
-	var result goals.Document
-	readErr := s.docs.FencedRead(ctx, call, owner, func(tx *docstore.Tx) error {
-		local, err := localTime(tx.Get, parent, now)
-		if err != nil {
-			return err
-		}
-		start, err := scoreDate(req, local)
-		if err != nil {
-			return err
-		}
-		result, err = aggregateScores(ctx, tx, parent, start, start.AddDate(0, 0, 1))
-		return err
-	})
-	return result, unavailable(readErr)
-}
-
-func aggregateScores(ctx context.Context, tx *docstore.Tx, parent docstore.Ref, start, end time.Time) (goals.Document, error) {
-	deleted, err := scanAll(tx.ScanChildren, parent, docstore.GroupScan{Collection: "action_items", Fields: []string{"due_at", "created_at", "completed"},
+	start, err := scoreDate(req, local)
+	if err != nil {
+		return nil, err
+	}
+	end := start.AddDate(0, 0, 1)
+	deleted, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Fields: []string{"due_at", "created_at", "completed"},
 		Filters: []docstore.Filter{equal("deleted", true)}})
 	if err != nil {
 		return nil, err
@@ -115,7 +98,7 @@ func aggregateScores(ctx context.Context, tx *docstore.Tx, parent docstore.Ref, 
 	out := goals.Document{"date": start.Format(time.DateOnly)}
 	tallies := make(map[string]tally, 3)
 	for _, window := range []scoreWindow{{"daily", "due_at", start}, {"weekly", "created_at", week}, {"overall", "", time.Time{}}} {
-		counts, countErr := countWindow(ctx, tx, parent, deleted, window, end)
+		counts, countErr := countWindow(tx, deleted, window, end)
 		if countErr != nil {
 			return nil, countErr
 		}
@@ -133,16 +116,16 @@ type scoreWindow struct {
 	from        time.Time
 }
 
-func countWindow(ctx context.Context, tx *docstore.Tx, parent docstore.Ref, deleted []docstore.ScanRow, window scoreWindow, end time.Time) (tally, error) {
+func countWindow(tx docstore.TenantReadTx, deleted []docstore.ScanRow, window scoreWindow, end time.Time) (tally, error) {
 	var filters []docstore.Filter
 	if window.field != "" {
 		filters = rangeFilters(window.field, window.from, end)
 	}
-	total, err := tx.CountChildren(ctx, parent, "action_items", filters...)
+	total, err := tx.CountChildren("action_items", filters...)
 	if err != nil {
 		return tally{}, err
 	}
-	completed, err := tx.CountChildren(ctx, parent, "action_items", append(filters, equal("completed", true))...)
+	completed, err := tx.CountChildren("action_items", append(filters, equal("completed", true))...)
 	if err != nil {
 		return tally{}, err
 	}

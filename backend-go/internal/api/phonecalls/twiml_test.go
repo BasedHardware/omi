@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
 
 const twilioForm = "To=%2B1+%28555%29+010-0002&From=client%3Auid-test-1&CallSid=CAtest1&CallId=call-1"
@@ -29,7 +30,7 @@ func (w *world) signedCall(t *testing.T, form string) (apix.Call, *apix.Error) {
 		if refused != nil {
 			return nil, refused
 		}
-		return apix.CallForTest(t, apix.TestCall{Principal: principal, Unit: "phone-calls", Method: "POST", Pattern: twimlRoute}), nil
+		return apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: principal, Unit: "phone-calls", Method: "POST", Pattern: twimlRoute}), nil
 	}
 	t.Fatal("no TwiML route")
 	return nil, nil

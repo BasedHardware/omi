@@ -15,6 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
@@ -114,7 +115,7 @@ func serve(t *testing.T, plan phonecalls.Entitlements) app {
 
 func (a app) user(t *testing.T, idempotencyKey string) apix.Call {
 	t.Helper()
-	return apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: a.uid},
+	return apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: a.uid},
 		IdempotencyKey: idempotencyKey, Unit: "phone-calls", Method: "POST", Pattern: "/v1/phone/numbers/verify"})
 }
 
@@ -160,7 +161,7 @@ func (a app) twiml(t *testing.T, signature, form string) (string, error) {
 		if refused != nil {
 			return "", refused
 		}
-		call := apix.CallForTest(t, apix.TestCall{Principal: principal, Unit: "phone-calls", Method: route.Method, Pattern: route.Pattern})
+		call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: principal, Unit: "phone-calls", Method: route.Method, Pattern: route.Pattern})
 		return a.request(t, call, route.Method, route.Pattern, "", form)
 	}
 	t.Fatal("no signed route")
@@ -428,7 +429,7 @@ func TestTheCounterReadsMissingAndUnreadableValuesAsZeroAndGivesBackASlotPastThe
 	client := redistest.Open(t, os.Getenv)
 	usage := phonecallstore.NewUsage(client)
 	uid := redistest.Unique(t, "uid-test-")
-	call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: uid}})
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: uid}})
 	key := rules.UsageKey(uid, at())
 	if count, err := usage.Count(t.Context(), call, at()); err != nil || count != 0 {
 		t.Fatalf("no key: %d, %v", count, err)
@@ -459,7 +460,7 @@ func TestConcurrentRetriesOfARefusedCallNeverHoldASlot(t *testing.T) {
 	t.Parallel()
 	usage := phonecallstore.NewUsage(redistest.Open(t, os.Getenv))
 	uid := redistest.Unique(t, "uid-test-")
-	call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: uid}})
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: uid}})
 	ctx := t.Context()
 	if ok, err := usage.Reserve(ctx, call, "", 1, at()); err != nil || !ok {
 		t.Fatalf("fill quota: %v, %v", ok, err)

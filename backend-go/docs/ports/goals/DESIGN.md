@@ -43,9 +43,9 @@ Goal documents carry the status, active flag, focus rank, metric aliases and las
 
 ## D4 read-only mounting
 
-ReadTenant scopes the goal and daily score queries. The combined scores endpoint
-uses FencedRead because only Tx.CountChildren supports indexed aggregation.
-It checks the tenant on each count and reads the deleted subset in the same snapshot.
+ReadTenant scopes all goal and score queries. The combined scores endpoint
+uses TenantReadTx.CountChildren for six indexed counts and reads the deleted
+subset in the same snapshot.
 
 Allow only the nine GET patterns below. Match the method and path together.
 Route GET /v1/goals/suggest and GET /v1/goals/advice to Python before matching

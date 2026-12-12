@@ -16,7 +16,7 @@ func (s *Store) Read(ctx context.Context, call apix.Call, req goals.Read) (any, 
 	var read func(docstore.TenantReadTx) (any, error)
 	switch req.Operation {
 	case goals.Scores:
-		return s.aggregate(ctx, call, req, now)
+		read = func(tx docstore.TenantReadTx) (any, error) { return aggregateScores(tx, req, now) }
 	case goals.List, goals.Current:
 		read = func(tx docstore.TenantReadTx) (any, error) { return list(tx, req, now) }
 	case goals.DailyScore:
