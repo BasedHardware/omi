@@ -25,7 +25,7 @@ func (r resolver) Chat(v rules.Value, opts gateway.ChatOptions) (gateway.ChatPla
 	stream := resolved.Request.Forwarded["stream"] == true
 	plan := gateway.ChatPlan{LaneID: resolved.Lane.ID, Model: resolved.Request.Model, Stream: stream}
 	limit := policy.AttemptCap(resolved.Lane, false, false, opts.AttemptCap)
-	plan.Serving, f = r.chatRoute(resolved, serving.Route, opts, limit, true)
+	plan.Serving, f = r.chatRoute(v, resolved, serving.Route, opts, limit, true)
 	if f != nil {
 		return gateway.ChatPlan{}, f
 	}
@@ -37,7 +37,7 @@ func (r resolver) Chat(v rules.Value, opts gateway.ChatOptions) (gateway.ChatPla
 	}
 	if len(plan.LKGOn) > 0 {
 		plan.HasLKG = true
-		plan.LastKnownGood, f = r.chatRoute(resolved, resolved.LastKnownGood, opts, 0, false)
+		plan.LastKnownGood, f = r.chatRoute(v, resolved, resolved.LastKnownGood, opts, 0, false)
 		if f != nil {
 			return gateway.ChatPlan{}, f
 		}
@@ -45,7 +45,7 @@ func (r resolver) Chat(v rules.Value, opts gateway.ChatOptions) (gateway.ChatPla
 	return plan, nil
 }
 
-func (r resolver) chatRoute(res policy.Resolved, route policy.Route, opts gateway.ChatOptions, limit int, first bool) (gateway.PlanRoute, *rules.Failure) {
+func (r resolver) chatRoute(original rules.Value, res policy.Resolved, route policy.Route, opts gateway.ChatOptions, limit int, first bool) (gateway.PlanRoute, *rules.Failure) {
 	mode := policy.OmiPaid
 	if opts.Mode == gateway.BYOK {
 		mode = policy.BYOK
@@ -61,7 +61,7 @@ func (r resolver) chatRoute(res policy.Resolved, route policy.Route, opts gatewa
 		request := providerRequest(res.Request, route, ref)
 		cached := r.snapshot.PlanCache(res.Lane, ref, request)
 		sanitize(cached.Request, ref, r.snapshot.Config().PT)
-		step, f := stepFor(ref, cached.Request)
+		step, f := chatStep(ref, cached.Request, original)
 		if f != nil {
 			return gateway.PlanRoute{}, f
 		}
@@ -84,6 +84,27 @@ func (r resolver) chatRoute(res policy.Resolved, route policy.Route, opts gatewa
 		}
 	}
 	return plan, nil
+}
+
+// Policy forwards response formats and tools unchanged. Keep their ordered
+// trees out of map serialization, including schemas nested in tool parameters.
+func chatStep(ref policy.ProviderRef, request map[string]any, original rules.Value) (gateway.Step, *rules.Failure) {
+	var ordered []rules.Member
+	for _, key := range []string{"response_format", "tools"} {
+		if _, forwarded := request[key]; !forwarded {
+			continue
+		}
+		if value, ok := original.Get(key); ok {
+			ordered = append(ordered, rules.Member{Key: key, Val: value})
+			delete(request, key)
+		}
+	}
+	step, f := stepFor(ref, request)
+	if f != nil {
+		return gateway.Step{}, f
+	}
+	step.Request.Obj = append(step.Request.Obj, ordered...)
+	return step, nil
 }
 
 func providerRequest(req policy.ChatRequest, route policy.Route, ref policy.ProviderRef) map[string]any {
