@@ -21,6 +21,13 @@
       "description": "Accepted cancellation awaiting worker acknowledgement, with last-known counters and manual Refresh; production widget render with synthetic receipts and real bundled fonts.",
       "captured_by": "agent",
       "source": "manual"
+    },
+    {
+      "file": "004-mobile-android-cancel-read-failed.png",
+      "platform": "mobile-android",
+      "description": "Failed Cancel followed by a failed history read retains the processing import and three saved conversations, with the error banner and Try Again action. Production ImportHistoryPage and OmiFeedback rendered with synthetic failed receipts, real bundled fonts, and Android Roboto in the temporary headless host.",
+      "captured_by": "agent",
+      "source": "manual"
     }
   ]
 }
