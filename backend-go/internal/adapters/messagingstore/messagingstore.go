@@ -50,7 +50,6 @@ const (
 func Causes() []queue.Cause { return []queue.Cause{CauseUnavailable, CauseRejected} }
 
 type documents interface {
-	ReadGlobal(context.Context, docstore.Ref, any) (bool, error)
 	ScanCollection(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
 	ScanGroup(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
 	Fenced(context.Context, docstore.Live, string, func(*docstore.Tx) error) error

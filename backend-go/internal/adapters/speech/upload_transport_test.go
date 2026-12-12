@@ -243,7 +243,7 @@ func TestSpeechContextFailure(t *testing.T) {
 		t.Errorf("store deadline = %v", err)
 	}
 	for _, call := range []context.Context{ctx, expiredContext(t)} {
-		a := queue.AdmittingForTest(t, "owner")
+		a := queuetest.Admitting(t, "owner")
 		in := Request{Audio: []byte("audio")}
 		_, modErr := NewReservedModulate("key").SendReserved(call, a, in)
 		_, sonErr := NewReservedSoniox("key", clock.System{}, nil).SendReserved(call, a, in)
@@ -279,7 +279,7 @@ func TestReservedCancellationAfterDispatchMayBePaid(t *testing.T) {
 	}))
 	defer server.Close()
 	m := &Modulate{endpoint: server.URL, key: "key", http: server.Client()}
-	_, err := m.SendReserved(ctx, queue.AdmittingForTest(t, "owner"), Request{Audio: []byte("audio")})
+	_, err := m.SendReserved(ctx, queuetest.Admitting(t, "owner"), Request{Audio: []byte("audio")})
 	if !errors.Is(err, context.Canceled) || !ReservedSendMayBePaid(err) {
 		t.Fatalf("canceled upload = %v", err)
 	}
