@@ -133,6 +133,34 @@ def test_outline_kill_switch_and_fail_empty(monkeypatch):
     assert context.outline_sources('u', [{}]) == ({}, [], [])
 
 
+def test_outline_context_keeps_sources_read_before_budget_runs_out(monkeypatch):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    groups = [{'lines': [{'start': AT, 'segment': {'person_id': 'alice'}}]}]
+    fallbacks = []
+    monkeypatch.setattr(context, 'record_fallback', lambda **kw: fallbacks.append(kw['to_mode']))
+    monkeypatch.setattr(context, 'submit_with_context', lambda pool, fn: fn())
+    monkeypatch.setattr(sources, 'profile', lambda *a: {'profile_text': 'Owner', '_timezone': 'UTC'})
+    monkeypatch.setattr(sources, 'bound_people', lambda *a: [{'id': 'alice', 'name': 'Alice'}])
+
+    def exhausted(*a):
+        raise ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(sources, 'earlier_titles', exhausted)
+    assert context.outline_sources('u', groups) == (
+        {'profile_text': 'Owner', '_timezone': 'UTC'},
+        [{'id': 'alice', 'name': 'Alice'}],
+        [],
+    )
+    monkeypatch.setattr(sources, 'bound_people', exhausted)
+    assert context.outline_sources('u', groups) == ({'profile_text': 'Owner', '_timezone': 'UTC'}, [], [])
+    assert fallbacks == ['partial_context', 'partial_context']
+    monkeypatch.setattr(sources, 'earlier_titles', lambda *a: [{'started_at': AT, 'title': 'Earlier'}])
+    monkeypatch.setattr(sources, 'bound_people', lambda *a: [])
+    assert context.outline_sources('u', groups)[2] == [{'started_at': AT, 'title': 'Earlier'}]
+    assert fallbacks == ['partial_context', 'partial_context']
+
+
 def test_earlier_titles_are_same_local_day():
     group = {'lines': [{'start': AT, 'segment': {}}]}
     data = (

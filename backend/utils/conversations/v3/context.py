@@ -42,19 +42,25 @@ def summary(uid, conversation, language, tz):
 
 
 def outline_sources(uid, groups):
-    """One second and at most 53 documents per reconcile, no queued work."""
+    """One second and at most 53 documents per reconcile, no queued work.
+
+    Reads run in order profile, people, titles. When the budget runs out part way, the sources already read
+    are kept (SCA-8153): the outline loses only what did not arrive, not the whole background."""
     from database import conversations_v3_context as sources
 
     if not groups or os.getenv('CONVERSATIONS_V3_OUTLINE_CONTEXT', 'on').strip().lower() == 'off':
         return {}, [], []
     deadline = time.monotonic() + 1
     done = threading.Event()
-    result = []
+    loaded = {}
 
     def load():
+        stage = 'profile'
         try:
             budget = ListReadBudget(deadline_monotonic=deadline, max_documents=53, strict_documents=True)
             profile = sources.profile(uid, budget)
+            loaded['profile'] = profile
+            stage = 'people'
             ids = sorted(
                 {
                     str(line['segment']['person_id'])
@@ -63,18 +69,22 @@ def outline_sources(uid, groups):
                     if line['segment'].get('person_id') and '/' not in str(line['segment']['person_id'])
                 }
             )[:20]
-            people = sources.bound_people(uid, ids, budget)
+            loaded['people'] = sources.bound_people(uid, ids, budget)
+            stage = 'titles'
             start = min(g['lines'][0]['start'] for g in groups)
             end = max(g['lines'][0]['start'] for g in groups)
             zone = context_zone(profile)
             day_start = (
                 start.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
             )
-            titles = sources.earlier_titles(uid, day_start, end, budget)
-            budget.check()
-            result.append((profile, people, titles))
+            loaded['titles'] = sources.earlier_titles(uid, day_start, end, budget)
         except Exception as error:
-            logger.warning('event=v3_outline_context exception_type=%s', type(error).__name__)
+            logger.warning(
+                'event=v3_outline_context exception_type=%s reason=%s stage=%s',
+                type(error).__name__,
+                getattr(error, 'reason', 'none'),
+                stage,
+            )
         finally:
             done.set()
 
@@ -83,7 +93,9 @@ def outline_sources(uid, groups):
         done.wait(max(0, deadline - time.monotonic()))
     except Exception:
         pass
-    if not done.is_set() or time.monotonic() >= deadline or not result:
+    # What arrived by the deadline; a read still running after it is not waited for.
+    snapshot = dict(loaded)
+    if 'profile' not in snapshot:
         record_fallback(
             component='conversation_notes',
             from_mode='v3_outline_context',
@@ -92,7 +104,15 @@ def outline_sources(uid, groups):
             outcome='degraded',
         )
         return {}, [], []
-    return result[0]
+    if 'titles' not in snapshot:
+        record_fallback(
+            component='conversation_notes',
+            from_mode='v3_outline_context',
+            to_mode='partial_context',
+            reason='context_unavailable',
+            outcome='degraded',
+        )
+    return snapshot['profile'], snapshot.get('people', []), snapshot.get('titles', [])
 
 
 def outline_block(group, sources, prior=()):
