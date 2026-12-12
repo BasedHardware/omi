@@ -63,7 +63,7 @@ Run with two clients, then change both counts to three for the capped arm.
 cd backend && export BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT=7G BATCH_PIPELINE_MODEL_BATCH_SIZE=8 && .venv/bin/python - <<'PY'
 import glob, os, subprocess
 from diarizer.batch_pipeline_mps import mps_daemon
-with mps_daemon(2) as env: subprocess.run(['go','run','./cmd/gpufeed','--mode','real','--workers','2','--language','en',*sorted(glob.glob('/corpus/*.wav'))],cwd='../backend-go',env={**os.environ,**env,'CUDA_MPS_PIPE_DIRECTORY':env['CUDA_MPS_PIPE_DIRECTORY']},check=True)
+with mps_daemon(2) as env: subprocess.run(['go','run','./cmd/gpufeed','--mode','real','--workers','2','--language','en',*sorted(glob.glob('/corpus/*.wav'))],cwd='../backend-go',env={**os.environ,**env},check=True)
 PY
 ```
 

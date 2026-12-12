@@ -40,22 +40,7 @@ func (g *group) start(ctx context.Context, n int, baseline bool) (retErr error) 
 		return err
 	}
 	for range n {
-		// Keep both interpreter and module fixed. Do not inherit service credentials.
-		p := exec.CommandContext(ctx, "../backend/.venv/bin/python", "-I", "../backend/diarizer/inference_worker.py", "--sim")
-		p.Env = []string{"OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
-		if g.real {
-			p = exec.CommandContext(ctx, "./.venv/bin/python", "-m", "diarizer.inference_worker", "--mode", "real")
-			p.Dir = "../backend"
-			p.Env = workerEnv()
-			if g.language != "" {
-				p.Args = append(p.Args, "--language", g.language)
-			}
-		}
-		p.Args = append(p.Args, "--socket", path)
-		if baseline {
-			p.Args = append(p.Args, "--baseline")
-		}
-		p.Stderr = os.Stderr
+		p := g.command(ctx, path, baseline)
 		if err = p.Start(); err != nil {
 			return err
 		}
@@ -89,4 +74,24 @@ func (g *group) close() error {
 		err = errors.Join(err, <-exit)
 	}
 	return err
+}
+
+func (g *group) command(ctx context.Context, path string, baseline bool) *exec.Cmd {
+	// Keep both interpreter and module fixed. Do not inherit service credentials.
+	p := exec.CommandContext(ctx, "../backend/.venv/bin/python", "-I", "../backend/diarizer/inference_worker.py", "--sim")
+	p.Env = []string{"OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
+	if g.real {
+		p = exec.CommandContext(ctx, "./.venv/bin/python", "-m", "diarizer.inference_worker", "--mode", "real")
+		p.Dir = "../backend"
+		p.Env = workerEnv()
+		if g.language != "" {
+			p.Args = append(p.Args, "--language", g.language)
+		}
+	}
+	p.Args = append(p.Args, "--socket", path)
+	if baseline {
+		p.Args = append(p.Args, "--baseline")
+	}
+	p.Stderr = os.Stderr
+	return p
 }
