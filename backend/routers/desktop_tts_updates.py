@@ -38,7 +38,6 @@ _OPENAI_TTS_MODEL = "gpt-4o-mini-tts"
 _MAX_TTS_CHARS = 4096
 _TTS_BURST_PER_MINUTE = 20
 _TTS_DAILY_CHARS = 50_000
-_TTS_RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 _OPENAI_VOICES = frozenset(
     {"alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"}
 )
@@ -172,19 +171,13 @@ def _release_authorized(secret: str | None) -> bool:
 
 
 async def _openai_tts(payload: dict[str, str], api_key: str) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-        for attempt in range(3):
-            try:
-                response = await client.post(
-                    _OPENAI_TTS_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload
-                )
-            except httpx.HTTPError as exc:
-                if attempt == 2:
-                    raise HTTPException(status_code=502, detail="OpenAI TTS request failed") from exc
-            else:
-                if response.status_code not in _TTS_RETRY_STATUSES or attempt == 2:
-                    return response
-        raise HTTPException(status_code=502, detail="OpenAI TTS request failed")
+    # A failed response or a lost connection does not prove the provider did no work.
+    # Each synthesis request can spend on at most one upstream attempt.
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+            return await client.post(_OPENAI_TTS_URL, headers={"Authorization": f"Bearer {api_key}"}, json=payload)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="OpenAI TTS request failed") from exc
 
 
 @router.post(
