@@ -26,6 +26,7 @@
 #include <zephyr/sys/reboot.h>
 
 #include "dock_wake.h"
+#include "lib/core/button.h"
 #include "lib/core/capture_mute.h"
 #include "lib/core/settings.h"
 #include "posix_board_if.h"
@@ -393,6 +394,15 @@ static void apply(const struct omi_sim_event *ev)
             printk("SIM: app mute write not delivered (no application GATT)\n");
         } else {
             printk("SIM: app writes mute=%d (rc=%d)\n", ev->value, capture_mute_set(ev->value != 0));
+        }
+        break;
+    case OMI_SIM_EV_APP_POWER_OFF_HOLD:
+        if (safe_mode_active() || !omi_sim_transport_up()) {
+            printk("SIM: app power-off hold write not delivered (no application GATT)\n");
+        } else {
+            printk("SIM: app writes power_off_hold_ms=%d (rc=%d)\n",
+                   ev->value,
+                   button_set_power_off_hold_ms((uint16_t) ev->value));
         }
         break;
     case OMI_SIM_EV_DFU:

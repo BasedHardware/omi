@@ -1,6 +1,7 @@
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/drivers/rtc.h>
 
@@ -109,6 +110,34 @@ int app_settings_save_muted(uint8_t muted);
  * @return 1 when muted, 0 otherwise.
  */
 uint8_t app_settings_get_muted(void);
+
+/* Button hold that powers the pendant off (issue #25872). 0 turns the
+ * configurable power-off off; the fixed 10 s forced power-off in button.c
+ * still applies, so the user can always turn the pendant off by hand. */
+#define POWER_OFF_HOLD_DISABLED 0
+#define POWER_OFF_HOLD_MIN_MS 2000
+#define POWER_OFF_HOLD_MAX_MS 9000
+
+/**
+ * @brief Whether a power-off hold time is allowed (0, or 2000-9000 ms).
+ */
+bool app_settings_power_off_hold_valid(uint16_t hold_ms);
+
+/**
+ * @brief Persist the button hold time that powers the pendant off.
+ *
+ * @param hold_ms 0 to disable, or 2000-9000 ms.
+ * @return 0 on success, -EINVAL for a value out of range, other negative
+ *         error codes if saving failed (the previous value stays in effect).
+ */
+int app_settings_save_power_off_hold_ms(uint16_t hold_ms);
+
+/**
+ * @brief Get the button hold time that powers the pendant off.
+ *
+ * @return 3000 ms unless changed, 0 when disabled.
+ */
+uint16_t app_settings_get_power_off_hold_ms(void);
 
 #define MAX_DEVICE_NAME_PAYLOAD_LEN 25
 #define MAX_DEVICE_NAME_LEN (MAX_DEVICE_NAME_PAYLOAD_LEN + 1) /* 26 bytes including null-terminator */

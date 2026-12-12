@@ -1,0 +1,15 @@
+id: button/long-press-sends-power-off-pending
+summary: Issue 25872. A power-off hold notifies power-off pending (6) before shutdown, so the app can tell it from a link drop.
+tags: [guard]
+initial: {connected: true}
+timeline:
+  - {t: 5000, hold: 3500}
+end: 30000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, is_off: true,
+       log: ["button event: press", "button event: power-off pending", "long press detected",
+             "Entering system off; press usr_btn to restart"]}
+  invariants: [poweroff-waits-release]

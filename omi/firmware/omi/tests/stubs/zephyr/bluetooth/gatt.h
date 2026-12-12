@@ -24,6 +24,11 @@ struct bt_gatt_service {
 #define BT_GATT_PERM_READ 0x01
 #define BT_GATT_PERM_WRITE 0x02
 #define BT_GATT_CCC_NOTIFY 0x0001
+#define BT_ATT_ERR_INVALID_OFFSET 0x07
+#define BT_ATT_ERR_INVALID_ATTRIBUTE_LEN 0x0d
+#define BT_ATT_ERR_UNLIKELY 0x0e
+#define BT_ATT_ERR_VALUE_NOT_ALLOWED 0x13
+#define BT_GATT_ERR(error) (-(error))
 
 /* Brace-in-macro formatting differs between clang-format major versions
  * (CI runs 18, local toolchains commonly 19+); keep the stub macros in

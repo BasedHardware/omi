@@ -19,6 +19,9 @@ typedef enum {
     OMI_FEATURE_DEVICE_NAME = (1 << 9),
     OMI_FEATURE_CAPTURE_MUTE = (1 << 10),
     OMI_FEATURE_POWER_CONTROL = (1 << 11),
+    /* Button press (4) / release (5) / power-off pending (6) events and the
+     * writable power-off hold characteristic (23BA7926), issue #25872. */
+    OMI_FEATURE_BUTTON_EVENTS = (1 << 12),
 } omi_feature_t;
 
 #endif // FEATURES_H

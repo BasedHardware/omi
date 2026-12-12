@@ -1,0 +1,13 @@
+id: button/hold-disabled-forced-poweroff-at-10s
+summary: Issue 25872. Even with the configurable power-off disabled, a 10 s hold always powers off (safety fallback).
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 0}
+  - {t: 5000, hold: 10500}
+end: 35000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, is_off: true, log: ["forced 10 s power-off", "button event: power-off pending"]}
+  invariants: [poweroff-waits-release]
