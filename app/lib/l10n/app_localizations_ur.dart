@@ -476,7 +476,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get integrations => 'انضمام';
 
   @override
-  String get feedbackBug => 'فیڈبیک / بگ';
+  String get suggestFeature => 'کوئی فیچر تجویز کریں';
 
   @override
   String get helpCenter => 'مدد کا مرکز';

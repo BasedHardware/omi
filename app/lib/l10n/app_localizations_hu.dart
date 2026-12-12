@@ -479,7 +479,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get integrations => 'Integrációk';
 
   @override
-  String get feedbackBug => 'Visszajelzés / hiba';
+  String get suggestFeature => 'Funkció javaslata';
 
   @override
   String get helpCenter => 'Súgó központ';

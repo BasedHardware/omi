@@ -477,7 +477,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get integrations => 'Integrationer';
 
   @override
-  String get feedbackBug => 'Feedback / Fejl';
+  String get suggestFeature => 'Foreslå en funktion';
 
   @override
   String get helpCenter => 'Hjælpecenter';

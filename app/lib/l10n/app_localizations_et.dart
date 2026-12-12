@@ -477,7 +477,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get integrations => 'Integratsioonid';
 
   @override
-  String get feedbackBug => 'Tagasiside / viga';
+  String get suggestFeature => 'Soovita funktsiooni';
 
   @override
   String get helpCenter => 'Abikeskus';

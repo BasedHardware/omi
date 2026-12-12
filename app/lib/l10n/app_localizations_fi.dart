@@ -475,7 +475,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get integrations => 'Integraatiot';
 
   @override
-  String get feedbackBug => 'Palaute / Virhe';
+  String get suggestFeature => 'Ehdota ominaisuutta';
 
   @override
   String get helpCenter => 'Ohjekeskus';

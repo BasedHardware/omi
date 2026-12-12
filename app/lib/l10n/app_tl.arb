@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Feedback / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Magmungkahi ng feature",
     "helpCenter": "Help Center",
     "@helpCenter": {
         "description": "Help center menu item"

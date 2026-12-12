@@ -475,7 +475,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get integrations => 'การเชื่อมต่อ';
 
   @override
-  String get feedbackBug => 'คำติชม / รายงานข้อผิดพลาด';
+  String get suggestFeature => 'เสนอฟีเจอร์';
 
   @override
   String get helpCenter => 'ศูนย์ช่วยเหลือ';

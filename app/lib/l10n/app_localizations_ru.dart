@@ -478,7 +478,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get integrations => 'Интеграции';
 
   @override
-  String get feedbackBug => 'Отзыв / Ошибка';
+  String get suggestFeature => 'Предложить функцию';
 
   @override
   String get helpCenter => 'Центр помощи';

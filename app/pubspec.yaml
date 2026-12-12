@@ -211,6 +211,9 @@ dev_dependencies:
   # Direct dev dep for the j5 capture journey's scratch PathProviderPlatform:
   # the fake needs the platform-interface types path_provider does not re-export.
   path_provider_platform_interface: ^2.0.0
+  # Direct dev dep for the Settings test's UrlLauncherPlatform fake: url_launcher
+  # depends on this but does not re-export the platform types.
+  url_launcher_platform_interface: ^2.3.2
   # hermetic_boot composes providers via SingleChildWidget, which provider
   # consumes but does not re-export.
   nested: ^1.0.0

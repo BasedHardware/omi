@@ -477,7 +477,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get integrations => 'एकीकरण';
 
   @override
-  String get feedbackBug => 'प्रतिक्रिया / बग';
+  String get suggestFeature => 'वैशिष्ट्य सुचवा';
 
   @override
   String get helpCenter => 'मदत केंद्र';

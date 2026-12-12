@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "प्रतिक्रिया / बग",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "वैशिष्ट्य सुचवा",
     "helpCenter": "मदत केंद्र",
     "@helpCenter": {
         "description": "Help center menu item"
