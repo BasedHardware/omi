@@ -76,10 +76,11 @@ func (s *Server) shutdown(ctx context.Context, api, ops *http.Server, cutOff con
 		cutOff()
 		err = errors.Join(errors.New("apix: shutdown deadline elapsed with requests in flight"), api.Close())
 	}
-	last, endLast := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
+	// Keep probes available during API drain, then use only the remaining grace.
+	last, endLast := context.WithTimeout(grace, probeTimeout)
 	defer endLast()
 	if opsErr := ops.Shutdown(last); opsErr != nil {
-		err = errors.Join(err, ops.Close())
+		err = errors.Join(err, fmt.Errorf("ops shutdown: %w", opsErr), ops.Close())
 	}
 	return err
 }
