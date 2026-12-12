@@ -1,5 +1,7 @@
 # Parity 2 · 2026-12-12 UTC
 
+The consolidated branch was rerun live against the locked FastAPI app.
+
 **309 of 318 strict comparisons passed, up from 243.** All six cases passed on 48 of 53 GET routes, up from 36. Both runs covered every eligible route. Nine differences remain and `apiddiff --require-coverage` exits 1. No production routing changed.
 
 ## Reproduction
@@ -9,11 +11,11 @@ Run from `backend-go` with the local Go tools, Java, cached Firestore emulator, 
 ```bash
 source ~/.local/omi-env.sh
 ../backend/scripts/sync-python-deps.sh
-scripts/parity/run.sh /tmp/parity-2.json
-REVIEW_SURFACE_MODE=on scripts/parity/run.sh /tmp/parity-2-review.json
+scripts/parity/run.sh --cohort 2
+REVIEW_SURFACE_MODE=on scripts/parity/run.sh --cohort 2
 ```
 
-The runner starts FastAPI from the locked Python 3.11 environment and a read-only apid with fresh loopback Auth, Firestore and Redis. It signs the Auth emulator claims with a disposable RSA key for the Go verifier. The baseline used merge aaf5682645 with only the local JWKS transport added to apid. Both measurements used the same seed and Cache-Control comparison. Python source was unchanged.
+The runner starts FastAPI from the locked Python 3.11 environment and a read-only apid with fresh loopback Auth, Firestore and Redis. It signs the Auth emulator claims with a disposable RSA key for the Go verifier. The shared runner retains all nine strict differences and checks their classifications separately. The historical baseline used merge aaf5682645 with only the local JWKS transport added to apid. Both measurements used the same seed and Cache-Control comparison. Python source was unchanged.
 
 Each route has six cases in order of empty, single, many, soft-deleted, locked and malformed users. The journal and recap fixtures use UTC midnight as their daily anchor. The labels describe the user data. Some endpoints ignore those fields or have global state, such as announcements. Required queries are omitted in the malformed case. The comparison checks HTTP status, media type, Cache-Control, structured JSON including numeric types and array order, or raw non-JSON bytes. It ignores JSON object order and media type parameters. No client dependency on object order was identified.
 
@@ -81,7 +83,7 @@ Each pair gives **passed / failed**. Status counts describe the reference respon
 
 - Go preserves whole-valued floats in goals, metric aliases, history, scores and total LLM cost. It retains integer counts.
 - Hidden-noise validation reports both missing date fields in request order. Profiles include stored language and recording permission, including false. The Go profile remains an explicit projection. Python allows extra fields, so untested profile keys can still differ.
-- Review and Spaces now respect Python's default disabled settings. The additional run with Review on matched all 24 Review cases including 17 successful reads, one validation error and six disabled Spaces responses. The canonical knowledge graph returned 503 on both sides. These cases provide no evidence for an enabled Spaces backend or a populated canonical graph.
+- Review and Spaces now respect Python's default disabled settings. The earlier branch run with Review on matched all 24 Review cases including 17 successful reads, one validation error and six disabled Spaces responses. The canonical knowledge graph returned 503 on both sides. These cases provide no evidence for an enabled Spaces backend or a populated canonical graph.
 - Five aggregate responses differ only at `/generated_at` (cases 44, 97, 150, 203 and 256). Case 285 falls back to the current time for both dates on a malformed goal. Go now truncates its fallback to microseconds. The separate check re-requested all six pairs and verified consistent UTC timestamps within each request window. The strict totals retain all six differences.
 
 ### python_bug

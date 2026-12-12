@@ -1,6 +1,6 @@
 """Populate the disposable demo-parity emulators and materialize read cases."""
+
 import base64
-import datetime as dt
 import redis
 import hashlib
 import json
@@ -22,7 +22,8 @@ TODAY = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microseco
 SCENARIOS = ('empty', 'single', 'many', 'deleted', 'locked', 'malformed')
 out = Path(os.environ['PARITY_DIR'])
 if (os.environ.get('FIRESTORE_EMULATOR_HOST'), os.environ.get('FIREBASE_AUTH_EMULATOR_HOST')) != (
-    '127.0.0.1:18085', '127.0.0.1:19099'
+    '127.0.0.1:18085',
+    '127.0.0.1:19099',
 ):
     raise SystemExit('requires private parity emulators')
 firebase_admin.initialize_app(options={'projectId': PROJECT})
@@ -52,32 +53,60 @@ def seed(uid, scenario):
     for i in range({'empty': 0, 'many': 3}.get(scenario, 1)):
         ident = f'item{i}'
         ts = datetime(2025, 4, i + 1, tzinfo=timezone.utc)
-        common = dict(id=ident, created_at=ts, updated_at=ts, deleted=scenario == 'deleted',
-                      is_locked=scenario == 'locked')
+        common = dict(
+            id=ident, created_at=ts, updated_at=ts, deleted=scenario == 'deleted', is_locked=scenario == 'locked'
+        )
         rows = {
             'folders': dict(name='Demo'),
-            'conversations': dict(folder_id='item0', discarded=False, status='completed', started_at=ts,
-                                  finished_at=ts, structured={'title': 'Demo', 'overview': 'Example'}),
-            'goals': dict(title='Run', goal_id=ident, desired_outcome='Run', status='focused',
-                          focus_rank=i, goal_type='numeric', current_value=2, target_value=5, is_active=True),
+            'conversations': dict(
+                folder_id='item0',
+                discarded=False,
+                status='completed',
+                started_at=ts,
+                finished_at=ts,
+                structured={'title': 'Demo', 'overview': 'Example'},
+            ),
+            'goals': dict(
+                title='Run',
+                goal_id=ident,
+                desired_outcome='Run',
+                status='focused',
+                focus_rank=i,
+                goal_type='numeric',
+                current_value=2,
+                target_value=5,
+                is_active=True,
+            ),
             'chat_sessions': dict(message_ids=[ident], file_ids=[], app_id=None),
             'messages': dict(text='Hello', sender='human', chat_session_id=ident, type='text', app_id=None),
             'memory_review_queue': dict(review_id=ident, status='pending', fact_id=ident),
-            'candidates': dict(candidate_id=ident, account_generation=0, status='pending',
-                               idempotency_key=ident, subject_kind='task', proposed_action='create',
-                               task_change={'description': 'Read'}, capture_confidence=.9, ownership_confidence=.9,
-                               source_surface='manual', evidence_refs=[dict(kind='external', id=ident, scope='canonical')]),
+            'candidates': dict(
+                candidate_id=ident,
+                account_generation=0,
+                status='pending',
+                idempotency_key=ident,
+                subject_kind='task',
+                proposed_action='create',
+                task_change={'description': 'Read'},
+                capture_confidence=0.9,
+                ownership_confidence=0.9,
+                source_surface='manual',
+                evidence_refs=[dict(kind='external', id=ident, scope='canonical')],
+            ),
             'staged_tasks': dict(description='Read', completed=False),
             'advice': dict(advice='Read', is_read=False),
             'knowledge_nodes': dict(label='Demo', node_type='person'),
-            'workstreams': dict(title='Project ' + ident, account_generation=0,
-                                status='deleted' if scenario == 'deleted' else 'active'),
+            'workstreams': dict(
+                title='Project ' + ident, account_generation=0, status='deleted' if scenario == 'deleted' else 'active'
+            ),
             'action_items': dict(description='Read', completed=False, goal_id=ident),
-            'wrapped': dict(year=2025-i, title='Example'),
-            'llm_usage': dict(desktop_chat={'cost_usd': 1.0, 'demo': dict(input_tokens=8, output_tokens=12, call_count=1)}),
+            'wrapped': dict(year=2025 - i, title='Example'),
+            'llm_usage': dict(
+                desktop_chat={'cost_usd': 1.0, 'demo': dict(input_tokens=8, output_tokens=12, call_count=1)}
+            ),
         }
         for collection, fields in rows.items():
-            doc_id = str(2025-i) if collection == 'wrapped' else ident
+            doc_id = str(2025 - i) if collection == 'wrapped' else ident
             data = {'created_at': 'invalid'} if scenario == 'malformed' else common | fields
             if collection == 'candidates' and scenario != 'malformed':
                 data = fields | {'created_at': ts}
@@ -85,45 +114,77 @@ def seed(uid, scenario):
             doc.set(data)
             if collection == 'goals' and scenario != 'malformed':
                 doc.collection('goal_history').document('2025-04-01').set(
-                    dict(date='2025-04-01', value=2, recorded_at=ts))
+                    dict(date='2025-04-01', value=2, recorded_at=ts)
+                )
                 doc.collection('events').document('event').set(
-                    dict(event_id='event', goal_id=ident, sequence=1, kind='milestone',
-                         summary='First run', evidence_refs=[], created_at=ts))
+                    dict(
+                        event_id='event',
+                        goal_id=ident,
+                        sequence=1,
+                        kind='milestone',
+                        summary='First run',
+                        evidence_refs=[],
+                        created_at=ts,
+                    )
+                )
         change_id = hashlib.sha256(ident.encode()).hexdigest()
         at = TODAY - timedelta(days=i + 1)
         change = dict(change_id=ident, kind='other', title='Journal entry', created_at=at)
-        user.collection('review_changes').document(change_id).set(dict(
-            created_at=at, change=change, phase='undo' if scenario == 'deleted' else 'applied'))
+        user.collection('review_changes').document(change_id).set(
+            dict(created_at=at, change=change, phase='undo' if scenario == 'deleted' else 'applied')
+        )
         if i == 0:
             count = 3 if scenario == 'many' else 1
-            cards = [dict(id=f'card{n}', question='Read?', state='answered' if scenario == 'deleted' else 'pending')
-                     for n in range(count)]
+            cards = [
+                dict(id=f'card{n}', question='Read?', state='answered' if scenario == 'deleted' else 'pending')
+                for n in range(count)
+            ]
             user.collection('open_loop_cards').document(at.date().isoformat()).set({'data': cards})
         if i == 0 and scenario != 'malformed':
-            db.collection('announcements').document(scenario).set(dict(
-                id=scenario, type='announcement', active=scenario != 'deleted', created_at=ts,
-                content={'title': scenario, 'body': 'Demo'}))
+            db.collection('announcements').document(scenario).set(
+                dict(
+                    id=scenario,
+                    type='announcement',
+                    active=scenario != 'deleted',
+                    created_at=ts,
+                    content={'title': scenario, 'body': 'Demo'},
+                )
+            )
 
 
 def public_cases():
     vectors = json.loads(Path('internal/api/updates/rules/testdata/vectors.json').read_text())
-    cache = redis.Redis(host='127.0.0.1', port=int(os.environ['REDIS_DB_PORT']), password=os.environ['REDIS_DB_PASSWORD'])
+    cache = redis.Redis(
+        host='127.0.0.1', port=int(os.environ['REDIS_DB_PORT']), password=os.environ['REDIS_DB_PASSWORD']
+    )
+
     def put(path, **fields):
         db.document(path).set(fields)
 
     tokens = {uid: token(uid) for uid in SCENARIOS}
-    for uid in ("empty", "single", "many", "deleted", "locked", "malformed"):
-        put("users/" + uid, uid=uid)
-    put("account_deletions/deleted", wipe_status="pending")
-    put("testers/single", uid="single")
-    for uid in ("locked", "deleted"):
-        put("plugins_data/" + uid, uid=uid, id=uid, name=uid, private=uid == "locked", approved=True,
-            category="other", author="Example", description="Fixture", image="local", capabilities=["chat"])
-    put("plugins_data/malformed", id="malformed", approved=True, private=False)
-    put("trends/example", category="company", id="example")
-    put("trends/example/topics/a", topic="Apple", memory_ids=["one", "two"])
-    put("trends/example/topics/b", topic="Adobe")
-    put("trends/example/topics/c", memory_ids=[])
+    for uid in ('empty', 'single', 'many', 'deleted', 'locked', 'malformed'):
+        put('users/' + uid, uid=uid)
+    put('account_deletions/deleted', wipe_status='pending')
+    put('testers/single', uid='single')
+    for uid in ('locked', 'deleted'):
+        put(
+            'plugins_data/' + uid,
+            uid=uid,
+            id=uid,
+            name=uid,
+            private=uid == 'locked',
+            approved=True,
+            category='other',
+            author='Example',
+            description='Fixture',
+            image='local',
+            capabilities=['chat'],
+        )
+    put('plugins_data/malformed', id='malformed', approved=True, private=False)
+    put('trends/example', category='company', id='example')
+    put('trends/example/topics/a', topic='Apple', memory_ids=['one', 'two'])
+    put('trends/example/topics/b', topic='Adobe')
+    put('trends/example/topics/c', memory_ids=[])
 
     cache.sadd('users:single:enabled_plugins', '1')
     cache.sadd('users:many:enabled_plugins', '1', '2')
@@ -138,52 +199,70 @@ def public_cases():
             headers['Secret-Key'] = os.environ['ADMIN_KEY']
         rows.append(dict(method=method, path=path, query=query or {}, headers=headers))
 
-    for path in ('/', '/health', '/ready', '/.well-known/apple-developer-domain-association.txt',
-                 '/v2/agent/status', '/v1/health', '/metrics', '/v1/trends'):
+    for path in (
+        '/',
+        '/health',
+        '/ready',
+        '/.well-known/apple-developer-domain-association.txt',
+        '/v2/agent/status',
+        '/v1/health',
+        '/metrics',
+        '/v1/trends',
+    ):
         add(path)
     add('/v1/health', method='HEAD')
-    for suffix in ('jit/knowledge-ledger/mirror-snapshot', 'jit/knowledge-ledger/prompt-snapshot',
-                   'jit/rollout-decision', 'jit/trigger-snapshot', 'frame-requests/temporary/old-request/image'):
+    for suffix in (
+        'jit/knowledge-ledger/mirror-snapshot',
+        'jit/knowledge-ledger/prompt-snapshot',
+        'jit/rollout-decision',
+        'jit/trigger-snapshot',
+        'frame-requests/temporary/old-request/image',
+    ):
         add('/v1/' + suffix, 'empty')
-    add('/v1/flags', 'empty', {'surface':'mobile'})
+    add('/v1/flags', 'empty', {'surface': 'mobile'})
     for row in json.loads(Path('internal/api/edge/rules/testdata/validation.json').read_text())['get']:
         if row['status'] == 422 and len(dict(row['query'])) == len(row['query']):
             add(row['path'], 'empty', dict(row['query']))
     for path in ('app-categories', 'app/proactive-notification-scopes', 'app-capabilities', 'app/payment-plans'):
         add('/v1/' + path)
-    for path in ('app/plans','apps','apps/popular'):
+    for path in ('app/plans', 'apps', 'apps/popular'):
         add('/v1/' + path, 'empty')
     add('/v1/approved-apps')
-    for uid in ('empty','single','many'):
+    for uid in ('empty', 'single', 'many'):
         add('/v1/apps/enabled', uid)
         add('/v1/apps/tester/check', uid)
-    for app in ('missing','malformed','deleted','locked'):
+    for app in ('missing', 'malformed', 'deleted', 'locked'):
         add('/v1/apps/' + app, 'empty')
         add('/v1/apps/' + app + '/reviews')
-    add('/v1/apps/locked','single')
-    add('/v1/apps/enabled','deleted')
+    add('/v1/apps/locked', 'single')
+    add('/v1/apps/enabled', 'deleted')
     for path in sorted({r['path'] for r in rows if r['headers']} | {'/v2/apps/search'}):
         add(path)
-    add('/v2/apps', query={'capability':'chat'})
+    add('/v2/apps', query={'capability': 'chat'})
     add('/v2/apps/capability/chat/grouped')
-    add('/v2/apps/search','empty')
-    for row in vectors["firmware"]:
-        if row["releases"] == 0 and not row["uid"] and not row["headers"]:
-            params = dict(row["params"])
-            if row["route"] == "latest":
-                params.update(hardware_revision="1", manufacturer_name="Example")
+    add('/v2/apps/search', 'empty')
+    for row in vectors['firmware']:
+        if row['releases'] == 0 and not row['uid'] and not row['headers']:
+            params = dict(row['params'])
+            if row['route'] == 'latest':
+                params.update(hardware_revision='1', manufacturer_name='Example')
 
             add('/v2/firmware/' + row['route'], query=params)
-    for row in vectors["desktop"]:
-        if row["mode"] != "primary" or row["pointers"] or vectors["release_sets"][row["releases"]]:
+    for row in vectors['desktop']:
+        if row['mode'] != 'primary' or row['pointers'] or vectors['release_sets'][row['releases']]:
             continue
-        route = row["route"]
-        path = {"download_latest": "download/latest", "download_windows": "download/windows",
-                "appcast": "appcast.xml", "feed": "update-feed/windows", "download_beta": "download/beta"}[route]
+        route = row['route']
+        path = {
+            'download_latest': 'download/latest',
+            'download_windows': 'download/windows',
+            'appcast': 'appcast.xml',
+            'feed': 'update-feed/windows',
+            'download_beta': 'download/beta',
+        }[route]
 
         params = {k: v for k, v in row['params'].items() if v is not None}
         add('/v2/desktop/' + path, query=params)
-    for path in ('download/beta','update-policy','previews/missing','previews/missing/bad','releases/missing'):
+    for path in ('download/beta', 'update-policy', 'previews/missing', 'previews/missing/bad', 'releases/missing'):
         add('/v2/desktop/' + path)
     return rows
 
@@ -226,10 +305,15 @@ def full_cases():
         user = db.collection('users').document(uid)
         batch.set(user, dict(uid=uid, language='en', name='Fixture'))
         for i in range(count):
-            stamp = dt.datetime(2026, 1, i+1, 12, tzinfo=dt.timezone.utc)
+            stamp = datetime(2026, 1, i + 1, 12, tzinfo=timezone.utc)
             ident = variant + str(i)
-            row = dict(id=ident, created_at=stamp, updated_at=stamp, deleted=variant == 'deleted',
-                       is_locked=variant == 'locked')
+            row = dict(
+                id=ident,
+                created_at=stamp,
+                updated_at=stamp,
+                deleted=variant == 'deleted',
+                is_locked=variant == 'locked',
+            )
             docs = {
                 'action_items': dict(description='Fixture', completed=False, conversation_id=ident),
                 'conversations': dict(started_at=stamp, finished_at=stamp, status='completed'),
@@ -238,22 +322,52 @@ def full_cases():
                 'meetings': dict(title='Fixture', start_time=stamp, calendar_event_id=ident, duration_minutes=30),
                 'channel_links': dict(channel='telegram', provider='telegram', external_id=ident, linked_at=stamp),
                 'integrations': dict(connected=True),
-                'frame_requests': dict(uid=uid, device_id='local', dedupe_key=ident, created_at=stamp,
-                                       expires_at=stamp + dt.timedelta(minutes=5)),
+                'frame_requests': dict(
+                    uid=uid,
+                    device_id='local',
+                    dedupe_key=ident,
+                    created_at=stamp,
+                    expires_at=stamp + timedelta(minutes=5),
+                ),
                 'screen_activity': dict(timestamp=stamp.isoformat(), app_name='Fixture'),
                 'screen_frames': dict(timestamp=stamp, conversation_id=ident),
-                'focus_sessions': dict(status='focused', app_or_site='Fixture', description='Fixture',
-                                       message='Fixture', duration_seconds=60),
+                'focus_sessions': dict(
+                    status='focused',
+                    app_or_site='Fixture',
+                    description='Fixture',
+                    message='Fixture',
+                    duration_seconds=60,
+                ),
                 'workstreams': dict(title='Fixture'),
                 f'workstreams/{variant}0/artifact_refs': dict(
-                    workstream_id=variant+'0', logical_key=ident, version=1, kind='note', uri='local:'+ident,
-                    content_hash='0'*64, artifact_id=ident, status='draft', evidence_refs=[], evidence_event_ids=[]),
+                    workstream_id=variant + '0',
+                    logical_key=ident,
+                    version=1,
+                    kind='note',
+                    uri='local:' + ident,
+                    content_hash='0' * 64,
+                    artifact_id=ident,
+                    status='draft',
+                    evidence_refs=[],
+                    evidence_event_ids=[],
+                ),
                 f'workstreams/{variant}0/events': dict(
-                    workstream_id=variant+'0', event_id=ident, sequence=i+1, kind='user_note', summary='Fixture',
-                    sensitivity='normal', evidence_refs=[]),
+                    workstream_id=variant + '0',
+                    event_id=ident,
+                    sequence=i + 1,
+                    kind='user_note',
+                    summary='Fixture',
+                    sensitivity='normal',
+                    evidence_refs=[],
+                ),
                 f'workstreams/{variant}0/continuation_checkpoints': dict(
-                    workstream_id=variant+'0', checkpoint_id=ident, runtime_id=ident, last_event_sequence=i+1,
-                    context_summary='Fixture', evidence_refs=[]),
+                    workstream_id=variant + '0',
+                    checkpoint_id=ident,
+                    runtime_id=ident,
+                    last_event_sequence=i + 1,
+                    context_summary='Fixture',
+                    evidence_refs=[],
+                ),
             }
             for collection, fields in docs.items():
                 data = fields if collection == 'frame_requests' else row | fields
@@ -263,15 +377,32 @@ def full_cases():
                 if variant == 'malformed':
                     data.update(created_at='invalid', name=123, description=[])
                 batch.set(user.collection(collection).document(ident), data)
-            batch.set(db.collection('import_jobs').document(ident),
-                      dict(uid=uid, id=ident, status='completed', source_type='limitless', created_at=stamp.isoformat()))
-            batch.set(db.collection('plugins_data').document(ident),
-                      dict(row, uid=uid, private=True, approved=False, author='Fixture', name='Fixture',
-                           category='other', description='Fixture', image='https://example.test/a', capabilities=['chat']))
+            batch.set(
+                db.collection('import_jobs').document(ident),
+                dict(uid=uid, id=ident, status='completed', source_type='limitless', created_at=stamp.isoformat()),
+            )
+            batch.set(
+                db.collection('plugins_data').document(ident),
+                dict(
+                    row,
+                    uid=uid,
+                    private=True,
+                    approved=False,
+                    author='Fixture',
+                    name='Fixture',
+                    category='other',
+                    description='Fixture',
+                    image='https://example.test/a',
+                    capabilities=['chat'],
+                ),
+            )
     batch.commit()
-    routes = [r for r in json.loads((out / 'all').read_text())
-              if r['unit'] in ('desktop', 'edge', 'appscatalog', 'updates') or
-              (r['auth_activity'] == 'with_activity_hooks' and r['method'] == 'GET' and r['effect'] != 'mutation')]
+    routes = [
+        r
+        for r in json.loads((out / 'all').read_text())
+        if r['unit'] in ('desktop', 'edge', 'appscatalog', 'updates')
+        or (r['auth_activity'] == 'with_activity_hooks' and r['method'] == 'GET' and r['effect'] != 'mutation')
+    ]
     if len(routes) != 83 or sum(r['method'] in ('GET', 'HEAD') for r in routes) != 77:
         raise SystemExit('review changed route inventory before running parity')
     (out / 'manifest').write_text(json.dumps(routes))
@@ -295,9 +426,16 @@ def full_cases():
                 if '/developer/webhook/' in path:
                     path = '/v1/users/developer/webhook/audio_bytes'
                 if path.startswith('/v2/firmware/'):
-                    query = dict(device_model='Omi', firmware_revision='1.0.0', hardware_revision='1.0',
-                                 manufacturer_name='Fixture', version='1.0.0')
-            cases.append(dict(method=route['method'], path=path, query=query, headers={'Authorization': 'Bearer ' + bearer}))
+                    query = dict(
+                        device_model='Omi',
+                        firmware_revision='1.0.0',
+                        hardware_revision='1.0',
+                        manufacturer_name='Fixture',
+                        version='1.0.0',
+                    )
+            cases.append(
+                dict(method=route['method'], path=path, query=query, headers={'Authorization': 'Bearer ' + bearer})
+            )
     return cases
 
 

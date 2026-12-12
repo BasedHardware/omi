@@ -1,58 +1,43 @@
-# D4 Batch 1 wire parity, 2026-12-12
+# Batch 1 live wire parity, 2026-12-12 UTC
 
-**Fixture replay only.** The Go listener matched 135/155 cases before the
-authorization fix and 153/155 after it. All 44 eligible routes ran. The
-number of routes with every case matching rose from 27 to 42. The two
-remaining differences identify the runtime. This is not live Python parity.
+**153 of 155 live comparisons matched across 44 eligible routes.** All cases
+matched on 42 routes. Only the runtime identity on `/` and `/health` differed.
+The historical pre-fix baseline was 135/155 on recorded responses, with 27
+routes fully matching. The after column uses live FastAPI for every request.
 
 ## Reproduce
 
-Run from `backend-go` with the repository's emulator tools and cached Go modules.
+Run from `backend-go` with Java, Firebase CLI, Postgres and Redis installed.
 
 ```sh
 source ~/.local/omi-env.sh
-scripts/parity/run.sh /tmp/parity-1.json
+../backend/scripts/sync-python-deps.sh
+scripts/parity/run.sh --cohort 1
 ```
 
-The script starts private Firestore and Redis instances, seeds the demo
-project and release caches, and starts read-only apid and a loopback Python
-fixture server. It passes the four-unit manifest to `apiddiff --require-coverage`.
-The JSON report retains the raw differences. Exit 1 is expected while the
-runtime fields differ. No route is enabled for production.
-
-Python 3.11 was unavailable locally. In a Python 3.12 diagnostic venv,
-`uv pip install --offline -r requirements.txt` could not obtain PyOgg commit
-`6871a4f234e8a3a346c4874a12509bfa02c4c63a`. Importing `backend/main.py`
-stopped at line 31 with `ModuleNotFoundError: firebase_admin`. The localhost
-restriction precluded fetching the missing dependencies. The CLI has no
-native recording reader. Only Go read the live stores during replay.
+The shared runner starts unmodified FastAPI and read-only apid on loopback,
+using the same disposable Firestore, Auth and Redis instances. The seed
+populates release caches and creates signed demo claims. Python runs with
+outbound networking blocked. Go keeps release lookup on loopback.
+The runner prints the directory containing the strict `api.json` result.
+Use `--all` to repeat all three cohorts with fresh stores for each.
 
 ## Evidence and limits
 
-- Updates use Python release and policy vectors under
-  `internal/api/updates/rules/testdata`, including malformed releases and
-  missing installers. Preview and manifest errors come from `routers/updates.py`.
-- Edge uses the recorded GET validation vectors. The recorder drops
-  constraint context, so the seed restores it from Python constraints.
-  All 29 complete error bodies were cross-checked with the isolated
-  FastAPI generator using FastAPI 0.141.1 and Pydantic 2.13.4, outside the
-  pinned application. Other edge responses follow the corresponding routers
-  and `database/trends.py`. Feed coverage includes validation and auth
-  errors only. The successful feed contains a changing server timestamp.
-- Catalog static lists come from the Python AST. The remaining expectations
-  are source-derived examples from `routers/apps.py`, `utils/apps.py` and
-  `utils/other/endpoints.py`. Fixtures cover empty, single and multiple
-  enabled IDs, a deleting creator, malformed app, private app with tester
-  and ordinary viewers, and deletion refusal. Private app access returns
-  404 or 403. No 402 contract was found in these four read units. The
-  corpus does not cover every data state for every route.
+- Firmware and desktop vectors supply request parameters and release data.
+  Edge validation vectors supply query strings. FastAPI supplies every
+  response, including 29 validation failures. Feed coverage here includes
+  validation and auth errors. Cohort 3 exercises the timestamp response.
+- Catalog fixtures cover empty, single and multiple enabled IDs, a deleting
+  creator, malformed app, private app with tester and ordinary viewers, and
+  deletion refusal. Private app access returns 404 or 403.
 - Desktop follows `routers/desktop_core.py` and the retired VM contract.
   [Decision D-5](../desktop/DESIGN.md#implicit-state) requires Go to report
   `go` where Python reports `python`. Both differences remain unfiltered.
 - Comparison checks status, media type, Cache-Control, JSON values and
   types, array order, and non-JSON bytes. It ignores JSON object order,
   equivalent float spellings and media type parameters.
-- The pre-fix run used the merged server with the new Cache-Control check.
+- The recorded baseline included the Cache-Control check.
   Eighteen 401 cases returned `Invalid authorization token` for absent
   credentials. Go now returns `Authorization header not found` as specified
   in `_resolve_current_user_uid`. Malformed tokens retain their original error.
@@ -117,13 +102,15 @@ The six POSTs are reported by the CLI as unsupported and excluded from totals.
 
 ## python_bug
 
+No live mismatch was a Python bug.
+
 **App detail with no private field** (isolated helper, outside the 155 cases).
 Using the repository's `edge/rules/testdata/lift.py` to load
 `models/app.py:has_mcp_integration` and `utils/apps.py:_app_is_available`,
 calling `_app_is_available({"id": "malformed", "approved": True}, "empty")`
 raised `KeyError: 'private'` at the direct subscript in the return statement.
 This happens before the route validates the app. No HTTP status was inferred
-from the exception. Go retains its malformed-record handling. The replay's
+from the exception. Go retains its malformed-record handling. The live fixture's
 malformed document has explicit `private=false` and lacks required display fields.
 
 The runtime marker is intentional. The six firmware 500 responses match explicit

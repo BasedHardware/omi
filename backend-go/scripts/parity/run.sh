@@ -8,7 +8,7 @@ case ${1:---all} in
     --all)
         status=0
         for cohort in 1 2 3; do
-            "$0" --cohort "$cohort" || status=$?
+            ./scripts/parity/run.sh --cohort "$cohort" || status=$?
         done
         exit "$status" ;;
     --cohort)
@@ -82,7 +82,7 @@ if [[ $mode == read-only ]]; then
     "$out/apid" --dump-routes --mode="$mode" --allowlist="$units" >"$out/manifest"
     echo "$units" >"$out/units"
 fi
-"$python" scripts/parity/seed.py "$out"
+"$python" scripts/parity/seed.py
 "$out/apid" --listen=127.0.0.1:18102 --ops-listen=127.0.0.1:18103 --mode="$mode" --allowlist="$(cat "$out/units")" >"$out/apid.log" 2>&1 &
 pids+=("$!")
 wait_port 18102 "$!" "$out/apid.log"
@@ -109,13 +109,11 @@ pids+=("$!")
 wait_port 18080 "$!" "$out/python-api.log"
 status=0
 if [[ $COHORT == 3 ]]; then
-    "$python" scripts/parity/gateway.py >"$out/gateway.json" || status=1
+    "$python" scripts/parity/gateway.py >"$out/gateway.json" || exit 2
 fi
 "$out/apiddiff" --manifest "$out/manifest" --cases "$out/cases" --require-coverage \
     --python-base http://127.0.0.1:18080 --go-base http://127.0.0.1:18102 \
     --timeout 10s --json-out "$out/api.json" | tee "$out/routes.txt" || status=$?
-case $COHORT in
-    2) "$python" scripts/parity/check_times.py "$out/api.json" || status=2 ;;
-    3) "$python" scripts/parity/check.py "$out" || status=2 ;;
-esac
-exit "$status"
+if (( status > 1 )); then exit "$status"; fi
+# Preserve strict mismatches in api.json. Fail on any unclassified difference.
+"$python" scripts/parity/check.py "$out"

@@ -1,8 +1,9 @@
 # Live Python and Go parity, 2026-12-12 UTC
 
 **443 of 462 API observations matched strictly, up from 416.** All 77 eligible
-routes had six observations. The gateways matched on all six scenarios, up
-from three. No production routing changed.
+routes had six observations. The gateways matched on all six original scenarios, up
+from three, and both additional proactivity refusal cases. The consolidated
+run matched 8/8 gateway scenarios. No production routing changed.
 
 | Cohort | Before, matching cases | After, matching cases | Before, all cases pass | After, all cases pass |
 | --- | ---: | ---: | ---: | ---: |
@@ -24,8 +25,8 @@ Redis and the workspace Go toolchain installed, run
 
 ```bash
 source ~/.local/omi-env.sh
-(cd ../backend && uv venv --python 3.11 .venv && uv pip install -r requirements.txt)
-./scripts/parity/run.sh
+../backend/scripts/sync-python-deps.sh
+./scripts/parity/run.sh --cohort 3
 ```
 
 The runner prints a private temporary directory containing the manifest,
@@ -35,11 +36,10 @@ stores. Python served the unmodified `main:app` with offline providers and
 `llm_gateway.main:app` with a loopback OpenAI base. The repository network
 guard was active in both processes. Firebase Admin used emulator verification
 mode. Go verified the same synthetic tokens against a fresh local RSA public
-key. No Firebase user provisioning or real credentials were needed.
+key. Only the disposable Auth emulator received synthetic users.
 
-The baseline used merge `91785c0a8c` plus local fixture wiring and the
-Cache-Control comparison, before response fixes. Both runs used the same
-seed and requests. Batch 4 follows `cmd/apid/batch_test.go`. Full mode
+The historical baseline used merge `91785c0a8c` plus local fixture wiring and the
+Cache-Control comparison, before response fixes. The rerun used the same scenarios with claims from the Auth emulator. Batch 4 follows `cmd/apid/batch_test.go`. Full mode
 allows the 33 activity-gated GETs on the emulator. Only the manifest's read
 GETs and HEAD were dispatched. Six read POSTs were reported as
 `unsupported_method` and received no requests. They are listed below.
@@ -113,6 +113,13 @@ calls. The successful cases made one call per gateway.
 | Invalid service token | Fail | Pass | 401 |
 | Missing caller | Fail | Pass | 403 |
 | Unknown lane | Pass | Pass | 404 |
+| Uppercase proactivity item | Unmeasured | Pass | 400 |
+| Disabled proactivity producer | Unmeasured | Pass | 400 |
+
+Both new responses matched Python's `invalid_request` code and message.
+The Python producer registry is empty. Go tests use a synthetic enabled
+producer to cover call attribution, the allowed steps and the phrase-only
+restriction. The gateway still refuses to spend without a budget implementation.
 
 ## API route results
 
