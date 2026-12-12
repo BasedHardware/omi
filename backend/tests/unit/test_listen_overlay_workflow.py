@@ -418,7 +418,8 @@ def _assert_image_reference_dispatch(tmp_path, mode, environment, updates, accep
     assert result.stdout == result.stderr == b''
 
 
-def test_evidence_takes_only_the_image_its_request_names(tmp_path):
+@pytest.mark.parametrize('blank_inputs', ['empty', 'omitted', 'null'])
+def test_evidence_takes_only_the_image_its_request_names(tmp_path, blank_inputs):
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     first = workflow['jobs']['helm-upgrade']['steps'][0]
     request = {'image_only': {}, 'overlay_state': 'references', 'image': IMAGE_REFERENCE}
@@ -437,6 +438,10 @@ def test_evidence_takes_only_the_image_its_request_names(tmp_path):
             image_reference=reference,
             evidence_request=json.dumps(request),
         )
+        if blank_inputs == 'omitted':
+            inputs = {key: value for key, value in inputs.items() if value != ''}
+        elif blank_inputs == 'null':
+            inputs = {key: None if value == '' else value for key, value in inputs.items()}
         event = tmp_path / 'event.json'
         event.write_text(json.dumps({'inputs': inputs}))
         result = subprocess.run(
@@ -457,11 +462,49 @@ def test_evidence_takes_only_the_image_its_request_names(tmp_path):
         assert (result.returncode == 0) == accepted, reference
 
 
-def test_image_only_admission_binds_the_reference_to_its_proof():
+@pytest.mark.parametrize('blank_inputs', ['empty', 'omitted', 'null'])
+def test_image_only_admission_binds_the_reference_to_its_proof(tmp_path, blank_inputs):
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     steps = {s['name']: s for s in workflow['jobs']['helm-upgrade']['steps']}
     admission = steps['Validate image-only Listen admission']['run']
-    assert '.image_tag == ""' in admission
-    assert (
-        '(.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref)' in admission
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    inputs = dict(
+        branch='main',
+        expected_sha=head,
+        break_glass_lock=False,
+        gateway_feature_mode='chart-default',
+        chat_agent_route='chart-default',
+        allow_direct_model_exception='chart-default',
+        image_tag='',
+        helm_revision='',
+        listen_edge_image_digest='',
+        evidence_request_id='',
+        stt_service_models='',
+        translation_service_models='',
+        control_sha='',
     )
+    if blank_inputs == 'omitted':
+        inputs = {key: value for key, value in inputs.items() if value != ''}
+    elif blank_inputs == 'null':
+        inputs = {key: None if value == '' else value for key, value in inputs.items()}
+    event = tmp_path / 'image-only.json'
+    inputs['evidence_request'] = json.dumps(dict(image=IMAGE_REFERENCE, control_sha=head, operation='deploy'))
+    for reference, accepted in ((IMAGE_REFERENCE, True), (OTHER_REFERENCE, False)):
+        inputs['image_reference'] = reference
+        event.write_text(json.dumps({'inputs': inputs}))
+        result = subprocess.run(
+            ['bash', '-c', admission],
+            cwd=ROOT,
+            capture_output=True,
+            env={
+                **os.environ,
+                'DEPLOY_ENV': 'prod',
+                'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                'GITHUB_EVENT_PATH': str(event),
+                'GITHUB_REF': 'refs/heads/main',
+                'GITHUB_RUN_ATTEMPT': '1',
+                'GITHUB_SHA': head,
+            },
+            timeout=5,
+        )
+        assert (result.returncode == 0) == accepted, result.stderr
