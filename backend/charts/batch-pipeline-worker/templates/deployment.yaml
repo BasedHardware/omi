@@ -405,7 +405,7 @@ spec:
           emptyDir: {sizeLimit: 30Gi}
 {{- end }}
 {{- end }}
-{{- if and .Values.enabled (not .Values.rollout.primaryOnlyPreview) }}
+{{- if and .Values.enabled (not (.Values.rollout | default dict).primaryOnlyPreview) }}
 {{- $root := . }}
 {{- range $instance := (include "batch-pipeline-worker.instances" . | fromYamlArray) }}
 {{ include "batch-pipeline-worker.deployment" (dict "Values" $root.Values "Release" $root.Release "instance" $instance) }}
