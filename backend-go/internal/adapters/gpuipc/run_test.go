@@ -65,7 +65,11 @@ func (l *lease) Release() {
 func pipe(t *testing.T) (Client, net.Conn) {
 	t.Helper()
 	client, server := net.Pipe()
-	t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+	t.Cleanup(func() {
+		if err := errors.Join(client.Close(), server.Close()); err != nil {
+			t.Error(err)
+		}
+	})
 	if err := server.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

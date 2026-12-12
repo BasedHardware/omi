@@ -19,7 +19,7 @@ func TestCreditAndOrdering(t *testing.T) {
 			}
 		}
 		f.Ready(3, make([]byte, 32000), time.Now())
-		if u, _, ok := f.Take(); !ok || u.ID != 3 {
+		if u, _, ok := f.Take(time.Now()); !ok || u.ID != 3 {
 			t.Fatal("slow fetch blocked ready unit")
 		}
 		if u, _ := f.Claim(); u.ID != 4 {
@@ -47,14 +47,14 @@ func TestFreshReservationBucketsAndExpiry(t *testing.T) {
 			f.Ready(id, make([]byte, u.Samples*2), t0)
 		}
 	}
-	if u, _, _ := f.Take(); u.ID != 2 {
+	if u, _, _ := f.Take(time.Now()); u.ID != 2 {
 		t.Fatal("short duration bucket lost")
 	}
-	if _, _, ok := f.Take(); ok {
+	if _, _, ok := f.Take(time.Now()); ok {
 		t.Fatal("fresh reservation consumed")
 	}
 	f.Ready(3, make([]byte, 8), t0)
-	if u, _, _ := f.Take(); u.ID != 3 {
+	if u, _, _ := f.Take(time.Now()); u.ID != 3 {
 		t.Fatal("fresh did not take reserved credit")
 	}
 	if id, _ := f.Expired(t0.Add(15 * time.Second)); id != 1 {
@@ -79,5 +79,20 @@ func TestPCM(t *testing.T) {
 	}
 	if _, err := PCM(wav[:3], 2, false); err == nil {
 		t.Fatal("accepted partial sample")
+	}
+}
+
+func TestLongClipAgesAheadOfShortBucket(t *testing.T) {
+	f, err := New([]Unit{{1, 1, 490000, true}, {2, 2, 1, true}}, 1, DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for i := range 2 {
+		u, _ := f.Claim()
+		f.Ready(u.ID, make([]byte, 2*u.Samples), start.Add(time.Duration(i)*time.Second))
+	}
+	if u, _, _ := f.Take(start.Add(8 * time.Second)); u.ID != 1 {
+		t.Fatal("long clip starved")
 	}
 }

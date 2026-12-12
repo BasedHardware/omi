@@ -145,7 +145,7 @@ func (p *pool) dispatch(now time.Time) time.Duration {
 			p.feed.Ready(id, nil, now)
 			continue
 		}
-		u, pcm, ok := p.feed.Take()
+		u, pcm, ok := p.feed.Take(now)
 		if !ok {
 			return wake
 		}

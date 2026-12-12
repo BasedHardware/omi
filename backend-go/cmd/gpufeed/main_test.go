@@ -38,15 +38,20 @@ func (c cancelOnPCM) Write(p []byte) (int, error) {
 }
 
 func TestPythonLeaseCancellation(t *testing.T) {
-	const python = "../../../backend/.venv/bin/python"
+	t.Chdir("../..")
+	const python = "../backend/.venv/bin/python"
 	if _, err := os.Stat(python); errors.Is(err, os.ErrNotExist) {
 		t.Skip("requires backend venv")
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 20*time.Second)
 	defer stop()
 	var g group
-	defer g.close()
-	if err := g.start(ctx, 1, false, python, "../../../backend/diarizer/inference_worker.py"); err != nil {
+	defer func() {
+		if err := g.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := g.start(ctx, 1, false); err != nil {
 		t.Fatal(err)
 	}
 	lease, lose := context.WithCancel(ctx)

@@ -39,7 +39,7 @@ func inputs(n int, paths []string) (replay, error) {
 	return r, nil
 }
 
-func (r replay) pcm(u gpufeed.Unit) ([]byte, error) {
+func (r replay) pcm(u gpufeed.Unit) (pcm []byte, retErr error) {
 	if len(r.paths) == 0 {
 		return make([]byte, 2*u.Samples), nil
 	}
@@ -47,7 +47,7 @@ func (r replay) pcm(u gpufeed.Unit) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+	defer func() { retErr = errors.Join(retErr, f.Close()) }()
 	body, err := io.ReadAll(io.LimitReader(f, int64(u.Samples)*2+45))
 	if err != nil {
 		return nil, err

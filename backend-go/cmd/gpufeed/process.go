@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -17,27 +18,27 @@ type group struct {
 	procs   []*exec.Cmd
 }
 
-func (g *group) start(ctx context.Context, n int, baseline bool, python, script string) error {
+func (g *group) start(ctx context.Context, n int, baseline bool) (retErr error) {
 	dir, err := os.MkdirTemp("/tmp", "gpufeed-")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(dir) }()
+	defer func() { retErr = errors.Join(retErr, os.Remove(dir)) }()
 	path := filepath.Join(dir, "feed.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return err
 	}
-	defer func() { _ = listener.Close() }()
+	defer func() { retErr = errors.Join(retErr, listener.Close()) }()
 	if err = listener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return err
 	}
-	args := []string{"-I", script, "--socket", path, "--sim"}
+	args := []string{"-I", "../backend/diarizer/inference_worker.py", "--socket", path, "--sim"}
 	if baseline {
 		args = append(args, "--baseline")
 	}
 	for range n {
-		p := exec.CommandContext(ctx, python, args...)
+		p := exec.CommandContext(ctx, "../backend/.venv/bin/python", args...)
 		p.Env = []string{"OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
 		p.Stderr = os.Stderr
 		if err = p.Start(); err != nil {
@@ -55,11 +56,13 @@ func (g *group) start(ctx context.Context, n int, baseline bool, python, script 
 	return nil
 }
 
-func (g *group) close() {
+func (g *group) close() error {
+	var err error
 	for _, c := range g.clients {
-		_ = c.Conn.Close()
+		err = errors.Join(err, c.Conn.Close())
 	}
 	for _, p := range g.procs {
-		_ = p.Wait()
+		err = errors.Join(err, p.Wait())
 	}
+	return err
 }

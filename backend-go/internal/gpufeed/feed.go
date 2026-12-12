@@ -132,9 +132,26 @@ func (f *Feed) Expired(now time.Time) (uint64, time.Duration) {
 
 func bucket(u Unit) int { return (u.Samples - 1) / (30 * 16000) }
 
+// Within a priority class, serve the oldest first once it has spent half
+// the age budget waiting. A continuous stream of short clips must not starve
+// earlier long clips.
+func (f *Feed) before(a, b *entry, now time.Time) bool {
+	if a.Fresh != b.Fresh {
+		return a.Fresh
+	}
+	oldest := a.readyAt
+	if b.readyAt.Before(oldest) {
+		oldest = b.readyAt
+	}
+	if now.Sub(oldest) >= f.limits.MaxAge/2 {
+		return a.readyAt.Before(b.readyAt)
+	}
+	return bucket(a.Unit) < bucket(b.Unit)
+}
+
 // Take steals from the shared ready set, preferring fresh then short buckets,
 // FIFO within a bucket. Reserve the last free slot while a fresh head prepares.
-func (f *Feed) Take() (Unit, []byte, bool) {
+func (f *Feed) Take(now time.Time) (Unit, []byte, bool) {
 	var best *entry
 	freshPending := false
 	for _, a := range f.active {
@@ -145,7 +162,7 @@ func (f *Feed) Take() (Unit, []byte, bool) {
 		if a.pcm == nil {
 			continue
 		}
-		if best == nil || (a.Fresh && !best.Fresh) || (a.Fresh == best.Fresh && bucket(a.Unit) < bucket(best.Unit)) {
+		if best == nil || f.before(a, best, now) {
 			best = a
 		}
 	}

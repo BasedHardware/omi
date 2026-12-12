@@ -46,7 +46,11 @@ func writeFrame(conn net.Conn, kind byte, id uint64, pcm []byte, delay uint32) e
 		n += 4
 		binary.BigEndian.PutUint32(h[13:], delay)
 	}
-	binary.BigEndian.PutUint32(h[:4], uint32(n-4+len(pcm)))
+	length := n - 4 + len(pcm)
+	if length < 9 || length > 1800*gpufeed.BytesPerSecond+13 {
+		return errors.New("invalid frame size")
+	}
+	binary.BigEndian.PutUint32(h[:4], uint32(length))
 	h[4] = kind
 	binary.BigEndian.PutUint64(h[5:], id)
 	if _, err := conn.Write(h[:n]); err != nil {

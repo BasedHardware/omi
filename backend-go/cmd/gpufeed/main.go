@@ -20,26 +20,25 @@ func main() {
 	bench := flag.Bool("bench", false, "compare the serial Python pump and two/three Go-fed consumers")
 	n := flag.Int("units", 36, "synthetic unit count (positional WAV files override this)")
 	workers := flag.Int("workers", 2, "independent consumer processes for a single replay")
-	python := flag.String("python", "../backend/.venv/bin/python", "Python with numpy")
-	script := flag.String("worker", "../backend/diarizer/inference_worker.py", "worker script")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 15*time.Minute)
-	defer stop()
+
 	r, err := inputs(*n, flag.Args())
 	if err == nil {
 		counts := []int{*workers}
 		if *bench {
 			counts = []int{2, 2, 3}
 		}
-		err = r.compare(ctx, counts, *bench, *python, *script)
+		err = r.compare(ctx, counts, *bench)
 	}
+	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func (r replay) compare(ctx context.Context, counts []int, bench bool, python, script string) error {
+func (r replay) compare(ctx context.Context, counts []int, bench bool) error {
 	var total float64
 	for _, u := range r.units {
 		total += float64(u.Samples) / 16000
@@ -48,7 +47,7 @@ func (r replay) compare(ctx context.Context, counts []int, bench bool, python, s
 	base := 0.0
 	for i, n := range counts {
 		baseline := bench && i == 0
-		stats, err := r.measure(ctx, n, baseline, python, script)
+		stats, err := r.measure(ctx, n, baseline)
 		if err != nil {
 			return err
 		}
@@ -68,13 +67,13 @@ func (r replay) compare(ctx context.Context, counts []int, bench bool, python, s
 	return nil
 }
 
-func (r replay) measure(ctx context.Context, n int, baseline bool, python, script string) (gpuipc.Stats, error) {
+func (r replay) measure(ctx context.Context, n int, baseline bool) (out gpuipc.Stats, retErr error) {
 	if n < 1 || n > 32 {
 		return gpuipc.Stats{}, errors.New("workers must be in [1,32]")
 	}
 	workers := &group{}
-	defer workers.close()
-	if err := workers.start(ctx, n, baseline, python, script); err != nil {
+	defer func() { retErr = errors.Join(retErr, workers.close()) }()
+	if err := workers.start(ctx, n, baseline); err != nil {
 		return gpuipc.Stats{}, err
 	}
 	if baseline {
