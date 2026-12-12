@@ -21,9 +21,6 @@ func Unit(p Ports) apix.Unit {
 		route("POST", "/v2/messages/share", jsonLimit, "", 0, p.share),
 		route("PATCH", "/v2/messages/{message_id}/rating", jsonLimit, "", 0, p.rate, "X-App-Platform", "X-App-Version", "X-App-Build"),
 		route("POST", "/v2/voice-message/transcribe", 201<<20, "voice:transcribe", 60, p.transcribe, "Content-Type", "X-App-Platform"),
-		route("POST", "/v2/chat-sessions", jsonLimit, "", 0, p.session(true)),
-		route("PATCH", "/v2/chat-sessions/{session_id}", jsonLimit, "", 0, p.session(false)),
-		route("DELETE", "/v2/chat-sessions/{session_id}", apix.BodyNone, "", 0, p.drop),
 	}
 	for _, v := range []string{"/v1", "/v2"} {
 		routes = append(routes,

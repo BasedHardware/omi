@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
+	ct "github.com/BasedHardware/omi/backend-go/internal/adapters/chatreadstore/chatreadtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
-	ct "github.com/BasedHardware/omi/backend-go/internal/store/chatreadstore/chatreadtest"
 )
 
 type scope struct {

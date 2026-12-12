@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -17,75 +16,9 @@ func uuid(seed string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
-func sessionPatch(in apix.Input, create bool) (Fields, error) {
-	body, err := decode(in)
-	if err != nil {
-		return nil, err
-	}
-	title, err := optional[string](body, "title", "string_type")
-	if err != nil {
-		return nil, err
-	}
-	patch := Fields{}
-	if title != nil {
-		if utf8.RuneCountInString(*title) > 500 {
-			return nil, invalid("string_too_long", "title")
-		}
-		if !create || *title != "" {
-			patch["title"] = *title
-		}
-	}
-	if create {
-		app, err := optional[string](body, "app_id", "string_type")
-		if err != nil {
-			return nil, err
-		}
-		if app != nil && utf8.RuneCountInString(*app) > 200 {
-			return nil, invalid("string_too_long", "app_id")
-		}
-		value := nullable(app)
-		patch["app_id"], patch["plugin_id"] = value, value
-	} else {
-		starred, err := optional[bool](body, "starred", "bool_parsing")
-		if err != nil {
-			return nil, err
-		}
-		if starred != nil {
-			patch["starred"] = *starred
-		}
-	}
-	return patch, nil
-}
-
-func (p Ports) session(create bool) apix.HandlerFunc {
-	return func(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-		patch, err := sessionPatch(in, create)
-		if err != nil {
-			return apix.Output{}, err
-		}
-		id := in.Path("session_id")
-		if create {
-			id = uuid(c.Operation("session"))
-		}
-		result, ok, err := p.Sessions.Session(ctx, c, id, patch, create, p.Clock.Now().UTC())
-		if err != nil {
-			return apix.Output{}, err
-		}
-		if !ok {
-			return fail(404, "Chat session not found")
-		}
-		return apix.Output{Body: result}, nil
-	}
-}
-
-func (p Ports) drop(ctx context.Context, c apix.Call, in apix.Input) (apix.Output, error) {
-	_, err := p.Sessions.Delete(ctx, c, in.Path("session_id"), nil, true)
-	return apix.Output{Body: Fields{"status": "ok"}}, err
-}
-
 func (p Ports) clear(ctx context.Context, c apix.Call, target InitialRequest) error {
 	id := target.SessionID
-	if _, err := p.Sessions.Delete(ctx, c, id, target.AppID, false); err != nil {
+	if _, err := p.Sessions.Delete(ctx, c, id, target.AppID); err != nil {
 		return err
 	}
 	if id == "" {
@@ -195,11 +128,4 @@ func (p Ports) greeting(ctx context.Context, c apix.Call, stored Fields) (apix.O
 	view["text"] = plain
 	view["memories"] = []Fields{}
 	return apix.Output{Body: view}, nil
-}
-
-func nullable(s *string) any {
-	if s == nil {
-		return nil
-	}
-	return *s
 }

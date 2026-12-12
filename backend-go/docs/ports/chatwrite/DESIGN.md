@@ -1,7 +1,7 @@
 # gp-chat-write
 
 Base db62e6235634. Dark. Only a test composition mounts the unit.
-Paths below are relative to backend. All 15 registrations are authenticated,
+Paths below are relative to backend. All 12 registrations are authenticated,
 deletion-gated first-party chat mutations. The GETs at routers/chat.py:376
 and routers/chat.py:1845 belong to reads.
 
@@ -19,13 +19,10 @@ and routers/chat.py:1845 belong to reads.
 | POST | /v1/initial-message | routers/chat.py:1732-1744 |
 | PATCH | /v2/messages/{message_id}/rating | routers/chat.py:1750-1814 |
 | POST | /v2/messages/share | routers/chat.py:1820-1842 |
-| POST | /v2/chat-sessions | routers/chat_sessions.py:130-135 |
-| PATCH | /v2/chat-sessions/{session_id} | routers/chat_sessions.py:160-169 |
-| DELETE | /v2/chat-sessions/{session_id} | routers/chat_sessions.py:172-178 |
 
 ## Implicit state
 
-The requested session CRUD lives in the sibling router. Its desktop journal
+The chatsessions unit owns session creation, updates and deletion. Its desktop journal
 and generation routes are separate. There is no standalone reaction, single
 message DELETE or file PATCH/DELETE in routers/chat.py. Rating is the thumbs
 action. Cleanup belongs to clear. Policy limits come from utils/rate_limit_config.py:141-150.
@@ -36,7 +33,7 @@ action. Cleanup belongs to clear. Policy limits come from utils/rate_limit_confi
 |---|---|
 | Marker appears before commit | docstore.Fenced reads the owner marker in every transaction, including each page. A blocked page commits nothing. |
 | Two reports | The transactional loser rereads reported and gets 400. |
-| Clear or cascade interrupted | Completed pages remain deleted. Retry scans remaining rows. |
+| Clear interrupted | Completed pages remain deleted. Retry scans remaining rows. |
 | Device submission races | A single Redis script checks and consumes the marker and sets the result. The loser receives 404. |
 | Provider succeeds before metadata commit | An orphan is possible. Adapters must recover by operation id and reconcile unreferenced objects. |
 | Redis or provider after Firestore check | The two systems cannot commit atomically. The caller's context bounds the operation. |
@@ -49,7 +46,6 @@ action. Cleanup belongs to clear. Policy limits come from utils/rate_limit_confi
 | Rate | Same lookup, nullable rating, global analytics score and feedback_events ledger with prompt coordinates. | None | Best-effort LangSmith through Services.Feedback for a known run. Score 1, 0 or 0.5. Notification kind is metadata only. |
 | Share | Validate each message under this owner. | chat_share:{token}, 30 days, ordered IDs and display name. | Delivery supplies Firebase first name or Someone and a random UUID4 hex token. ShareBase defaults to https://h.omi.me. |
 | Device result | Shell gate only. | EVAL consumes device_tool_inflight:{uid}:{call_id} once and writes device_tool_result:{uid}:{call_id} for 600 seconds. | No push. A waiting coroutine reads Redis. |
-| Create, patch, delete session | users/{uid}/chat_sessions. Patch requires existence. Delete cascades by chat_session_id only and is idempotent. | None | None |
 | Clear | Filter plugin_id plus resolved chat_session_id, 200 per page. Invalidate derived context and advance generation once per nonempty page. Delete only the selected session's file metadata. Drop an implicit session, retain an explicit one. Then run initial. | None | Blobs.Remove owns provider cleanup. Python attempts OpenAI deletion, without deleting GCS thumbnails here. |
 | Initial | Acquire current session or create one. Store protected AI text and link message_ids together. | None directly | Services.Initial owns history lookup (last five), app/persona resolution, model or vector access and protection. Reveal handles decryption on response and replay. |
 | Files | users/{uid}/files/{id} in upload order. Persist storage paths, never signed links. | No direct write | Blobs.Upload owns MIME validation, OpenAI IDs, thumbnails and GCS upload. Only v2 enables clip processing. Sign derives temporary URLs. The client sees duration only for video. |
@@ -119,14 +115,12 @@ must supply docstore.Store.Fenced(ctx, call, call.Tenant(), callback) for
 every Fence. It also binds redisx.Client.Do and SetEX to the request context.
 No command or shared infrastructure changes are required for this dark slice.
 
-The executable consumer in internal/store/chatwritestore/testdata/integration
-is test-only composition. Go wildcard discovery omits testdata. Include it
-explicitly from backend-go to exercise every handler through the shell.
+The external tests in internal/adapters/chatwritestore compose the unit with local services to exercise every handler through the shell.
 
 ```sh
-set -- ./internal/api/chatwrite ./internal/store/chatwritestore ./internal/store/chatwritestore/testdata/integration
+set -- ./internal/api/chatwrite ./internal/adapters/chatwritestore
 ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race -count=1 -v "$@"
-REDIS_TEST_ADDR="" TEST_REDIS_REQUIRED=0 ./scripts/with-firestore.sh go test -race -count=1 -v "$@"
+REDIS_TEST_ADDR="" TEST_REDIS_REQUIRED="" ./scripts/with-firestore.sh go test -race -count=1 -v "$@"
 ```
 
 ## Departures and limits
@@ -134,7 +128,7 @@ REDIS_TEST_ADDR="" TEST_REDIS_REQUIRED=0 ./scripts/with-firestore.sh go test -ra
 * Missing or foreign ratings return ok without writing global rows. The score
   owner is checked. Score, ledger and rating commit together. Python records
   feedback even when lookup fails and treats ledger failure as best effort.
-* Operation-derived UUIDs deduplicate initial messages, session creation, files
+* Operation-derived UUIDs deduplicate initial messages, files
   and feedback for matching idempotency keys. Replay of a completed clear
   returns its greeting while that document exists. A fresh share always
   issues a new random token. Concurrent clears and interrupted multi-page

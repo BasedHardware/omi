@@ -1,4 +1,4 @@
-package integration
+package chatwritestore_test
 
 import (
 	"bytes"
@@ -146,37 +146,6 @@ func (b bench) call(t *testing.T, method, url, body string, status int) fields {
 	return data
 }
 
-func TestSessions(t *testing.T) {
-	b := open(t, false)
-	const url = "/v2/chat-sessions"
-	first := b.call(t, "POST", url, `{"app_id":"a"}`, 200)
-	again := b.call(t, "POST", url, `{"app_id":"a"}`, 200)
-	id := fmt.Sprint(first["id"])
-	if again["id"] != id || first["title"] != "New Chat" || first["plugin_id"] != "a" {
-		t.Fatal(first, again)
-	}
-	target := url + "/" + id
-	patch := b.call(t, "PATCH", target, `{"title":"New","starred":true}`, 200)
-	if patch["title"] != "New" || patch["starred"] != true {
-		t.Fatal(patch)
-	}
-	b.seed(t, "/messages/m", fields{"chat_session_id": id})
-	b.seed(t, "/messages/other", fields{"chat_session_id": "other"})
-	foreign := b
-	foreign.uid = "foreign"
-	foreign.call(t, "PATCH", target, `{}`, 404)
-	foreign.call(t, "DELETE", target, "", 200)
-	if !b.Exists(t, b.root()+"/messages/m") {
-		t.Fatal("foreign cascade")
-	}
-	b.call(t, "DELETE", target, "", 200)
-	b.call(t, "DELETE", target, "", 200)
-	if b.Exists(t, b.root()+"/messages/m") || !b.Exists(t, b.root()+"/messages/other") {
-		t.Fatal("wrong cascade")
-	}
-	b.call(t, "PATCH", target, `{}`, 404)
-}
-
 func TestReport(t *testing.T) {
 	for _, v := range []string{"v1", "v2"} {
 		t.Run(v, func(t *testing.T) {
@@ -292,9 +261,9 @@ func TestDeletionFence(t *testing.T) {
 	b := open(t, false)
 	b.svc.during = func() { b.Mark(t, b.uid, fields{"wipe_status": "pending"}) }
 	b.call(t, "POST", "/v2/initial-message", "", 403)
-	b.call(t, "POST", "/v2/chat-sessions", "{}", 403)
+	b.call(t, "POST", "/v2/messages/m/report", "", 403)
 	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: b.uid}})
-	if _, _, err := b.repo.Session(t.Context(), call, "x", fields{}, true, time.Unix(1, 0)); !errors.Is(err, docstore.ErrOwnerDeleting) {
+	if _, err := b.repo.Report(t.Context(), call, "m"); !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatal(err)
 	}
 	docs, err := b.Raw.Doc(b.root()).Collection("messages").Documents(t.Context()).GetAll()

@@ -4,9 +4,7 @@ package chatwritestore
 
 import (
 	"errors"
-	"maps"
 	"path"
-	"time"
 )
 
 // Fields is one Firestore document.
@@ -95,60 +93,6 @@ func Target(f Fence, id string, app any) (string, any, bool, error) {
 		}
 	}
 	return row.ID, app, id == "" || row.ID != "", err
-}
-
-// Session creates once, or patches only an existing document. Never expose private context.
-func Session(f Fence, id string, patch Fields, create bool, now time.Time) (Fields, bool, error) {
-	var result Fields
-	err := f(func(tx Tx) error {
-		result = nil
-		data, exists, err := tx.Get(sessions, id)
-		if err != nil || (!exists && !create) {
-			return err
-		}
-		if !exists {
-			data = Fields{"id": id, "created_at": now, "title": "New Chat", "preview": nil, "message_count": 0, "starred": false}
-		}
-		if !exists || !create {
-			maps.Copy(data, patch)
-			data["updated_at"] = now
-			if err := tx.Set(sessions, id, data); err != nil {
-				return err
-			}
-		}
-		result = sessionView(id, data, now)
-		return nil
-	})
-	return result, result != nil, err
-}
-
-func sessionView(id string, data Fields, now time.Time) Fields {
-	out := Fields{"id": id, "title": "New Chat", "message_count": 0, "starred": false, "preview": nil, "channel": nil, "channel_link_id": nil, "surface": nil}
-	for k := range out {
-		if data[k] != nil && k != "id" {
-			out[k] = data[k]
-		}
-	}
-	if out["title"] == "" {
-		out["title"] = "New Chat"
-	}
-	app := data["app_id"]
-	if app == nil {
-		app = data["plugin_id"]
-	}
-	out["app_id"], out["plugin_id"] = app, app
-	created, updated := data["created_at"], data["updated_at"]
-	if created == nil {
-		created = updated
-	}
-	if created == nil {
-		created = now
-	}
-	if updated == nil {
-		updated = created
-	}
-	out["created_at"], out["updated_at"] = created, updated
-	return out
 }
 
 func message(tx Tx, id string) (Row, error) {
@@ -240,15 +184,14 @@ func invalidate(tx Tx, rows []Row) error {
 	return tx.Set("", "", root)
 }
 
-// Delete removes messages in bounded pages. Cascade deletes a named session
-// across apps. Clear filters by plugin_id and keeps explicit sessions.
-func Delete(f Fence, id string, app any, cascade bool) (int, error) {
+// Delete clears message history by plugin and optional session in bounded pages.
+func Delete(f Fence, id string, app any) (int, error) {
 	total := 0
 	for {
 		count := 0
 		err := f(func(tx Tx) error {
 			var err error
-			count, err = removeBatch(tx, id, app, cascade)
+			count, err = removeBatch(tx, id, app)
 			return err
 		})
 		if err != nil {
@@ -261,8 +204,8 @@ func Delete(f Fence, id string, app any, cascade bool) (int, error) {
 	}
 }
 
-func deletePage(tx Tx, rows []Row, id string, cascade bool) error {
-	if len(rows) > 0 && !cascade {
+func deletePage(tx Tx, rows []Row) error {
+	if len(rows) > 0 {
 		if err := invalidate(tx, rows); err != nil {
 			return err
 		}
@@ -272,33 +215,19 @@ func deletePage(tx Tx, rows []Row, id string, cascade bool) error {
 			return err
 		}
 	}
-	if cascade && len(rows) < 200 {
-		return tx.Delete(sessions, id)
-	}
 	return nil
 }
 
 // DocumentID extracts the last segment from a docstore.ScanRow path.
 func DocumentID(p string) string { return path.Base(p) }
 
-func removeBatch(tx Tx, id string, app any, cascade bool) (int, error) {
-
-	if cascade {
-		if id == "" {
-			return 0, errors.New("chat: missing session id")
-		}
-		if _, ok, err := tx.Get(sessions, id); err != nil || !ok {
-			return 0, err
-		}
-	} else if _, ok, err := tx.Get("", ""); err != nil {
+func removeBatch(tx Tx, id string, app any) (int, error) {
+	if _, ok, err := tx.Get("", ""); err != nil {
 		return 0, err
 	} else if !ok {
 		return 0, errors.New("chat: missing owner")
 	}
-	filters := Fields{}
-	if !cascade {
-		filters["plugin_id"] = app
-	}
+	filters := Fields{"plugin_id": app}
 	if id != "" {
 		filters["chat_session_id"] = id
 	}
@@ -306,5 +235,5 @@ func removeBatch(tx Tx, id string, app any, cascade bool) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return len(rows), deletePage(tx, rows, id, cascade)
+	return len(rows), deletePage(tx, rows)
 }

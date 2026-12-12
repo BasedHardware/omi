@@ -13,10 +13,13 @@ import (
 func TestRoutes(t *testing.T) {
 	u := Unit(Ports{})
 	apitest.CheckPolicies(t, u)
-	if len(u.Routes) != 15 {
+	if len(u.Routes) != 12 {
 		t.Fatal(len(u.Routes))
 	}
 	for _, r := range u.Routes {
+		if strings.HasPrefix(r.Pattern, "/v2/chat-sessions") {
+			t.Fatalf("session routes belong to chatsessions: %s", r.Pattern)
+		}
 		if r.Policy.Effect != apix.EffectMutation || r.Policy.Deletion != apix.GateEnforced || r.Policy.DataDomain != apix.DomainChat {
 			t.Fatal(r.Pattern)
 		}
@@ -42,9 +45,6 @@ func TestValidation(t *testing.T) {
 		{"PATCH", "/v2/messages/m/rating", `{"reason":"bad"}`, 422},
 		{"PATCH", "/v2/messages/m/rating", `{"rating":"NaN"}`, 422},
 		{"PATCH", "/v2/messages/m/rating", `{"comment":"` + strings.Repeat("∂", 1001) + `"}`, 422},
-		{"PATCH", "/v2/chat-sessions/s", `{"starred":[]}`, 422},
-		{"POST", "/v2/chat-sessions", `{"title":"` + strings.Repeat("a", 501) + `"}`, 422},
-		{"POST", "/v2/chat-sessions", `{`, 422},
 		{"POST", "/v1/files", "", 422}, {"POST", "/v2/files", "", 422},
 		{"POST", "/v2/voice-message/transcribe?channels=3", "audio", 400},
 	} {

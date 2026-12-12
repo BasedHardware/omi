@@ -4,7 +4,7 @@ package chatreadtest
 import (
 	"context"
 
-	"github.com/BasedHardware/omi/backend-go/internal/store/chatreadstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/chatreadstore"
 )
 
 // Snapshot is a tenant snapshot for an emulator test.

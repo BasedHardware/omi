@@ -23,9 +23,8 @@ type Messages interface {
 
 // Sessions resolves implicit and explicit targets and pages history deletes.
 type Sessions interface {
-	Session(context.Context, apix.Call, string, Fields, bool, time.Time) (Fields, bool, error)
 	Target(context.Context, apix.Call, string, any) (string, any, bool, error)
-	Delete(context.Context, apix.Call, string, any, bool) (int, error)
+	Delete(context.Context, apix.Call, string, any) (int, error)
 	Attachments(context.Context, apix.Call, string) ([]Fields, error)
 	Cleanup(context.Context, apix.Call, string, []Fields, bool) error
 	SaveFiles(context.Context, apix.Call, []Fields) ([]Fields, error)

@@ -1,15 +1,13 @@
-// Package integration is an executable example of dark composition.
-// Only this test root imports the unit, its store and the platform together.
-package integration
+package chatwritestore_test
 
 import (
 	"context"
 	"time"
 
+	store "github.com/BasedHardware/omi/backend-go/internal/adapters/chatwritestore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	store "github.com/BasedHardware/omi/backend-go/internal/store/chatwritestore"
 )
 
 type fields = map[string]any
@@ -50,16 +48,12 @@ func owner(tx *docstore.Tx, uid string) store.RatingTx {
 	})
 }
 
-func (r repository) Session(ctx context.Context, c apix.Call, id string, patch fields, create bool, now time.Time) (fields, bool, error) {
-	return store.Session(r.fence(ctx, c), id, patch, create, now)
-}
-
 func (r repository) Target(ctx context.Context, c apix.Call, id string, app any) (string, any, bool, error) {
 	return store.Target(r.fence(ctx, c), id, app)
 }
 
-func (r repository) Delete(ctx context.Context, c apix.Call, id string, app any, cascade bool) (int, error) {
-	return store.Delete(r.fence(ctx, c), id, app, cascade)
+func (r repository) Delete(ctx context.Context, c apix.Call, id string, app any) (int, error) {
+	return store.Delete(r.fence(ctx, c), id, app)
 }
 
 func (r repository) Attachments(ctx context.Context, c apix.Call, id string) ([]fields, error) {

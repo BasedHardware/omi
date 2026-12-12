@@ -1,4 +1,4 @@
-package integration
+package chatwritestore_test
 
 import (
 	"fmt"
