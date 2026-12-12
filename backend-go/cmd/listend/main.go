@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,11 +22,33 @@ import (
 )
 
 const (
-	drainDelay  = 80 * time.Second
-	drainJitter = 30 * time.Second
+	// GKE grants 120s. HTTP shutdown overlaps session jitter after removal.
+	drainDelay       = 80 * time.Second
+	drainJitter      = 30 * time.Second
+	httpDrainTimeout = 8 * time.Second
 )
 
+func cloudLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{
+		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+			if len(groups) == 0 {
+				switch a.Key {
+				case slog.LevelKey:
+					a.Key = "severity"
+					if a.Value.Any() == slog.LevelWarn {
+						a.Value = slog.StringValue("WARNING")
+					}
+				case slog.MessageKey:
+					a.Key = "message"
+				}
+			}
+			return a
+		},
+	}))
+}
+
 func main() {
+	slog.SetDefault(cloudLogger(os.Stderr))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	err := run(ctx)
 	stop()
@@ -45,17 +68,23 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	httpServer := &http.Server{
+		Addr: ":8080", Handler: s.routes(registry), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
+	}
+	return s.serve(ctx, httpServer, drain, httpServer.ListenAndServe)
+}
+
+func (s *server) routes(registry *prometheus.Registry) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(listenPath, s.listen)
 	mux.HandleFunc("/v4/web/listen", s.listen)
 	mux.HandleFunc("/v4/live-words", s.listen)
-	mux.HandleFunc("/healthz", s.ready)
-	mux.HandleFunc("/livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	live := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	mux.HandleFunc("/healthz", live)
+	mux.HandleFunc("GET /readyz", s.ready)
+	mux.HandleFunc("/livez", live)
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
-	httpServer := &http.Server{
-		Addr: ":8080", Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
-	}
-	return s.serve(ctx, httpServer, drain, httpServer.ListenAndServe)
+	return mux
 }
 
 func (s *server) serve(ctx context.Context, httpServer *http.Server, drain chan struct{}, serve func() error) error {
@@ -80,7 +109,7 @@ func (s *server) serve(ctx context.Context, httpServer *http.Server, drain chan 
 	case <-time.After(drainDelay):
 	}
 	close(drain)
-	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpDrainTimeout)
 	defer cancel()
 	err := httpServer.Shutdown(shutdown)
 	if err != nil {

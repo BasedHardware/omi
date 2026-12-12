@@ -1,0 +1,48 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {
+      "users/uid-test-users/daily_summaries/recap": {
+        "fields": {
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "headline": {
+            "stringValue": "Synthetic recap"
+          },
+          "id": {
+            "stringValue": "recap"
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {},
+    "redis_observe": [
+      "daily-summary:recap"
+    ]
+  },
+  "id": "user-content-b-recap-delete-private",
+  "normalize": [],
+  "rules": [
+    "user-content.recap-delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/users/daily-summaries/recap",
+    "query": []
+  }
+}

@@ -141,7 +141,7 @@
     "omiButtonActions": "Действия на бутона Omi",
     "deviceSettings": "Настройки на устройството",
     "integrations": "Интеграции",
-    "feedbackBug": "Обратна връзка / Грешка",
+    "suggestFeature": "Предложете функция",
     "helpCenter": "Център за помощ",
     "developerSettings": "Настройки за разработчици",
     "getOmiForMac": "Вземете Omi за Mac",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Ето какво получавате с Omi Pro.",
     "syncWaitingAutoRetry": "Аудиото ви е запазено на този телефон. Omi ще продължи да опитва да го качи автоматично.",
     "syncBackupChecking": "Omi проверява дали сървърът е получил цялото аудио, записано на живо.",
-    "syncDeleteWholeRecording": "Това ще изтрие всичките {count} аудио файла в този запис."
+    "syncDeleteWholeRecording": "Това ще изтрие всичките {count} аудио файла в този запис.",
+    "syncPhonePending": "{duration} на този телефон без потвърдена транскрипция",
+    "syncReviewRecordings": "Преглед на записите",
+    "syncPhoneReviewBody": "Искате ли да изпратите {duration} записи от този телефон към Omi за транскрипция? Това използва минути в облака.",
+    "syncSendToCloud": "Изпрати в облака",
+    "syncKeepOnPhone": "Запази на телефона",
+    "syncPhoneReviewFailed": "Тези записи в момента не са налични за транскрипция в облака. Моля, опитайте отново по-късно."
 }

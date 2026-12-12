@@ -231,6 +231,30 @@ def test_producer_proof_change_or_new_token_requires_fresh_plan(source, monkeypa
     assert repair.apply_seals(store, old, old['plan_sha256']) == {'state_changed': 1}
 
 
+def test_reader_built_coverage_proof_plans_and_applies(source, monkeypatch):
+    """A reader-built proof's coverage marker must hash into the plan, not break it.
+
+    parse_queried_pod_proof records coverage as a frozenset so producer_tokens_dead can
+    distinguish it from a hand-built proof; plan_digest must serialize that marker instead of
+    raising TypeError on every cluster repair and sweeper plan (review 2026-12-11).
+    """
+    store, client, artifacts = source
+    monkeypatch.setattr(record_producer_proof.time, 'time', lambda: 1000)
+    client.rows[PATH]['record_upload_sessions'] = {
+        'token': {'pod': 'pushd-a', 'process_started_at': 900, 'producer_engine': 'pushd'}
+    }
+    reader = record_producer_proof.parse_queried_pod_proof(
+        json.dumps({'kind': 'List', 'apiVersion': 'v1', 'metadata': {'resourceVersion': '1'}, 'items': []}).encode(),
+        datetime.fromtimestamp(999, timezone.utc).isoformat(),
+        record_producer_proof.DUAL_COVERAGE,
+    )
+    result = repair.plan_seals(store, ['pending'], object(), artifacts, producer_proof=reader)
+    assert result['entries'][0]['disposition'] == 'eligible'
+    # The same plan object must still match its own digest at apply time.
+    assert repair.apply_seals(store, result, result['plan_sha256']) == {'sealed': 1}
+    assert client.rows[PATH]['record_upload_sessions'] == {}
+
+
 @pytest.mark.parametrize('durable_tail', [False, True])
 def test_abandoned_live_pod_still_requires_retained_tail_proof(source, monkeypatch, durable_tail):
     store, client, artifacts = source

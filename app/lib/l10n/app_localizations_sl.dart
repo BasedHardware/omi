@@ -476,7 +476,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get integrations => 'Integracije';
 
   @override
-  String get feedbackBug => 'Povratne informacije / Napaka';
+  String get suggestFeature => 'Predlagaj funkcijo';
 
   @override
   String get helpCenter => 'Центр помоћи';
@@ -17321,4 +17321,27 @@ class AppLocalizationsSl extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'To bo izbrisalo vseh $count zvočnih datotek v tem posnetku.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na tem telefonu brez potrjene transkripcije';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Preglej posnetke';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Pošlji $duration posnetkov s tega telefona v Omi za transkripcijo? To porabi minute v oblaku.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Pošlji v oblak';
+
+  @override
+  String get syncKeepOnPhone => 'Obdrži na telefonu';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
 }

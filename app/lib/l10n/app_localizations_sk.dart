@@ -478,7 +478,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get integrations => 'Integrácie';
 
   @override
-  String get feedbackBug => 'Spätná väzba / chyba';
+  String get suggestFeature => 'Navrhnúť funkciu';
 
   @override
   String get helpCenter => 'Centrum pomoci';
@@ -17292,4 +17292,27 @@ class AppLocalizationsSk extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Tým sa vymažú všetky zvukové súbory v tejto nahrávke ($count).';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration v tomto telefóne bez potvrdenej transkripcie';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Prezrieť nahrávky';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Odoslať $duration nahrávok z tohto telefónu do Omi na transkripciu? Tím sa využijú minúty v cloude.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Odoslať do cloudu';
+
+  @override
+  String get syncKeepOnPhone => 'Ponechať v telefóne';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Tieto nahrávky momentálne nie sú dostupné na transkripciu v cloude. Skúste to prosím neskôr.';
 }

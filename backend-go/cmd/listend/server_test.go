@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -331,24 +330,38 @@ func TestAuthShadowCountsOnlyMarkedHandshakeDenials(t *testing.T) {
 
 func TestCloseAcknowledgedAndRelayed(t *testing.T) {
 	t.Parallel()
-	for _, code := range []int{1000, websocket.CloseNoStatusReceived} {
-		t.Run(strconv.Itoa(code), func(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		code            int
+		reason          string
+		pythonInitiates bool
+	}{
+		{name: "client", code: websocket.CloseNormalClosure, reason: "finished"},
+		{name: "client empty", code: websocket.CloseNoStatusReceived},
+		{name: "Python", code: websocket.CloseNormalClosure, reason: "finished", pythonInitiates: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			code, reason := tc.code, tc.reason
+			payload := websocket.FormatCloseMessage(code, reason)
 			received := make(chan error, 1)
 			server, _ := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
 				conn, err := upgrade(w, r, "")
 				if err == nil {
 					defer closeQuietly(conn)
-					_, _, err = conn.ReadMessage()
+					if tc.pythonInitiates {
+						err = conn.WriteMessage(websocket.CloseMessage, payload)
+					}
+					if err == nil {
+						_, _, err = conn.ReadMessage()
+					}
 				}
 				received <- err
 			}, 0)
 			client := dialRelay(t, server.URL+listenPath, nil)
-			reason := "finished"
-			if code == websocket.CloseNoStatusReceived {
-				reason = ""
+			if !tc.pythonInitiates {
+				send(t, client, websocket.CloseMessage, payload)
 			}
-			send(t, client, websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
 			_, _, err := client.ReadMessage()
 			check := func(err error) {
 				t.Helper()

@@ -141,7 +141,7 @@
     "omiButtonActions": "Omi-knappåtgärder",
     "deviceSettings": "Enhetsinställningar",
     "integrations": "Integrationer",
-    "feedbackBug": "Återkoppling / Bugg",
+    "suggestFeature": "Föreslå en funktion",
     "helpCenter": "Hjälpcenter",
     "developerSettings": "Utvecklarinställningar",
     "getOmiForMac": "Hämta Omi för Mac",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Det här får du med Omi Pro.",
     "syncWaitingAutoRetry": "Ditt ljud är sparat på den här telefonen. Omi kommer att fortsätta försöka ladda upp det automatiskt.",
     "syncBackupChecking": "Omi kontrollerar om servern har tagit emot allt ljud som har spelats in live.",
-    "syncDeleteWholeRecording": "Detta raderar alla {count} ljudfiler i den här inspelningen."
+    "syncDeleteWholeRecording": "Detta raderar alla {count} ljudfiler i den här inspelningen.",
+    "syncPhonePending": "{duration} på den här telefonen utan bekräftad transkription",
+    "syncReviewRecordings": "Granska inspelningar",
+    "syncPhoneReviewBody": "Skicka {duration} av inspelningar från den här telefonen till Omi för transkription? Detta använder molnminuter.",
+    "syncSendToCloud": "Skicka till molnet",
+    "syncKeepOnPhone": "Behåll på telefonen",
+    "syncPhoneReviewFailed": "Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare."
 }

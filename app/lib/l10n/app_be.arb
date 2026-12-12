@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Адзнагадзенне / Памылка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Прапанаваць функцыю",
     "helpCenter": "Центр дапамогі",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -12681,5 +12678,11 @@
     "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro.",
     "syncWaitingAutoRetry": "Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.",
     "syncBackupChecking": "Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.",
-    "syncDeleteWholeRecording": "Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ({count})."
+    "syncDeleteWholeRecording": "Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ({count}).",
+    "syncPhonePending": "{duration} на гэтым тэлефоне без пацверджанай транскрыпцыі",
+    "syncReviewRecordings": "Прагледзець запісы",
+    "syncPhoneReviewBody": "Даслаць {duration} запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.",
+    "syncSendToCloud": "Даслаць у воблака",
+    "syncKeepOnPhone": "Пакінуць на тэлефоне",
+    "syncPhoneReviewFailed": "Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней."
 }

@@ -476,7 +476,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get integrations => 'Integracje';
 
   @override
-  String get feedbackBug => 'Opinia / Błąd';
+  String get suggestFeature => 'Zaproponuj funkcję';
 
   @override
   String get helpCenter => 'Centrum pomocy';
@@ -17349,4 +17349,27 @@ class AppLocalizationsPl extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Spowoduje to usunięcie wszystkich $count plików audio w tym nagraniu.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na tym telefonie bez potwierdzonej transkrypcji';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Przejrzyj nagrania';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Wysłać $duration nagrań z tego telefonu do Omi w celu transkrypcji? To zużyje minuty w chmurze.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Wyślij do chmury';
+
+  @override
+  String get syncKeepOnPhone => 'Zachowaj na telefonie';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później.';
 }

@@ -141,7 +141,7 @@
     "omiButtonActions": "Omi nupu toimingud",
     "deviceSettings": "Seadme seaded",
     "integrations": "Integratsioonid",
-    "feedbackBug": "Tagasiside / viga",
+    "suggestFeature": "Soovita funktsiooni",
     "helpCenter": "Abikeskus",
     "developerSettings": "Arendaja seaded",
     "getOmiForMac": "Hangi Omi Mac-ile",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Mida Omi Pro sulle annab.",
     "syncWaitingAutoRetry": "Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.",
     "syncBackupChecking": "Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.",
-    "syncDeleteWholeRecording": "See kustutab selle salvestise kõik {count} helifaili."
+    "syncDeleteWholeRecording": "See kustutab selle salvestise kõik {count} helifaili.",
+    "syncPhonePending": "{duration} selles telefonis ilma kinnitatud transkriptsioonita",
+    "syncReviewRecordings": "Vaata salvestisi üle",
+    "syncPhoneReviewBody": "Kas saata {duration} salvestisi sellest telefonist Omile transkripteerimiseks? See kasutab pilveminuteid.",
+    "syncSendToCloud": "Saada pilve",
+    "syncKeepOnPhone": "Hoia telefonis",
+    "syncPhoneReviewFailed": "Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti."
 }

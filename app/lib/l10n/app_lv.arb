@@ -141,7 +141,7 @@
     "omiButtonActions": "Omi pogas darbības",
     "deviceSettings": "Ierīces iestatījumi",
     "integrations": "Integrācijas",
-    "feedbackBug": "Atsauksmes / Kļūda",
+    "suggestFeature": "Ieteikt funkciju",
     "helpCenter": "Palīdzības centrs",
     "developerSettings": "Izstrādātāja iestatījumi",
     "getOmiForMac": "Iegūt Omi priekš Mac",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro.",
     "syncWaitingAutoRetry": "Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.",
     "syncBackupChecking": "Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.",
-    "syncDeleteWholeRecording": "Tas izdzēsīs visus {count} šī ieraksta audio failus."
+    "syncDeleteWholeRecording": "Tas izdzēsīs visus {count} šī ieraksta audio failus.",
+    "syncPhonePending": "{duration} šajā telefonā bez apstiprinātas transkripcijas",
+    "syncReviewRecordings": "Pārskatīt ierakstus",
+    "syncPhoneReviewBody": "Vai nosūtīt {duration} ierakstus no šī telefona uz Omi transkribēšanai? Tiks izmantotas mākoņa minūtes.",
+    "syncSendToCloud": "Nosūtīt uz mākoni",
+    "syncKeepOnPhone": "Paturēt telefonā",
+    "syncPhoneReviewFailed": "Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk."
 }

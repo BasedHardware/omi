@@ -477,7 +477,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get integrations => 'Integrationer';
 
   @override
-  String get feedbackBug => 'Feedback / Fejl';
+  String get suggestFeature => 'Foreslå en funktion';
 
   @override
   String get helpCenter => 'Hjælpecenter';
@@ -17291,4 +17291,27 @@ class AppLocalizationsDa extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Dette sletter alle $count lydfiler i denne optagelse.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på denne telefon uden bekræftet transskription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Gennemgå optagelser';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Send $duration af optagelserne fra denne telefon til Omi til transskription? Dette bruger minutter i skyen.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Send til skyen';
+
+  @override
+  String get syncKeepOnPhone => 'Behold på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Disse optagelser er ikke tilgængelige til transskription i skyen lige nu. Prøv venligst igen senere.';
 }

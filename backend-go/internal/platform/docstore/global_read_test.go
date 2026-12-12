@@ -2,6 +2,7 @@ package docstore_test
 
 import (
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -107,7 +108,7 @@ func TestScanGlobalPagesOneRootCollectionWithAProjection(t *testing.T) {
 	if err != nil || len(second) != 1 || second[0].Path != "catalog/d" {
 		t.Fatalf("second page: %+v %v", second, err)
 	}
-	empty, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: "nothing-here", Fields: []string{"name"}, Limit: 1})
+	empty, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: "announcements", Fields: []string{"name"}, Limit: 1})
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("an empty collection: %+v %v", empty, err)
 	}
@@ -242,7 +243,7 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 		"one type":            {parent, "usage_history", []docstore.Filter{chat}, 2},
 		"a type nobody has":   {parent, "usage_history", []docstore.Filter{{Field: "type", Operator: "==", Value: "none"}}, 0},
 		"an absent parent":    {ref(t, "plugins", "app-9"), "usage_history", nil, 0},
-		"an empty collection": {parent, "nothing-here", nil, 0},
+		"an empty collection": {parent, "announcements", nil, 0},
 	} {
 		got, err := b.Store.CountGlobalChildren(t.Context(), tc.parent, tc.collection, tc.filters...)
 		if err != nil || got != tc.want {
@@ -265,5 +266,101 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 		if !errors.Is(err, docstore.ErrPath) || got != 0 {
 			t.Errorf("%s: counted %d err=%v, want ErrPath and nothing counted", name, got, err)
 		}
+	}
+}
+
+func TestGlobalRootDeniedBeforeIO(t *testing.T) {
+	t.Parallel()
+	var store docstore.Store
+	for _, root := range []string{"batch_pipeline_privacy", "desktop_releases", "legal_holds", "supportData", "adminData",
+		"feedback_reports", "feedback_events", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
+		parent := ref(t, root, "id")
+		found, readErr := store.ReadGlobal(t.Context(), parent, &catalogEntry{})
+		rows, scanErr := store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1})
+		children, childErr := store.ScanGlobalChildren(t.Context(), parent, docstore.GroupScan{Collection: "topics", Fields: []string{"name"}, Limit: 1})
+		count, countErr := store.CountGlobalChildren(t.Context(), parent, "topics")
+		if found || rows != nil || children != nil || count != 0 {
+			t.Errorf("%s returned data", root)
+		}
+		for op, err := range map[string]error{"read": readErr, "scan": scanErr, "children": childErr, "count": countErr} {
+			if _, ok := errors.AsType[*docstore.GlobalPathError](err); !ok || !errors.Is(err, docstore.ErrPath) {
+				t.Errorf("%s %s: %v", root, op, err)
+			}
+		}
+	}
+}
+
+func TestGlobalReadableRoots(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for _, root := range []string{"catalog", "announcements", "plugins", "plugins_data", "trends", "omi_flags", "omi_flags_meta", "desktop_update_channels", "desktop_release_manifests", "desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy"} {
+		if found, err := b.Store.ReadGlobal(t.Context(), ref(t, root, "missing"), &catalogEntry{}); err != nil || found {
+			t.Errorf("%s: found=%v err=%v", root, found, err)
+		}
+		if rows, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1}); err != nil || len(rows) != 0 {
+			t.Errorf("%s: rows=%v err=%v", root, rows, err)
+		}
+	}
+}
+
+func TestGlobalTelemetryReadsStayBounded(t *testing.T) {
+	t.Parallel()
+	var store docstore.Store
+	for _, root := range []string{"client_telemetry_observations", "client_telemetry_dedup", "csat_config", "client_telemetry_days", "client_telemetry_day_shards", "csat_ratings"} {
+		scan := docstore.GroupScan{Collection: root, Fields: []string{"owner"}, Limit: 1}
+		if _, err := store.ScanGlobal(t.Context(), scan); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("scan %s: %v", root, err)
+		}
+	}
+	for _, doc := range []docstore.Ref{
+		ref(t, "csat_config", "private"),
+		ref(t, "client_telemetry_observations", "event"),
+		ref(t, "client_telemetry_dedup", "key"),
+		ref(t, "client_telemetry_days", "2026-12-10"),
+		ref(t, "client_telemetry_day_shards", "2026-12-10#s0"),
+		ref(t, "client_telemetry_channel_roster", "actor", "private", "entry"),
+	} {
+		var dst map[string]any
+		if _, err := store.ReadGlobal(t.Context(), doc, &dst); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("unexpected global read: %v", err)
+		}
+	}
+}
+
+func TestSupportAndReleaseReadsStayScoped(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	if _, _, err := b.Store.ReadSupportRecord(ctx, "users", "owner"); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("unexpected support root: %v", err)
+	}
+	if _, err := b.Raw.Doc("feedback_events/event").Set(ctx, map[string]any{"uid": "owner", "body": "private"}); err != nil {
+		t.Fatal(err)
+	}
+	row, found, err := b.Store.ReadSupportRecord(ctx, "feedback_events", "event")
+	if err != nil || !found || len(row) != 1 || row["uid"] != "owner" {
+		t.Fatalf("event projection: %v %v", row, err)
+	}
+	if _, err := b.Store.DesktopReleases(ctx, 1, docstore.ScanRow{Path: "users/other", Fields: map[string]any{"build_number": 1}}); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("foreign release cursor: %v", err)
+	}
+}
+
+func TestDesktopReleasesProjectsOnlyFeedFields(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx := t.Context()
+	want := map[string]any{
+		"version": "1.0", "build_number": int64(42), "download_url": "download", "manual_download_url": "manual",
+		"ed_signature": "signature", "published_at": "2026-12-01", "changelog": "changes", "is_live": true, "is_critical": false, "channel": "stable",
+	}
+	fields := maps.Clone(want)
+	fields["private_notes"] = "internal"
+	if _, err := b.Raw.Doc("desktop_releases/build42").Set(ctx, fields); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := b.Store.DesktopReleases(ctx, 1, docstore.ScanRow{})
+	if err != nil || len(rows) != 1 || !maps.Equal(rows[0].Fields, want) {
+		t.Fatalf("release projection: %v %v", rows, err)
 	}
 }

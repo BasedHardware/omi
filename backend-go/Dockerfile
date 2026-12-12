@@ -14,11 +14,15 @@ RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
 COPY cmd/pushd ./cmd/pushd
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -mod=readonly -trimpath -o /pushd ./cmd/pushd
+COPY cmd/maintd ./cmd/maintd
+RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
+    go build -mod=readonly -trimpath -o /maintd ./cmd/maintd
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931
 COPY --from=build /workerd /workerd
 COPY --from=build /batchshadowd /batchshadowd
 COPY --from=build /pushd /pushd
+COPY --from=build /maintd /maintd
 USER 65532:65532
 EXPOSE 8080 9090
 ENTRYPOINT ["/workerd"]

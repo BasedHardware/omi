@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Повратна информација / Грешка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Предложи функцију",
     "helpCenter": "Центар за помоћ",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -12681,5 +12678,11 @@
     "paywallPlanHeadline": "Ево шта добијате уз Omi Pro.",
     "syncWaitingAutoRetry": "Твој звук је сачуван на овом телефону. Omi ће и даље покушавати да га аутоматски отпреми.",
     "syncBackupChecking": "Omi проверава да ли је сервер примио сав звук снимљен уживо.",
-    "syncDeleteWholeRecording": "Ово ће обрисати све аудио датотеке у овом снимку ({count})."
+    "syncDeleteWholeRecording": "Ово ће обрисати све аудио датотеке у овом снимку ({count}).",
+    "syncPhonePending": "{duration} на овом телефону без потврђене транскрипције",
+    "syncReviewRecordings": "Прегледајте снимке",
+    "syncPhoneReviewBody": "Послати {duration} снимака са овог телефона у Omi ради транскрипције? Ово користи минуте у облаку.",
+    "syncSendToCloud": "Пошаљите у облак",
+    "syncKeepOnPhone": "Задржите на телефону",
+    "syncPhoneReviewFailed": "Ови снимци тренутно нису доступни за транскрипцију у облаку. Молим вас, покушајте касније."
 }

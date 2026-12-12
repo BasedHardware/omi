@@ -7,6 +7,13 @@ audioDerivedBucket: ""
 # Part A only. All repair children inherit a stable release epoch; 0 is
 # dormant while off. The release owner pins the epoch with the shadow flip,
 # then retains it across restarts and later ramp steps.
+# Pod proof coverage for record seal repair and the sweeper (pushd custody C0, SCA-8610).
+# "pusher" is today's query; "pusher,pushd" makes one dual-label LIST whose proof may release a
+# pushd producer token by pod absence. Staged: set "pusher,pushd" only after C0's SERVING receipt,
+# its 24 h readback and the permanent floor PR, and before any pushd socket may mint a token.
+# Rollback: "pusher" is safe at any time on a C0+ image (pushd tokens are then held).
+recordProducerProof:
+  coverage: "pusher"
 recordTokenLease:
   mode: "off"
   servePercent: 0

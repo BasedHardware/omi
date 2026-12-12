@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/pages/settings/widgets/plans/plan_cards.dart';
 import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -218,6 +219,30 @@ void main() {
     expect(find.text(l10n.yourPlanWillRenewOn('Plus', date)), findsWidgets);
     expect(find.text(l10n.yourPlanEndsOn('Plus', date)), findsNothing);
     expect(find.text(l10n.resubscribeNowNoChargeUntil(date)), findsNothing);
+  });
+
+  testWidgets('the resubscribe message is gone once the cancel flow has been opened', (tester) async {
+    final usage = await _pump(
+      tester,
+      sessionResult: {'status': 'reactivated', 'message': 'ok', 'next_billing_date': _periodEndSeconds},
+    );
+    usage.clearCancelOnFetch = true;
+    const message = ValueKey('plans_sheet_renew_confirmation');
+
+    await _tap(tester, find.byKey(const ValueKey('plans_sheet_resubscribe_button')));
+    await tester.pump();
+    expect(find.byKey(message), findsOneWidget);
+
+    // The cancel flow can end the plan or move its date, so the message no longer holds when it returns.
+    final l10n = AppLocalizations.of(tester.element(find.byType(PlansSheet)));
+    await _tap(tester, find.text(l10n.cancelSubscription));
+    await tester.pumpAndSettle();
+    expect(find.byType(CancelSubscriptionFlow), findsOneWidget);
+    Navigator.of(tester.element(find.byType(CancelSubscriptionFlow))).pop();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CancelSubscriptionFlow), findsNothing);
+    expect(find.byKey(message), findsNothing);
   });
 
   testWidgets('a missing end date uses the generic cancel line and no reassurance', (tester) async {

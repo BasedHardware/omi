@@ -123,6 +123,9 @@ func TestStalledOrMalformedReplyIsTransientWithinTheDeadline(t *testing.T) {
 			defer closeClient(t, c)
 			for range 2 {
 				_, _, err := c.Get(t.Context(), "k")
+				if name == "stalled" && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("lost deadline: %v", err)
+				}
 				if callErr, ok := errors.AsType[*redisx.CallError](err); !ok || callErr.Kind != redisx.KindTransient {
 					t.Fatalf("%s: %v", name, err)
 				}
@@ -183,5 +186,40 @@ func closeClient(t *testing.T, c *redisx.Client) {
 	t.Helper()
 	if err := c.Close(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestTTLAboveDurationRangeSaturates(t *testing.T) {
+	t.Parallel()
+	// SetEX rounds the maximum duration up to 9223372037 seconds.
+	addr, _ := peer(t, ":9223372037\r\n")
+	c, err := redisx.New(redisx.Config{Addr: addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeClient(t, c)
+	ttl, exists, expires, err := c.TTL(t.Context(), "k")
+	if err != nil || !exists || !expires || ttl != time.Duration(1<<63-1) {
+		t.Fatalf("ttl=%v exists=%v expires=%v err=%v", ttl, exists, expires, err)
+	}
+}
+
+func TestTemporaryServerErrorsAreTransientWithoutReplay(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{"LOADING", "TRYAGAIN", "MASTERDOWN", "CLUSTERDOWN"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			addr, accepted := peer(t, "-"+code+" private details\r\n")
+			c, err := redisx.New(redisx.Config{Addr: addr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeClient(t, c)
+			_, err = c.Incr(t.Context(), "counter")
+			e, ok := errors.AsType[*redisx.CallError](err)
+			if !ok || e.Kind != redisx.KindTransient || e.Code != code || strings.Contains(err.Error(), "private") || accepted.Load() != 1 {
+				t.Fatalf("temporary failure: %v connections=%d", err, accepted.Load())
+			}
+		})
 	}
 }

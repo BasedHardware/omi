@@ -479,7 +479,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get integrations => 'Интеграции';
 
   @override
-  String get feedbackBug => 'Обратна връзка / Грешка';
+  String get suggestFeature => 'Предложете функция';
 
   @override
   String get helpCenter => 'Център за помощ';
@@ -17357,4 +17357,27 @@ class AppLocalizationsBg extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Това ще изтрие всичките $count аудио файла в този запис.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на този телефон без потвърдена транскрипция';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Преглед на записите';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Искате ли да изпратите $duration записи от този телефон към Omi за транскрипция? Това използва минути в облака.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Изпрати в облака';
+
+  @override
+  String get syncKeepOnPhone => 'Запази на телефона';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Тези записи в момента не са налични за транскрипция в облака. Моля, опитайте отново по-късно.';
 }

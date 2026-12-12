@@ -141,7 +141,7 @@
     "omiButtonActions": "Omi 버튼 동작",
     "deviceSettings": "기기 설정",
     "integrations": "연동",
-    "feedbackBug": "피드백 / 버그",
+    "suggestFeature": "기능 제안하기",
     "helpCenter": "고객센터",
     "developerSettings": "개발자 설정",
     "getOmiForMac": "Mac용 Omi 다운로드",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Omi Pro로 누리는 혜택입니다.",
     "syncWaitingAutoRetry": "오디오는 이 휴대전화에 저장되어 있습니다. Omi가 자동으로 업로드를 계속 시도합니다.",
     "syncBackupChecking": "Omi가 서버가 라이브로 녹음된 모든 오디오를 수신했는지 확인하고 있습니다.",
-    "syncDeleteWholeRecording": "이 녹음의 오디오 파일 {count}개가 모두 삭제됩니다."
+    "syncDeleteWholeRecording": "이 녹음의 오디오 파일 {count}개가 모두 삭제됩니다.",
+    "syncPhonePending": "{duration} 동안 이 휴대전화에서 확정된 텍스트 변환 없음",
+    "syncReviewRecordings": "녹음 검토",
+    "syncPhoneReviewBody": "이 휴대전화의 {duration} 녹음을 Omi로 보내 텍스트 변환할까요? 클라우드 시간이 사용됩니다.",
+    "syncSendToCloud": "클라우드로 보내기",
+    "syncKeepOnPhone": "휴대전화에 보관",
+    "syncPhoneReviewFailed": "현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요."
 }

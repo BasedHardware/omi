@@ -477,7 +477,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get integrations => 'ಸಮಾವೇಶ';
 
   @override
-  String get feedbackBug => 'ಅಭಿಪ್ರಾಯ / ದೋಷ';
+  String get suggestFeature => 'ವೈಶಿಷ್ಟ್ಯವನ್ನು ಸೂಚಿಸಿ';
 
   @override
   String get helpCenter => 'ಸಹಾಯ ಕೇಂದ್ರ';
@@ -17352,4 +17352,27 @@ class AppLocalizationsKn extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'ಇದು ಈ ರೆಕಾರ್ಡಿಂಗ್‌ನ ಎಲ್ಲಾ $count ಆಡಿಯೋ ಫೈಲ್‌ಗಳನ್ನು ಅಳಿಸುತ್ತದೆ.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ದೃಢೀಕೃತ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್ ಇಲ್ಲದೆ ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿದಿದೆ';
+  }
+
+  @override
+  String get syncReviewRecordings => 'ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪರಿಶೀಲಿಸಿ';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'ಈ ಫೋನ್‌ನ $duration ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗಾಗಿ Omi ಗೆ ಕಳುಹಿಸಬೇಕೆ? ಇದಕ್ಕೆ ಕ್ಲೌಡ್ ನಿಮಿಷಗಳು ಬಳಕೆಯಾಗುತ್ತವೆ.';
+  }
+
+  @override
+  String get syncSendToCloud => 'ಕ್ಲೌಡ್‌ಗೆ ಕಳುಹಿಸಿ';
+
+  @override
+  String get syncKeepOnPhone => 'ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಿ';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 }

@@ -4,6 +4,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from utils.other import playback_cache as cache
@@ -89,6 +90,26 @@ def route_app():
     app.include_router(sync.router)
     app.dependency_overrides[sync.verify_audio_merge_cloud_tasks_oidc] = lambda: 0
     return app, sync
+
+
+@pytest.mark.parametrize('schema_version', [1, 2])
+def test_audio_merge_deletion_fence_returns_conflict(monkeypatch, route_app, schema_version):
+    app, sync = route_app
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    deletion_fence = Mock(return_value=True)
+    monkeypatch.setattr(sync, 'account_deletion_blocks_user_work', deletion_fence)
+    acquire_lock = Mock()
+    monkeypatch.setattr(sync, 'try_acquire_job_run_lock', acquire_lock)
+    payload = {'schema_version': schema_version, 'uid': 'synthetic', 'conversation_id': 'conversation'}
+    if schema_version == 1:
+        payload.update(audio_file_id='file', timestamps=[1000.0])
+
+    response = TestClient(app).post('/v2/audio-merge-jobs/run', json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {'status': 'account_pending_deletion'}
+    deletion_fence.assert_called_once_with('synthetic')
+    acquire_lock.assert_not_called()
 
 
 @pytest.mark.asyncio

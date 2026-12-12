@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "pushd_app_integration_requests",
+      "owner": "Goal: Margin / SCA-8612",
+      "unit": "one accepted pushd realtime transcript request",
+      "reads_per_unit_budget": 512,
+      "reads_per_day_budget": 512000,
+      "basis": "planning-bound",
+      "source": "backend/database/pushd_app_integration_claims.py: one durable owner read when registering/taking over, one owner read for each 30-second lease renewal, and one owner read in each token-fenced app-message transaction. The 512/request envelope assumes up to 500 app-message effects and brief lease renewals; volume assumes up to 1,000 accepted requests/day. Both are planning bounds because installed-app fanout is user-configured. Re-measure before opening live gates; request rows expire after 24 hours when the declared TTL is active.",
+      "reviewed": "2026-12-11"
+    },
+    {
       "collection": "batch_pipeline_privacy_custody_transfers",
       "owner": "Goal: Pipeline / SCA-6348",
       "unit": "one bounded custody-manifest disposition apply or A4 verification pass (<= 1000 rows)",

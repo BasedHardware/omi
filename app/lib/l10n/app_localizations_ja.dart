@@ -471,7 +471,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get integrations => '連携';
 
   @override
-  String get feedbackBug => 'フィードバック / バグ報告';
+  String get suggestFeature => '機能を提案';
 
   @override
   String get helpCenter => 'ヘルプセンター';
@@ -17036,4 +17036,26 @@ class AppLocalizationsJa extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'この録音の$count件の音声ファイルがすべて削除されます。';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration間、この電話で文字起こしが未確定のまま';
+  }
+
+  @override
+  String get syncReviewRecordings => '録音を確認';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'この電話の$durationの録音をOmiに送信して文字起こししますか？クラウド時間を消費します。';
+  }
+
+  @override
+  String get syncSendToCloud => 'クラウドに送信';
+
+  @override
+  String get syncKeepOnPhone => '電話に残す';
+
+  @override
+  String get syncPhoneReviewFailed => '現在、これらの録音はクラウドでの文字起こしに利用できません。後でもう一度お試しください。';
 }

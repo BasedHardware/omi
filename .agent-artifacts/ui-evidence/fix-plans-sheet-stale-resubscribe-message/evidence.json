@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-plans-sheet-resubscribe-then-cancel.png",
+      "platform": "mobile-ios",
+      "description": "Plans & Billing after Resubscribe and then a cancel in the same sheet. Left, before: TestFlight 1.0.608 (1751) on an iPhone 16 Pro still says the plan will renew, in green, over a card that says it ends. Middle, before: the same state rendered headless from this branch with the fix removed. Right, after: this branch says the plan ends and offers Resubscribe",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

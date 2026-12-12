@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
@@ -78,6 +80,23 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Records what Settings asks the platform to open, instead of opening it.
+class _Launcher extends UrlLauncherPlatform {
+  final launched = <String>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
 }
 
 /// Intercom configured (App ID and platform key). Off in setUp, which would otherwise initialize the SDK.
@@ -254,7 +273,7 @@ void main() {
       en.activityLogTitle,
       en.helpAndAbout,
       en.contactSupportAction,
-      en.feedbackBug,
+      en.suggestFeature,
       en.developerSettings,
     ]);
     // The search field and close button stay in the header.
@@ -505,6 +524,29 @@ void main() {
     await tester.enterText(find.byType(TextField), en.contactSupportAction);
     await tester.pumpAndSettle();
     expect(find.widgetWithText(OmiSettingsRow, en.contactSupportAction), findsNothing);
+  });
+
+  testWidgets('Suggest a feature opens the Featurebase Feature Requests board, also from search', (tester) async {
+    final launcher = _Launcher();
+    final previous = UrlLauncherPlatform.instance;
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = previous);
+    const featureRequests = 'https://feedback.omi.me/?b=679aa47e45a6e9cef929a9bf';
+
+    await pumpSheet(tester);
+    final row = find.byKey(const ValueKey('settings_row_feedback'));
+    expect(find.descendant(of: row, matching: find.text(en.suggestFeature)), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(launcher.launched, [featureRequests]);
+
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.suggestFeature);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OmiSettingsRow, en.suggestFeature));
+    await tester.pumpAndSettle();
+    expect(launcher.launched, [featureRequests, featureRequests]);
   });
 
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {

@@ -477,7 +477,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get integrations => 'Integrações';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Sugerir um recurso';
 
   @override
   String get helpCenter => 'Central de ajuda';
@@ -17337,4 +17337,27 @@ class AppLocalizationsPt extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Isso exclui todos os $count arquivos de áudio desta gravação.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration neste telefone sem transcrição confirmada';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revisar gravações';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Enviar $duration de gravações deste telefone para o Omi transcrever? Isso usa minutos da nuvem.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Enviar para a nuvem';
+
+  @override
+  String get syncKeepOnPhone => 'Manter no telefone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Essas gravações não estão disponíveis para transcrição na nuvem no momento. Tente novamente mais tarde.';
 }

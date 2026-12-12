@@ -129,7 +129,7 @@ func authClassOf(mechanism string) (class apix.AuthClass, ok bool) {
 		return apix.AuthMCPOAuth, true
 	case "service_oidc", "google_compute_identity_token":
 		return apix.AuthInternalOIDC, true
-	case "webhook_signature", "plugin_capability", "beta_promotion_token", "codemagic_submission_token",
+	case "lifecycle_email_token", "webhook_signature", "plugin_capability", "beta_promotion_token", "codemagic_submission_token",
 		"desktop_preview_publish_key":
 		return apix.AuthSignedToken, true
 	}
@@ -235,6 +235,14 @@ func loadRatePolicies(root string) (map[string]pythonLimit, error) {
 // note, which is how the port pays down the manifest's baseline.
 func CheckPolicies(tb testing.TB, unit apix.Unit) {
 	tb.Helper()
+	manifest, limits := policySources(tb)
+	for _, problem := range policyProblems(unit, manifest, limits, tb.Logf) {
+		tb.Error(problem)
+	}
+}
+
+func policySources(tb testing.TB) (map[string]manifestPolicy, map[string]pythonLimit) {
+	tb.Helper()
 	root, err := repoRoot()
 	if err != nil {
 		tb.Fatal(err)
@@ -247,9 +255,7 @@ func CheckPolicies(tb testing.TB, unit apix.Unit) {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	for _, problem := range policyProblems(unit, manifest, limits, tb.Logf) {
-		tb.Error(problem)
-	}
+	return manifest, limits
 }
 
 // policyProblems is CheckPolicies without the test: it returns the differences and reports
@@ -261,6 +267,22 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 		entry, listed := manifest[key]
 		if !listed {
 			note("%s: policy first stated in Go (no entry in %s)", key, manifestPath)
+		}
+		// Python describes the HTTP entry point. Go verifies the unsubscribe
+		// token before admission and charges telemetry by UID inside the unit.
+		// Require both representations on these routes, including the stricter
+		// Go auth class and the unit-owned limiter (no second shell charge).
+		switch key {
+		case "POST /email/unsubscribe":
+			if !slices.Equal(entry.mechanisms, []string{"public"}) || !slices.Equal(route.Policy.Auth, []apix.AuthClass{apix.AuthSignedToken}) {
+				problems = append(problems, key+": expected a public link with signed-token admission")
+			}
+			entry.mechanisms = []string{"lifecycle_email_token"}
+		case "POST /v1/telemetry/client/batches", "POST /v1/telemetry/fleet":
+			if entry.rateSubject != "uid" {
+				problems = append(problems, key+": expected UID accounting")
+			}
+			entry.rateSubject = string(apix.SubjectCustom)
 		}
 		for _, difference := range differences(route.Policy, entry) {
 			problems = append(problems, key+": "+difference)
@@ -279,4 +301,58 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 		}
 	}
 	return problems
+}
+
+// Declaration pairs a dependency-free unit with its read-only eligibility.
+type Declaration struct {
+	Unit         apix.Unit
+	ReadOnly     bool
+	ApproveCache func(method, pattern string) bool
+}
+
+// CheckDeclarations compares the entire inventory against one manifest snapshot.
+// The budget is shared by all units, just as it is on a single apix.Server.
+func CheckDeclarations(tb testing.TB, declarations []Declaration, budget int) {
+	tb.Helper()
+	if len(declarations) == 0 {
+		return
+	}
+	manifest, limits := policySources(tb)
+	owners := map[string]string{}
+	names := map[string]bool{}
+	total := 0
+	for _, d := range declarations {
+		u := d.Unit
+		if names[u.Name] || u.Name == "" || len(u.Routes) == 0 {
+			tb.Errorf("duplicate or incomplete unit %q", u.Name)
+		}
+		names[u.Name] = true
+		total += u.Series()
+		for _, problem := range policyProblems(u, manifest, limits, tb.Logf) {
+			tb.Errorf("%s: %s", u.Name, problem)
+		}
+		for _, r := range u.Routes {
+			key := r.Method + " " + r.Pattern
+			if owner, found := owners[key]; found {
+				tb.Errorf("duplicate route %s in %s and %s", key, owner, u.Name)
+			}
+			owners[key] = u.Name
+			checkEffects(tb, u.Name, key, r, d)
+		}
+	}
+	if total > budget {
+		tb.Errorf("registry needs %d series, budget is %d", total, budget)
+	}
+}
+
+func checkEffects(tb testing.TB, unit, key string, r apix.Route, d Declaration) {
+	tb.Helper()
+	p, readOnly := r.Policy, d.ReadOnly
+	if mode := p.AuthActivity; mode != apix.AuthReadOnly && (readOnly || mode != apix.AuthWithActivityHooks) {
+		tb.Errorf("%s: %s has invalid AuthActivity %d (read-only=%t)", unit, key, mode, readOnly)
+	}
+	effect := p.Effect
+	if !effect.Valid() || (readOnly && !r.AllowsReadOnly(d.ApproveCache)) {
+		tb.Errorf("%s: %s has invalid Effect %d (read-only=%t)", unit, key, effect, readOnly)
+	}
 }

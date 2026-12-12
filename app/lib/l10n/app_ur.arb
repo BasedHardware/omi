@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "فیڈبیک / بگ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "کوئی فیچر تجویز کریں",
     "helpCenter": "مدد کا مرکز",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -12681,5 +12678,11 @@
     "paywallPlanHeadline": "Omi Pro کے ساتھ آپ کو یہ ملتا ہے۔",
     "syncWaitingAutoRetry": "آپ کا آڈیو اس فون پر محفوظ ہے۔ Omi اسے خودکار طور پر اپ لوڈ کرنے کی کوشش جاری رکھے گا۔",
     "syncBackupChecking": "Omi چیک کر رہا ہے کہ آیا سرور نے لائیو ریکارڈ کیا گیا تمام آڈیو وصول کیا ہے یا نہیں۔",
-    "syncDeleteWholeRecording": "یہ اس ریکارڈنگ کی تمام {count} آڈیو فائلوں کو حذف کر دے گا۔"
+    "syncDeleteWholeRecording": "یہ اس ریکارڈنگ کی تمام {count} آڈیو فائلوں کو حذف کر دے گا۔",
+    "syncPhonePending": "اس فون پر {duration} تصدیق شدہ ٹرانسکرپشن کے بغیر",
+    "syncReviewRecordings": "ریکارڈنگز کا جائزہ لیں",
+    "syncPhoneReviewBody": "کیا اس فون سے {duration} ریکارڈنگز ٹرانسکرپشن کے لیے Omi کو بھیجیں؟ اس میں کلاؤڈ منٹ استعمال ہوں گے۔",
+    "syncSendToCloud": "کلاؤڈ پر بھیجیں",
+    "syncKeepOnPhone": "فون پر رکھیں",
+    "syncPhoneReviewFailed": "ان ریکارڈنگز کے لیے کلاؤڈ ٹرانسکرپشن اس وقت دستیاب نہیں ہے۔ براہ کرم بعد میں دوبارہ کوشش کریں۔"
 }

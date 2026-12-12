@@ -113,7 +113,9 @@ type pump struct {
 func (p *pump) run(drain context.Context, wall clock.Clock, fromClient, fromUpstream <-chan incoming) rules.Event {
 	var deadline time.Time
 	var timer <-chan time.Time
-	for {
+	// A write can outlast drain cancellation. Check before selecting
+	// again so another ready reader cannot delay the final flush.
+	for drain.Err() == nil {
 		if p.audio != nil {
 			next, pending := p.audio.policy.Deadline()
 			switch {
@@ -125,7 +127,7 @@ func (p *pump) run(drain context.Context, wall clock.Clock, fromClient, fromUpst
 		}
 		select {
 		case <-drain.Done():
-			return rules.Event{Cause: rules.CauseDrain}
+			continue
 		case tick := <-timer:
 			deadline = time.Time{}
 			if p.audio.flush(p.session, p.upstream, p.audio.policy.Tick(tick)) != nil {
@@ -144,6 +146,7 @@ func (p *pump) run(drain context.Context, wall clock.Clock, fromClient, fromUpst
 			}
 		}
 	}
+	return rules.Event{Cause: rules.CauseDrain}
 }
 
 func (p *pump) fromClient(msg incoming) *rules.Event {

@@ -1,0 +1,38 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {},
+    "redis_hash_observe": [
+      "dev_webhook_health:uid-test-users:audio_bytes"
+    ],
+    "redis_observe": [
+      "users:uid-test-users:developer:webhook:WebhookType.audio_bytes",
+      "users:uid-test-users:developer:webhook_status:WebhookType.audio_bytes"
+    ]
+  },
+  "id": "user-content-b-webhook-set-audio_bytes",
+  "normalize": [],
+  "rules": [
+    "user-content.webhook-config"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "json": {
+      "url": "https://webhook.example.test/events,5"
+    },
+    "method": "POST",
+    "path": "/v1/users/developer/webhook/audio_bytes",
+    "query": []
+  }
+}

@@ -1,0 +1,75 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "new_owner_offers/uid-test-payments": {
+        "fields": {
+          "expires_at": {
+            "timestampValue": "2026-01-08T00:00:00Z"
+          },
+          "started_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "plan": {
+                  "stringValue": "basic"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-new-owner-expired",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.new-owner"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "expires_at": 1767830400,
+      "state": "expired"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 9,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/new-owner-offer",
+    "query": []
+  }
+}

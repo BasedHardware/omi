@@ -478,7 +478,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get integrations => 'ఇంటిగ్రేషన్‌లు';
 
   @override
-  String get feedbackBug => 'ఫీడ్‌బ్యాక్ / బగ్';
+  String get suggestFeature => 'ఫీచర్‌ను సూచించండి';
 
   @override
   String get helpCenter => 'సహాయ కేంద్రం';
@@ -17362,4 +17362,27 @@ class AppLocalizationsTe extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'ఇది ఈ రికార్డింగ్‌లోని మొత్తం $count ఆడియో ఫైల్‌లను తొలగిస్తుంది.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ఈ ఫోన్‌లో ధృవీకరించబడిన ట్రాన్స్‌క్రిప్షన్ లేకుండా ఉంది';
+  }
+
+  @override
+  String get syncReviewRecordings => 'రికార్డింగ్‌లను సమీక్షించండి';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'ట్రాన్స్‌క్రిప్షన్ కోసం ఈ ఫోన్‌లోని $duration రికార్డింగ్‌లను Omiకి పంపాలా? దీనికి క్లౌడ్ నిమిషాలు ఖర్చవుతాయి.';
+  }
+
+  @override
+  String get syncSendToCloud => 'క్లౌడ్‌కి పంపండి';
+
+  @override
+  String get syncKeepOnPhone => 'ఫోన్‌లో ఉంచండి';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ఈ రికార్డింగ్‌లు ప్రస్తుతం క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం అందుబాటులో లేవు. తరువాత మళ్లీ ప్రయత్నించండి.';
 }

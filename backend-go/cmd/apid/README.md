@@ -1,0 +1,137 @@
+# Candidate control proof
+
+Run from `backend-go` with a loopback Firestore emulator and an RSA public JWKS
+for test Firebase tokens. The Firestore project and the token audience must be
+the same `demo-*` project.
+
+```sh
+FIRESTORE_PROJECT=demo-apid \
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 \
+APID_FIREBASE_JWKS_FILE=/path/to/local-public-jwks.json \
+go run ./cmd/apid --allowlist candidatescontrol
+```
+
+The listener defaults to `127.0.0.1:8080`. `/healthz` checks the listener,
+`/readyz` checks the emulator, and `GET /v1/candidates/control` verifies the
+caller and reads the control document in a deletion-fenced read-only snapshot.
+The response matches the stored-generation projection in
+`backend/routers/candidates.py` for demo accounts. This proof has no release
+or routing configuration. Python continues to handle production authentication,
+including BYOK and account routing, and its desktop transport-failure fixture.
+
+```sh
+env TEST_FIRESTORE_REQUIRED=1 ./scripts/with-firestore.sh go test -race -count=1 -v ./cmd/apid
+```
+
+Only exact GET paths are served. Both addresses require literal loopback IPs
+and numeric ports. Port zero is allowed only for the listener. Each flag may
+appear once. Startup validates and snapshots the public JWKS (64 KiB maximum,
+unique key IDs, RSA keys of at least 2048 bits). Restart to pick up key changes.
+The bound address is printed on stdout and JSON logs go to stderr. An unavailable
+emulator returns 503 on readiness while health stays live. SIGTERM and SIGINT
+allow up to ten seconds for HTTP requests to drain.
+
+## Local registry and Docker proof
+
+Run these commands from `backend-go`. The inventory requires no credentials,
+stores or listeners. Omitting the dump allowlist includes every registered unit.
+Rows sort by unit, method and path. The Candidate proof and probes are separate.
+
+```sh
+go run ./cmd/apid --dump-routes --mode=all
+go run ./cmd/apid --dump-routes --mode=read-only
+./scripts/smoke-apid.sh
+```
+
+The registry includes the 23 D4 units and the nine first-party GETs from
+integrations. Its 267 routes include 143 read handlers (116 pure and 27 with
+cache access). By HTTP method these are **132 GETs**, 10 POSTs and one HEAD.
+The other 124 handlers declare mutations, including 21 GETs.
+
+Of the 132 read GETs, 33 declare `auth_activity=with_activity_hooks`.
+They require full mode because admission can write. The emulator hook counts
+admissions without storing device hints or recovering content. The four
+developer-key integrations routes remain outside this proof.
+
+Read-only serving admits 110 routes, including 99 GETs. It permits 87 pure
+reads and 23 cache reads approved by exact unit, method and path. The dump
+marks excluded routes with `mountable_in_mode=false`. Mixed units bind only
+the eligible subset. Selecting a full-only unit rejects the entire read-only
+allowlist before any client opens.
+
+| Unit | Routes | Read handlers | Read GETs | Mountable reads | Mountable GETs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| action-items | 18 | 8 | 8 | 1 | 1 |
+| appscatalog | 15 | 15 | 15 | 15 | 15 |
+| authsession | 5 | 0 | 0 | 0 | 0 |
+| chat-sessions | 9 | 5 | 5 | 5 | 5 |
+| conversations | 8 | 2 | 2 | 2 | 2 |
+| desktop | 7 | 7 | 5 | 7 | 5 |
+| edge | 16 | 16 | 11 | 16 | 11 |
+| entitlements | 6 | 6 | 6 | 6 | 6 |
+| folders | 9 | 2 | 2 | 2 | 2 |
+| goals | 18 | 9 | 9 | 9 | 9 |
+| insights | 9 | 4 | 4 | 4 | 4 |
+| integrations | 9 | 9 | 9 | 0 | 0 |
+| memories | 1 | 1 | 1 | 1 | 1 |
+| phone-calls | 6 | 0 | 0 | 0 | 0 |
+| pilot | 2 | 0 | 0 | 0 | 0 |
+| review | 4 | 4 | 4 | 4 | 4 |
+| screen-frames | 17 | 6 | 6 | 1 | 1 |
+| staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| telemetry | 22 | 7 | 7 | 7 | 7 |
+| updates | 12 | 12 | 12 | 12 | 12 |
+| user-content | 23 | 8 | 8 | 1 | 1 |
+| user-notifications | 8 | 0 | 0 | 0 | 0 |
+| users | 18 | 9 | 9 | 9 | 9 |
+| workstreams | 15 | 5 | 5 | 0 | 0 |
+| **Total** | 267 | 143 | 132 | 110 | 99 |
+
+The smoke script builds Dockerfile.apid and compares the host and container
+JSON byte for byte for both inventories and the 18-unit read allowlist.
+It runs the image as 65532:65532 with networking disabled and a read-only
+root filesystem. To include HTTP admission checks against disposable stores, run
+
+```sh
+./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh ./scripts/smoke-apid.sh
+```
+
+For a local build proxy, pass
+`--secret id=build_ca,src=/etc/ssl/certs/ca-certificates.crt` to the script.
+The optional CA bundle is mounted only during module download.
+
+Serving requires an explicit mode and allowlist. Set `REDIS_DB_HOST`,
+`REDIS_DB_PORT` and, if needed, `REDIS_DB_PASSWORD`. All units except
+desktop also require `FIRESTORE_PROJECT`. For emulation, use a loopback
+`FIRESTORE_EMULATOR_HOST` and demo projects. Set `OMI_FLAGS_FIRESTORE_PROJECT`
+to enable live flags and optionally `OMI_FLAGS_FIRESTORE_DATABASE` to select
+the database. Desktop refuses provider credentials.
+
+Review, chat sessions, conversations, folders, phone calls and screen frames
+require an `ENCRYPTION_SECRET` of at least 32 bytes. Use a disposable secret
+for local tests. Full mode with any write unit requires the loopback emulator.
+Full action-items also requires `APID_DATABASE_URL` for the existing queue.
+The server does not migrate it. The live combined test checks readiness and
+route admission in both modes using disposable stores.
+
+This proof leaves external OAuth, telephony, search, directory, link validation,
+index updates and object storage disconnected. Space routing is inactive.
+A mounted route can still refuse an operation that needs one of these ports.
+Unsubscribe writes require a valid token and `LIFECYCLE_EMAIL_SIGNING_SECRET`.
+The proof does not start workers or change production routing.
+
+```sh
+go run ./cmd/apid --mode=read-only --allowlist=edge,updates,appscatalog,desktop
+```
+
+The API defaults to `127.0.0.1:8080`. Operations probes (`/healthz`, `/readyz`)
+and metrics use `127.0.0.1:9090`. Both `--listen` and `--ops-listen` require
+loopback addresses, including inside the container. No production traffic
+is routed here.
+
+For the local parity cohort, use `scripts/parity/run.sh` as described in
+[the comparison report](../../docs/ports/parity/parity-2.md). Batch mode
+accepts `APID_FIREBASE_JWKS_FILE` only with a loopback Firestore emulator
+and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
+Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
+flag does not connect a Spaces directory or cell database.

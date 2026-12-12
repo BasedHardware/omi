@@ -1,0 +1,19 @@
+{
+  "check": {
+    "candidate_status": "pending",
+    "firestore_writes": 0,
+    "redis_writer_ticket_released": true
+  },
+  "given": {
+    "account_generation": 3,
+    "status": "pending",
+    "workflow_mode": "read"
+  },
+  "phase": "2a",
+  "route": "POST /v1/candidates/detail/expire",
+  "schedule": [
+    "Pass deletion and generation checks",
+    "Stage the Candidate patch",
+    "Cancel request prior to transaction commit"
+  ]
+}

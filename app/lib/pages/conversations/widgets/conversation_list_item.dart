@@ -61,7 +61,7 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
   if (conversation.homeStep == 'failed' &&
       !conversation.isAdmittedForTranscription &&
       !conversation.isTranscriptionAllowanceHeld) {
-    if (!TranscriptionPendingConversations.contains(conversation.id)) {
+    if (!TranscriptionPendingConversations.shows(conversation)) {
       return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
     }
     if (TranscriptionPendingConversations.replacesTitle(conversation)) return l10n.summaryTranscriptionPendingTitle;
@@ -231,7 +231,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   /// Title and retry area follow the not-transcribed set, including marks made on other surfaces.
   void _onPendingChanged() {
-    final pending = TranscriptionPendingConversations.contains(widget.conversation.id);
+    final pending = TranscriptionPendingConversations.shows(widget.conversation);
     if (pending != _pendingShown && mounted) setState(() {});
   }
 
@@ -406,7 +406,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   @override
   Widget build(BuildContext context) {
-    _pendingShown = TranscriptionPendingConversations.contains(widget.conversation.id);
+    _pendingShown = TranscriptionPendingConversations.shows(widget.conversation);
     bool? linked = widget.hasLinkedTasks;
     if (!widget.conversation.isLocked && linked == null) {
       context.read<ConversationTaskPresenceProvider?>()?.request(widget.conversation.id);

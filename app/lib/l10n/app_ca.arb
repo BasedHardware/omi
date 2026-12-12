@@ -141,7 +141,7 @@
     "omiButtonActions": "Accions del botó Omi",
     "deviceSettings": "Configuració del dispositiu",
     "integrations": "Integracions",
-    "feedbackBug": "Comentaris / Error",
+    "suggestFeature": "Suggereix una funció",
     "helpCenter": "Centre d'ajuda",
     "developerSettings": "Configuració de desenvolupador",
     "getOmiForMac": "Obtenir Omi per a Mac",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Això és el que obtens amb Omi Pro.",
     "syncWaitingAutoRetry": "El vostre àudio està desat en aquest telèfon. Omi seguirà intentant pujar-lo automàticament.",
     "syncBackupChecking": "Omi està comprovant si el servidor ha rebut tot l'àudio enregistrat en directe.",
-    "syncDeleteWholeRecording": "Això eliminarà tots els {count} fitxers d'àudio d'aquesta gravació."
+    "syncDeleteWholeRecording": "Això eliminarà tots els {count} fitxers d'àudio d'aquesta gravació.",
+    "syncPhonePending": "{duration} en aquest telèfon sense transcripció confirmada",
+    "syncReviewRecordings": "Revisa els enregistraments",
+    "syncPhoneReviewBody": "Voleu enviar {duration} d'enregistraments d'aquest telèfon a Omi per a la transcripció? Això utilitza minuts de núvol.",
+    "syncSendToCloud": "Envia al núvol",
+    "syncKeepOnPhone": "Mantén al telèfon",
+    "syncPhoneReviewFailed": "Aquests enregistraments no estan disponibles ara per ara per a la transcripció al núvol. Torneu-ho a provar més tard."
 }

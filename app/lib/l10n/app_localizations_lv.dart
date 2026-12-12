@@ -478,7 +478,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get integrations => 'Integrācijas';
 
   @override
-  String get feedbackBug => 'Atsauksmes / Kļūda';
+  String get suggestFeature => 'Ieteikt funkciju';
 
   @override
   String get helpCenter => 'Palīdzības centrs';
@@ -17330,4 +17330,27 @@ class AppLocalizationsLv extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Tas izdzēsīs visus $count šī ieraksta audio failus.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration šajā telefonā bez apstiprinātas transkripcijas';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Pārskatīt ierakstus';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Vai nosūtīt $duration ierakstus no šī telefona uz Omi transkribēšanai? Tiks izmantotas mākoņa minūtes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Nosūtīt uz mākoni';
+
+  @override
+  String get syncKeepOnPhone => 'Paturēt telefonā';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk.';
 }

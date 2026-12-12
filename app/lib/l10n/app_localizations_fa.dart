@@ -477,7 +477,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get integrations => 'ادغام‌ها';
 
   @override
-  String get feedbackBug => 'بازخورد / مشکل';
+  String get suggestFeature => 'پیشنهاد یک قابلیت';
 
   @override
   String get helpCenter => 'مرکز کمک';
@@ -17290,4 +17290,27 @@ class AppLocalizationsFa extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'این عمل تمام $count فایل صوتی این ضبط را حذف می‌کند.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration روی این تلفن بدون رونویسی تأییدشده';
+  }
+
+  @override
+  String get syncReviewRecordings => 'بازبینی ضبط‌ها';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'آیا $duration از ضبط‌های این تلفن برای رونویسی به Omi ارسال شود؟ این کار از دقایق ابری استفاده می‌کند.';
+  }
+
+  @override
+  String get syncSendToCloud => 'ارسال به ابر';
+
+  @override
+  String get syncKeepOnPhone => 'نگه‌داشتن روی تلفن';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید.';
 }

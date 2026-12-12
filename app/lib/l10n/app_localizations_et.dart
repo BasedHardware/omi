@@ -477,7 +477,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get integrations => 'Integratsioonid';
 
   @override
-  String get feedbackBug => 'Tagasiside / viga';
+  String get suggestFeature => 'Soovita funktsiooni';
 
   @override
   String get helpCenter => 'Abikeskus';
@@ -17290,4 +17290,27 @@ class AppLocalizationsEt extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'See kustutab selle salvestise kõik $count helifaili.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration selles telefonis ilma kinnitatud transkriptsioonita';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Vaata salvestisi üle';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Kas saata $duration salvestisi sellest telefonist Omile transkripteerimiseks? See kasutab pilveminuteid.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Saada pilve';
+
+  @override
+  String get syncKeepOnPhone => 'Hoia telefonis';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
 }

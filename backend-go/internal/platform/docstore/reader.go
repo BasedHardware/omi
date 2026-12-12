@@ -78,10 +78,14 @@ func (r *Reader) lookup(ctx context.Context, refs []Ref) ([]Snapshot, error) {
 	if err != nil {
 		return nil, classifyMarkerRead(err)
 	}
-	result := make([]Snapshot, len(refs))
-	if len(snapshots) != len(refs) {
+	return decodeSnapshots(snapshots, len(refs))
+}
+
+func decodeSnapshots(snapshots []*firestore.DocumentSnapshot, want int) ([]Snapshot, error) {
+	if len(snapshots) != want {
 		return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}
 	}
+	result := make([]Snapshot, want)
 	for i, snapshot := range snapshots {
 		if snapshot == nil {
 			return nil, &CallError{Kind: KindRejected, Code: "UnexpectedSnapshotCount"}

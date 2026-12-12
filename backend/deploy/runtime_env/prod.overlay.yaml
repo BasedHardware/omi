@@ -738,6 +738,9 @@ overlay:
           LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX: {value: 'on', category: rollout}
           # SCA-6184 cutover: the region-moved database. Rollback: set (default), never delete (deploys merge env).
           FIRESTORE_DATABASE_ID: {value: omi-uc1, category: service_discovery}
+          # SCA-3921: Device Signals exporter, runbook step 1 (scoped RELEASE_GO 2026-12-12; omi-uc1 TTLs on).
+          # No client sends these events yet; client cohorts are a separate go-ahead. Rollback: 'off'.
+          CLIENT_TELEMETRY_DEVICE_SIGNALS_EXPORT: {value: 'on', category: telemetry}
           # SCA-7232/SCA-7236: keep the exact-original WAL handoff dark on backend too (SCA-5807 keeps both
           # switches off in prod; backend-sync pins them). /v2/capture-receipts/upload is served here, and
           # the code default (on) refused every handoff and answered 503 before the coverage check.
@@ -1347,6 +1350,9 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+          # SCA-3376: coverage-ticket metadata precheck, registry ramp 5% (48 h) -> 25% (48 h) -> 100% on
+          # guard readback; expander Release. Needs ENCRYPTION_SECRET (present). Rollback: '0'.
+          SYNC_RECORD_COVERAGE_PRECHECK_PERCENT: {value: '5', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -2249,6 +2255,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          # SCA-7791: progressive stuck-defer backoff, step 1 of the registry ramp (backend-integration only;
+          # backend-sync follows after a clean 6 h window at <=32k/h peak deferred/not_due). Rollback: 'false'.
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'true', category: rollout}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}

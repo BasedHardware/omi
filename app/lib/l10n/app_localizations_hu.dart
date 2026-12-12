@@ -479,7 +479,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get integrations => 'Integrációk';
 
   @override
-  String get feedbackBug => 'Visszajelzés / hiba';
+  String get suggestFeature => 'Funkció javaslata';
 
   @override
   String get helpCenter => 'Súgó központ';
@@ -17357,4 +17357,27 @@ class AppLocalizationsHu extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Ez törli a felvétel összes $count hangfájlját.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ezen a telefonon megerősített átirat nélkül';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Felvételek áttekintése';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Elküldöd ${duration}nyi felvételt erről a telefonról az Ominak átirat készítéséhez? Ez felhőperceket használ fel.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Küldés a felhőbe';
+
+  @override
+  String get syncKeepOnPhone => 'Megtartás a telefonon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ezek a felvételek jelenleg nem érhetők el felhőbeli átirathoz. Kérlek, próbáld újra később.';
 }

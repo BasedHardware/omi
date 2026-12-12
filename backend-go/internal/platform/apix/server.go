@@ -55,6 +55,8 @@ type Config struct {
 	TrustedProxyHops int
 	// Fences are checked in this order after authentication and the deletion gate.
 	Fences []Fence
+	// ActivityHook is required only by routes declaring AuthWithActivityHooks.
+	ActivityHook ActivityHook
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment
@@ -216,6 +218,11 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, p.name+" unavailable", http.StatusServiceUnavailable)
 			return
 		}
+	}
+	// A dependency check may have outlasted the start of shutdown.
+	if s.draining.Load() {
+		http.Error(w, "draining", http.StatusServiceUnavailable)
+		return
 	}
 	w.WriteHeader(http.StatusOK)
 }

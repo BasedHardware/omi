@@ -899,7 +899,7 @@
     "featureComingSoon": "Ši funkcija netrukus bus prieinama!",
     "featuredLabel": "REKOMENDUOJAMA",
     "features": "Funkcijos",
-    "feedbackBug": "Atsiliepimai / Klaida",
+    "suggestFeature": "Pasiūlyti funkciją",
     "fetchingYourAppDetails": "Gaunama programėlės informacija",
     "filterAll": "Viskas",
     "filterCapabilities": "Galimybės",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Štai ką gaunate su Omi Pro.",
     "syncWaitingAutoRetry": "Jūsų garsas išsaugotas šiame telefone. Omi toliau bandys jį įkelti automatiškai.",
     "syncBackupChecking": "Omi tikrina, ar serveris gavo visus tiesiogiai įrašytus garso įrašus.",
-    "syncDeleteWholeRecording": "Tai ištrins visus {count} šio įrašo garso failus."
+    "syncDeleteWholeRecording": "Tai ištrins visus {count} šio įrašo garso failus.",
+    "syncPhonePending": "{duration} šiame telefone be patvirtintos transkripcijos",
+    "syncReviewRecordings": "Peržiūrėti įrašus",
+    "syncPhoneReviewBody": "Siųsti {duration} įrašus iš šio telefono į Omi transkribavimui? Tai naudoja debesies minutes.",
+    "syncSendToCloud": "Siųsti į debesį",
+    "syncKeepOnPhone": "Palikti telefone",
+    "syncPhoneReviewFailed": "Šie įrašai šiuo metu neprieinami transkribavimui debesyje. Bandykite dar kartą vėliau."
 }

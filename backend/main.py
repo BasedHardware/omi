@@ -10,6 +10,7 @@ from utils.firebase_admin_runtime import (
     install_firebase_auth_mutation_guard,
     install_google_adc_guard,
 )
+from config.backend_sync_callers import validate_pushd_callers
 from config.backend_sync_workers import staging_telemetry_enabled, worker_budget, worker_directory
 from config.chat_first_e2e_fixture import is_chat_first_e2e_harness_runtime
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
@@ -50,6 +51,7 @@ from utils.observability import listen_rollout
 from app_roles import AppRole, mount_routers, role_from_env
 from database.batch_account_authority import ErasedAccountMutationRefused
 from routers import messaging  # also used directly for the adapter runtime below
+from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import mcp_daily_rollup
@@ -244,6 +246,7 @@ install_loop_lease_sigterm_handler()
 
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
+from utils.listen_finalization_local import drain_local_byok_finalizations
 
 install_drain_signal_marker()
 
@@ -254,6 +257,7 @@ async def startup_event():
     from database.pinecone_partition_state import start_mutations, drain_mutations
     from database.pinecone_mutation_lifecycle import install_shutdown_drain
 
+    validate_pushd_callers()
     directory = worker_directory()
     if directory:
         if os.environ.get('BATCH_PIPELINE_SERVING_ENABLED', '').strip().lower() == 'true':
@@ -290,6 +294,7 @@ async def startup_event():
     if not directory:
         start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
+    validate_pushd_app_integrations_config()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
     if directory:
@@ -636,6 +641,7 @@ async def shutdown_event():
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
     await drain_on_shutdown(drain_mutations)
+    await drain_local_byok_finalizations()
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
 

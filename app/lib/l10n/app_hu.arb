@@ -141,7 +141,7 @@
     "omiButtonActions": "Omi gombműveletek",
     "deviceSettings": "Eszköz beállításai",
     "integrations": "Integrációk",
-    "feedbackBug": "Visszajelzés / hiba",
+    "suggestFeature": "Funkció javaslata",
     "helpCenter": "Súgó központ",
     "developerSettings": "Fejlesztői beállítások",
     "getOmiForMac": "Szerezd be az Omi-t Mac-re",
@@ -5271,5 +5271,11 @@
     "paywallPlanHeadline": "Ezt kapod az Omi Próval.",
     "syncWaitingAutoRetry": "A hanganyagod el van mentve ezen a telefonon. Az Omi továbbra is megpróbálja automatikusan feltölteni.",
     "syncBackupChecking": "Az Omi ellenőrzi, hogy a szerver megkapta-e az élőben rögzített összes hangot.",
-    "syncDeleteWholeRecording": "Ez törli a felvétel összes {count} hangfájlját."
+    "syncDeleteWholeRecording": "Ez törli a felvétel összes {count} hangfájlját.",
+    "syncPhonePending": "{duration} ezen a telefonon megerősített átirat nélkül",
+    "syncReviewRecordings": "Felvételek áttekintése",
+    "syncPhoneReviewBody": "Elküldöd {duration}nyi felvételt erről a telefonról az Ominak átirat készítéséhez? Ez felhőperceket használ fel.",
+    "syncSendToCloud": "Küldés a felhőbe",
+    "syncKeepOnPhone": "Megtartás a telefonon",
+    "syncPhoneReviewFailed": "Ezek a felvételek jelenleg nem érhetők el felhőbeli átirathoz. Kérlek, próbáld újra később."
 }

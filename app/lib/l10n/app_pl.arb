@@ -141,7 +141,7 @@
     "omiButtonActions": "Akcje przycisku Omi",
     "deviceSettings": "Ustawienia urządzenia",
     "integrations": "Integracje",
-    "feedbackBug": "Opinia / Błąd",
+    "suggestFeature": "Zaproponuj funkcję",
     "helpCenter": "Centrum pomocy",
     "developerSettings": "Ustawienia dewelopera",
     "getOmiForMac": "Pobierz Omi dla Mac",
@@ -5210,5 +5210,11 @@
     "paywallPlanHeadline": "Oto co dostajesz z Omi Pro.",
     "syncWaitingAutoRetry": "Twoje audio jest zapisane na tym telefonie. Omi będzie nadal próbować przesłać je automatycznie.",
     "syncBackupChecking": "Omi sprawdza, czy serwer odebrał całe audio nagrane na żywo.",
-    "syncDeleteWholeRecording": "Spowoduje to usunięcie wszystkich {count} plików audio w tym nagraniu."
+    "syncDeleteWholeRecording": "Spowoduje to usunięcie wszystkich {count} plików audio w tym nagraniu.",
+    "syncPhonePending": "{duration} na tym telefonie bez potwierdzonej transkrypcji",
+    "syncReviewRecordings": "Przejrzyj nagrania",
+    "syncPhoneReviewBody": "Wysłać {duration} nagrań z tego telefonu do Omi w celu transkrypcji? To zużyje minuty w chmurze.",
+    "syncSendToCloud": "Wyślij do chmury",
+    "syncKeepOnPhone": "Zachowaj na telefonie",
+    "syncPhoneReviewFailed": "Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później."
 }

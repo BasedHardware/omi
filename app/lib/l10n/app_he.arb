@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "משוב / באג",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "הצעת תכונה",
     "helpCenter": "מרכז עזרה",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -12681,5 +12678,11 @@
     "paywallPlanHeadline": "זה מה שמקבלים עם Omi Pro.",
     "syncWaitingAutoRetry": "האודיו שלך נשמר בטלפון הזה. Omi ימשיך לנסות להעלות אותו באופן אוטומטי.",
     "syncBackupChecking": "Omi בודק אם השרת קיבל את כל האודיו שהוקלט בשידור חי.",
-    "syncDeleteWholeRecording": "פעולה זו תמחק את כל {count} קובצי האודיו בהקלטה הזו."
+    "syncDeleteWholeRecording": "פעולה זו תמחק את כל {count} קובצי האודיו בהקלטה הזו.",
+    "syncPhonePending": "{duration} בטלפון הזה ללא תמלול מאושר",
+    "syncReviewRecordings": "סקירת הקלטות",
+    "syncPhoneReviewBody": "לשלוח {duration} של הקלטות מהטלפון הזה אל Omi לתמלול? פעולה זו תצרוך דקות ענן.",
+    "syncSendToCloud": "שלח לענן",
+    "syncKeepOnPhone": "השאר בטלפון",
+    "syncPhoneReviewFailed": "ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר."
 }

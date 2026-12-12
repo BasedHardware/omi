@@ -449,10 +449,8 @@ def test_selected_workflow_binds_admitted_inverse(tmp_path, service, inverse_kin
         emitted = dict(line.split('=', 1) for line in output.read_text().splitlines())
         assert emitted['rollback_revision'] == inverse
         assert 'inputs.selected_rollback_revision' in workflow['run-name']
-        assert (
-            'needs.validate-production-boundary.outputs.rollback_revision'
-            in jobs['deploy']['steps'][1]['with']['rollback_revision']
-        )
+        deploy = next(s for s in jobs['deploy']['steps'] if s.get('uses') == './.github/actions/deploy-backend-stack')
+        assert 'needs.validate-production-boundary.outputs.rollback_revision' in deploy['with']['rollback_revision']
         boundary = subprocess.run(
             ['bash', '-c', render(step('Validate deploy profile boundary')['run'])],
             env=dict(

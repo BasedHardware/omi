@@ -141,7 +141,7 @@
     "omiButtonActions": "إجراءات زر Omi",
     "deviceSettings": "إعدادات الجهاز",
     "integrations": "التكاملات",
-    "feedbackBug": "ملاحظات / خطأ",
+    "suggestFeature": "اقترح ميزة",
     "helpCenter": "مركز المساعدة",
     "developerSettings": "إعدادات المطور",
     "getOmiForMac": "احصل على Omi لنظام Mac",
@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "إليك ما تحصل عليه مع Omi Pro.",
     "syncWaitingAutoRetry": "تم حفظ الصوت الخاص بك على هذا الهاتف. سيستمر Omi في محاولة رفعه تلقائيًا.",
     "syncBackupChecking": "يتحقق Omi مما إذا كان الخادم قد استلم كل الصوت الذي تم تسجيله مباشرةً.",
-    "syncDeleteWholeRecording": "سيؤدي هذا إلى حذف جميع ملفات الصوت البالغ عددها {count} في هذا التسجيل."
+    "syncDeleteWholeRecording": "سيؤدي هذا إلى حذف جميع ملفات الصوت البالغ عددها {count} في هذا التسجيل.",
+    "syncPhonePending": "{duration} على هذا الهاتف بدون تفريغ نصي مؤكد",
+    "syncReviewRecordings": "مراجعة التسجيلات",
+    "syncPhoneReviewBody": "هل تريد إرسال {duration} من التسجيلات من هذا الهاتف إلى Omi للتفريغ النصي؟ سيؤدي ذلك إلى استهلاك دقائق السحابة.",
+    "syncSendToCloud": "إرسال إلى السحابة",
+    "syncKeepOnPhone": "الإبقاء على الهاتف",
+    "syncPhoneReviewFailed": "هذه التسجيلات غير متوفرة للتفريغ النصي السحابي حاليًا. يرجى المحاولة مرة أخرى لاحقاً."
 }

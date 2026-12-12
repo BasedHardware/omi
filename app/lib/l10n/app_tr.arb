@@ -141,7 +141,7 @@
     "omiButtonActions": "Omi Düğme İşlemleri",
     "deviceSettings": "Cihaz Ayarları",
     "integrations": "Entegrasyonlar",
-    "feedbackBug": "Geri Bildirim / Hata",
+    "suggestFeature": "Özellik öner",
     "helpCenter": "Yardım Merkezi",
     "developerSettings": "Geliştirici Ayarları",
     "getOmiForMac": "Mac için Omi'yi Edinin",
@@ -5210,5 +5210,11 @@
     "paywallPlanHeadline": "Omi Pro ile elde ettikleriniz.",
     "syncWaitingAutoRetry": "Sesiniz bu telefona kaydedildi. Omi bunu otomatik olarak yüklemeyi denemeye devam edecek.",
     "syncBackupChecking": "Omi, sunucunun canlı kaydedilen tüm sesleri alıp almadığını kontrol ediyor.",
-    "syncDeleteWholeRecording": "Bu işlem, bu kayıttaki {count} ses dosyasının tamamını silecektir."
+    "syncDeleteWholeRecording": "Bu işlem, bu kayıttaki {count} ses dosyasının tamamını silecektir.",
+    "syncPhonePending": "Bu telefonda transkripsiyonu onaylanmamış {duration}",
+    "syncReviewRecordings": "Kayıtları incele",
+    "syncPhoneReviewBody": "Bu telefondaki {duration} kayıt transkripsiyon için Omi'ye gönderilsin mi? Bu işlem bulut dakikası kullanacaktır.",
+    "syncSendToCloud": "Buluta gönder",
+    "syncKeepOnPhone": "Telefonda tut",
+    "syncPhoneReviewFailed": "Bu kayıtlar şu anda bulut transkripsiyonu için kullanılamıyor. Lütfen daha sonra tekrar deneyin."
 }

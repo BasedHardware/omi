@@ -42,11 +42,15 @@ func (s *Server) Mount(u Unit) error {
 	if s.started {
 		return &MountError{Unit: u.Name, Problems: []string{"units are mounted before Serve"}}
 	}
+	u.Routes = slices.Clone(u.Routes)
+	for i := range u.Routes {
+		u.Routes[i].Policy.Auth = slices.Clone(u.Routes[i].Policy.Auth)
+	}
 	problems := s.unitProblems(u)
 	facts := make([]rules.RouteFacts, len(u.Routes))
 	for i, route := range u.Routes {
 		facts[i] = s.facts(route)
-		problems = append(problems, routeProblems(route, facts[i])...)
+		problems = append(problems, s.routeProblems(route, facts[i])...)
 	}
 	problems = append(problems, s.sharedProblems(u, facts)...)
 	if len(problems) == 0 {
@@ -230,10 +234,13 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 	return f
 }
 
-func routeProblems(route Route, facts rules.RouteFacts) []string {
+func (s *Server) routeProblems(route Route, facts rules.RouteFacts) []string {
 	prefix := route.Method + " " + route.Pattern + ": "
 	var problems []string
-	if !route.Policy.Effect.valid() {
+	if err := route.Policy.validateActivity(s.cfg.ActivityHook); err != nil {
+		problems = append(problems, prefix+err.Error())
+	}
+	if !route.Policy.Effect.Valid() {
 		problems = append(problems, prefix+"invalid Policy.Effect")
 	}
 	if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {

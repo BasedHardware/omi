@@ -86,6 +86,10 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-go-checks.yml", "port-task-tests", "timeout-minutes"): "15",
     # #25814 adds locked Python setup and an emulator replay to the Go check.
     ("backend-go-checks.yml", "check", "timeout-minutes"): "30",
+    # SCA-8664 adds the always-reporting "Backend Go gate" job: a few seconds
+    # of shell on pull requests and merge groups, skipped on the pinned nightly.
+    ("backend-go-checks.yml", "gate", "runs-on"): SLIM_RUNNER,
+    ("backend-go-checks.yml", "gate", "timeout-minutes"): "2",
     # iOS Compile Check: the 40-min ceiling sat below the measured cold path
     # (39:25 real steps + ~1 min post-job Post Setup Flutter cache save, run
     # 39634604539 attempt 1), cancelling a healthy cold job after every real
