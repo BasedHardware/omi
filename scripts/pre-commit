@@ -54,32 +54,53 @@ fi
 
 if [ -n "$STAGED_DART_FILES" ]; then
   ROOT="$(git rev-parse --show-toplevel)"
-  PINNED_FLUTTER=$(git show :.github/workflows/repo-checks.yml 2>/dev/null | sed -n 's/^[[:space:]]*flutter-version:[[:space:]]*//p' | head -1 | tr -d "\"' ")
+  # The pinned toolchain is declared in app/.fvmrc (read by fvm); the CI
+  # workflow value stays as the fallback for trees where .fvmrc is missing.
+  PINNED_FLUTTER=$(git show :app/.fvmrc 2>/dev/null | sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+  if [ -z "$PINNED_FLUTTER" ]; then
+    PINNED_FLUTTER=$(sed -n 's/.*"flutter"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/app/.fvmrc" 2>/dev/null | head -1)
+  fi
+  if [ -z "$PINNED_FLUTTER" ]; then
+    PINNED_FLUTTER=$(git show :.github/workflows/repo-checks.yml 2>/dev/null | sed -n 's/^[[:space:]]*flutter-version:[[:space:]]*//p' | head -1 | tr -d "\"' ")
+  fi
   if [ -z "$PINNED_FLUTTER" ]; then
     PINNED_FLUTTER=$(sed -n 's/^[[:space:]]*flutter-version:[[:space:]]*//p' "$ROOT/.github/workflows/repo-checks.yml" 2>/dev/null | head -1 | tr -d "\"' ")
   fi
   if [ -z "$PINNED_FLUTTER" ]; then
-    echo "Could not read the pinned flutter-version from .github/workflows/repo-checks.yml." >&2
+    echo "Could not read the pinned Flutter version from app/.fvmrc or .github/workflows/repo-checks.yml." >&2
     echo "Refusing to run 'dart format' with an unknown toolchain. Set OMI_SKIP_DART_FORMAT=1 to commit unformatted." >&2
     exit 1
   fi
-  if command -v flutter >/dev/null 2>&1; then
+  # Prefer the fvm-resolved SDK for this app so the hook works without a bare
+  # `flutter` on PATH: `fvm use` links app/.fvm/flutter_sdk, and the default
+  # fvm cache holds the pinned release. PATH flutter remains the fallback.
+  FLUTTER_BIN=""
+  for candidate in "$ROOT/app/.fvm/flutter_sdk/bin/flutter" "$HOME/fvm/versions/$PINNED_FLUTTER/bin/flutter"; do
+    if [ -x "$candidate" ]; then
+      FLUTTER_BIN="$candidate"
+      break
+    fi
+  done
+  if [ -z "$FLUTTER_BIN" ]; then
+    FLUTTER_BIN=$(command -v flutter 2>/dev/null || true)
+  fi
+  if [ -n "$FLUTTER_BIN" ]; then
     # Git exports linked-worktree metadata to hooks. Flutter resolves its own
     # SDK version through Git, so those variables must not leak into the probe.
     LOCAL_FLUTTER=$(
       unset GIT_DIR GIT_WORK_TREE
-      flutter --version 2>/dev/null | sed -n 's/^Flutter \([0-9][^ ]*\).*/\1/p' | head -1
+      "$FLUTTER_BIN" --version 2>/dev/null | sed -n 's/^Flutter \([0-9][^ ]*\).*/\1/p' | head -1
     )
   else
     LOCAL_FLUTTER=""
   fi
   if [ "$LOCAL_FLUTTER" != "$PINNED_FLUTTER" ]; then
-    echo "Dart formatter toolchain mismatch: repo pins Flutter $PINNED_FLUTTER, found ${LOCAL_FLUTTER:-no flutter on PATH}." >&2
+    echo "Dart formatter toolchain mismatch: repo pins Flutter $PINNED_FLUTTER, found ${LOCAL_FLUTTER:-no flutter SDK}." >&2
     echo "A different Dart SDK reformats untouched files into a shape CI rejects, so formatting is refused." >&2
-    echo "Install Flutter $PINNED_FLUTTER (fvm use $PINNED_FLUTTER), or set OMI_SKIP_DART_FORMAT=1 to commit unformatted." >&2
+    echo "Install Flutter $PINNED_FLUTTER and select it in app/ (fvm install $PINNED_FLUTTER && fvm use $PINNED_FLUTTER), or set OMI_SKIP_DART_FORMAT=1 to commit unformatted." >&2
     exit 1
   fi
-  DART_BIN="$(dirname "$(command -v flutter)")/dart"
+  DART_BIN="$(dirname "$FLUTTER_BIN")/dart"
   if [ ! -x "$DART_BIN" ]; then
     echo "Dart formatter sibling not found: expected $DART_BIN next to the validated flutter." >&2
     echo "Refusing to run an unrelated 'dart' from PATH. Set OMI_SKIP_DART_FORMAT=1 to commit unformatted." >&2

@@ -16,7 +16,7 @@ def test_generate_app_env_is_non_destructive() -> None:
     invocations = [
         line
         for line in text.splitlines()
-        if "flutter" in line and "build_runner" in line and not line.lstrip().startswith("#")
+        if "pub run build_runner" in line and not line.lstrip().startswith("#")
     ]
     assert invocations, "expected a build_runner invocation"
     for line in invocations:
@@ -56,7 +56,7 @@ def test_generate_app_env_restores_tracked_files_deleted_by_build_runner(tmp_pat
     )
     flutter.chmod(flutter.stat().st_mode | stat.S_IXUSR)
 
-    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["FLUTTER_BIN"] = str(flutter)
     script = SCRIPT.read_text(encoding="utf-8")
     local = repo / "scripts" / "dev-harness"
     local.mkdir(parents=True)
