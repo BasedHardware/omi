@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "FC-bounded-scan-reported-complete",
+  "family": "work-bounded-resumable",
+  "violated_contract": "A scan with a record or page limit must not report completion while records remain unexamined. Device calendar reconciliation left stale events visible beyond its first page, and chat searches could silently omit matches beyond their page budget.",
+  "canonical_prevention": "For reconciliation, advance through the whole window with a stable cursor and bounded write batches. For search, surface partial coverage at the caller boundary whenever scanning ends without reaching the end of the range.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_device_calendar_reconcile.py",
+    "backend/tests/unit/test_device_calendar_chat_tool.py"
+  ],
+  "evidence_prs": [27967],
+  "scope_hints": [
+    "backend/database/calendar_meetings.py",
+    "backend/utils/retrieval/tools/device_calendar_events.py",
+    "backend/utils/retrieval/tools/calendar_tools.py"
+  ],
+  "status": "open"
+}

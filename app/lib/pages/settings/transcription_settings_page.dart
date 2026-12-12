@@ -24,6 +24,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/stt_request_credentials.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/on_device/on_device_settings_page.dart';
 import 'package:omi/pages/settings/transcription/json_editor_page.dart';
 import 'package:omi/pages/settings/transcription/stt_language.dart';
@@ -33,6 +34,7 @@ import 'package:omi/pages/settings/transcription/transcription_fields.dart';
 import 'package:omi/pages/settings/transcription/transcription_sections.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/phone_transcription_choice.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
@@ -42,6 +44,8 @@ import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
+
+part 'transcription/source_selector.dart';
 
 /// Top-level transcription source: Omi cloud or this phone, with Omi Parakeet and a cloud provider
 /// under Advanced.
@@ -65,6 +69,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   SttProvider _selectedProvider = SttProvider.openai;
   bool _showAdvanced = false;
   bool _isSaving = false;
+  TranscriptionMode? _sourceBeforeSave;
   bool _sendRawAudioToOmi = true;
   String? _validationError;
 
@@ -565,6 +570,17 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   /// Omi cloud, this phone and Omi Parakeet apply as soon as they are picked; a cloud provider
   /// needs its settings first, so it keeps the Save bar.
   Future<void> _applySource() async {
+    try {
+      await _persistSource();
+    } catch (_) {
+      if (!mounted) return;
+      _loadConfig();
+      OmiFeedback.error(context, context.l10n.settingNotSaved);
+    }
+  }
+
+  Future<void> _persistSource() async {
+    final capture = context.read<CaptureProvider>();
     final prefs = SharedPreferencesUtil();
     final previousConfigId = prefs.customSttConfig.sttConfigId;
     final previousModel = prefs.transcriptionModel;
@@ -576,14 +592,14 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       if (needsModel && !(_urlController.text.isNotEmpty && await File(_urlController.text).exists())) return;
       await _persistOnDevice(_buildCurrentConfig());
     } else {
-      await PhoneTranscriptionChoice.release(prefs);
+      if (!await PhoneTranscriptionChoice.release(prefs)) {
+        await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
+      }
       prefs.phoneModelOnWifiPending = '';
-      await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
       prefs.transcriptionModel = _omiParakeet ? 'parakeet' : 'soniox';
     }
-    if (!mounted) return;
     if (prefs.customSttConfig.sttConfigId != previousConfigId || prefs.transcriptionModel != previousModel) {
-      await Provider.of<CaptureProvider>(context, listen: false).onTranscriptionSettingsChanged();
+      await capture.onTranscriptionSettingsChanged();
     }
     if (mounted) setState(() {});
   }
@@ -911,6 +927,16 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
   }
 
   Future<void> _selectMode(TranscriptionMode mode) async {
+    if (_sourceBeforeSave != null || _isSaving) return;
+    setState(() => _sourceBeforeSave = _currentMode);
+    try {
+      await _selectSource(mode);
+    } finally {
+      if (mounted) setState(() => _sourceBeforeSave = null);
+    }
+  }
+
+  Future<void> _selectSource(TranscriptionMode mode) async {
     switch (mode) {
       case TranscriptionMode.omi:
         setState(() {
@@ -956,65 +982,6 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
         await _applySource();
         break;
     }
-  }
-
-  /// "Omi cloud" and "This phone", then a cloud provider and Omi Parakeet under Advanced.
-  Widget _buildSourceSelector() {
-    final mode = _currentMode;
-    final l10n = context.l10n;
-    final usage = context.watch<UsageProvider>();
-    // A free plan at its cap has no cloud minutes to go back to: the resolver would return it to
-    // the phone at the next recording, so Omi cloud is not offered until the reset.
-    final cloudSpent = mode == TranscriptionMode.onDevice &&
-        !_isPaidPlan &&
-        SttModeResolver.wantsOnDevice(usage.subscription?.transcriptionAllowance);
-    Widget row(TranscriptionMode m, String title, {String? subtitle, Key? key}) => OmiSettingsRow(
-          key: key,
-          title: title,
-          subtitle: subtitle,
-          trailing: m == mode ? Icon(Icons.check, color: OmiColors.textPrimary, size: 22) : null,
-          showChevron: false,
-          onTap: m == mode || (m == TranscriptionMode.omi && cloudSpent) ? null : () => unawaited(_selectMode(m)),
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: OmiSpacing.sm),
-        if (switchBackMinutes(usage.subscription,
-                pinnedOnPhone:
-                    mode == TranscriptionMode.onDevice && PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil()))
-            case final minutes?) ...[
-          TranscriptionSwitchBackGroup(minutes: minutes, onSwitchBack: () => _selectMode(TranscriptionMode.omi)),
-          const SizedBox(height: OmiSpacing.lg),
-        ],
-        OmiSettingsGroup(
-          header: l10n.transcribeWith,
-          children: [
-            row(TranscriptionMode.omi, l10n.omiCloud,
-                subtitle: cloudUsageLine(context, usage.subscription, showSubscriptionUI: usage.showSubscriptionUI),
-                key: const Key('transcription_source_omi')),
-            row(TranscriptionMode.onDevice, l10n.thisPhone,
-                subtitle: mode == TranscriptionMode.onDevice && _phoneReady ? l10n.onDeviceReady : null,
-                key: const Key('transcription_source_phone')),
-          ],
-        ),
-        if (mode == TranscriptionMode.onDevice) ...[
-          const SizedBox(height: OmiSpacing.lg),
-          _buildCodecWarning(),
-          _buildConfigSection(),
-        ],
-        const SizedBox(height: OmiSpacing.lg),
-        OmiSettingsGroup(
-          header: l10n.advanced,
-          children: [
-            row(TranscriptionMode.omiParakeet, _modeLabel(TranscriptionMode.omiParakeet),
-                key: const Key('transcription_source_parakeet')),
-            row(TranscriptionMode.cloudProvider, _modeLabel(TranscriptionMode.cloudProvider),
-                key: const Key('transcription_source_cloud_provider')),
-          ],
-        ),
-      ],
-    );
   }
 
   Widget _buildCodecWarning() {

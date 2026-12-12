@@ -16334,7 +16334,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj jako nowe urządzenie.';
+      'Urządzenia już skonfigurowane na tym telefonie znajdują się na liście powyżej i nie pojawią się podczas parowania nowego urządzenia. Nie ma go na liście? Włącz je, trzymaj blisko telefonu, a następnie sparuj.';
 
   @override
   String get voiceSetupTitle => 'Naucz Omi rozpoznawać głosy';
@@ -17234,7 +17234,7 @@ class AppLocalizationsPl extends AppLocalizations {
       'Dobrze. Piątek o 10 jest wolny. Proszę zadzwonić do środy, a zatrzymamy termin.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Pobierz wszystkie';
 
   @override
   String get captureCheckSttKey => 'Sprawdź klucz API';
@@ -17244,4 +17244,132 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon się grzeje, pauza';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Zyskaj $days dni więcej za darmo. Twój okres próbny trwa teraz do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Zyskaj $days dni więcej za darmo';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Gotowe. Twój darmowy okres próbny trwa teraz do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mies. przez pierwszy rok';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mies. przez kolejny rok';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Płatność raz w roku: $amount dnia $date, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Twój plan zmienia się na roczny. Płatność raz w roku: $amount dnia $date, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Zostań za $price/mies.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Gotowe. Pobierzemy $amount dnia $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount zostanie pobrane $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To $price/mies. przez rok, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Twój plan zmienia się na roczny. To $price/mies. przez rok, potem $renewal rocznie. Dziś nic nie zostanie pobrane.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Zachowaj mój plan';
+
+  @override
+  String get deviceCalendarTitle => 'Kalendarz urządzenia';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Synchronizuj kalendarze z tego urządzenia na potrzeby notatek ze spotkań i czatu.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Dostęp do kalendarza jest wyłączony. Włącz go w Ustawieniach.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Brak kalendarzy na tym urządzeniu.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tym urządzeniu';
+
+  @override
+  String get deviceCalendarSynced => 'Kalendarz został zsynchronizowany';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez darmowego okresu próbnego';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, płatne od dziś';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Oto co dostajesz z Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Twoje audio jest zapisane na tym telefonie. Omi będzie nadal próbować przesłać je automatycznie.';
+
+  @override
+  String get syncBackupChecking => 'Omi sprawdza, czy serwer odebrał całe audio nagrane na żywo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Spowoduje to usunięcie wszystkich $count plików audio w tym nagraniu.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na tym telefonie bez potwierdzonej transkrypcji';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Przejrzyj nagrania';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Wysłać $duration nagrań z tego telefonu do Omi w celu transkrypcji? To zużyje minuty w chmurze.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Wyślij do chmury';
+
+  @override
+  String get syncKeepOnPhone => 'Zachowaj na telefonie';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później.';
 }

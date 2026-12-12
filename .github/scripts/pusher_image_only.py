@@ -615,7 +615,7 @@ def download_canary(run_id):
     return result
 
 
-def check_qualification(packet, workflow_sha):
+def check_qualification(packet, workflow_sha, result=None):
     """Condition 4: the qualification run is fetched, then its artifact is re-verified.
 
     The qualified revision must already carry this revision's canary inverse helper,
@@ -628,7 +628,10 @@ def check_qualification(packet, workflow_sha):
         ["git", "-C", str(ROOT), "diff", "--quiet", metadata["head_sha"], workflow_sha, "--", *INVERSE_HELPER_PATHS],
         "qualification_predates_inverse_helper",
     )
-    return check_provenance({key: packet[key] for key in ("prior_image", "candidate_image", "source_sha", "qualification_run_id")})
+    return check_provenance(
+        {key: packet[key] for key in ("prior_image", "candidate_image", "source_sha", "qualification_run_id")},
+        result,
+    )
 
 
 def check_reviewed_preview(packet, result):
@@ -963,7 +966,7 @@ def execute(mode, packet, live, result, *, writer=None):
     result["stage"] = "verify_qualified_candidate"
     for fix in REQUIRED_FIXES:
         run(["git", "merge-base", "--is-ancestor", fix, packet["source_sha"]], "required_gcs_fix_missing")
-    qualification_receipt = check_qualification(packet, result["workflow_sha"])
+    qualification_receipt = check_qualification(packet, result["workflow_sha"], result)
     if mode in {"canary", "promote"}:
         result["stage"] = "verify_canary_evidence"
         artifacts = check_canary(packet, result, qualification_receipt)

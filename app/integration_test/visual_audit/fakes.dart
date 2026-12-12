@@ -269,7 +269,11 @@ class InertLocalRecordingsProvider extends ChangeNotifier implements LocalRecord
   @override
   List<LocalRecording> get recordings => const [];
   @override
+  bool get hasOwnerUnknownAudio => false;
+  @override
   Future<void> refresh() async {}
+  @override
+  Future<void> refreshExportAvailability() async {}
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

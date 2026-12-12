@@ -16323,7 +16323,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Не бачыце ў спісе? Уключыце яе, паднясіце бліжэй да тэлефона, а потым спалучыце як новую прыладу.';
+      'Прылады, ужо наладжаныя на гэтым тэлефоне, пералічаны вышэй і не з\'явяцца пры спалучэнні новай прылады. Няма ў спісе? Уключыце яе, трымайце побач з тэлефонам, а потым спалучыце.';
 
   @override
   String get voiceSetupTitle => 'Навучыце Omi распазнаваць галасы';
@@ -17219,7 +17219,7 @@ class AppLocalizationsBe extends AppLocalizations {
       'Добра. У пятніцу а 10 ёсць час. Патэлефануйце да серады, і мы яго пакінем.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Загрузіць усё';
 
   @override
   String get captureCheckSttKey => 'Праверка API-ключа';
@@ -17229,4 +17229,131 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Тэлефон нагрэўся, паўза';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Атрымайце яшчэ $days дзён бясплатна. Цяпер ваш пробны перыяд доўжыцца да $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Атрымаць яшчэ $days дзён бясплатна';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Гатова. Цяпер ваш бясплатны пробны перыяд доўжыцца да $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/мес. у першы год';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/мес. у наступны год';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Аплата раз на год: $amount $date, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Ваш план пераходзіць на гадавую аплату. Аплата раз на год: $amount $date, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Застацца за $price/мес.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Гатова. Сума $amount будзе спісана $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount будзе спісана $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Гэта $price/мес. на год, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Ваш план пераходзіць на гадавую аплату. Гэта $price/мес. на год, потым $renewal у год. Сёння нічога не спісваецца.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Захаваць мой план';
+
+  @override
+  String get deviceCalendarTitle => 'Каляндар прылады';
+
+  @override
+  String get deviceCalendarConnectBody => 'Сінхранізуйце календары з гэтай прылады для нататак паседжанняў і чату.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Доступ да календара выключаны. Уключыце яго ў Параметрах.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'На гэтай прыладзе няма календароў.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'На гэтай прыладзе';
+
+  @override
+  String get deviceCalendarSynced => 'Каляндар сінхранізаваны';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бясплатнага пробнага перыяду';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, спісваецца сёння';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Вось што вы атрымліваеце з Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.';
+
+  @override
+  String get syncBackupChecking => 'Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на гэтым тэлефоне без пацверджанай транскрыпцыі';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Прагледзець запісы';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Даслаць $duration запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Даслаць у воблака';
+
+  @override
+  String get syncKeepOnPhone => 'Пакінуць на тэлефоне';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.';
 }

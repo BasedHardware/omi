@@ -256,6 +256,29 @@ void main() {
     expect(find.textContaining('catching up'), findsNothing);
   });
 
+  for (final kept in [false, true]) {
+    testWidgets('unmeasured phone audio stays visible without an upload promise (allowance held=$kept)',
+        (tester) async {
+      final phone = _wal(DateTime(2026, 10, 18, 8), 0, WalStatus.miss)
+        ..onDeviceOnly = true
+        ..keptForAllowance = kept;
+      await _pump(tester, [phone]);
+      expect(find.text('All recordings are synced'), findsNothing);
+      expect(find.textContaining('Uploads by itself'), findsNothing);
+      expect(find.text('Audio waiting on phone'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_footnote')), findsNothing);
+    });
+  }
+
+  testWidgets('phone-only duration stays separate from the day’s cloud queue', (tester) async {
+    await _pump(tester, [
+      _wal(DateTime(2026, 10, 18, 8), 120, WalStatus.miss)..onDeviceOnly = true,
+      _wal(DateTime(2026, 10, 18, 7), 60, WalStatus.miss),
+    ]);
+    expect(find.textContaining('2m on this phone'), findsOneWidget);
+    expect(_dayTexts(tester, '2026-10-18')[1], '1 recording · 1m');
+  });
+
   testWidgets('a quiet failure alone is never all synced', (tester) async {
     await _pump(tester, [_wal(DateTime(2026, 10, 18, 8), 60, WalStatus.uploadRejected)]);
     expect(find.text('All recordings are synced'), findsNothing);

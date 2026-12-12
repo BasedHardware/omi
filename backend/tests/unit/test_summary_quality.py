@@ -103,7 +103,9 @@ def test_stability_is_independent_of_word_growth_repetition_and_proposed_rewordi
     assert stable_title('Discussion notes', 'Pilot budget') == ('Pilot budget', 'invalid_title_repaired')
 
 
-def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
+@pytest.mark.parametrize('efficient', ['false', 'true'])
+def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract(monkeypatch, efficient):
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_LOOKUP_EFFICIENCY_ENABLED', efficient)
     from utils.llm.conversation_notes_prompts import conversation_notes_static_instructions
     from utils.llm.notes_agent_prompt import instructions_for_run
 
@@ -115,6 +117,9 @@ def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
         assert NOTE_QUALITY_RULES in prompt
         assert 'number with its referent' in prompt
         assert 'Do not invent names' in prompt
+        assert 'Use the supplied response_language for the title' in prompt
+        assert 'Follow that language even when the transcript or examples use another language' in prompt
+        assert 'Preserve names and exact quotes' in prompt
 
 
 @pytest.mark.parametrize('trusted', [False, True])

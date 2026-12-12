@@ -16296,7 +16296,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Listede yok mu? Cihazı açın, telefonunuza yaklaştırın ve yeni bir cihaz olarak eşleştirin.';
+      'Bu telefonda zaten kurulu cihazlar yukarıda listelenir ve yeni bir cihaz eşleştirdiğinizde görünmez. Listede yok mu? Cihazı açın, telefonunuza yakın tutun ve ardından eşleştirin.';
 
   @override
   String get voiceSetupTitle => 'Omi’ye sesleri tanımayı öğretin';
@@ -17196,7 +17196,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Tabii. Cuma saat 10 boş. Çarşambaya kadar ararsanız sizin için tutarız.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Tümünü indir';
 
   @override
   String get captureCheckSttKey => 'API anahtarını kontrol edin';
@@ -17206,4 +17206,131 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon ısındı, duraklatılıyor';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '$days gün daha ücretsiz kullan. Deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '$days gün daha ücretsiz al';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Tamam. Ücretsiz deneme süren artık $date tarihine kadar sürüyor.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'İlk yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'Sonraki yılın için $price/ay';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Planın yıllığa geçiyor. Yılda bir kez faturalandırılır: $amount ($date tarihinde), ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/ay ile kal';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Tamam. $amount tutarı $date tarihinde tahsil edilecek.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ($date tarihinde tahsil edilir)';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Planın yıllığa geçiyor. Bu, bir yıl boyunca $price/ay demek, ardından yılda $renewal. Bugün hiçbir ücret alınmaz.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Planımı koru';
+
+  @override
+  String get deviceCalendarTitle => 'Cihaz Takvimi';
+
+  @override
+  String get deviceCalendarConnectBody => 'Toplantı notları ve sohbet için bu cihazdaki takvimleri senkronize edin.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Takvim erişimi kapalı. Ayarlar\'dan açın.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Bu cihazda takvim yok.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Bu cihazda';
+
+  @override
+  String get deviceCalendarSynced => 'Takvim senkronize edildi';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ücretsiz deneme yok';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bugün tahsil edilir';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro ile elde ettikleriniz.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Sesiniz bu telefona kaydedildi. Omi bunu otomatik olarak yüklemeyi denemeye devam edecek.';
+
+  @override
+  String get syncBackupChecking => 'Omi, sunucunun canlı kaydedilen tüm sesleri alıp almadığını kontrol ediyor.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Bu işlem, bu kayıttaki $count ses dosyasının tamamını silecektir.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'Bu telefonda transkripsiyonu onaylanmamış $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Kayıtları incele';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Bu telefondaki $duration kayıt transkripsiyon için Omi\'ye gönderilsin mi? Bu işlem bulut dakikası kullanacaktır.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Buluta gönder';
+
+  @override
+  String get syncKeepOnPhone => 'Telefonda tut';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Bu kayıtlar şu anda bulut transkripsiyonu için kullanılamıyor. Lütfen daha sonra tekrar deneyin.';
 }

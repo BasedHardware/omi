@@ -11,7 +11,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -21,7 +23,8 @@ type ErrorKind uint8
 
 // The error kinds.
 const (
-	// KindTransient means the call may succeed later: no reply arrived, or the stream broke.
+	// KindTransient means the call may succeed later: the server is temporarily unavailable
+	// or no complete reply arrived.
 	// The server may have applied a write.
 	KindTransient ErrorKind = iota + 1
 	// KindRejected means the server answered with an error reply; repeating will fail the
@@ -30,7 +33,7 @@ const (
 )
 
 // CallError is a failed call. Code is the server's error code word ("WRONGTYPE") for
-// KindRejected, or a fixed name for KindTransient. It carries nothing else from the server.
+// a server reply, or a fixed name for a local failure. It carries nothing else from the server.
 type CallError struct {
 	Kind  ErrorKind
 	Code  string
@@ -69,14 +72,16 @@ type Client struct {
 	slots  chan struct{}
 	idle   chan *conn
 	closed chan struct{}
+	poolMu sync.Mutex // Serializes shutdown with returning idle connections.
 	// closeFailures counts surplus connections whose Close failed after a good call.
 	closeFailures atomic.Int64
 }
 
 type conn struct {
-	nc net.Conn
-	r  *bufio.Reader
-	w  *bufio.Writer
+	nc      net.Conn
+	r       *bufio.Reader
+	w       *bufio.Writer
+	discard bool // A completed reply must survive a failed deadline reset.
 }
 
 // New returns a client. It does not connect until the first call.
@@ -105,6 +110,8 @@ func New(cfg Config) (*Client, error) {
 
 // Close closes idle connections. Calls in flight finish and then close their connection.
 func (c *Client) Close() error {
+	c.poolMu.Lock()
+	defer c.poolMu.Unlock()
 	select {
 	case <-c.closed:
 		return nil
@@ -141,6 +148,12 @@ func (c *Client) Do(ctx context.Context, args ...string) (Value, error) {
 		return Value{}, &CallError{Kind: KindTransient, Code: "closed"}
 	}
 	defer func() { <-c.slots }()
+	// A free slot and shutdown can both be ready.
+	select {
+	case <-c.closed:
+		return Value{}, &CallError{Kind: KindTransient, Code: "closed"}
+	default:
+	}
 	cn, err := c.get(ctx)
 	if err != nil {
 		return Value{}, err
@@ -157,15 +170,44 @@ func (c *Client) Do(ctx context.Context, args ...string) (Value, error) {
 // roundTrip writes one command and reads one reply. ctx always has a deadline here; the
 // socket's deadline is set from it so a stalled server cannot hold the call longer.
 func roundTrip(ctx context.Context, cn *conn, args []string) (Value, error) {
+	if err := ctx.Err(); err != nil {
+		return Value{}, err
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := cn.nc.SetDeadline(deadline); err != nil {
 			return Value{}, err
 		}
 	}
-	if err := encode(cn.w, args); err != nil {
-		return Value{}, err
+	// Cancellation can precede the socket deadline. Wait for a started
+	// callback before the connection can be reused (including after AUTH).
+	interrupted := make(chan error, 1)
+	stop := context.AfterFunc(ctx, func() {
+		interrupted <- cn.nc.SetDeadline(time.Unix(1, 0))
+	})
+	var v Value
+	err := encode(cn.w, args)
+	if err == nil {
+		v, err = decode(cn.r, 0)
 	}
-	return decode(cn.r, 0)
+	fired := !stop()
+	if fired {
+		interruptErr := <-interrupted
+		// Both successful and rejected replies can go back to the pool.
+		if callErr, ok := errors.AsType[*CallError](err); err == nil || ok && callErr.Kind == KindRejected {
+			cn.discard = cn.nc.SetDeadline(time.Time{}) != nil
+		} else if interruptErr != nil {
+			err = errors.Join(err, interruptErr)
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			err = errors.Join(ctx.Err(), err)
+		} else if errors.Is(err, os.ErrDeadlineExceeded) {
+			// The socket timer can fire before the context timer.
+			err = errors.Join(context.DeadlineExceeded, err)
+		}
+	}
+	return v, err
 }
 
 func (c *Client) get(ctx context.Context) (*conn, error) {
@@ -198,12 +240,25 @@ func (c *Client) get(ctx context.Context) (*conn, error) {
 	return cn, nil
 }
 
-func (c *Client) put(cn *conn) {
+func (c *Client) keepIdle(cn *conn) bool {
+	c.poolMu.Lock()
+	defer c.poolMu.Unlock()
 	select {
 	case <-c.closed:
-	case c.idle <- cn:
-		return
+		return false
 	default:
+	}
+	select {
+	case c.idle <- cn:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Client) put(cn *conn) {
+	if !cn.discard && c.keepIdle(cn) {
+		return
 	}
 	if err := cn.nc.Close(); err != nil {
 		c.closeFailures.Add(1)

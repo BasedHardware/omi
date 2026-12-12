@@ -28653,10 +28653,10 @@ abstract class AppLocalizations {
   /// **'Pair a New Device'**
   String get pairingPairNewDevice;
 
-  /// Connect page: hint under the Pair a New Device button
+  /// Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired.
   ///
   /// In en, this message translates to:
-  /// **'Not listed? Turn it on, hold it close to your phone, then pair it as a new device.'**
+  /// **'Devices already set up on this phone are listed above and won\'t appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.'**
   String get pairingNewDeviceHint;
 
   /// People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing
@@ -30092,6 +30092,192 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Phone warm, pausing'**
   String get capturePhoneWarm;
+
+  /// Cancel flow offer: extra free trial days, with the new trial end date
+  ///
+  /// In en, this message translates to:
+  /// **'Take {days} more days free. Your trial now runs until {date}.'**
+  String cancelOfferMoreDaysBody(int days, String date);
+
+  /// Cancel flow offer button: accept extra free trial days
+  ///
+  /// In en, this message translates to:
+  /// **'Get {days} More Days Free'**
+  String cancelOfferMoreDaysAccept(int days);
+
+  /// Toast after the extra free days were added
+  ///
+  /// In en, this message translates to:
+  /// **'Done. Your free trial now runs until {date}.'**
+  String cancelOfferMoreDaysApplied(String date);
+
+  /// Cancel flow offer headline: yearly plan price shown per month, first year
+  ///
+  /// In en, this message translates to:
+  /// **'{price}/mo for your first year'**
+  String cancelOfferPerMonthFirstYear(String price);
+
+  /// Cancel flow offer headline for a yearly subscriber: per month price for the next year
+  ///
+  /// In en, this message translates to:
+  /// **'{price}/mo for your next year'**
+  String cancelOfferPerMonthNextYear(String price);
+
+  /// Under the per month price: the yearly amount, the charge date and the renewal price
+  ///
+  /// In en, this message translates to:
+  /// **'Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferBilledYearly(String amount, String date, String renewal);
+
+  /// Under the per month price for a monthly subscriber: plan switches to yearly, amount, charge date, renewal price
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan switches to yearly. Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal);
+
+  /// Cancel flow offer button: keep the plan at the per month price
+  ///
+  /// In en, this message translates to:
+  /// **'Stay for {price}/mo'**
+  String cancelOfferStayPerMonth(String price);
+
+  /// Toast after the yearly offer was applied
+  ///
+  /// In en, this message translates to:
+  /// **'Done. You\'ll be billed {amount} on {date}.'**
+  String cancelOfferBilledApplied(String amount, String date);
+
+  /// Confirm dialog title before a discounted yearly plan is applied: the amount billed and the date (the most prominent price)
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} billed on {date}'**
+  String cancelOfferConfirmTitle(String amount, String date);
+
+  /// Confirm dialog body: per month equivalent, renewal price, nothing charged today
+  ///
+  /// In en, this message translates to:
+  /// **'That\'s {price}/mo for the year, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferConfirmBody(String price, String renewal);
+
+  /// Confirm dialog body for a monthly plan switching to yearly
+  ///
+  /// In en, this message translates to:
+  /// **'Your plan switches to yearly. That\'s {price}/mo for the year, then {renewal} a year. Nothing is charged today.'**
+  String cancelOfferConfirmSwitchBody(String price, String renewal);
+
+  /// Confirm dialog button: apply the discounted yearly price and keep the plan
+  ///
+  /// In en, this message translates to:
+  /// **'Keep My Plan'**
+  String get cancelOfferConfirmKeep;
+
+  /// Name of the integration that reads calendars stored on this Android phone. Title on its settings page.
+  ///
+  /// In en, this message translates to:
+  /// **'Device Calendar'**
+  String get deviceCalendarTitle;
+
+  /// One-line explanation under the title on the phone calendar connect screen, above the Connect button.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync calendars from this device for meeting notes and chat.'**
+  String get deviceCalendarConnectBody;
+
+  /// Shown when the user denied the phone's calendar permission; Settings means the phone's system settings app.
+  ///
+  /// In en, this message translates to:
+  /// **'Calendar access is off. Turn it on in Settings.'**
+  String get deviceCalendarAccessOff;
+
+  /// Shown on the phone calendar settings page when the phone has no calendars to choose from.
+  ///
+  /// In en, this message translates to:
+  /// **'No calendars on this device.'**
+  String get deviceCalendarNoCalendars;
+
+  /// Section header for phone calendars that belong to no named account (local calendars).
+  ///
+  /// In en, this message translates to:
+  /// **'On this device'**
+  String get deviceCalendarOnThisDevice;
+
+  /// Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Calendar synced'**
+  String get deviceCalendarSynced;
+
+  /// Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only
+  ///
+  /// In en, this message translates to:
+  /// **'No free trial'**
+  String get paywallTrialMonthlyNoTrial;
+
+  /// Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month
+  ///
+  /// In en, this message translates to:
+  /// **'{price}, charged today'**
+  String paywallTrialChargedToday(String price);
+
+  /// Paywall headline when the selected plan has no free trial
+  ///
+  /// In en, this message translates to:
+  /// **'Here\'s what you get with Omi Pro.'**
+  String get paywallPlanHeadline;
+
+  /// Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Your audio is saved on this phone. Omi will keep trying to upload it automatically.'**
+  String get syncWaitingAutoRetry;
+
+  /// Explains why backup copies of live conversations are still listed on this phone in Offline Sync.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is checking whether the server received all the audio recorded live.'**
+  String get syncBackupChecking;
+
+  /// First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.
+  ///
+  /// In en, this message translates to:
+  /// **'This deletes all {count} audio files in this recording.'**
+  String syncDeleteWholeRecording(int count);
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} on this phone without confirmed transcription'**
+  String syncPhonePending(String duration);
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Review recordings'**
+  String get syncReviewRecordings;
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Send {duration} of recordings from this phone to Omi for transcription? This uses cloud minutes.'**
+  String syncPhoneReviewBody(String duration);
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to cloud'**
+  String get syncSendToCloud;
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep on phone'**
+  String get syncKeepOnPhone;
+
+  /// Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.
+  ///
+  /// In en, this message translates to:
+  /// **'These recordings aren’t available for cloud transcription right now. Try again later.'**
+  String get syncPhoneReviewFailed;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

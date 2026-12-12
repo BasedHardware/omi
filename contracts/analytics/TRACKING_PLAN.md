@@ -4,6 +4,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 
 | API | Wire name | Properties | Status | Consumers |
 | --- | --- | --- | --- | --- |
+| walSpeechRetentionObserved | WAL Speech Retention Observed | flagged_count, flagged_estimated_bytes, flagged_early_age_removals | active | wal-speech-retention |
 | onDeviceTranscriptionUsed | On Device Transcription Used | route, audio_ms, segment_count | active | on-device-transcription-usage |
 | walWriteReceipt | WAL Write Receipt | result, recovered, withheld | active | wal-write-receipt |
 | savedPendantReconnectObserved | Saved Pendant Reconnect | trigger, attempt, result, disconnected_ms | active | saved-pendant-reconnect |
@@ -253,6 +254,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
+| subscriptionCancelOfferShown | Subscription Cancel Offer Shown | arm, offer, reason | active | cancel-flow-offer |
+| subscriptionCancelOfferAccepted | Subscription Cancel Offer Accepted | offer, outcome | active | cancel-flow-offer |
 | conversationManualEnd | Conversation Manual End | result, response_ms | active | mobile-conversation-manual-end |
 | homeRowClockStarted | home_row_clock_started | journey, start_app_state, hold_arm, clock | active | mobile-home-row-latency |
 | homeRowFirstVisible | home_row_first_visible | journey, start_app_state, hold_arm, elapsed_ms | active | mobile-home-row-latency |
@@ -276,6 +279,9 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | paywallDeclineOfferShown | Paywall Decline Offer Shown | arm | active | paywall-decline-offer |
 | paywallDeclineOfferAccepted | Paywall Decline Offer Accepted | arm, outcome | active | paywall-decline-offer |
 | paywallDeclineOfferDismissed | Paywall Decline Offer Dismissed | arm | active | paywall-decline-offer |
+| paywallTrialTermsCheckout | Paywall Trial Terms Checkout | arm, interval, trial, outcome | active | paywall-trial-yearly-only |
+| onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
+| onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 
 ## App Review Opportunity decisions
 

@@ -16013,7 +16013,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingPairNewDevice => '配对新设备';
 
   @override
-  String get pairingNewDeviceHint => '列表中没有？请打开设备，将其靠近手机，然后将其作为新设备配对。';
+  String get pairingNewDeviceHint => '已在此手机上设置过的设备会列在上方，并且在您配对新设备时不会出现。列表中没有？请打开设备，将其靠近手机，然后进行配对。';
 
   @override
   String get voiceSetupTitle => '教 Omi 识别声音';
@@ -16896,7 +16896,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeSampleConversationLine3 => '好的。周五上午 10 点有空。周三前打给我们，我们就帮你留着。';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => '下载全部';
 
   @override
   String get captureCheckSttKey => '请检查 API 密钥';
@@ -16906,4 +16906,129 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '手机发热，已暂停';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return '再免费获得 $days 天。你的试用期现在持续到 $date。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return '再免费获得 $days 天';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完成。你的免费试用期现在持续到 $date。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '第一年 $price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '下一年 $price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '按年计费：$amount（于 $date 收取），之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return '你的套餐将改为按年计费。按年计费：$amount（于 $date 收取），之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '以 $price/月 继续使用';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完成。$amount 将于 $date 收取。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（于 $date 收取）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '相当于一年内 $price/月，之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return '你的套餐将改为按年计费。相当于一年内 $price/月，之后每年 $renewal。今天不会收取任何费用。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => '保留我的套餐';
+
+  @override
+  String get deviceCalendarTitle => '设备日历';
+
+  @override
+  String get deviceCalendarConnectBody => '同步此设备上的日历，用于会议笔记和聊天。';
+
+  @override
+  String get deviceCalendarAccessOff => '日历访问权限已关闭。请在设置中开启。';
+
+  @override
+  String get deviceCalendarNoCalendars => '此设备上没有日历。';
+
+  @override
+  String get deviceCalendarOnThisDevice => '此设备上';
+
+  @override
+  String get deviceCalendarSynced => '日历已同步';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '无免费试用';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price，今天扣款';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
+
+  @override
+  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+
+  @override
+  String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '这将删除此录音中的全部 $count 个音频文件。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 在本手机上尚未确认转写';
+  }
+
+  @override
+  String get syncReviewRecordings => '查看录音';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '将本手机上的 $duration 录音发送到 Omi 进行转写？这将使用云端分钟数。';
+  }
+
+  @override
+  String get syncSendToCloud => '发送到云端';
+
+  @override
+  String get syncKeepOnPhone => '保留在手机上';
+
+  @override
+  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
 }

@@ -1,0 +1,76 @@
+# Python sources of the gateway unit and where each went. Provisional format: the captain
+# assembles docs/port-map.yaml from these files.
+unit: gateway
+lane: gp-11-gateway-http
+python_commit: e9e08bd04a0
+sources:
+  - python: backend/llm_gateway/main.py
+    go: [internal/api/gateway/unit.go, internal/api/gateway/request.go]
+    state: partial  # request id on unit responses only; unhandled-error handler is the shell's
+  - python: backend/llm_gateway/gateway/auth.py
+    go: [internal/api/gateway/rules/caller.go, internal/api/gateway/request.go]
+    state: ported
+  - python: backend/llm_gateway/routers/health.py
+    go: [internal/api/gateway/unit.go]
+    state: ported  # readiness inputs come from the policy plane
+  - python: backend/llm_gateway/routers/metrics.py
+    go: []
+    state: not_ported  # shell concern, requests/apix-gateway-shell.md
+  - python: backend/llm_gateway/routers/embeddings.py
+    go: [internal/api/gateway/chat.go]
+    state: ported
+  - python: backend/llm_gateway/routers/openai_compatible.py
+    go: [internal/api/gateway/chat.go, internal/api/gateway/keyed.go]
+    state: partial  # non-streaming chat and keyed v1; no streaming, notes v2, images, proactivity, margin header
+  - python: backend/llm_gateway/gateway/idempotency.py
+    go: [internal/api/gateway/keyed.go, internal/api/gateway/rules/keyed.go]
+    state: partial  # v1 only
+  - python: backend/llm_gateway/gateway/idempotency_store.py
+    go: [internal/adapters/gatewaystore/store.go, internal/adapters/gatewaystore/keys.go]
+    state: ported
+  - python: backend/llm_gateway/idempotency_request.py
+    go: [internal/api/gateway/rules/canonical.go]
+    state: ported
+  - python: backend/llm_gateway/gateway/executor.py
+    go: [internal/api/gateway/execute.go]
+    state: partial  # retry, in-route fallback, last-known-good; no Flex, dream lanes, Vertex scope, systemone
+  - python: backend/llm_gateway/gateway/providers.py
+    go: [internal/adapters/gatewayproviders/client.go, internal/api/gateway/rules/failure.go, internal/api/gateway/rules/usage.go]
+    state: partial  # OpenAI-compatible non-streaming chat and embeddings only
+  - python: backend/llm_gateway/gateway/accounting.py
+    go: [internal/api/gateway/rules/ledger.go, internal/api/gateway/execute.go]
+    state: partial  # no notes v2 event, no margin fields
+  - python: backend/llm_gateway/gateway/accounting_sink.py
+    go: [internal/api/gateway/execute.go]
+    state: replaced  # the write is part of the request (DESIGN D2)
+  - python: backend/database/llm_gateway_accounting.py
+    go: [internal/adapters/gatewaystore/ledger.go, internal/api/gateway/rules/ledger.go]
+    state: partial  # no usage-units annotation, no unowned attempts
+  - python: backend/llm_gateway/gateway/sse.py
+    go: [internal/api/gateway/rules/sse.go]
+    state: rules_only
+  - python: backend/llm_gateway/gateway/errors.py
+    go: [internal/api/gateway/rules/failure.go]
+    state: ported
+  - python: backend/llm_gateway/gateway/request_context.py
+    go: [internal/api/gateway/rules/keyed.go]
+    state: ported
+policy_plane_sources_owned_by: gp-10-gateway-policy
+not_ported:
+  - backend/llm_gateway/routers/anthropic_messages.py
+  - backend/llm_gateway/routers/systemone.py
+  - backend/llm_gateway/gateway/notes_operation_store.py
+  - backend/llm_gateway/gateway/notes_result_sweep.py
+  - backend/llm_gateway/gateway/proactivity_budget.py
+  - backend/llm_gateway/gateway/vertex_cache.py
+  - backend/llm_gateway/gateway/vertex_diagnostics.py
+  - backend/llm_gateway/gateway/vertex_embedding_cache.py
+  - backend/llm_gateway/gateway/vertex_pt_policy.py
+  - backend/llm_gateway/gateway/vertex_schema.py
+  - backend/llm_gateway/gateway/vertex_wire.py
+  - backend/llm_gateway/gateway/dream_lanes.py
+  - backend/llm_gateway/gateway/dream_provider.py
+  - backend/llm_gateway/gateway/dream_usage.py
+  - backend/llm_gateway/gateway/reserved_fallback.py
+  - backend/llm_gateway/gateway/metrics.py
+  - backend/llm_gateway/gateway/cache_metrics.py

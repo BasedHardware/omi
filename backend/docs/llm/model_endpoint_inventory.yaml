@@ -158,6 +158,7 @@ surfaces:
   - utils/screen_frames/judge.py::feature:<dynamic>
   - utils/translation_core/providers.py::feature:translation
   - utils/llm/clients.py::host:openrouter.ai
+  - utils/llm/provider_route_errors.py::host:openrouter.ai
   - utils/llm/providers.py::host:generativelanguage.googleapis.com
   - utils/llm/providers.py::host:openrouter.ai
   - llm_gateway/gateway/providers.py::host:api.openai.com
@@ -644,7 +645,7 @@ surfaces:
   test_guardrail_coverage: backend/tests/unit/test_free_tier_entrypoint_matrix.py
 - surface: sync_limitless
   funded_budget_gate: utils/llm/clients.py:get_llm
-  code_path: backend/utils/sync/pipeline.py:_reprocess_conversation_after_update
+  code_path: backend/utils/sync/legacy_segment_core.py:_reprocess_conversation_after_update
   entrypoint: sync / Limitless create+reprocess
   feature: conv_structure
   plan_gating: basic_not_entitled

@@ -37,12 +37,6 @@ func parseNativeRecord(raw string, set bool) (bool, error) {
 	return false, errors.New(nativeRecordEnv + " must be on or off")
 }
 
-func (c *config) readSessionRecordConfig(lookup lookupEnv) error {
-	enabled, err := parseNativeRecord(lookup(nativeRecordEnv))
-	c.nativeRecord = enabled
-	return err
-}
-
 // sessionRecordWire is the record evidence an admission may carry. Every
 // field is optional; an admission naming none is an external upload.
 type sessionRecordWire struct {

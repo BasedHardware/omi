@@ -35,8 +35,9 @@ it. At a new sync upload or recording reservation with `0 < percent < 100`,
 `config/policy/ramp.py` excludes an owner with more than 30 open items or
 more than 21,600 seconds of waiting audio. Explicit canaries follow the same
 rule. Open items are recent (six-hour) unfinished, non-quarantined batch units
-plus waiting `sync_backfill_pending` jobs and the sequencer's active legacy
-payload, deduplicated by job ID across the dispatch transition. Audio includes their known durations
+(the legacy `sync_backfill_pending` and sequencer collections were retired in
+Plan C C10/C11, so `read_owner_load` no longer counts legacy pending stock).
+Audio includes their known durations
 and the incoming upload's declared span. This catches both run 24's one 20-hour
 upload and run 25's 42 open units before they enter a typical-user ramp.
 Missing or invalid incoming WAL bounds are unknown audio, never zero. New
@@ -1307,9 +1308,9 @@ below have their own switches; all three off is the pre-drain behaviour):
   assignment transaction replays it exactly as the check would have.
 - A recovery wake that stops at its 64-row or 30 s bound hands the owner to
   the drain. Owed follow-ups join behind follow-up discovery, as before.
-- Log lines: `event=batch_projection action=owner_drain outcome=turn steps=
-  advanced= more= elapsed_ms=` per turn, and `action=owner_chain
-  outcome=claim_busy`.
+- Log lines (DEBUG; prod uses counters): `event=batch_projection
+  action=owner_drain outcome=turn steps= advanced= more= elapsed_ms=` and
+  `action=owner_chain outcome=claim_busy`.
 
 ### Follow-up desync (2026-11-05)
 

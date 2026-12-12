@@ -106,6 +106,13 @@ def calendar_tools() -> Iterator[ModuleType]:
         "utils.log_sanitizer": AutoMockModule("utils.log_sanitizer"),
         "utils.retrieval.agentic": AutoMockModule("utils.retrieval.agentic"),
         "utils.retrieval.tools": _package("utils.retrieval.tools"),
+        # Device calendar not connected: these tests cover the Google Calendar paths only.
+        "utils.retrieval.tools.device_calendar_events": _module(
+            "utils.retrieval.tools.device_calendar_events",
+            read_device_events=lambda *_args, **_kwargs: None,
+            merge_events=lambda primary, _extra: list(primary),
+            event_start=lambda _event: None,
+        ),
         "utils.retrieval.tools.google_utils": AutoMockModule("utils.retrieval.tools.google_utils"),
     }
     stubs["utils.retrieval.tools.google_utils"].GoogleAPIError = _GoogleAPIError

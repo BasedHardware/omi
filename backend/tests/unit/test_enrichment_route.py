@@ -414,7 +414,7 @@ def test_a_new_content_revision_reopens_the_unreadable_park(rows, client, wrong_
 def test_legacy_direct_redirect_queues_undecodable_transcript(
     state, monkeypatch, wrong_key_conversation, reuse_snapshot
 ):
-    from utils.sync import pipeline
+    from utils.sync import legacy_segment_core as pipeline
 
     store, path, conversation = wrong_key_conversation
     donor_path = ('users', 'u', 'conversations', 'donor')

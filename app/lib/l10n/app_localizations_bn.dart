@@ -16276,7 +16276,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'তালিকায় নেই? এটি চালু করুন, ফোনের কাছে রাখুন, তারপর নতুন ডিভাইস হিসেবে পেয়ার করুন।';
+      'এই ফোনে আগে থেকে সেট আপ করা ডিভাইসগুলো উপরের তালিকায় আছে এবং নতুন ডিভাইস পেয়ার করার সময় সেগুলো দেখা যাবে না। তালিকায় নেই? ডিভাইসটি চালু করুন, ফোনের কাছে ধরুন, তারপর পেয়ার করুন।';
 
   @override
   String get voiceSetupTitle => 'কণ্ঠস্বর চিনতে Omi-কে শেখান';
@@ -17169,7 +17169,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get homeSampleConversationLine3 => 'ঠিক আছে। শুক্রবার ১০টা খালি আছে। বুধবারের মধ্যে ফোন করলে আমরা রেখে দেব।';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'সব ডাউনলোড করুন';
 
   @override
   String get captureCheckSttKey => 'API কী পরীক্ষা করুন';
@@ -17179,4 +17179,131 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'ফোন গরম, বিরতি';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'আরও $days দিন বিনামূল্যে নিন। আপনার ট্রায়াল এখন $date পর্যন্ত চলবে।';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'আরও $days দিন বিনামূল্যে নিন';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'হয়ে গেছে। আপনার বিনামূল্যের ট্রায়াল এখন $date পর্যন্ত চলবে।';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return 'প্রথম বছরে $price/মাস';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return 'পরের বছরে $price/মাস';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'বছরে একবার বিল: $amount ($date তারিখে), তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'আপনার প্ল্যান বার্ষিকে বদলে যাবে। বছরে একবার বিল: $amount ($date তারিখে), তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/মাসে থাকুন';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'হয়ে গেছে। $amount কাটা হবে $date তারিখে।';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount বিল হবে $date তারিখে';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'অর্থাৎ বছরজুড়ে $price/মাস, তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'আপনার প্ল্যান বার্ষিকে বদলে যাবে। অর্থাৎ বছরজুড়ে $price/মাস, তারপর বছরে $renewal। আজ কোনো টাকা কাটা হবে না।';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'আমার প্ল্যান রাখুন';
+
+  @override
+  String get deviceCalendarTitle => 'ডিভাইস ক্যালেন্ডার';
+
+  @override
+  String get deviceCalendarConnectBody => 'মিটিং নোট এবং চ্যাটের জন্য এই ডিভাইস থেকে ক্যালেন্ডার সিঙ্ক করুন।';
+
+  @override
+  String get deviceCalendarAccessOff => 'ক্যালেন্ডার অ্যাক্সেস বন্ধ আছে। সেটিংসে এটি চালু করুন।';
+
+  @override
+  String get deviceCalendarNoCalendars => 'এই ডিভাইসে কোনো ক্যালেন্ডার নেই।';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'এই ডিভাইসে';
+
+  @override
+  String get deviceCalendarSynced => 'ক্যালেন্ডার সিঙ্ক হয়েছে';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'কোনো ফ্রি ট্রায়াল নেই';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, আজই চার্জ হবে';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro-তে আপনি যা পাবেন।';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'আপনার অডিও এই ফোনে সংরক্ষিত আছে। Omi এটি স্বয়ংক্রিয়ভাবে আপলোড করার চেষ্টা চালিয়ে যাবে।';
+
+  @override
+  String get syncBackupChecking => 'Omi যাচাই করছে সার্ভার লাইভে রেকর্ড করা সমস্ত অডিও পেয়েছে কিনা।';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'এটি এই রেকর্ডিংয়ের মোট $countটি অডিও ফাইল মুছে ফেলবে।';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'এই ফোনে নিশ্চিতকৃত ট্রান্সক্রিপশন ছাড়া $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'রেকর্ডিং পর্যালোচনা করুন';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'এই ফোন থেকে $duration রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।';
+  }
+
+  @override
+  String get syncSendToCloud => 'ক্লাউডে পাঠান';
+
+  @override
+  String get syncKeepOnPhone => 'ফোনে রাখুন';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।';
 }

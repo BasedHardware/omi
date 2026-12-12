@@ -350,7 +350,8 @@ def test_the_job_drain_cancels_and_counts_what_misses_its_budget(recap_env, monk
 def test_send_daily_summary_notification_drains_once_after_all_cohorts(monkeypatch):
     order = []
 
-    async def cohorts():
+    async def cohorts(*, run_locked):
+        assert run_locked
         order.append('cohorts')
         return notif.DailySummaryCronOutcome(ok=True, error_text=None, complete=True)
 

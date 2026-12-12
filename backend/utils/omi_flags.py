@@ -204,9 +204,12 @@ def resolve(key: str, uid: str) -> Resolved | None:
 
 
 def admits_shared_capture_receipts(uid: str) -> bool:
-    """Only named mobile accounts can use the targeted server pilot, regardless of the mobile percentage."""
+    """The accounts the mobile rule enrolls: its allow list and its rollout percentage, the same answer
+    ``GET /v1/flags`` gives the phone. The rule's platform limit is ignored here (a server read carries
+    no platform): a phone the limit keeps out never negotiates receipts, so admitting its account is inert.
+    """
     rule = snapshot().rules.get('shared_capture_receipts')
-    return bool(rule and uid in rule.allow_uids and 'mobile' in rule.surfaces and evaluate(rule, uid).enabled)
+    return bool(rule and 'mobile' in rule.surfaces and evaluate(replace(rule, platforms=()), uid).enabled)
 
 
 def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
@@ -215,16 +218,16 @@ def admits_chunk_diagnostics(uid: str, platform: str) -> bool:
     return bool(rule and 'mobile' in rule.surfaces and evaluate(rule, uid, platform).enabled)
 
 
-SUPERWALL_PAYWALL_FLAG_KEY = 'onboarding-superwall-paywall'
+SUPERWALL_PAYWALL_FLAG_KEY = 'superwall-paywalls'
 
 
 def in_superwall_paywall_layer(uid: str) -> bool:
-    """True when the onboarding Superwall paywall experiment reserves ``uid`` (either arm).
+    """True when the Superwall paywalls rule enrolls ``uid``: its paywalls come from Superwall.
 
-    The decline-moment paywall test refuses these accounts so nobody is in both experiments. The
-    rule's rollout percentage is the reserved share of all accounts; its platform limit is ignored
-    here on purpose (a server read carries no platform), so the reservation never depends on which
-    phone asked. No rule, an inactive rule or an unreadable store reserves nobody.
+    The decline-moment paywall test refuses these accounts so nobody is in both. The rule's rollout
+    percentage is the enrolled share of all accounts; its platform limit is ignored here on purpose
+    (a server read carries no platform), so the answer never depends on which phone asked. No rule,
+    an inactive rule or an unreadable store enrolls nobody.
     """
     rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
     return bool(rule and evaluate(replace(rule, platforms=()), uid).enabled)
@@ -259,3 +262,17 @@ def resolve_surface(
         # Released phones read both names from this snapshot, including at fractional rollouts.
         resolved[LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY] = resolved[RECEIPT_LONG_POLL_FLAG_KEY]
     return snap.version, resolved
+
+
+def superwall_reserves(uid: str, platform: str | None) -> bool:
+    """True when the Superwall paywalls rule takes ``uid`` on the phone that asked (``X-App-Platform``).
+
+    A request that names its platform gets the rule's platform limit, so an iOS-only rule leaves an
+    Android reader to the other paywall tests. A request with no platform falls back to the
+    platform-blind reservation (``in_superwall_paywall_layer``), so nobody is in both experiments.
+    """
+    platform = platform.strip().lower() if isinstance(platform, str) and platform.strip() else None
+    if platform is None:
+        return in_superwall_paywall_layer(uid)
+    rule = snapshot().rules.get(SUPERWALL_PAYWALL_FLAG_KEY)
+    return bool(rule and evaluate(rule, uid, platform).enabled)

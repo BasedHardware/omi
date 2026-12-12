@@ -3,10 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"time"
 
+	"google.golang.org/api/option"
+	htransport "google.golang.org/api/transport/http"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devwebhook"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdapps"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdfcm"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdsettings"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -19,14 +25,9 @@ import (
 // pod never writes audio. close releases every connection opened here.
 func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error, error) {
 	s := shadowSinks(cfg.shadowSettings)
+	s.speaker = shadowSpeakerLearning{m: m}
 	var closers []func() error
-	closeAll := func() error {
-		var errs []error
-		for _, closeOne := range slices.Backward(closers) {
-			errs = append(errs, closeOne())
-		}
-		return errors.Join(errs...)
-	}
+	closeAll := func() error { return closeSinks(closers) }
 	if cfg.adapters.settings != adapterLive {
 		return s, closeAll, nil
 	}
@@ -45,8 +46,23 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
 	s.settings = timedSettings{inner: live, m: m}
+	if cfg.adapters.appIntegrations == adapterLive {
+		apps, appsErr := pushdapps.New(ctx, pushdapps.Config{
+			URL: cfg.adapters.appIntegrationsURL, Audience: cfg.adapters.appIntegrationsAudience,
+		})
+		if appsErr != nil {
+			return sinks{}, closeAll, errors.Join(appsErr, closeAll())
+		}
+		closers = append(closers, func() error { apps.Close(); return nil })
+		s.transcripts[sinkIntegrations] = timedTranscript{name: sinkIntegrations, inner: apps, m: m}
+	}
 	if cfg.adapters.devWebhooks == adapterLive {
-		hooks, hooksErr := devwebhook.New(redis, clock.System{}, unsentNotifier{m: m}, webhookObserver{m: m}, devwebhook.Config{})
+		notify, closeNotify, notifyErr := openNotifier(ctx, cfg, m, fcmClient, "")
+		if notifyErr != nil {
+			return sinks{}, closeAll, errors.Join(notifyErr, closeAll())
+		}
+		closers = append(closers, closeNotify)
+		hooks, hooksErr := devwebhook.New(redis, clock.System{}, notify, webhookObserver{m: m}, devwebhook.Config{})
 		if hooksErr != nil {
 			return sinks{}, closeAll, errors.Join(hooksErr, closeAll())
 		}
@@ -63,7 +79,23 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		s.custody = custody
 		s.settings = fencedSettings{owner: owner, inner: s.settings}
 	}
+	if cfg.adapters.speakerLearning == adapterLive {
+		learning, err := openSpeakerLearning(ctx, cfg.adapters.speakerTasks, m)
+		if err != nil {
+			return sinks{}, closeAll, errors.Join(err, closeAll())
+		}
+		s.speaker = learning
+	}
 	return s, closeAll, nil
+}
+
+// closeSinks releases connections in reverse acquisition order.
+func closeSinks(closers []func() error) error {
+	var errs []error
+	for _, closeOne := range slices.Backward(closers) {
+		errs = append(errs, closeOne())
+	}
+	return errors.Join(errs...)
 }
 
 // timedSettings records the outcome and latency of each settings read.
@@ -132,8 +164,65 @@ func (o webhookObserver) Attempt(w devwebhook.Webhook, result string) {
 	o.m.webhookAttempts.WithLabelValues(string(w), result).Inc()
 }
 
-// unsentNotifier stands in for Python's send_notification (FCM), which has no Go adapter
-// yet: it counts the notification and sends nothing. serve stays refused while it is used.
+// fcmScopes are the OAuth scopes of the FCM client: firebase_admin's application-default
+// credential asks for cloud-platform, which covers messages:send.
+var fcmScopes = []string{"https://www.googleapis.com/auth/cloud-platform"}
+
+// fcmClient is the FCM HTTP client with the pod's application-default credentials.
+func fcmClient(ctx context.Context) (*http.Client, error) {
+	client, _, err := htransport.NewClient(ctx, option.WithScopes(fcmScopes...))
+	return client, err
+}
+
+// openNotifier fills the developer webhooks' Notifier: the counting stand-in under
+// PUSHD_FCM=shadow, else Python's send_notification on the owner's fenced Firestore token
+// store. newClient must attach the service account's OAuth token; an empty endpoint is FCM's.
+func openNotifier(ctx context.Context, cfg config, m *metrics, newClient func(context.Context) (*http.Client, error),
+	endpoint string,
+) (devwebhook.Notifier, func() error, error) {
+	if cfg.adapters.fcm != adapterLive {
+		return unsentNotifier{m: m}, func() error { return nil }, nil
+	}
+	client, err := newClient(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	docs, err := docstore.Open(ctx, cfg.adapters.firestore, fcmAccounting(m))
+	if err != nil {
+		return nil, nil, err
+	}
+	sender, err := pushdfcm.New(client, pushdfcm.FirestoreTokens{Docs: docs}, clock.System{}, fcmObserver{m: m},
+		pushdfcm.Config{Project: cfg.adapters.firestore.Project, Endpoint: endpoint})
+	if err != nil {
+		return nil, nil, errors.Join(err, docs.Close())
+	}
+	return sender, docs.Close, nil
+}
+
+// fcmAccounting counts the token store's Firestore reads in omi_pushd_firestore_reads_total
+// (op fcm_lookup, fcm_not_found or fcm_query: docstore's closed read kinds) and its writes
+// in omi_pushd_firestore_writes_total.
+func fcmAccounting(m *metrics) docstore.Accounting {
+	return docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read: func(_, kind, _ string, count int) {
+			m.firestoreReads.WithLabelValues("fcm_" + kind).Add(float64(count))
+		},
+		Write: func(_, operation, _ string) { m.firestoreWrites.WithLabelValues("fcm_" + operation).Inc() },
+	}
+}
+
+// fcmObserver counts notification outcomes and per-device platform codes, both closed sets.
+type fcmObserver struct{ m *metrics }
+
+func (o fcmObserver) Notification(outcome pushdfcm.Outcome) {
+	o.m.fcmNotifications.WithLabelValues(string(outcome)).Inc()
+}
+
+func (o fcmObserver) Device(code string) { o.m.fcmDevices.WithLabelValues(code).Inc() }
+
+// unsentNotifier stands in for Python's send_notification (FCM) while PUSHD_FCM=shadow: it
+// counts the notification and sends nothing. serve stays refused while it is used.
 type unsentNotifier struct{ m *metrics }
 
 func (n unsentNotifier) Notify(context.Context, string, string, string) error {

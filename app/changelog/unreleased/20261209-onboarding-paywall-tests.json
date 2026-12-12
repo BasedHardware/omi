@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Trial terms (paywall-trial-yearly-only) and paywall placement (onboarding-trial-paywall-after-connect) arms are server-assigned and enroll nobody until their Omi flag store rules are created. Nothing changes for any account until then."
+}

@@ -60,11 +60,19 @@ def _next_day(now: datetime) -> datetime:
     return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
 
-def due_page(now: datetime, limit: int, *, firestore_client: Any | None = None) -> list[Any]:
-    """Oldest armed rows past their settle delay; the writer's due clock bounds the page."""
+def due_page(
+    now: datetime, limit: int, *, after: tuple[Any, str] | None = None, firestore_client: Any | None = None
+) -> list[Any]:
+    """Oldest armed rows past their settle delay; the writer's due clock bounds the page.
+
+    ``after`` is the last row's ``(due_at, document path)``: the page continues behind it (SCA-7909)."""
     client = firestore_client or get_firestore_client()
-    query = client.collection_group(QUEUE).where(filter=FieldFilter(DUE, '<=', now)).order_by(DUE).limit(limit)
-    return list(query.stream(timeout=30))
+    query = client.collection_group(QUEUE).where(filter=FieldFilter(DUE, '<=', now)).order_by(DUE)
+    if after is not None:
+        # The implicit order of a single inequality, made explicit for the cursor: no new index. A
+        # collection-group cursor names the full document path.
+        query = query.order_by('__name__').start_after({DUE: after[0], '__name__': client.document(after[1])})
+    return list(query.limit(limit).stream(timeout=30))
 
 
 def _data(snapshot: Any) -> dict[str, Any]:

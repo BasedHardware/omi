@@ -340,3 +340,91 @@ batch:
   - backend/utils/sync/record_token_lease.py
   - backend/utils/sync/recovery_source.py
   - backend/utils/sync/source_reuse_decode.py
+error-class:
+  - backend/database/error_class_baseline.py
+  - backend/routers/error_class_sweep.py
+  - backend/services/error_class_sentinel.py
+  - backend/utils/error_class_fingerprint.py
+gateway-policy:
+  - backend/config/rate_card.py
+  - backend/config/rate_card_versions.py
+  - backend/config/vertex_reservations.py
+  - backend/database/proactivity_budget.py
+  - backend/llm_gateway/gateway/accounting.py
+  - backend/llm_gateway/gateway/cache_policy.py
+  - backend/llm_gateway/gateway/config_loader.py
+  - backend/llm_gateway/gateway/credentials.py
+  - backend/llm_gateway/gateway/dream_lanes.py
+  - backend/llm_gateway/gateway/errors.py
+  - backend/llm_gateway/gateway/executor.py
+  - backend/llm_gateway/gateway/output_budget.py
+  - backend/llm_gateway/gateway/proactivity_budget.py
+  - backend/llm_gateway/gateway/reserved_fallback.py
+  - backend/llm_gateway/gateway/resolver.py
+  - backend/llm_gateway/gateway/schemas.py
+  - backend/llm_gateway/gateway/validator.py
+  - backend/llm_gateway/gateway/vertex_cache.py
+  - backend/llm_gateway/gateway/vertex_pt_policy.py
+  - backend/llm_gateway/idempotency_request.py
+  - backend/llm_gateway/routers/openai_compatible.py
+  - backend/utils/llm/model_config.py
+  - backend/utils/llm/vertex_pt_routing.py
+  - backend/utils/llm/vertex_reservation_state.py
+webhook-keys:
+  - backend/database/redis_db.py
+  - backend/database/webhook_health.py
+  - backend/models/users.py
+  - backend/routers/users.py
+  - backend/utils/webhooks.py
+edge:
+  - backend/config/proactivity_v2.py
+  - backend/database/omi_flags.py
+  - backend/database/trends.py
+  - backend/models/proactivity.py
+  - backend/models/trend.py
+  - backend/routers/metrics.py
+  - backend/routers/omi_flags.py
+  - backend/routers/other.py
+  - backend/routers/proactivity.py
+  - backend/routers/retired_app_client_contracts.py
+  - backend/routers/static_map.py
+  - backend/routers/trends.py
+  - backend/utils/omi_flags.py
+  - backend/utils/rate_limit_config.py
+  - backend/utils/static_map.py
+updates:
+  - backend/config/app_channel.py
+  - backend/database/desktop_previews.py
+  - backend/database/desktop_update_channels.py
+  - backend/database/desktop_update_policy.py
+  - backend/desktop_download_page.py
+  - backend/routers/firmware.py
+  - backend/routers/updates.py
+  - backend/utils/desktop_update_resolver.py
+  - backend/utils/github_releases.py
+  - backend/utils/maintenance_notice.py
+apps-catalog:
+  - backend/config/play_billing.py
+  - backend/database/apps.py
+  - backend/database/apps_catalog_cache.py
+  - backend/database/redis_db.py
+  - backend/models/app.py
+  - backend/routers/apps.py
+  - backend/utils/apps.py
+  - backend/utils/plugin_transport.py
+desktop:
+  - backend/routers/desktop_agent_vm.py
+  - backend/routers/desktop_core.py
+listen-edge:
+  - backend/routers/listen/edge.py
+  - backend/routers/listen/receiver.py
+  - backend/routers/transcribe.py
+  - backend/utils/transcribe_decisions.py
+pushd:
+  - backend/database/webhook_health.py
+  - backend/models/transcript_segment.py
+  - backend/pusher/main.py
+  - backend/routers/pusher.py
+  - backend/utils/listen_pusher_session.py
+  - backend/utils/other/audio_outbox.py
+  - backend/utils/webhooks.py

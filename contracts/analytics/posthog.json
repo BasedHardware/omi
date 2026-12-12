@@ -11,7 +11,8 @@
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
-  "monthly_usd": 500,
+  "monthly_usd": 700,
+  "policy_note": "David Zhang set a standing $700/month ceiling on 2026-12-07 (SCA-3921). SCA-3665 retains the savings target of under $500/month in the vendor projection.",
   "days_per_month": 30,
   "source": "PostHog public price tiers (per unit); warehouse per-row rate derived from billing projection.",
   "tiers": {
@@ -64,14 +65,7 @@
   "other_monthly_usd": {
    "session_replay": 27.63
   },
-  "planned": [],
-  "waiver": {
-   "monthly_usd": 685,
-   "by": "David Zhang",
-   "date": "2026-12-05",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05. Raised from 675 to 685 on 2026-12-05 by David Zhang in the agent connect PR (#27463) thread to keep Agent Key Created, Agent Connect Option Tapped and the Home agent card events in full, so the agent connect funnel reads exact counts.",
-   "expires": "2027-01-31"
-  }
+  "planned": []
  },
  "functions": [
   {
@@ -2342,6 +2336,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "WAL Speech Retention Observed": {
+   "est_events_per_day": 1000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-speech-retention-outcomes.sql"
+   ],
+   "note": "Pre-release sizing estimate. A phone reports when a retention sweep observes flagged WALs, at most once per day within one app process unless it detects an early age removal."
+  },
   "WAL Index Mix": {
    "est_events_per_day": 2050,
    "identified": true,
@@ -3800,6 +3803,30 @@
    ],
    "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
+  "Paywall Trial Terms Checkout": {
+   "est_events_per_day": 25,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/paywall-trial-yearly-only.sql"
+   ]
+  },
+  "Onboarding Second Paywall Shown": {
+   "est_events_per_day": 20,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-trial-paywall-placement.sql"
+   ]
+  },
+  "Onboarding Second Paywall Answered": {
+   "est_events_per_day": 18,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-trial-paywall-placement.sql"
+   ]
+  },
   "Superwall Paywall Shown": {
    "est_events_per_day": 150,
    "identified": true,
@@ -3846,6 +3873,22 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/paywall-decline-offer.sql"
+   ]
+  },
+  "Subscription Cancel Offer Accepted": {
+   "est_events_per_day": 4,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/cancel-flow-offer.sql"
+   ]
+  },
+  "Subscription Cancel Offer Shown": {
+   "est_events_per_day": 30,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/cancel-flow-offer.sql"
    ]
   }
  }

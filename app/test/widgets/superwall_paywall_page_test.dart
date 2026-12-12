@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:superwallkit_flutter/superwallkit_flutter.dart' as sw;
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -11,10 +12,12 @@ import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/billing/superwall_service.dart';
+import 'package:omi/services/billing/superwall_session.dart';
 
-// The Superwall arm only changes what the reader sees. Every button that moves money opens the
-// shipped Stripe checkout with today's catalog price and today's 7-day trial; nothing else can be
-// bought from it, and a paywall that cannot load is replaced by today's trial page.
+// Superwall only changes what the reader sees. A purchase the SDK asks for (its purchase
+// controller) opens the shipped Stripe checkout with today's catalog price and today's 7-day
+// trial and answers the SDK with its outcome; nothing else can be bought, and a paywall Superwall
+// does not show hands the reader back to today's paywall.
 
 const _offer = PaywallOffer(
   tierId: 'unlimited_v2',
@@ -47,8 +50,11 @@ class _Checkout {
 class _Harness {
   late SuperwallPaywallCallbacks callbacks;
   Object? popped = 'not popped';
-  int abandoned = 0;
-  bool declineStaysOpen = false;
+  int presented = 0;
+  int declineAsked = 0;
+  bool declineBuys = false;
+  RestoreOutcome restoreOutcome = RestoreOutcome.free;
+  int restores = 0;
 }
 
 Future<_Harness> _pump(
@@ -57,6 +63,8 @@ Future<_Harness> _pump(
   bool trialEligible = true,
   Duration loadTimeout = const Duration(seconds: 8),
   bool present = true,
+  bool ready = true,
+  String? placement,
 }) async {
   final harness = _Harness();
   final usage = UsageProvider()..debugSetSubscription(_response(trialEligible: trialEligible));
@@ -69,17 +77,23 @@ Future<_Harness> _pump(
         home: Builder(
           builder: (context) => TextButton(
             onPressed: () async {
-              harness.popped = await Navigator.of(context).push<bool>(MaterialPageRoute(
+              harness.popped = await Navigator.of(context).push<Object?>(MaterialPageRoute(
                 builder: (_) => SuperwallPaywallPage(
                   source: 'onboarding',
+                  placement: placement,
                   offer: _offer,
                   checkout: checkout.call,
                   loadTimeout: loadTimeout,
-                  checkoutAbandoned: ({required VoidCallback onClosed}) async {
-                    harness.abandoned++;
-                    if (!harness.declineStaysOpen) onClosed();
+                  onPresented: () => harness.presented++,
+                  prepare: (_) async => ready,
+                  restore: () async {
+                    harness.restores++;
+                    return harness.restoreOutcome;
                   },
-                  fallback: (_) => const Text('todays trial paywall'),
+                  decline: (context, source) async {
+                    harness.declineAsked++;
+                    return harness.declineBuys;
+                  },
                   paywall: (callbacks) {
                     harness.callbacks = callbacks;
                     return const Text('superwall paywall');
@@ -97,16 +111,19 @@ Future<_Harness> _pump(
   // Not pumpAndSettle: the loading spinner animates, and settling would run past the load timeout.
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
-  if (present) {
+  if (present && ready) {
     harness.callbacks.onPresent(101, 202);
     await tester.pump();
   }
   return harness;
 }
 
-Future<void> _action(WidgetTester tester, String name) async {
-  SuperwallPaywallActions.dispatch(name);
-  await tester.pumpAndSettle();
+/// What the SDK's purchase controller does with a purchase or restore the paywall asked for.
+Future<T> _sdk<T>(WidgetTester tester, Future<T> Function() ask) async {
+  final answer = ask();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+  return answer;
 }
 
 void main() {
@@ -115,123 +132,237 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('the page records itself as the latest paywall, like today\'s trial page', (tester) async {
+  testWidgets('a shown paywall is the account\'s latest paywall and tells the opener once', (tester) async {
     expect(PaywallPacing.shownRecently(), isFalse);
-    await _pump(tester, _Checkout(), present: false);
-    expect(PaywallPacing.shownRecently(), isTrue,
-        reason: 'automatic offers must keep the same 72 h distance in both arms');
-    expect(PaywallPacing.shownRecently(now: DateTime.now().add(PaywallPacing.window + const Duration(minutes: 1))),
-        isFalse);
+    final harness = await _pump(tester, _Checkout());
+    expect(PaywallPacing.shownRecently(), isTrue, reason: 'automatic offers keep the same 72 h distance');
+    expect(harness.presented, 1);
+    harness.callbacks.onPresent(101, 202);
+    await tester.pump();
+    expect(harness.presented, 1);
   });
 
-  testWidgets('buy yearly opens our checkout with the catalog yearly price and closes as bought', (tester) async {
+  testWidgets('buying the yearly product opens our checkout at the catalog yearly price and answers purchased',
+      (tester) async {
     final checkout = _Checkout();
     final harness = await _pump(tester, checkout);
-    await _action(tester, SuperwallPaywallActions.buyYearly);
+    final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
     expect(checkout.calls, ['unlimited_v2:price_year:year']);
+    expect(result, isA<sw.PurchaseResultPurchased>());
+    expect(harness.popped, 'not popped', reason: 'Superwall closes the paywall once it has counted the purchase');
+    harness.callbacks.onFinished(SuperwallPaywallFinish.purchased);
+    await tester.pumpAndSettle();
     expect(harness.popped, isTrue);
   });
 
-  testWidgets('buy monthly opens our checkout with the catalog monthly price', (tester) async {
+  testWidgets('a purchase Superwall never finishes still closes the paywall as bought', (tester) async {
+    final harness = await _pump(tester, _Checkout());
+    await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(harness.popped, isTrue);
+  });
+
+  testWidgets('buying the monthly product opens our checkout at the catalog monthly price', (tester) async {
+    final checkout = _Checkout();
+    await _pump(tester, checkout);
+    final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.monthlyProduct));
+    expect(checkout.calls, ['unlimited_v2:price_month:month']);
+    expect(result, isA<sw.PurchaseResultPurchased>());
+    await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('any other product id is refused and never reaches checkout', (tester) async {
     final checkout = _Checkout();
     final harness = await _pump(tester, checkout);
-    await _action(tester, SuperwallPaywallActions.buyMonthly);
-    expect(checkout.calls, ['unlimited_v2:price_month:month']);
-    expect(harness.popped, isTrue);
+    for (final id in ['omi_pro_lifetime', 'com.omi.pro.yearly', '']) {
+      expect(await _sdk(tester, () => SuperwallPurchases.purchase(id)), isA<sw.PurchaseResultFailed>());
+    }
+    expect(checkout.calls, isEmpty);
+    expect(harness.popped, 'not popped');
   });
 
   testWidgets('a reader the server will not give a trial never reaches checkout', (tester) async {
     final checkout = _Checkout();
     final harness = await _pump(tester, checkout, trialEligible: false);
-    await _action(tester, SuperwallPaywallActions.buyYearly);
+    final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    expect(result, isA<sw.PurchaseResultFailed>());
     expect(checkout.calls, isEmpty, reason: 'a free-trial button must never charge at once');
     expect(harness.popped, 'not popped');
+    await tester.pump(const Duration(seconds: 5));
   });
 
-  testWidgets('backing out of the yearly checkout leaves the paywall open and asks Superwall for its decline paywall',
+  for (final (outcome, matcher) in <(PaywallCheckoutOutcome, Matcher)>[
+    (PaywallCheckoutOutcome.cancelled, isA<sw.PurchaseResultCancelled>()),
+    (PaywallCheckoutOutcome.failed, isA<sw.PurchaseResultFailed>()),
+    (PaywallCheckoutOutcome.pending, isA<sw.PurchaseResultPending>()),
+  ]) {
+    testWidgets('a checkout that ends ${outcome.name} is answered ${outcome.name} and the paywall stays',
+        (tester) async {
+      final checkout = _Checkout()..outcome = outcome;
+      final harness = await _pump(tester, checkout);
+      final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.monthlyProduct));
+      expect(result, matcher);
+      expect(harness.popped, 'not popped');
+      expect(find.text('superwall paywall'), findsOneWidget);
+      expect(harness.declineAsked, 0, reason: 'only the yearly checkout has a decline moment');
+    });
+  }
+
+  testWidgets('leaving the yearly checkout asks Superwall for its decline paywall; closing it keeps this paywall',
       (tester) async {
     final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
     final harness = await _pump(tester, checkout);
-    await _action(tester, SuperwallPaywallActions.buyYearly);
+    expect(await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct)),
+        isA<sw.PurchaseResultCancelled>());
+    expect(harness.declineAsked, 1);
     expect(harness.popped, 'not popped');
     expect(find.text('superwall paywall'), findsOneWidget);
-    expect(harness.abandoned, 1);
-
-    // The monthly button of that decline paywall runs the monthly checkout; it stays open when cancelled.
-    await _action(tester, SuperwallPaywallActions.buyMonthly);
-    expect(checkout.calls, ['unlimited_v2:price_year:year', 'unlimited_v2:price_month:month']);
-    expect(harness.abandoned, 1, reason: 'only the yearly checkout has a decline moment');
-    expect(harness.popped, 'not popped');
   });
 
-  testWidgets('closing the decline paywall keeps the onboarding paywall open', (tester) async {
+  testWidgets('a plan bought on the decline paywall closes this paywall as bought', (tester) async {
     final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
     final harness = await _pump(tester, checkout);
-    harness.declineStaysOpen = true;
-    await _action(tester, SuperwallPaywallActions.buyYearly);
-    expect(harness.abandoned, 1);
+    harness.declineBuys = true;
+    await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    await tester.pumpAndSettle();
+    expect(harness.popped, isTrue);
+  });
 
-    await _action(tester, SuperwallPaywallActions.close);
-    expect(harness.popped, 'not popped');
-    expect(find.text('superwall paywall'), findsOneWidget);
-
-    // With the decline paywall gone, close leaves the onboarding paywall.
-    await _action(tester, SuperwallPaywallActions.close);
-    expect(harness.popped, isFalse);
+  testWidgets('the decline paywall itself never asks for another decline paywall', (tester) async {
+    final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.cancelled;
+    final harness = await _pump(tester, checkout, placement: SuperwallService.checkoutAbandonedPlacement);
+    await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    expect(harness.declineAsked, 0);
   });
 
   testWidgets('a reader who already pays closes the paywall without buying', (tester) async {
     final checkout = _Checkout()..outcome = PaywallCheckoutOutcome.alreadyPaid;
     final harness = await _pump(tester, checkout);
-    await _action(tester, SuperwallPaywallActions.buyYearly);
-    expect(harness.popped, isFalse);
-  });
-
-  testWidgets('an action this build does not know does nothing', (tester) async {
-    final checkout = _Checkout();
-    final harness = await _pump(tester, checkout);
-    await _action(tester, 'omi_buy_lifetime');
-    await _action(tester, 'purchase');
-    expect(checkout.calls, isEmpty);
-    expect(harness.popped, 'not popped');
-  });
-
-  testWidgets('the paywall\'s close action closes as not bought', (tester) async {
-    final harness = await _pump(tester, _Checkout());
-    await _action(tester, SuperwallPaywallActions.close);
-    expect(harness.popped, isFalse);
-  });
-
-  testWidgets('Superwall\'s own close closes as not bought', (tester) async {
-    final harness = await _pump(tester, _Checkout());
-    harness.callbacks.onFinished();
+    final result = await _sdk(tester, () => SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct));
+    expect(result, isA<sw.PurchaseResultCancelled>());
     await tester.pumpAndSettle();
     expect(harness.popped, isFalse);
   });
 
-  for (final failure in ['error', 'skip']) {
-    testWidgets('a paywall that reports $failure is replaced by today\'s trial page', (tester) async {
+  testWidgets('restore runs the shipped restore: nothing found, failed and found are told apart', (tester) async {
+    final harness = await _pump(tester, _Checkout());
+    expect(
+      await _sdk(tester, SuperwallPurchases.restore),
+      isA<sw.RestorationResultFailed>().having((result) => result.error, 'error', 'Nothing to restore'),
+    );
+    expect(harness.popped, 'not popped');
+    harness.restoreOutcome = RestoreOutcome.failed;
+    expect(
+      await _sdk(tester, SuperwallPurchases.restore),
+      isA<sw.RestorationResultFailed>().having((result) => result.error, 'error', 'Restore failed'),
+    );
+    expect(harness.popped, 'not popped');
+    harness.restoreOutcome = RestoreOutcome.paid;
+    expect(await _sdk(tester, SuperwallPurchases.restore), isA<sw.RestorationResultRestored>());
+    expect(harness.restores, 3);
+    harness.callbacks.onFinished(SuperwallPaywallFinish.restored);
+    await tester.pumpAndSettle();
+    expect(harness.popped, isTrue);
+  });
+
+  testWidgets('Superwall\'s close closes as not bought', (tester) async {
+    final harness = await _pump(tester, _Checkout());
+    harness.callbacks.onFinished(SuperwallPaywallFinish.declined);
+    await tester.pumpAndSettle();
+    expect(harness.popped, isFalse);
+  });
+
+  for (final failure in ['skip', 'error']) {
+    testWidgets('a paywall that reports $failure hands the reader back to today\'s paywall', (tester) async {
       final harness = await _pump(tester, _Checkout(), present: false);
-      failure == 'error' ? harness.callbacks.onError() : harness.callbacks.onSkip();
-      await tester.pump();
-      expect(find.text('todays trial paywall'), findsOneWidget);
-      expect(find.text('superwall paywall'), findsNothing);
+      failure == 'skip' ? harness.callbacks.onSkip() : harness.callbacks.onError();
+      await tester.pumpAndSettle();
+      expect(harness.popped, SuperwallPaywallPage.notShown);
+      expect(harness.presented, 0);
     });
   }
 
-  testWidgets('a paywall that does not load in time is replaced by today\'s trial page, and its actions stop',
+  testWidgets('a paywall that does not load in time hands the reader back, and a purchase after that is refused',
       (tester) async {
     final checkout = _Checkout();
-    await _pump(tester, checkout, present: false, loadTimeout: const Duration(seconds: 2));
+    final harness = await _pump(tester, checkout, loadTimeout: const Duration(seconds: 2), present: false);
     await tester.pump(const Duration(seconds: 3));
-    await tester.pump();
-    expect(find.text('todays trial paywall'), findsOneWidget);
-    await _action(tester, SuperwallPaywallActions.buyYearly);
-    expect(checkout.calls, isEmpty, reason: 'the fallback page owns the purchase now');
+    await tester.pumpAndSettle();
+    expect(harness.popped, SuperwallPaywallPage.notShown);
+    expect(await SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct), isA<sw.PurchaseResultFailed>());
+    expect(checkout.calls, isEmpty, reason: 'today\'s paywall owns the purchase now');
   });
 
-  test('the paywall reads its prices from our catalog, never from the Superwall editor', () {
-    final attributes = SuperwallPaywallPage.attributesFor(_offer);
+  testWidgets('an account the flag no longer enrolls is handed back before any paywall is embedded', (tester) async {
+    final harness = await _pump(tester, _Checkout(), ready: false);
+    await tester.pumpAndSettle();
+    expect(harness.popped, SuperwallPaywallPage.notShown);
+    expect(find.text('superwall paywall'), findsNothing);
+  });
+
+  group('Android custom buy actions', () {
+    testWidgets('open the same checkout and close the page themselves', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout);
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: true);
+      await tester.pumpAndSettle();
+      expect(checkout.calls, ['unlimited_v2:price_year:year']);
+      expect(harness.popped, isTrue);
+    });
+
+    testWidgets('are ignored on iOS, where the purchase controller is the only way to buy', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout);
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyYearly, platformUsesActions: false);
+      SuperwallPaywallActions.dispatch(SuperwallPaywallActions.buyMonthly, platformUsesActions: false);
+      await tester.pumpAndSettle();
+      expect(checkout.calls, isEmpty);
+      expect(harness.popped, 'not popped');
+    });
+
+    testWidgets('an action this build does not know does nothing', (tester) async {
+      final checkout = _Checkout();
+      final harness = await _pump(tester, checkout);
+      SuperwallPaywallActions.dispatch('omi_buy_lifetime', platformUsesActions: true);
+      SuperwallPaywallActions.dispatch('omi_close', platformUsesActions: true);
+      await tester.pumpAndSettle();
+      expect(checkout.calls, isEmpty);
+      expect(harness.popped, 'not popped');
+    });
+  });
+
+  test('with no paywall page open a purchase or restore is refused', () async {
+    expect(await SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct), isA<sw.PurchaseResultFailed>());
+    expect(await SuperwallPurchases.restore(), isA<sw.RestorationResultFailed>());
+  });
+
+  test('only a finished custom store purchase (a UUID transaction id) is reported to the backend', () async {
+    final reported = <String>[];
+    final shipped = SuperwallPurchases.report;
+    addTearDown(() => SuperwallPurchases.report = shipped);
+    SuperwallPurchases.report = (id) async => reported.add(id);
+    SuperwallPurchases.completed(null);
+    SuperwallPurchases.completed('');
+    SuperwallPurchases.completed('2000001234567890');
+    SuperwallPurchases.completed('F0B37B0B-D322-4E1B-A586-31B820EFB144');
+    await Future<void>.delayed(Duration.zero);
+    expect(reported, ['F0B37B0B-D322-4E1B-A586-31B820EFB144']);
+
+    SuperwallPurchases.report = (id) async => throw StateError('route not live yet');
+    SuperwallPurchases.completed('F0B37B0B-D322-4E1B-A586-31B820EFB144');
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  test('each opener source maps to its placement', () {
+    expect(SuperwallService.placementFor('onboarding'), 'omi_onboarding_paywall');
+    for (final source in ['chat_quota', 'usage_page', 'settings', 'limit_reached']) {
+      expect(SuperwallService.placementFor(source), 'omi_paywall');
+    }
+  });
+
+  test('the prices the paywall shows come from the catalog offer', () {
+    final attributes = SuperwallSession.priceAttributes(_offer);
     expect(attributes['omi_trial_days'], 7);
     expect(attributes['omi_currency'], 'usd');
     expect(attributes['omi_yearly_price'], 'US\$269.91');

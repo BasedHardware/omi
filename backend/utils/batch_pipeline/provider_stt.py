@@ -45,6 +45,12 @@ from config.batch_pipeline_vendor_failover import (
     min_speech_seconds,
 )
 from database import batch_privacy_cert
+from database.batch_pipeline_staging import (
+    ResultReservationUnavailable,
+    result_attach_retirement_enabled,
+    retire_attached_result,
+    run_result_attach,
+)
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -281,6 +287,7 @@ class ProviderSttStore:
         *,
         table_version: str = 'builtin',
         measured_vad_speech_seconds: float | None = None,
+        attempt_vad: dict | None = None,
         vendor_skipped: bool = False,
         legacy_usage_period: str | None = None,
     ):
@@ -354,6 +361,10 @@ class ProviderSttStore:
                 job['provider_intent']['eligibility_source'] = eligibility_source
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
+            if attempt_vad is not None:
+                # Unlike custody evidence (max across attempts), these three values
+                # describe only the current inspection and must stay paired.
+                job['provider_intent']['attempt_vad'] = attempt_vad
             if vendor_skipped:
                 # Strict VAD found no speech spans: the stage answers silence locally and never
                 # calls the vendor. Reconciliation settles an abandoned intent as that silence.
@@ -408,7 +419,9 @@ class ProviderSttStore:
                 else VendorAttemptOutcome.OK if result_uri is not None else VendorAttemptOutcome.LOCAL_FAILURE
             )
 
-        def commit(tx):
+        retirement = bool(result_uri) and result_attach_retirement_enabled()
+
+        def commit(tx) -> Literal['settled', 'failover', False]:
             job, _ = self.fence.checked(tx, segment_id)
             if (
                 job.get('state') != RUNNING
@@ -420,7 +433,7 @@ class ProviderSttStore:
             attempts = self._settle_attempt(job, token, attempt_outcome, now, audio_seconds)
             owner = tx.get('owners', owner_key(job['owner_id']))
             job['provider_intent']['settled_at'] = now
-            if closed_failure is not None:
+            if result_uri is None:
                 job['provider_intent']['failure'] = closed_failure
                 if (
                     attempts is not None
@@ -442,7 +455,8 @@ class ProviderSttStore:
                 )
                 _record_held_vad(job, measured_held_vad_speech_seconds)
             else:
-                job.update(state='result_ready', result=WorkResult(segment_id, result_uri or '', outcome).to_dict())
+                retire_attached_result(tx, job, segment_id, result_uri, enabled=retirement)
+                job.update(state='result_ready', result=WorkResult(segment_id, result_uri, outcome).to_dict())
                 if provider_merge_membership_enabled():
                     # As Scheduler.complete stamps it: the merge's head wait orders by ready_at, and
                     # a row without one can never commit past an unready head.
@@ -452,7 +466,7 @@ class ProviderSttStore:
             tx.put('jobs', segment_id, job)
             return 'settled'
 
-        return self.store.run(commit)
+        return run_result_attach(self.store.run, commit, result_uri, enabled=retirement)
 
     def terminal(
         self, segment_id: str, now: float, failure: dict, *, measured_held_vad_speech_seconds: float | None = None
@@ -600,6 +614,31 @@ def _speech_seconds(inspected: tuple | None) -> float | None:
     try:
         return float(sum(span['end'] - span['start'] for span in inspected[2]))
     except (KeyError, TypeError, ValueError, IndexError):
+        return None
+
+
+def _attempt_vad(inspected: tuple | None) -> dict | None:
+    """Estimate an offline trim without changing the PCM, VAD proof or vendor clock.
+
+    Strict VAD returns ordered, disjoint spans on the 16 kHz capture clock.
+    Union 250 ms of context on both sides, counting each sample at most once.
+    """
+    if not inspected:
+        return None
+    try:
+        _, duration, spans = inspected
+        samples = round(duration * 16000)
+        speech = retained = right = 0
+        for span in spans:
+            # Valid strict VAD may extend slightly past EOF (see projection_speech_spans).
+            start = round(span['start'] * 16000)
+            end = min(samples, round(span['end'] * 16000))
+            speech += end - start
+            left = max(right, start - 4000)
+            right = min(samples, end + 4000)
+            retained += right - left
+        return {'audio': samples / 16000, 'speech': speech / 16000, 'retained': retained / 16000}
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
 
 
@@ -779,6 +818,7 @@ class _Call:
     token: str
     service: str
     inspected: tuple | None
+    intent: dict
     failure: dict | None  # inspection failed: no vendor call, settle terminal
     failover_to: tuple[str, ...]
     slot_lease: float | None
@@ -1174,6 +1214,7 @@ class ProviderSttStage:
                 service,
                 measured_vad_speech_seconds=_speech_seconds(inspected) if failure is None else None,
                 # Same condition _call_sync uses to answer silence without a vendor call.
+                attempt_vad=_attempt_vad(inspected) if failure is None and not skip_vendor else None,
                 vendor_skipped=skip_vendor,
                 legacy_usage_period=legacy,
             )
@@ -1200,6 +1241,7 @@ class ProviderSttStage:
             token,
             service,
             inspected,
+            started['provider_intent'],
             failure,
             tuple(candidates),
             slots.get(service),
@@ -1236,6 +1278,8 @@ class ProviderSttStage:
                 return UnitOutcome('done', 'superseded')
             billed = 0.0 if outcome in contracts.UNBILLED_OUTCOMES else audio
             vendor_metrics.attempt(plan.service, outcome, billed, route=route)
+            if billed > 0 and outcome != VendorAttemptOutcome.LOCAL_FAILURE:
+                vendor_metrics.paid_vad(plan.service, plan.intent, route.language)
             vendor_metrics.overflow_attempt(route, plan.service, billed)
             if plan.failure is None:
                 self._record_attempt(plan.service, outcome, latency, duration)
@@ -1273,6 +1317,7 @@ class ProviderSttStage:
             if silence and plan.skip_vendor and plan.inspected and plan.inspected[2]:
                 vendor_metrics.short_speech_skip(plan.service, duration)
             if not silence:
+                vendor_metrics.paid_vad(plan.service, plan.intent, route.language)
                 self._record_attempt(plan.service, outcome, latency, duration)
         else:
             log_result_held('provider', 'settle', reason='refused')
@@ -1427,27 +1472,34 @@ class ProviderSttStage:
             uri, payload = recovered
             outcome = result_outcome(payload)
             silence = outcome == 'silence'
-            settled = self.protocol.settle(
-                segment_id,
-                intent['token'],
-                self.clock(),
-                uri,
-                outcome=outcome,
-                attempt_outcome=VendorAttemptOutcome.SILENCE if silence else VendorAttemptOutcome.OK,
-                audio_seconds=0.0 if silence else item.duration_seconds,
-            )
-            if settled:
-                vendor_metrics.late_result(intent['service'], 'reconciled')
-                # A billed result saved before a failed settle is still overflow spend.
-                vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
-                if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
-                    # A short-speech skip whose silence result was saved before its settle failed:
-                    # count the unbilled audio once, as the direct and abandoned-intent paths do.
-                    vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
-            return UnitOutcome('done', 'processed' if settled else 'superseded')
-        if self.clock() - intent['started_at'] > ABANDON_SECONDS and _vendor_skipped(intent):
+            try:
+                settled = self.protocol.settle(
+                    segment_id,
+                    intent['token'],
+                    self.clock(),
+                    uri,
+                    outcome=outcome,
+                    attempt_outcome=VendorAttemptOutcome.SILENCE if silence else VendorAttemptOutcome.OK,
+                    audio_seconds=0.0 if silence else item.duration_seconds,
+                )
+            except ResultReservationUnavailable:
+                pass  # Continue through missing-result reconciliation.
+            else:
+                if settled:
+                    vendor_metrics.late_result(intent['service'], 'reconciled')
+                    if not silence:
+                        vendor_metrics.paid_vad(intent['service'], intent, route.language)
+                    # A billed result saved before a failed settle is still overflow spend.
+                    vendor_metrics.overflow_attempt(route, intent['service'], 0.0 if silence else item.duration_seconds)
+                    if intent.get('vendor_skipped') and (intent.get('measured_vad_speech_seconds') or 0) > 0:
+                        # A short-speech skip whose silence result was saved before its settle failed:
+                        # count the unbilled audio once, as the direct and abandoned-intent paths do.
+                        vendor_metrics.short_speech_skip(intent['service'], item.duration_seconds)
+                return UnitOutcome('done', 'processed' if settled else 'superseded')
+        age = self.clock() - intent['started_at']
+        if age > ABANDON_SECONDS and _vendor_skipped(intent):
             return self._settle_skipped_silence(segment_id, intent, item, route)
-        if self.clock() - intent['started_at'] > ABANDON_SECONDS:
+        if age > ABANDON_SECONDS:
             failure = {'stage': 'provider', 'reason': 'abandoned_running'}
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).
@@ -1469,6 +1521,8 @@ class ProviderSttStage:
             if not settled:
                 return UnitOutcome('done', 'superseded')
             vendor_metrics.attempt(intent['service'], VendorAttemptOutcome.ABANDONED, sent, route=route)
+            if sent > 0:
+                vendor_metrics.paid_vad(intent['service'], intent, route.language)
             vendor_metrics.overflow_attempt(route, intent['service'], sent)
             self._record_attempt(intent['service'], VendorAttemptOutcome.ABANDONED, None)
             if settled == 'failover':

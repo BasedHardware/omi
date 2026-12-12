@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/batchstub"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
@@ -40,9 +42,36 @@ func TestSessionReplayPublishesQuietTranscript(t *testing.T) {
 	t.Cleanup(func() { replayOK(t, base.close()) })
 	replay, err := openSessionReplay(ctx, base, corpus, c.Name, sha)
 	replayOK(t, err)
-	for _, step := range []batchstub.Step{{Do: "upload", Upload: "u1"}, {Do: "upload", Upload: "u1"}, {Do: "drain"}} {
+	for _, step := range []batchstub.Step{{Do: "upload", Upload: "u1"}, {Do: "upload", Upload: "u1"},
+		{Do: "lease", Who: "worker"},
+		{Do: "complete", Who: "worker"}, {Do: "complete", Who: "worker"},
+		{Do: "lease", Who: "worker"}, {Do: "complete", Who: "worker"}, {Do: "drain"}} {
 		replayOK(t, replay.step(ctx, step))
+		if step.Do == "lease" {
+			for _, override := range []string{"token", "uri", "outcome"} {
+				reportErr := replay.reportClaim(ctx, batchstub.Step{Do: "complete", Who: step.Who, Override: override})
+				if reportErr == nil || replay.claims[step.Who].reported {
+					t.Fatalf("accepted %q override before first report", override)
+				}
+			}
+		}
 	}
+	// Refusal can arrive after selection but before the publication scope opens.
+	now := time.Now().Add(time.Minute).Truncate(time.Microsecond)
+	targets, err := replay.privacy.PublicationTargets(ctx, now, 100)
+	replayOK(t, err)
+	if len(targets) != 1 {
+		t.Fatalf("expected one pending publication, got %d", len(targets))
+	}
+	notice := sessionprivacy.Notice{UID: targets[0].UID, Revision: now, Refused: true}
+	replayOK(t, replay.privacy.Apply(ctx, notice))
+	fault := "flush"
+	replayOK(t, replay.publishTarget(ctx, targets[0], now, replaySessionWriter{fault: &fault}))
+	if fault == "" {
+		t.Fatal("refused publication reached the writer")
+	}
+	notice.Revision, notice.Refused = now.Add(time.Second), false
+	replayOK(t, replay.privacy.Apply(ctx, notice))
 	replayOK(t, replay.finish(ctx))
 	state, settled, input, err := replay.snapshot(ctx)
 	replayOK(t, err)

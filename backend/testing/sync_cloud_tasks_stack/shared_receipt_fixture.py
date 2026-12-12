@@ -48,7 +48,10 @@ async def seed(uid, conversation, root, timestamp, wal):
         if samples % (15 * 16000) == 0:
             await archive.ensure_durable()
     await archive.close()
-    assert [event.receipt['samples'] for event in events] == [240000] * 3
+    # This runs as a plain script, so a bare assert prints no values. Name them: five red
+    # runs to 2026-12-10 could not say whether a receipt was short, missing or split.
+    receipts = [event.receipt['samples'] for event in events]
+    assert receipts == [240000] * 3, f'expected three 240000-sample receipts, observed {receipts}'
 
 
 if __name__ == '__main__':

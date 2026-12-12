@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-connect-new-device-hint.png",
+      "platform": "mobile-ios",
+      "description": "Connect page with devices set up: the hint under Pair a New Device says they are listed above and won't appear in the pairing sheet",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-connect-sheet-closed-recheck.png",
+      "platform": "mobile-ios",
+      "description": "Connect page after closing the pairing sheet: the list is rechecked at once and the device in hand shows as Nearby",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-onboarding-new-device-hint.png",
+      "platform": "mobile-ios",
+      "description": "Onboarding pairing step with a device set up: Your devices and the same hint under Pair a New Device",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

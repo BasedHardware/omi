@@ -76,7 +76,7 @@ type Budget struct {
 // the account fence again. Consume the report even when a retry is requested.
 func (s Service) Deliver(ctx context.Context, run *queue.Run, event Event, targets []Target) (Report, error) {
 	destinations, ids, err := planDelivery(event, targets)
-	if err != nil || len(ids) == 0 {
+	if err != nil {
 		return Report{}, err
 	}
 	job := run.Job()
@@ -94,21 +94,21 @@ func (s Service) Deliver(ctx context.Context, run *queue.Run, event Event, targe
 // PostgreSQL session or reopening the lease.
 func (s Service) DeliverGuarded(ctx context.Context, g queue.Guarded, event Event, targets []Target, budget Budget) (Report, error) {
 	destinations, ids, err := planDelivery(event, targets)
-	if err != nil || len(ids) == 0 {
+	if err != nil {
 		return Report{}, err
 	}
 	return s.deliverGuarded(ctx, g, event, destinations, ids, budget)
 }
 
 func planDelivery(event Event, targets []Target) ([]destination, []Receipt, error) {
-	if event.Locked || event.Discarded {
-		return nil, nil, nil
-	}
 	if event.ConversationID == "" || event.Revision <= 0 {
 		return nil, nil, queue.Classify(errors.New("integration: invalid conversation revision"), queue.Fail(CauseInvalid))
 	}
 	if event.FanoutKey != "" && event.FanoutKey != pythonFanoutKey(event.ConversationID, event.Revision) {
 		return nil, nil, queue.Classify(errors.New("integration: invalid persisted fanout key"), queue.Fail(CauseInvalid))
+	}
+	if event.Locked || event.Discarded {
+		return nil, nil, nil
 	}
 	destinations, ids := selectDestinations(event, targets)
 	return destinations, ids, nil
@@ -118,7 +118,7 @@ func (s Service) deliverGuarded(ctx context.Context, g queue.Guarded, event Even
 	if err := g.Err(); err != nil {
 		return Report{}, err
 	}
-	settled, err := s.Receipts.Read(ctx, g, ids)
+	settled, err := s.Receipts.Read(ctx, g, event, ids)
 	if err != nil {
 		return Report{}, err
 	}
@@ -145,21 +145,33 @@ func selectDestinations(event Event, targets []Target) ([]destination, []Receipt
 	return destinations, ids
 }
 
-func (s Service) deliverPending(ctx context.Context, g queue.Guarded, event Event,
-	destinations []destination, settled map[Receipt]Disposition, budget Budget,
-) (Report, error) {
+func recoverPending(settled map[Receipt]Settlement) Report {
+	// Recovery precedes any new send, even one that fails and ends this attempt.
 	var report Report
+	for _, prior := range settled {
+		if prior.Pending != nil {
+			report.Recovered = append(report.Recovered, *prior.Pending)
+			report.Dropped = report.Dropped || prior.Disposition == Rejected
+		}
+	}
+	return report
+}
+
+func (s Service) deliverPending(ctx context.Context, g queue.Guarded, event Event,
+	destinations []destination, settled map[Receipt]Settlement, budget Budget,
+) (Report, error) {
+	report := recoverPending(settled)
 	var retry bool
 	var delay time.Duration
 	refreshFence := false
 	for _, d := range destinations {
-		if prior := settled[d.id]; prior != 0 {
-			report.Dropped = report.Dropped || prior == Rejected
+		if prior, ok := settled[d.id]; ok {
+			report.Dropped = report.Dropped || prior.Disposition == Rejected
 			continue
 		}
 		if refreshFence {
 			// A transient attempt has no receipt write to recheck the deletion marker.
-			if _, err := s.Receipts.Read(ctx, g, nil); err != nil {
+			if _, err := s.Receipts.Read(ctx, g, Event{}, nil); err != nil {
 				return report, err
 			}
 		}
@@ -175,7 +187,7 @@ func (s Service) deliverPending(ctx context.Context, g queue.Guarded, event Even
 			continue
 		}
 		report.Dropped = report.Dropped || attempt.Disposition == Rejected
-		if err := s.Receipts.Record(ctx, g, d.id, attempt.Disposition); err != nil {
+		if err := s.Receipts.Record(ctx, g, attempt); err != nil {
 			return report, err
 		}
 	}

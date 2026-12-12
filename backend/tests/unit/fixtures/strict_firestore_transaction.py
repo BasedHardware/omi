@@ -166,6 +166,7 @@ class StrictFirestoreDocument:
                 ],
                 ["folder_id"],
                 ['v3_pending'],
+                ['v3_pending', 'v3_pending_since'],
                 ["language"],
                 ["private_cloud_sync_enabled"],
                 ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level'],
@@ -637,8 +638,12 @@ class StrictFirestore:
         transaction: StrictFirestoreTransaction | None = None,
     ) -> list[StrictFirestoreSnapshot]:
         # Whole-document BatchGet (no field mask), the folder-membership mask and the v3 size quarantine's
-        # pending-marker mask (a non-transactional single-field read) are modelled.
-        if field_paths is not None and field_paths not in (['folder_id'], ['v3_pending']):
+        # pending-marker masks (a non-transactional read of one or two fields) are modelled.
+        if field_paths is not None and field_paths not in (
+            ['folder_id'],
+            ['v3_pending'],
+            ['v3_pending', 'v3_pending_since'],
+        ):
             raise UnsupportedFirestoreOperationError(
                 'only whole-document, folder membership or v3_pending BatchGet is supported'
             )
