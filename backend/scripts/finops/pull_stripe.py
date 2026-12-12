@@ -48,7 +48,6 @@ import argparse
 import base64
 import collections
 import datetime as dt
-import hashlib
 import json
 import os
 import pathlib
@@ -61,6 +60,7 @@ import urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import auth_http  # noqa: E402
+from finops_uid import uid_hash  # noqa: E402
 
 CATALOG = HERE.parent.parent / "config" / "plan_catalog.json"
 ENV = pathlib.Path.home() / ".hermes/skills/omi/omi-stripe/references/.env"
@@ -561,11 +561,6 @@ def split_fees(get, window: list[str]) -> tuple[list[dict], str]:
     except PermissionError:
         sys.stderr.write("WARNING: Stripe charge expansion unavailable; fee split unavailable\n")
     return aggregate_fees(get, window), "unavailable"
-
-
-def uid_hash(uid: str) -> str:
-    """The finops uid convention (`fs.uid_hash`, the gateway ledger): sha256(uid)[:16]."""
-    return hashlib.sha256(uid.strip().encode()).hexdigest()[:16]
 
 
 def trial_windows(subscriptions) -> dict:
