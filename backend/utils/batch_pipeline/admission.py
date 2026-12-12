@@ -235,12 +235,23 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 # only at projection, so in-flight audio is invisible. Each
                 # worker replica can admit one batch past an exhausted ceiling;
                 # the bound scales with replicas x batch size x unit length.
-                restricted, retry_after = await stage('restriction', get_hard_restriction_status, job['owner_id'])
+                # Overlap the independent Redis meter read with the restriction
+                # check for this lease only. Preserve restriction precedence.
+                restriction, ceiling = await asyncio.gather(
+                    stage('restriction', get_hard_restriction_status, job['owner_id']),
+                    stage('daily_ceiling', is_daily_audio_ceiling_exceeded, job['owner_id']),
+                    return_exceptions=True,
+                )
+                if isinstance(restriction, BaseException):
+                    raise restriction
+                restricted, retry_after = restriction
                 if restricted:
                     retries[segment] = max(1, min(86400, retry_after or 3600))
                     held_reason[segment] = 'fair_use_restricted'
                     continue
-                if await stage('daily_ceiling', is_daily_audio_ceiling_exceeded, job['owner_id']):
+                if isinstance(ceiling, BaseException):
+                    raise ceiling
+                if ceiling:
                     retries[segment] = await stage('retry_day', retry_after_next_utc_day)
                     held_reason[segment] = 'daily_audio_ceiling'
                     continue

@@ -612,16 +612,28 @@ class Pump:
         """
 
         parallel = admission_parallel_calls_enabled()
+        cap = ADMISSION_LEASES_PER_CALL
         ordered = leases
         if parallel:
             groups: dict[str, list[LeasedWork]] = {}
             for lease in leases:
                 groups.setdefault(lease.item.owner_id, []).append(lease)
             ordered = [lease for group in groups.values() for lease in group]
-        pending = [
-            ordered[start : start + ADMISSION_LEASES_PER_CALL]
-            for start in range(0, len(ordered), ADMISSION_LEASES_PER_CALL)
-        ]
+        # Spend unused space in the last call at earlier owner boundaries.
+        # E.g. AAA|BB can overlap, whereas AAAB|B must wait for B twice.
+        slack = -len(ordered) % cap if parallel else 0
+        pending = []
+        start = 0
+        while start < len(ordered):
+            end = min(start + cap, len(ordered))
+            if end < len(ordered):
+                for cut in range(end, end - slack - 1, -1):
+                    if ordered[cut - 1].item.owner_id != ordered[cut].item.owner_id:
+                        slack -= end - cut
+                        end = cut
+                        break
+            pending.append(ordered[start:end])
+            start = end
         parts = []
         while pending and not (expired is not None and expired.is_set()):
             wave, remaining, owners = [], [], set()
@@ -629,9 +641,11 @@ class Pump:
                 call_owners = {v.item.owner_id for v in call}
                 if len(wave) < (4 if parallel else 1) and owners.isdisjoint(call_owners):
                     wave.append(call)
-                    owners.update(call_owners)
                 else:
                     remaining.append(call)
+                # A later call must not overtake an earlier, blocked call
+                # for the same owner, even when it could join this wave.
+                owners.update(call_owners)
             parts.extend(
                 await asyncio.gather(
                     *(
