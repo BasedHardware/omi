@@ -14,6 +14,7 @@ PLATFORM ?= linux/amd64
 
 .PHONY: build image fmt vet lint arch test quick check deps linter test-public test-transcript-parity
 build:
+	$(GO) build -o bin/apid ./cmd/apid
 	$(GO) build -o bin/jobd ./cmd/jobd
 	$(GO) build -o bin/maintd ./cmd/maintd
 
@@ -76,3 +77,7 @@ test-transcript-parity:
 .PHONY: test-listend-native
 test-listend-native:
 	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
+
+.PHONY: verify-rollout-contracts
+verify-rollout-contracts:
+	$(GO) run ./tools/rolloutcheck

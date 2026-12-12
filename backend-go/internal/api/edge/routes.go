@@ -12,7 +12,7 @@ const outcomeBodyLimit = 64 << 10
 // routes lists one apix.Route per Python route, each with its full policy. Method and
 // Pattern are Python's, byte for byte. The policy of a route with a manifest entry follows
 // what the Python dependency does; DESIGN.md names the four routes whose policy is first
-// stated here and where the manifest and the Python code disagree.
+// stated here.
 func routes(h handlers) []apix.Route {
 	health := apix.Typed(decodeNothing, h.health, encodeHealth)
 	retired := apix.Typed(decodeNothing, h.retired, encodeNothing)

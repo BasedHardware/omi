@@ -23,9 +23,9 @@ const deletingUID = "uid-test-deleting-desktop"
 func TestPublicRoutesWithRedisAndFirestoreFences(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
+	probe := newProbe(t, redistest.Open(t, os.Getenv))
 	bench.Mark(t, deletingUID, map[string]any{"wipe_status": "in_progress"})
 	gate := &emulatorGate{store: bench.Store}
-	probe := newProbe(t, redistest.Open(t, os.Getenv))
 	t.Cleanup(func() {
 		if reads := gate.reads.Load(); reads != 1 {
 			t.Errorf("deletion marker reads = %d, want just the tenant control's read", reads)

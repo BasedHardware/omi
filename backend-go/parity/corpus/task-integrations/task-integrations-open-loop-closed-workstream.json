@@ -1,0 +1,105 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {
+      "users/uid-test-1/workstreams/stream-1": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "0"
+          },
+          "created_at": {
+            "timestampValue": "2026-12-01T11:50:00Z"
+          },
+          "objective": {
+            "stringValue": "Test objective"
+          },
+          "status": {
+            "stringValue": "closed"
+          },
+          "title": {
+            "stringValue": "Test workstream"
+          },
+          "updated_at": {
+            "timestampValue": "2026-12-01T11:50:00Z"
+          },
+          "workstream_id": {
+            "stringValue": "stream-1"
+          }
+        }
+      }
+    },
+    "id_seed": 38027,
+    "providers": [],
+    "redis": {
+      "users:uid-test-1:client_device_write:macos_abcdef12": "1",
+      "users:uid-test-1:platform_write:desktop": "1"
+    }
+  },
+  "id": "task-integrations-open-loop-closed-workstream",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "open-loop-owner"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Snapshot validation failed."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 422
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "Idempotency-Key",
+        "new-receipt"
+      ],
+      [
+        "X-Account-Generation",
+        "0"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef12"
+      ]
+    ],
+    "json": {
+      "context_packet_version": "packet-1",
+      "conversation_id": "conversation-1",
+      "device_id": "macos_abcdef12",
+      "expires_at": "2026-12-01T12:20:00Z",
+      "generated_at": "2026-12-01T11:50:00Z",
+      "owner": "uid-test-1",
+      "runtime_id": "runtime-1",
+      "workstream_id": "stream-1"
+    },
+    "method": "PUT",
+    "path": "/v1/task-intelligence/open-loop-snapshot",
+    "query": []
+  }
+}

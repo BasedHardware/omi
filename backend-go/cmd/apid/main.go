@@ -4,7 +4,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
@@ -24,10 +23,8 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
-	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -53,10 +50,10 @@ func loopback(addr string, allowZero bool) bool {
 }
 
 type options struct {
-	addr  string
-	mode  SelectionMode
-	names []string
-	dump  bool
+	addr, ops string
+	mode      SelectionMode
+	names     []string
+	dump      bool
 }
 
 func (opt *options) setMode(value string) error {
@@ -72,6 +69,16 @@ func (opt *options) setMode(value string) error {
 		return errors.New("invalid mode")
 	}
 	return nil
+}
+
+func listenerFlag(addr *string) func(string) error {
+	return func(value string) error {
+		if *addr != "" || !loopback(value, true) {
+			return errors.New("invalid listener")
+		}
+		*addr = value
+		return nil
+	}
 }
 
 func parseArgs(args []string) (options, error) {
@@ -93,18 +100,17 @@ func parseArgs(args []string) (options, error) {
 		opt.names = strings.Split(value, ",")
 		return nil
 	})
-	flags.Func("listen", "loopback host:port", func(value string) error {
-		if opt.addr != "" || !loopback(value, true) {
-			return errors.New("invalid listener")
-		}
-		opt.addr = value
-		return nil
-	})
+	flags.Func("listen", "loopback host:port", listenerFlag(&opt.addr))
+	flags.Func("ops-listen", "loopback host:port for probes and metrics", listenerFlag(&opt.ops))
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
+	return validateOptions(opt)
+}
+
+func validateOptions(opt options) (options, error) {
 	if opt.dump {
-		if opt.addr != "" {
+		if opt.addr != "" || opt.ops != "" {
 			return options{}, errors.New("dump cannot listen")
 		}
 		if opt.mode == 0 {
@@ -114,6 +120,12 @@ func parseArgs(args []string) (options, error) {
 	}
 	if opt.mode == 0 && (len(opt.names) != 1 || opt.names[0] != candidateUnit) {
 		return options{}, errors.New("specify --mode and --allowlist, or --allowlist candidatescontrol")
+	}
+	if opt.mode == 0 && opt.ops != "" {
+		return options{}, errors.New("candidate proof has no separate ops listener")
+	}
+	if opt.ops == "" {
+		opt.ops = "127.0.0.1:9090"
 	}
 	if opt.addr == "" {
 		opt.addr = "127.0.0.1:8080"
@@ -132,37 +144,11 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) err
 	if opt.mode == 0 {
 		return runCandidate(ctx, opt.addr, stdout)
 	}
-	server, err := newServer(ctx, reg, opt.mode, opt.names)
-	if err != nil {
-		return err
-	}
-	return listen(ctx, opt.addr, stdout, server, slog.With("units", opt.names))
-}
-
-// Registry units currently have no shared admission adapters. Never grant
-// access by treating an unavailable authority as an open gate or unlimited quota.
-type unavailableAdmission struct{}
-
-func (unavailableAdmission) Status(context.Context, string) (apix.Marker, error) {
-	return apix.Marker{}, errors.New("deletion gate unavailable")
-}
-
-func (unavailableAdmission) Take(context.Context, apix.RateLimit, string) (apix.Count, error) {
-	return apix.Count{}, errors.New("rate limiter unavailable")
-}
-
-func newServer(ctx context.Context, reg registry, mode SelectionMode, names []string) (*http.Server, error) {
-	salt := make([]byte, 32)
-	rand.Read(salt)
-	cfg := apix.Config{MaxSeries: registrySeriesBudget, LogSalt: salt, Timeouts: apix.DefaultTimeouts()}
-	api, err := apix.New(cfg, nil, unavailableAdmission{}, unavailableAdmission{}, prometheus.NewRegistry(), clock.System{}, slog.Default())
-	if err != nil {
-		return nil, err
-	}
-	if err := reg.mount(ctx, api, mode, names); err != nil {
-		return nil, err
-	}
-	return &http.Server{Handler: api.Handler(), DisableGeneralOptionsHandler: true, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}, nil
+	return (&batch{}).serve(ctx, opt, reg, func(api, ops net.Addr) error {
+		slog.Info("apid listening", "address", api.String(), "ops", ops.String())
+		_, printErr := fmt.Fprintln(stdout, api)
+		return printErr
+	})
 }
 
 func runCandidate(ctx context.Context, addr string, stdout io.Writer) (err error) {

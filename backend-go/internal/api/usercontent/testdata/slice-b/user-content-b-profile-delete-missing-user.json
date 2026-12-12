@@ -1,0 +1,33 @@
+{
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "fs:v1:user_ai_profile:v1:b64:dWlkLXRlc3QtdXNlcnM": "synthetic cache envelope"
+    },
+    "redis_observe": [
+      "fs:v1:user_ai_profile:v1:b64:dWlkLXRlc3QtdXNlcnM"
+    ]
+  },
+  "id": "user-content-b-profile-delete-missing-user",
+  "normalize": [],
+  "rules": [
+    "user-content.profile-delete"
+  ],
+  "schema": "parity-case/v1",
+  "then": null,
+  "unit": "user-content",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-users"
+      ]
+    ],
+    "method": "DELETE",
+    "path": "/v1/users/ai-profile",
+    "query": []
+  }
+}

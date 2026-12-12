@@ -120,11 +120,13 @@ func (h *Harness) Until(key, what string, done func(queue.Job) bool) queue.Job {
 // Guarded returns a live guard until the test ends.
 func Guarded(tb testing.TB, tenant, key string) queue.Guarded {
 	tb.Helper()
-	return queue.GuardedForTest(testguard.New(tb.Cleanup), tenant, key)
+	guard := testguard.New(tb.Cleanup)
+	return queue.GuardedForTest(guard, tenant, key)
 }
 
 // Admitting returns a live admission until the test ends.
 func Admitting(tb testing.TB, tenant string) queue.Admitting {
 	tb.Helper()
-	return queue.AdmittingForTest(testguard.New(tb.Cleanup), tenant)
+	guard := testguard.New(tb.Cleanup)
+	return queue.AdmittingForTest(guard, tenant)
 }

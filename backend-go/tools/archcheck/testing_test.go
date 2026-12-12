@@ -22,6 +22,16 @@ func TestCommandTestingUsesProductionDependencyGraph(t *testing.T) {
 	}
 }
 
+func TestCommandTestingRejectsQueueRegression(t *testing.T) {
+	t.Parallel()
+	pkg := buildPackage{Name: "main", Deps: []string{"testing"}}
+	expect(t, commandTesting("cmd/workerd", pkg), "depends on testing")
+	pkg.Deps = nil
+	if found := commandTesting("cmd/workerd", pkg); len(found) > 0 {
+		t.Fatal(found)
+	}
+}
+
 func TestFixtureOrder(t *testing.T) {
 	t.Parallel()
 	root := write(t, map[string]string{"fixtures_test.go": `package fixtures
@@ -58,5 +68,27 @@ func TestSafe(t *testing.T) {
 	expect(t, found, "docstoretest.Open", "skip")
 	if len(found) != 2 {
 		t.Fatalf("unexpected problems: %v", found)
+	}
+}
+
+func TestDesktopRejectsEveryLateRedisOpen(t *testing.T) {
+	t.Parallel()
+	const path = "internal/adapters/desktopstore/emulator_test.go"
+	for count, want := range []int{0, 1, 2} {
+		body := `package desktopstore_test
+import r "` + module + `/internal/platform/redisx/redistest"
+func TestPublicRoutesWithRedisAndFirestoreFences(t *testing.T) {
+ t.Cleanup(check)
+`
+		for range count {
+			body += "r.Open(t, getenv)\n"
+		}
+		tree, err := load(write(t, map[string]string{path: body + "}"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := checkFixtureOrder(tree); len(found) != want {
+			t.Errorf("%d opens: got %v, want %d problems", count, found, want)
+		}
 	}
 }

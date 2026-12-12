@@ -14,6 +14,11 @@ import (
 // and after that every Call reports an error, so nothing more is committed, and the
 // connections are closed. It returns nil after a clean drain.
 func (s *Server) Serve(ctx context.Context) error {
+	return s.ServeWithReady(ctx, nil)
+}
+
+// ServeWithReady reports both bound addresses before accepting requests.
+func (s *Server) ServeWithReady(ctx context.Context, ready func(api, ops net.Addr) error) error {
 	if s.cfg.Addr == "" || s.cfg.OpsAddr == "" {
 		return errors.New("apix: Serve needs Config.Addr and Config.OpsAddr")
 	}
@@ -28,6 +33,11 @@ func (s *Server) Serve(ctx context.Context) error {
 	opsListener, err := listen.Listen(ctx, "tcp", s.cfg.OpsAddr)
 	if err != nil {
 		return errors.Join(fmt.Errorf("listen on the ops address: %w", err), apiListener.Close())
+	}
+	if ready != nil {
+		if err := ready(apiListener.Addr(), opsListener.Addr()); err != nil {
+			return errors.Join(err, apiListener.Close(), opsListener.Close())
+		}
 	}
 	s.mu.Lock()
 	s.started = true
