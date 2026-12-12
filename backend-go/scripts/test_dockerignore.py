@@ -76,3 +76,7 @@ class DockerContextTest(unittest.TestCase):
         self.assertNotIn("COPY cmd/pushd", output.getvalue())
         override.write_text("")
         self.assertEqual(check(self.root), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

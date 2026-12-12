@@ -1871,6 +1871,16 @@ checks:
     triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-go-dockerignore-sources
+    command: ["python3", "backend-go/scripts/check-dockerignore.py"]
+    triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#28206 broke the backend-go deploy build because a Dockerfile COPY named cmd/maintd while .dockerignore excluded it, and nothing ran docker build before deploy; #28241 added the guard to verify-pr-ready only, so CI must reject any local COPY/ADD source that is missing or excluded from its build context (approved by David Zhang, ANX ev-42888036e38b2549a229)"
+  - id: backend-go-dockerignore-sources-tests
+    command: ["python3", "backend-go/scripts/test_dockerignore.py"]
+    triggers: ["backend-go/scripts/check-dockerignore.py", "backend-go/scripts/test_dockerignore.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "#28241 fixture tests for the Docker COPY/ADD source guard: missing and excluded sources, JSON-form and continued instructions, the repository-root listend context, remote and local ADD, and per-Dockerfile ignore files"
   - id: backend-deploy-lever-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_deploy_levers.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/verify_backend_deploy_levers.py", ".github/scripts/test_verify_backend_deploy_levers.py", "backend/deploy/runtime_env.yaml", ".github/checks-manifest.yaml"]
