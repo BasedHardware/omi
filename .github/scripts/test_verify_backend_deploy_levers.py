@@ -25,9 +25,9 @@ class StoppedControlsTest(unittest.TestCase):
         candidate = services(ramped=100, disabled=0, removed=10, zeroed=2)
         current = services(ramped=1, added=100, zeroed=0)
         current['backend-sync'] = candidate['backend-sync']
-        self.assertEqual(guard.stopped_controls(candidate, current, ['backend-sync']), [])
+        self.assertEqual(guard.stopped_controls(candidate, current, ['backend-sync'], {}), [])
         self.assertEqual(
-            guard.stopped_controls(candidate, current, ['backend']),
+            guard.stopped_controls(candidate, current, ['backend'], {}),
             ['backend removed candidate=10 origin/main=absent', 'backend zeroed candidate=2 origin/main=0'],
         )
 
@@ -40,10 +40,10 @@ class StoppedControlsTest(unittest.TestCase):
                 candidate['backend']['env'].pop(switch)
             else:
                 candidate['backend']['env'][switch] = {'value': old}
-            failures = guard.stopped_controls(candidate, current, ['backend'])
+            failures = guard.stopped_controls(candidate, current, ['backend'], {})
             self.assertIn('backend future_lever candidate=5 origin/main=absent', failures)
             self.assertEqual(len(failures), 1 if old == 'true' else 2)
-        self.assertEqual(guard.stopped_controls(current, candidate, ['backend']), [])
+        self.assertEqual(guard.stopped_controls(current, candidate, ['backend'], {}), [])
 
     def test_invalid_percentages_and_ambiguous_keys_fail_closed(self):
         for raw in (
@@ -88,7 +88,9 @@ class DeployGuardTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         prod = {'cloud_run': {'services': targets}}
         path.write_text(yaml.safe_dump({'schema_version': 2, 'environments': {'prod': prod}}))
-        self.git('add', guard.MANIFEST)
+        defaults = {'surfaces': {'code/defaults': {'explicit': {'bpp_owner_memo': 100}}}}
+        (self.repo / guard.LEVER_MANIFEST).write_text(json.dumps(defaults))
+        self.git('add', guard.MANIFEST, guard.LEVER_MANIFEST)
         self.git('commit', '-qm', 'Fixture')
         return self.git('rev-parse', 'HEAD')
 
@@ -130,14 +132,23 @@ class DeployGuardTest(unittest.TestCase):
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
         self.assertEqual(self.run_check(self.current).returncode, 1)
 
-    def test_workflow_rejects_before_approval_and_rechecks_before_bypass(self):
+    def test_main_zero_overrides_inherited_positive_candidate(self):
+        self.git('update-ref', 'refs/remotes/origin/main', self.commit(services(bpp_owner_memo=0)))
+        result = self.run_check(self.current)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('backend bpp_owner_memo candidate=100 (code default) origin/main=0', result.stderr)
+
+    def test_workflow_rejects_before_approval_and_rechecks_after_final_wait(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())['jobs']
         boundary = jobs['validate-production-boundary']
         self.assertNotIn('environment', boundary)
         self.assertEqual(boundary['permissions'], {'contents': 'read'})
         checkout, guard_step = boundary['steps'][-2:]
         for step in (checkout, guard_step):
-            self.assertEqual(step['if'], "inputs.environment == 'prod' && inputs.mode == 'deploy'")
+            self.assertEqual(
+                step['if'],
+                "inputs.environment == 'prod' && inputs.mode == 'deploy' && steps.boundary.outputs.integration_only != 'true'",
+            )
             self.assertFalse(step.get('continue-on-error'))
         self.assertEqual(checkout['with']['ref'], '${{ github.workflow_sha }}')
         self.assertEqual(guard_step['env']['DEPLOY_SHA'], '${{ github.event.inputs.release_sha }}')
@@ -146,14 +157,19 @@ class DeployGuardTest(unittest.TestCase):
         )
         readiness = jobs['firestore_readiness']
         self.assertEqual(readiness['needs'], 'validate-production-boundary')
-        admission = next(step for step in readiness['steps'] if step.get('id') == 'admitted_source')
-        script = admission['run']
-        self.assertLess(script.index('git fetch --no-tags origin'), script.index(SCRIPT.name))
-        self.assertLess(script.index(SCRIPT.name), script.index('if [[ "${SKIP_PROOF:-false}" == "true" ]]; then'))
-        self.assertEqual(admission['env']['CLOUD_RUN_SERVICE'], guard_step['env']['CLOUD_RUN_SERVICE'])
-        self.assertEqual(admission['env']['WORKFLOW_CONTROL_SHA'], '${{ github.workflow_sha }}')
-        self.assertIn('git show "$WORKFLOW_CONTROL_SHA:.github/scripts/verify_backend_deploy_levers.py"', script)
-        self.assertIn('python3 - --sha "$DEPLOY_SHA" --service "$CLOUD_RUN_SERVICE"', script)
+        deploy = jobs['deploy']
+        self.assertIn('environment', deploy)
+        dispatch, recheck, composite = deploy['steps'][:3]
+        self.assertEqual(dispatch['with']['ref'], '${{ github.workflow_sha }}')
+        self.assertEqual(
+            recheck['if'],
+            "inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true'",
+        )
+        self.assertEqual(recheck['env']['DEPLOY_SHA'], '${{ needs.firestore_readiness.outputs.admitted_sha }}')
+        self.assertEqual(recheck['env']['CLOUD_RUN_SERVICE'], guard_step['env']['CLOUD_RUN_SERVICE'])
+        self.assertEqual(recheck['run'], guard_step['run'])
+        self.assertFalse(recheck.get('continue-on-error'))
+        self.assertEqual(composite['uses'], './.github/actions/deploy-backend-stack')
         for job in ('repair-traffic', 'recover-bound-split'):
             self.assertNotIn(SCRIPT.name, str(jobs[job]))
 
@@ -165,14 +181,20 @@ class DeployGuardTest(unittest.TestCase):
         target.write_bytes(SCRIPT.read_bytes())
         self.git('-C', str(runner), 'init', '-q')
         self.git('-C', str(runner), 'remote', 'add', 'origin', self.repo.as_uri())
+        # A stop lands after the initial check but before the deploy job.
+        self.git('update-ref', 'refs/heads/main', self.old)
+        env = dict(
+            os.environ, DEPLOY_SHA=self.old, CLOUD_RUN_SERVICE='backend-sync', GITHUB_STEP_SUMMARY=str(self.summary)
+        )
+        first = subprocess.run(['bash', '-c', guard_step['run']], cwd=runner, capture_output=True, text=True, env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.git('update-ref', 'refs/heads/main', self.current)
         result = subprocess.run(
-            ['bash', '-c', guard_step['run']],
+            ['bash', '-c', recheck['run']],
             cwd=runner,
             capture_output=True,
             text=True,
-            env=dict(
-                os.environ, DEPLOY_SHA=self.old, CLOUD_RUN_SERVICE='backend-sync', GITHUB_STEP_SUMMARY=str(self.summary)
-            ),
+            env=env,
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('backend-sync bpp_late_erasure_execute candidate=10', result.stderr)
