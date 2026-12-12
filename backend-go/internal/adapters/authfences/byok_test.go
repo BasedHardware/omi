@@ -103,12 +103,45 @@ func TestRecoveryModeMounting(t *testing.T) {
 	}
 }
 
-func TestRecoveryPathsMatchPython(t *testing.T) {
-	t.Parallel()
+func pythonBYOK(t *testing.T) []byte {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "backend", "utils", "byok.py"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return data
+}
+
+func TestProviderHeadersMatchPython(t *testing.T) {
+	t.Parallel()
+	block := regexp.MustCompile(`(?s)\bBYOK_HEADERS\s*=\s*\{([^}]*)\}`).FindSubmatch(pythonBYOK(t))
+	if len(block) != 2 {
+		t.Fatal("could not find Python BYOK headers")
+	}
+	want := map[string]string{}
+	pattern := regexp.MustCompile(`^\s*['"]([^'"]+)['"]\s*:\s*['"]([^'"]+)['"]\s*$`)
+	for entry := range strings.SplitSeq(string(block[1]), ",") {
+		if strings.TrimSpace(entry) == "" {
+			continue
+		}
+		pair := pattern.FindStringSubmatch(entry)
+		if pair == nil {
+			t.Fatalf("unrecognized Python BYOK header entry %q", entry)
+		}
+		want[pair[1]] = strings.ToLower(pair[2])
+	}
+	got := map[string]string{}
+	for _, provider := range providerNames() {
+		got[provider] = strings.ToLower(providerHeader(provider))
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("Go BYOK headers = %v, Python BYOK headers = %v", got, want)
+	}
+}
+
+func TestRecoveryPathsMatchPython(t *testing.T) {
+	t.Parallel()
+	data := pythonBYOK(t)
 	block := regexp.MustCompile(`(?s)_BYOK_RECOVERY_PATHS = frozenset\(\s*\{([^}]*)\}`).FindSubmatch(data)
 	if len(block) != 2 {
 		t.Fatal("could not find Python recovery paths")

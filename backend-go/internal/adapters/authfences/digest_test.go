@@ -1,6 +1,10 @@
 package authfences
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/authfences/rules"
+)
 
 const (
 	openaiFixture    = "fixture-openai"
@@ -16,8 +20,9 @@ func TestFingerprintMatchesPython(t *testing.T) {
 	// Python hashlib and hmac over the Latin-1-decoded header encoded to UTF-8.
 	const peppered = "d75bc5d9fe1633e84c21bb20bc26ef80d60febf8b45083d683fe6cb690b6622d"
 	for _, tc := range []struct {
-		name, raw, pepper, stored string
-		match                     bool
+		name, raw, pepper string
+		stored            rules.Fingerprint
+		match             bool
 	}{
 		{"b7 plain", openaiFixture, "", openaiFP, true},
 		{"b8 peppered", openaiFixture, "fixture-pepper", peppered, true},

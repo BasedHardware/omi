@@ -28,12 +28,15 @@ const (
 	Mismatch
 )
 
+// Fingerprint is a stored enrolment digest, distinct from a provider name or request key.
+type Fingerprint string
+
 // State is the tenant's decoded enrolment, independent of any request.
 type State struct {
 	Active       bool
 	LastSeen     time.Time
 	HasLastSeen  bool
-	Fingerprints map[string]string
+	Fingerprints map[string]Fingerprint
 	Malformed    bool
 }
 
@@ -43,7 +46,7 @@ type Input struct {
 	Mode    Mode
 	State   State
 	Now     time.Time
-	Verify  func(provider, storedFP string) bool
+	Verify  func(provider string, storedFP Fingerprint) bool
 }
 
 // Result carries sorted provider names or the first failed check.

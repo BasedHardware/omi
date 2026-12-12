@@ -24,14 +24,14 @@ type stateCache struct {
 	evictions prometheus.Counter
 
 	mu      sync.Mutex
-	entries map[string]*cacheEntry
+	entries map[tenantID]*cacheEntry
 	newest  *cacheEntry
 	oldest  *cacheEntry
-	pending map[string]*stateRead
+	pending map[tenantID]*stateRead
 }
 
 type cacheEntry struct {
-	uid          string
+	uid          tenantID
 	state        rules.State
 	expires      time.Time
 	newer, older *cacheEntry
@@ -43,17 +43,19 @@ type stateRead struct {
 	state rules.State
 }
 
+type tenantID string
+
 type tenantRead struct {
 	err func() error
-	uid string
+	uid tenantID
 }
 
 func (l tenantRead) Err() error     { return l.err() }
-func (l tenantRead) Tenant() string { return l.uid }
+func (l tenantRead) Tenant() string { return string(l.uid) }
 
 func newStateCache(store StateStore, c clock.Clock, reg prometheus.Registerer) (*stateCache, error) {
 	cache := &stateCache{
-		store: store, clock: c, entries: make(map[string]*cacheEntry), pending: make(map[string]*stateRead),
+		store: store, clock: c, entries: make(map[tenantID]*cacheEntry), pending: make(map[tenantID]*stateRead),
 		reads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "apid_byok_state_reads_total", Help: "BYOK enrolment cache hits and reads by result.",
 		}, []string{"result"}),
@@ -73,7 +75,7 @@ func newStateCache(store StateStore, c clock.Clock, reg prometheus.Registerer) (
 	return cache, nil
 }
 
-func (c *stateCache) load(ctx context.Context, uid string) rules.State {
+func (c *stateCache) load(ctx context.Context, uid tenantID) rules.State {
 	if ctx.Err() != nil {
 		return rules.State{}
 	}
@@ -104,7 +106,7 @@ func (c *stateCache) load(ctx context.Context, uid string) rules.State {
 	return c.fetch(ctx, uid, read)
 }
 
-func (c *stateCache) fetch(ctx context.Context, uid string, read *stateRead) rules.State {
+func (c *stateCache) fetch(ctx context.Context, uid tenantID, read *stateRead) rules.State {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	state, err := c.store.BYOKState(ctx, tenantRead{err: ctx.Err, uid: uid})
@@ -167,7 +169,7 @@ func (c *stateCache) remove(entry *cacheEntry) {
 	delete(c.entries, entry.uid)
 }
 
-func (c *stateCache) invalidate(uid string) {
+func (c *stateCache) invalidate(uid tenantID) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if entry := c.entries[uid]; entry != nil {

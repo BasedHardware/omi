@@ -2,6 +2,7 @@
 
 | Rule | Test |
 | --- | --- |
+| Provider names and HTTP header names match Python’s BYOK_HEADERS. | `TestProviderHeadersMatchPython` |
 | Absent or empty headers skip the store. Validation reads only the authenticated tenant's enrolment. | `TestEmulatorBYOKHeadersAndRecovery`, `TestEmulatorGateFenceLimiterOrderingAndAuthClass` |
 | An active enrolment needs a timestamp within the inclusive seven-day window. Missing, inactive or malformed enrolment grants no provider keys. | `TestDecideEnrolment`, `TestEmulatorBYOKStateShapes` |
 | Every enrolled provider must match. The first refusal follows sorted provider order. Only enrolled names reach the handler. | `TestDecideEnrolment`, `TestEmulatorBYOKHeadersAndRecovery` |

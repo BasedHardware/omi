@@ -6,9 +6,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/authfences/rules"
 )
 
-func fingerprintMatches(raw, stored, pepper string) bool {
+func fingerprintMatches(raw string, stored rules.Fingerprint, pepper string) bool {
 	// Starlette decodes HTTP header bytes as Latin-1 before Python hashes their UTF-8 form.
 	var key strings.Builder
 	key.Grow(len(raw))

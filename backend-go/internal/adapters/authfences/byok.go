@@ -87,6 +87,12 @@ func recoveryPaths() [5]string {
 		"/v1/users/me/byok-active", "/v1/users/me/subscription"}
 }
 
+func providerNames() [5]string {
+	return [...]string{"openai", "anthropic", "gemini", "openrouter", "deepgram"}
+}
+
+func providerHeader(provider string) string { return "X-BYOK-" + provider }
+
 func byokClass(class apix.AuthClass) bool {
 	return class == apix.AuthFirebaseUser || class == apix.AuthAdminKeyUID
 }
@@ -98,8 +104,8 @@ func (b *BYOK) admit(ctx context.Context, p apix.Principal, in apix.Input, mode 
 	p.Keys = nil
 	var present []string
 	keys := make(map[string]string)
-	for _, provider := range [...]string{"openai", "anthropic", "gemini", "openrouter", "deepgram"} {
-		if key := in.Header("X-BYOK-" + provider); key != "" {
+	for _, provider := range providerNames() {
+		if key := in.Header(providerHeader(provider)); key != "" {
 			present = append(present, provider)
 			keys[provider] = key
 		}
@@ -108,10 +114,10 @@ func (b *BYOK) admit(ctx context.Context, p apix.Principal, in apix.Input, mode 
 		return p, nil
 	}
 
-	state := b.cache.load(ctx, p.Tenant)
+	state := b.cache.load(ctx, tenantID(p.Tenant))
 	result := rules.Decide(rules.Input{
 		Present: present, Mode: mode, State: state, Now: b.clock.Now(),
-		Verify: func(provider, storedFP string) bool {
+		Verify: func(provider string, storedFP rules.Fingerprint) bool {
 			return fingerprintMatches(keys[provider], storedFP, b.pepper)
 		},
 	})
@@ -130,4 +136,4 @@ func (b *BYOK) admit(ctx context.Context, p apix.Principal, in apix.Input, mode 
 }
 
 // Invalidate drops a tenant's cached enrolment after an enrolment write.
-func (b *BYOK) Invalidate(uid string) { b.cache.invalidate(uid) }
+func (b *BYOK) Invalidate(uid string) { b.cache.invalidate(tenantID(uid)) }

@@ -54,14 +54,14 @@ func decodeState(value any) rules.State {
 		return rules.State{Malformed: true}
 	}
 	if len(fingerprints) > 0 {
-		state.Fingerprints = make(map[string]string, len(fingerprints))
+		state.Fingerprints = make(map[string]rules.Fingerprint, len(fingerprints))
 	}
 	for provider, value := range fingerprints {
 		fp, ok := value.(string)
 		if !ok || !ascii(fp) {
 			return rules.State{Malformed: true}
 		}
-		state.Fingerprints[provider] = fp
+		state.Fingerprints[provider] = rules.Fingerprint(fp)
 	}
 	return state
 }
