@@ -1,4 +1,4 @@
-"""Catch excluded local COPY inputs before docker build (PR #28206)."""
+"""Catch excluded local COPY and ADD inputs before docker build (PR #28206)."""
 
 import fnmatch
 import json
@@ -20,11 +20,12 @@ def sources(dockerfile):
         if statement.endswith("\\"):
             statement = statement[:-1]
             continue
-        match = re.match(r"(?i)^COPY\s+(.+)", statement)
+        match = re.match(r"(?i)^(COPY|ADD)\s+(.+)", statement)
         statement = ""
         if not match:
             continue
-        args = match[1]
+        instruction = match[1].upper()
+        args = match[2]
         flags = []
         while args.startswith("--"):
             flag, args = args.split(None, 1)
@@ -33,9 +34,13 @@ def sources(dockerfile):
             continue
         fields = json.loads(args) if args.startswith("[") else shlex.split(args)
         if len(fields) < 2:
-            raise ValueError(f"{dockerfile}:{number}: malformed COPY")
+            raise ValueError(f"{dockerfile}:{number}: malformed {instruction}")
         for source in fields[:-1]:
-            yield number, posixpath.normpath("/" + source).lstrip("/") or "."
+            if instruction == "ADD" and re.match(
+                r"^(?:(?:https?|git|ssh)://|git@[^/:]+:)", source
+            ):
+                continue
+            yield number, instruction, posixpath.normpath("/" + source).lstrip("/") or "."
 
 
 def matches(pattern, parts, exact):
@@ -59,7 +64,7 @@ def rules(ignore):
 
 
 def allowed(path, patterns):
-    # In a deny-all context require explicit coverage of each COPY source.
+    # In a deny-all context require explicit coverage of each local source.
     # !cmd/ alone must not stand in for !cmd/pushd/ (PR #28206).
     explicit = (False, ("**",)) in patterns
     for include, pattern in reversed(patterns):
@@ -84,23 +89,23 @@ def available(context, source, patterns):
 
 def check(root):
     errors = 0
-    patterns = list(rules(root / ".dockerignore"))
     for dockerfile in sorted(root.rglob("Dockerfile*")):
         if not dockerfile.is_file() or dockerfile.name.endswith(".dockerignore"):
             continue
         context = root
-        active = patterns
         # listend also copies the Python model and builds from the repository root.
         if dockerfile == root / "Dockerfile.listend":
             context = root.parent
-            active = list(rules(context / ".dockerignore"))
-        for number, source in sources(dockerfile):
+        ignore = dockerfile.with_name(dockerfile.name + ".dockerignore")
+        if not ignore.exists():
+            ignore = context / ".dockerignore"
+        active = list(rules(ignore)) if ignore.exists() else []
+        for number, instruction, source in sources(dockerfile):
             if source == ".":
                 continue
             if not available(context, source, active):
                 print(
-                    f"{dockerfile}:{number}: COPY {source} missing or excluded by "
-                    f"{context / '.dockerignore'}",
+                    f"{dockerfile}:{number}: {instruction} {source} missing or excluded by {ignore}",
                     file=sys.stderr,
                 )
                 errors += 1

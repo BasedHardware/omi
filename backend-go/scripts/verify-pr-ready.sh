@@ -38,7 +38,7 @@ production_deps() {
 }
 
 static_checks() {
-    make arch && golangci-lint run ./...
+    make arch lint
 }
 
 docker_context() {
@@ -99,7 +99,7 @@ gate() {
 gate "1  Vet all packages" make vet
 gate "2  Production dependencies" production_deps
 gate "3  Architecture and lint" static_checks
-gate "4  Docker COPY sources" docker_context
+gate "4  Docker COPY and ADD sources" docker_context
 gate "5  Race without Redis" ci_race
 gate "6  Live race" live_race
 gate "7  Scope" scope

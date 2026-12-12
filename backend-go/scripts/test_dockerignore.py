@@ -54,3 +54,25 @@ class DockerContextTest(unittest.TestCase):
         (self.root.parent / ".dockerignore").write_text(".git\n")
         (self.root / "Dockerfile.listend").write_text("COPY backend-go/go.mod ./\n")
         self.assertEqual(check(self.root), 0)
+
+    def test_remote_add(self):
+        (self.root / "Dockerfile").write_text("ADD https://example.invalid/file /out/\n")
+        self.assertEqual(check(self.root), 0)
+
+    def test_local_add(self):
+        (self.root / "Dockerfile").write_text(
+            'add --chown=0:0 ["go.mod", "cmd/pushd/main.go", "/out/"]\n'
+        )
+        with redirect_stderr(StringIO()) as output:
+            self.assertEqual(check(self.root), 1)
+        self.assertIn("ADD cmd/pushd/main.go", output.getvalue())
+
+    def test_dockerfile_ignore_replaces_context_rules(self):
+        override = self.root / "Dockerfile.dockerignore"
+        override.write_text("go.mod\n")
+        with redirect_stderr(StringIO()) as output:
+            self.assertEqual(check(self.root), 1)
+        self.assertIn(f"COPY go.mod missing or excluded by {override}", output.getvalue())
+        self.assertNotIn("COPY cmd/pushd", output.getvalue())
+        override.write_text("")
+        self.assertEqual(check(self.root), 0)
