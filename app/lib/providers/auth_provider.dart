@@ -243,7 +243,22 @@ class AuthenticationProvider extends BaseProvider {
       ? AuthService.instance.signInWithGoogleMobile()
       : AuthService.instance.authenticateWithProvider('google');
 
-  Future<void> onGoogleSignIn(Function() onSignIn) async {
+  // One Apple or Google sign-in at a time. `loading` cannot say this: these handlers never set it.
+  bool _oauthSignInInFlight = false;
+
+  Future<void> _oneOAuthSignIn(Future<void> Function() attempt) async {
+    if (_oauthSignInInFlight) return;
+    _oauthSignInInFlight = true;
+    try {
+      await attempt();
+    } finally {
+      _oauthSignInInFlight = false;
+    }
+  }
+
+  Future<void> onGoogleSignIn(Function() onSignIn) => _oneOAuthSignIn(() => _googleSignIn(onSignIn));
+
+  Future<void> _googleSignIn(Function() onSignIn) async {
     if (!loading) {
       setLoadingState(true);
       PlatformManager.instance.analytics.signInStarted('google');
@@ -285,7 +300,9 @@ class AuthenticationProvider extends BaseProvider {
     return AuthService.instance.authenticateWithProvider('apple');
   }
 
-  Future<void> onAppleSignIn(Function() onSignIn) async {
+  Future<void> onAppleSignIn(Function() onSignIn) => _oneOAuthSignIn(() => _appleSignIn(onSignIn));
+
+  Future<void> _appleSignIn(Function() onSignIn) async {
     if (!loading) {
       setLoadingState(true);
       PlatformManager.instance.analytics.signInStarted('apple');
@@ -319,6 +336,10 @@ class AuthenticationProvider extends BaseProvider {
   /// Asks for the signed-in user's ID token. Tests stand in for the token service here.
   @visibleForTesting
   Future<String?> requestIdToken() => AuthService.instance.getIdToken();
+
+  /// Registers this device for the signed-in account's pushes. Tests stand in for the push service here.
+  @visibleForTesting
+  void saveNotificationToken() => NotificationService.instance.saveNotificationToken();
 
   Future<String?> _getIdToken() async {
     try {
@@ -370,8 +391,9 @@ class AuthenticationProvider extends BaseProvider {
       }
       final deletion = await checkAccountDeletion(refresh: true);
       if (_auth.currentUser?.uid != newUid) return;
-      if (deletion case ApiSuccess<AccountDeletionStatus>(data: final status) when !status.pendingDeletion) {
-        NotificationService.instance.saveNotificationToken();
+      final accepted = deletion is ApiSuccess<AccountDeletionStatus> && !deletion.data.pendingDeletion;
+      if (accepted) {
+        saveNotificationToken();
         try {
           final timeZone = (await FlutterTimezone.getLocalTimezone()).identifier;
           unawaited(syncUserTimeZoneServer(timeZone: timeZone));
@@ -380,14 +402,30 @@ class AuthenticationProvider extends BaseProvider {
         }
       }
       notifyListeners();
-      onSignIn();
-      // The one success signal for a sign-in: the Firebase user, the token and the app's own step are all done.
-      reportSignInCompleted(authProvider);
+      final step = onSignIn();
+      // Sign In Completed is for an accepted account only, after the app's own step has finished.
+      // The step is not awaited here, so an error inside it lands where it always did.
+      if (!accepted) return;
+      final signedInUid = credential.user?.uid;
+      if (step is Future) {
+        unawaited(step.then((_) => _reportSignInCompleted(authProvider, signedInUid)));
+      } else {
+        _reportSignInCompleted(authProvider, signedInUid);
+      }
     } else {
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.authUnexpectedError ?? 'Unexpected error signing in, please try again',
       );
     }
+  }
+
+  /// Sends the completion only while the account this attempt signed in still owns the session,
+  /// under that account's analytics identity. The auth listeners bind the same uid, so a late one
+  /// changes nothing and an early one already did this.
+  void _reportSignInCompleted(String authProvider, String? signedInUid) {
+    if (signedInUid == null || _auth.currentUser?.uid != signedInUid) return;
+    PlatformManager.instance.analytics.bindIdentity(signedInUid);
+    reportSignInCompleted(authProvider);
   }
 
   static const termsOfServiceUrl = 'https://www.omi.me/pages/terms-of-service';
