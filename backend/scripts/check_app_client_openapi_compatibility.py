@@ -15,6 +15,7 @@ fields, and response fields are additive and therefore allowed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -80,18 +81,30 @@ RELEASED_STATUS_RESTORES: frozenset[tuple[str, str, str]] = frozenset(
 # unreachable (shadowed) handler. FastAPI serves the first-mounted route, so a
 # later duplicate (method, path) is dead code while the export still describes
 # it. Removing the dead handler moves the spec to the handler clients actually
-# reach, with zero wire change. Each entry maps (route, method) to the base
-# spec's shadowed operationId, so the exception applies only to that one
-# transition and expires once the corrected spec is the base. Each entry must
-# cite the approving decision; never add speculatively.
-SHADOWED_OPERATION_CORRECTIONS: dict[tuple[str, str], str] = {
+# reach, with zero wire change. An entry skips request-body and response
+# comparison only for that exact transition: the base must still carry the
+# shadowed operationId, and the head must carry the served operationId with a
+# request body and responses whose fully resolved form hashes to the recorded
+# digest. Any other drift on the route is compared as usual, and the entry
+# expires once the corrected spec is the base. Security and parameters are
+# always compared. Each entry must cite the approving decision; never add
+# speculatively.
+@dataclass(frozen=True)
+class ShadowedCorrection:
+    base_operation_id: str
+    head_operation_id: str
+    head_contract_sha256: str
+
+
+SHADOWED_OPERATION_CORRECTIONS: dict[tuple[str, str], ShadowedCorrection] = {
     # conversations.delete_action_item is mounted before action_items
     # (app_roles.py), so action_items.delete_conversation_action_items never
     # served a request. Approved by David Zhang, ANX ev-42888036e38b2549a229.
-    (
-        '/v1/conversations/{conversation_id}/action-items',
-        'delete',
-    ): 'delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete',
+    ('/v1/conversations/{conversation_id}/action-items', 'delete'): ShadowedCorrection(
+        base_operation_id='delete_conversation_action_items_v1_conversations__conversation_id__action_items_delete',
+        head_operation_id='delete_action_item_v1_conversations__conversation_id__action_items_delete',
+        head_contract_sha256='bfcafc4bda636687c266562610b874858f0416a54bb5007a23fa91e137d46e93',
+    ),
 }
 
 
@@ -175,7 +188,7 @@ class CompatibilityChecker:
                     head_operation,
                     operation_path,
                 )
-                if _shadowed_operation_correction(route, method, base_operation):
+                if self._shadowed_operation_correction(route, method, base_operation, head_operation):
                     continue
                 self._check_request_body(base_operation, head_operation, operation_path)
                 if not self._unreleased_storefront_v1_to_v2(route, method, base_operation, head_operation):
@@ -184,6 +197,16 @@ class CompatibilityChecker:
 
     def _issue(self, path: str, message: str) -> None:
         self.issues.append(CompatibilityIssue(path, message))
+
+    def _shadowed_operation_correction(self, route: str, method: str, base_op: Schema, head_op: Schema) -> bool:
+        """True only for the recorded shadowed-to-served transition, exactly."""
+        correction = SHADOWED_OPERATION_CORRECTIONS.get((route, method))
+        return (
+            correction is not None
+            and base_op.get('operationId') == correction.base_operation_id
+            and head_op.get('operationId') == correction.head_operation_id
+            and operation_contract_digest(self.head_refs, head_op) == correction.head_contract_sha256
+        )
 
     def _unreleased_storefront_v1_to_v2(self, route: str, method: str, base_op: Schema, head_op: Schema) -> bool:
         """True only while this route's published response moves from schema 1 to 2."""
@@ -701,10 +724,26 @@ def _schema_types(schema: Schema) -> set[str] | None:
     return result
 
 
-def _shadowed_operation_correction(route: str, method: str, base_op: Schema) -> bool:
-    """True only while the base spec still documents the recorded shadowed handler."""
-    shadowed = SHADOWED_OPERATION_CORRECTIONS.get((route, method))
-    return shadowed is not None and base_op.get('operationId') == shadowed
+def operation_contract_digest(resolver: 'LocalReferenceResolver', operation: Schema) -> str:
+    """SHA-256 of an operation's fully resolved request body and responses."""
+    contract = {
+        'requestBody': _deep_resolve(resolver, operation.get('requestBody')),
+        'responses': _deep_resolve(resolver, operation.get('responses')),
+    }
+    return hashlib.sha256(json.dumps(contract, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def _deep_resolve(resolver: 'LocalReferenceResolver', value: object, stack: tuple[str, ...] = ()) -> object:
+    if isinstance(value, dict):
+        ref = value.get('$ref')
+        if isinstance(ref, str):
+            if ref in stack:
+                return {'$ref': ref}
+            return _deep_resolve(resolver, resolver.resolve(value), (*stack, ref))
+        return {key: _deep_resolve(resolver, item, stack) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_deep_resolve(resolver, item, stack) for item in value]
+    return value
 
 
 def _type_is_subset(actual: str, accepted: str) -> bool:
