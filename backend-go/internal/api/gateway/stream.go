@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -34,7 +35,10 @@ func (s *chatStream) write(ctx context.Context, call apix.Call, w apix.StreamWri
 		}
 	}
 	s.trace.add(s.attempt, status)
-	s.unit.record(ctx, call, s.owner, s.unit.entries(s.inv, s.trace))
+	// A disconnect ends generation, but the provider attempt has already happened.
+	ledgerCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	s.unit.record(ledgerCtx, apix.AccountingCall(ledgerCtx, call), s.owner, s.unit.entries(s.inv, s.trace))
 	s.unit.ports.Observer.Outcome(RouteChat, reason)
 	return err
 }
