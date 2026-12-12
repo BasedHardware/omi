@@ -41,7 +41,7 @@ func Unit(h Handlers) apix.Unit {
 func userPolicy() apix.Policy {
 	return apix.Policy{
 		// Python get_current_user_uid can record device activity and recover content.
-		Effect:   apix.EffectMutation,
+		Effect: apix.EffectPureRead, AuthActivity: apix.AuthWithActivityHooks,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
@@ -59,6 +59,8 @@ func appPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
 
 func (h Handlers) userRoutes() []apix.Route {
 	policy := userPolicy()
+	links := policy
+	links.Effect = apix.EffectReadWithCache
 
 	return []apix.Route{
 		{Method: "GET", Pattern: "/v1/integrations/{app_key}", Policy: policy,
@@ -73,7 +75,7 @@ func (h Handlers) userRoutes() []apix.Route {
 			Handle: h.Meeting},
 		{Method: "GET", Pattern: "/v1/calendar/meetings", Policy: policy,
 			Handle: h.Meetings},
-		{Method: "GET", Pattern: "/v1/messaging/links", Policy: policy,
+		{Method: "GET", Pattern: "/v1/messaging/links", Policy: links,
 			Handle: h.Links},
 		{Method: "GET", Pattern: "/v1/import/jobs", Policy: policy,
 			Handle: h.Jobs},

@@ -115,6 +115,10 @@ func (d UnitDescriptor) validate(mode SelectionMode, routes map[string]string) e
 			return fmt.Errorf("duplicate route %s in %s and %s", key, owner, u.Name)
 		}
 		routes[key] = u.Name
+		a := r.Policy.AuthActivity
+		if a != apix.AuthReadOnly && (mode == ModeReadOnly || a != apix.AuthWithActivityHooks) {
+			return fmt.Errorf("%s: unsupported auth activity for %s", u.Name, key)
+		}
 		e := r.Policy.Effect
 		if !e.Valid() || (d.Mode == ModeReadOnly && e != apix.EffectPureRead) {
 			return fmt.Errorf("%s: unsupported effect for %s", u.Name, key)

@@ -19,9 +19,8 @@ This slice has no production mount. Object storage, signing, vector entitlement 
 
 ## D4 routing
 
-At `bc6ed5f363`, all 16 authenticated routes require the write gate.
-Python's user dependency can record platform and device activity before
-validation. Owner screenshot reads may also schedule cleanup.
+Five owner GETs are [pure reads with activity hooks](../apix/readonly-unlock-inventory.md).
+Pending requests can prune stale rows and owner screenshots can schedule cleanup.
 
 The public screenshot GET requires explicit cache approval because Python
 refreshes the Redis owner hint. Go asks the conversations collection group

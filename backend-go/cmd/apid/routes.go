@@ -10,11 +10,12 @@ import (
 )
 
 type manifestRoute struct {
-	Unit      string `json:"unit"`
-	Method    string `json:"method"`
-	Path      string `json:"path"`
-	Effect    string `json:"effect"`
-	Mountable bool   `json:"mountable_in_mode"`
+	Unit         string `json:"unit"`
+	Method       string `json:"method"`
+	Path         string `json:"path"`
+	Effect       string `json:"effect"`
+	AuthActivity string `json:"auth_activity"`
+	Mountable    bool   `json:"mountable_in_mode"`
 }
 
 func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string) error {
@@ -32,20 +33,7 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 		}
 		for _, d := range selected {
 			for _, r := range d.Declaration.Routes {
-				e := r.Policy.Effect
-				row := manifestRoute{Unit: d.Declaration.Name, Method: r.Method, Path: r.Pattern,
-					Mountable: mode == ModeFull || (mode == ModeReadOnly && d.Mode == ModeReadOnly && e == apix.EffectPureRead)}
-				switch e {
-				case apix.EffectPureRead:
-					row.Effect = "pure_read"
-				case apix.EffectReadWithCache:
-					row.Effect = "read_with_cache"
-				case apix.EffectMutation:
-					row.Effect = "mutation"
-				case apix.EffectUnclassified:
-					row.Effect = "unclassified"
-				}
-				rows = append(rows, row)
+				rows = append(rows, d.manifestRow(mode, r))
 			}
 		}
 	}
@@ -53,4 +41,27 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 		return cmp.Or(cmp.Compare(a.Unit, b.Unit), cmp.Compare(a.Method, b.Method), cmp.Compare(a.Path, b.Path))
 	})
 	return json.NewEncoder(out).Encode(rows)
+}
+
+func (d UnitDescriptor) manifestRow(mode SelectionMode, r apix.Route) manifestRoute {
+	e := r.Policy.Effect
+	row := manifestRoute{Unit: d.Declaration.Name, Method: r.Method, Path: r.Pattern,
+		Mountable: mode == ModeFull || (mode == ModeReadOnly && d.Mode == ModeReadOnly && e == apix.EffectPureRead && r.Policy.AuthActivity == apix.AuthReadOnly)}
+	switch r.Policy.AuthActivity {
+	case apix.AuthReadOnly:
+		row.AuthActivity = "read_only"
+	case apix.AuthWithActivityHooks:
+		row.AuthActivity = "with_activity_hooks"
+	}
+	switch e {
+	case apix.EffectPureRead:
+		row.Effect = "pure_read"
+	case apix.EffectReadWithCache:
+		row.Effect = "read_with_cache"
+	case apix.EffectMutation:
+		row.Effect = "mutation"
+	case apix.EffectUnclassified:
+		row.Effect = "unclassified"
+	}
+	return row
 }

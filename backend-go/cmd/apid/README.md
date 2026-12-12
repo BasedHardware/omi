@@ -39,7 +39,8 @@ comma-separated unit names. The local Candidate proof and probes are outside
 the deployable registry, so an empty registry prints `[]`.
 
 Rows sort by unit, method and path. The default `read-only` mode marks only
-pure reads in read-only units as mountable. Full-only wiring, cache writes and
+pure reads in read-only units with `auth_activity` set to `read_only` as mountable.
+A handler with `with_activity_hooks` requires full admission and a configured hook. Full-only wiring, cache writes and
 mutations (including GETs) stay visible with `mountable_in_mode` false.
 `--mode=all` reports eligibility for full wiring. Neither mode builds handlers
 or checks runtime dependencies.

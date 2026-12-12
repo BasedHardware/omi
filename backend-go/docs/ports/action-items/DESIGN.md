@@ -4,14 +4,11 @@ Lane `gp-16-actionitems`, unit `action-items`. Python read at `origin/main` `e9e
 
 D4 audit against `a4d6bca7aa414e2e053e3770e411cfd0c07fb91c` found one relevant change in the Python sources. After an update, toggle or reminder sync commits a completion field, a separate fenced transaction updates the source conversation’s linked and matching legacy rows. A changed array gets a fresh `user_action_items_revision`, invalidates the people stats generation and invokes the configured `SyncConversation` search hook. The task remains committed if the mirror fails. Wire the hook before enabling those writes. The 90 synthetic request fixtures live in the adapter’s `testdata` directory for standalone testing.
 
-## D4 admission at bc6ed5f363
+## [Admission](../apix/readonly-unlock-inventory.md)
 
-Only the public share preview has a pure policy. It still returns 503 for a valid
-share until the platform supports a grant-scoped read. Keep it on Python.
-All seven authenticated GETs use `get_current_user_uid` directly or through
-`with_rate_limit`. In `backend/utils/other/endpoints.py` this can record the
-platform and device and trigger recovery before the handler runs. This also
-applies to list cache hits. All 17 authenticated routes require the write gate.
+Six owner GETs are pure reads and the list maintains a cache. All seven
+require activity hooks, including on list cache hits. The public share
+preview remains on Python until a grant-scoped read is available.
 
 Point reads and ordinary scans use `ReadTenant`. List bucket detection and
 conversation counts use `FencedRead` with the caller's tenant because

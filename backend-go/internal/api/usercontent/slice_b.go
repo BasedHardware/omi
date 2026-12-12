@@ -62,6 +62,8 @@ func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
 	}
 	developer := owner
 	developer.Surface = apix.SurfaceDeveloperAPI
+	read := developer
+	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
 	body := developer
 	body.MaxBodyBytes = 512 << 10
 
@@ -83,7 +85,7 @@ func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
 				func(ctx context.Context, c apix.Call, req webhookSetting) (apix.Output, error) {
 					return sliceBOK(), webhooks.ConfigureWebhook(ctx, c, req.kind, req.url)
 				})},
-			{Method: "GET", Pattern: webhook, Policy: developer, Handle: sliceBRoute(decodeWebhookType, "",
+			{Method: "GET", Pattern: webhook, Policy: read, Handle: sliceBRoute(decodeWebhookType, "",
 				func(ctx context.Context, c apix.Call, kind WebhookType) (apix.Output, error) {
 					url, err := webhooks.WebhookURL(ctx, c, kind)
 					return apix.Output{Body: Record{"url": url}}, err
