@@ -44,6 +44,7 @@ from utils.product_telemetry import emit_product_event
 from database.batch_pipeline_store import FirestoreStore
 from database.redis_db import create_bounded_redis_client
 from models.conversation import ConversationSpeakers
+from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline.contracts import projection_speech_spans
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
@@ -203,6 +204,8 @@ class IncompleteCoverage(ValueError):
 class UnitFailureContext:
     # Keep diagnostic ownership separate from third-party exception objects.
     unit: str | None = None
+    candidate_units: int = 0
+    phase: str = 'read_assembly'
 
 
 @dataclass
@@ -406,6 +409,7 @@ def _units(
     # Bound candidate lookups, including unproved/no-job scopes, before any IO.
     if len(units) > MAX_UNITS:
         raise OverflowError('unit limit')
+    failure_context.candidate_units = len(units)
     read_budget.timeout(3)
     store = FirestoreStore(f'batch_pipeline_{current_stage()}')
     artifacts = artifacts_for(store)
@@ -652,8 +656,20 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
         return _defer(uid, conversation, requeue, 'deferred_slot_busy')
     failure_context = UnitFailureContext()
     try:
-        return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+        started = time.monotonic()
+        with leaf_timings.capture_downloads() as downloads:
+            return _run(uid, conversation, receipt, load_prints, apply, failure_context)
     except Exception as error:
+        if isinstance(error, ArtifactReadLimit) and error.args == ('artifact read deadline',):
+            logger.info(
+                'event=batch_final_pass_artifact_deadline candidate_units=%d download_ms=%.3f '
+                'download_metadata_ms=%.3f elapsed_ms=%.3f phase=%s',
+                failure_context.candidate_units,
+                downloads['download'] * 1000,
+                downloads['download_metadata'] * 1000,
+                (time.monotonic() - started) * 1000,
+                failure_context.phase,
+            )
         if transient_cause(error) is not None:
             final_pass_availability('dependency_unavailable')
         transient = transient_cause(error)
@@ -697,6 +713,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         uid, conversation, read_budget, deadline=deadline, diagnostics=diagnostics, failure_context=failure_context
     )
     pcm, words, checks = _assemble(stream)
+    failure_context.phase = 'post_assembly'
     stored = {s.id: s for s in conversation.transcript_segments}
     covered = {s.id for s in conversation.transcript_segments if batch_unit_scope(s) and s.end > s.start}
     words[:] = (w for w in words if w['segment_id'] in covered)
@@ -763,8 +780,10 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
         )
     if outcome.get('naming_outcome') == 'incompatible_space':
         return record_final_pass_failure('failed_incompatible_space')
+    failure_context.phase = 'revalidate'
     if not all(check() for check in checks) or not final_pass_enabled_for(uid, conversation.transcript_segments):
         return record_final_pass_failure('failed_revoked')
+    failure_context.phase = 'post_assembly'
     labels_by_voice = {s.speaker: s for s in passed if s.speaker is not None}
     by_segment = {}
     for word in outcome['assignments']:
