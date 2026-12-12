@@ -811,6 +811,9 @@ def search_conversations(
     uid: str = Depends(get_uid_with_mcp_conversations_read),
 ):
     logger.info(f"search_conversations {uid} query={sanitize_pii(query)} limit={limit}")
+    # Same 1..100 bound as the hosted tool and /v1/dev/user/conversations/search: the shared
+    # core slices hits with this value, so 0 or a negative limit emptied a result that had matches.
+    limit = max(1, min(limit, 100))
 
     try:
         start_dt, end_dt, zone = local_date_window(uid, start_date, end_date, timezone)
