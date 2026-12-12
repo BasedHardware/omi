@@ -203,9 +203,10 @@ type edit struct {
 
 func (s Store) commit(ctx context.Context, c apix.Call, r request, event row) (apix.Output, error) {
 	var e edit
+	uid := c.Tenant()
 	now := s.Clock.Now().UTC()
-	version, err := s.DB.FencedCommitTime(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
-		e = edit{request: r, uid: c.Tenant(), now: now, patch: row{}, result: apix.Output{Body: row{"status": "Ok"}}}
+	version, err := s.DB.FencedCommitTime(ctx, c, uid, func(tx *docstore.Tx) error {
+		e = edit{request: r, uid: uid, now: now, patch: row{}, result: apix.Output{Body: row{"status": "Ok"}}}
 		d, err := read(tx, e.uid, e.ID)
 		if err != nil {
 			return err

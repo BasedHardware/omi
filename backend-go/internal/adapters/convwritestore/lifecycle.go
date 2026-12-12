@@ -52,10 +52,11 @@ func (s Store) remove(ctx context.Context, c apix.Call, r request) (apix.Output,
 }
 
 func (s Store) sources(ctx context.Context, c apix.Call, ids []string) ([]record, error) {
+	uid := c.Tenant()
 	rows := make([]record, len(ids))
-	err := s.DB.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	err := s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
 		for i, id := range ids {
-			d, err := read(tx, c.Tenant(), id)
+			d, err := read(tx, uid, id)
 			if err != nil {
 				return err
 			}
