@@ -478,7 +478,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get integrations => 'Інтеграції';
 
   @override
-  String get feedbackBug => 'Відгук / Помилка';
+  String get suggestFeature => 'Запропонувати функцію';
 
   @override
   String get helpCenter => 'Центр допомоги';

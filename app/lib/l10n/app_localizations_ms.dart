@@ -477,7 +477,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get integrations => 'Integrasi';
 
   @override
-  String get feedbackBug => 'Maklum Balas / Pepijat';
+  String get suggestFeature => 'Cadangkan ciri';
 
   @override
   String get helpCenter => 'Pusat Bantuan';

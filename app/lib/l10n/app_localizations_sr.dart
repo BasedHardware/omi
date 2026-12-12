@@ -476,7 +476,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get integrations => 'Интеграције';
 
   @override
-  String get feedbackBug => 'Повратна информација / Грешка';
+  String get suggestFeature => 'Предложи функцију';
 
   @override
   String get helpCenter => 'Центар за помоћ';

@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "فیڈبیک / بگ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "کوئی فیچر تجویز کریں",
     "helpCenter": "مدد کا مرکز",
     "@helpCenter": {
         "description": "Help center menu item"

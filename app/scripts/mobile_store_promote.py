@@ -133,7 +133,7 @@ def require_notes(path: Path, version: str, platform: str) -> str:
             raise PromotionError("mobile changelog tooling unavailable")
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        notes = module.store_notes(version, platform)
+        notes = module.store_notes(version, platform, release_path=path)
     except (ValueError, OSError) as exc:
         raise PromotionError(f"release notes are invalid: {exc}") from exc
     if not isinstance(notes, str) or not notes.strip():

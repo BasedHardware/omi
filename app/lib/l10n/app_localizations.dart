@@ -1095,11 +1095,11 @@ abstract class AppLocalizations {
   /// **'Integrations'**
   String get integrations;
 
-  /// Feedback menu item
+  /// Settings row that opens the public feature-ideas board
   ///
   /// In en, this message translates to:
-  /// **'Feedback / Bug'**
-  String get feedbackBug;
+  /// **'Suggest a feature'**
+  String get suggestFeature;
 
   /// Help center menu item
   ///

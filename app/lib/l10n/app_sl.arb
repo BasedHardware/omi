@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Povratne informacije / Napaka",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Predlagaj funkcijo",
     "helpCenter": "Центр помоћи",
     "@helpCenter": {
         "description": "Help center menu item"
