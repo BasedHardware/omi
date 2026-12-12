@@ -11,6 +11,7 @@ import (
 	htransport "google.golang.org/api/transport/http"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/devwebhook"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdapps"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdfcm"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdsettings"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -50,6 +51,16 @@ func openSinks(ctx context.Context, cfg config, m *metrics) (sinks, func() error
 		return sinks{}, closeAll, errors.Join(err, closeAll())
 	}
 	s.settings = timedSettings{inner: live, m: m}
+	if cfg.adapters.appIntegrations == adapterLive {
+		apps, appsErr := pushdapps.New(ctx, pushdapps.Config{
+			URL: cfg.adapters.appIntegrationsURL, Audience: cfg.adapters.appIntegrationsAudience,
+		})
+		if appsErr != nil {
+			return sinks{}, closeAll, errors.Join(appsErr, closeAll())
+		}
+		closers = append(closers, func() error { apps.Close(); return nil })
+		s.transcripts[sinkIntegrations] = timedTranscript{name: sinkIntegrations, inner: apps, m: m}
+	}
 	if cfg.adapters.devWebhooks == adapterLive {
 		notify, closeNotify, notifyErr := openNotifier(ctx, cfg, m, fcmClient, "")
 		if notifyErr != nil {

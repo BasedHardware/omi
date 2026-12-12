@@ -24,6 +24,16 @@ func liveEnv(extra map[string]string) lookupEnv {
 	return env(values)
 }
 
+func liveAppIntegrations() map[string]string {
+	return map[string]string{
+		"PUSHD_APP_INTEGRATIONS":                        "live",
+		"PUSHD_APP_INTEGRATIONS_URL":                    "https://backend-sync.example/internal/pushd/realtime-integrations",
+		"PUSHD_APP_INTEGRATIONS_AUDIENCE":               "https://backend-sync.example",
+		"PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED": "true",
+		"PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED":      "true",
+	}
+}
+
 func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	t.Parallel()
 	for _, extra := range []map[string]string{{"PUSHD_SETTINGS": "fixed"}, {}} {
@@ -40,7 +50,9 @@ func TestServeIsRefusedUntilEveryPortHasAProductionAdapter(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "PUSHD_CUSTODY=live") {
 		t.Fatalf("serve without live custody: %v", err)
 	}
-	_, err = readConfig(liveEnv(custodyEnv(map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})))
+	appIntegrations := liveAppIntegrations()
+	maps.Copy(appIntegrations, map[string]string{"PUSHD_MODE": "serve", "PUSHD_DEV_WEBHOOKS": "live", "PUSHD_FCM": "live"})
+	_, err = readConfig(liveEnv(custodyEnv(appIntegrations)))
 	if err == nil {
 		t.Fatal("serve started with unported adapters")
 	}
@@ -83,6 +95,36 @@ func TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey(t *testing.T) {
 	var a adapterConfig
 	if err := a.readCustody(env(custodyEnv(nil))); err != nil || a.privateBucket != "private" {
 		t.Fatalf("custody config = %+v, %v", a, err)
+	}
+}
+
+func TestAppIntegrationsStayOffByDefaultAndRequireServeOIDCConfig(t *testing.T) {
+	t.Parallel()
+	if cfg, err := readConfig(env(nil)); err != nil || cfg.adapters.appIntegrations != adapterOff {
+		t.Fatalf("app integrations must default off: %+v, %v", cfg.adapters, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"live in shadow":   {"PUSHD_APP_INTEGRATIONS": "live"},
+		"missing endpoint": {"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live"},
+		"missing audience": {
+			"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live",
+			"PUSHD_APP_INTEGRATIONS_URL": "https://backend-sync.example/internal/pushd/realtime-integrations",
+		},
+	} {
+		_, err := readConfig(liveEnv(extra))
+		if err == nil || strings.Contains(err.Error(), "production adapter for") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	cfg, err := readConfig(liveEnv(map[string]string{
+		"PUSHD_MODE": "serve", "PUSHD_APP_INTEGRATIONS": "live",
+		"PUSHD_APP_INTEGRATIONS_URL":                    "https://backend-sync.example/internal/pushd/realtime-integrations",
+		"PUSHD_APP_INTEGRATIONS_AUDIENCE":               "https://backend-sync.example",
+		"PUSHD_APP_INTEGRATIONS_AUTHORIZATION_APPROVED": "true",
+		"PUSHD_APP_INTEGRATIONS_HEADROOM_APPROVED":      "true",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "PUSHD_DEV_WEBHOOKS=live") {
+		t.Fatalf("live adapter config should pass its own gate before the remaining serve gates: %+v, %v", cfg.adapters, err)
 	}
 }
 
