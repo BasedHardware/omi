@@ -208,13 +208,13 @@ INTENTIONAL_BUDGET_CHANGES = {
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.nightly = (WORKFLOWS / "main_nightly_full.yml").read_text()
+        self.nightly = (WORKFLOWS / "main_nightly_full.yml").read_text(encoding="utf-8")
         self.calls = dict(re.findall(r"(?m)^  ([\w-]+):\n    needs: source\n    uses: \./\.github/workflows/([\w-]+\.yml)$", self.nightly))
 
     def test_every_path_selected_pr_workflow_is_called(self):
         expected = set(NIGHTLY_ONLY_WORKFLOWS)
         for path in WORKFLOWS.glob("*.yml"):
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             triggers = text.split("\njobs:\n", 1)[0]
             if re.search(r"(?m)^  pull_request:", triggers) and path.name not in PR_SCHEMA_WRITERS | PR_EVENT_ONLY_WORKFLOWS:
                 if path.name == "mobile-pr-checks.yml":
@@ -225,26 +225,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(set(self.calls.values()), expected)
 
     def test_slow_timing_checks_are_pinned_nightly_and_manually_dispatchable(self):
-        worker = (WORKFLOWS / "backend-slow-timing-tests.yml").read_text()
+        worker = (WORKFLOWS / "backend-slow-timing-tests.yml").read_text(encoding="utf-8")
         triggers = worker.split("\npermissions:\n", 1)[0]
         self.assertEqual(re.findall(r"(?m)^  ([a-z_]+):$", triggers), ["workflow_call", "workflow_dispatch"])
         self.assertIn("      - backend-slow-timing-tests\n", jobs(self.nightly)["report"])
 
     def test_priority_author_policy_stays_aligned_and_candidate_has_read_only_access(self):
-        dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text())
-        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
-        ui = jobs((WORKFLOWS / "ui-author-approval.yml").read_text())
+        dispatcher = jobs((WORKFLOWS / "mobile-pr-checks.yml").read_text(encoding="utf-8"))
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text(encoding="utf-8"))
+        ui = jobs((WORKFLOWS / "ui-author-approval.yml").read_text(encoding="utf-8"))
         policies = [re.findall(r"fromJSON\('\[([0-9,]+)\]'\)", job) for job in
                     (dispatcher["route"], worker["admit"], ui["priority"])]
         self.assertEqual(policies, [["20745917,43514161,9387252"]] * 3)
         self.assertNotIn(": write", dispatcher["standard"])
         self.assertIn("issues: read", dispatcher["standard"])
-        self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text())
+        self.assertNotIn("issues: write", (WORKFLOWS / "mobile-app-checks.yml").read_text(encoding="utf-8"))
         for name in ("changes", "mobile-release-eligibility"):
             self.assertIn("needs.admit.outputs.priority", worker[name])
 
     def test_skipped_optional_admission_keeps_selected_mobile_suites_runnable(self):
-        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text())
+        worker = jobs((WORKFLOWS / "mobile-app-checks.yml").read_text(encoding="utf-8"))
         for name, body in worker.items():
             if "    needs: changes\n" in body:
                 self.assertIn("    if: >-\n      !cancelled() && needs.changes.result == 'success'\n      && (", body, name)
@@ -252,7 +252,7 @@ class WorkflowTests(unittest.TestCase):
     def test_pr_schema_writers_stay_outside_the_offline_nightly_graph(self):
         self.assertTrue(PR_SCHEMA_WRITERS.isdisjoint(self.calls.values()))
         for filename in PR_SCHEMA_WRITERS:
-            text = (WORKFLOWS / filename).read_text()
+            text = (WORKFLOWS / filename).read_text(encoding="utf-8")
             self.assertIn('firestore-schema-', text)
             self.assertIn('id-token:', text)
             self.assertIn('--provision-missing', text)
@@ -269,7 +269,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_checkouts_are_pinned_and_external_writer_jobs_are_disabled(self):
         for filename in self.calls.values():
-            text = (WORKFLOWS / filename).read_text()
+            text = (WORKFLOWS / filename).read_text(encoding="utf-8")
             with self.subTest(workflow=filename):
                 self.assertIn("  workflow_call:", text)
                 checkout_scope = text
@@ -307,7 +307,7 @@ class WorkflowTests(unittest.TestCase):
             if caller_permissions is None:
                 caller_permissions = nightly_permissions
 
-            callee_text = (WORKFLOWS / filename).read_text()
+            callee_text = (WORKFLOWS / filename).read_text(encoding="utf-8")
             callee_workflow_permissions = permissions(callee_text, 0)
             for callee_job, body in jobs(callee_text).items():
                 callee_permissions = permissions(body, 4)
@@ -330,15 +330,15 @@ class WorkflowTests(unittest.TestCase):
         # Compare with this tree's integration base, never a newer main fetched
         # after a nightly pinned its source (that would create a false red).
         base = subprocess.run(["git", "merge-base", "origin/main", "HEAD"], cwd=ROOT,
-                              capture_output=True, text=True, check=True).stdout.strip()
+                              capture_output=True, text=True, encoding="utf-8", check=True).stdout.strip()
         for filename in self.calls.values():
             shown = subprocess.run(["git", "show", f"{base}:.github/workflows/{filename}"],
-                                   cwd=ROOT, capture_output=True, text=True)
+                                   cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
             if shown.returncode != 0:
                 # A workflow this PR adds has no earlier budget to keep; ci-budget.yaml covers it.
                 continue
             baseline = shown.stdout
-            before, after = jobs(baseline), jobs((WORKFLOWS / filename).read_text())
+            before, after = jobs(baseline), jobs((WORKFLOWS / filename).read_text(encoding="utf-8"))
             coordinators = {name for name in after if name.startswith("cancel-failed-")}
             for name in coordinators:
                 self.assertIn("    runs-on: ubuntu-latest\n", after[name])
