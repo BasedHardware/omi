@@ -590,7 +590,8 @@ def test_model_timeout_is_capped_by_the_remaining_pass_budget():
 def test_a_spent_budget_skips_the_model_call(pass_env, monkeypatch):
     """A worker that opens after its deadline must not pay for a model call it
     cannot finish; the claim is released for the bounded retry instead."""
-    _seed_loops(pass_env, [_loop()])
+    seeded_loop = _loop()
+    _seed_loops(pass_env, [seeded_loop])
     get_llm = Mock()
     monkeypatch.setattr(daily, 'get_llm', get_llm)
 
@@ -598,7 +599,7 @@ def test_a_spent_budget_skips_the_model_call(pass_env, monkeypatch):
         _run(pass_env, None, model_deadline=daily.monotonic() - 1)
 
     get_llm.assert_not_called()
-    assert get_loops(UID, firestore_client=pass_env.fake) == []
+    assert get_loops(UID, firestore_client=pass_env.fake) == [seeded_loop]
     assert get_cards_doc(UID, DATE_STR, firestore_client=pass_env.fake) is None
     claim = daily.open_loops_db._claim_ref(UID, DATE_STR, pass_env.fake).get().to_dict()
     assert claim['state'] == 'failed' and claim['attempts'] == 1
