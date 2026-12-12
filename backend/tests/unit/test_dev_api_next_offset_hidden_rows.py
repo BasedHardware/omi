@@ -20,6 +20,9 @@ from testing.import_isolation import AutoMockModule, stub_modules
 
 PATH = "/v1/dev/user/conversations"
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+# database.conversations._UNBUDGETED_HIDDEN_ROW_SKIP_CAP / _HIDDEN_ROW_PAGE_SKIP_CAP.
+HIDDEN_CAP_UNBUDGETED = 64
+HIDDEN_CAP_BUDGETED = 512
 
 
 def row(cid, hidden=False):
@@ -46,10 +49,16 @@ class FakeStore:
     def read(self, uid, limit, offset, **kwargs):
         self.calls.append({"limit": limit, "offset": offset, **kwargs})
         page = kwargs.get("cursor_page")
-        visible, consumed = [], 0
+        # Like _PageFill: hidden rows count against a cap (64 without a list budget, 512 with one);
+        # reaching it ends the page short with has_more still true.
+        cap = HIDDEN_CAP_BUDGETED if kwargs.get("budget") is not None else HIDDEN_CAP_UNBUDGETED
+        visible, consumed, skipped = [], 0, 0
         for stored in self.rows[offset:]:
             consumed += 1
             if stored["hidden"]:
+                skipped += 1
+                if skipped >= cap:
+                    break
                 continue
             visible.append(dict(stored))
             if len(visible) >= limit:
@@ -263,3 +272,51 @@ def test_empty_page_sends_no_next_offset(api):
     assert response.status_code == 200
     assert response.json() == []
     assert "X-Omi-Next-Offset" not in response.headers
+
+
+@pytest.fixture(params=[False, True], ids=["budget-off", "budget-on"])
+def budgeted(request, api, monkeypatch):
+    """Runs the test with the Developer list budget off (64-row hidden cap) and on (512)."""
+    _, _, developer = api
+    if request.param:
+        budget = SimpleNamespace(truncated=False, observe=lambda *a, **k: None)
+        monkeypatch.setattr(developer.external_lists, "developer_conversation_offset_budget", lambda *a, **k: budget)
+    return HIDDEN_CAP_BUDGETED if request.param else HIDDEN_CAP_UNBUDGETED
+
+
+def walk(client, query="include_transcript=true", limit=2):
+    """Follow X-Omi-Next-Offset from offset 0 and return every conversation id listed, in order."""
+    seen, offset = [], 0
+    for _ in range(1000):
+        response = client.get(f"{PATH}?limit={limit}&offset={offset}&{query}")
+        assert response.status_code == 200
+        seen.extend(visible_ids(response))
+        following = next_offset(response)
+        if response.headers["X-Omi-Has-More"] != "true" or following is None:
+            return seen
+        assert following > offset, "the next offset must advance"
+        offset = following
+    pytest.fail("pagination did not terminate")
+
+
+@pytest.mark.parametrize("position", ["top", "middle"])
+def test_hidden_run_past_cap_still_lists_every_visible_conversation_once(api, budgeted, position):
+    client, store, _ = api
+    run = [row(f"h{n}", hidden=True) for n in range(budgeted + 6)]
+    head = [row("c9"), row("c8")] if position == "middle" else []
+    store.rows = head + run + [row(f"c{n}") for n in range(7, 0, -1)]
+    expected = [stored["id"] for stored in store.rows if not stored["hidden"]]
+
+    assert walk(client) == expected
+
+
+def test_all_hidden_page_with_more_rows_still_sends_next_offset(api, budgeted):
+    client, store, _ = api
+    store.rows = [row(f"h{n}", hidden=True) for n in range(budgeted + 3)] + [row("c2"), row("c1")]
+
+    response = client.get(f"{PATH}?limit=2&include_transcript=true")
+
+    assert response.json() == []
+    assert response.headers["X-Omi-Has-More"] == "true"
+    # The capped read consumed exactly `cap` hidden rows; resume right after them.
+    assert next_offset(response) == budgeted
