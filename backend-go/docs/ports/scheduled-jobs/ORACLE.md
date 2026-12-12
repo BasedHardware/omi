@@ -55,7 +55,7 @@ go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run \
 
 Matched (23): `mm-01` empty store; `mm-02`, `mm-03` proof boundary (expiring exactly now is removed with its mirror, one second later is kept); `mm-04`, `mm-05` identity boundary and whole-subtree purge; `mm-06` linked, `mm-07` active, `mm-08` running row, `mm-09` no `last_inbound_at`: all kept; `mm-10`, `mm-11`, `mm-12` inbox boundary, done-only, and `inbox` collections outside `channel_identities`; `mm-13` waitlist boundary; `mm-14`, `mm-15` retention 7 against 30; `mm-16` an identity already marked; `mm-17` a mixed store; `mm-18` to `mm-21` the entry point (retention `6` and `thirty` refuse, unset is 30, `7` runs); `mm-22` an empty owner field counts as unlinked; `mm-d1-owner-whose-deletion-was-cancelled-is-cleaned`.
 
-Unexplained (5): each is a departure the DESIGN note declares. `expect_go` is null in all five because only the captain sets it; until then the test logs them and the parity line counts them. They are not allowlisted anywhere.
+Unexplained (5): each is a departure the DESIGN note declares. `expect_go` is null in all five because only the captain sets it; the parity line counts them as unexplained until then. The test requires exactly these five departures, checks their Go counts and survivors, and fails if any matches Python.
 
 | Vector | Departure | Python (recorded) | Go |
 | --- | --- | --- | --- |

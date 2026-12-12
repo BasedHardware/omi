@@ -1,6 +1,8 @@
 # Bound tree metadata and expose a scoped child read
 
-The scheduled-jobs lane cannot edit the shared docstore. In
+**Partially fulfilled.** The adapter now uses `docstore.InTree` for both deletion paths. The metadata budget and scoped child read remain open.
+
+In
 `internal/platform/docstore/unowned.go`, `Tree.Descendants(200)` limits returned
 documents. The walker still materializes all child collection IDs with
 `Collections(ctx).GetAll()` and traverses missing parent documents.

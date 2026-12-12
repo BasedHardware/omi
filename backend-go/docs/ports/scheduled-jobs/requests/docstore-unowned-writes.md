@@ -1,6 +1,8 @@
 # Request to `internal/platform/docstore`: a transaction over a document no account owns
 
-From lane `gp-18-scheduledjobs` (unit `scheduled-jobs`), 2026-12-10. Until this lands, `maintd messaging-cleanup` deletes expired proofs and waitlist entries only; its identities and inbox passes fail closed with cause `messaging_cleanup_rejected` and delete nothing (`internal/adapters/messagingstore/unowned.go`, `NotYet`).
+From lane `gp-18-scheduledjobs` (unit `scheduled-jobs`), 2026-12-10.
+
+**Fulfilled in round 10 (H7).** The messaging adapter uses `docstore.InTree` for identity purges and inbox deletes. See [tree reads](tree-reads.md) for the remaining read improvements. The original proposal below records the design at the time of the request.
 
 ## What
 
@@ -55,7 +57,7 @@ The adapter's own interface (`messagingstore.Unowned`, `messagingstore.Tree`) ha
 2. delete the subtree, then the document (`:876`), in pages, re-reading the mark in each page's transaction so a sender who writes again stops the purge;
 3. delete one completed inbox row (`:882-883`).
 
-docstore today offers `Fenced` (an owner is required and its marker is read), `UpdateMaintenance` (`maintenance/{id}` only) and no listing of descendants. `Fenced` cannot be used with a made-up owner: it would read a marker that means nothing and would make "every write is fenced on its owner" false in the one place a reader looks for it.
+Before H7, docstore offered `Fenced` (an owner is required and its marker is read), `UpdateMaintenance` (`maintenance/{id}` only) and no listing of descendants. `Fenced` cannot be used with a made-up owner: it would read a marker that means nothing and would make "every write is fenced on its owner" false in the one place a reader looks for it.
 
 Why docstore and not the adapter: only `internal/platform/docstore` may import the Firestore client (`tools/archcheck`), and the allow-list of unowned roots is the kind of rule that must have one home.
 
@@ -64,7 +66,3 @@ Why docstore and not the adapter: only `internal/platform/docstore` may import t
 - `InTree`: `live.Err()`, validate `root` (two segments, first in `UnownedRoots`), `client.RunTransaction`, `live.Err()` again before returning nil from the transaction function, and the same error classification as `fenced`.
 - `Descendants`: a breadth-first walk that calls `DocumentRef.Collections` and, per collection, `tx.Documents(collection.Limit(remaining))`; listing collections is not transactional in Firestore, which is acceptable because the purge only runs while the root carries `cleanup_pending`, and the writers refuse to add a child while the mark is set (`messaging.py:183,344-345`).
 - No privacy-token note (`notePrivacyWrite`): these documents are not under an account.
-
-## Test the owner can copy
-
-`internal/adapters/messagingstore/emulator_test.go` has `emulatorTree`, a non-transactional stand-in over `docstoretest.Bench.Raw` with the same five methods, and `messagingstore_test.go` drives it through an interrupted purge, a re-created identity and a running inbox row. When `InTree` exists, those tests switch to it unchanged and the stand-in is deleted; the one thing they cannot show today is the transaction retrying against a concurrent sender write.

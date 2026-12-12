@@ -13,15 +13,18 @@ Environment the Cloud Run job needs (`maintd` with no arguments prints this list
 | `DATABASE_URL` | the queue's Postgres | **new**: the Python job has no Postgres. Needs the same connector and secret `workerd` uses |
 | `FIRESTORE_PROJECT` | `based-hardware` | Python reads `GOOGLE_CLOUD_PROJECT` |
 | `FIRESTORE_DATABASE_ID` | `omi-uc1` | same value as today; `maintd` refuses the production project without it |
-| `OMI_MESSAGING_RETENTION_DAYS` | `30` | same key as Python; below 7, empty or not a number exits 2 before any store is opened |
+| `OMI_MESSAGING_RETENTION_DAYS` | `30` | same key as Python; below 7, empty or not a number exits 1 with reason `configuration` before any store is opened |
 | `MAINTD_MESSAGING_LIMIT` | unset (100) | removals per pass per run |
 | `MAINTD_MESSAGING_EXAMINE` | unset (10 x limit) | rows examined per pass per run |
 | `MAINTD_TIMEOUT_SECONDS` | unset (540) | keep below the job's task timeout (600s today) |
 
 Not needed: `ENCRYPTION_SECRET`. The Python job binds it only because importing `database.messaging` requires it (`backend/deploy/messaging/maintenance-job.json:47-54`); the cleanup decrypts nothing. Dropping the binding removes a secret from a deletion job.
 
-For the deploy owner (this lane adds no deploy file):
-- a Cloud Run job for the Go image with command `maintd`, args `messaging-cleanup`, `maxRetries: 1`, `parallelism: 1`, `taskCount: 1`, as today;
+`backend-go/Dockerfile` does not currently package `cmd/maintd`. As a prerequisite for cutover, the deploy owner's PR must add `COPY cmd/maintd ./cmd/maintd` and run `go build -o /maintd ./cmd/maintd` in the build stage with the same target and CGO settings as `workerd`. Add `COPY --from=build /maintd /maintd` in the final stage. The distroless image has no `PATH`, so Cloud Run must use the absolute command `/maintd`.
+
+The deploy owner also needs to configure the following items.
+
+- a Cloud Run job for the Go image with command `/maintd`, args `messaging-cleanup`, `maxRetries: 1`, `parallelism: 1`, `taskCount: 1`, as today;
 - the existing trigger `messaging-maintenance-hourly` (`backend/deploy/scheduler/jobs.yaml:127-145`) pointed at it, schedule unchanged;
 - the runtime service account needs Firestore read and delete on the four collections (it has them today) and the queue's Postgres role.
 
@@ -53,7 +56,7 @@ transaction. [ORACLE.md](ORACLE.md) records the emulator checks.
 
 ## 4. Observability at cutover
 
-- The log metric `omi_messaging_maintenance_failures` (`backend/deploy/messaging/log-metrics.json:46-48`) matches Python's text `Messaging maintenance outcome=failed`. `maintd` logs JSON to stderr. A run that reached an outcome logs `messaging cleanup` with `tick`, `outcome`, `step`, `attempts`, `retention_days`, per-pass `<pass>_removed` and `<pass>_examined`, and `cause` when the job failed. Every failed run also logs `maintenance job failed` with `job` and `reason`. The filter becomes `jsonPayload.message="maintenance job failed" AND jsonPayload.job="messaging-cleanup"`, label `reason` from `jsonPayload.reason`. Reasons are a closed set: `configuration`, `store_unavailable`, `queue_migrations_required`, `timeout`, `job_failed`.
+- The log metric `omi_messaging_maintenance_failures` (`backend/deploy/messaging/log-metrics.json:46-48`) matches Python's text `Messaging maintenance outcome=failed`. `maintd` logs JSON to stderr. A run that reached an outcome logs `messaging cleanup` with `tick`, `outcome`, `step`, `attempts`, `retention_days`, per-pass `<pass>_removed` and `<pass>_examined`, and `cause` when the job failed. Every failed run also logs `maintenance job failed` with `job` and `reason`. Use the filter `resource.type="cloud_run_job" AND resource.labels.job_name="messaging-maintenance-job" AND jsonPayload.msg="maintenance job failed"` with `labelExtractors.reason = jsonPayload.reason`. Reasons are a closed set: `configuration`, `store_unavailable`, `queue_migrations_required`, `timeout`, `job_failed`.
 - The execution-failure alert (`backend/deploy/messaging/alert-policies.json:254`) keys on the job name and keeps working if the job keeps its name.
 - New evidence Python does not have: the job row. `queue.Store.Get(key)` for `messaging_cleanup:<YYYY-MM-DDTHH>Z` returns the receipt (per pass: examined, removed, kept by reason, oldest kept, exhausted). An hour with no row did not run.
 

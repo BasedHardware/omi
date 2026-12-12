@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -204,12 +205,68 @@ func sweep(t *testing.T, b docstoretest.Bench, at time.Time, retention rules.Ret
 	return receipt
 }
 
+// Keep the Go safeguards independent of the captain-owned expect_go field.
+func cleanupDepartures(t *testing.T, vectors []vector) map[string]outcome {
+	t.Helper()
+	want := map[string]outcome{
+		"mm-d1-proof-owner-deleting": {
+			Counts: map[string]int{"proofs": 1},
+			Survivors: []string{"account_deletions/uid-test-b", "channel_link_proofs/proof-test-b",
+				"users/uid-test-a", "users/uid-test-b", "users/uid-test-b/channel_link_proofs/proof-test-b"},
+		},
+		"mm-d1-waitlist-owner-deleting": {
+			Counts: map[string]int{"waitlist": 1},
+			Survivors: []string{"account_deletions/uid-test-b", "users/uid-test-a", "users/uid-test-b",
+				"users/uid-test-b/channel_waitlist/imessage"},
+		},
+		"mm-d2-proof-without-uid": {
+			Counts:    map[string]int{"proofs": 1, "waitlist": 1},
+			Survivors: []string{"channel_link_proofs/proof-test-nouid", "users/uid-test-a"},
+		},
+		"mm-d4-kept-rows-at-the-head-of-the-order": {
+			Counts:    map[string]int{"identities": 1},
+			Survivors: []string{"channel_identities/identity-test-linked-1", "channel_identities/identity-test-linked-2", "users/uid-test-a"},
+		},
+		"mm-d8-waitlist-entry-outside-a-user-document": {
+			Counts:    map[string]int{"waitlist": 1},
+			Survivors: []string{"channel_waitlist/imessage", "teams/team-test-a/channel_waitlist/imessage", "users/uid-test-a"},
+		},
+	}
+	seen := make(map[string]bool)
+	for _, v := range vectors {
+		if seen[v.ID] {
+			t.Fatalf("duplicate vector %s", v.ID)
+		}
+		seen[v.ID] = true
+		expected, declared := want[v.ID]
+		if !declared {
+			if v.Departure != "" || v.ExpectGo != nil {
+				t.Fatalf("undeclared departure %s", v.ID)
+			}
+			continue
+		}
+		if v.Departure == "" || !strings.HasPrefix(v.ID, strings.ToLower(v.Departure)+"-") || !slices.Contains(v.Rules, v.Departure) {
+			t.Fatalf("%s: invalid departure %q", v.ID, v.Departure)
+		}
+		if v.ExpectGo != nil && !same(expected, *v.ExpectGo) {
+			t.Fatalf("%s: expect_go conflicts with safeguard %s", v.ID, expected)
+		}
+	}
+	for id := range want {
+		if !seen[id] {
+			t.Fatalf("missing departure %s", id)
+		}
+	}
+	return want
+}
+
 func TestCleanupMatchesPythonOnEveryVector(t *testing.T) {
 	t.Parallel()
 	file := loadVectors(t)
 	if len(file.Vectors) < 12 {
 		t.Fatalf("%d vectors, want at least 12", len(file.Vectors))
 	}
+	departures := cleanupDepartures(t, file.Vectors)
 	var matched, unexplained, unrecorded atomic.Int32
 	t.Run("vectors", func(t *testing.T) {
 		t.Parallel()
@@ -221,23 +278,21 @@ func TestCleanupMatchesPythonOnEveryVector(t *testing.T) {
 					t.Fatalf("vector has no recorded Python outcome: run testdata/record_python.py")
 				}
 				got := replay(t, v)
-				switch {
-				case v.ExpectGo != nil:
-					// A departure the captain accepted: Go must do exactly this.
-					if !same(*v.ExpectGo, got) {
-						t.Fatalf("departure %s:\n  go        %s\n  expect_go %s", v.Departure, got, v.ExpectGo)
+				if want, ok := departures[v.ID]; ok {
+					if same(*v.Then, got) {
+						t.Fatalf("departure %s unexpectedly matches Python: %s", v.Departure, got)
 					}
-					matched.Add(1)
-				case same(*v.Then, got):
-					matched.Add(1)
-				case v.Departure != "":
-					// A designed departure nobody has accepted yet. It is counted, not hidden:
-					// the summary line carries it until expect_go is set.
-					unexplained.Add(1)
-					t.Logf("UNEXPLAINED departure %s:\n  go     %s\n  python %s", v.Departure, got, v.Then)
-				default:
-					t.Fatalf("Go differs from Python:\n  go     %s\n  python %s", got, v.Then)
+					if !same(want, got) {
+						t.Fatalf("departure %s: got %s, want %s", v.Departure, got, want)
+					}
+					if v.ExpectGo == nil {
+						unexplained.Add(1)
+						return
+					}
+				} else if !same(*v.Then, got) {
+					t.Fatalf("Go differs from Python: got %s, want %s", got, v.Then)
 				}
+				matched.Add(1)
 			})
 		}
 	})
