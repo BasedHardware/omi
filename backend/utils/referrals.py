@@ -19,6 +19,8 @@ REFERRAL_NEW_USER_WINDOW_SECONDS = 15 * 60
 REFERRAL_PROGRAM = 'omi_pro_month_v1'
 
 _CODE_PREFIX = 'ref1'
+# Unpadded base64url for a 1–128 byte UID and a 32-byte SHA-256 digest.
+_CODE_PATTERN = re.compile(r'ref1\.([A-Za-z0-9_-]{2,171})\.([A-Za-z0-9_-]{43})')
 _UID_PATTERN = re.compile(r'^[A-Za-z0-9:_-]{1,128}$')
 _PAID_PLAN_VALUES = {
     PlanType.unlimited.value,
@@ -66,17 +68,18 @@ def create_referral_code(uid: str, *, secret: Optional[bytes] = None) -> str:
 
 
 def referrer_uid_from_code(code: str, *, secret: Optional[bytes] = None) -> str:
-    parts = code.split('.') if code else []
-    if len(parts) != 3 or parts[0] != _CODE_PREFIX:
+    match = _CODE_PATTERN.fullmatch(code or '')
+    if not match:
         raise ReferralCodeError('malformed_referral_code')
-    signed_value = f'{parts[0]}.{parts[1]}'
+    payload, signature = match.groups()
+    signed_value = f'{_CODE_PREFIX}.{payload}'
     expected_signature = _encode(
         hmac.new(_secret(secret), f'omi-desktop-referral:{signed_value}'.encode('ascii'), hashlib.sha256).digest()
     )
-    if not hmac.compare_digest(expected_signature, parts[2]):
+    if not hmac.compare_digest(expected_signature, signature):
         raise ReferralCodeError('invalid_referral_signature')
     try:
-        uid = _decode(parts[1]).decode('utf-8')
+        uid = _decode(payload).decode('utf-8')
     except UnicodeDecodeError as error:
         raise ReferralCodeError('malformed_referrer_uid') from error
     if not _UID_PATTERN.fullmatch(uid):
