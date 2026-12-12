@@ -2,6 +2,7 @@ package messagingmaint
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint/rules"
@@ -55,19 +56,23 @@ func (s *Service) Admit(ctx context.Context, tick Tick) (queue.Job, error) {
 // resumes at the pass that failed and the receipt adds up across attempts.
 func (s *Service) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	job := r.Job()
-	if _, err := Input(job.Meta); err != nil {
+	if tick, err := Input(job.Meta); err != nil || job.Key != Key(tick) || job.Tenant != Tenant {
 		return queue.Fail(CauseInputUnreadable)
 	}
 	passes, err := remaining(job.Step)
 	if err != nil {
 		return queue.Fail(CauseInputUnreadable)
 	}
-	receipt, _ := Stored(job.Checkpoint)
-	now := s.clock.Now()
-	receipt.begin(s.config, now)
-	cut := s.config.cut(now)
+	receipt, startErr := s.start(ctx, r)
+	if startErr != nil {
+		if errors.Is(startErr, ErrInvalid) {
+			return queue.Fail(CauseInputUnreadable)
+		}
+		return queue.FromError(startErr, CauseStepFailed)
+	}
+	cut := s.config.cut(receipt.Now)
 	for _, pass := range passes {
-		tally, sweepErr := s.sweep(ctx, r, pass, cut)
+		tally, sweepErr := s.sweep(ctx, r, pass, cut, receipt.Passes[pass])
 		receipt.add(pass, tally)
 		step := following(pass)
 		if sweepErr != nil {
@@ -94,6 +99,38 @@ func (s *Service) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	return queue.DoneAt(StepSwept, checkpoint)
 }
 
+// start pins the window before any Firestore write. A retry may spend only
+// the balance of the policy saved for this tick.
+func (s *Service) start(ctx context.Context, r *queue.Run) (Receipt, error) {
+	job := r.Job()
+	if string(job.Checkpoint) == "null" && job.Step == string(PassProofs) {
+		var receipt Receipt
+		receipt.begin(s.config, s.clock.Now())
+		initial, err := Checkpoint(receipt)
+		if err != nil {
+			return Receipt{}, err
+		}
+		return receipt, r.Save(ctx, job.Step, initial)
+	}
+	receipt, ok := Stored(job.Checkpoint)
+	if !ok || receipt.RetentionDays != s.config.Retention.Days() || receipt.Limit != s.config.Budget.Limit() || receipt.Examine != s.config.Budget.Examine() {
+		return Receipt{}, ErrInvalid
+	}
+	// Completed passes have tallies, later passes cannot have run yet.
+	before := true
+	for _, pass := range Passes() {
+		if string(pass) == job.Step {
+			before = false
+			continue
+		}
+		if _, done := receipt.Passes[pass]; done != before {
+			return Receipt{}, ErrInvalid
+		}
+	}
+	receipt.Attempts++
+	return receipt, nil
+}
+
 // Exhausted parks a job whose attempts ran out. The cleanup holds nothing outside the
 // queue that needs settling: what it deleted is deleted, the checkpoint says how far it
 // got, and the next tick's job sweeps whatever remains.
@@ -104,12 +141,12 @@ func (*Service) Exhausted(context.Context, *queue.Reconcile) queue.Resolution {
 // sweep runs one pass: page through its candidates oldest first, remove what the rule
 // allows, and stop when the budget is spent or the candidates run out. Each page is one
 // guard, so an account erase never waits on more than a page.
-func (s *Service) sweep(ctx context.Context, r *queue.Run, pass Pass, cut Cut) (Tally, error) {
+func (s *Service) sweep(ctx context.Context, r *queue.Run, pass Pass, cut Cut, prior Tally) (Tally, error) {
 	defer r.Observe(string(pass))()
 	var tally Tally
 	var cursor Cursor
 	for {
-		size := s.config.Budget.Next(tally.Removed, tally.Examined)
+		size := s.config.Budget.Next(prior.Removed+tally.Removed, prior.Examined+tally.Examined)
 		if size == 0 {
 			return tally, nil
 		}

@@ -24,7 +24,7 @@ const treePage = 200
 func (s Store) purge(ctx context.Context, g queue.Guarded, root docstore.Ref, cut messagingmaint.Cut) (messagingmaint.Disposition, error) {
 	verdict := rules.Gone
 	err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error {
-		facts, readErr := identityFacts(tree, cut)
+		facts, _, readErr := identityFacts(tree, cut)
 		if readErr != nil {
 			return readErr
 		}
@@ -44,88 +44,68 @@ func (s Store) purge(ctx context.Context, g queue.Guarded, root docstore.Ref, cu
 		if guardErr := g.Err(); guardErr != nil {
 			return "", guardErr
 		}
-		var step purgeStep
+		var more bool
 		err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error {
 			var pageErr error
-			step, pageErr = purgePage(tree, root)
+			verdict, more, pageErr = purgePage(tree, root, cut)
 			return pageErr
 		})
 		if err != nil {
 			return "", classify(err)
 		}
-		switch step {
-		case purgeMore:
-		case purgeDone:
-			return messagingmaint.Removed, nil
-		case purgeGone, purgeUnmarked:
-			return messagingmaint.Gone, nil
+		if !more {
+			return messagingmaint.FromVerdict(verdict), nil
 		}
 	}
 }
 
-// purgeStep is what one page transaction found.
-type purgeStep uint8
-
-const (
-	// purgeGone means the identity no longer exists: another deleter finished.
-	purgeGone purgeStep = iota
-	// purgeUnmarked means the identity exists without the mark: it was created again.
-	purgeUnmarked
-	// purgeMore means a page of descendants was deleted and more may remain.
-	purgeMore
-	// purgeDone means no descendant was left and the identity itself was deleted.
-	purgeDone
-)
-
-func purgePage(tree *docstore.Tree, root docstore.Ref) (purgeStep, error) {
-	var fields map[string]any
-	exists, err := tree.Root(&fields)
-	if err != nil {
-		return purgeGone, err
+// A claim can move a pending row to running after the mark. Recheck the
+// evidence and ownership before each page, including the final root delete.
+func purgePage(tree *docstore.Tree, root docstore.Ref, cut messagingmaint.Cut) (rules.Verdict, bool, error) {
+	facts, marked, err := identityFacts(tree, cut)
+	if err != nil || !marked {
+		return rules.Gone, false, err
 	}
-	if !exists {
-		return purgeGone, nil
-	}
-	if marked, ok := fields[fieldPending].(bool); !ok || !marked {
-		return purgeUnmarked, nil
+	if verdict := rules.Identity(facts, cut.Cutoff); verdict != rules.Remove {
+		return verdict, false, nil
 	}
 	below, err := tree.Descendants(treePage)
 	if err != nil {
-		return purgeGone, err
+		return rules.Gone, false, err
 	}
 	for _, ref := range below {
 		if deleteErr := tree.Delete(ref); deleteErr != nil {
-			return purgeGone, deleteErr
+			return rules.Gone, false, deleteErr
 		}
 	}
 	if len(below) > 0 {
-		return purgeMore, nil
+		return rules.Remove, true, nil
 	}
-	return purgeDone, tree.Delete(root)
+	return rules.Remove, false, tree.Delete(root)
 }
 
 // identityFacts reads what the identity rule needs. The running-row query is made only
 // when every other fact would already allow the purge, as in Python.
-func identityFacts(tree *docstore.Tree, cut messagingmaint.Cut) (rules.IdentityFacts, error) {
+func identityFacts(tree *docstore.Tree, cut messagingmaint.Cut) (rules.IdentityFacts, bool, error) {
 	var fields map[string]any
 	exists, err := tree.Root(&fields)
 	if err != nil || !exists {
-		return rules.IdentityFacts{}, err
+		return rules.IdentityFacts{}, false, err
 	}
 	facts := rules.IdentityFacts{
 		Exists: true, Active: truthy(fields[fieldActive]), Linked: truthy(fields[fieldOwner]),
 		LastInboundAt: timeOf(fields[fieldLastInbound]),
 	}
-	if rules.Identity(facts, cut.Cutoff) != rules.Remove {
-		return facts, nil
+	if rules.Identity(facts, cut.Cutoff) == rules.Remove {
+		facts.Running, err = tree.HasChildMatching(inboxCollection, docstore.Filter{Field: fieldStatus, Operator: "==", Value: rules.StatusRunning})
 	}
-	facts.Running, err = tree.HasChildMatching(inboxCollection, docstore.Filter{Field: fieldStatus, Operator: "==", Value: "running"})
-	return facts, err
+	return facts, fields[fieldPending] == true, err
 }
 
-// deleteInboxRow deletes one completed inbox row. A done row never changes again (its
-// payload is gone, so it cannot be retried), so the delete needs no read.
-func (s Store) deleteInboxRow(ctx context.Context, path string, row docstore.Ref) (messagingmaint.Disposition, error) {
+// enqueue creates a replacement at the same path only in a transaction that
+// writes the identity. Reading that root first serializes recreation with this
+// delete. A completed row itself is immutable. Repeat both reads on contention.
+func (s Store) deleteInboxRow(ctx context.Context, path string, row docstore.Ref, cut messagingmaint.Cut) (messagingmaint.Disposition, error) {
 	parts := strings.Split(path, "/")
 	if len(parts) != 4 || parts[0] != identitiesCollection || parts[2] != inboxCollection {
 		return messagingmaint.KeptForeign, nil
@@ -134,9 +114,33 @@ func (s Store) deleteInboxRow(ctx context.Context, path string, row docstore.Ref
 	if !ok {
 		return messagingmaint.KeptMalformed, nil
 	}
-	err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error { return tree.Delete(row) })
+	var result messagingmaint.Disposition
+	err := s.Docs.InTree(ctx, root, func(tree *docstore.Tree) error {
+		var identity map[string]any
+		if _, err := tree.Root(&identity); err != nil {
+			return err
+		}
+		var fields struct {
+			Status string `firestore:"status"`
+			DoneAt any    `firestore:"done_at"`
+		}
+		found, err := s.Docs.ReadGlobal(ctx, row, &fields)
+		if err != nil {
+			return err
+		}
+		if !found {
+			result = messagingmaint.Gone
+			return nil
+		}
+		verdict := rules.Inbox(rules.InboxFacts{Path: path, Status: fields.Status, DoneAt: timeOf(fields.DoneAt)}, cut.Cutoff)
+		result = messagingmaint.FromVerdict(verdict)
+		if verdict != rules.Remove {
+			return nil
+		}
+		return tree.Delete(row)
+	})
 	if err != nil {
 		return "", classify(err)
 	}
-	return messagingmaint.Removed, nil
+	return result, nil
 }

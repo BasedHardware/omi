@@ -277,3 +277,15 @@ func TestVerdictsListsEachVerdictOnce(t *testing.T) {
 		t.Fatalf("Verdicts() = %v", all)
 	}
 }
+
+func TestRetentionCannotWrapIntoTheFuture(t *testing.T) {
+	t.Parallel()
+	now := at(nowText)
+	longest, err := rules.NewRetention(rules.MaxDays)
+	if err != nil || !longest.Cutoff(now).Before(now) {
+		t.Fatalf("maximum retention: %v, %v", longest, err)
+	}
+	if _, err := rules.NewRetention(rules.MaxDays + 1); err == nil {
+		t.Fatal("accepted overflowing retention")
+	}
+}

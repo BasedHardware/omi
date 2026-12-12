@@ -238,14 +238,15 @@ func Decide(c Candidate, cut Cut) (rules.Verdict, string) {
 // Tally is what one pass did.
 type Tally struct {
 	// Examined counts rows the pass looked at, Removed the ones it deleted.
-	Examined, Removed int
+	Examined int `json:"examined"`
+	Removed  int `json:"removed"`
 	// Kept counts the rows left in place, by why.
-	Kept map[Disposition]int
+	Kept map[Disposition]int `json:"kept,omitempty"`
 	// OldestKept is the retention time of the oldest row the latest attempt left in place;
 	// zero when it left none.
-	OldestKept time.Time
+	OldestKept time.Time `json:"oldest_kept,omitzero"`
 	// Exhausted is true when the latest attempt reached the end of the pass's candidates.
-	Exhausted bool
+	Exhausted bool `json:"exhausted"`
 }
 
 func (t *Tally) count(d Disposition, at time.Time) {
@@ -266,21 +267,21 @@ func (t *Tally) count(d Disposition, at time.Time) {
 // Receipt is the job's checkpoint: what the run did, per pass. It holds counts and times,
 // never a path, an account or a message.
 type Receipt struct {
-	RetentionDays, Limit, Examine int
-	// Attempts counts the attempts that contributed, and Now is the latest one's clock.
-	Attempts int
-	Now      time.Time
-	Passes   map[Pass]Tally
+	RetentionDays int `json:"retention_days"`
+	Limit         int `json:"limit"`
+	Examine       int `json:"examine"`
+	// Attempts counts the attempts that contributed, and Now fixes the window across retries.
+	Attempts int            `json:"attempts"`
+	Now      time.Time      `json:"now"`
+	Passes   map[Pass]Tally `json:"passes"`
 }
 
-// begin records one more attempt under cfg at now.
+// begin fixes the first attempt's window and policy.
 func (r *Receipt) begin(cfg Config, now time.Time) {
 	r.RetentionDays, r.Limit, r.Examine = cfg.Retention.Days(), cfg.Budget.Limit(), cfg.Budget.Examine()
-	r.Attempts++
+	r.Attempts = 1
 	r.Now = now.UTC()
-	if r.Passes == nil {
-		r.Passes = make(map[Pass]Tally)
-	}
+	r.Passes = make(map[Pass]Tally)
 }
 
 // add folds one attempt's tally of a pass into the receipt: counts add up, and the
@@ -299,72 +300,47 @@ func (r *Receipt) add(pass Pass, attempt Tally) {
 	r.Passes[pass] = total
 }
 
-type storedTally struct {
-	Examined   int            `json:"examined"`
-	Removed    int            `json:"removed"`
-	Kept       map[string]int `json:"kept,omitempty"`
-	OldestKept *time.Time     `json:"oldest_kept,omitempty"`
-	Exhausted  bool           `json:"exhausted"`
-}
-
-type storedReceipt struct {
-	RetentionDays int                    `json:"retention_days"`
-	Limit         int                    `json:"limit"`
-	Examine       int                    `json:"examine"`
-	Attempts      int                    `json:"attempts"`
-	Now           time.Time              `json:"now"`
-	Passes        map[string]storedTally `json:"passes"`
-}
-
-// Checkpoint encodes a receipt for Run.Save.
+// Checkpoint encodes a validated receipt for Run.Save.
 func Checkpoint(r Receipt) (json.RawMessage, error) {
-	if r.Attempts < 1 || r.RetentionDays < rules.Floor {
+	if !r.valid() {
 		return nil, ErrInvalid
 	}
-	out := storedReceipt{
-		RetentionDays: r.RetentionDays, Limit: r.Limit, Examine: r.Examine, Attempts: r.Attempts, Now: r.Now,
-		Passes: make(map[string]storedTally, len(r.Passes)),
-	}
-	for pass, tally := range r.Passes {
-		row := storedTally{Examined: tally.Examined, Removed: tally.Removed, Exhausted: tally.Exhausted}
-		if !tally.OldestKept.IsZero() {
-			oldest := tally.OldestKept.UTC()
-			row.OldestKept = &oldest
-		}
-		for d, n := range tally.Kept {
-			if row.Kept == nil {
-				row.Kept = make(map[string]int)
-			}
-			row.Kept[string(d)] = n
-		}
-		out.Passes[string(pass)] = row
-	}
-	return json.Marshal(out)
+	return json.Marshal(r)
 }
 
-// Stored returns the receipt a checkpoint holds. ok is false for a job that has saved
-// nothing yet and for a checkpoint that is not a receipt of at least one attempt.
+// Stored returns a receipt only when every count can safely bound the next scan.
 func Stored(checkpoint json.RawMessage) (Receipt, bool) {
-	var in storedReceipt
-	if json.Unmarshal(checkpoint, &in) != nil || in.Attempts < 1 || in.RetentionDays < rules.Floor {
+	var r Receipt
+	if json.Unmarshal(checkpoint, &r) != nil || !r.valid() {
 		return Receipt{}, false
 	}
-	r := Receipt{
-		RetentionDays: in.RetentionDays, Limit: in.Limit, Examine: in.Examine, Attempts: in.Attempts, Now: in.Now,
-		Passes: make(map[Pass]Tally, len(in.Passes)),
-	}
-	for pass, row := range in.Passes {
-		tally := Tally{Examined: row.Examined, Removed: row.Removed, Exhausted: row.Exhausted}
-		if row.OldestKept != nil {
-			tally.OldestKept = *row.OldestKept
-		}
-		for d, n := range row.Kept {
-			if tally.Kept == nil {
-				tally.Kept = make(map[Disposition]int)
-			}
-			tally.Kept[Disposition(d)] = n
-		}
-		r.Passes[Pass(pass)] = tally
-	}
 	return r, true
+}
+
+func (r *Receipt) valid() bool {
+	if r.Attempts < 1 || r.Now.IsZero() || r.Passes == nil {
+		return false
+	}
+	if _, err := rules.NewRetention(r.RetentionDays); err != nil {
+		return false
+	}
+	if _, err := rules.NewBudget(r.Limit, r.Examine); err != nil {
+		return false
+	}
+	for pass, row := range r.Passes {
+		if !slices.Contains(Passes(), pass) || row.Removed < 0 || row.Removed > r.Limit || row.Examined > r.Examine || row.Examined < row.Removed {
+			return false
+		}
+		remaining := row.Examined - row.Removed
+		for d, n := range row.Kept {
+			if !slices.Contains(Dispositions(), d) || d == Removed || n < 0 || n > remaining {
+				return false
+			}
+			remaining -= n
+		}
+		if remaining != 0 {
+			return false
+		}
+	}
+	return true
 }

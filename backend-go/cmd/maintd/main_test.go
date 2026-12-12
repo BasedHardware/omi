@@ -101,6 +101,8 @@ func TestMessagingCleanupConfiguration(t *testing.T) {
 		"production with its named database":                 {with(with(good, keyFirestoreProject, prodProject), keyFirestoreDatabase, "omi-uc1"), true, 30},
 		"a named database outside production is refused":     {with(good, keyFirestoreDatabase, "omi-uc1"), false, 0},
 		"production with a misspelled database is refused":   {with(with(good, keyFirestoreProject, prodProject), keyFirestoreDatabase, "omi-uc2"), false, 0},
+		"overflowing timeout":                                {with(good, keyTimeoutSeconds, "18446744074"), false, 0},
+		"overflowing retention":                              {with(good, keyMessagingRetention, "106752"), false, 0},
 		"a timeout of zero is refused":                       {with(good, keyTimeoutSeconds, "0"), false, 0},
 		"a timeout longer than an hour is refused":           {with(good, keyTimeoutSeconds, "3601"), false, 0},
 		"a timeout under the platform's ten minutes is kept": {with(good, keyTimeoutSeconds, "300"), true, 30},

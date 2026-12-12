@@ -118,3 +118,18 @@ The floor is held at three layers: the rule, the vector that records Python refu
   `parity/corpus/scheduled-jobs/` or `cmd/parityd` mount for this unit.
 - **Production.** Index availability (the four indexes in `DESIGN.md`), real row shapes and volume, and timing under the Cloud Run timeout are not measured. The emulator needs no index.
 - **The emulator is not Firestore.** Ordering and cursor behaviour of the scans were tested only there.
+
+## B5 regression coverage
+
+The manifest sources match the recording at main revision `b02d9b1cba`.
+The replay still reports 23 matches and the five departures listed above.
+
+- `TestFirstPageRetryKeepsOriginalWindow` and `TestRetrySharesRemovalAndExaminationBudgets`
+  exercise clock movement and partial failures on queue workers.
+- `TestCorruptPassCountsCannotResetOrExpandBudget` rejects invalid checkpoint data.
+- `TestStaleDeletesRespectCurrentOwnerExpiryAndInboxState` covers renewed, replaced,
+  misaddressed and already deleted rows.
+- `TestGroupCursorSurvivesDeletedAnchorAndTiedTimes` pages both collection groups.
+- `TestPurgeKeepsDeliveryClaimedAfterMark` protects a late running delivery.
+- `TestRetentionCannotWrapIntoTheFuture` and the command configuration table cover
+  arithmetic overflow before store access.

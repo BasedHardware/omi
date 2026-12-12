@@ -62,13 +62,13 @@ One unit is one hourly run. `P, I, B, W` are the rows each pass removes (each at
 
 | | Python today | Go |
 | --- | --- | --- |
-| Firestore reads | `max(1,P) + max(1,I) + 2I + S + max(1,B) + max(1,W)` (query rows, one identity read and one running-row read per identity, the recursive-delete listing) | the same, plus `P + W` deletion-marker reads (one per fenced write), plus one identity re-read per subtree page. Rows examined but kept cost one read each in both runtimes. |
+| Firestore reads | `max(1,P) + max(1,I) + 2I + S + max(1,B) + max(1,W)` (query rows, one identity read and one running-row read per identity, the recursive-delete listing) | the same, plus `P + W` deletion-marker reads (one per fenced write), plus one proof or waitlist re-read per fenced candidate, identity and running checks per purge page, and two point reads per inbox delete. Rows kept after transactional revalidation incur the same checks. |
 | Firestore deletes | `2P + I + S + B + W` | the same |
 | Firestore writes | `I` (the mark) | `I` |
-| Postgres | none | one job row per tick, 4 checkpoint saves, lease heartbeats |
+| Postgres | none | one job row per tick, an initial window save and 4 pass checkpoints, lease heartbeats |
 | Paid calls | none | none |
 
-At the configured bound (100 per pass) the added fence reads are at most 200 per run, 4,800 a day. The Go scans page past kept rows up to `10 x limit` examined per pass (see Departure MM-D4), so a pass costs at most 1,000 candidate reads where Python stops at 100.
+At 100 removals per pass with no kept rows, proofs and waitlist add up to 200 fence reads and 200 candidate re-reads. Kept rows and transaction retries can increase these counts. The Go scans page past kept rows up to `10 x limit` examined per pass (see Departure MM-D4), so an uninterrupted default pass reads at most 1,000 candidates where Python stops at 100.
 
 ## The production number that would prove it
 
@@ -81,14 +81,14 @@ At the configured bound (100 per pass) the added fence reads are at most 200 per
 | Implicit in Python | Why it is safe, or what makes it explicit in Go |
 | --- | --- |
 | **Retention default 30 and floor 7 read from env at run time** (`maintenance.py:24-26`); `cleanup` itself accepts any value (`messaging.py:842`), so only the entry point holds the floor. | `rules.NewRetention(days)` is the only constructor of a `Retention`; it refuses a value below `rules.Floor` (7). The service takes a `Retention`, so no caller can reach a cutoff with an unchecked number. `maintd` parses the env once in `config.go` (D10) and exits before admitting a job when it is invalid. The receipt records the days used. |
-| **`now` is the job container's wall clock; row timestamps were written by other processes' wall clocks** (`datetime.now` at `messaging.py:89,335,469`). | The handler reads `clock.Clock` once per attempt and passes `now` down as a value. Skew is safe by the floor: three of four classes compare against a cutoff at least 7 days old, so seconds of skew cannot delete live data. For proofs (10-minute life) skew only moves the moment an already-expiring proof is removed; `consume` applies its own clock (`messaging.py:172`). The boundary is inclusive (`<=`) in both runtimes and is pinned by vectors. |
+| **`now` is the job container's wall clock; row timestamps were written by other processes' wall clocks** (`datetime.now` at `messaging.py:89,335,469`). | The handler saves the first clock reading before writes. Retries use that same window and the remaining checkpointed budget. Identities and inbox rows use the retention cutoff. Waitlist entries and proofs depend directly on wall-clock expiry, so positive skew can expire either early. For proofs, `consume` applies its own clock (`messaging.py:172`). The boundary is inclusive (`<=`) in both runtimes and is pinned by vectors. |
 | **Query order.** No `order_by`; Firestore returns rows in index order, which for an inequality on one field is that field ascending, then document name. "Oldest first" is a property of the planner. | Every scan states `OrderBy(<retention field>), OrderBy(__name__)` and resumes from an explicit cursor. Oldest-first is in the code and in the receipt (`oldest_kept`). |
 | **Batch size 100 per pass** is a default argument (`messaging.py:842`) the entry point never overrides. A kept row at the head of the order uses a slot on every run. | `Config.Limit` (removals per pass, default 100) and `Config.Examine` (rows examined per pass, default `10 x Limit`) are typed config, validated at start-up, recorded in the receipt. See MM-D4. |
 | **Pass order** proofs, identities, inbox, waitlist is statement order; an exception in one pass skips the later ones until the next run. | The passes are the kind's declared steps. The checkpoint saves after each pass; a retry resumes at the failed pass, so one failing pass does not starve the others within the attempt budget, and the receipt shows which pass a run stopped at. |
 | **`--prepare-launch` mode** shares the entry point and guards itself with `channel_enabled`, read from the job container's own env (`messaging.py:813-816`), which `maintenance-job.json` does not set. | Not ported (Subtract list). `maintd messaging-cleanup` has one mode. |
 | **Exclusion between runs is a runbook sentence** ("operators must not start overlapping manual executions", `backend/docs/runbooks/messaging-channels.md:684-685`) plus Cloud Run `parallelism: 1` within one execution. | One job row per tick and an ordered lane (`OrderKey`) per kind: the queue runs one `messaging_cleanup` job at a time, under a fencing token. |
 | **Purge is two steps with process-local memory between them**: the transaction's `True` return is the only record that this process should now delete the subtree (`messaging.py:875-876`). | The durable record is `cleanup_pending: true` on the identity. Every delete page re-reads the identity in its transaction and stops unless that field is still true, so a resumed or superseded worker acts on the stored fact, not on memory. |
-| **Proof documents never change after creation** (created by `mint`, deleted by `consume`); the cleanup deletes on the query snapshot without re-reading. | Kept, and stated: proof ids are hashes of 100+ bit secrets and are never reused, and an expired proof cannot be consumed (`messaging.py:172`), so a stale read cannot delete a live proof. The owner's deletion state is the one fact that can change, and the fence reads it in the delete's transaction. |
+| **Proof documents never change after creation** (created by `mint`, deleted by `consume`); the cleanup deletes on the query snapshot without re-reading. | The fence transaction reads the current proof and verifies its owner and expiry before deleting the pair. A missing proof counts as gone. |
 | **Failure reason is derived from the exception class name** (`maintenance.py:35-44`). | Closed causes declared by the kind (`messaging_cleanup_*`), mapped from typed `docstore` errors with `errors.Is`/`errors.As`. |
 | Process-local caches, globals, background threads | None in either runtime: one synchronous pass, no thread outlives it. |
 
@@ -98,7 +98,7 @@ At the configured bound (100 per pass) the added fence reads are at most 200 per
 
 | Step where the process dies, or actors interleave | Durable at that point | Who finishes | What a retry sees | What a concurrent account deletion sees |
 | --- | --- | --- | --- | --- |
-| **The job dies mid-cleanup**, between two row deletes of any pass | Rows already deleted are gone; the rest are untouched; the job row is leased with the last saved step | The Cloud Run retry (`maxRetries` 1) or the next tick: the lease lapses, the next `maintd` claims the same row and re-enters `Work` at the saved step | The same queries over what remains. Eligibility is a function of stored fields and `now`, so the next run is correct with no memory of the dead one. The receipt adds the retry's counts to the checkpointed ones. | Unaffected: each fenced delete is its own transaction |
+| **The job dies mid-cleanup**, between two row deletes of any pass | Rows already deleted are gone; the rest are untouched; the job row is leased with the last saved step | The Cloud Run retry (`maxRetries` 1) or the next tick: the lease lapses, the next `maintd` claims the same row and re-enters `Work` at the saved step | The same queries over what remains. Eligibility is a function of stored fields and `now`, so the next run is correct with no memory of the dead one. A hard stop between Firestore commit and Postgres save can undercount deletes and leave extra budget on retry. Deleted rows no longer match. Only checkpointed counts carry over. | Unaffected: each fenced delete is its own transaction |
 | Dies after `cleanup_pending: true` commits, before the subtree is deleted | The identity is marked; `enqueue` and `consume` refuse it (`messaging.py:183,344`) | The next attempt: the identity still matches the candidate query (inactive, old `last_inbound_at`), the purge re-validates and continues deleting | A marked identity is purged like an unmarked one (vector `mm-16`). Until then inbound messages for that sender are refused, as in Python. | The identity has no `uid` (that is what makes it eligible), so no account owns it |
 | Dies mid-subtree: some children deleted, the identity document still there | Marked identity, partial children | Same as above | Remaining children, then the document. The document is deleted last, in a transaction that requires `cleanup_pending` and no remaining children, so there is never a live identity with a half-deleted inbox. | none |
 | **Two runs overlap** (Scheduler retry, Cloud Run retry racing a slow first attempt, a manual execution) | One job row per tick; a second tick's row sits behind the first in the kind's lane | The queue: one lease holder at a time; a takeover issues a larger token | The second `maintd` finds the row leased or done and waits for its outcome; it does not run a second sweep | n/a |
@@ -185,4 +185,28 @@ Proofs and waitlist use `docstore.Fenced`. All four passes run through the real
 
 Oracle (named by the brief; details in `ORACLE.md`): table tests for `rules`; store-level vector parity (`internal/adapters/messagingstore/testdata/cleanup_vectors.json`, at least 12 scenarios, `then` recorded only by running Python's `MessagingStore.cleanup` on the Firestore emulator with a fixed clock, replayed by a Go test on the emulator); a two-runner test on real workers; one recorded mutation run (drop the floor).
 
-ETA: 9 hours (DESIGN 1, inventory 2, rules 0.5, family and queue tests 1.5, adapter and vectors 2.5, maintd 0.5, documents and checks 1).
+## Retry and transaction review at `origin/main` b02d9b1cba
+
+The scheduler invokes only the maintenance command. The router reads availability and
+hands inbound events to the gateway. The two Python sources in the manifest and
+`backend/routers/messaging.py` are unchanged since the recorded oracle.
+
+- Python overwrites waitlist entries at a stable path. The Go fence transaction validates
+  the path owner and reads the current expiry before deleting.
+- Python `_claim` can change a pending row to running after the mark. Every purge page
+  checks eligibility and the one-row running query again. A blocked purge retains its
+  mark and evidence for a later sweep.
+- Python `enqueue` writes the identity in the transaction creating a replacement inbox
+  row. The inbox delete reads that root in `InTree` before a strongly consistent
+  `ReadGlobal` of the exact child. The child read is outside the transaction snapshot.
+  Safety relies on completed rows being immutable and replacement writers updating the
+  root. A future writer bypassing that protocol requires a transactional child read.
+- Missing, inconsistent or policy-mismatched resume data stops the job. Row paths never
+  enter the checkpoint. A retry starts the failed pass at its head, so kept rows can
+  consume examination budget again. Remaining rows stay eligible for subsequent ticks.
+- Candidate pages are bounded by 500, purge pages by 200 existing documents, and running
+  probes by one. The shared tree walker lists collection IDs outside the transaction
+  and can visit missing parents. Its metadata work and total pages per tree have no
+  fixed per-tick cap. See [platform request](requests/tree-reads.md).
+- Retention above 106751 days fails configuration because a larger whole-day duration
+  would overflow. Python supports a wider range of dates.

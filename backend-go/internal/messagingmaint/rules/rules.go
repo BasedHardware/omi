@@ -20,7 +20,9 @@ const (
 	// DefaultDays is the retention when none is configured.
 	DefaultDays = 30
 
-	day = 24 * time.Hour
+	// MaxDays is the largest whole-day interval that fits in time.Duration.
+	MaxDays = int((1<<63 - 1) / day)
+	day     = 24 * time.Hour
 )
 
 // Errors a caller can match with errors.Is.
@@ -42,6 +44,9 @@ type Retention struct{ days int }
 func NewRetention(days int) (Retention, error) {
 	if days < Floor {
 		return Retention{}, fmt.Errorf("%w: %d", ErrBelowFloor, days)
+	}
+	if days > MaxDays {
+		return Retention{}, fmt.Errorf("messaging retention exceeds %d days", MaxDays)
 	}
 	return Retention{days: days}, nil
 }
@@ -164,6 +169,9 @@ func Identity(f IdentityFacts, cutoff time.Time) Verdict {
 
 // StatusDone is the stored status of a completed inbox row.
 const StatusDone = "done"
+
+// StatusRunning protects delivery evidence from an identity purge.
+const StatusRunning = "running"
 
 // InboxFacts is what the store knows about one inbox row found by the collection-group
 // query.

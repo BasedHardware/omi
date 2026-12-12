@@ -70,7 +70,7 @@ func readStores(lookup lookupEnv) (stores, error) {
 	s.timeout = defaultTimeout
 	if raw, set := lookup(keyTimeoutSeconds); set {
 		seconds, parseErr := strconv.Atoi(strings.TrimSpace(raw))
-		if parseErr != nil || seconds < 1 || time.Duration(seconds)*time.Second > maxTimeout {
+		if parseErr != nil || seconds < 1 || seconds > int(maxTimeout/time.Second) {
 			return stores{}, configError(keyTimeoutSeconds + " must be between 1 and 3600")
 		}
 		s.timeout = time.Duration(seconds) * time.Second

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint"
+	"github.com/BasedHardware/omi/backend-go/internal/messagingmaint/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
@@ -49,6 +50,7 @@ const (
 func Causes() []queue.Cause { return []queue.Cause{CauseUnavailable, CauseRejected} }
 
 type documents interface {
+	ReadGlobal(context.Context, docstore.Ref, any) (bool, error)
 	ScanCollection(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
 	ScanGroup(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
 	Fenced(context.Context, docstore.Live, string, func(*docstore.Tx) error) error
@@ -74,7 +76,7 @@ func (s Store) Candidates(ctx context.Context, g queue.Guarded, q messagingmaint
 		return nil, err
 	}
 	scan, group := scanFor(q)
-	if scan.Collection == "" {
+	if scan.Collection == "" || q.Limit < 1 || q.Limit > rules.MaxPage {
 		return nil, queue.Classify(docstore.ErrPath, queue.Fail(CauseRejected))
 	}
 	read := s.Docs.ScanCollection
@@ -113,7 +115,7 @@ func scanFor(q messagingmaint.Query) (docstore.GroupScan, bool) {
 	case messagingmaint.PassInbox:
 		scan.Collection, at, group = inboxCollection, fieldDoneAt, true
 		scan.Filters = []docstore.Filter{
-			{Field: fieldStatus, Operator: "==", Value: "done"},
+			{Field: fieldStatus, Operator: "==", Value: rules.StatusDone},
 			{Field: fieldDoneAt, Operator: "<=", Value: q.Cut.Cutoff},
 		}
 		scan.Fields = []string{fieldStatus, fieldDoneAt}
@@ -159,17 +161,24 @@ func (s Store) Remove(ctx context.Context, g queue.Guarded, c messagingmaint.Can
 	}
 	switch c.Pass {
 	case messagingmaint.PassProofs:
+		if c.Path != proofsCollection+"/"+lastSegment(c.Path) {
+			return messagingmaint.KeptForeign, nil
+		}
 		mirror, usable := docOf("users", c.Owner, proofsCollection, lastSegment(c.Path))
 		if !usable {
 			return messagingmaint.KeptMalformed, nil
 		}
-		return s.fencedDelete(ctx, c.Owner, ref, mirror)
+		return s.fencedDelete(ctx, c, cut, ref, mirror)
 	case messagingmaint.PassWaitlist:
-		return s.fencedDelete(ctx, c.Owner, ref)
+		_, owner := rules.Waitlist(rules.WaitlistFacts{Path: c.Path, ExpiresAt: c.At}, cut.Now)
+		if owner == "" || owner != c.Owner {
+			return messagingmaint.KeptForeign, nil
+		}
+		return s.fencedDelete(ctx, c, cut, ref)
 	case messagingmaint.PassIdentities:
 		return s.purge(ctx, g, ref, cut)
 	case messagingmaint.PassInbox:
-		return s.deleteInboxRow(ctx, c.Path, ref)
+		return s.deleteInboxRow(ctx, c.Path, ref, cut)
 	}
 	return messagingmaint.KeptForeign, nil
 }
@@ -177,12 +186,32 @@ func (s Store) Remove(ctx context.Context, g queue.Guarded, c messagingmaint.Can
 // fencedDelete deletes an account's documents in one transaction that first reads the
 // account's deletion marker. An account being deleted keeps its rows: the deletion removes
 // them itself.
-func (s Store) fencedDelete(ctx context.Context, owner string, refs ...docstore.Ref) (messagingmaint.Disposition, error) {
-	if owner == "" {
-		return messagingmaint.KeptMalformed, nil
-	}
-	err := s.Docs.Fenced(ctx, account(owner), owner, func(tx *docstore.Tx) error {
-		for _, ref := range refs {
+func (s Store) fencedDelete(ctx context.Context, c messagingmaint.Candidate, cut messagingmaint.Cut, ref docstore.Ref, mirrors ...docstore.Ref) (messagingmaint.Disposition, error) {
+	var result messagingmaint.Disposition
+	err := s.Docs.Fenced(ctx, account(c.Owner), c.Owner, func(tx *docstore.Tx) error {
+		var fields map[string]any
+		found, err := tx.Get(ref, &fields)
+		if err != nil {
+			return err
+		}
+		if !found {
+			result = messagingmaint.Gone
+			return nil
+		}
+		current := candidate(c.Pass, docstore.ScanRow{Path: c.Path, Fields: fields})
+		verdict, owner := messagingmaint.Decide(current, cut)
+		result = messagingmaint.FromVerdict(verdict)
+		if verdict != rules.Remove {
+			return nil
+		}
+		if owner != c.Owner {
+			result = messagingmaint.KeptForeign
+			return nil
+		}
+		if err := tx.Delete(ref); err != nil {
+			return err
+		}
+		for _, ref := range mirrors {
 			if deleteErr := tx.Delete(ref); deleteErr != nil {
 				return deleteErr
 			}
@@ -197,7 +226,7 @@ func (s Store) fencedDelete(ctx context.Context, owner string, refs ...docstore.
 	case err != nil:
 		return "", classify(err)
 	}
-	return messagingmaint.Removed, nil
+	return result, nil
 }
 
 // classify says what the queue should do about a failed call.

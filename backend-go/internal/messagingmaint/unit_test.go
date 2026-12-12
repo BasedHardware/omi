@@ -214,3 +214,17 @@ func TestStoredOnlyAcceptsAReceiptOfAnAttemptAboveTheFloor(t *testing.T) {
 		t.Error("a receipt below the floor must not be saved")
 	}
 }
+
+func TestCorruptPassCountsCannotResetOrExpandBudget(t *testing.T) {
+	t.Parallel()
+	for _, passes := range []string{
+		`{"bogus":{}}`, `{"proofs":{"removed":-1}}`, `{"proofs":{"removed":2,"examined":2}}`,
+		`{"proofs":{"examined":1}}`, `{"proofs":{"examined":1,"kept":{"bogus":1}}}`,
+		`{"proofs":{"examined":1,"kept":{"removed":1}}}`, `null`,
+	} {
+		raw := `{"retention_days":30,"limit":1,"examine":2,"attempts":1,"now":"2026-12-10T21:17:00Z","passes":` + passes + `}`
+		if _, ok := messagingmaint.Stored(json.RawMessage(raw)); ok {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

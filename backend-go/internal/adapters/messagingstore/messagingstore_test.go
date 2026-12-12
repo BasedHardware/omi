@@ -347,3 +347,70 @@ func TestAScanTheStoreRefusesIsClassifiedAsRejected(t *testing.T) {
 		t.Fatalf("Causes() = %v", messagingstore.Causes())
 	}
 }
+
+func TestStaleDeletesRespectCurrentOwnerExpiryAndInboxState(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	s := messagingstore.Store{Docs: b.Store}
+	const owner = "uid-test-a"
+	const wait = "users/uid-test-a/channel_waitlist/imessage"
+	const inbox = "channel_identities/id/inbox/row"
+	seedProof(t, b, "proof", owner, now)
+	seed(t, b, wait, map[string]any{"expires_at": now})
+	seedRow(t, b, "id", "row", "done", map[string]any{"done_at": cutoff})
+	proof := page(t, s, messagingmaint.PassProofs, messagingmaint.Cursor{}, 1)[0]
+	entry := page(t, s, messagingmaint.PassWaitlist, messagingmaint.Cursor{}, 1)[0]
+	entry.Owner = owner
+	row := page(t, s, messagingmaint.PassInbox, messagingmaint.Cursor{}, 1)[0]
+	check := func(c messagingmaint.Candidate, want messagingmaint.Disposition) {
+		t.Helper()
+		if got, err := s.Remove(t.Context(), guard(t), c, cut); err != nil || got != want {
+			t.Fatalf("%s: %s, %v, want %s", c.Path, got, err, want)
+		}
+	}
+	wrong := entry
+	wrong.Owner = "uid-test-b"
+	check(wrong, messagingmaint.KeptForeign)
+	wrong = proof
+	wrong.Path = wait
+	check(wrong, messagingmaint.KeptForeign)
+	seedProof(t, b, "proof", "uid-test-b", now)
+	seed(t, b, wait, map[string]any{"expires_at": now.Add(time.Hour)})
+	seedRow(t, b, "id", "row", "pending", nil)
+	check(proof, messagingmaint.KeptForeign)
+	check(entry, messagingmaint.KeptRecent)
+	check(row, messagingmaint.KeptRecent)
+	for _, path := range []string{proof.Path, "users/uid-test-a/channel_link_proofs/proof", "users/uid-test-b/channel_link_proofs/proof", wait, inbox} {
+		if !b.Exists(t, path) {
+			t.Errorf("stale delete removed %s", path)
+		}
+	}
+	seedProof(t, b, "proof", owner, now)
+	seed(t, b, wait, map[string]any{"expires_at": now})
+	seedRow(t, b, "id", "row", "done", map[string]any{"done_at": cutoff})
+	for _, c := range []messagingmaint.Candidate{proof, entry, row} {
+		check(c, messagingmaint.Removed)
+		check(c, messagingmaint.Gone)
+	}
+}
+
+func TestGroupCursorSurvivesDeletedAnchorAndTiedTimes(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	s := messagingstore.Store{Docs: b.Store}
+	for _, id := range []string{"b", "a"} {
+		seedRow(t, b, id, "row", "done", map[string]any{"done_at": cutoff})
+		seed(t, b, "users/"+id+"/channel_waitlist/same", map[string]any{"expires_at": now})
+	}
+	for _, pass := range []messagingmaint.Pass{messagingmaint.PassInbox, messagingmaint.PassWaitlist} {
+		first := page(t, s, pass, messagingmaint.Cursor{}, 1)[0]
+		_, first.Owner = messagingmaint.Decide(first, cut)
+		if got, err := s.Remove(t.Context(), guard(t), first, cut); err != nil || got != messagingmaint.Removed {
+			t.Fatalf("remove anchor: %s, %v", got, err)
+		}
+		next := page(t, s, pass, messagingmaint.Cursor{At: first.At, Path: first.Path}, 1)
+		if len(next) != 1 || next[0].Path <= first.Path || !next[0].At.Equal(first.At) {
+			t.Fatalf("%s after %s: %v", pass, first.Path, next)
+		}
+	}
+}

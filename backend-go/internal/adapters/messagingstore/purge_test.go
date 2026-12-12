@@ -167,3 +167,29 @@ func TestPurgeRetryAfterAnUncommittedPage(t *testing.T) {
 		t.Fatalf("documents left = %v", left)
 	}
 }
+
+func TestPurgeKeepsDeliveryClaimedAfterMark(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	c := identityOf("sender")
+	seedIdentity(t, b, "sender", cutoff, nil)
+	seedRow(t, b, "sender", "message", "pending", nil)
+	calls := 0
+	s := messagingstore.Store{Docs: treeProbe{Store: b.Store, before: func() error {
+		calls++
+		if calls == 2 {
+			seedRow(t, b, "sender", "message", "running", nil)
+		}
+		return nil
+	}}}
+	if got, err := s.Remove(t.Context(), guard(t), c, cut); err != nil || got != messagingmaint.KeptRunning {
+		t.Fatalf("purge: %s, %v", got, err)
+	}
+	if !b.Exists(t, c.Path) || !b.Exists(t, c.Path+"/inbox/message") {
+		t.Fatal("lost reconciliation evidence")
+	}
+	seedRow(t, b, "sender", "message", "done", map[string]any{"done_at": now})
+	if got, err := s.Remove(t.Context(), guard(t), c, cut); err != nil || got != messagingmaint.Removed {
+		t.Fatalf("resume: %s, %v", got, err)
+	}
+}
