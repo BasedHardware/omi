@@ -7,7 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestHomeWriteTracksContentInvalidation(t *testing.T) {
@@ -44,7 +44,7 @@ func TestHomeStagesFirestoreVersionWithFirstSummaryReceipt(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
 	ref := Ref{Owner: "owner", ID: "capture"}
-	guard := queue.GuardedForTest(t, ref.Owner, "job")
+	guard := queuetest.Guarded(t, ref.Owner, "job")
 	path, err := docstore.Doc("users", ref.Owner, "conversations", ref.ID)
 	if err != nil {
 		t.Fatal(err)

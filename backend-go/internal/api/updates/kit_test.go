@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates"
 	"github.com/BasedHardware/omi/backend-go/internal/api/updates/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -160,7 +161,7 @@ func serveOn(ctx context.Context, t *testing.T, unit apix.Unit, r request) respo
 		if route.Method != r.method || route.Pattern != r.pattern {
 			continue
 		}
-		call := apix.CallForTest(t, apix.TestCall{
+		call := apixtest.NewCall(t.Context(), t, apixtest.Spec{
 			Principal: apix.Principal{Class: apix.AuthNone}, AudienceUID: r.uid,
 			Unit: unit.Name, Method: r.method, Pattern: r.pattern,
 		})

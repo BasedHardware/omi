@@ -12,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/internal/testguard"
 )
 
 const (
@@ -114,4 +115,16 @@ func (h *Harness) Until(key, what string, done func(queue.Job) bool) queue.Job {
 		case <-time.After(poll):
 		}
 	}
+}
+
+// Guarded returns a live guard until the test ends.
+func Guarded(tb testing.TB, tenant, key string) queue.Guarded {
+	tb.Helper()
+	return queue.GuardedForTest(testguard.New(tb.Cleanup), tenant, key)
+}
+
+// Admitting returns a live admission until the test ends.
+func Admitting(tb testing.TB, tenant string) queue.Admitting {
+	tb.Helper()
+	return queue.AdmittingForTest(testguard.New(tb.Cleanup), tenant)
 }
