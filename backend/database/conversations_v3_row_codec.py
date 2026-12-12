@@ -133,9 +133,13 @@ def guard_staged(data, path):
     The error is Firestore's ``InvalidArgument`` with its document-size message naming the document, so the caller
     parks exactly as on a real rejection.
     """
+    guard_sizes(*staged_sizes(data, path), path)
+
+
+def guard_sizes(field, document, path):
+    """Apply the same refusal to a staged payload or its already measured inline sizes."""
     from google.api_core.exceptions import InvalidArgument
 
-    field, document = staged_sizes(data, path)
     if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
         name = f'projects/-/databases/(default)/documents/{path}'  # Firestore's own message, which callers parse
         raise InvalidArgument(

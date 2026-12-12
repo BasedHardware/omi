@@ -5,7 +5,8 @@ back every line's speaker placement; a codec fault is retried once and never cac
 limits or losing evidence plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published
 row (``pinned``). Only bytes that pass are carried (``CHECKED_ENCODING``). A published row whose rebuild still
 passes a hard limit is not kept at its stored extent: an unlocked one is cut by main's budget, as main would cut it; a
-locked one is refused by ``guard_staged`` before it is sent and the pass parks, as on main.
+locked one can publish as multipart when admitted. If that first conversion cannot fit, the original
+document-size refusal still identifies the row for quarantine.
 """
 
 import logging
@@ -138,7 +139,8 @@ def check(uid, rows, existing, *, multipart=False):
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
-        row.pop(transcript_multipart.INLINE_OVERFLOW, None)
+        row.pop(transcript_multipart.EVIDENCE_OVERFLOW, None)
+        row.pop(transcript_multipart.DOCUMENT_OVERFLOW, None)
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
@@ -146,10 +148,17 @@ def check(uid, rows, existing, *, multipart=False):
         chosen, expected = row.pop(CHOICE, None) or ((), set())
         encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
         locked = prior is not None and not planner.is_unlocked(prior)
-        # A locked row cannot be recut. Carry the measured overflow to prepare_write even when
-        # the transcript alone fits inline and every speaker placement survived.
-        if multipart and not failed and (not kept or (locked and document > HARD_DOCUMENT_LIMIT)):
-            row[transcript_multipart.INLINE_OVERFLOW] = True
+        if multipart and not failed:
+            if not kept:
+                row[transcript_multipart.EVIDENCE_OVERFLOW] = True
+            elif (
+                locked
+                and document > HARD_DOCUMENT_LIMIT
+                and not transcript_multipart.should_partition(row, prior, encoded)
+            ):
+                # Only a first conversion triggered by the whole document needs the original refusal
+                # if the split fails. Existing multipart and evidence-driven writes keep their own gates.
+                row[transcript_multipart.DOCUMENT_OVERFLOW] = (field, document)
         if multipart and encoded is not None and transcript_multipart.should_partition(row, prior, encoded):
             # Part encoding verifies placement before commit. Inline rows
             # still use the ordinary readback and fallback below.

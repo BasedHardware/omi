@@ -5,9 +5,11 @@ import random
 
 import pytest
 
-from database import transcript_multipart
+from database import conversations, conversations_v3, conversations_v3_leases, transcript_multipart
+from database.conversations import _prepare_conversation_for_write as real_prepare
 from database.conversations_v3_row_codec import CHECKED_ENCODING, HARD_DOCUMENT_LIMIT
-from utils.conversations.v3 import size_check
+from tests.unit.test_conversations_v3_claim_growth import UID, owners_import, path, strict  # noqa: F401
+from utils.conversations.v3 import Conflict, UnlockedPage, service, size_check
 from utils.firestore_document_size import estimate_firestore_document_bytes
 
 
@@ -58,3 +60,40 @@ def test_document_size_does_not_bypass_existing_inline_rules(monkeypatch, case):
     _, hard = size_check.check('synthetic', [row], existing, multipart=True)
     assert hard == (set() if case == 'at_limit' else {'card'})
     assert not transcript_multipart.should_partition(row, existing.get('card'), encoded)
+
+
+@pytest.mark.parametrize('segments', [1, 192], ids=['single_part', 'parent_still_too_large'])
+def test_unusable_first_conversion_preserves_size_quarantine(strict, monkeypatch, segments):
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all')
+    monkeypatch.setattr(conversations, '_prepare_conversation_for_write', real_prepare)
+    # StrictFirestore references use tuple paths where the SDK supplies a slash-separated string.
+    monkeypatch.setattr(
+        conversations_v3,
+        'estimate_firestore_document_bytes',
+        lambda data, parts: estimate_firestore_document_bytes(data, '/'.join(parts)),
+    )
+    token = conversations_v3_leases.acquire(UID, 'builder', firestore_client=strict)
+    prior = {'id': 'card', 'status': 'completed', 'v3_derived': True, 'v3_recording_ids': ['source']}
+    strict.rows[path('card')] = prior.copy()
+    strict.rows[path('source')] = {'id': 'source', 'recording': True, 'v3_pending': True, 'status': 'completed'}
+    recordings = {'source': {**strict.rows[path('source')], '_v3_revision': 1}}
+    existing = {'card': {**prior, '_v3_revision': 1}}
+    rng = random.Random(7)
+    row = {
+        **prior,
+        'metadata': 'm' * (950 * 1024),
+        'transcript_segments': [
+            {'id': str(i), 'start': i, 'end': i + 1, 'text': rng.randbytes(120_000 // segments).hex()}
+            for i in range(segments)
+        ],
+    }
+    size_check.check(UID, [row], existing, multipart=True)
+    with pytest.raises(Conflict, match='document_too_large') as caught:
+        service._commit(UID, token, recordings, existing, [row], [])
+    assert caught.value.size_commit == (recordings, existing, [row])
+    assert service.size_error_document(caught.value.__cause__) == 'card'
+    page = UnlockedPage(seeds=(1, 0), pending_ids=('source',))
+    assert service._quarantine_park(caught.value, 1, page) == {'quarantine': ('source',)}
+    assert strict.rows[path('card')] == prior
+    assert strict.rows[path('source')]['v3_pending']
