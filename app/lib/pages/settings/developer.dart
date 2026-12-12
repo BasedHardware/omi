@@ -13,6 +13,7 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/settings/developer_firmware_flash_page.dart';
 import 'package:omi/pages/settings/developer_mcp_section.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/speechsign/speechsign_webview_page.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/pages/settings/widgets/developer_api_keys_section.dart';
 import 'package:omi/providers/developer_mode_provider.dart';
@@ -314,6 +315,12 @@ class _DeveloperSettingsPageState extends State<_DeveloperSettingsPageView> {
           // On for an account the flag admits, whatever is saved here.
           value: ExperimentalDesign.manual || ExperimentalDesign.byFlag,
           onChanged: ExperimentalDesign.byFlag ? null : (v) => setState(() => ExperimentalDesign.manual = v),
+        ),
+        OmiSettingsRow(
+          leading: const FaIcon(FontAwesomeIcons.hands),
+          title: 'SpeechSign (Preview)',
+          subtitle: 'Open SpeechSign sign-language avatar webview',
+          onTap: () => routeToPage(context, const SpeechSignWebViewPage()),
         ),
       ],
     );
