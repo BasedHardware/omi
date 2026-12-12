@@ -8,14 +8,14 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestTombstonePreventsCaptureBinding(t *testing.T) {
 	t.Parallel()
 	store, bench, req := setup(t)
 	put(t, bench, "users/"+req.Ref.Owner+"/deleted_conversations/"+req.Ref.ID, document{"conversation_id": req.Ref.ID})
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req, decide)
 	if err != nil || intent.JobID != "" || bench.Exists(t, jobs+"/"+finalization.JobID(req.Ref, 1)) ||
 		read(t, bench, conversationPath)["status"] != "in_progress" {
 		t.Fatalf("admitted tombstoned conversation: %+v %v", intent, err)
@@ -25,7 +25,7 @@ func TestTombstonePreventsCaptureBinding(t *testing.T) {
 func TestTombstoneRetiresQuietWakeAndPreventsRearm(t *testing.T) {
 	t.Parallel()
 	store, bench, ref := quietFixture(t)
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	check, err := store.ArmQuiet(t.Context(), a, ref, 30, false)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestTombstoneFencesUnchangedInlineRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, bench, "users/"+req.Ref.Owner+"/deleted_conversations/"+req.Ref.ID, document{"conversation_id": req.Ref.ID})
-	err = store.CommitInlineSyncRevision(t.Context(), queue.AdmittingForTest(t, req.Ref.Owner), req.Ref, 0, snapshot.UpdateTime,
+	err = store.CommitInlineSyncRevision(t.Context(), queuetest.Admitting(t, req.Ref.Owner), req.Ref, 0, snapshot.UpdateTime,
 		[]json.RawMessage{json.RawMessage(`{"text":"late"}`)})
 	if !errors.Is(err, finalization.ErrStale) || read(t, bench, conversationPath)["transcript_segments"] != nil {
 		t.Fatalf("late transcript accepted: %v", err)
@@ -78,7 +78,7 @@ func TestMergeDeletionFencesAdmissionSealAndRollback(t *testing.T) {
 	t.Parallel()
 	store, bench, req := setup(t)
 	owner := req.Ref.Owner
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	base := "users/" + owner + "/conversations/"
 	put(t, bench, base+"a", document{"status": "completed"})
 	put(t, bench, base+"b", document{"status": "completed", "is_deleted": true})
