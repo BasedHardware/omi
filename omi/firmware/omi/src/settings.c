@@ -15,11 +15,13 @@ LOG_MODULE_REGISTER(app_settings, CONFIG_LOG_DEFAULT_LEVEL);
 /* Fail closed: muted until the omi subtree loads. A healthy load with no
  * stored value means a device that was never muted (3.0.24). */
 #define DEFAULT_MUTED 1
+#define DEFAULT_POWER_OFF_HOLD_MS 3000
 
 // In-memory cache for the settings
 static uint8_t dim_light_ratio = DEFAULT_DIM_LIGHT_RATIO;
 static uint8_t mic_gain = DEFAULT_MIC_GAIN;
 static uint8_t muted = DEFAULT_MUTED;
+static uint16_t power_off_hold_ms = DEFAULT_POWER_OFF_HOLD_MS;
 static bool muted_loaded;
 static struct rtc_time rtc_timestamp = {0};
 static uint64_t rtc_epoch = 0;
@@ -60,6 +62,21 @@ static int settings_set(const char *name, size_t len, settings_read_cb read_cb, 
             return 0;
         }
         return rc;
+    }
+
+    if (settings_name_steq(name, "power_off_hold_ms", &next) && !next) {
+        uint16_t stored;
+        if (len != sizeof(stored)) {
+            return -EINVAL;
+        }
+        rc = read_cb(cb_arg, &stored, sizeof(stored));
+        if (rc != sizeof(stored)) {
+            return rc < 0 ? rc : -EIO;
+        }
+        /* A corrupt value must never leave the button without its default power-off. */
+        power_off_hold_ms = app_settings_power_off_hold_valid(stored) ? stored : DEFAULT_POWER_OFF_HOLD_MS;
+        LOG_INF("Loaded power_off_hold_ms: %u", power_off_hold_ms);
+        return 0;
     }
 
     if (settings_name_steq(name, "muted", &next) && !next) {
@@ -369,6 +386,34 @@ int app_settings_save_device_name(const char *name)
     device_name[sizeof(device_name) - 1] = '\0';
     LOG_INF("Saved device_name: %s", device_name);
     return 0;
+}
+
+bool app_settings_power_off_hold_valid(uint16_t hold_ms)
+{
+    return hold_ms == POWER_OFF_HOLD_DISABLED ||
+           (hold_ms >= POWER_OFF_HOLD_MIN_MS && hold_ms <= POWER_OFF_HOLD_MAX_MS);
+}
+
+int app_settings_save_power_off_hold_ms(uint16_t hold_ms)
+{
+    if (!app_settings_power_off_hold_valid(hold_ms)) {
+        LOG_WRN("Rejected power_off_hold_ms %u", hold_ms);
+        return -EINVAL;
+    }
+    int err = settings_save_one("omi/power_off_hold_ms", &hold_ms, sizeof(hold_ms));
+    if (err) {
+        /* Keep the old value: the app reads it back and can retry. */
+        LOG_ERR("Failed to save power_off_hold_ms (err %d)", err);
+        return err;
+    }
+    power_off_hold_ms = hold_ms;
+    LOG_INF("Saved power_off_hold_ms: %u", power_off_hold_ms);
+    return 0;
+}
+
+uint16_t app_settings_get_power_off_hold_ms(void)
+{
+    return power_off_hold_ms;
 }
 
 const char *app_settings_get_device_name(void)

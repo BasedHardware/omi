@@ -30,6 +30,17 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 
+static inline void sys_put_le16(uint16_t val, uint8_t dst[2])
+{
+    dst[0] = (uint8_t) (val & 0xFFU);
+    dst[1] = (uint8_t) (val >> 8);
+}
+
+static inline uint16_t sys_get_le16(const uint8_t src[2])
+{
+    return (uint16_t) (src[0] | (src[1] << 8));
+}
+
 static inline void sys_put_le32(uint32_t val, uint8_t dst[4])
 {
     dst[0] = (uint8_t) (val & 0xFFU);
@@ -68,6 +79,10 @@ static unsigned power_off_requests;
 static unsigned work_reschedules;
 static unsigned notify_count;
 static uint8_t last_notify_code;
+/* Every notified code, in order (issue #25872 adds press/release/power-off). */
+static uint8_t notify_log[128];
+/* Settings double for the configurable power-off hold (issue #25872). */
+static uint16_t stub_power_off_hold_ms = 3000;
 
 bool is_off;
 
@@ -195,6 +210,9 @@ int bt_gatt_notify(struct bt_conn *conn, const struct bt_gatt_attr *attr, const 
 {
     ARG_UNUSED(attr);
     CHECK(conn != NULL && data != NULL && len > 0);
+    if (notify_count < sizeof(notify_log)) {
+        notify_log[notify_count] = ((const uint8_t *) data)[0];
+    }
     notify_count++;
     last_notify_code = ((const uint8_t *) data)[0];
     return 0;
@@ -286,6 +304,25 @@ int app_sd_off(void)
     return 0;
 }
 
+bool app_settings_power_off_hold_valid(uint16_t hold_ms)
+{
+    return hold_ms == 0 || (hold_ms >= 2000 && hold_ms <= 9000);
+}
+
+uint16_t app_settings_get_power_off_hold_ms(void)
+{
+    return stub_power_off_hold_ms;
+}
+
+int app_settings_save_power_off_hold_ms(uint16_t hold_ms)
+{
+    if (!app_settings_power_off_hold_valid(hold_ms)) {
+        return -EINVAL;
+    }
+    stub_power_off_hold_ms = hold_ms;
+    return 0;
+}
+
 /* Compile production button.c verbatim against the doubles above. */
 #include "../omi/src/lib/core/button.c"
 
@@ -306,12 +343,28 @@ static void reset_env(int initial_pin, bool charging)
     work_reschedules = 0;
     notify_count = 0;
     last_notify_code = 0;
+    memset(notify_log, 0, sizeof(notify_log));
+    stub_power_off_hold_ms = 3000;
     button_work.scheduled = false;
     button_work.due_ms = -1;
     tap_work.scheduled = false;
     tap_work.due_ms = -1;
     test_conn.refs = 0;
 }
+
+/* The notified codes so far must be exactly `expected`, in order. */
+static void check_notify_log(const uint8_t *expected, unsigned n)
+{
+    CHECK(notify_count == n);
+    for (unsigned i = 0; i < n; i++) {
+        CHECK(notify_log[i] == expected[i]);
+    }
+}
+#define CHECK_NOTIFIED(...)                                                                                            \
+    do {                                                                                                               \
+        const uint8_t expected_[] = {__VA_ARGS__};                                                                     \
+        check_notify_log(expected_, sizeof(expected_));                                                                \
+    } while (0)
 
 static void step_poll(int64_t advance_ms)
 {
@@ -377,8 +430,8 @@ static void test_jammed_boot_hold_then_release_and_gestures(bool on_charger)
     for (int i = 0; i < 16; i++) {
         step_poll(BUTTON_CHECK_INTERVAL);
     }
-    CHECK(notify_count == 1);
-    CHECK(last_notify_code == SINGLE_TAP);
+    /* Issue #25872: raw press (4) and release (5) edges precede the gesture. */
+    CHECK_NOTIFIED(BUTTON_PRESS, BUTTON_RELEASE, SINGLE_TAP);
     CHECK(power_off_requests == 0);
 
     /* Gesture 2: double tap (80 ms press, 400 ms gap, 80 ms press, release). */
@@ -394,8 +447,14 @@ static void test_jammed_boot_hold_then_release_and_gestures(bool on_charger)
     step_poll(BUTTON_CHECK_INTERVAL);
     sim_btn_pin = 0;
     step_poll(BUTTON_CHECK_INTERVAL);
-    CHECK(notify_count == 2);
-    CHECK(last_notify_code == DOUBLE_TAP);
+    CHECK_NOTIFIED(BUTTON_PRESS,
+                   BUTTON_RELEASE,
+                   SINGLE_TAP,
+                   BUTTON_PRESS,
+                   BUTTON_RELEASE,
+                   BUTTON_PRESS,
+                   BUTTON_RELEASE,
+                   DOUBLE_TAP);
     CHECK(power_off_requests == 0);
 
     /* Gesture 3: medium hold (480 ms >= TAP_THRESHOLD) emits BUTTON_RELEASE on release. */
@@ -403,10 +462,12 @@ static void test_jammed_boot_hold_then_release_and_gestures(bool on_charger)
     for (int i = 0; i < 12; i++) {
         step_poll(BUTTON_CHECK_INTERVAL);
     }
-    CHECK(notify_count == 2);
+    CHECK(notify_count == 9);
+    CHECK(last_notify_code == BUTTON_PRESS);
     sim_btn_pin = 0;
     step_poll(BUTTON_CHECK_INTERVAL);
-    CHECK(notify_count == 3);
+    /* One release (5) for the hold: the gesture RELEASE no longer sends a second one. */
+    CHECK(notify_count == 10);
     CHECK(last_notify_code == BUTTON_RELEASE);
     CHECK(get_current_button_state() == GRACE);
     CHECK(power_off_requests == 0);
@@ -420,6 +481,10 @@ static void test_jammed_boot_hold_then_release_and_gestures(bool on_charger)
     }
     step_poll(BUTTON_CHECK_INTERVAL); /* +3000 ms */
     CHECK(power_off_requests == 1);
+    /* Power-off pending (6) goes out before the shutdown request. */
+    CHECK(notify_count == 12);
+    CHECK(notify_log[10] == BUTTON_PRESS);
+    CHECK(notify_log[11] == POWER_OFF_PENDING);
     CHECK(!button_work.scheduled);
     CHECK(test_conn.refs == 0);
 }
@@ -438,7 +503,69 @@ static void test_released_at_boot_long_press_works_immediately(void)
     }
     step_poll(BUTTON_CHECK_INTERVAL);
     CHECK(power_off_requests == 1);
+    CHECK_NOTIFIED(BUTTON_PRESS, POWER_OFF_PENDING);
     CHECK(test_conn.refs == 0);
+}
+
+/* Hold from release until the power-off request; returns the held time in ms. */
+static int64_t hold_until_power_off(int64_t limit_ms)
+{
+    sim_btn_pin = 1;
+    step_poll(BUTTON_CHECK_INTERVAL); /* t_enter */
+    int64_t held = 0;
+    while (power_off_requests == 0 && held < limit_ms) {
+        step_poll(BUTTON_CHECK_INTERVAL);
+        held += BUTTON_CHECK_INTERVAL;
+    }
+    return held;
+}
+
+/* Issue #25872: the app's power-off hold replaces the fixed 3 s. */
+static void test_configured_power_off_hold(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    CHECK(button_set_power_off_hold_ms(5000) == 0);
+    CHECK(hold_until_power_off(20000) == 5000);
+    CHECK_NOTIFIED(BUTTON_PRESS, POWER_OFF_PENDING);
+
+    /* Out-of-range values are rejected and leave the hold unchanged. */
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    CHECK(button_set_power_off_hold_ms(1000) == -EINVAL);
+    CHECK(button_set_power_off_hold_ms(9001) == -EINVAL);
+    CHECK(hold_until_power_off(20000) == 3000);
+}
+
+/* Issue #25872: disabling the configurable power-off keeps the 10 s fallback. */
+static void test_disabled_hold_keeps_forced_power_off(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    CHECK(button_set_power_off_hold_ms(0) == 0);
+    CHECK(hold_until_power_off(20000) == FORCED_POWER_OFF_TIME);
+    CHECK_NOTIFIED(BUTTON_PRESS, POWER_OFF_PENDING);
+}
+
+/* A setting written while idle applies to the very next press. */
+static void test_hold_change_applies_to_next_press(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    /* A 4 s hold at the default 3 s would power off; raise it to 6 s first. */
+    for (int i = 0; i < 5; i++) {
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+    CHECK(button_set_power_off_hold_ms(6000) == 0);
+    sim_btn_pin = 1;
+    for (int i = 0; i < 100; i++) { /* 4 s */
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+    CHECK(power_off_requests == 0);
+    sim_btn_pin = 0;
+    step_poll(BUTTON_CHECK_INTERVAL);
+    CHECK_NOTIFIED(BUTTON_PRESS, BUTTON_RELEASE);
+    CHECK(power_off_requests == 0);
 }
 
 int main(void)
@@ -447,6 +574,10 @@ int main(void)
     test_jammed_boot_hold_then_release_and_gestures(false);
     test_jammed_boot_hold_then_release_and_gestures(true);
     test_released_at_boot_long_press_works_immediately();
-    puts("button.c boot-held init, jammed hold (off/on charger), release and post-release gestures passed");
+    test_configured_power_off_hold();
+    test_disabled_hold_keeps_forced_power_off();
+    test_hold_change_applies_to_next_press();
+    puts("button.c boot-held init, jammed hold (off/on charger), release and post-release gestures, "
+         "press/release/power-off events and configurable power-off hold passed");
     return 0;
 }

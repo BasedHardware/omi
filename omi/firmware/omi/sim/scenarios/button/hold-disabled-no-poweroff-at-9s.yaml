@@ -1,0 +1,12 @@
+id: button/hold-disabled-no-poweroff-at-9s
+summary: Issue 25872. With the configurable power-off disabled (0), a 9.5 s hold does not power off.
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 0}
+  - {t: 5000, hold: 9500}
+end: 20000
+expect:
+  boot_count: 1
+  boots:
+    - {exit: stop, is_off: false, log: ["SIM: app writes power_off_hold_ms=0 (rc=0)"],
+       not_log: ["long press detected"]}

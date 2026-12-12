@@ -1,0 +1,12 @@
+id: button/press-release-events
+summary: Issue 25872. A tap notifies press (4) on the press edge and release (5) on the release edge, then the single tap.
+tags: [guard]
+initial: {connected: true}
+timeline:
+  - {t: 5000, tap: [120]}
+end: 9000
+expect:
+  boots:
+    - {exit: stop, is_off: false,
+       log: ["button event: press", "button event: release", "single tap detected", "SIM: GATT notify"],
+       not_log: ["power-off pending", "long press detected"]}

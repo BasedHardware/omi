@@ -1,0 +1,14 @@
+id: button/hold-config-out-of-range-rejected
+summary: Issue 25872. An out-of-range power-off hold (1 s) is rejected and the 3 s default still powers off.
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 1000}
+  - {t: 5000, hold: 3500}
+end: 30000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, is_off: true, log: ["SIM: app writes power_off_hold_ms=1000 (rc=-22)", "long press detected"],
+       not_log: ["Saved power_off_hold_ms"]}
+  invariants: [poweroff-waits-release]

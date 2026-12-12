@@ -1,0 +1,14 @@
+id: button/hold-config-5000ms-powers-off-at-5s
+summary: Issue 25872. With the app's power-off hold set to 5 s, a 5.5 s hold powers off.
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 5000}
+  - {t: 5000, hold: 5500}
+end: 30000
+expect:
+  boot_count: 1
+  final: "off"
+  boots:
+    - {exit: poweroff, is_off: true, log: ["long press detected", "button event: power-off pending"],
+       not_log: ["forced 10 s power-off"]}
+  invariants: [poweroff-waits-release]

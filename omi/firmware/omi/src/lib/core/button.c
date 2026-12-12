@@ -16,12 +16,14 @@
 
 #include "battery.h"
 #include "button_fsm.h"
+#include "button_hold.h"
 #include "dock_wake.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
 #include "imu.h"
 #include "led.h"
 #include "mic.h"
+#include "settings.h"
 #include "speaker.h"
 #include "transport.h"
 #include "wdog_facade.h"
@@ -40,11 +42,25 @@ static ssize_t button_data_read_characteristic(struct bt_conn *conn,
                                                void *buf,
                                                uint16_t len,
                                                uint16_t offset);
+static ssize_t power_off_hold_read(struct bt_conn *conn,
+                                   const struct bt_gatt_attr *attr,
+                                   void *buf,
+                                   uint16_t len,
+                                   uint16_t offset);
+static ssize_t power_off_hold_write(struct bt_conn *conn,
+                                    const struct bt_gatt_attr *attr,
+                                    const void *buf,
+                                    uint16_t len,
+                                    uint16_t offset,
+                                    uint8_t flags);
 
 static struct bt_uuid_128 button_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x23BA7924, 0x0000, 0x1000, 0x7450, 0x346EAC492E92));
 static struct bt_uuid_128 button_characteristic_data_uuid =
     BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x23BA7925, 0x0000, 0x1000, 0x7450, 0x346EAC492E92));
+/* Power-off hold time: uint16 little-endian milliseconds, 0 or 2000-9000. */
+static struct bt_uuid_128 button_power_off_hold_uuid =
+    BT_UUID_INIT_128(BT_UUID_128_ENCODE(0x23BA7926, 0x0000, 0x1000, 0x7450, 0x346EAC492E92));
 
 static struct bt_gatt_attr button_service_attr[] = {
     BT_GATT_PRIMARY_SERVICE(&button_uuid),
@@ -55,6 +71,13 @@ static struct bt_gatt_attr button_service_attr[] = {
                            NULL,
                            NULL),
     BT_GATT_CCC(button_ccc_config_changed_handler, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE),
+    /* Added after the CCC so attrs[1] (the event characteristic) keeps its index. */
+    BT_GATT_CHARACTERISTIC(&button_power_off_hold_uuid.uuid,
+                           BT_GATT_CHRC_READ | BT_GATT_CHRC_WRITE,
+                           BT_GATT_PERM_READ | BT_GATT_PERM_WRITE,
+                           power_off_hold_read,
+                           power_off_hold_write,
+                           NULL),
 };
 
 static struct bt_gatt_service button_service = BT_GATT_SERVICE(button_service_attr);
@@ -75,6 +98,8 @@ static const struct gpio_dt_spec usr_btn = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(usr_
 static atomic_t was_pressed = ATOMIC_INIT(0);
 static atomic_t button_initialized = ATOMIC_INIT(0);
 static struct omi_button_fsm button_gesture_fsm;
+/* Last sampled level, for the raw press (4) / release (5) notifications. */
+static bool last_pressed_level;
 
 // Using GPIO callback due to the lower priority of the input subsystem vs. storage.c's thread that prevents the
 // callback from working properly.
@@ -90,6 +115,10 @@ K_WORK_DELAYABLE_DEFINE(button_work, check_button_level);
 #define LONG_TAP 3
 #define BUTTON_PRESS 4
 #define BUTTON_RELEASE 5
+/* Sent once, right before a button power-off, so an app can tell it from a
+ * link drop. Not 3: current apps treat 3 as the start of a legacy
+ * long-press voice command. */
+#define POWER_OFF_PENDING 6
 
 // 4 is button down, 5 is button up
 static FSM_STATE_T current_button_state = IDLE;
@@ -99,7 +128,7 @@ static int final_button_state[2] = {0, 0};
 static inline void notify_press()
 {
     final_button_state[0] = BUTTON_PRESS;
-    LOG_INF("Button pressed");
+    LOG_INF("button event: press");
     struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
@@ -110,7 +139,7 @@ static inline void notify_press()
 static inline void notify_unpress()
 {
     final_button_state[0] = BUTTON_RELEASE;
-    LOG_INF("Button released");
+    LOG_INF("button event: release");
     struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
@@ -273,10 +302,10 @@ static void notify_double_tap(void)
     bt_conn_unref(conn);
 }
 
-static inline void notify_long_tap()
+static inline void notify_power_off_pending(void)
 {
-    final_button_state[0] = LONG_TAP; // button press
-    LOG_INF("Button long tap");
+    final_button_state[0] = POWER_OFF_PENDING;
+    LOG_INF("button event: power-off pending");
     struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
         bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
@@ -286,7 +315,8 @@ static inline void notify_long_tap()
 
 #define TAP_THRESHOLD 300     // 300 ms for single tap
 #define DOUBLE_TAP_WINDOW 600 // 600 ms maximum for double-tap
-#define LONG_PRESS_TIME 3000  // 3000 ms for long press (power off)
+/* The power-off hold lives in settings (default 3000 ms, 0 = off); a 10 s
+ * hold always powers off (button_hold.h, issue #25872). */
 #define POWEROFF_RELEASE_WAIT_MS 60000
 #define POWEROFF_RELEASE_POLL_MS 50
 
@@ -298,6 +328,23 @@ void check_button_level(struct k_work *work_item)
      * so a missed release interrupt can never trigger an accidental power-off. */
     bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
     atomic_set(&was_pressed, pressed ? 1 : 0);
+
+    /* Raw press/release edges for apps (issue #25872). A press held since
+     * init is not a gesture and gets no edge notifications either. */
+    if (pressed != last_pressed_level) {
+        last_pressed_level = pressed;
+        if (button_gesture_fsm.state != OMI_BTN_WAIT_RELEASE) {
+            if (pressed) {
+                notify_press();
+            } else {
+                notify_unpress();
+            }
+        }
+    }
+
+    /* Re-read every tick so an app's new hold takes effect on the next press. */
+    uint16_t hold_ms = app_settings_get_power_off_hold_ms();
+    button_gesture_fsm.cfg.long_press_ms = button_power_off_hold_effective_ms(hold_ms);
 
     enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, k_uptime_get());
 
@@ -313,13 +360,14 @@ void check_button_level(struct k_work *work_item)
         notify_double_tap();
         break;
     case OMI_BTN_EV_LONG_PRESS:
-        LOG_INF("long press detected\n");
+        LOG_INF("long press detected%s\n", button_power_off_is_forced(hold_ms) ? " (forced 10 s power-off)" : "");
+        notify_power_off_pending();
         /* Defer blocking shutdown to power_off_thread instead of starving k_sys_work_q. */
         transport_request_power_off();
         return;
     case OMI_BTN_EV_RELEASE:
         LOG_PRINTK("release detected\n");
-        notify_unpress();
+        /* The release notification (5) goes out on the raw release edge above. */
         current_button_state = GRACE;
         break;
     case OMI_BTN_EV_NONE:
@@ -339,6 +387,45 @@ static ssize_t button_data_read_characteristic(struct bt_conn *conn,
     LOG_INF("button_data_read_characteristic");
     LOG_PRINTK("was_pressed: %d\n", final_button_state[0]);
     return bt_gatt_attr_read(conn, attr, buf, len, offset, &final_button_state, sizeof(final_button_state));
+}
+
+static ssize_t power_off_hold_read(struct bt_conn *conn,
+                                   const struct bt_gatt_attr *attr,
+                                   void *buf,
+                                   uint16_t len,
+                                   uint16_t offset)
+{
+    uint8_t value[2];
+    sys_put_le16(app_settings_get_power_off_hold_ms(), value);
+    return bt_gatt_attr_read(conn, attr, buf, len, offset, value, sizeof(value));
+}
+
+int button_set_power_off_hold_ms(uint16_t hold_ms)
+{
+    return app_settings_save_power_off_hold_ms(hold_ms);
+}
+
+static ssize_t power_off_hold_write(struct bt_conn *conn,
+                                    const struct bt_gatt_attr *attr,
+                                    const void *buf,
+                                    uint16_t len,
+                                    uint16_t offset,
+                                    uint8_t flags)
+{
+    if (offset != 0) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_OFFSET);
+    }
+    if (len != 2) {
+        return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
+    }
+    uint16_t hold_ms = sys_get_le16(buf);
+    if (!app_settings_power_off_hold_valid(hold_ms)) {
+        return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
+    }
+    if (button_set_power_off_hold_ms(hold_ms)) {
+        return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
+    }
+    return len;
 }
 
 static struct gpio_callback button_cb_data;
@@ -392,7 +479,8 @@ int button_init()
                         (struct omi_button_fsm_config){
                             .tap_max_ms = TAP_THRESHOLD,
                             .double_tap_window_ms = DOUBLE_TAP_WINDOW,
-                            .long_press_ms = LONG_PRESS_TIME,
+                            .long_press_ms = button_power_off_hold_effective_ms(
+                                app_settings_get_power_off_hold_ms()),
                         });
 
     // Initialize the buttons device from evt
@@ -422,7 +510,8 @@ int button_init()
     /* A press already held at init (the power-on or wake press) is not a
      * gesture: ignore it until released, as main's edge-only flag did, so a
      * 3 s power-on hold cannot long-press the pendant straight back off. */
-    if (gpio_pin_get_dt(&usr_btn) == 1) {
+    last_pressed_level = (gpio_pin_get_dt(&usr_btn) == 1);
+    if (last_pressed_level) {
         omi_button_fsm_ignore_until_release(&button_gesture_fsm);
         LOG_INF("Button held at init: ignored until released");
     }

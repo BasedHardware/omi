@@ -136,6 +136,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "#23735: share the persistent mute owner instead of resuming on disconnect; queue orderly shutdown outside the system workqueue"
+  - id: cv1-button-power-off-hold
+    command: ["bash", "omi/firmware/omi/tests/run_power_off_hold_test.sh"]
+    triggers: ["omi/firmware/omi/src/settings.c", "omi/firmware/omi/src/lib/core/settings.h", "omi/firmware/omi/src/lib/core/button_hold.h", "omi/firmware/omi/tests/test_power_off_hold.c", "omi/firmware/omi/tests/run_power_off_hold_test.sh", "omi/firmware/omi/tests/settings_stubs/**"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "#25872: a configurable power-off hold must reject out-of-range values, survive reboots and never remove the forced 10 s power-off"
   - id: cv1-ring-custody-host
     command: ["make", "-C", "omi/firmware/omi/tests", "run"]
     triggers: ["omi/firmware/omi/src/sd_card.c", "omi/firmware/omi/src/lib/core/sd_card.h", "omi/firmware/omi/src/lib/core/storage.c", "omi/firmware/omi/src/lib/core/storage.h", "omi/firmware/omi/src/lib/core/custody.c", "omi/firmware/omi/src/lib/core/custody.h", "omi/firmware/omi/tests/Makefile", "omi/firmware/omi/tests/test_custody.c", "omi/firmware/omi/tests/test_sd_card.c", "omi/firmware/omi/tests/test_storage.c", "omi/firmware/omi/tests/stubs/**"]

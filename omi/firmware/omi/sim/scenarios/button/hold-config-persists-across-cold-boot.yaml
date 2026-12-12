@@ -1,0 +1,13 @@
+id: button/hold-config-persists-across-cold-boot
+summary: Issue 25872. The power-off hold is stored in settings and still applies after a cold boot.
+tags: [guard]
+timeline:
+  - {t: 3000, app_power_off_hold_ms: 5000}
+  - {t: 6000, power: cycle}
+  - {t: 11000, hold: 4000}
+end: 20000
+expect:
+  boot_count: 2
+  boots:
+    - {exit: stop, log: ["SIM: app writes power_off_hold_ms=5000 (rc=0)"]}
+    - {exit: stop, is_off: false, log: ["Loaded power_off_hold_ms: 5000"], not_log: ["long press detected"]}

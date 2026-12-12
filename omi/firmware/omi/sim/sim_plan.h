@@ -21,6 +21,7 @@ enum omi_sim_event_kind {
     OMI_SIM_EV_APP_MUTE = 7,  /* capture_mute_set(value): the app's mute GATT write */
     OMI_SIM_EV_DFU = 8,       /* value: enum omi_sim_dfu_op, delivered to the mcumgr callback */
     OMI_SIM_EV_VIN = 9,       /* value: 1 dock 5V present (P1.06 high), 0 absent */
+    OMI_SIM_EV_APP_POWER_OFF_HOLD = 10, /* button_set_power_off_hold_ms(value): the app's GATT write */
 };
 
 /* Image-management events an SMP client can cause (no SMP or radio is simulated). */
