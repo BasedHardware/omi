@@ -125,6 +125,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         future: _flags,
         builder: (context, snapshot) {
           if (!ownsPendant || uid.isEmpty) return agent ?? widget.fallback;
+          if (snapshot.connectionState != ConnectionState.done) return widget.fallback;
           final flags = snapshot.data;
           if (flags == null) return widget.fallback;
           if (!flags.agent && !flags.mac && !flags.tasks) return agent ?? widget.fallback;

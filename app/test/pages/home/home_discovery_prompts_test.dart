@@ -175,13 +175,18 @@ void main() {
     AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
     addTearDown(AgentCardGate.resetInstance);
     final firstRead = Completer<HomeDiscoveryFlags?>();
+    final pendingRefresh = Completer<HomeDiscoveryFlags?>();
     var reads = 0;
     final arms = <String>[];
     await mount(tester,
         arm: 'control',
         readFlags: () {
           reads++;
-          return reads == 1 ? firstRead.future : Future.value((agent: false, mac: true, tasks: true));
+          return switch (reads) {
+            1 => firstRead.future,
+            2 => Future.value((agent: false, mac: true, tasks: true)),
+            _ => pendingRefresh.future,
+          };
         },
         recordExposure: (prompt, arm) => arms.add(arm));
     final agent = find.byKey(const ValueKey('home_agent_card'));
@@ -193,6 +198,12 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
     await tester.pumpAndSettle();
     expect(agent, findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(agent, findsNothing);
+    pendingRefresh.complete((agent: true, mac: true, tasks: true));
+    await tester.pumpAndSettle();
+    expect(agent, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

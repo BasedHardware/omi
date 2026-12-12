@@ -27,7 +27,7 @@ WITH exposure AS (
     e.participant AS participant,
     e.experiment_key AS experiment_key,
     e.arm AS arm,
-    sumIf(d.hours, d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14) AS observed_hours,
+    coalesce(sumIf(d.hours, d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14), 0) AS observed_hours,
     countIf(d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14) AS reporting_days
   FROM exposure e
   LEFT JOIN device_days d ON d.participant = e.participant
