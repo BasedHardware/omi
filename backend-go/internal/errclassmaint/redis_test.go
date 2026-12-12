@@ -14,6 +14,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/errclassmaint/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func redisFixture(t *testing.T) (RedisCommand, string) {
@@ -65,7 +66,7 @@ func TestRedisPythonKeyspaceAndTTLs(t *testing.T) {
 	if newErr != nil {
 		t.Fatal(newErr)
 	}
-	g := queue.GuardedForTest(t, Tenant, "test-tick")
+	g := queuetest.Guarded(t, Tenant, "test-tick")
 	now := time.Unix(1788711300, 0)
 	bucket := now.Unix() / 3600
 	// A JSON row in the existing Python shape, and no alert marker.
@@ -138,7 +139,7 @@ func TestRedisConcurrentSnapshotRejectsLostUpdate(t *testing.T) {
 	if newErr != nil {
 		t.Fatal(newErr)
 	}
-	g := queue.GuardedForTest(t, Tenant, "test-tick")
+	g := queuetest.Guarded(t, Tenant, "test-tick")
 	now := time.Unix(1788711300, 0)
 	s, _, err := store.Load(t.Context(), g, []string{fp})
 	if err != nil {
@@ -179,7 +180,7 @@ func TestRedisMultiBatch(t *testing.T) {
 	if newErr != nil {
 		t.Fatal(newErr)
 	}
-	g := queue.GuardedForTest(t, Tenant, "test-tick")
+	g := queuetest.Guarded(t, Tenant, "test-tick")
 	fields := make([]string, redisBatch+1)
 	for i := range fields {
 		fields[i] = fp + ":" + strconv.Itoa(i)

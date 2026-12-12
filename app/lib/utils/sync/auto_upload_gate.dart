@@ -38,8 +38,7 @@ bool walWaitsForManualSync(Wal wal) =>
     wal.status == WalStatus.miss &&
     (wal.syncDisplayState == WalSyncDisplayState.waiting || wal.syncDisplayState == WalSyncDisplayState.retrying) &&
     !walIsOnDevice(wal) &&
-    !wal.onDeviceOnly &&
-    !wal.holdForUser &&
+    wal.processing == WalProcessing.cloud &&
     !walIsConversationCopy(wal);
 
 /// Diagnostics export fields: the transcription mode (never a provider name or key) and whether

@@ -204,9 +204,12 @@ def resolve(key: str, uid: str) -> Resolved | None:
 
 
 def admits_shared_capture_receipts(uid: str) -> bool:
-    """Only named mobile accounts can use the targeted server pilot, regardless of the mobile percentage."""
+    """The accounts the mobile rule enrolls: its allow list and its rollout percentage, the same answer
+    ``GET /v1/flags`` gives the phone. The rule's platform limit is ignored here (a server read carries
+    no platform): a phone the limit keeps out never negotiates receipts, so admitting its account is inert.
+    """
     rule = snapshot().rules.get('shared_capture_receipts')
-    return bool(rule and uid in rule.allow_uids and 'mobile' in rule.surfaces and evaluate(rule, uid).enabled)
+    return bool(rule and 'mobile' in rule.surfaces and evaluate(replace(rule, platforms=()), uid).enabled)
 
 
 def admits_chunk_diagnostics(uid: str, platform: str) -> bool:

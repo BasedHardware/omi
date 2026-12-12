@@ -78,9 +78,10 @@ type Client struct {
 }
 
 type conn struct {
-	nc net.Conn
-	r  *bufio.Reader
-	w  *bufio.Writer
+	nc      net.Conn
+	r       *bufio.Reader
+	w       *bufio.Writer
+	discard bool // A completed reply must survive a failed deadline reset.
 }
 
 // New returns a client. It does not connect until the first call.
@@ -188,8 +189,13 @@ func roundTrip(ctx context.Context, cn *conn, args []string) (Value, error) {
 	if err == nil {
 		v, err = decode(cn.r, 0)
 	}
-	if !stop() {
-		if interruptErr := <-interrupted; interruptErr != nil && err != nil {
+	fired := !stop()
+	if fired {
+		interruptErr := <-interrupted
+		// Both successful and rejected replies can go back to the pool.
+		if callErr, ok := errors.AsType[*CallError](err); err == nil || ok && callErr.Kind == KindRejected {
+			cn.discard = cn.nc.SetDeadline(time.Time{}) != nil
+		} else if interruptErr != nil {
 			err = errors.Join(err, interruptErr)
 		}
 	}
@@ -251,7 +257,7 @@ func (c *Client) keepIdle(cn *conn) bool {
 }
 
 func (c *Client) put(cn *conn) {
-	if c.keepIdle(cn) {
+	if !cn.discard && c.keepIdle(cn) {
 		return
 	}
 	if err := cn.nc.Close(); err != nil {

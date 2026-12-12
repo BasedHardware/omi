@@ -36,8 +36,17 @@ functions, so these tests compare against Python's own output.
 | Floats print as Python's `repr`, and the hour bucket uses CPython's float floor division. | `TestFloatReprAndFloorDivisionMatchPython` |
 | A window's name (`{conversation or unlinked}/{start // 3600}/0/{root}/{first sequence}`), capture metadata, provenance metadata and sorted compact manifest match `commit_pcm_window` and `provenance`. pushd keeps PCM16 and never transcodes to FLAC, which Python also skips whenever its optional encoder is off or busy. | `TestCustodyNameCaptureManifestAndProvenanceMatchPython` |
 | An empty, odd-length or frameless window, an odd PCM run, and a conversation id or root that could leave its object prefix are refused before any write. | `TestCustodyWindowRefusesWhatPythonRefusesAndPathEscapes` |
+| A custody window flushes after the run that reaches 60 s of audio (`sample_rate * 2 * 60` bytes), and before a run that changes the conversation or carries a discontinuity. The run that reaches the threshold stays in the closed window, as the pusher's unframed flush does. | `TestWindowBufferPythonBoundaries` |
+| The frame table caps a window at 4096 checkpoints: the run after the cap starts a new window with sequence preserved. | `TestWindowBufferBoundsTinyRuns` |
+| The open window plus the run being appended is bounded by 20 MiB. A run that would cross the bound, a NaN/Inf start, or an odd PCM run is refused and leaves the open window untouched. | `TestWindowBufferTransferAndValidation` |
 
 Known differences from Python, all at the edges of the contract: JSON `NaN`/`Infinity` and
 integers outside `int64` are rejected (Python accepts them), and the overlap of a v2 replay
 is trimmed without the custody-buffer conflict check, which needs custody state pushd does
 not hold. That check only adds a metric and a log line.
+
+The 60 s cut runs after the whole run, matching the pusher's unframed flush
+(`pusher.py:2050`). The framed v2 path pre-flushes a run that would cross the threshold
+(`pusher.py:2013-2024`), so a custody window can differ from framed Python by one run and
+exceed 60 s by that run's audio. C3 must decide which path it follows and C5 must compare
+like for like; see the change note `2026-12-11-custody-window-buffer`.

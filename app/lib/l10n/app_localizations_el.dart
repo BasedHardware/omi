@@ -17425,4 +17425,27 @@ class AppLocalizationsEl extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Αυτό θα διαγράψει όλα τα $count αρχεία ήχου αυτής της εγγραφής.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration σε αυτό το τηλέφωνο χωρίς επιβεβαιωμένη μεταγραφή';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Επισκόπηση ηχογραφήσεων';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Αποστολή $duration ηχογραφήσεων από αυτό το τηλέφωνο στο Omi για μεταγραφή; Αυτό χρησιμοποιεί λεπτά cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Αποστολή στο cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Διατήρηση στο τηλέφωνο';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα.';
 }

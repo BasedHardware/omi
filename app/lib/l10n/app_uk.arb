@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Ось що дає Omi Pro.",
     "syncWaitingAutoRetry": "Ваше аудіо збережено на цьому телефоні. Omi і надалі намагатиметься автоматично завантажити його.",
     "syncBackupChecking": "Omi перевіряє, чи сервер отримав усе аудіо, записане наживо.",
-    "syncDeleteWholeRecording": "Це видалить усі аудіофайли цього запису ({count})."
+    "syncDeleteWholeRecording": "Це видалить усі аудіофайли цього запису ({count}).",
+    "syncPhonePending": "{duration} на цьому телефоні без підтвердженої транскрипції",
+    "syncReviewRecordings": "Переглянути записи",
+    "syncPhoneReviewBody": "Надіслати {duration} записів із цього телефону до Omi для транскрипції? Це використає хмарні хвилини.",
+    "syncSendToCloud": "Надіслати в хмару",
+    "syncKeepOnPhone": "Залишити на телефоні",
+    "syncPhoneReviewFailed": "Ці записи наразі недоступні для хмарної транскрипції. Будь ласка, спробуйте пізніше."
 }

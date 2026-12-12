@@ -17321,4 +17321,27 @@ class AppLocalizationsLt extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Tai ištrins visus $count šio įrašo garso failus.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration šiame telefone be patvirtintos transkripcijos';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Peržiūrėti įrašus';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Siųsti $duration įrašus iš šio telefono į Omi transkribavimui? Tai naudoja debesies minutes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Siųsti į debesį';
+
+  @override
+  String get syncKeepOnPhone => 'Palikti telefone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Šie įrašai šiuo metu neprieinami transkribavimui debesyje. Bandykite dar kartą vėliau.';
 }

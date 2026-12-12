@@ -1866,6 +1866,16 @@ checks:
     triggers: ["backend-go/Makefile", "backend-go/scripts/retry-download.sh", ".github/scripts/test_backend_go_fetch_retry.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Backend Go Checks run 48674672607 attempt 1 failed make check on a proxy stream reset while building the pinned golangci-lint and attempt 2 of the same commit passed; the go command downloads each missing module once without retrying, so the check's build inputs must be fetched through a bounded retry before the checks run and the checks themselves must stay un-retried"
+  - id: backend-go-gate-contract
+    command: ["python3", ".github/scripts/test_backend_go_gate.py"]
+    triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-deploy-lever-fixtures
+    command: ["python3", ".github/scripts/test_verify_backend_deploy_levers.py"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/verify_backend_deploy_levers.py", ".github/scripts/test_verify_backend_deploy_levers.py", "backend/deploy/runtime_env.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8216 prevents a stale prod release from restarting a stopped Cloud Run lever"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]

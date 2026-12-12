@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const (
@@ -30,7 +30,7 @@ func TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak(t *testing.T) {
 	defer server.Close()
 	modulate := &Modulate{endpoint: server.URL + modulatePath, key: byokManagedKey, http: server.Client()}
 	soniox := &ReservedSoniox{origin: server.URL, key: byokManagedKey, http: server.Client(), clock: clock.Fixed{}}
-	a := queue.AdmittingForTest(t, "owner")
+	a := queuetest.Admitting(t, "owner")
 	for _, owner := range []string{byokOwnerKey, "", "bad key\n"} {
 		in := Request{Audio: []byte("RIFF synthetic audio"), UseOwnerKey: true, OwnerKey: owner}
 		_, modulateErr := modulate.SendReserved(t.Context(), a, in)
@@ -87,7 +87,7 @@ func TestReservedSendsUseTheManagedCredential(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	a := queue.AdmittingForTest(t, "owner")
+	a := queuetest.Admitting(t, "owner")
 	in := Request{Audio: []byte("RIFF synthetic audio"), Language: "en", OwnerKey: byokOwnerKey}
 	modulate := &Modulate{endpoint: server.URL + modulatePath, key: byokManagedKey, http: server.Client()}
 	if got, err := modulate.SendReserved(t.Context(), a, in); err != nil || len(got.Utterances) != 1 {

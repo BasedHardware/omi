@@ -180,8 +180,7 @@ func (s *Service) prepareNotes(ctx context.Context, run *queue.Run, claim Claim,
 	if err != nil {
 		return CompletionRequest{}, "", nil, err
 	}
-	// A replay may already carry the atomic commitment.
-	snapshot.InlineFanout = snapshot.InlineFanout || plan.InlineFanout
+	snapshot.InlineFanout = plan.InlineFanout
 	if snapshot.InlineFanout {
 		if _, err = RequireAtomicFanout(s.Documents); err != nil {
 			return CompletionRequest{}, "", nil, err

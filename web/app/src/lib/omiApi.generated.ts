@@ -6144,6 +6144,7 @@ export interface SyncLocalFilesResultResponse {
   frame_outcomes_v1?: Array<FrameProcessingRange> | null;
   held_audio?: boolean | null;
   new_memories?: Array<string>;
+  speech_detected_no_text?: boolean | null;
   total_segments?: number;
   updated_memories?: Array<string>;
 }

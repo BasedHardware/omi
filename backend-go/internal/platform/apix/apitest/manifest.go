@@ -235,6 +235,14 @@ func loadRatePolicies(root string) (map[string]pythonLimit, error) {
 // note, which is how the port pays down the manifest's baseline.
 func CheckPolicies(tb testing.TB, unit apix.Unit) {
 	tb.Helper()
+	manifest, limits := policySources(tb)
+	for _, problem := range policyProblems(unit, manifest, limits, tb.Logf) {
+		tb.Error(problem)
+	}
+}
+
+func policySources(tb testing.TB) (map[string]manifestPolicy, map[string]pythonLimit) {
+	tb.Helper()
 	root, err := repoRoot()
 	if err != nil {
 		tb.Fatal(err)
@@ -247,9 +255,7 @@ func CheckPolicies(tb testing.TB, unit apix.Unit) {
 	if err != nil {
 		tb.Fatal(err)
 	}
-	for _, problem := range policyProblems(unit, manifest, limits, tb.Logf) {
-		tb.Error(problem)
-	}
+	return manifest, limits
 }
 
 // policyProblems is CheckPolicies without the test: it returns the differences and reports
@@ -279,4 +285,49 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 		}
 	}
 	return problems
+}
+
+// Declaration pairs a dependency-free unit with its read-only eligibility.
+type Declaration struct {
+	Unit         apix.Unit
+	ReadOnly     bool
+	ApproveCache func(method, pattern string) bool
+}
+
+// CheckDeclarations compares the entire inventory against one manifest snapshot.
+// The budget is shared by all units, just as it is on a single apix.Server.
+func CheckDeclarations(tb testing.TB, declarations []Declaration, budget int) {
+	tb.Helper()
+	if len(declarations) == 0 {
+		return
+	}
+	manifest, limits := policySources(tb)
+	owners := map[string]string{}
+	names := map[string]bool{}
+	total := 0
+	for _, d := range declarations {
+		u := d.Unit
+		if names[u.Name] || u.Name == "" || len(u.Routes) == 0 {
+			tb.Errorf("duplicate or incomplete unit %q", u.Name)
+		}
+		names[u.Name] = true
+		total += u.Series()
+		for _, problem := range policyProblems(u, manifest, limits, tb.Logf) {
+			tb.Errorf("%s: %s", u.Name, problem)
+		}
+		for _, r := range u.Routes {
+			key := r.Method + " " + r.Pattern
+			if owner, found := owners[key]; found {
+				tb.Errorf("duplicate route %s in %s and %s", key, owner, u.Name)
+			}
+			owners[key] = u.Name
+			effect := r.Policy.Effect
+			if !effect.Valid() || d.ReadOnly && !r.AllowsReadOnly(d.ApproveCache) {
+				tb.Errorf("%s: %s has invalid Effect %d (read-only=%t)", u.Name, key, effect, d.ReadOnly)
+			}
+		}
+	}
+	if total > budget {
+		tb.Errorf("registry needs %d series, budget is %d", total, budget)
+	}
 }

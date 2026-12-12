@@ -12681,5 +12681,11 @@
     "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید.",
     "syncWaitingAutoRetry": "صدای شما روی این گوشی ذخیره شده است. Omi تلاش برای بارگذاری خودکار آن را ادامه می‌دهد.",
     "syncBackupChecking": "Omi در حال بررسی این است که آیا سرور تمام صداهای ضبط‌شده به‌صورت زنده را دریافت کرده است.",
-    "syncDeleteWholeRecording": "این عمل تمام {count} فایل صوتی این ضبط را حذف می‌کند."
+    "syncDeleteWholeRecording": "این عمل تمام {count} فایل صوتی این ضبط را حذف می‌کند.",
+    "syncPhonePending": "{duration} روی این تلفن بدون رونویسی تأییدشده",
+    "syncReviewRecordings": "بازبینی ضبط‌ها",
+    "syncPhoneReviewBody": "آیا {duration} از ضبط‌های این تلفن برای رونویسی به Omi ارسال شود؟ این کار از دقایق ابری استفاده می‌کند.",
+    "syncSendToCloud": "ارسال به ابر",
+    "syncKeepOnPhone": "نگه‌داشتن روی تلفن",
+    "syncPhoneReviewFailed": "این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید."
 }

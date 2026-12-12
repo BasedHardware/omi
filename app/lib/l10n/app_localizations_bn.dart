@@ -17283,4 +17283,27 @@ class AppLocalizationsBn extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'এটি এই রেকর্ডিংয়ের মোট $countটি অডিও ফাইল মুছে ফেলবে।';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'এই ফোনে নিশ্চিতকৃত ট্রান্সক্রিপশন ছাড়া $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'রেকর্ডিং পর্যালোচনা করুন';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'এই ফোন থেকে $duration রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।';
+  }
+
+  @override
+  String get syncSendToCloud => 'ক্লাউডে পাঠান';
+
+  @override
+  String get syncKeepOnPhone => 'ফোনে রাখুন';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।';
 }

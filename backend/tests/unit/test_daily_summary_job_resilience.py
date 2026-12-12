@@ -1,6 +1,6 @@
 """Survivability contract for the daily-summary notifications job (#12530).
 
-The job is a Cloud Run Job with a 600s task timeout serving tens of thousands
+The job is a time-limited Cloud Run Job serving tens of thousands
 of users. Before this contract, an execution that ran out of wall clock was
 killed mid-batch and the next execution restarted at the head, so the users
 after the kill point were never reached on any run and produced no error of
@@ -255,36 +255,185 @@ def test_failing_hour_group_does_not_abort_the_remaining_groups() -> None:
 # ------------------------------------------------------------------ job budget
 
 
+def _schedule(notifications):
+    return notifications.summary_budget.read_job_cursor(notifications.summary_budget.job_cursor_key())
+
+
+def _fixed_clock(notifications, now):
+    clock = {'now': now}
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            at = clock['now']
+            return at.astimezone(tz) if tz else at.replace(tzinfo=None)
+
+    notifications.datetime = FixedDateTime
+    return clock
+
+
 def test_job_budget_checkpoints_the_unfinished_tail() -> None:
-    with _loaded_job() as (notifications, _db, redis, fallbacks):
+    with _loaded_job() as (notifications, db, _redis, fallbacks):
         clock = FakeClock()
         notifications.monotonic = clock
         notifications.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 100.0
-        served: List[str] = []
+        notifications._get_timezones_grouped_by_hour = lambda at: {22: ['UTC'], 23: ['Later']}
+        db.get_users_for_daily_summary_indexed = lambda zones, hour: _users(17) if hour == 22 else []
+        served = []
 
-        def worker(user: Tuple[Any, ...]) -> None:
+        def worker(user):
             served.append(user[0])
             clock.advance(10.0)
+            if user[0] == 'uid-01':
+                raise notifications.DailySummaryDeliveryError('unavailable')
 
         notifications._send_summary_notification = worker
-        stats = notifications.DailySummaryJobStats()
-
-        finished = asyncio.run(
-            notifications._send_bulk_summary_notification(
-                _users(17),
-                deadline=clock() + notifications.DAILY_SUMMARY_JOB_BUDGET_SECONDS,
-                stats=stats,
-                target_hour=22,
-                cursor_key='cursor-key',
-            )
-        )
-
-        assert finished is False
-        assert stats.succeeded == 16 and stats.skipped_for_budget == 1
-        assert served[-1] == 'uid-15'
-        cursor = notifications.summary_budget.read_job_cursor('cursor-key')
-        assert cursor == {'hour': 22, 'uid': 'uid-16'}, 'the unfinished tail must be checkpointed'
+        outcome = asyncio.run(notifications.send_daily_summary_notification())
+        assert not outcome.complete
+        assert len(served) == 16
+        parts = _schedule(notifications)['cohorts'][0]['parts']
+        assert [(p['hour'], p['uid']) for p in parts] == [(22, 'uid-16'), (23, '')]
+        assert parts[0]['retry_recipients'] == {'uid-01': True}
         assert 'timeout' in fallbacks.reasons()
+
+
+def test_repeated_deadlines_preserve_turns_and_do_not_wrap_or_rewind():
+    with _loaded_job() as (n, db, _redis, _fallbacks):
+        start = datetime(2026, 10, 3, 22, 45, tzinfo=timezone.utc)
+        wall = _fixed_clock(n, start)
+        clock = FakeClock()
+        n.monotonic = clock
+        n.DAILY_SUMMARY_JOB_BUDGET_SECONDS = 1
+        n._get_timezones_grouped_by_hour = lambda at: {at.hour: ['UTC']}
+        calls = []
+        reads = []
+
+        def select(zones, hour):
+            reads.append(hour)
+            if hour == 23 and reads.count(hour) == 1:
+                raise RuntimeError('unavailable')
+            if hour == 22:
+                # The next unserved UID vanishes between ticks.
+                return [row for row in _users(26) if row[0] != 'uid-08' or len(reads) == 1]
+            return [('new', [], 'UTC')] if hour == 23 else []
+
+        def send(user):
+            calls.append((user[0], user[3], user[4], user[5]))
+            clock.advance(1)
+            if user[0] == 'uid-00':
+                raise n.DailySummaryDeliveryError('no device')
+
+        db.get_users_for_daily_summary_indexed = select
+        n._send_summary_notification = send
+        for tick in range(7):
+            wall['now'] = start + timedelta(minutes=tick * 15)
+            asyncio.run(n.send_daily_summary_notification())
+            if tick == 1:
+                assert _schedule(n)['cohorts'][0]['parts'][0]['hour'] == 23
+                assert ('uid-00', start, True, True) in calls
+                assert _schedule(n)['cohorts'][1]['parts'][0]['uid'] == 'uid-16'
+        assert reads.count(23) == 2
+        assert reads.count(0) == 1
+        assert [uid for uid, _, _, retry in calls if not retry and uid != 'new'] == [
+            f'uid-{i:02d}' for i in range(26) if i != 8
+        ]
+        assert [call for call in calls if call[3]] == [('uid-00', start, True, True)]
+        assert [call for call in calls if call[0] == 'new'] == [('new', start + timedelta(minutes=15), False, False)]
+        assert _schedule(n)['cohorts'] == []
+
+
+@pytest.mark.parametrize('after_commit', [False, True])
+def test_admission_crash_and_missed_quarter_hour_are_recoverable(after_commit):
+    with _loaded_job() as (n, db, redis, _fallbacks):
+        start = datetime(2026, 10, 3, 16, 0, tzinfo=timezone.utc)
+        wall = _fixed_clock(n, start)
+        n.pytz = SimpleNamespace(utc=timezone.utc, all_timezones=['Asia/Kathmandu', 'UTC'], timezone=n.pytz.timezone)
+        reads = []
+        db.get_users_for_daily_summary_indexed = lambda zones, hour: reads.append((zones, hour)) or []
+        asyncio.run(n.send_daily_summary_notification())
+        reads.clear()
+        wall['now'] += timedelta(minutes=30)
+        write = n.summary_budget.write_job_cursor
+
+        def crash(*args):
+            if after_commit:
+                write(*args)
+            raise RuntimeError('worker stopped')
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(n.summary_budget, 'write_job_cursor', crash)
+            with pytest.raises(RuntimeError, match='worker stopped'):
+                asyncio.run(n.send_daily_summary_notification())
+        assert not reads
+        saved = _schedule(n)
+        assert saved['admitted_utc'] == (wall['now'] if after_commit else start).isoformat()
+        assert bool(saved['cohorts']) == after_commit
+        assert n.summary_budget.cursor_cohort_utc(saved) is None
+        assert n.summary_budget.cursor_hour(saved) is None
+        assert n.summary_budget.cursor_uid(saved) is None
+        assert not saved.get('retry_recipients')
+        asyncio.run(n.send_daily_summary_notification())
+        assert reads == [(['Asia/Kathmandu'], 22)]
+        assert _schedule(n)['cohorts'] == []
+
+
+def test_unlocked_sweep_cannot_claim_retries_or_overwrite_the_lock_holders_queue():
+    with _loaded_job() as (n, db, redis, _fallbacks):
+        now = datetime(2026, 10, 3, 23, tzinfo=timezone.utc)
+        _fixed_clock(n, now)
+        n._get_timezones_grouped_by_hour = lambda at: {at.hour: ['UTC']}
+        saved = n.summary_budget.make_cursor(22, 'uid-00', now - timedelta(minutes=15))
+        saved.update(retry_only=True, retry_recipients={'uid-00': True})
+        n.summary_budget.write_job_cursor(n.summary_budget.job_cursor_key(), saved)
+        before = redis.store.copy()
+        db.get_users_for_daily_summary_indexed = lambda *_args: _users(1)
+        attempts = []
+        n._send_summary_notification = lambda user: attempts.append(user[3:6])
+        assert asyncio.run(n.send_daily_summary_notification(run_locked=False)).ok
+        assert attempts == [(now, False, False)]
+        assert redis.store == before
+
+
+def test_transient_cursor_read_failure_cannot_overwrite_the_saved_tail(monkeypatch):
+    with _loaded_job() as (n, db, redis, _fallbacks):
+        n._get_timezones_grouped_by_hour = lambda at: {22: ['UTC']}
+        db.get_users_for_daily_summary_indexed = lambda *_args: _users(1)
+        n._send_summary_notification = lambda user: None
+        key = n.summary_budget.job_cursor_key()
+        n.summary_budget.write_job_cursor(key, {'hour': 22, 'uid': 'previous-tail'})
+        before = redis.store.copy()
+
+        def unavailable(_key):
+            raise RuntimeError('read unavailable')
+
+        monkeypatch.setattr(redis, 'get', unavailable)
+        assert asyncio.run(n.send_daily_summary_notification()).ok
+        assert redis.store == before
+
+
+def test_abandoned_worker_limit_is_shared_and_retains_the_next_turn():
+    with _loaded_job() as (n, db, _redis, _fallbacks):
+        now = datetime(2026, 10, 3, 23, tzinfo=timezone.utc)
+        _fixed_clock(n, now)
+        n._get_timezones_grouped_by_hour = lambda at: {at.hour: ['UTC']}
+        n.summary_budget.write_job_cursor(
+            n.summary_budget.job_cursor_key(), n.summary_budget.make_cursor(22, None, now - timedelta(minutes=15))
+        )
+        n.DAILY_SUMMARY_MAX_ABANDONED_USERS = 2
+        db.get_users_for_daily_summary_indexed = lambda zones, hour: _users(12)
+        attempted = []
+
+        def timeout(user):
+            attempted.append((user[3].hour, user[0]))
+            if user[0] == 'uid-00':
+                raise TimeoutError('abandoned')
+
+        n._send_summary_notification = timeout
+        assert not asyncio.run(n.send_daily_summary_notification()).complete
+        assert len(attempted) == 16
+        saved = _schedule(n)['cohorts']
+        assert [(c['parts'][0]['hour'], c['parts'][0]['uid']) for c in saved] == [(22, 'uid-08'), (23, 'uid-08')]
+        assert all(c['parts'][0]['retry_recipients'] == {'uid-00': True} for c in saved)
 
 
 def test_next_execution_resumes_at_the_checkpointed_tail() -> None:
@@ -302,7 +451,7 @@ def test_next_execution_resumes_at_the_checkpointed_tail() -> None:
 
         assert served[0] == 'uid-08', 'the run must start at the tail the previous run could not reach'
         assert sorted(served) == [f'uid-{i:02d}' for i in range(9)], 'rotation still covers the head'
-        assert redis.store == {}, 'a complete pass clears the checkpoint'
+        assert _schedule(notifications)['cohorts'] == [], 'a complete pass clears the pending queue'
 
 
 def test_a_partially_read_hour_group_does_not_clear_the_checkpoint() -> None:
@@ -323,7 +472,8 @@ def test_a_partially_read_hour_group_does_not_clear_the_checkpoint() -> None:
         asyncio.run(notifications.send_daily_summary_notification())
 
         assert served == ['uid-00', 'uid-01', 'uid-02'], 'the chunk that did read is still served'
-        assert redis.store, 'a partial read must leave the run resumable'
+        pending = _schedule(notifications)['cohorts'][0]['parts']
+        assert [p['zones'] for p in pending] == [[f'tz-{i:02d}' for i in range(30, 40)]]
 
 
 def test_the_checkpoint_key_survives_the_hour_rollover() -> None:
@@ -682,7 +832,7 @@ def test_checkpoint_resumes_original_recipients_after_hour_and_noon_rollover() -
         assert outcome.ok and outcome.complete
         assert reads == [(['UTC'], 11), (['UTC'], 12)]
         assert served == [('tail', original.date() - timedelta(days=1))]
-        assert redis.store == {}
+        assert _schedule(notifications)['cohorts'] == []
 
 
 def test_incomplete_saved_cohort_is_retained_instead_of_replaced_by_current_hour() -> None:
@@ -710,9 +860,9 @@ def test_incomplete_saved_cohort_is_retained_instead_of_replaced_by_current_hour
         notification_db.get_users_for_daily_summary_indexed = unavailable
         outcome = asyncio.run(notifications.send_daily_summary_notification())
         assert not outcome.ok and not outcome.complete
-        assert reads == [22]
+        assert reads == [22, 23]
         saved = notifications.summary_budget.read_job_cursor(notifications.summary_budget.job_cursor_key())
-        assert notifications.summary_budget.cursor_cohort_utc(saved) == original
+        assert notifications.summary_budget.cursor_cohort_utc(saved['cohorts'][0]) == original
 
 
 def test_a_cursor_stuck_past_its_staleness_bound_is_abandoned_so_current_recipients_are_not_starved() -> None:
@@ -749,7 +899,7 @@ def test_a_cursor_stuck_past_its_staleness_bound_is_abandoned_so_current_recipie
         assert reads == [now.hour], 'the dead cohort must not be re-queried; only the current cohort runs'
         assert outcome.ok and outcome.complete
         saved = notifications.summary_budget.read_job_cursor(notifications.summary_budget.job_cursor_key())
-        assert saved is None, 'the stale checkpoint must be cleared, not rewritten pointing at the same dead cohort'
+        assert saved['cohorts'] == [], 'the stale cohort must be cleared'
 
 
 def test_due_local_hours_include_half_and_quarter_hour_zones() -> None:
@@ -844,10 +994,10 @@ def test_final_tick_failure_is_retried_alone_across_noon(failure_kind) -> None:
         outcome = asyncio.run(notifications.send_daily_summary_notification())
         assert not outcome.ok and not outcome.complete
         saved = notifications.summary_budget.read_job_cursor(notifications.summary_budget.job_cursor_key())
-        assert saved['uid'] == 'uid-00', 'later batch progress must not overwrite the failed recipient'
-        assert saved['retry_recipients'] == {'uid-00': failure_kind in ('delivery', 'timeout')}
-        assert saved['retry_only'] is True, 'the cohort was fully walked; only the failure is owed'
-        assert notifications.summary_budget.cursor_cohort_utc(saved) == original
+        (part,) = saved['cohorts'][0]['parts']
+        assert part['retry_recipients'] == {'uid-00': failure_kind in ('delivery', 'timeout')}
+        assert part['retry_only'] is True, 'the partition was fully walked; only the failure is owed'
+        assert notifications.summary_budget.cursor_cohort_utc(saved['cohorts'][0]) == original
         first_pass = len(attempts)
 
         clock['now'] = original + timedelta(minutes=15)
@@ -855,7 +1005,7 @@ def test_final_tick_failure_is_retried_alone_across_noon(failure_kind) -> None:
 
         assert outcome.ok and outcome.complete
         assert reads == [11, 11, 12], 'the current cohort runs in the same tick as the retry'
-        assert redis.store == {}
+        assert _schedule(notifications)['cohorts'] == []
         retry_pass = attempts[first_pass:]
         assert [attempt[0] for attempt in retry_pass] == ['uid-00'], 'served recipients are not re-walked'
         assert retry_pass[0][1] == original.date() - timedelta(days=1)
@@ -878,14 +1028,12 @@ def test_a_recipient_that_fails_its_retry_does_not_pin_the_cohort(failure_kind, 
 
         assert outcome.ok and outcome.complete
         assert reads == [11, 11, 12]
-        assert redis.store == {}
+        assert _schedule(notifications)['cohorts'] == []
         assert [attempt[0] for attempt in attempts].count('uid-00') == 2
         assert 'daily_summary_retry_exhausted uid=uid-00' in caplog.text
 
 
-def test_a_failure_in_an_incomplete_walk_resumes_the_whole_cohort() -> None:
-    """Retry-only resumption is for cohorts that were fully walked. A pass that
-    also left recipients unreached must keep its full rotated resume."""
+def test_a_partial_query_preserves_the_unread_chunk_and_retries_only_the_failed_user() -> None:
     with _loaded_job() as (notifications, notification_db, redis, _fallbacks):
         notifications._get_timezones_grouped_by_hour = lambda *_args: {22: [f'tz-{i:02d}' for i in range(40)]}
 
@@ -904,8 +1052,10 @@ def test_a_failure_in_an_incomplete_walk_resumes_the_whole_cohort() -> None:
         asyncio.run(notifications.send_daily_summary_notification())
 
         saved = notifications.summary_budget.read_job_cursor(notifications.summary_budget.job_cursor_key())
-        assert saved['retry_recipients'] == {'uid-01': False}
-        assert 'retry_only' not in saved
+        retry, unread = saved['cohorts'][0]['parts']
+        assert retry['retry_recipients'] == {'uid-01': False}
+        assert retry['retry_only'] and not unread['retry_only']
+        assert unread['zones'][0] == 'tz-30'
 
 
 def test_recipient_metrics_and_appended_summary_fields(caplog) -> None:
@@ -923,12 +1073,13 @@ def test_recipient_metrics_and_appended_summary_fields(caplog) -> None:
 
         notifications._send_summary_notification = worker
         cohort = datetime(2026, 10, 3, 22, tzinfo=timezone.utc)
+        _fixed_clock(notifications, cohort + timedelta(minutes=15))
+        notifications.summary_budget.write_job_cursor(
+            notifications.summary_budget.job_cursor_key(),
+            notifications.summary_budget.make_cursor(22, 'uid-01', cohort),
+        )
         with caplog.at_level('INFO'):
-            result = asyncio.run(
-                notifications._send_daily_summary_cohort(
-                    cohort, notifications.summary_budget.make_cursor(22, 'uid-01', cohort), cursor_age_seconds=900.0
-                )
-            )
+            result = asyncio.run(notifications.send_daily_summary_notification())
         assert not result.complete
         assert metrics.RECIPIENTS.labels(outcome='selected')._value.get() - before_selected == 3
         assert metrics.RECIPIENTS.labels(outcome='failed')._value.get() - before_failed == 1

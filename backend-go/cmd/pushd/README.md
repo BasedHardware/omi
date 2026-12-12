@@ -52,6 +52,19 @@ Python leaves it open until the 30 s drain ends. A text frame closes 1003, where
 closes 1011. permessage-deflate is declined, and listen's `websockets` client falls back to
 uncompressed frames.
 
+## Replay the HTTP routes
+
+From `backend-go/`, run `../backend/.venv/bin/python -B tools/replay/pusher.py`
+after backend setup and with the Go modules cached. Add `--python-only` to inspect
+the reference trace. Both runs include a deliberate retry-state mismatch to
+check that the comparison detects it.
+
+The [ordered requests](testdata/routes.json) exercise readiness, rejected and
+repeated drains, and liveness. The runner compares HTTP status, JSON body and
+drain state after each request. It loads just the Python route definitions
+with an isolated readiness gate, and calls Go's router with `httptest`.
+This covers neither service startup and middleware nor WebSocket delivery.
+
 ## Before `serve` can exist
 
 Each item below is one adapter behind an existing port, plus its test. `integrationfanout`

@@ -2,6 +2,7 @@ package apix
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -72,6 +73,7 @@ func (x *exchange) authInput() Input {
 		Path:         x.r.PathValue,
 		Query:        func(name string) []string { return x.r.URL.Query()[name] },
 		Header:       x.r.Header.Get,
+		HeaderNames:  func() []string { return slices.Collect(maps.Keys(x.r.Header)) },
 		HeaderValues: func(name string) []string { return slices.Clone(x.r.Header.Values(name)) },
 	}
 }
@@ -106,13 +108,13 @@ func (x *exchange) checkFences(ctx context.Context) *reply {
 		p.Scopes = slices.Clone(p.Scopes)
 		p.Keys = slices.Clone(p.Keys)
 		next, refused := admit(ctx, p, in)
-		if !x.principal.sameIdentity(next) {
-			broken := fromRules(rules.Internal(string(ReasonUnknown)))
-			return &broken
-		}
 		if refused != nil {
 			r := fromError(refused, x.m.reasons)
 			return &r
+		}
+		if !x.principal.sameIdentity(next) {
+			broken := fromRules(rules.Internal(string(ReasonUnknown)))
+			return &broken
 		}
 		x.principal.Keys = next.Keys
 	}
