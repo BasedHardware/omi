@@ -383,3 +383,77 @@ def test_oauth_reconnect_sends_a_changed_public_tool_list_back_to_review(app_doc
     discovered = stored if tools == 'same' else [{**stored[0], 'description': 'Read upcoming events'}]
 
     assert apps_db._oauth_completion_status({**current, 'chat_tools': stored}, discovered) == expected
+
+
+@pytest.mark.parametrize('route', ['patch', 'refresh'])
+@pytest.mark.parametrize('private, changed', [(False, True), (False, False), (True, True)])
+def test_manifest_tool_review_after_endpoint_resolution(marketplace, app_doc, monkeypatch, route, private, changed):
+    client, _, _ = marketplace
+    integration = {
+        'app_home_url': 'https://calendar.example.test/',
+        'chat_tools_manifest_url': 'https://calendar.example.test/manifest.json',
+    }
+    tool = {'name': 'calendar', 'description': 'Read events', 'endpoint': '/events'}
+    app_doc.update(
+        private=private,
+        status='approved',
+        is_popular=True,
+        external_integration=integration,
+        chat_tools=[{**tool, 'endpoint': 'https://calendar.example.test/events', 'method': 'POST'}],
+    )
+    if changed:
+        tool['description'] = 'Read upcoming events'
+    manifest = {'tools': [tool], 'chat_messages': {'enabled': True, 'target': 'main'}}
+    monkeypatch.setattr(apps_router, 'fetch_app_chat_tools_from_manifest', Mock(return_value=manifest))
+    write, approved, popular, detail = Mock(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'update_app_in_db', write)
+    monkeypatch.setattr(apps_router, 'upsert_app_payment_link', Mock())
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
+
+    if route == 'patch':
+        response = client.patch('/v1/apps/app-1', data={'app_data': json.dumps({'external_integration': integration})})
+    else:
+        response = client.post('/v1/apps/app-1/refresh-manifest')
+
+    assert response.status_code == 200
+    write.assert_called_once()
+    updates = write.call_args.args[0]
+    assert updates['chat_tools'][0]['endpoint'] == 'https://calendar.example.test/events'
+    if route == 'patch':
+        assert updates['external_integration']['chat_messages_target'] == 'main'
+    else:
+        assert response.json()['tools_count'] == 1
+        assert 'external_integration' not in updates
+        assert updates['external_integration.chat_messages_target'] == 'main'
+    if changed and not private:
+        assert updates['approved'] is False
+        assert updates['status'] == 'under-review'
+        popular.assert_called_once_with()
+    else:
+        assert 'approved' not in updates and 'status' not in updates
+        popular.assert_not_called()
+    assert approved.call_count == (0 if private else 1)
+    detail.assert_called_once_with('app-1')
+
+
+@pytest.mark.parametrize('action', ['approve', 'reject'])
+def test_moderation_refreshes_catalog_caches(marketplace, app_doc, monkeypatch, action):
+    client, _, _ = marketplace
+    change, approved, popular, detail = Mock(return_value=app_doc), Mock(), Mock(), Mock()
+    monkeypatch.setattr(apps_router, 'has_valid_admin_key', lambda key: True)
+    monkeypatch.setattr(apps_router, 'change_app_approval_status', change)
+    monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', approved)
+    monkeypatch.setattr(apps_router, 'invalidate_popular_apps_cache', popular)
+    monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', detail)
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda *a: app_doc)
+    monkeypatch.setattr(apps_router, 'send_notification', Mock())
+
+    response = client.post(f'/v1/apps/app-1/{action}', params={'uid': 'owner'}, headers={'secret-key': 'test'})
+
+    assert response.status_code == 200
+    change.assert_called_once_with('app-1', action == 'approve')
+    approved.assert_called_once_with()
+    popular.assert_called_once_with()
+    detail.assert_called_once_with('app-1')
