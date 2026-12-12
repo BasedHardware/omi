@@ -32,7 +32,7 @@ from utils.notification_dispatch import (
     dispatch_notification,
 )
 from utils.conversations.location import get_google_maps_location
-from utils.conversations.render import redact_conversation_for_integration
+from utils.conversations.render import populate_speaker_names, redact_conversation_for_integration
 from utils.conversations import transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
@@ -264,6 +264,55 @@ def get_memories_via_integration(
     return {"memories": memory_items}
 
 
+def _build_integration_conversation_items(
+    uid: str,
+    conversations: List[Dict[str, Any]],
+    *,
+    max_transcript_segments: int,
+    project_hold: bool,
+) -> List[integration_models.ConversationItem]:
+    conversation_items: List[integration_models.ConversationItem] = []
+    items_to_enrich: List[tuple[integration_models.ConversationItem, List[Dict[str, Any]]]] = []
+
+    for conv in conversations:
+        try:
+            projected = transcribing_hold.project(conv) if project_hold else conv
+            redact_conversation_for_integration(projected)
+            item = integration_models.ConversationItem.model_validate(projected)
+            if (
+                max_transcript_segments != -1
+                and item.transcript_segments
+                and len(item.transcript_segments) > max_transcript_segments
+            ):
+                item.transcript_segments = item.transcript_segments[:max_transcript_segments]
+            conversation_items.append(item)
+
+            if max_transcript_segments != 0 and item.transcript_segments:
+                raw_segments = projected.get('transcript_segments')
+                if isinstance(raw_segments, list):
+                    sliced = (
+                        raw_segments[: len(item.transcript_segments)]
+                        if max_transcript_segments != -1
+                        else raw_segments
+                    )
+                    if all(isinstance(seg, dict) for seg in sliced):
+                        items_to_enrich.append((item, [dict(seg) for seg in sliced]))
+        except Exception as e:
+            conv_id = conv.get('id') if isinstance(conv, dict) else None
+            logger.error(f"Error parsing conversation {conv_id}: {str(e)}")
+            continue
+
+    if items_to_enrich:
+        enrichment_targets = [{'transcript_segments': segments} for _, segments in items_to_enrich]
+        populate_speaker_names(uid, enrichment_targets, preserve_api_values=True)
+        for (item, _), target in zip(items_to_enrich, enrichment_targets):
+            if item.transcript_segments:
+                for seg_model, enriched_seg in zip(item.transcript_segments, target['transcript_segments']):
+                    seg_model.speaker_name = enriched_seg.get('speaker_name')
+
+    return conversation_items
+
+
 @router.get(
     '/v2/integrations/{app_id}/conversations',
     response_model=integration_models.ConversationsResponse,
@@ -362,29 +411,13 @@ def get_conversations_via_integration(
         end_date=cast(Optional[datetime], end_date),
     )
 
-    # Convert database conversations
-    conversation_items: List[integration_models.ConversationItem] = []
-    for conv in conversations_data:
-        try:
-            conv = transcribing_hold.project(conv)
-            redact_conversation_for_integration(conv)
-            item = integration_models.ConversationItem.model_validate(conv)
+    conversation_items = _build_integration_conversation_items(
+        uid,
+        conversations_data,
+        max_transcript_segments=max_transcript_segments,
+        project_hold=True,
+    )
 
-            # Limit transcript segments
-            if (
-                max_transcript_segments != -1
-                and item.transcript_segments
-                and len(item.transcript_segments) > max_transcript_segments
-            ):
-                item.transcript_segments = item.transcript_segments[:max_transcript_segments]
-
-            # Convert to dict with exclude_none=True to remove null values
-            conversation_items.append(item)
-        except Exception as e:
-            logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
-            continue
-
-    # Create response with exclude_none=True
     response = integration_models.ConversationsResponse(conversations=conversation_items)
     return response.model_dump(exclude_none=True)
 
@@ -493,27 +526,13 @@ def search_conversations_via_integration(
             include_discarded=cast(bool, search_request.include_discarded),
         )
 
-    # Convert database conversations to integration model
-    conversation_items: List[integration_models.ConversationItem] = []
-    for conv in full_conversations:
-        try:
-            redact_conversation_for_integration(conv)
-            item = integration_models.ConversationItem.model_validate(conv)
+    conversation_items = _build_integration_conversation_items(
+        uid,
+        full_conversations,
+        max_transcript_segments=max_transcript_segments,
+        project_hold=False,
+    )
 
-            # Limit transcript segments
-            if (
-                max_transcript_segments != -1
-                and item.transcript_segments
-                and len(item.transcript_segments) > max_transcript_segments
-            ):
-                item.transcript_segments = item.transcript_segments[:max_transcript_segments]
-
-            conversation_items.append(item)
-        except Exception as e:
-            logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
-            continue
-
-    # Create response with pagination info
     response = integration_models.SearchConversationsResponse(
         conversations=conversation_items,
         total_pages=search_results['total_pages'],
