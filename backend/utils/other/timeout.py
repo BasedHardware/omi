@@ -139,6 +139,7 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
         # serialization headroom under this middleware's hard cutoff.
         started = time.monotonic()
         request.state.omi_request_started_monotonic = started
+        request.state.omi_request_deadline_monotonic = started + timeout
         arrival_token = started_at.set(time.time())
         deadline_warning = None
         try:

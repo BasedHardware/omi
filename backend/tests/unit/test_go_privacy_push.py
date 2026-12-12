@@ -85,7 +85,7 @@ def test_protection_and_cloud_sync_push_after_commit(destination, monkeypatch, c
     def commit(*args, **kwargs):
         nonlocal committed
         committed = True
-        return False if change == 'cloud-sync' else SimpleNamespace(purge_generation=9)
+        return (False, None) if change == 'cloud-sync' else SimpleNamespace(purge_generation=9)
 
     def push(db, uid):
         assert committed and db is client and uid == 'fixture'
