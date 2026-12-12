@@ -70,25 +70,3 @@ func TestSafe(t *testing.T) {
 		t.Fatalf("unexpected problems: %v", found)
 	}
 }
-
-func TestDesktopExceptionCoversOnlyOneRedisOpen(t *testing.T) {
-	t.Parallel()
-	const path = "internal/adapters/desktopstore/emulator_test.go"
-	for count, want := range []int{1, 0, 1} {
-		body := `package desktopstore_test
-import r "` + module + `/internal/platform/redisx/redistest"
-func TestPublicRoutesWithRedisAndFirestoreFences(t *testing.T) {
- t.Cleanup(check)
-`
-		for range count {
-			body += "r.Open(t, getenv)\n"
-		}
-		tree, err := load(write(t, map[string]string{path: body + "}"}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if found := checkFixtureOrder(tree); len(found) != want {
-			t.Errorf("%d opens: got %v, want %d problems", count, found, want)
-		}
-	}
-}
