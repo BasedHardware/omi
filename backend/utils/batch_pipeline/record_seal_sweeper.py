@@ -8,13 +8,13 @@ from pathlib import Path
 import ssl
 import time
 from typing import TypedDict
-from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from google.cloud.firestore_v1 import FieldFilter
 
 from config import record_seal_rules
 from config import record_seal_sweeper as sweeper_config
+from database.record_pushd_inventory import count_receipt, marked_paths, reconcile_stale_marker
 from database.batch_pipeline_store import FirestoreStore
 from database.guarded_scan import GuardedScan, Outcome
 from utils.batch_pipeline.artifact_policy import artifacts_for
@@ -23,9 +23,12 @@ from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
 from utils.batch_pipeline.record_producer_proof import (
     NAMESPACE,
     parse_queried_pod_proof,
-    pod_selector,
+    DUAL_COVERAGE,
+    inventory_receipt,
+    proof_coverage,
+    pod_list_path,
     producer_proof_coverage,
-    producer_tokens_dead,
+    require_fresh_proof,
 )
 from utils.other.local_storage import create_storage_client
 
@@ -111,10 +114,6 @@ def _exact_page(job_ids, limit):
     return job_ids
 
 
-def pod_list_path(coverage):
-    return f'/api/v1/namespaces/{NAMESPACE}/pods?labelSelector=' + quote(pod_selector(coverage), safe='')
-
-
 def read_producer_pod_proof():
     """One TLS-verified, consistent PodList. Partial lists never prove absence.
 
@@ -185,14 +184,6 @@ class SweepReadStore:
         return snapshot.to_dict() or {}
 
 
-def require_fresh_proof(proof):
-    # The shared predicate also validates namespace and shape even with no tokens.
-    if proof is None or not producer_tokens_dead({}, proof):
-        raise ValueError('fresh authoritative inventory required')
-    if not proof.get('resource_version'):
-        raise ValueError('authoritative inventory required')
-
-
 def sweep(
     store,
     storage_client,
@@ -236,6 +227,7 @@ def sweep(
     budget = budget or SweepBudget(sweeper_config.budget_seconds())
     counts = Counter()
     phase = 'inventory'
+    token_receipt = None
 
     def emit():
         # Construct an allowlisted payload; never forward plans, IDs or errors.
@@ -252,7 +244,7 @@ def sweep(
 
     # Kept inside the deadline context, including inventory and apply retries.
     def _sweep():
-        nonlocal phase, store, storage_client, artifacts
+        nonlocal phase, store, storage_client, artifacts, token_receipt
         if mode not in {'plan', 'apply'}:
             raise ValueError('invalid sweep mode')
         if not 1 <= discovery_limit <= DISCOVERY_LIMIT or not 1 <= seal_limit <= SEAL_LIMIT:
@@ -263,6 +255,8 @@ def sweep(
         emit()
         phase = 'discovery'
         budget.check()
+        if runtime_reads and proof_coverage(proof) == DUAL_COVERAGE:
+            token_receipt = collect_pushd_inventory(store.client, proof, budget, reconcile=mode == 'apply')
         if runtime_reads:
             store = SweepReadStore(store, budget)
             storage_client, artifacts = create_storage_client(), artifacts_for(store)
@@ -438,7 +432,7 @@ def sweep(
 
     try:
         with budget.interrupt_io() if interrupt_io else nullcontext():
-            return _sweep()
+            report = _sweep()
     except BudgetExhausted:
         report['outcome'] = 'budget_exhausted'
         emit()
@@ -448,7 +442,23 @@ def sweep(
     finally:
         report['dispositions'] = dict(sorted(counts.items()))
         report['oldest_unsealed_over_four_hours'] = report['oldest_unsealed_seconds'] > 14400
+    if report['outcome'] == 'ok' and token_receipt is not None:
+        progress(token_receipt)
     return report
+
+
+def collect_pushd_inventory(client, proof, budget, *, reconcile):
+    try:
+        receipt = count_receipt(client, timeout=min(10, budget.timeout()))
+        if receipt['count'] and reconcile:
+            for path in marked_paths(client, timeout=min(10, budget.timeout())):
+                budget.check()
+                reconcile_stale_marker(client, path, timeout=min(3, budget.timeout()))
+        budget.check()
+        return inventory_receipt(receipt, proof)
+    except Exception:
+        # A missed receipt breaks the zero window. The ordinary sweep can continue.
+        return None
 
 
 def run(*, progress=lambda _: None):

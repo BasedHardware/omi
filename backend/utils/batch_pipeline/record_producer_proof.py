@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from urllib.parse import quote
 import time
 from config.record_audio import PRODUCER_START_MARGIN_SECONDS
 from config import record_seal_rules as lease
@@ -49,6 +50,10 @@ def pod_selector(coverage):
     if coverage == DUAL_COVERAGE:
         return f'{POD_ENGINE_LABEL} in ({",".join(PRODUCER_ENGINES)})'
     raise ValueError('unsupported producer proof coverage')
+
+
+def pod_list_path(coverage):
+    return f'/api/v1/namespaces/{NAMESPACE}/pods?labelSelector=' + quote(pod_selector(coverage), safe='')
 
 
 def proof_coverage(proof):
@@ -98,6 +103,7 @@ def _parse_pod_proof(payload, captured_at, coverage):
     ):
         raise ValueError('authoritative pod list required')
     pods = {}
+    pushd_pods = 0
     for item in raw['items']:
         metadata = item.get('metadata') or {}
         name = metadata.get('name')
@@ -109,6 +115,7 @@ def _parse_pod_proof(payload, captured_at, coverage):
             or name in pods
         ):
             raise ValueError('scoped producer pod list required')
+        pushd_pods += int(metadata['labels'][POD_ENGINE_LABEL] == 'pushd')
         statuses = (item.get('status') or {}).get('containerStatuses') or []
         starts = []
         for status in statuses:
@@ -128,8 +135,40 @@ def _parse_pod_proof(payload, captured_at, coverage):
         'captured_at': captured,
         'resource_version': raw['metadata']['resourceVersion'],
         'pods': pods,
+        'pushd_pods': pushd_pods,
         'file_sha256': hashlib.sha256(payload).hexdigest(),
     }
+
+
+def require_fresh_proof(proof):
+    # The shared predicate validates namespace and shape even with no tokens.
+    if proof is None or not producer_tokens_dead({}, proof):
+        raise ValueError('fresh authoritative inventory required')
+    if not proof.get('resource_version'):
+        raise ValueError('authoritative inventory required')
+
+
+def _inventory_receipt(receipt, proof):
+    require_fresh_proof(proof)
+    return {
+        **receipt,
+        'captured_at': min(receipt['captured_at'], proof['captured_at']),
+        'event': 'record_pushd_token_inventory',
+        'pushd_pods': proof['pushd_pods'],
+        'resource_version': proof['resource_version'],
+        'contract': PRODUCER_PROOF_CONTRACT,
+    }
+
+
+def inventory_receipt(receipt, proof):
+    if proof_coverage(proof) != DUAL_COVERAGE:
+        raise ValueError('dual producer inventory required')
+    return _inventory_receipt(receipt, proof)
+
+
+def operator_inventory_receipt(receipt, payload, captured_at):
+    """Inspect a dual LIST for the final count. Emit only aggregate metadata."""
+    return _inventory_receipt(receipt, _parse_pod_proof(payload, captured_at, DUAL_COVERAGE))
 
 
 def producer_tokens_dead(tokens, proof, *, producers_stopped=False, uid=None, row=None, job=None, lease_shadow=False):
