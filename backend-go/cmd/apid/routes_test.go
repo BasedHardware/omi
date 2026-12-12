@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -73,5 +75,58 @@ func TestDumpRoutes(t *testing.T) {
 	}
 	if builds != 0 {
 		t.Fatalf("dump constructed %d units", builds)
+	}
+}
+
+func TestCombinedInventory(t *testing.T) {
+	reg := registeredUnits()
+	var names []string
+	effects := make(map[apix.Effect]int)
+	for _, d := range reg {
+		names = append(names, d.Declaration.Name)
+		for _, r := range d.Declaration.Routes {
+			effects[r.Policy.Effect]++
+			if d.readOnly(r) != (r.Policy.AuthActivity == apix.AuthReadOnly && r.Policy.Effect != apix.EffectMutation) {
+				t.Errorf("%s %s: unexpected read-only selection", r.Method, r.Pattern)
+			}
+		}
+	}
+	if len(names) != 24 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 27 || effects[apix.EffectMutation] != 124 {
+		t.Fatalf("units %v effects %v", names, effects)
+	}
+	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
+		var a, b bytes.Buffer
+		if err := reg.dumpRoutes(&a, mode, nil); err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(names)
+		if err := reg.dumpRoutes(&b, mode, names); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(a.Bytes(), b.Bytes()) {
+			t.Fatal("selection order changed inventory")
+		}
+		var rows []manifestRoute
+		if err := json.Unmarshal(a.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[RouteKey]bool{}
+		prev := ""
+		count := 0
+		for _, row := range rows {
+			key := RouteKey{row.Method, row.Path}
+			order := row.Unit + " " + row.Method + " " + row.Path
+			if seen[key] || order <= prev || row.Mountable != (mode == ModeFull || row.Effect != "mutation" && row.AuthActivity == "read_only") {
+				t.Fatalf("invalid row: %+v", row)
+			}
+			seen[key] = true
+			prev = order
+			if row.Mountable {
+				count++
+			}
+		}
+		if len(rows) != 267 || mode == ModeReadOnly && count != 110 {
+			t.Fatalf("%d routes, %d mountable", len(rows), count)
+		}
 	}
 }

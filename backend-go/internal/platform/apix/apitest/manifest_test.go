@@ -326,3 +326,42 @@ func TestDeclarationsRejectActivityOnReadOnlyUnits(t *testing.T) {
 		t.Fatalf("missing activity error: %v", failed.errors)
 	}
 }
+
+func TestTelemetryAdmissionContracts(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"/email/unsubscribe", "/v1/telemetry/client/batches", "/v1/telemetry/fleet"} {
+		key := "POST " + path
+		entry := manifestPolicy{rateSubject: "uid"}
+		r := apix.Route{Method: "POST", Pattern: path}
+		r.Policy.RateLimit.Subject = apix.SubjectCustom
+		if path == "/email/unsubscribe" {
+			entry = manifestPolicy{mechanisms: []string{"public"}}
+			r.Policy.Auth = []apix.AuthClass{apix.AuthSignedToken}
+		}
+		check := func() int {
+			u := apix.Unit{Name: "telemetry", Routes: []apix.Route{r}}
+			return len(policyProblems(u, map[string]manifestPolicy{key: entry}, nil, t.Logf))
+		}
+		if check() != 0 {
+			t.Errorf("%s: rejected admission contract", key)
+		}
+		original := entry
+		if path == "/email/unsubscribe" {
+			entry.mechanisms = []string{"unknown"}
+		} else {
+			entry.rateSubject = "ip"
+		}
+		if check() == 0 {
+			t.Errorf("%s: missed manifest drift", key)
+		}
+		entry = original
+		if path == "/email/unsubscribe" {
+			r.Policy.Auth = []apix.AuthClass{apix.AuthNone}
+		} else {
+			r.Policy.RateLimit.Subject = apix.SubjectUID
+		}
+		if check() == 0 {
+			t.Errorf("%s: missed Go policy drift", key)
+		}
+	}
+}

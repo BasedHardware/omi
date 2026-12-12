@@ -34,8 +34,14 @@ func Reasons() []apix.Reason {
 
 // Unit declares the integration surface.
 func Unit(h Handlers) apix.Unit {
-	return apix.Unit{Name: "integrations", Reasons: Reasons(),
-		Routes: append(h.userRoutes(), h.appRoutes()...)}
+	u := UserUnit(h)
+	u.Routes = append(u.Routes, h.appRoutes()...)
+	return u
+}
+
+// UserUnit declares only first-party routes, without developer-key admission.
+func UserUnit(h Handlers) apix.Unit {
+	return apix.Unit{Name: "integrations", Reasons: Reasons(), Routes: h.userRoutes()}
 }
 
 func userPolicy() apix.Policy {

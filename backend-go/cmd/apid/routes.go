@@ -46,7 +46,7 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 func (d UnitDescriptor) manifestRow(mode SelectionMode, r apix.Route) manifestRoute {
 	e := r.Policy.Effect
 	row := manifestRoute{Unit: d.Declaration.Name, Method: r.Method, Path: r.Pattern,
-		Mountable: mode == ModeFull || (mode == ModeReadOnly && d.readOnly(r) && r.Policy.AuthActivity == apix.AuthReadOnly)}
+		Mountable: mode == ModeFull || (mode == ModeReadOnly && d.readOnly(r))}
 	switch r.Policy.AuthActivity {
 	case apix.AuthReadOnly:
 		row.AuthActivity = "read_only"
