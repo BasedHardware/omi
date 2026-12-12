@@ -400,7 +400,6 @@ func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantReads := map[string]int{
-		"users/conversations:count_lower_bound": 1, "users/action_items:count_lower_bound": 1,
 		"account_deletions:not_found": 3, "users/conversations:lookup": 1, "users/conversations:query": 2}
 	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
 	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {

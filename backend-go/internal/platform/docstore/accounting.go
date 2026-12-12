@@ -11,10 +11,11 @@ import (
 // Accounting observes billed-equivalent operations on this store's existing RPCs.
 type Accounting struct {
 	Enabled func(context.Context) bool
-	// Read reports kind "count" for billed reads from execution stats and
-	// "count_lower_bound" for a match-count estimate when stats are unavailable.
-	Read  func(collection, kind, caller string, count int)
-	Write func(collection, operation, caller string)
+	// Read reports count reads only when Firestore supplies positive read operations.
+	Read func(collection, kind, caller string, count int)
+	// ReadEstimate optionally reports match-derived lower bounds separately from billed reads.
+	ReadEstimate func(kind string, count int)
+	Write        func(collection, operation, caller string)
 }
 
 func (a Accounting) unary(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
@@ -162,10 +163,10 @@ func (s *accountedStream) observeCount(reply *firestorepb.RunAggregationQueryRes
 }
 
 func (s *accountedStream) finishCount() {
-	if s.countLowerBound > 0 {
-		s.accounting.Read(s.queryGroup, "count_lower_bound", "workerd:run_aggregation_query", s.countLowerBound)
-		s.countLowerBound = 0
+	if s.countLowerBound > 0 && s.accounting.ReadEstimate != nil {
+		s.accounting.ReadEstimate("count_lower_bound", s.countLowerBound)
 	}
+	s.countLowerBound = 0
 }
 
 func documentPath(name string) string {

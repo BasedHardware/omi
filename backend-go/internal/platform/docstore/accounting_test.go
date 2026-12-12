@@ -20,31 +20,45 @@ func TestCountReadLowerBound(t *testing.T) {
 func TestCountAccounting(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		reads int64
-		kind  string
-		want  int
+		name                     string
+		stats                    *firestorepb.ExecutionStats
+		wantBilled, wantEstimate int
 	}{
-		{0, "count_lower_bound", 2},
-		{7, "count", 7},
+		{"absent", nil, 0, 2},
+		{"zero", &firestorepb.ExecutionStats{}, 0, 2},
+		{"reported", &firestorepb.ExecutionStats{ReadOperations: 7}, 7, 0},
 	} {
-		calls := 0
-		s := accountedStream{accounting: Accounting{Read: func(_, kind, _ string, n int) {
-			calls++
-			if kind != tc.kind || n != tc.want {
-				t.Errorf("read operations %d: got %s=%d, want %s=%d", tc.reads, kind, n, tc.kind, tc.want)
-			}
-		}}}
+		var billed, estimate, calls int
+		s := accountedStream{accounting: Accounting{
+			Read: func(_, kind, _ string, n int) {
+				calls++
+				if kind != "count" {
+					t.Errorf("%s: unexpected billed kind %q", tc.name, kind)
+				}
+				billed = n
+			},
+			ReadEstimate: func(kind string, n int) {
+				calls++
+				if kind != "count_lower_bound" {
+					t.Errorf("%s: unexpected estimate kind %q", tc.name, kind)
+				}
+				estimate = n
+			},
+		}}
 		s.observeCount(&firestorepb.RunAggregationQueryResponse{
 			Result: &firestorepb.AggregationResult{AggregateFields: map[string]*firestorepb.Value{
 				"count": {ValueType: &firestorepb.Value_IntegerValue{IntegerValue: 1001}},
 			}},
 		})
-		s.observeCount(&firestorepb.RunAggregationQueryResponse{
-			ExplainMetrics: &firestorepb.ExplainMetrics{ExecutionStats: &firestorepb.ExecutionStats{ReadOperations: tc.reads}},
-		})
+		if tc.stats != nil {
+			s.observeCount(&firestorepb.RunAggregationQueryResponse{
+				ExplainMetrics: &firestorepb.ExplainMetrics{ExecutionStats: tc.stats},
+			})
+		}
 		s.finishCount()
-		if calls != 1 {
-			t.Errorf("read operations %d: got %d callbacks, want one", tc.reads, calls)
+		if calls != 1 || billed != tc.wantBilled || estimate != tc.wantEstimate {
+			t.Errorf("%s: got %d callbacks, billed=%d estimate=%d, want one callback, billed=%d estimate=%d",
+				tc.name, calls, billed, estimate, tc.wantBilled, tc.wantEstimate)
 		}
 	}
 }
