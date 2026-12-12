@@ -664,6 +664,33 @@ class TestRetrieveFilePaths:
         assert getattr(exc_info.value, "status_code", None) == 400
         assert not (tmp_path / "audio_omi_opus_16000_1_fs160_1710000000.bin").exists()
 
+    @pytest.mark.parametrize("uid", ["", ".", "..", "nested/user", "nested\\user", "/absolute"])
+    def test_invalid_user_directory_rejected_before_creation(self, uid, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(HTTPException) as error:
+            retrieve_file_paths(cast(list, [self._Upload("audio_1710000000.bin")]), uid)
+        assert error.value.status_code == 400
+        assert not (tmp_path / "syncing").exists()
+
+    @pytest.mark.parametrize("link_directory", [True, False])
+    def test_upload_does_not_follow_links(self, link_directory, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        directory = tmp_path / "syncing" / "u1"
+        other = tmp_path / "other"
+        other.mkdir()
+        name = "audio_1710000000.bin"
+        (other / name).write_bytes(b"preserve")
+        if link_directory:
+            directory.parent.mkdir()
+            directory.symlink_to(other, target_is_directory=True)
+        else:
+            directory.mkdir(parents=True)
+            (directory / name).symlink_to(other / name)
+        with pytest.raises(HTTPException) as error:
+            retrieve_file_paths(cast(list, [self._Upload(name)]), "u1")
+        assert error.value.status_code == 400
+        assert (other / name).read_bytes() == b"preserve"
+
     def test_valid_filename_stays_under_uid_directory(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
 
@@ -692,6 +719,31 @@ class TestDecodeFilesToWavOpus:
         return os.path.join(tmpdir, f'audio_omi_opus_16000_1_fs160_{ts}.bin')
 
     # --- File routing ---
+
+    @pytest.mark.parametrize('suffix', ['.bin', '.wav'])
+    def test_decode_rejects_linked_files_before_io(self, tmp_path, suffix):
+        other = tmp_path / 'other'
+        other.write_bytes(b'preserve')
+        source = tmp_path / 'recording.bin'
+        if suffix == '.wav':
+            self._write_valid_opus_bin(str(source))
+        source.with_suffix(suffix).symlink_to(other)
+        with pytest.raises(HTTPException) as error:
+            decode_files_to_wav([str(source)])
+        assert error.value.status_code == 400
+        assert source.exists()
+        assert other.read_bytes() == b'preserve'
+
+    def test_decode_rejects_paths_outside_scratch(self, monkeypatch, tmp_path):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(tempfile, 'gettempdir', lambda: str(tmp_path / 'temp'))
+        source = tmp_path / 'recording.bin'
+        self._write_valid_opus_bin(str(source))
+        with pytest.raises(HTTPException) as error:
+            decode_files_to_wav([str(source)])
+        assert error.value.status_code == 400
+        assert source.exists()
+        assert not source.with_suffix('.wav').exists()
 
     def test_valid_opus_file_included_in_output(self):
         """Valid Opus file with > 1 s of audio → wav path included."""

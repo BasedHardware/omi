@@ -12,6 +12,7 @@ from fastapi import HTTPException, UploadFile
 
 from models.conversation_enums import ConversationSource
 from utils.log_sanitizer import sanitize
+from utils.other.owned_paths import is_sync_path_segment, owned_scratch_path
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.capture_clock import capture_time_rejection
 from utils.sync import playback as sync_playback
@@ -161,14 +162,18 @@ def get_timestamp_from_path(path: str) -> int | float:
 
 
 def retrieve_file_paths(files: List[UploadFile], uid: str) -> List[str]:
-    directory = f'syncing/{uid}/'
+    if not is_sync_path_segment(uid):
+        raise HTTPException(status_code=400, detail='Invalid sync directory')
+    directory = os.path.join('syncing', uid)
+    if os.path.islink(directory):
+        raise HTTPException(status_code=400, detail='Invalid sync directory')
     os.makedirs(directory, exist_ok=True)
     paths: List[str] = []
     for file in files:
         filename = file.filename
         if not filename:
             raise HTTPException(status_code=400, detail='Uploaded file is missing a filename')
-        if os.path.basename(filename) != filename or '/' in filename or '\\' in filename:
+        if not is_sync_path_segment(filename):
             raise HTTPException(
                 status_code=400, detail=f"Invalid file format {filename}, path separators are not allowed"
             )
@@ -195,6 +200,8 @@ def retrieve_file_paths(files: List[UploadFile], uid: str) -> List[str]:
             raise HTTPException(status_code=400, detail=f"Invalid file format {filename}, invalid timestamp")
 
         path = os.path.join(directory, filename)
+        if os.path.islink(path):
+            raise HTTPException(status_code=400, detail='Invalid sync file')
         try:
             with open(path, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
@@ -320,6 +327,11 @@ def detect_source_from_filenames(filenames: List[Optional[str]]) -> Conversation
     return ConversationSource.omi
 
 
+def sync_wav_path(path: str) -> str:
+    # Preserve the staging directory and any earlier .bin in the recording name.
+    return os.path.splitext(path)[0] + '.wav'
+
+
 @sync_phase('decode_vad')
 def decode_files_to_wav(files_path: List[str], decoded_frames: Optional[dict[str, list[int]]] = None) -> List[str]:
     """Decode each uploaded sync file, isolating unreadable files from their batch.
@@ -332,7 +344,14 @@ def decode_files_to_wav(files_path: List[str], decoded_frames: Optional[dict[str
     wav_files: List[str] = []
     unreadable: List[str] = []
     for path in files_path:
-        wav_path = path.replace('.bin', '.wav')
+        # Chat stages under syncing/ and batch workers use private temporary directories.
+        try:
+            owned_scratch_path(path)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail='Invalid sync file') from error
+        wav_path = sync_wav_path(path)
+        if not path.endswith('.bin') or os.path.islink(path) or os.path.islink(wav_path):
+            raise HTTPException(status_code=400, detail='Invalid sync file')
         frame_samples: Optional[list[int]] = [] if decoded_frames is not None else None
         filename = os.path.basename(path)
         frame_size = 160

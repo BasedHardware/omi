@@ -8,7 +8,7 @@ from dataclasses import replace
 from collections.abc import Generator
 
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
-from utils.sync.files import MAX_SYNC_FRAME_BYTES, decode_files_to_wav, get_timestamp_from_path
+from utils.sync.files import MAX_SYNC_FRAME_BYTES, decode_files_to_wav, get_timestamp_from_path, sync_wav_path
 from utils.sync.capture_clock import is_early_capture_time
 
 UNIT_FRAMES = 3600 * RATE
@@ -88,7 +88,7 @@ def decode_units(
     unit_frames = min(UNIT_FRAMES, int(max_seconds * RATE))
     if unit_frames < 1 or max_seconds > 7200:
         raise ValueError('invalid dedicated capture-unit ceiling')
-    expected = {path.replace('.bin', '.wav'): _frame_count(path) for path in paths}
+    expected = {sync_wav_path(path): _frame_count(path) for path in paths}
     frames: dict[str, list[int]] = {}
     wavs = []
     generated = set()
