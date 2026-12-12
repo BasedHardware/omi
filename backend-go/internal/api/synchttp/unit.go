@@ -56,7 +56,7 @@ func uploadHeaders() []string {
 
 // Unit returns all sync.py routes without mounting them.
 func Unit(p Ports) (apix.Unit, error) {
-	if p.Store == nil || p.Cache == nil || p.Blobs == nil || p.Processor == nil || p.Aux == nil || p.Clock == nil || len(p.Secret) == 0 {
+	if p.Store == nil || p.Cache == nil || p.Blobs == nil || p.Processor == nil || p.Aux == nil || p.Clock == nil || len(p.Secret) == 0 || p.ReceiptWait && p.Receipts == nil {
 		return apix.Unit{}, errors.New("incomplete sync configuration")
 	}
 	u := apix.Unit{Name: "synchttp", Reasons: []apix.Reason{"sync_response"}}
