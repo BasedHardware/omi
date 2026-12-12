@@ -79,6 +79,10 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   bool _firstPacketLogged = false;
   bool _dropLogged = false;
 
+  /// The handshake has run at least once on this connection object, so a link
+  /// that comes back without a new [connect] needs it run again.
+  bool _setupStarted = false;
+
   BeeDeviceConnection(super.device, super.transport);
 
   /// Audio is subscribed only after the key and session nonce are in place,
@@ -285,32 +289,62 @@ class BeeDeviceConnection extends CustomDeviceConnection {
   /// Whether this connection is still the live link it was when [epoch] was read.
   bool _stillConnected(int epoch) => status == DeviceConnectionState.connected && connectionEpoch == epoch;
 
-  /// Test hook: install a key and nonce as if the handshake had finished.
-  @visibleForTesting
-  void debugSetEncryptedSession(List<int> key, List<int> nonce) {
-    _encrypted = true;
-    _decryptor = BeeAudioDecryptor(key);
-    _nonce = List<int>.unmodifiable(nonce);
+  /// Forgets the session's key and nonce, so packets are dropped instead of
+  /// decrypting to noise until a handshake sets a new session up.
+  void _resetSession() {
+    _decryptor = null;
+    _nonce = null;
     _adts.reset();
     _firstPacketLogged = false;
     _dropLogged = false;
+  }
+
+  /// The link came back without a new [connect] (a native auto-reconnect keeps
+  /// the audio subscription). The session nonce belonged to the old link, so
+  /// run the handshake again for the new one. On the first connection [connect]
+  /// runs it itself.
+  @override
+  void onPhysicalConnectionEstablished() {
+    super.onPhysicalConnectionEstablished();
+    if (!_setupStarted) return;
+    _resetSession();
+    final epoch = connectionEpoch;
+    // Not inside the transport's state callback: the handshake writes to the link.
+    unawaited(Future<void>.microtask(() => _finishSetup(epoch)));
+  }
+
+  @override
+  void onPhysicalConnectionLost() {
+    super.onPhysicalConnectionLost();
+    _resetSession();
+  }
+
+  /// Test hook: install a key and nonce as if the handshake had finished.
+  @visibleForTesting
+  void debugSetEncryptedSession(List<int> key, List<int> nonce) {
+    _resetSession();
+    _encrypted = true;
+    _decryptor = BeeAudioDecryptor(key);
+    _nonce = List<int>.unmodifiable(nonce);
   }
 
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
     await BeeKeyStore.warmUp(device.id);
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
-    final epoch = connectionEpoch;
     await _queryFirmwareVersion();
     if (_cachedFirmwareVersion != null) {
       device = device.copyWith(firmwareRevision: _cachedFirmwareVersion);
     }
-    await _finishSetup(epoch);
+    // Read the epoch after the firmware query, so a link that dropped and came
+    // back during the query still gets its handshake.
+    await _finishSetup(connectionEpoch);
   }
 
   /// Runs the encrypted-audio handshake, then subscribes to audio. Returns
   /// whether audio was subscribed.
   Future<bool> _finishSetup(int epoch) async {
+    _setupStarted = true;
     try {
       await _setUpEncryptionIfNeeded(epoch);
     } catch (e) {
@@ -415,11 +449,9 @@ class BeeDeviceConnection extends CustomDeviceConnection {
         ? beeParseDeviceStateCodec(stateReply.payload)
         : null;
 
+    _resetSession();
     _decryptor = BeeAudioDecryptor(material.ctrKey);
     _nonce = nonce;
-    _adts.reset();
-    _firstPacketLogged = false;
-    _dropLogged = false;
     _report(id, codec == BeeCodec.opus ? BeeEncryptionStatus.opusNotSupported : BeeEncryptionStatus.ready);
   }
 

@@ -53,12 +53,16 @@ class _FakeBeeTransport extends DeviceTransport {
   List<int>? installedToken;
   int audioSubscriptions = 0;
 
+  /// The session nonce the bracelet hands out; a test can change it to stand
+  /// for a new link.
+  List<int> nonce = vNonce;
+
   void emit(DeviceTransportState s) => _state.add(s);
 
   List<int>? _payloadFor(int cmd) => switch (cmd) {
         beeCmdGetSecureIds => [...secureId, sealed ? 1 : 0],
         beeCmdSetEncryptionKey => const [],
-        beeCmdGetSessionNonce => vNonce,
+        beeCmdGetSessionNonce => nonce,
         beeCmdGetDeviceState => const [1, 1],
         _ => null,
       };
@@ -400,7 +404,7 @@ void main() {
       expect(transport.audioSubscriptions, 0);
     });
 
-    test('a reconnect during the handshake stops the old run', () async {
+    test('a reconnect during the handshake stops the old run and starts a new one', () async {
       await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
       final t = _FakeBeeTransport(sealed: false, dropOn: beeCmdGetSecureIds);
       connectTo(t);
@@ -408,7 +412,48 @@ void main() {
       // The link comes back before the old handshake's reply would have arrived.
       t.emit(DeviceTransportState.connected);
       expect(await result, isFalse);
-      expect(t.writes, [beeCmdGetSecureIds]);
+      await pumpEventQueue();
+      // The old run sent nothing more; the new link got its own GetSecureIds.
+      expect(t.writes, [beeCmdGetSecureIds, beeCmdGetSecureIds]);
+      expect(t.installedToken, isNull);
+      expect(t.audioSubscriptions, 0);
+    });
+
+    test('a link that drops and returns after the handshake runs it again with the new nonce', () async {
+      await BeeKeyStore.save(id, BeeKeyMaterial.fromBytes(vToken)!);
+      connectTo(_FakeBeeTransport(sealed: false));
+      expect(await run('0.6.1'), isTrue);
+      expect(transport.writes, _handshakeCommands);
+      expect(transport.audioSubscriptions, 1);
+
+      // A native auto-reconnect: the bracelet hands out a new session nonce.
+      const nonce2 = [0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc];
+      transport.emit(DeviceTransportState.disconnected);
+      // Audio that arrives while the link is down is dropped, not decrypted with the old nonce.
+      expect(conn.processAudioFrames(vStreamPackets.first), isEmpty);
+      transport.nonce = nonce2;
+      transport.emit(DeviceTransportState.connected);
+      await pumpEventQueue();
+
+      expect(transport.writes, [..._handshakeCommands, ..._handshakeCommands]);
+      expect(transport.audioSubscriptions, 1);
+      expect(status(), BeeEncryptionStatus.ready);
+
+      // The same audio, encrypted under the new nonce (CTR is symmetric, so
+      // decrypting the plaintext with nonce2 gives nonce2's ciphertext).
+      final d = BeeAudioDecryptor(vKey);
+      final packets = [
+        for (final p in vStreamPackets)
+          [
+            ...p.sublist(0, 4),
+            ...d.decryptPacket([...p.sublist(0, 4), ...d.decryptPacket(p, vNonce)!], nonce2)!
+          ],
+      ];
+      final frames = <List<int>>[];
+      for (final p in packets) {
+        frames.addAll(conn.processAudioFrames(p));
+      }
+      expect(frames, vStreamFrames);
     });
 
     test('firmware before 0.6.1 skips the handshake', () async {
