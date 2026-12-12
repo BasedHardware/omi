@@ -1,6 +1,7 @@
 package docstore_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -90,27 +91,27 @@ func TestTenantCountChildren(t *testing.T) {
 	err := b.Store.ReadTenant(ctx, &alive{tenant: "reader"}, func(tx docstore.TenantReadTx) error {
 		for _, tc := range []struct {
 			collection string
-			opts       []docstore.QueryOption
+			filters    []docstore.Filter
 			want       int64
 		}{
 			{"action_items", nil, 4},
-			{"action_items", []docstore.QueryOption{
+			{"action_items", []docstore.Filter{
 				{Field: "due_at", Operator: ">=", Value: start},
 				{Field: "due_at", Operator: "<", Value: end},
 				{Field: "completed", Operator: "==", Value: true},
 			}, 1},
 			{"messages", nil, 2},
-			{"messages", []docstore.QueryOption{{Field: "reported", Operator: "==", Value: true}}, 1},
-			{"messages", []docstore.QueryOption{{Field: "reported", Operator: "==", Value: false}}, 0},
+			{"messages", []docstore.Filter{{Field: "reported", Operator: "==", Value: true}}, 1},
+			{"messages", []docstore.Filter{{Field: "reported", Operator: "==", Value: false}}, 0},
 			{"empty", nil, 0},
 		} {
-			got, err := tx.CountChildren(ctx, tc.collection, tc.opts...)
+			got, err := tx.CountChildren(tc.collection, tc.filters...)
 			if err != nil || got != tc.want {
-				t.Errorf("%s %v: got %d, %v, want %d", tc.collection, tc.opts, got, err, tc.want)
+				t.Errorf("%s %v: got %d, %v, want %d", tc.collection, tc.filters, got, err, tc.want)
 			}
 		}
 		for _, path := range []string{"", ".", "..", "/messages", "messages/", "folders/a/messages", "../other/messages", "users/other/messages"} {
-			if n, err := tx.CountChildren(ctx, path); n != 0 || !errors.Is(err, docstore.ErrPath) {
+			if n, err := tx.CountChildren(path); n != 0 || !errors.Is(err, docstore.ErrPath) {
 				t.Errorf("path %q: got %d, %v, want zero and ErrPath", path, n, err)
 			}
 		}
@@ -127,10 +128,26 @@ func TestTenantCountChildrenRefusesWipeInProgress(t *testing.T) {
 	b.Mark(t, "reader", map[string]any{"wipe_status": "in_progress"})
 	err := b.Store.ReadTenant(t.Context(), &alive{tenant: "reader"}, func(tx docstore.TenantReadTx) error {
 		t.Error("count callback admitted during wipe")
-		_, err := tx.CountChildren(t.Context(), "messages")
+		_, err := tx.CountChildren("messages")
 		return err
 	})
 	if !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("got %v, want ErrOwnerDeleting", err)
+	}
+}
+
+func TestTenantCountChildrenUsesReadTenantContext(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var countErr error
+	err := b.Store.ReadTenant(ctx, &alive{tenant: "reader"}, func(tx docstore.TenantReadTx) error {
+		cancel()
+		_, countErr = tx.CountChildren("messages")
+		return countErr
+	})
+	if !errors.Is(countErr, context.Canceled) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("CountChildren = %v, ReadTenant = %v, want cancellation for both", countErr, err)
 	}
 }

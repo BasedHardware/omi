@@ -391,16 +391,16 @@ func TestAccountingObservesScopedFirestoreRPCs(t *testing.T) {
 		t.Fatalf("lookup: found=%v readErr=%v", found, readErr)
 	}
 	if err = store.ReadTenant(ctx, live, func(tx docstore.TenantReadTx) error {
-		if _, countErr := tx.CountChildren(ctx, "conversations"); countErr != nil {
+		if _, countErr := tx.CountChildren("conversations"); countErr != nil {
 			return countErr
 		}
-		_, countErr := tx.CountChildren(ctx, "action_items")
+		_, countErr := tx.CountChildren("action_items")
 		return countErr
 	}); err != nil {
 		t.Fatal(err)
 	}
 	wantReads := map[string]int{
-		"users/conversations:count": 1, "users/action_items:count": 1,
+		"users/conversations:count_lower_bound": 1, "users/action_items:count_lower_bound": 1,
 		"account_deletions:not_found": 3, "users/conversations:lookup": 1, "users/conversations:query": 2}
 	wantWrites := map[string]int{"users/conversations:create": 1, "batch_pipeline_privacy:set": 1}
 	if !maps.Equal(reads, wantReads) || !maps.Equal(writes, wantWrites) {

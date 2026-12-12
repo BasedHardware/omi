@@ -11,8 +11,10 @@ import (
 // Accounting observes billed-equivalent operations on this store's existing RPCs.
 type Accounting struct {
 	Enabled func(context.Context) bool
-	Read    func(collection, kind, caller string, count int)
-	Write   func(collection, operation, caller string)
+	// Read reports kind "count" for billed reads from execution stats and
+	// "count_lower_bound" for a match-count estimate when stats are unavailable.
+	Read  func(collection, kind, caller string, count int)
+	Write func(collection, operation, caller string)
 }
 
 func (a Accounting) unary(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
@@ -83,6 +85,8 @@ type accountedStream struct {
 	queryGroup string
 	queryReads int
 	finished   bool
+	// Explain metrics may arrive after the count, in the final response.
+	countLowerBound int
 }
 
 func queryCollection(parent string, query *firestorepb.StructuredQuery) string {
@@ -92,8 +96,10 @@ func queryCollection(parent string, query *firestorepb.StructuredQuery) string {
 	return "other"
 }
 
-// Estimate billed reads from matches. Firestore charges at least one per count.
-func countReads(matches int64) int {
+// countReadLowerBound estimates one read per 1000 matches, rounded up
+// with a minimum of one. Ordinary counts omit execution stats. Multi-range
+// filters can scan more index entries than they match, increasing billed reads.
+func countReadLowerBound(matches int64) int {
 	if matches == 0 {
 		return 1
 	}
@@ -122,6 +128,7 @@ func (s *accountedStream) RecvMsg(message any) error {
 		if s.query && !s.finished && s.queryReads == 0 {
 			s.accounting.Read(s.queryGroup, "query", "workerd:run_query", 1)
 		}
+		s.finishCount()
 		s.finished = true
 		return err
 	}
@@ -134,9 +141,7 @@ func (s *accountedStream) RecvMsg(message any) error {
 			s.accounting.Read(accountingCollection(documentPath(result.Missing)), "not_found", "workerd:batch_get", 1)
 		}
 	case *firestorepb.RunAggregationQueryResponse:
-		if count := reply.GetResult().GetAggregateFields()["count"]; count != nil {
-			s.accounting.Read(s.queryGroup, "count", "workerd:run_aggregation_query", countReads(count.GetIntegerValue()))
-		}
+		s.observeCount(reply)
 	case *firestorepb.RunQueryResponse:
 		if doc := reply.GetDocument(); doc != nil {
 			s.queryReads++
@@ -144,6 +149,23 @@ func (s *accountedStream) RecvMsg(message any) error {
 		}
 	}
 	return nil
+}
+
+func (s *accountedStream) observeCount(reply *firestorepb.RunAggregationQueryResponse) {
+	if count := reply.GetResult().GetAggregateFields()["count"]; count != nil {
+		s.countLowerBound = countReadLowerBound(count.GetIntegerValue())
+	}
+	if reads := reply.GetExplainMetrics().GetExecutionStats().GetReadOperations(); reads > 0 && s.countLowerBound > 0 {
+		s.accounting.Read(s.queryGroup, "count", "workerd:run_aggregation_query", int(reads))
+		s.countLowerBound = 0
+	}
+}
+
+func (s *accountedStream) finishCount() {
+	if s.countLowerBound > 0 {
+		s.accounting.Read(s.queryGroup, "count_lower_bound", "workerd:run_aggregation_query", s.countLowerBound)
+		s.countLowerBound = 0
+	}
 }
 
 func documentPath(name string) string {
