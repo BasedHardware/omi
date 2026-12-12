@@ -28,7 +28,8 @@
 {{- $_ := set $resources.requests "cpu" .instance.cpu }}
 {{- $_ := set $resources.limits "cpu" .instance.cpu }}
 {{- end }}
-{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- $imageDigest := .instance.imageDigest | default .Values.image.digest }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $imageDigest) }}
 {{- fail "image.digest must pin a qualified joint GPU image" }}
 {{- end }}
 {{- if or (lt (int .Values.worker.unitSeconds) 1) (gt (int .Values.worker.unitSeconds) 7200) }}
@@ -53,23 +54,25 @@
 {{- end }}
 {{- $privateBinding := has "BATCH_PIPELINE_UID_ALLOWLIST" $preserveLiveEnv }}
 {{- $liveAllowlist := list }}
-{{- if .instance.liveEnvFrom }}
 {{- if $privateBinding }}
 {{- range $liveSource.spec.template.spec.containers }}
 {{- if eq .name "worker" }}
 {{- range .env }}
 {{- if eq .name "BATCH_PIPELINE_UID_ALLOWLIST" }}
-{{- if and .value (not .valueFrom) }}
-{{- fail "cpuCanary refuses to copy a literal live allowlist; the primary must bind a Secret reference" }}
+{{- if .value }}
+{{- fail (printf "Deployment %s has a literal live allowlist; bind a Secret reference first" $liveSource.metadata.name) }}
+{{- end }}
+{{- if and .valueFrom (not (and (hasKey .valueFrom "secretKeyRef") (eq (len .valueFrom) 1))) }}
+{{- fail (printf "Deployment %s must use a Secret reference for its live allowlist" $liveSource.metadata.name) }}
+{{- end }}
+{{- if $liveAllowlist }}
+{{- fail (printf "Deployment %s has duplicate live allowlist entries" $liveSource.metadata.name) }}
 {{- end }}
 {{- $liveAllowlist = append $liveAllowlist . }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- end }}
-{{- else if and $privateBinding .Release.IsUpgrade }}
-{{- fail "use the primary-only patch for an existing worker with live allowlist preservation" }}
 {{- end }}
 {{- $configuredAllowlist := .Values.worker.uidAllowlist | default dict }}
 {{- if $configuredAllowlist.value }}
@@ -187,7 +190,7 @@ spec:
       {{- end }}
       containers:
         - name: worker
-          image: "{{ required "image.repository required" .Values.image.repository }}@{{ .Values.image.digest }}"
+          image: "{{ required "image.repository required" .Values.image.repository }}@{{ $imageDigest }}"
           command: [python, -m, diarizer.batch_pipeline_runtime]
           ports:
             - {name: http, containerPort: 8080}
@@ -214,7 +217,7 @@ spec:
             {{- if hasKey .Values.worker "RECORD_FRESH_MERGE_ENABLED" }}
             - {name: RECORD_FRESH_MERGE_ENABLED, value: {{ .Values.worker.RECORD_FRESH_MERGE_ENABLED | quote }}}
             {{- end }}
-            {{- if hasKey .Values.worker "mergeStaleHeadUidAllowlist" }}
+            {{- if and (hasKey .Values.worker "mergeStaleHeadUidAllowlist") (not (has "BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST" $preserveLiveEnv)) }}
             - {name: BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST, value: {{ .Values.worker.mergeStaleHeadUidAllowlist | quote }}}
             {{- end }}
             - {name: BATCH_SHARD_SPREAD_ENABLED, value: {{ .Values.worker.shardSpreadEnabled | quote }}}
@@ -314,7 +317,7 @@ spec:
               value: ""
               {{- end }}
             {{- else if $liveAllowlist }}
-            # The primary's live binding, copied as is (a Secret reference, an empty value).
+            # Preserve the live Secret reference or empty entry exactly as stored.
             {{- toYaml $liveAllowlist | nindent 12 }}
             {{- end }}
             - {name: BATCH_PIPELINE_POOL_KIND, value: dedicated_batch}

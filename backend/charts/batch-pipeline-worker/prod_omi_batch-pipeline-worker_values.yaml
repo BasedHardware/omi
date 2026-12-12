@@ -118,6 +118,7 @@ worker:
   preserveLiveEnv:
     - BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE
     - BATCH_PIPELINE_UID_ALLOWLIST
+    - BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST
     - RECORD_SEAL_REPAIR_FRESH_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_PERCENT
@@ -176,7 +177,7 @@ worker:
   # (lead ruling 12:15Z reversing the #23964 zero pin).
   # Retired 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): batch serves
   # at 100, so no non-serving owner remains to shadow. Rollback: 25.
-  shadowPercent: 0
+  shadowPercent: 25
   shadowLanguageOnly: false
   shadowPaidRecoveryPerHour: 200
   shadowRecoveryApiUrl: "https://backend-integration-hhibjajaja-uc.a.run.app"
@@ -192,9 +193,6 @@ worker:
   apiUrl: https://backend-sync-hhibjajaja-uc.a.run.app
   audience: https://backend-sync-hhibjajaja-uc.a.run.app
   # Go Batch compute lease client (SCA-4373): drains GPU-routed Go Batch chunks alongside Python.
-  # Chart values govern fresh installs and cpuCanary; existing prod Deployments with
-  # BATCH_PIPELINE_UID_ALLOWLIST in preserveLiveEnv apply/roll back via
-  # .github/scripts/worker_go_compute_only.py (preview/forward/inverse-preview/inverse).
   goComputeEnabled: "1"
   goComputeUrl: https://workerd-intake.internal.omi.me
   goComputeAudience: https://workerd-intake.internal.omi.me
@@ -231,6 +229,9 @@ recordSealRepair:
 # recordSealWorker.serverFlags stays at the chart default {} (worker IO refused, as in live release r71). Running the
 # worker AND repair with IO would let both pick the same pending row: the transactional seal prevents a double seal,
 # but both would do the proof and audio reads (Luna r1 P2 on #24643). Enable one IO path at a time after measuring.
+recordTokenLease:
+  mode: shadow
+  deployedAt: "1795662310"
 recordSealWorker:
   # Serve /metrics idle; an enabled runtime with the refused policy exits before readiness.
   runtimeEnabled: false

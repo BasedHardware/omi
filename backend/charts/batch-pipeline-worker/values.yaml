@@ -284,6 +284,8 @@ autoscaling:
 # kubectl only while L4 workers are Pending; Helm upgrades keep the live count.
 t4Fallback:
   enabled: false
+  # Optional existing T4 digest for a chart-only upgrade.
+  imageDigest: ""
   nodePool: batch-pipeline-t4-pool
   replicas: 0
   # Worker processes on the T4 sibling, independent of worker.processes: two
