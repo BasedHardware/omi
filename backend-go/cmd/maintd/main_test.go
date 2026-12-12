@@ -268,3 +268,20 @@ func TestMessagingCleanupRefusesAQueueItWouldHaveToMigrate(t *testing.T) {
 		t.Fatal("a run without a ready queue deleted a row")
 	}
 }
+
+func TestDryRunOnlyValidatesConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		values map[string]string
+		want   int
+	}{
+		{validEnv(), exitOK},
+		{with(validEnv(), keyMessagingRetention, "1"), exitFailed},
+		{nil, exitFailed},
+	} {
+		d := deps{lookup: env(tc.values), log: slog.New(slog.DiscardHandler)}
+		var usage bytes.Buffer
+		if got := command(t.Context(), []string{"messaging-cleanup-dry-run"}, d, &usage); got != tc.want {
+			t.Errorf("exit %d, want %d", got, tc.want)
+		}
+	}
+}
