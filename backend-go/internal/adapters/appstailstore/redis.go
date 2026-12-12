@@ -11,22 +11,33 @@ import (
 
 func (s Store) invalidate(ctx context.Context, id string, catalog bool) error {
 	keys := []string{"apps:projection:v2:" + id}
-	if catalog {
-		const approved = "cache:public_approved_apps:v3:zlib"
-		const popular = "get_popular_apps_data:v2"
-		keys = append(keys, approved, approved+":reviews=0", approved+":reviews=1", popular, "cache:"+base64.StdEncoding.EncodeToString([]byte(popular)))
+	if !catalog {
+		return s.evict(ctx, keys)
 	}
-	return s.evict(ctx, keys)
+	redisKeys, memoryKeys := catalogKeys()
+	return s.evict(ctx, append(keys, redisKeys...), memoryKeys...)
 }
 
-func (s Store) evict(ctx context.Context, keys []string) error {
+// Python subscribers match memory keys, while Redis stores encoded cache keys.
+func catalogKeys() (redisKeys, memoryKeys []string) {
+	const approved = "get_public_approved_apps_data:v2"
+	const popular = "get_popular_apps_data:v2"
+	legacy := func(key string) string { return "cache:" + base64.StdEncoding.EncodeToString([]byte(key)) }
+	return []string{"cache:public_approved_apps:v3:zlib", legacy(approved), legacy(popular)},
+		[]string{approved, approved + ":reviews=0", approved + ":reviews=1", popular}
+}
+
+func (s Store) evict(ctx context.Context, keys []string, memoryKeys ...string) error {
 	for i, k := range keys {
 		keys[i] = s.Prefix + k
 	}
 	if _, err := s.Redis.Del(ctx, keys...); err != nil {
 		return err
 	}
-	payload, err := json.Marshal(data{"event": "invalidate", "keys": keys})
+	if len(memoryKeys) == 0 {
+		memoryKeys = keys
+	}
+	payload, err := json.Marshal(data{"event": "invalidate", "keys": memoryKeys})
 	if err != nil {
 		return err
 	}

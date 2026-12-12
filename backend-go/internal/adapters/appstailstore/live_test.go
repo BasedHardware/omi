@@ -102,7 +102,7 @@ func TestModeration(t *testing.T) {
 	if strings.Contains(w.Body.String(), "hidden") {
 		t.Fatal(w.Body.String())
 	}
-	keys := []string{"apps:projection:v2:a", "cache:public_approved_apps:v3:zlib", "cache:public_approved_apps:v3:zlib:reviews=1", "cache:Z2V0X3BvcHVsYXJfYXBwc19kYXRhOnYy"}
+	keys := []string{"apps:projection:v2:a", "cache:public_approved_apps:v3:zlib", "cache:Z2V0X3B1YmxpY19hcHByb3ZlZF9hcHBzX2RhdGE6djI=", "cache:Z2V0X3BvcHVsYXJfYXBwc19kYXRhOnYy"}
 	b.cache(t, keys...)
 	send(t, b.h, "PATCH", "apps/a/popular?value=yes", "admin", "", 200)
 	b.evicted(t, keys...)
