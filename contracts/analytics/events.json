@@ -5,6 +5,32 @@
   ],
   "events": [
     {
+      "id": "walSpeechRetentionObserved",
+      "wire_name": "WAL Speech Retention Observed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "flaggedCount": {
+          "type": "int",
+          "wire_name": "flagged_count"
+        },
+        "flaggedEstimatedBytes": {
+          "type": "int",
+          "wire_name": "flagged_estimated_bytes"
+        },
+        "flaggedEarlyAgeRemovals": {
+          "type": "int",
+          "wire_name": "flagged_early_age_removals"
+        }
+      },
+      "consumers": [
+        "wal-speech-retention"
+      ],
+      "correlation": null
+    },
+    {
       "id": "onDeviceTranscriptionUsed",
       "wire_name": "On Device Transcription Used",
       "status": "active",
