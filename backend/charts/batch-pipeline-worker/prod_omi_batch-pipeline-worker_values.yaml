@@ -20,18 +20,24 @@ podMonitoring:
   dropMetrics: 'omi_batch_pipeline_(stage_seconds_bucket|inter_upload_gap_seconds(_(bucket|sum|count|created))?)'
 namespace: batch_pipeline_prod
 secretName: prod-omi-backend-secrets
-# Floor 12 (2026-12-01, superseding floor 6 of 2026-11-20): the weekday peak
-# needs 12.5-14.7 workers and GCE hands out L4 nodes at about one an hour or
-# slower while the fleet is short (16-30 Nov, every day), so capacity has to be
-# standing before 12:00Z. With floor 6 the fleet started that ramp at 7-10
-# workers on 23, 24, 25 and 30 Nov. 12 was the most the on-demand pool held when
-# the floor was set (total maximum 12, operator-managed). Apply it while 12
-# nodes are standing; a floor raised overnight has to be bought from GCE.
-# The batch-pipeline-pool node minimum must match it (operator-managed,
+# Floor 6 (2026-12-09, owner decision on cost; the floor of 2026-11-20 again,
+# superseding the floor 12 of 2026-12-01, which never reached prod): six more
+# always-on L4 nodes cost at most 6 x $0.8536/h, about $3,700 a month at list
+# price, and subscription margin is negative. The live HPA minimum and the
+# batch-pipeline-pool total minimum were 6 throughout (read 2026-12-10), so
+# applying this value changes nothing live.
+# What 6 gives up: the weekday peak needs 12.5-14.7 workers and GCE hands out L4
+# nodes at about one an hour or slower while the fleet is short (16-30 Nov), so
+# a fleet that has scaled in to 6 overnight can start the 12:00Z ramp short on a
+# stockout day. Over 2-9 Dec the HPA asked for its maximum of 12 in every hour
+# the worker ran, so the floor did not bind. A higher floor is an owner cost
+# decision: both values below plus the pool minimum, applied while that many
+# nodes are standing.
+# The batch-pipeline-pool node minimum must match the floor (operator-managed,
 # docs/runbooks/batch-vendor-routing-capacity.md).
-# Ceiling 24 (2026-12-01; a target until applied): the floor stays 12 and the
-# HPA may add up to 12 more workers while a backlog lasts. DO NOT APPLY this
-# value until the batch-pipeline-pool total maximum is 24 (read 2026-12-01:
+# Ceiling 24 (2026-12-01; a target until applied): the HPA may add workers up
+# to 24 while a backlog lasts. DO NOT APPLY this value until the
+# batch-pipeline-pool total maximum is 24 (read 2026-12-10:
 # total minimum 6, total maximum 12). A ceiling above the pool maximum leaves
 # the extra workers Pending for good, and a rollout that waits for every
 # desired replica can never finish: that is why David lowered the ceiling of 16
@@ -42,17 +48,16 @@ secretName: prod-omi-backend-secrets
 # while the fleet is short, so the ceiling drains a backlog that lasts hours; it
 # does not help the first hour of a peak. A worker above the standing node count
 # is Pending until its node arrives, so roll the worker only when none is Pending.
-# Ceiling rollback: 12 (a tuning rollback; it keeps the floor of 12). An HPA
+# Ceiling rollback: 12 (a tuning rollback; it keeps the floor). An HPA
 # maximum lowered below the live count removes the extra workers at once, not
 # one per 10 minutes; they drain and their leases retry.
 # replicaCount and autoscaling.minReplicas are one floor setting; change both
-# with the matching node pool minimum (see the capacity runbook). Floor
-# rollback: 6 (values-only; the HPA then sheds one worker per 10 minutes).
+# with the matching node pool minimum (see the capacity runbook).
 # OD-first placement stays unchanged.
-replicaCount: 12
+replicaCount: 6
 autoscaling:
   enabled: true
-  minReplicas: 12
+  minReplicas: 6
   maxReplicas: 24
   balancedPools:
     enabled: false
@@ -85,7 +90,6 @@ t4Fallback:
   # The fallback has its own live scope and read/backfill policy.
   preserveLiveEnv:
     - BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY
-    - FIRESTORE_READ_LEVERS
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED
     - UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
 tolerations:
@@ -118,6 +122,7 @@ worker:
   preserveLiveEnv:
     - BATCH_PIPELINE_PROTECTED_CAPTURED_SINCE
     - BATCH_PIPELINE_UID_ALLOWLIST
+    - FIRESTORE_READ_LEVERS
     - BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST
     - RECORD_SEAL_REPAIR_FRESH_ENABLED
     - BATCH_PIPELINE_PROTECTED_SHARE_ENABLED
@@ -236,3 +241,7 @@ recordSealWorker:
   # Serve /metrics idle; an enabled runtime with the refused policy exits before readiness.
   runtimeEnabled: false
   preserveLiveFreshEnv: true
+
+# Projection jobs use the separate prod_projection_jobs_values.yaml overlay.
+recordProjectionRebuild:
+  enabled: false
