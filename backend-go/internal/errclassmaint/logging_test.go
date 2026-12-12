@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestLoggingBudget(t *testing.T) {
@@ -50,7 +51,7 @@ func TestLoggingBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, readErr := r.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind),
+			got, readErr := r.Read(t.Context(), queuetest.Guarded(t, Tenant, Kind),
 				Query{Pass: MainPass, Limit: 2, Examine: tc.examine, Pages: len(tc.pages)})
 			if readErr != nil {
 				t.Fatal(readErr)
@@ -82,5 +83,33 @@ func TestTruncatedReadNeverOpensBaseline(t *testing.T) {
 	if receipt.Outcome != SweepTruncated || receipt.LogEntries != 20 || receipt.Passes[WarningPass] !=
 		(PassReceipt{Examined: 20, Stop: StopPages}) || store.loads.Load() != 0 || store.saves.Load() != 0 {
 		t.Fatalf("truncated tick receipt=%+v loads=%d saves=%d", receipt, store.loads.Load(), store.saves.Load())
+	}
+}
+
+func TestLoggingUnderfilledPages(t *testing.T) {
+	t.Parallel()
+	cfg := DefaultConfig()
+	calls := 0
+	reader, err := NewLoggingReader("test", func(_ context.Context, _ queue.Guarded, body []byte) (int, []byte, error) {
+		var request logRequest
+		if err := json.Unmarshal(body, &request); err != nil {
+			return 0, nil, err
+		}
+		calls++
+		page := logPage{Entries: make([]Entry, min(request.PageSize, cfg.Limit-1))}
+		if request.PageSize == cfg.Limit {
+			page.NextToken = "more"
+		}
+		raw, err := json.Marshal(page)
+		return 200, raw, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reader.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind), Query{
+		Pass: MainPass, Limit: cfg.Limit, Examine: cfg.Examine, Pages: cfg.pages(),
+	})
+	if err != nil || got.Stop != "" || len(got.Entries) != cfg.Examine || calls != 61 {
+		t.Fatalf("entries=%d calls=%d stop=%q err=%v", len(got.Entries), calls, got.Stop, err)
 	}
 }

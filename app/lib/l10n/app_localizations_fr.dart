@@ -17456,4 +17456,27 @@ class AppLocalizationsFr extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Cela supprimera tous les $count fichiers audio de cet enregistrement.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration sur ce téléphone sans transcription confirmée';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Vérifier les enregistrements';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Envoyer $duration d\'enregistrements de ce téléphone à Omi pour transcription ? Cela utilise des minutes de cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Envoyer vers le cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Garder sur le téléphone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ces enregistrements ne sont pas disponibles pour la transcription dans le cloud pour le moment. Veuillez réessayer plus tard.';
 }

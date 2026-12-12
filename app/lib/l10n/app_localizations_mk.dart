@@ -17366,4 +17366,27 @@ class AppLocalizationsMk extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Ова ќе ги избрише сите $count аудио датотеки од ова снимање.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на овој телефон без потврдена транскрипција';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Прегледај записи';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Да испратите $duration записи од овој телефон на Omi за транскрипција? Ова користи минути од облакот.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Испрати во облак';
+
+  @override
+  String get syncKeepOnPhone => 'Задржи на телефон';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Овие записи моментално не се достапни за транскрипција во облакот. Обидете се повторно подоцна.';
 }

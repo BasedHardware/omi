@@ -4,11 +4,16 @@ import (
 	"context"
 	"testing"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrations"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
+	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type guardedRecipient func(context.Context, queue.Guarded, integrationfanout.Delivery) (integrationfanout.Result, error)
@@ -30,7 +35,7 @@ func TestF14DeliveryUsesActiveFinalizationGuardAndReceipt(t *testing.T) {
 		return integrationfanout.Result{Disposition: integrationfanout.Transient}, nil
 	})
 	port := integrationDelivery{service: integrationfanout.Service{Sender: sender, Receipts: integrations.Receipts{Store: bench.Store}}}
-	guard := queue.GuardedForTest(t, owner, "fixture")
+	guard := queuetest.Guarded(t, owner, "fixture")
 	event := finalization.IntegrationEvent{ConversationID: "fixture", Revision: 1, FanoutKey: "conversation:fixture:finalization:1"}
 	targets := []finalization.Target{{AppID: "app", Enabled: true, Created: true, URL: "https://synthetic.invalid"}}
 	if dropped, err := port.Deliver(t.Context(), guard, event, targets, finalization.DeliveryBudget{Attempt: 1, Epoch: 1}); dropped || err == nil {
@@ -49,7 +54,7 @@ func TestF14DeliveryUsesActiveFinalizationGuardAndReceipt(t *testing.T) {
 func TestDeliveryBooksAttemptsEvenOnRetry(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	guard := queue.GuardedForTest(t, "owner", "job")
+	guard := queuetest.Guarded(t, "owner", "job")
 	sender := guardedRecipient(func(_ context.Context, _ queue.Guarded, d integrationfanout.Delivery) (integrationfanout.Result, error) {
 		if d.AppID == "retry" {
 			return integrationfanout.Result{Disposition: integrationfanout.Transient, Status: 503, Failure: integrationfanout.HTTPFailure}, nil
@@ -72,12 +77,18 @@ func TestDeliveryBooksAttemptsEvenOnRetry(t *testing.T) {
 	if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["message"] != "hello" {
 		t.Fatalf("missing unique usage and message: %v %v", effects, err)
 	}
+	data := effects[0].Data()
+	for key, want := range map[string]any{"conversation_id": "cid", "revision": int64(1), "app_id": "market", "claim_token": int64(7), "number": int64(1), "status": int64(200), "failure": int64(0), "disposition": int64(integrationfanout.Accepted)} {
+		if data[key] != want {
+			t.Errorf("%s = %v, want %v", key, data[key], want)
+		}
+	}
 }
 
 func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	guard := queue.GuardedForTest(t, "owner", "job")
+	guard := queuetest.Guarded(t, "owner", "job")
 	calls := 0
 	sender := guardedRecipient(func(context.Context, queue.Guarded, integrationfanout.Delivery) (integrationfanout.Result, error) {
 		calls++
@@ -106,5 +117,88 @@ func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
 	attempts, err := owner.Collection("integration_attempts").Documents(t.Context()).GetAll()
 	if err != nil || len(attempts) != 1 || attempts[0].Data()["claim_token"] != int64(7) || attempts[0].Data()["status"] != int64(400) {
 		t.Fatalf("lost original attempt: %v %v", attempts, err)
+	}
+}
+
+func TestRecoverUsageWithoutEligibleTargets(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "removed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			bench := docstoretest.Open(t)
+			guard := queue.GuardedForTest(t, "owner", "job")
+			store := integrations.Receipts{Store: bench.Store}
+			port := integrationDelivery{service: integrationfanout.Service{Receipts: store}}
+			event := finalization.IntegrationEvent{ConversationID: "cid", Revision: 1, Locked: state == "locked", Discarded: state == "discarded"}
+			targets := []finalization.Target{{AppID: "market", Enabled: state != "disabled", Created: true, URL: "https://example.invalid"}}
+			if state == "cleared" {
+				targets[0].URL = ""
+			}
+			if state == "removed" {
+				targets = nil
+			}
+			for _, rev := range []int64{1, 2} {
+				id := integrationfanout.Receipt{ConversationID: "cid", Revision: rev, AppID: "market"}
+				a := integrationfanout.Attempt{Receipt: id, Disposition: integrationfanout.Accepted, RecordUsage: true, ClaimToken: 7}
+				if err := store.Record(t.Context(), guard, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if _, err := port.Deliver(t.Context(), guard, event, targets, finalization.DeliveryBudget{Epoch: 8}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			effects, err := bench.Raw.Collection("users").Doc("owner").Collection("integration_terminal_effects").Documents(t.Context()).GetAll()
+			if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["claim_token"] != int64(7) || effects[0].Data()["revision"] != int64(1) {
+				t.Fatalf("recovered effects=%v err=%v", effects, err)
+			}
+		})
+	}
+}
+
+type interruptedDelivery struct{ *finalization.Service }
+
+func (h interruptedDelivery) Work(ctx context.Context, run *queue.Run) queue.Outcome {
+	if run.Job().Attempts == 1 {
+		// The receipt was persisted but the worker stopped before bookkeeping.
+		return queue.Retry(finalization.CauseStore, 0)
+	}
+	return h.Service.Work(ctx, run)
+}
+
+func TestServingSyncReplayBooksReceiptBeforeStaleFence(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	h := queuetest.Open(t, queuetest.Policy(), workerdKinds()...)
+	store := integrations.Receipts{Store: bench.Store}
+	service := &finalization.Service{Queue: h.Store, NotesPrompt: syncfinalization.Reference{},
+		Integrations: integrationDelivery{service: integrationfanout.Service{Receipts: store}}}
+	wireFinalizationDocuments(service, finalizationdocs.Store{Docs: bench.Store, Clock: clock.System{}, SyncOnly: true}, nil, true)
+	ref := finalization.Ref{Owner: "owner", ID: "cid"}
+	jobID := finalization.JobID(ref, 1)
+	guard := queue.GuardedForTest(t, ref.Owner, jobID)
+	id := integrationfanout.Receipt{ConversationID: ref.ID, Revision: 1, AppID: "market"}
+	if err := store.Record(t.Context(), guard, integrationfanout.Attempt{Receipt: id, Disposition: integrationfanout.Accepted, RecordUsage: true, ClaimToken: 7}); err != nil {
+		t.Fatal(err)
+	}
+	// Ownership has moved back to Python by the time BeginSync runs.
+	if _, err := bench.Raw.Doc("conversation_finalization_jobs/"+jobID).Set(t.Context(), map[string]any{
+		"status": "queued", "schema_version": int64(1), "finalization_engine": "python",
+		"uid": ref.Owner, "conversation_id": ref.ID, "finalization_revision": int64(1), "processing_trigger": "sync_update",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Dispatch(t.Context(), finalization.Intent{Ref: ref, JobID: jobID, Revision: 1, Trigger: rules.SyncUpdate}); err != nil {
+		t.Fatal(err)
+	}
+	h.Start(map[string]queue.Handler{finalization.Kind: interruptedDelivery{service}})
+	job := h.Settled(jobID)
+	if job.Outcome == nil || *job.Outcome != queue.TerminalFenced || job.Attempts != 2 {
+		t.Fatalf("expected stale replay: %+v", job)
+	}
+	effects, err := bench.Raw.Collection("users").Doc(ref.Owner).Collection("integration_terminal_effects").Documents(t.Context()).GetAll()
+	if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["claim_token"] != int64(7) {
+		t.Fatalf("recovered effects=%v err=%v", effects, err)
 	}
 }

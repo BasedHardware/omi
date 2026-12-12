@@ -293,3 +293,23 @@ func TestCheckPoliciesAgainstTheManifest(t *testing.T) {
 		t.Fatalf("an unlisted route: errors %v, notes %v", unlisted.errors, unlisted.notes)
 	}
 }
+
+func TestCheckDeclarations(t *testing.T) {
+	t.Parallel()
+	CheckDeclarations(t, nil, 0)
+	read := manifestUnit(func(r *apix.Route) { r.Policy.Effect = apix.EffectPureRead })
+	CheckDeclarations(t, []Declaration{{Unit: read, ReadOnly: true}}, read.Series())
+	other := manifestUnit(func(r *apix.Route) {
+		r.Policy.Effect = apix.EffectMutation
+		r.Policy.Timeout = apix.TimeoutSyncJob
+	})
+	other.Name = "other"
+	failed := &recorder{TB: t}
+	CheckDeclarations(failed, []Declaration{{Unit: read, ReadOnly: true}, {Unit: other, ReadOnly: true}}, read.Series()+other.Series()-1)
+	problems := strings.Join(failed.errors, "\n")
+	for _, want := range []string{"Timeout", "duplicate route", "series", "Effect"} {
+		if !strings.Contains(problems, want) {
+			t.Errorf("missing %q in %s", want, problems)
+		}
+	}
+}

@@ -1,0 +1,255 @@
+{
+  "projected": {
+    "sample_rate": 16000,
+    "timeline_v2": true,
+    "events": [
+      {
+        "kind": "101",
+        "cid": null,
+        "start": 7200.25,
+        "samples": 24,
+        "value": 3,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "103"
+      },
+      {
+        "kind": "101",
+        "cid": "c1",
+        "start": 7201.0,
+        "samples": 959999,
+        "value": 7,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "101",
+        "cid": "c1",
+        "start": 7260.9999375,
+        "samples": 2,
+        "value": 11,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "101",
+        "cid": "c1",
+        "start": 7261.0000625,
+        "samples": 200,
+        "value": 13,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "101",
+        "cid": "c1",
+        "start": 7262.0,
+        "samples": 960000,
+        "value": 17,
+        "discontinuity": true,
+        "gap_before": true
+      },
+      {
+        "kind": "101",
+        "cid": "c1",
+        "start": 7322.0,
+        "samples": 8,
+        "value": 19,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "104"
+      },
+      {
+        "kind": "101",
+        "cid": "c1",
+        "start": 7322.0005,
+        "samples": 100,
+        "value": 23,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "tail"
+      }
+    ],
+    "windows": [
+      {
+        "after": 1,
+        "cid": null,
+        "start": 7200.25,
+        "first_sequence": 0,
+        "pcm_sha256": "9c9c88bf152363b1b03b93ef78cbde92903e52c4464dfbf2247f29f0dd14811a",
+        "frames": [
+          {
+            "sequence": 0,
+            "byte_offset": 0,
+            "bytes": 48,
+            "start": 7200.25,
+            "samples": 24,
+            "gap_before": false,
+            "sha256": "9c9c88bf152363b1b03b93ef78cbde92903e52c4464dfbf2247f29f0dd14811a"
+          }
+        ]
+      },
+      {
+        "after": 3,
+        "cid": "c1",
+        "start": 7201.0,
+        "first_sequence": 1,
+        "pcm_sha256": "063206b6f891e52ce435f086b4906f9a231853e905c6365ea381a85601ddd52a",
+        "frames": [
+          {
+            "sequence": 1,
+            "byte_offset": 0,
+            "bytes": 1919998,
+            "start": 7201.0,
+            "samples": 959999,
+            "gap_before": false,
+            "sha256": "ca56f97825cf8eb0d07bd2b34f36e3a9ccd6bef43d89330cba185188177ca5d2"
+          },
+          {
+            "sequence": 2,
+            "byte_offset": 1919998,
+            "bytes": 4,
+            "start": 7260.9999375,
+            "samples": 2,
+            "gap_before": false,
+            "sha256": "341b364bd147e433c73e4e9b16da9e4c5d88cedd4910d690fe688e7a67b4dcb3"
+          }
+        ]
+      },
+      {
+        "after": 5,
+        "cid": "c1",
+        "start": 7261.0000625,
+        "first_sequence": 3,
+        "pcm_sha256": "eac14de32bb39870043df29896fbed28a54f61302d76053ba1aec0e4a9fe413c",
+        "frames": [
+          {
+            "sequence": 3,
+            "byte_offset": 0,
+            "bytes": 400,
+            "start": 7261.0000625,
+            "samples": 200,
+            "gap_before": false,
+            "sha256": "eac14de32bb39870043df29896fbed28a54f61302d76053ba1aec0e4a9fe413c"
+          }
+        ]
+      },
+      {
+        "after": 5,
+        "cid": "c1",
+        "start": 7262.0,
+        "first_sequence": 4,
+        "pcm_sha256": "3ee20ab501e1ef48b25d4c98bb03937dc052fb5ef1268826dd48858a8b3ce058",
+        "frames": [
+          {
+            "sequence": 4,
+            "byte_offset": 0,
+            "bytes": 1920000,
+            "start": 7262.0,
+            "samples": 960000,
+            "gap_before": true,
+            "sha256": "3ee20ab501e1ef48b25d4c98bb03937dc052fb5ef1268826dd48858a8b3ce058"
+          }
+        ]
+      },
+      {
+        "after": 7,
+        "cid": "c1",
+        "start": 7322.0,
+        "first_sequence": 5,
+        "pcm_sha256": "fa3475fcb4b8284fde4f5b54dc3a1b3a3f363655c83586ff997de0e7b0502ddf",
+        "frames": [
+          {
+            "sequence": 5,
+            "byte_offset": 0,
+            "bytes": 16,
+            "start": 7322.0,
+            "samples": 8,
+            "gap_before": false,
+            "sha256": "fa3475fcb4b8284fde4f5b54dc3a1b3a3f363655c83586ff997de0e7b0502ddf"
+          }
+        ]
+      },
+      {
+        "after": 9,
+        "cid": "c1",
+        "start": 7322.0005,
+        "first_sequence": 6,
+        "pcm_sha256": "0222c5dd9f1f557397893aeed859f4aa07138361def1636da7efbdb26b809937",
+        "frames": [
+          {
+            "sequence": 6,
+            "byte_offset": 0,
+            "bytes": 200,
+            "start": 7322.0005,
+            "samples": 100,
+            "gap_before": false,
+            "sha256": "0222c5dd9f1f557397893aeed859f4aa07138361def1636da7efbdb26b809937"
+          }
+        ]
+      }
+    ]
+  },
+  "arrival": {
+    "sample_rate": 8000,
+    "timeline_v2": false,
+    "events": [
+      {
+        "kind": "101",
+        "cid": "c2",
+        "start": 3599.75,
+        "samples": 100,
+        "value": 29,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "101",
+        "cid": "c2",
+        "start": 3600.5,
+        "samples": 479900,
+        "value": 31,
+        "discontinuity": false,
+        "gap_before": false
+      },
+      {
+        "kind": "tail"
+      }
+    ],
+    "windows": [
+      {
+        "after": 1,
+        "cid": "c2",
+        "start": 3599.75,
+        "first_sequence": 0,
+        "pcm_sha256": "a4ea2232fe379cc65fc10af64a30d5634b1c4cae76c2bb2d9c49c7b9d27336d0",
+        "frames": [
+          {
+            "sequence": 0,
+            "byte_offset": 0,
+            "bytes": 200,
+            "start": 3599.75,
+            "samples": 100,
+            "gap_before": false,
+            "sha256": "87063f0672dcd4d891404150854629da5933245aa48604aaf275413005df23da"
+          },
+          {
+            "sequence": 1,
+            "byte_offset": 200,
+            "bytes": 959800,
+            "start": 3600.5,
+            "samples": 479900,
+            "gap_before": false,
+            "sha256": "641e937c1a0f6d7d7404fe030cd6e9cf01d999da70ffa029cd0bf8273a6e32e0"
+          }
+        ]
+      }
+    ]
+  }
+}

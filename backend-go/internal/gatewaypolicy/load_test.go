@@ -214,3 +214,85 @@ func TestLoadRejectsDuplicatePolicyKeys(t *testing.T) {
 	doc := bytes.Replace(Compiled(), []byte(`"schema":`), []byte(`"schema":"ignored","schema":`), 1)
 	refuses(t, doc, "duplicate field")
 }
+
+func TestSnapshotReturnsIndependentCopies(t *testing.T) {
+	document := edited(t, func(d map[string]any) {
+		for _, raw := range cast[[]any](d["routes"]) {
+			cast[map[string]any](raw)["provider_options"] = map[string]any{
+				"items": []any{map[string]any{"limit": json.Number("1.0")}, true},
+			}
+		}
+	})
+	snapshot, err := Load(document, lookupFrom(map[string]string{
+		EnvFlexFirstLanes:    "omi:auto:memories",
+		EnvReservationStates: `{"gemini-2.5-flash":"inactive"}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(value any) string {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	config, switches := snapshot.Config(), snapshot.Switches()
+	wantConfig, wantSwitches := encode(config), encode(switches)
+	clear(switches.FlexFirstLanes)
+	clear(switches.PTOverrides)
+	if encode(snapshot.Switches()) != wantSwitches {
+		t.Error("mutating Switches changed the snapshot")
+	}
+
+	mutateRoute := func(route rules.Route) {
+		items := cast[[]any](route.ProviderOptions["items"])
+		clear(cast[map[string]any](items[0]))
+		items[1] = false
+		clear(route.ProviderOptions)
+		clear(route.Fallbacks)
+		clear(route.Credential.FallbackEligible)
+		clear(route.Credential.NeverFallback)
+		clear(route.Fallback.FallbackOn)
+		clear(route.Fallback.NeverFallbackOn)
+	}
+	resolved, rejection := snapshot.ResolveChat(map[string]any{
+		"model":    "omi:auto:chat-structured",
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+	})
+	if rejection != nil {
+		t.Fatal(rejection)
+	}
+	mutateRoute(resolved.Active)
+	clear(resolved.Lane.Credential.NeverFallback)
+	if encode(snapshot.Config()) != wantConfig {
+		t.Fatal("mutating ResolveChat changed the snapshot")
+	}
+
+	for _, lane := range config.Lanes {
+		clear(lane.Credential.FallbackEligible)
+		clear(lane.Credential.NeverFallback)
+	}
+	for _, route := range config.Routes {
+		mutateRoute(route)
+	}
+	for _, table := range config.Cache.Providers {
+		clear(table.Lanes)
+		clear(table.Prefixes)
+	}
+	clear(config.Cache.Global.Lanes)
+	clear(config.Cache.Global.Prefixes)
+	clear(config.RateCards)
+	clear(config.ImageRateCards)
+	clear(config.PT.Anchors)
+	clear(config.PT.ReservationModels)
+	clear(config.PT.PinModels)
+	clear(config.PT.InactiveDestinations)
+	clear(config.Lanes)
+	clear(config.Routes)
+	clear(config.Cache.Providers)
+	if encode(snapshot.Config()) != wantConfig {
+		t.Error("mutating Config changed the snapshot")
+	}
+}

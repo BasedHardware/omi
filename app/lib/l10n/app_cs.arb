@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Tohle získáte s Omi Pro.",
     "syncWaitingAutoRetry": "Vaše audio je uloženo v tomto telefonu. Omi ho bude dál zkoušet nahrát automaticky.",
     "syncBackupChecking": "Omi ověřuje, zda server přijal veškeré audio zaznamenané naživo.",
-    "syncDeleteWholeRecording": "Tím se smažou všechny zvukové soubory v této nahrávce ({count})."
+    "syncDeleteWholeRecording": "Tím se smažou všechny zvukové soubory v této nahrávce ({count}).",
+    "syncPhonePending": "{duration} v tomto telefonu bez potvrzeného přepisu",
+    "syncReviewRecordings": "Zkontrolovat nahrávky",
+    "syncPhoneReviewBody": "Odeslat {duration} nahrávek z tohoto telefonu do Omi k přepisu? Tím se využijí minuty v cloudu.",
+    "syncSendToCloud": "Odeslat do cloudu",
+    "syncKeepOnPhone": "Ponechat v telefonu",
+    "syncPhoneReviewFailed": "Tyto nahrávky nejsou momentálně k dispozici pro přepis v cloudu. Zkuste to prosím později."
 }
