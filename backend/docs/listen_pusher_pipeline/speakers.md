@@ -209,6 +209,12 @@ speaker-ID host together. VAD requires the full `/vad/v1/vad` URL. Batch uses it
 own isolated release and `/diarizer-batch/v2/diarization`; Parakeet WebSocket and
 window paths retain their base prefix through the rewrite.
 
+The interactive diarizer reads `DIARIZER_V2_EMBEDDING_ONLY_CPU` at startup.
+Only `true` (case insensitive) selects CPU WeSpeaker with two intra-op threads.
+It serves `/v2/embedding`, `/health` and `/metrics`. Both v1 POST routes return
+404 without loading their models. The default keeps all interactive routes and
+automatic device selection. The batch app rejects this setting at startup.
+
 `is_user` remains the compatibility projection, while
 `speaker_identity_status` preserves its evidence state: `user`, `not_user`,
 `no_match`, or `unknown`. A failed enrollment match is `no_match`, not a

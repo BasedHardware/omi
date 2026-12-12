@@ -11,7 +11,7 @@ from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from contextlib import asynccontextmanager
 
 from diarization import diarization_endpoint, initialize_diarization
-from embedding import embedding_endpoint, embedding_endpoint_v2, initialize_embeddings
+from embedding import V2_EMBEDDING_ONLY_CPU, embedding_endpoint, embedding_endpoint_v2, initialize_embeddings
 from request_metrics import RequestMetricsMiddleware
 import logging
 
@@ -27,7 +27,8 @@ async def lifespan(_app):
     # Uvicorn completes startup before opening its listening socket. Never
     # acknowledge TCP readiness until the existing models can serve requests.
     initialize_embeddings()
-    initialize_diarization()
+    if not V2_EMBEDDING_ONLY_CPU:
+        initialize_diarization()
     yield
 
 
@@ -36,16 +37,17 @@ app.add_middleware(TraceContextMiddleware)
 app.add_middleware(RequestMetricsMiddleware)
 
 
-@app.post('/v1/diarization')
-def diarization(file: UploadFile = File(...)) -> List[Dict[str, Any]]:
-    logger.debug('diarization')
-    return diarization_endpoint(file)
+if not V2_EMBEDDING_ONLY_CPU:
 
+    @app.post('/v1/diarization')
+    def diarization(file: UploadFile = File(...)) -> List[Dict[str, Any]]:
+        logger.debug('diarization')
+        return diarization_endpoint(file)
 
-@app.post('/v1/embedding')
-def embedding(file: UploadFile = File(...)) -> List[float]:
-    logger.debug('embedding')
-    return embedding_endpoint(file)
+    @app.post('/v1/embedding')
+    def embedding(file: UploadFile = File(...)) -> List[float]:
+        logger.debug('embedding')
+        return embedding_endpoint(file)
 
 
 @app.post('/v2/embedding')

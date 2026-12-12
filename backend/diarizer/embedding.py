@@ -10,6 +10,9 @@ import torchaudio  # type: ignore[reportMissingImports]  # torchaudio not instal
 from fastapi import HTTPException, UploadFile
 from pyannote.audio import Model, Inference  # type: ignore[reportMissingImports]  # pyannote.audio not installed in dev venv
 
+# Startup configuration: route registration and model selection must agree for the process lifetime.
+V2_EMBEDDING_ONLY_CPU = os.getenv("DIARIZER_V2_EMBEDDING_ONLY_CPU", "").lower() == "true"
+
 # Minimum audio duration (seconds) for speaker embedding extraction.
 # Audio shorter than this crashes wespeaker fbank (see issue #4572).
 MIN_EMBEDDING_AUDIO_DURATION = float(os.getenv("MIN_EMBEDDING_AUDIO_DURATION", "0.5"))
@@ -52,7 +55,7 @@ def _validate_audio_duration(file_path: str) -> None:
 
 @lru_cache(maxsize=2)
 def _get_inference(version: int) -> Any:
-    device: Any = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device: Any = torch.device("cuda" if not V2_EMBEDDING_ONLY_CPU and torch.cuda.is_available() else "cpu")
     if version == 2:
         model = Model.from_pretrained(
             "pyannote/wespeaker-voxceleb-resnet34-LM",
@@ -68,7 +71,12 @@ def _get_inference(version: int) -> Any:
 
 def initialize_embeddings(*, batch_only: bool = False) -> None:
     """Startup-only warmup; failures propagate and prevent readiness."""
-    if not batch_only:
+    if V2_EMBEDDING_ONLY_CPU:
+        if batch_only:
+            raise RuntimeError("DIARIZER_V2_EMBEDDING_ONLY_CPU is for the interactive app only")
+        # FastAPI already parallelizes requests. Bound intra-op work per request.
+        torch.set_num_threads(2)
+    elif not batch_only:
         _get_inference(1)
     _get_inference(2)
 
