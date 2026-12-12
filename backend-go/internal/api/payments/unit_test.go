@@ -31,7 +31,7 @@ func serve(t *testing.T, h http.Handler, method, path, uid string) *httptest.Res
 
 func TestReferralWireContract(t *testing.T) {
 	h := apitest.Open(t, payments.Unit(payments.Ports{Config: payments.Config{
-		ReferralSecret: fixtureSecret, ReferralBase: "https://api.omiapi.com/", ReferralEnvironment: "dev",
+		ReferralSecret: fixtureSecret, ReferralBase: "https://api.omiapi.com/",
 	}}), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
 	link := serve(t, h, http.MethodGet, "/v1/users/me/referral", owner)
 	var body map[string]string
@@ -117,6 +117,23 @@ func TestPythonEffectsExcludeAllSevenGETsFromReadOnlyMount(t *testing.T) {
 	for _, route := range routes {
 		if route.Method != http.MethodGet || route.Policy.Effect != apix.EffectMutation {
 			t.Errorf("%s %s has effect %v, want GET with mutation policy", route.Method, route.Pattern, route.Policy.Effect)
+		}
+	}
+}
+
+func TestReferralEnvironmentFollowsPublicHost(t *testing.T) {
+	for _, tc := range []struct{ base, want string }{
+		{"", "prod"},
+		{"https://API.OMIAPI.COM:443/path", "dev"},
+		{"https://api.omiapi.com.example.org", "prod"},
+		{"https://omi.me/api.omiapi.com", "prod"},
+	} {
+		h := apitest.Open(t, payments.Unit(payments.Ports{Config: payments.Config{
+			ReferralSecret: fixtureSecret, ReferralBase: tc.base,
+		}}), apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}).Handler()
+		redirect := serve(t, h, http.MethodGet, "/r/"+referralCode, "")
+		if got := redirect.Header().Get("Location"); got != "https://app.omi.me/login?referral="+referralCode+"&environment="+tc.want {
+			t.Errorf("base %q redirected to %q, want environment %s", tc.base, got, tc.want)
 		}
 	}
 }

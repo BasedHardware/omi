@@ -62,13 +62,26 @@ func (p Ports) captureReferral(_ context.Context, _ apix.Call, code string) (api
 		return apix.Output{}, refusal(404, reasonReferral, "Referral link not found")
 	}
 	environment := "prod"
-	if p.Config.ReferralEnvironment == "dev" {
+	if isDevReferralBase(p.referralBase()) {
 		environment = "dev"
 	}
 	return apix.Output{Status: 302, Raw: []byte{}, Header: map[string]string{
 		"Location":   "https://app.omi.me/login?referral=" + code + "&environment=" + environment,
 		"Set-Cookie": "omi_desktop_referral=" + code + "; HttpOnly; Max-Age=2592000; Path=/; SameSite=lax; Secure",
 	}}, nil
+}
+
+// Only the configured public URL's hostname selects the development signup flow.
+func isDevReferralBase(base string) bool {
+	scheme, authority, ok := strings.Cut(base, "//")
+	if !ok || (scheme != "" && !strings.EqualFold(scheme, "https:") && !strings.EqualFold(scheme, "http:")) {
+		return false
+	}
+	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+		authority = authority[:end]
+	}
+	host, _, _ := strings.Cut(authority[strings.LastIndexByte(authority, '@')+1:], ":")
+	return strings.EqualFold(host, "api.omiapi.com")
 }
 
 func validCode(secret, code string) bool {

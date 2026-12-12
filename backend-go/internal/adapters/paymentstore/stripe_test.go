@@ -380,3 +380,46 @@ func TestCatalogRejectsDifferentPrice(t *testing.T) {
 		t.Error("accepted different expanded price")
 	}
 }
+
+func TestCatalogCancellationAndResubscription(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	provider := stripeFixture(t, func(r *http.Request) string {
+		switch r.URL.Path {
+		case "/v1/subscriptions/sub_fixture":
+			return `{"id":"sub_fixture","customer":"cus_fixture","currency":"usd","items":{"data":[{"price":` + month + `}]}}`
+		case "/v1/subscription_schedules":
+			return `{"data":[{"status":"active","phases":[{},{"items":[{"price":"price_fixture_year"}]}]}]}`
+		case "/v1/prices/price_fixture_month":
+			return month
+		case "/v1/prices/price_fixture_year":
+			return year
+		}
+		return ""
+	})
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture", nil, clock.Fixed{T: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := payments.Config{Prices: map[string]payments.PriceIDs{"unlimited_v2": {Monthly: "price_fixture_month", Annual: "price_fixture_year"}}}
+	h := handler(t, bench, now, stripe, config)
+	for _, tc := range []struct {
+		name, renewalID                       string
+		storedCancel, projectedCancel, active bool
+	}{
+		{"cancel", "sub_fixture", false, true, false},
+		{"resume", "sub_fixture", true, false, true},
+		{"replacement", "sub_old", false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seed(t, bench, "users/"+owner, map[string]any{
+				"subscription":         map[string]any{"plan": "unlimited_v2", "stripe_subscription_id": "sub_fixture", "current_period_end": now.Add(time.Hour).Unix(), "cancel_at_period_end": tc.storedCancel},
+				"stripe_renewal_state": map[string]any{"subscription_id": tc.renewalID, "cancel_at_period_end": tc.projectedCancel},
+			})
+			w := serve(t, h, "/v1/payments/available-plans", nil)
+			if w.Code != 200 || strings.Count(w.Body.String(), fmt.Sprintf(`"is_active":%t`, tc.active)) != 2 {
+				t.Fatalf("current and scheduled prices should both have is_active=%t: %d %s", tc.active, w.Code, w.Body)
+			}
+		})
+	}
+}

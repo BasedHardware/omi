@@ -35,3 +35,25 @@ func TestMissingAndNegativeCatalogAmounts(t *testing.T) {
 		t.Error("negative amount was displayed")
 	}
 }
+
+func TestYearlyTrialAndCancellationBoundaries(t *testing.T) {
+	const now = 1700000000
+	ids := PriceIDs{Monthly: "monthly", Annual: "yearly"}
+	amount := int64(2999)
+	line := Item{Price: Price{ID: ids.Monthly, Currency: "usd", Amount: &amount, Recurring: &Recurring{Interval: "month"}}}
+	for _, tc := range []struct {
+		sub  Subscription
+		want string
+	}{
+		{Subscription{Status: "trialing", TrialEnd: now + 1}, "status"},
+		{Subscription{Status: "active", TrialEnd: now + 1, CancelAtPeriodEnd: true}, "trial"},
+		{Subscription{Status: "active", TrialEnd: now, CancelAtPeriodEnd: true}, "cancel_scheduled"},
+		{Subscription{Status: "active", CancelAt: now + 1}, "cancel_scheduled"},
+		{Subscription{Status: "active", TrialEnd: now}, ""},
+	} {
+		tc.sub.Items.Data = []Item{line}
+		if got := yearlyRefusal(tc.sub, now, ids); got != tc.want {
+			t.Errorf("subscription %+v: got %q, want %q", tc.sub, got, tc.want)
+		}
+	}
+}

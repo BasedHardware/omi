@@ -12,23 +12,23 @@ type PriceIDs struct{ Monthly, Annual string }
 
 // Config carries the Python billing settings used by Slice 1.
 type Config struct {
-	CatalogBudget                                     *time.Duration
-	Prices                                            map[string]PriceIDs
-	RecognizedPrices                                  map[string]string
-	ChatLimits                                        map[string]int64
-	PlusMinutes                                       *int64
-	DesktopVersion, WindowsVersion, MobileVersion     string
-	MultiPlan                                         bool
-	CurrencyMode                                      string
-	LocalAmounts                                      LocalAmounts
-	Markup                                            float64
-	NewOwnerEnabled                                   bool
-	NewOwnerCoupon                                    string
-	PlayAll, PlayKeyConfigured                        bool
-	PlayMinimum                                       int
-	PlayCohort                                        string
-	ReferralSecret, ReferralBase, ReferralEnvironment string
-	ReferralCampaign                                  bool
+	CatalogBudget                                 *time.Duration
+	Prices                                        map[string]PriceIDs
+	RecognizedPrices                              map[string]string
+	ChatLimits                                    map[string]int64
+	PlusMinutes                                   *int64
+	DesktopVersion, WindowsVersion, MobileVersion string
+	MultiPlan                                     bool
+	CurrencyMode                                  string
+	LocalAmounts                                  LocalAmounts
+	Markup                                        float64
+	NewOwnerEnabled                               bool
+	NewOwnerCoupon                                string
+	PlayAll, PlayKeyConfigured                    bool
+	PlayMinimum                                   int
+	PlayCohort                                    string
+	ReferralSecret, ReferralBase                  string
+	ReferralCampaign                              bool
 }
 
 // LocalAmounts maps validated country codes to the operator-approved Stripe amounts.
