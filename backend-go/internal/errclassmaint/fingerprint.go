@@ -275,16 +275,33 @@ func stripIDs(text string) string {
 	return replaceWords(text, hexBlob, "<hex>")
 }
 
-func normalize(text string) string {
-	text = stripIDs(text)
-	text = slug.ReplaceAllStringFunc(text, func(token string) string {
-		body := strings.Trim(token, "-")
-		if strings.ContainsFunc(body, func(r rune) bool { return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' }) {
-			at := strings.Index(token, body)
-			return token[:at] + "<id>" + token[at+len(body):]
+// Python's SLUG_RE backtracks over dashes only when needed to reach a
+// word boundary. A dash beside a Unicode letter can itself be at the boundary.
+func replaceSlugs(text string) string {
+	var out strings.Builder
+	written := 0
+	for _, match := range slug.FindAllStringIndex(text, -1) {
+		start, end := match[0], match[1]
+		if !wordBoundary(text, start) {
+			start = end - len(strings.TrimLeft(text[start:end], "-"))
 		}
-		return token
-	})
+		if !wordBoundary(text, end) {
+			end = start + len(strings.TrimRight(text[start:end], "-"))
+		}
+		if !wordBoundary(text, start) || !wordBoundary(text, end) ||
+			!strings.ContainsFunc(text[start:end], func(r rune) bool { return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' }) {
+			continue
+		}
+		out.WriteString(text[written:start])
+		out.WriteString("<id>")
+		written = end
+	}
+	out.WriteString(text[written:])
+	return out.String()
+}
+
+func normalize(text string) string {
+	text = replaceSlugs(stripIDs(text))
 	text = quoted.ReplaceAllString(text, "<q>")
 	text = replaceWords(text, number, "<n>")
 	return strings.Join(strings.FieldsFunc(text, pythonSpace), " ")
