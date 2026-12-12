@@ -544,8 +544,8 @@ def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     return not app['private'] or bool(uid and is_tester(uid))
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    app = get_app_cache_by_id(app_id)
+def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
+    app = None if fresh else get_app_cache_by_id(app_id)
     from_cache = bool(app)
     if from_cache:
         logger.info('get_app_cache_by_id from cache')
@@ -554,7 +554,7 @@ def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | No
     if not app or not _app_is_available(app, uid):
         return None
     app = redact_app_credentials(app)
-    if not from_cache:
+    if not fresh and not from_cache:
         set_app_cache_by_id(app_id, app)
     return app
 
