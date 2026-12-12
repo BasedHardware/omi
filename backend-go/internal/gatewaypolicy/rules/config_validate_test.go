@@ -134,3 +134,28 @@ func TestValidateConfigRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestPricingAndCacheConfigCannotSilentlyLoseMeaning(t *testing.T) {
+	for _, change := range []func(*Config){
+		func(c *Config) { c.RateCards[1].LongContextOutput = Rate{} },
+		func(c *Config) { c.RateCards[0].AudioInput = Rate{Known: true, MicroUSD: -1} },
+		func(c *Config) { c.ImageRateCards[0].Size = "" },
+		func(c *Config) {
+			c.Cache.Global.Prefixes = []CacheEntry{{Prefix: "a", Mode: CacheOff}, {Prefix: "a", Mode: CacheImplicit}}
+		},
+	} {
+		c := testConfig()
+		change(&c)
+		if ValidateConfig(c) == nil {
+			t.Fatal("accepted incomplete or ambiguous config")
+		}
+	}
+}
+
+func TestUnknownAttemptPhaseStopsFallback(t *testing.T) {
+	c := testConfig()
+	r := testResolved()
+	if NextStep(c.PT, r, r.Active, Attempt{Class: TimeoutBeforeOutput}) != StepFail {
+		t.Fatal("unknown output state permitted fallback")
+	}
+}

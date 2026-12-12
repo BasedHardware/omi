@@ -117,12 +117,7 @@ type Attempt struct {
 // caller the answer is always StepFail: a second provider would send a second, different
 // answer.
 func NextStep(pt PTPolicy, r Resolved, route Route, a Attempt) Step {
-	switch a.Phase {
-	case AfterOutput:
-		return StepFail
-	case BeforeOutput:
-	}
-	if a.Capped {
+	if a.Phase != BeforeOutput || a.Capped {
 		return StepFail
 	}
 	if !a.Last && !r.Lane.Traits.Dream && CanTryNextProvider(pt, r.Lane, route, a.Failed, a.Class) {

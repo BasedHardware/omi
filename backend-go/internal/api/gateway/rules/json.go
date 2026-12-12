@@ -96,7 +96,7 @@ func readValue(dec *json.Decoder, depth int) (Value, error) {
 }
 
 func readNumber(literal string) (Value, error) {
-	if !strings.ContainsAny(literal, ".eE") && len(literal) > maxIntDigits {
+	if !strings.ContainsAny(literal, ".eE") && len(strings.TrimPrefix(literal, "-")) > maxIntDigits {
 		return Value{}, ErrJSON
 	}
 	return Value{Kind: KindNumber, Num: literal}, nil

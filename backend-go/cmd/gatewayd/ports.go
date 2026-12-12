@@ -37,12 +37,16 @@ func (entropy) Jitter() float64 {
 
 // observer counts the unit's outcomes. Every label value comes from a closed set.
 type observer struct {
-	outcomes *prometheus.CounterVec
-	ledger   *prometheus.CounterVec
+	closeErrors prometheus.Counter
+	outcomes    *prometheus.CounterVec
+	ledger      *prometheus.CounterVec
 }
 
 func newObserver(registry prometheus.Registerer) (*observer, error) {
 	o := &observer{
+		closeErrors: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "gatewayd_provider_close_errors_total", Help: "Provider response bodies that failed to close.",
+		}),
 		outcomes: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gatewayd_requests_total", Help: "Finished gateway requests by route and reason.",
 		}, []string{"route", "reason"}),
@@ -50,7 +54,7 @@ func newObserver(registry prometheus.Registerer) (*observer, error) {
 			Name: "gatewayd_ledger_attempts_total", Help: "Provider attempts by what became of their ledger record.",
 		}, []string{"delivery"}),
 	}
-	for _, collector := range []prometheus.Collector{o.outcomes, o.ledger} {
+	for _, collector := range []prometheus.Collector{o.outcomes, o.ledger, o.closeErrors} {
 		if err := registry.Register(collector); err != nil {
 			return nil, err
 		}

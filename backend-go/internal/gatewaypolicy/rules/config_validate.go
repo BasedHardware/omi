@@ -25,6 +25,9 @@ func ValidateConfig(c Config) error {
 	if err := validatePT(c.PT); err != nil {
 		return err
 	}
+	if len(c.Lanes) == 0 || len(c.Routes) == 0 || len(c.RateCards) == 0 {
+		return errors.New("lanes, routes and rate cards are required")
+	}
 	for id, lane := range c.Lanes {
 		if err := validateLane(c, id, lane); err != nil {
 			return fmt.Errorf("lane %s: %w", id, err)
@@ -233,7 +236,12 @@ func validateCache(c CachePolicies) error {
 		tables = append(tables, table)
 	}
 	for _, table := range tables {
+		seen := map[string]bool{}
 		for _, entry := range table.Prefixes {
+			if seen[entry.Prefix] {
+				return errors.New("duplicate cache prefix")
+			}
+			seen[entry.Prefix] = true
 			if entry.Prefix == "" {
 				return errors.New("an empty prefix would match every lane")
 			}
@@ -252,7 +260,7 @@ func validateRateCard(card RateCard) error {
 		return errors.New("id, lower-case provider and model are required")
 	}
 	rates := []Rate{
-		{card.Input, true}, {card.CachedInput, true}, {card.Output, true}, card.CacheWrite, card.CacheWrite1h,
+		{card.Input, true}, {card.CachedInput, true}, {card.Output, true}, card.CacheWrite, card.CacheWrite1h, card.AudioInput,
 		card.LongContextInput, card.LongContextCachedInput, card.LongContextOutput,
 		card.LongContextCacheWrite, card.LongContextWrite1h,
 	}
@@ -263,6 +271,12 @@ func validateRateCard(card RateCard) error {
 	}
 	if !validRate(card.CacheStorage, maxStorageRateMicroUSD) {
 		return errors.New("cache storage rate out of range")
+	}
+	// Tier switches all three prices at once. Missing values would bill as zero.
+	tier := card.LongContextThreshold.Known
+	if tier != card.LongContextInput.Known || tier != card.LongContextCachedInput.Known || tier != card.LongContextOutput.Known ||
+		(!tier && (card.LongContextCacheWrite.Known || card.LongContextWrite1h.Known)) {
+		return errors.New("incomplete long-context tier")
 	}
 	if card.LongContextThreshold.Known && card.LongContextThreshold.MicroUSD < 0 {
 		return errors.New("long-context threshold must not be negative")
@@ -291,7 +305,7 @@ func validateRateCards(cards []RateCard, images []ImageRateCard) error {
 	seenImages := map[sized]bool{}
 	for _, card := range images {
 		key := sized{card.Provider, card.Model, card.Size, card.Quality}
-		if card.ID == "" || card.MicroUSDPerImage < 0 || card.MicroUSDPerImage > maxRateMicroUSD || seenImages[key] {
+		if card.ID == "" || card.Provider == "" || card.Model == "" || card.Size == "" || card.Quality == "" || card.MicroUSDPerImage < 0 || card.MicroUSDPerImage > maxRateMicroUSD || seenImages[key] {
 			return fmt.Errorf("invalid or duplicate image rate card: %s", card.ID)
 		}
 		seenImages[key] = true

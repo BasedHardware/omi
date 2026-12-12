@@ -89,7 +89,7 @@ func chatUsage(raw Value, cacheRequested bool) Usage {
 	if total == 0 {
 		// Reasoning tokens are a subset of completion tokens here, so an omitted total is
 		// prompt plus completion.
-		total = prompt + output
+		total = prompt + min(output, math.MaxInt64-prompt)
 	}
 	usage := Usage{
 		PromptTokens: prompt, CachedInputTokens: cached,
@@ -125,7 +125,7 @@ func cacheStatus(prompt, cached int64, requested, reported bool) CacheStatus {
 func completeChatUsage(raw Value) bool {
 	input, inputOK := strictCount(first(raw, "prompt_tokens", "input_tokens"))
 	output, outputOK := strictCount(first(raw, "completion_tokens", "output_tokens"))
-	if !inputOK || !outputOK {
+	if !inputOK || !outputOK || input > math.MaxInt64-output {
 		return false
 	}
 	if !aliasesAgree(raw, input, "prompt_tokens", "input_tokens") ||
@@ -148,7 +148,7 @@ func completeChatUsage(raw Value) bool {
 	if !cachedOK || !writtenOK || !reasoningOK {
 		return false
 	}
-	return cached+written <= input && reasoning <= output
+	return cached <= input-written && reasoning <= output
 }
 
 func aliasesAgree(raw Value, want int64, names ...string) bool {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"regexp"
 	"slices"
@@ -65,7 +66,9 @@ func readConfig(env lookupEnv) (config, error) {
 		ShutdownTimeout: defaultShutdown, MaxSeries: defaultMaxSeries,
 	}}
 	for name, addr := range map[string]string{"GATEWAYD_LISTEN_ADDR": cfg.shell.Addr, "GATEWAYD_OPS_ADDR": cfg.shell.OpsAddr} {
-		if _, port, err := net.SplitHostPort(addr); err != nil || port == "" {
+		_, port, err := net.SplitHostPort(addr)
+		_, portErr := strconv.ParseUint(port, 10, 16)
+		if err != nil || portErr != nil {
 			return config{}, fmt.Errorf("%s must be host:port", name)
 		}
 	}
@@ -82,15 +85,23 @@ func readConfig(env lookupEnv) (config, error) {
 	if !projectID.MatchString(cfg.firestore.Project) {
 		return config{}, errors.New("LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT must be a Google Cloud project ID: it holds the claims and the ledger")
 	}
+	keyed := strings.ToLower(get("LLM_GATEWAY_IDEMPOTENCY_ENABLED"))
+	accounting := strings.ToLower(get("LLM_GATEWAY_ACCOUNTING_ENABLED"))
+	if !oneOf(keyed, "", "1", "true", "yes", "on", "0", "false", "no", "off") {
+		return config{}, errors.New("invalid LLM_GATEWAY_IDEMPOTENCY_ENABLED")
+	}
+	if !oneOf(accounting, "", "1", "true", "yes", "0", "false", "no", "off") {
+		return config{}, errors.New("invalid LLM_GATEWAY_ACCOUNTING_ENABLED")
+	}
 	cfg.unit = gateway.Config{
 		// The OMI_ prefixed token wins; the bare name is the legacy fallback.
 		ServiceToken:     orDefault(get("OMI_LLM_GATEWAY_SERVICE_TOKEN"), get("LLM_GATEWAY_SERVICE_TOKEN")),
 		AllowedCallers:   rules.AllowedCallers(get("LLM_GATEWAY_ALLOWED_CALLERS")),
 		MetricsSecret:    get("METRICS_SECRET"),
-		KeyedEnabled:     defaultOn(get("LLM_GATEWAY_IDEMPOTENCY_ENABLED")),
+		KeyedEnabled:     defaultOn(keyed),
 		KeyedEnvironment: get("LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT"),
 		// Python reads "1", "true" or "yes" as on, anything else as off.
-		AccountingEnabled: oneOf(strings.ToLower(get("LLM_GATEWAY_ACCOUNTING_ENABLED")), "1", "true", "yes"),
+		AccountingEnabled: oneOf(accounting, "1", "true", "yes"),
 		Lanes:             desktopLanes(), ClientPlatforms: clientPlatforms(), BYOKProviders: byokProviders(),
 	}
 	cfg.store = gatewaystore.Config{
@@ -151,7 +162,7 @@ func positive(name, value string, fallback int64) (int64, error) {
 		return fallback, nil
 	}
 	n, err := strconv.ParseInt(value, 10, 64)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n == math.MaxInt64 {
 		return 0, fmt.Errorf("%s must be a positive whole number", name)
 	}
 	return n, nil

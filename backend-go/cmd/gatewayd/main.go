@@ -98,16 +98,17 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	if err != nil {
 		return apix.Unit{}, errors.New("the idempotency encryption secret must be at least 32 bytes")
 	}
-	providers, err := gatewayproviders.New(cfg.providers, client)
-	if err != nil {
-		return apix.Unit{}, err
-	}
 	observer, err := newObserver(registry)
 	if err != nil {
 		return apix.Unit{}, err
 	}
+	cfg.providers.OnCloseError = observer.closeErrors.Inc
+	providers, err := gatewayproviders.New(cfg.providers, client)
+	if err != nil {
+		return apix.Unit{}, err
+	}
 	return gateway.New(cfg.unit, gateway.Ports{
-		// The policy plane is not merged: every chat and embeddings request is refused.
+		// The policy bridge is not wired: every chat and embeddings request is refused.
 		Resolver:  gatewaypolicybridge.Unavailable{},
 		Providers: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	}), nil

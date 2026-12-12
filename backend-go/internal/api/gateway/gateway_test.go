@@ -275,6 +275,7 @@ func TestTheLastKnownGoodRouteAnswersOnlyTheFailuresItIsListedFor(t *testing.T) 
 		LaneID: "lane", Model: "lane", Serving: route("m1"), LastKnownGood: route("m-lkg"), HasLKG: true,
 		LKGOn: []rules.FailureClass{rules.Provider5xxOmiPaid},
 	}
+	plan.LastKnownGood.ArtifactID = "route-lkg"
 	f := build(plan, outcome{fault: &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}})
 	out, err := f.post(t, RouteChat, input(nil, `{"model":"lane"}`))
 	if err != nil || out.Status != 200 || len(f.provider.steps) != 2 || f.provider.steps[1].Ref.Model != "m-lkg" {
@@ -380,5 +381,66 @@ func TestTheLedgerSwitchAlsoControlsUnownedAttempts(t *testing.T) {
 	}
 	if !slices.Equal(Deliveries(), []Delivery{DeliveryWritten, DeliveryDuplicate, DeliveryAccountDeleted, DeliveryFailed, DeliveryDisabled}) {
 		t.Fatal("the delivery set changed")
+	}
+}
+
+func TestInvalidFallbackDoesNotDispatchOrCreateLedgerEntry(t *testing.T) {
+	for _, same := range []bool{true, false} {
+		plan := ChatPlan{Serving: route("m1"), LastKnownGood: route("m2"), HasLKG: true, LKGOn: []rules.FailureClass{rules.Provider5xxOmiPaid}}
+		if !same {
+			plan.LastKnownGood.ArtifactID = "different"
+			plan.LastKnownGood.PaidBy = BYOK
+		}
+		f := build(plan, outcome{fault: &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}})
+		out, err := f.post(t, RouteChat, input(nil, "{}"))
+		if err != nil || out.Status < 500 || len(f.provider.steps) != 1 || len(f.rec.written) != 1 || len(f.rec.written[0]) != 1 {
+			t.Fatalf("same=%t status=%d calls=%d err=%v", same, out.Status, len(f.provider.steps), err)
+		}
+	}
+}
+
+func TestNoDispatchWithoutValidAttemptAndTimeBudget(t *testing.T) {
+	for _, change := range []func(*PlanRoute){
+		func(r *PlanRoute) { r.MaxAttempts = 0 }, func(r *PlanRoute) { r.Timeout = time.Microsecond }, func(r *PlanRoute) { r.ArtifactID = "" }} {
+		plan := ChatPlan{Serving: route("m1")}
+		change(&plan.Serving)
+		f := build(plan)
+		out, err := f.post(t, RouteChat, input(nil, "{}"))
+		if err != nil || out.Status < 500 || len(f.provider.steps) != 0 || len(f.rec.written) != 0 {
+			t.Fatalf("status=%d calls=%d err=%v", out.Status, len(f.provider.steps), err)
+		}
+	}
+}
+
+func TestOwnerlessRequestDisablesCacheOnWireAndLedger(t *testing.T) {
+	f := build(ChatPlan{Serving: route("m1")})
+	out, err := f.post(t, RouteChat, input(map[string]string{headerUserUID: ""}, "{}"))
+	if err != nil || out.Status != 200 {
+		t.Fatal(out.Status, err)
+	}
+	options, _ := f.provider.steps[0].Request.Get("prompt_cache_options")
+	mode, _ := options.Get("mode")
+	ttl, _ := options.Get("ttl")
+	if mode.Str != "explicit" || ttl.Str != "30m" || f.rec.written[0][0].Attempt.CacheMode != "none" {
+		t.Fatal("cache mode must reflect the ownerless provider request")
+	}
+}
+
+type cancelClock struct {
+	*recorder
+	cancel context.CancelFunc
+}
+
+func (c cancelClock) After(time.Duration) <-chan time.Time {
+	c.cancel()
+	return time.After(time.Second)
+}
+func TestCancellationInterruptsManagedBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rec := &recorder{now: testNow}
+	u := unit{ports: Ports{Clock: cancelClock{rec, cancel}, Entropy: rec}}
+	if u.pause(ctx, apix.CallForTest(t, apix.TestCall{}), rules.ProviderFault{Class: rules.Provider429OmiPaid}, 1, 2, testNow.Add(time.Minute)) {
+		t.Fatal("retry after cancellation")
 	}
 }

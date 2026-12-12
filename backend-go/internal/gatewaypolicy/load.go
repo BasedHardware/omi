@@ -15,6 +15,7 @@ import (
 	_ "embed" // the compiled configuration is embedded
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -58,6 +59,11 @@ func Load(document []byte, lookup Lookup) (*Snapshot, error) {
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("gateway policy: data after the document")
+	}
+	// The v1 decoder silently merges duplicate object members and replaces
+	// invalid Unicode. Neither is safe for routing or rate configuration.
+	if !jsontext.Value(document).IsValid() {
+		return nil, errors.New("gateway policy: duplicate field or invalid Unicode")
 	}
 	if wire.Schema != Schema {
 		return nil, fmt.Errorf("gateway policy: schema %q, want %q", wire.Schema, Schema)

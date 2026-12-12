@@ -2,6 +2,7 @@ package rules
 
 import (
 	"maps"
+	"math"
 	"strconv"
 	"time"
 )
@@ -26,10 +27,17 @@ type OutputBudget struct {
 // callerLimit is the caller's own cap: max_completion_tokens when it is an integer, else
 // max_tokens when that is. A boolean is not an integer.
 func callerLimit(request map[string]any) (int64, bool) {
-	if limit, ok := asInt(request["max_completion_tokens"]); ok {
-		return limit, true
+	for _, name := range []string{"max_completion_tokens", "max_tokens"} {
+		if limit, ok := asInt(request[name]); ok {
+			return limit, true
+		}
+		// Python integers can exceed int64. Preserve the original cap on the
+		// wire and saturate only the metric value in the highest bucket.
+		if positiveInt(request[name]) {
+			return math.MaxInt64, true
+		}
 	}
-	return asInt(request["max_tokens"])
+	return 0, false
 }
 
 // ApplyOutputBudget returns the provider request with the route's default output cap set,

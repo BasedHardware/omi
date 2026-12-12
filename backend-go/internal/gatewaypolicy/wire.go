@@ -26,31 +26,31 @@ type wireRef struct {
 }
 
 type wireCapabilities struct {
-	TextInput        bool   `json:"text_input"`
-	Streaming        bool   `json:"streaming"`
+	TextInput        *bool  `json:"text_input"`
+	Streaming        *bool  `json:"streaming"`
 	StructuredOutput string `json:"structured_output"`
-	Tools            bool   `json:"tools"`
-	Translation      bool   `json:"translation"`
+	Tools            *bool  `json:"tools"`
+	Translation      *bool  `json:"translation"`
 }
 
 type wireCredentialPolicy struct {
 	Mode                       string   `json:"mode"`
-	AllowBYOKToOmiPaidFallback bool     `json:"allow_byok_to_omi_paid_fallback"`
+	AllowBYOKToOmiPaidFallback *bool    `json:"allow_byok_to_omi_paid_fallback"`
 	FallbackEligible           []string `json:"fallback_eligible_failure_classes"`
 	NeverFallback              []string `json:"never_fallback_failure_classes"`
 }
 
 type wireTraits struct {
-	Dream                   bool   `json:"dream"`
-	ServiceTierFlex         bool   `json:"service_tier_flex"`
-	SingleAttempt           bool   `json:"single_attempt"`
-	FlexFirstDefault        bool   `json:"flex_first_default"`
-	FlexFirstExcluded       bool   `json:"flex_first_excluded"`
+	Dream                   *bool  `json:"dream"`
+	ServiceTierFlex         *bool  `json:"service_tier_flex"`
+	SingleAttempt           *bool  `json:"single_attempt"`
+	FlexFirstDefault        *bool  `json:"flex_first_default"`
+	FlexFirstExcluded       *bool  `json:"flex_first_excluded"`
 	FlexFirstTimeoutMs      int    `json:"flex_first_timeout_ms"`
 	BackgroundFlexGate      string `json:"background_flex_gate"`
 	BackgroundFlexReserveMs int    `json:"background_flex_reserve_ms"`
-	CacheSeed               bool   `json:"cache_seed"`
-	OutlineCacheSwitch      bool   `json:"outline_cache_switch"`
+	CacheSeed               *bool  `json:"cache_seed"`
+	OutlineCacheSwitch      *bool  `json:"outline_cache_switch"`
 }
 
 type wireLane struct {
@@ -64,8 +64,8 @@ type wireLane struct {
 }
 
 type wireRollout struct {
-	Stage   string  `json:"stage"`
-	Percent float64 `json:"percent"`
+	Stage   string   `json:"stage"`
+	Percent *float64 `json:"percent"`
 }
 
 type wireFallbackPolicy struct {
@@ -79,11 +79,11 @@ type wireRoute struct {
 	Surface              string               `json:"surface"`
 	Primary              wireRef              `json:"primary"`
 	Fallbacks            []wireRef            `json:"fallbacks"`
-	ReservedCapacityOnly bool                 `json:"reserved_capacity_only"`
+	ReservedCapacityOnly *bool                `json:"reserved_capacity_only"`
 	DreamCapacityMode    string               `json:"dream_capacity_mode"`
 	Location             string               `json:"location"`
 	ProviderOptions      map[string]any       `json:"provider_options"`
-	OutputBudget         int                  `json:"output_budget_max_completion_tokens"`
+	OutputBudget         *int                 `json:"output_budget_max_completion_tokens"`
 	RequestMs            int                  `json:"request_ms"`
 	MaxAttempts          int                  `json:"max_attempts"`
 	Capabilities         wireCapabilities     `json:"capabilities"`
@@ -199,18 +199,18 @@ func (c *converter) failureClasses(field string, names []string) []rules.Failure
 
 func (c *converter) capabilities(field string, w wireCapabilities) rules.Capabilities {
 	return rules.Capabilities{
-		TextInput:        w.TextInput,
-		Streaming:        w.Streaming,
+		TextInput:        required(c, field+".text_input", w.TextInput),
+		Streaming:        required(c, field+".streaming", w.Streaming),
 		StructuredOutput: closed(c, field+".structured_output", w.StructuredOutput, rules.ParseStructuredOutput),
-		Tools:            w.Tools,
-		Translation:      w.Translation,
+		Tools:            required(c, field+".tools", w.Tools),
+		Translation:      required(c, field+".translation", w.Translation),
 	}
 }
 
 func (c *converter) credentialPolicy(field string, w wireCredentialPolicy) rules.CredentialPolicy {
 	return rules.CredentialPolicy{
 		Mode:                       closed(c, field+".mode", w.Mode, rules.ParseCredentialMode),
-		AllowBYOKToOmiPaidFallback: w.AllowBYOKToOmiPaidFallback,
+		AllowBYOKToOmiPaidFallback: required(c, field+".allow_byok_to_omi_paid_fallback", w.AllowBYOKToOmiPaidFallback),
 		FallbackEligible:           c.failureClasses(field+".fallback_eligible_failure_classes", w.FallbackEligible),
 		NeverFallback:              c.failureClasses(field+".never_fallback_failure_classes", w.NeverFallback),
 	}
@@ -226,16 +226,16 @@ func (c *converter) lane(w wireLane) rules.Lane {
 		ActiveRoute:   w.ActiveRoute,
 		LastKnownGood: w.LastKnownGood,
 		Traits: rules.LaneTraits{
-			Dream:                   w.Traits.Dream,
-			ServiceTierFlex:         w.Traits.ServiceTierFlex,
-			SingleAttempt:           w.Traits.SingleAttempt,
-			FlexFirstDefault:        w.Traits.FlexFirstDefault,
-			FlexFirstExcluded:       w.Traits.FlexFirstExcluded,
+			Dream:                   required(c, field+".traits.dream", w.Traits.Dream),
+			ServiceTierFlex:         required(c, field+".traits.service_tier_flex", w.Traits.ServiceTierFlex),
+			SingleAttempt:           required(c, field+".traits.single_attempt", w.Traits.SingleAttempt),
+			FlexFirstDefault:        required(c, field+".traits.flex_first_default", w.Traits.FlexFirstDefault),
+			FlexFirstExcluded:       required(c, field+".traits.flex_first_excluded", w.Traits.FlexFirstExcluded),
 			FlexFirstTimeoutMs:      w.Traits.FlexFirstTimeoutMs,
 			BackgroundFlexGate:      closed(c, field+".traits.background_flex_gate", w.Traits.BackgroundFlexGate, rules.ParseBackgroundFlexGate),
 			BackgroundFlexReserveMs: w.Traits.BackgroundFlexReserveMs,
-			CacheSeed:               w.Traits.CacheSeed,
-			OutlineCacheSwitch:      w.Traits.OutlineCacheSwitch,
+			CacheSeed:               required(c, field+".traits.cache_seed", w.Traits.CacheSeed),
+			OutlineCacheSwitch:      required(c, field+".traits.outline_cache_switch", w.Traits.OutlineCacheSwitch),
 		},
 	}
 }
@@ -256,17 +256,17 @@ func (c *converter) route(w wireRoute) rules.Route {
 		Surface:              closed(c, field+".surface", w.Surface, rules.ParseSurface),
 		Primary:              rules.ProviderRef(w.Primary),
 		Fallbacks:            refs(w.Fallbacks),
-		ReservedCapacityOnly: w.ReservedCapacityOnly,
+		ReservedCapacityOnly: required(c, field+".reserved_capacity_only", w.ReservedCapacityOnly),
 		DreamMode:            closed(c, field+".dream_capacity_mode", w.DreamCapacityMode, rules.ParseDreamMode),
 		Location:             w.Location,
 		ProviderOptions:      w.ProviderOptions,
-		OutputBudget:         w.OutputBudget,
+		OutputBudget:         required(c, field+".output_budget_max_completion_tokens", w.OutputBudget),
 		RequestMs:            w.RequestMs,
 		MaxAttempts:          w.MaxAttempts,
 		Capabilities:         c.capabilities(field+".capabilities", w.Capabilities),
 		Rollout: rules.Rollout{
 			Stage:   closed(c, field+".rollout.stage", w.Rollout.Stage, rules.ParseRolloutStage),
-			Percent: w.Rollout.Percent,
+			Percent: required(c, field+".rollout.percent", w.Rollout.Percent),
 		},
 		Credential: c.credentialPolicy(field+".credential_policy", w.Credential),
 		Fallback: rules.FallbackPolicy{
@@ -308,12 +308,12 @@ func (c *converter) cache(w wireCache) rules.CachePolicies {
 	return policies
 }
 
-// required is a rate the document must state. Python reads a missing rate as zero, which
-// prices the model as free.
-func (c *converter) required(field string, value *int64) int64 {
+// required distinguishes an explicit zero from a missing or null policy field.
+func required[T any](c *converter, field string, value *T) T {
 	if value == nil {
 		c.refuse("%s is required", field)
-		return 0
+		var zero T
+		return zero
 	}
 	return *value
 }
@@ -340,9 +340,9 @@ func (c *converter) rateCard(w wireRateCard) rules.RateCard {
 		Provider:               w.Provider,
 		Model:                  w.Model,
 		EffectiveFrom:          from,
-		Input:                  c.required(field+".input_micro_usd_per_million", w.Input),
-		CachedInput:            c.required(field+".cached_input_micro_usd_per_million", w.CachedInput),
-		Output:                 c.required(field+".output_micro_usd_per_million", w.Output),
+		Input:                  required(c, field+".input_micro_usd_per_million", w.Input),
+		CachedInput:            required(c, field+".cached_input_micro_usd_per_million", w.CachedInput),
+		Output:                 required(c, field+".output_micro_usd_per_million", w.Output),
 		CacheWrite:             optional(w.CacheWrite),
 		CacheWrite1h:           optional(w.CacheWrite1h),
 		CacheStorage:           optional(w.CacheStorage),
@@ -414,7 +414,7 @@ func convert(w wireDocument) (rules.Config, error) {
 	for _, card := range w.ImageRateCards {
 		config.ImageRateCards = append(config.ImageRateCards, rules.ImageRateCard{
 			ID: card.RateCardID, Provider: card.Provider, Model: card.Model, Size: card.Size, Quality: card.Quality,
-			MicroUSDPerImage: c.required("image rate card "+card.RateCardID+".micro_usd_per_image", card.MicroUSDPerImage),
+			MicroUSDPerImage: required(c, "image rate card "+card.RateCardID+".micro_usd_per_image", card.MicroUSDPerImage),
 		})
 	}
 	return config, c.err

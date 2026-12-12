@@ -1,8 +1,8 @@
 package gatewaypolicy
 
 import (
-	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"slices"
 	"strconv"
@@ -94,8 +94,7 @@ func ptOverrides(config rules.Config, lookup Lookup) (map[string]rules.StateOver
 		return map[string]rules.StateOverride{}, nil
 	}
 	var wire map[string]string
-	decoder := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	if err := decoder.Decode(&wire); err != nil || wire == nil || decoder.More() {
+	if !jsontext.Value(raw).IsValid() || json.Unmarshal([]byte(raw), &wire) != nil || wire == nil {
 		return nil, fmt.Errorf("%s: not a JSON object of model to state", EnvReservationStates)
 	}
 	overrides := make(map[string]rules.StateOverride, len(wire))

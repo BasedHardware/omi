@@ -179,3 +179,38 @@ func TestServe(t *testing.T) {
 		t.Errorf("a full canary served as %q", canary.Class)
 	}
 }
+
+func TestLoadRefusesSilentPolicyDefaults(t *testing.T) {
+	for _, key := range []string{"output_budget_max_completion_tokens", "single_attempt", "flex_first_excluded", "percent"} {
+		refuses(t, edited(t, func(d map[string]any) {
+			target := first(d, "routes")
+			switch key {
+			case "single_attempt", "flex_first_excluded":
+				target = cast[map[string]any](first(d, "lanes")["traits"])
+			case "percent":
+				target = cast[map[string]any](target["rollout"])
+			}
+			delete(target, key)
+		}), key+" is required")
+	}
+	for _, key := range []string{"lanes", "routes", "rate_cards"} {
+		refuses(t, edited(t, func(d map[string]any) { d[key] = nil }), "required")
+	}
+}
+func TestBodyEncodingAndExactQuestionKey(t *testing.T) {
+	if _, err := DecodeBody([]byte("{\"x\":\"\xff\"}")); err == nil {
+		t.Fatal("invalid UTF-8 accepted")
+	}
+	raw := []byte("\xef\xbb\xbf" + `{"questions":{"a":1},"Questions":{"b":1}}`)
+	if _, err := DecodeBody(raw); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(QuestionOrder(raw), []string{"a"}) {
+		t.Fatal("wrong questions object")
+	}
+}
+
+func TestLoadRejectsDuplicatePolicyKeys(t *testing.T) {
+	doc := bytes.Replace(Compiled(), []byte(`"schema":`), []byte(`"schema":"ignored","schema":`), 1)
+	refuses(t, doc, "duplicate field")
+}

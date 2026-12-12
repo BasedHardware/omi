@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"slices"
-	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -81,15 +80,10 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 	if plan.Stream {
 		return failed(notPorted("streaming"), nil)
 	}
-	if refused := checkMode(plan.Serving, cred); refused != nil {
-		return failed(*refused, nil)
-	}
 	j := job{
 		lane: plan.LaneID, cred: cred, deadline: u.ports.Clock.Now().Add(plan.Serving.Timeout), trace: &trace{},
-		send: func(ctx context.Context, call apix.Call, step Step, cred Credentials, timeout time.Duration) (rules.Value, *rules.ProviderFault) {
-			step.Request = scopeCache(step.Request, caller)
-			return u.ports.Providers.Chat(ctx, call, step, cred, timeout)
-		},
+		send:    u.ports.Providers.Chat,
+		prepare: func(request rules.Value) rules.Value { return scopeCache(request, caller) },
 		read: func(step Step, response rules.Value) (rules.Receipt, string, bool) {
 			if !rules.ChatShapeOK(response) {
 				return rules.Receipt{}, "", false
@@ -101,7 +95,8 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 		j.budget = 1
 	}
 	response, failure := u.runRoute(ctx, call, j, plan.Serving, rules.FailureNone)
-	if failure != nil && j.budget == 0 && call.Err() == nil && plan.HasLKG && slices.Contains(plan.LKGOn, failure.Class) {
+	if failure != nil && j.budget == 0 && ctx.Err() == nil && call.Err() == nil &&
+		plan.HasLKG && plan.Serving.ArtifactID != plan.LastKnownGood.ArtifactID && slices.Contains(plan.LKGOn, failure.Class) {
 		// The last-known-good route answers a failure of the serving route once.
 		response, failure = u.runRoute(ctx, call, j, plan.LastKnownGood, failure.Class)
 	}
@@ -132,9 +127,6 @@ func (u *unit) embeddings(ctx context.Context, call apix.Call, in apix.Input) (a
 	}
 	cred := u.credentials(in)
 	inv := u.invocation(u.ports.Entropy.UUID(), requestID, caller, surfaceEmbeddings, cred, plan.LaneID)
-	if blocked := checkMode(plan.Route, cred); blocked != nil {
-		return u.refuse(RouteEmbeddings, *blocked, headers)
-	}
 	j := job{
 		lane: plan.LaneID, cred: cred, deadline: u.ports.Clock.Now().Add(plan.Route.Timeout), trace: &trace{},
 		send: u.ports.Providers.Embed,

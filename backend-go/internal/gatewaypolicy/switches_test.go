@@ -72,6 +72,8 @@ func TestParseSwitchesRefusesNonsense(t *testing.T) {
 		{"reservation states that are not an object", EnvReservationStates, `["inactive"]`},
 		{"a reservation state that is not a state", EnvReservationStates, `{"gemini-2.5-flash": "off"}`},
 		{"a reservation state for a model with no order", EnvReservationStates, `{"gemini-9": "inactive"}`},
+		{"duplicate reservation order", EnvReservationStates, `{"gemini-2.5-flash":"auto","gemini-2.5-flash":"inactive"}`},
+		{"stray closing delimiter", EnvReservationStates, `{}]`},
 		{"reservation states followed by more data", EnvReservationStates, `{} {}`},
 	}
 	for _, tc := range cases {

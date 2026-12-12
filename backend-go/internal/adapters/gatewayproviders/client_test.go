@@ -1,6 +1,7 @@
 package gatewayproviders
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -128,5 +129,42 @@ func TestACallWithNoUsableKeyOrPastItsBoundsNeverSpends(t *testing.T) {
 	}
 	if _, err := New(Config{}, nil); err == nil {
 		t.Error("a nil HTTP client was accepted")
+	}
+}
+
+type closeFailure struct {
+	*strings.Reader
+	closed bool
+}
+
+func (b *closeFailure) Close() error { b.closed = true; return http.ErrBodyReadAfterClose }
+func (b *closeFailure) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: b}, nil
+}
+
+func TestCleanupErrorCannotRetryAPaidCompletion(t *testing.T) {
+	body := &closeFailure{Reader: strings.NewReader(providertest.ChatCompletion)}
+	cfg := Config{Endpoints: map[string]Endpoint{"openai": {BaseURL: "https://example.com", APIKey: "test"}}}
+	var failures int
+	cfg.OnCloseError = func() { failures++ }
+	client, err := New(cfg, &http.Client{Transport: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, fault := client.Chat(t.Context(), call(t), step(t), gateway.ForwardedCredentials(nil), time.Minute)
+	if fault != nil || !body.closed || failures != 1 || !rules.ChatShapeOK(value) {
+		t.Fatalf("closed=%t fault=%v", body.closed, fault)
+	}
+	for _, limit := range []int64{-1, 1<<63 - 1} {
+		cfg.MaxResponseBytes = limit
+		if _, err = New(cfg, &http.Client{}); err == nil {
+			t.Errorf("accepted limit %d", limit)
+		}
+	}
+}
+
+func TestTransportTimeoutBeforeAttemptDeadline(t *testing.T) {
+	if got := transportFault(t.Context(), context.DeadlineExceeded); got.Class != rules.TimeoutBeforeOutput {
+		t.Fatalf("timeout mapped to %v", got.Class)
 	}
 }

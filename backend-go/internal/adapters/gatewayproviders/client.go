@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,7 +28,7 @@ const (
 
 // Endpoint is one provider's OpenAI-compatible API.
 type Endpoint struct {
-	// BaseURL ends before /chat/completions, for example https://api.openai.com/v1.
+	// BaseURL includes the API version and ends before /chat/completions.
 	BaseURL string
 	// APIKey is the deployment's own key; empty means company-paid calls are refused.
 	APIKey string
@@ -39,13 +40,16 @@ type Endpoint struct {
 type Config struct {
 	Endpoints        map[string]Endpoint
 	MaxResponseBytes int64
+	// OnCloseError counts cleanup failures without exposing provider text.
+	OnCloseError func()
 }
 
 // Client implements the gateway's Providers port.
 type Client struct {
-	http      *http.Client
-	endpoints map[string]Endpoint
-	maxBytes  int64
+	http         *http.Client
+	endpoints    map[string]Endpoint
+	maxBytes     int64
+	onCloseError func()
 }
 
 var _ gateway.Providers = (*Client)(nil)
@@ -68,12 +72,15 @@ func New(cfg Config, client *http.Client) (*Client, error) {
 		endpoints[name] = endpoint
 	}
 	maxBytes := cfg.MaxResponseBytes
-	if maxBytes <= 0 {
+	if maxBytes < 0 || maxBytes == math.MaxInt64 {
+		return nil, errors.New("gatewayproviders: invalid response byte limit")
+	}
+	if maxBytes == 0 {
 		maxBytes = DefaultMaxResponseBytes
 	}
 	bounded := *client
 	bounded.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{http: &bounded, endpoints: endpoints, maxBytes: maxBytes}, nil
+	return &Client{http: &bounded, endpoints: endpoints, maxBytes: maxBytes, onCloseError: cfg.OnCloseError}, nil
 }
 
 // Known reports whether a provider is wired.
@@ -119,13 +126,16 @@ func (c *Client) post(ctx context.Context, call apix.Call, path string, step gat
 	}
 	response, err := c.http.Do(request)
 	if err != nil {
-		return rules.Value{}, transportFault(ctx)
+		return rules.Value{}, transportFault(ctx, err)
 	}
-	value, providerFault := c.readResponse(ctx, response, byok)
-	if closeErr := response.Body.Close(); closeErr != nil && providerFault == nil {
-		return rules.Value{}, transportFault(ctx)
-	}
-	return value, providerFault
+	// A fully read completion may already be billed. Cleanup must never
+	// convert it into a retryable provider failure.
+	defer func() {
+		if err := response.Body.Close(); err != nil && c.onCloseError != nil {
+			c.onCloseError()
+		}
+	}()
+	return c.readResponse(ctx, response, byok)
 }
 
 func (c *Client) readResponse(ctx context.Context, response *http.Response, byok bool) (rules.Value, *rules.ProviderFault) {
@@ -145,7 +155,7 @@ func (c *Client) readResponse(ctx context.Context, response *http.Response, byok
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, c.maxBytes+1))
 	if err != nil {
-		return rules.Value{}, transportFault(ctx)
+		return rules.Value{}, transportFault(ctx, err)
 	}
 	if int64(len(body)) > c.maxBytes {
 		return rules.Value{}, &rules.ProviderFault{Class: rules.Provider5xxOmiPaid, UpstreamStatus: response.StatusCode}
@@ -175,8 +185,10 @@ func apiKey(endpoint Endpoint, provider string, cred gateway.Credentials) (strin
 
 // transportFault classifies a request that got no usable response: the attempt's deadline,
 // or anything else on the wire.
-func transportFault(ctx context.Context) *rules.ProviderFault {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+func transportFault(ctx context.Context, err error) *rules.ProviderFault {
+	// A dial, TLS or HTTP-client timeout may precede the attempt deadline.
+	var timeout interface{ Timeout() bool }
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
 		return &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}
 	}
 	return &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}

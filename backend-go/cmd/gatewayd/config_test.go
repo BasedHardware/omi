@@ -135,3 +135,13 @@ func TestCopiedVocabulariesMatchTheGeneratedPythonFiles(t *testing.T) {
 		t.Error("plan aliases drifted")
 	}
 }
+
+func TestConfigRejectsMalformedSwitchesAndBounds(t *testing.T) {
+	for key, value := range map[string]string{"LLM_GATEWAY_ACCOUNTING_ENABLED": "ture", "LLM_GATEWAY_IDEMPOTENCY_ENABLED": "flase", "GATEWAYD_OPS_ADDR": "localhost:65536", "OPENAI_MAX_RESPONSE_BYTES": "9223372036854775807"} {
+		values := validEnv()
+		values[key] = value
+		if _, err := readConfig(env(values)); err == nil {
+			t.Errorf("accepted %s", key)
+		}
+	}
+}

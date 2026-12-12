@@ -151,3 +151,12 @@ func TestUsageNormalisationBoundsHugeCounts(t *testing.T) {
 		t.Error("a count beyond the supported range was reported as complete")
 	}
 }
+
+func TestLargeCallerCapIsNeverReplacedByRouteDefault(t *testing.T) {
+	for _, n := range []json.Number{"1000000000000000001", "9223372036854775808"} {
+		out, b := ApplyOutputBudget(map[string]any{"max_tokens": n}, 512)
+		if _, added := out["max_completion_tokens"]; added || b.Source != BudgetFromCaller || OutputBudgetBucket(b) != "gt_8192" {
+			t.Fatal(out, b)
+		}
+	}
+}

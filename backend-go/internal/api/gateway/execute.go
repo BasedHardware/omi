@@ -32,15 +32,22 @@ type job struct {
 	deadline time.Time
 	// budget bounds provider calls across the whole request; zero is no bound. A keyed
 	// request has a budget of one: its claim covers one paid dispatch.
-	budget int
-	send   send
-	read   read
-	trace  *trace
+	budget  int
+	prepare func(rules.Value) rules.Value
+	send    send
+	read    read
+	trace   *trace
 }
 
 // runRoute tries the route's providers in order. A later provider is tried only after a
 // failure the earlier step allows to move on, and never under a budget.
 func (u *unit) runRoute(ctx context.Context, call apix.Call, j job, route PlanRoute, reason rules.FailureClass) (rules.Value, *rules.Failure) {
+	if refused := checkMode(route, j.cred); refused != nil {
+		return rules.Value{}, refused
+	}
+	if route.MaxAttempts < 1 || route.Timeout <= 0 || route.ArtifactID == "" {
+		return rules.Value{}, routeConfig("invalid route identity, timeout or attempt limit")
+	}
 	if len(route.Steps) == 0 {
 		return rules.Value{}, routeConfig("route " + route.ArtifactID + " has no provider refs")
 	}
@@ -51,7 +58,7 @@ func (u *unit) runRoute(ctx context.Context, call apix.Call, j job, route PlanRo
 			return response, nil
 		}
 		last = failure
-		if i == len(route.Steps)-1 || j.budget > 0 || call.Err() != nil || !slices.Contains(step.TryNextOn, failure.Class) {
+		if i == len(route.Steps)-1 || j.budget > 0 || ctx.Err() != nil || call.Err() != nil || !slices.Contains(step.TryNextOn, failure.Class) {
 			break
 		}
 		reason = failure.Class
@@ -66,7 +73,11 @@ func (u *unit) runStep(ctx context.Context, call apix.Call, j job, route PlanRou
 	if refused := u.stepAllowed(step, j.cred); refused != nil {
 		return rules.Value{}, refused
 	}
-	attempts := max(route.MaxAttempts, 1)
+	// Read usage against the same owner-scoped request sent to the provider.
+	if j.prepare != nil {
+		step.Request = j.prepare(step.Request)
+	}
+	attempts := route.MaxAttempts
 	if j.budget > 0 {
 		if attempts = min(attempts, j.budget-len(j.trace.attempts)); attempts <= 0 {
 			failure := rules.InvalidRequest("provider attempt budget exhausted", "")
@@ -76,7 +87,7 @@ func (u *unit) runStep(ctx context.Context, call apix.Call, j job, route PlanRou
 	var last *rules.Failure
 	for retry := 1; retry <= attempts; retry++ {
 		remaining := j.deadline.Sub(u.ports.Clock.Now())
-		if remaining <= 0 {
+		if remaining < time.Millisecond || ctx.Err() != nil || call.Err() != nil {
 			return rules.Value{}, &rules.Failure{
 				Code: rules.CodeProviderFailure, Class: rules.TimeoutBeforeOutput, Message: "provider request deadline exhausted",
 			}
@@ -98,14 +109,14 @@ func (u *unit) runStep(ctx context.Context, call apix.Call, j job, route PlanRou
 		}
 		failure := rules.FromProviderFault(*fault, byok)
 		last = &failure
-		if call.Err() != nil {
+		if ctx.Err() != nil || call.Err() != nil {
 			attempt.Outcome, attempt.ErrorClass = rules.OutcomeCancelled, "client_cancelled"
 			j.trace.add(attempt, rules.UsageIndeterminate)
 			return rules.Value{}, last
 		}
 		attempt.Outcome, attempt.ErrorClass = rules.OutcomeError, string(fault.Class)
 		j.trace.add(attempt, rules.UsageIndeterminate)
-		if !rules.Retryable(fault.Class) || !u.pause(call, *fault, retry, attempts, j.deadline) {
+		if !rules.Retryable(fault.Class) || !u.pause(ctx, call, *fault, retry, attempts, j.deadline) {
 			break
 		}
 	}
@@ -135,7 +146,7 @@ func (u *unit) stepAllowed(step Step, cred Credentials) *rules.Failure {
 }
 
 // pause waits out a managed 429 before the next attempt and reports whether to go on.
-func (u *unit) pause(call apix.Call, fault rules.ProviderFault, retry, attempts int, deadline time.Time) bool {
+func (u *unit) pause(ctx context.Context, call apix.Call, fault rules.ProviderFault, retry, attempts int, deadline time.Time) bool {
 	if retry >= attempts {
 		return false
 	}
@@ -146,8 +157,12 @@ func (u *unit) pause(call apix.Call, fault rules.ProviderFault, retry, attempts 
 	if wait <= 0 {
 		return true
 	}
-	<-u.ports.Clock.After(wait)
-	return call.Err() == nil
+	select {
+	case <-ctx.Done():
+		return false
+	case <-u.ports.Clock.After(wait):
+		return ctx.Err() == nil && call.Err() == nil
+	}
 }
 
 // checkMode refuses a route whose credential policy does not fit the request.
@@ -182,7 +197,10 @@ func scopeCache(request rules.Value, caller rules.Caller) rules.Value {
 	}
 	owner, owned := rules.CacheOwnerScope(caller)
 	if !owned {
-		return without(request, "prompt_cache_key")
+		options := rules.Value{Kind: rules.KindObject, Obj: []rules.Member{
+			{Key: "mode", Val: rules.String("explicit")}, {Key: "ttl", Val: rules.String("30m")},
+		}}
+		return without(request, "prompt_cache_key").With("prompt_cache_options", options)
 	}
 	sum := sha256.Sum256(rules.PromptCacheKeyDocument(owner, key.Str))
 	return request.With("prompt_cache_key", rules.String(hex.EncodeToString(sum[:])))

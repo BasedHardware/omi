@@ -236,7 +236,7 @@ func CompleteOpenAIBillableUsage(raw map[string]any) bool {
 	if !cachedOK || !writtenOK || !reasoningOK {
 		return false
 	}
-	return cached+written <= input && reasoning <= output
+	return cached <= input-written && reasoning <= output
 }
 
 func requiredCount(object map[string]any, key string) bool {

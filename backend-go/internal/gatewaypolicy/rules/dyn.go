@@ -88,14 +88,11 @@ func isIntLiteral(n json.Number) bool {
 	return s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
 }
 
-// maxIntDigits keeps an integer literal inside int64.
-const maxIntDigits = 18
-
 // asInt returns v as an int64 when v is an integer literal that fits. A boolean is not an
 // integer here, as isinstance(True, int) is special-cased throughout the Python gateway.
 func asInt(v any) (int64, bool) {
 	n, ok := v.(json.Number)
-	if !ok || !isIntLiteral(n) || len(strings.TrimPrefix(string(n), "-")) > maxIntDigits {
+	if !ok || !isIntLiteral(n) {
 		return 0, false
 	}
 	value, err := strconv.ParseInt(string(n), 10, 64)
@@ -125,7 +122,7 @@ func nonNegativeInt(v any) int64 {
 // strictNonNegativeInt is Python's `type(v) is int and v >= 0`.
 func strictNonNegativeInt(v any) (int64, bool) {
 	value, ok := asInt(v)
-	return value, ok && value >= 0
+	return value, ok && value >= 0 && value <= maxCount
 }
 
 func asObject(v any) (map[string]any, bool) {

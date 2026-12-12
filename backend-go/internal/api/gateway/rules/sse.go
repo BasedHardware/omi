@@ -21,38 +21,49 @@ type SSEEvent struct {
 
 // SSEDecoder splits a byte stream into complete events. It never looks inside a payload: a
 // frame ends at a blank line, whatever the data contains.
-type SSEDecoder struct{ buffer []byte }
+type SSEDecoder struct {
+	buffer    []byte
+	pendingCR bool
+}
 
 // Feed adds a chunk and returns the events it completed. A carriage return at the very end
 // of a chunk is held back, because it may be the first half of a CRLF split across chunks.
 func (d *SSEDecoder) Feed(chunk []byte) ([]SSEEvent, error) {
-	if len(chunk) == 0 {
-		return nil, nil
-	}
-	combined := make([]byte, 0, len(d.buffer)+len(chunk))
-	combined = append(append(combined, d.buffer...), chunk...)
-	held := bytes.HasSuffix(combined, []byte("\r"))
-	if held {
-		combined = combined[:len(combined)-1]
-	}
-	combined = bytes.ReplaceAll(bytes.ReplaceAll(combined, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
-	if held {
-		combined = append(combined, '\r')
-	}
+	// Normalize line endings once, even for a frame delivered byte by byte.
+	// Keep one extra newline while waiting for the second delimiter byte.
 	var events []SSEEvent
-	for {
-		frame, rest, found := bytes.Cut(combined, []byte("\n\n"))
-		if !found {
-			break
+	for _, b := range chunk {
+		if d.pendingCR {
+			d.pendingCR = false
+			if !d.push('\n', &events) {
+				return events, ErrSSEFrame
+			}
+			if b == '\n' {
+				continue
+			}
 		}
-		events = append(events, parseFrame(frame))
-		combined = rest
-	}
-	d.buffer = append(d.buffer[:0:0], combined...)
-	if len(d.buffer) > MaxSSEFrameBytes {
-		return events, ErrSSEFrame
+		if b == '\r' {
+			d.pendingCR = true
+		} else if !d.push(b, &events) {
+			return events, ErrSSEFrame
+		}
 	}
 	return events, nil
+}
+
+func (d *SSEDecoder) push(b byte, events *[]SSEEvent) bool {
+	n := len(d.buffer)
+	if b == '\n' && n > 0 && d.buffer[n-1] == '\n' {
+		*events = append(*events, parseFrame(d.buffer[:n-1]))
+		d.buffer = d.buffer[:0]
+		return true
+	}
+	if n > MaxSSEFrameBytes || (n == MaxSSEFrameBytes && b != '\n') {
+		*d = SSEDecoder{}
+		return false
+	}
+	d.buffer = append(d.buffer, b)
+	return true
 }
 
 // asciiSpace is what Python's bytes.strip removes.
