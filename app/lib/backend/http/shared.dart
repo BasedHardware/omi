@@ -534,6 +534,7 @@ Future<void> _expireSessionIfAccountDeleted(int statusCode, String body,
 Future<void> _handleAuthUnavailable(
   AuthTokenUnavailableException exception, {
   required bool expireTerminalSession,
+  AuthService? authService,
 }) async {
   if (!expireTerminalSession) return;
   final event = switch (exception.result) {
@@ -545,7 +546,7 @@ Future<void> _handleAuthUnavailable(
       ),
     _ => null,
   };
-  if (event != null) await AuthService.instance.expireSession(event);
+  if (event != null) await (authService ?? AuthService.instance).expireSession(event);
 }
 
 @visibleForTesting
@@ -746,6 +747,7 @@ Future<http.Response?> makeApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  ApiExecutionSeams? execution,
   bool Function()? canSend,
 }) async {
   try {
@@ -758,10 +760,12 @@ Future<http.Response?> makeApiCall({
       retries: retries,
       retryServerErrors: retryServerErrors,
       signOutOn401: signOutOn401,
+      execution: execution,
       canSend: canSend,
     );
   } on AuthTokenUnavailableException catch (e) {
-    await _handleAuthUnavailable(e, expireTerminalSession: signOutOn401 && (canSend?.call() ?? true));
+    await _handleAuthUnavailable(e,
+        expireTerminalSession: signOutOn401 && (canSend?.call() ?? true), authService: execution?.auth);
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {

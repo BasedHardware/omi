@@ -30,7 +30,9 @@ def _stub_webhook_db_helpers(monkeypatch):
     monkeypatch.setattr(webhooks_module, "user_webhook_status_db", MagicMock(return_value=True))
     monkeypatch.setattr(webhooks_module, "get_user_webhook_db", MagicMock(return_value="https://example.com/webhook"))
     monkeypatch.setattr(webhooks_module, "disable_user_webhook_db", MagicMock())
-    monkeypatch.setattr(webhooks_module, "enable_user_webhook_db", MagicMock())
+    monkeypatch.setattr(
+        webhooks_module, "initialize_user_webhook_status_db", MagicMock(side_effect=lambda uid, kind, enabled: enabled)
+    )
     monkeypatch.setattr(webhooks_module, "record_dev_webhook_success", MagicMock())
     monkeypatch.setattr(webhooks_module, "record_dev_webhook_failure", MagicMock(return_value=False))
 
@@ -509,15 +511,20 @@ class TestWebhookFirstTimeSetup:
         """'<url>,<seconds>' with the URL cleared has nowhere to deliver to."""
         with patch.object(webhooks_module, "get_user_webhook_db", return_value=",5"):
             assert webhooks_module.webhook_first_time_setup("uid-1", WebhookType.audio_bytes) is False
-            webhooks_module.disable_user_webhook_db.assert_called_once_with("uid-1", WebhookType.audio_bytes)
-            webhooks_module.enable_user_webhook_db.assert_not_called()
+            webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
+                "uid-1", WebhookType.audio_bytes, False
+            )
 
     def test_configured_audio_bytes_setting_enables(self):
         with patch.object(webhooks_module, "get_user_webhook_db", return_value="https://example.com/audio,5"):
             assert webhooks_module.webhook_first_time_setup("uid-1", WebhookType.audio_bytes) is True
-            webhooks_module.enable_user_webhook_db.assert_called_once_with("uid-1", WebhookType.audio_bytes)
+            webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
+                "uid-1", WebhookType.audio_bytes, True
+            )
 
     def test_blank_url_stays_disabled(self):
         with patch.object(webhooks_module, "get_user_webhook_db", return_value="   "):
             assert webhooks_module.webhook_first_time_setup("uid-1", WebhookType.memory_created) is False
-            webhooks_module.disable_user_webhook_db.assert_called_once_with("uid-1", WebhookType.memory_created)
+            webhooks_module.initialize_user_webhook_status_db.assert_called_once_with(
+                "uid-1", WebhookType.memory_created, False
+            )

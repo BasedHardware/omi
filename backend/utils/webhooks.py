@@ -15,7 +15,7 @@ from database.redis_db import (
     get_user_webhook_db,
     user_webhook_status_db,
     disable_user_webhook_db,
-    enable_user_webhook_db,
+    initialize_user_webhook_status_db,
 )
 from database.webhook_health import (
     record_dev_webhook_failure,
@@ -672,15 +672,8 @@ async def _button_event_webhook_serialized(
 
 
 def webhook_first_time_setup(uid: str, wType: WebhookType) -> bool:
-    res = False
     url = webhook_url_from_setting(wType, get_user_webhook_db(uid, wType))
-    if not url:
-        disable_user_webhook_db(uid, wType)
-        res = False
-    else:
-        enable_user_webhook_db(uid, wType)
-        res = True
-    return res
+    return initialize_user_webhook_status_db(uid, wType, bool(url))
 
 
 def send_webhook_notification(user_id: str, message: str):
