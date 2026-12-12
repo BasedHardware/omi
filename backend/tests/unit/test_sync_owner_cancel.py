@@ -206,6 +206,7 @@ def test_last_allowance_hold_deactivates_the_owner_hold():
         ('vendor_held', {}),
         ('quarantined', {'recovery_state': 'held'}),
         ('quarantined', {'recovery_state': 'failed_held'}),
+        ('quarantine_parked', {'recovery_state': 'parked'}),
         ('dead', {'dead_letter_reason': 'held_expired'}),
     ],
 )
@@ -228,6 +229,15 @@ def test_detached_held_states_are_cancellable(state, extra):
         ('record_pending', {}),
         ('quarantined', {'recovery_state': 'running'}),
         ('quarantined', {'recovery_state': 'prepared'}),
+        ('quarantine_parked', {'recovery_state': 'running'}),
+        ('quarantine_parked', {'recovery_state': 'prepared'}),
+        ('quarantine_parked', {'recovery_state': 'parked', 'token': 'worker', 'lease_until': 220.0}),
+        # A committed or ready transcript is never erased by an owner delete (#27962 part 1).
+        ('quarantine_parked', {'recovery_state': 'parked', 'result': {'segments': 3}}),
+        # A pending operator redrive or disposition keeps the unit protected.
+        ('quarantine_parked', {'recovery_state': 'parked', 'speech_redrive': {'state': 'pending'}}),
+        ('quarantine_parked', {'recovery_state': 'parked', 'terminal_disposition': {'state': 'pending'}}),
+        ('quarantine_parked', {'recovery_state': 'parked', 'silence_disposition': {'state': 'running'}}),
         ('dead', {'speech_redrive': {'state': 'running'}}),
     ],
 )
@@ -240,6 +250,110 @@ def test_in_flight_or_finishing_work_is_never_fenced(state, extra):
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
     assert store.rows == before
     assert eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
+def park(store, segment, **extra):
+    """Leave one unit parked the way quarantine recovery does: detached from the FIFO, nothing automatic left."""
+    job = store.rows['jobs', segment]
+    job.update(state='quarantine_parked', recovery_state='parked', merge_pending=False, token='', next='', **extra)
+
+
+def test_parked_unit_is_fenced_with_its_origin_and_erased():
+    """#27962: the owner delete answered 409 forever for a parked unit."""
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a')
+    queue_of(store).update(head='', tail='')
+    eraser = FakeEraser(store)
+
+    result = cancel(store, eraser)
+
+    assert result.outcome is Outcome.CANCELLED
+    assert result.erasure == 'complete'
+    assert eraser.deleted_uris == ['gs://synthetic/a']
+    assert eraser.archive_calls == [(OWNER, JOB)]
+    assert ('jobs', 'a') not in store.rows
+    assert store.rows['content', f'{OWNER}/{CONTENT}']['status'] == owner_cancel.LEDGER_STATUS
+
+
+def test_parked_unit_is_marked_privacy_blocked_by_the_fence_before_erasure():
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a')
+    queue_of(store).update(head='', tail='')
+
+    # A failing eraser leaves the fenced row in place for inspection.
+    assert cancel(store, FakeEraser(store, fail_units=1)).erasure == 'pending'
+
+    fenced = store.rows['jobs', 'a']
+    assert fenced['state'] == owner_cancel.FENCED_STATE
+    assert fenced['owner_cancelled_from'] == 'quarantine_parked'
+    assert fenced['owner_cancelled_at'] == 100.0
+    assert fenced['token'] == '' and fenced['next'] == ''
+    assert owner_cancel.is_owner_cancelled(fenced)
+
+
+def test_upload_with_a_ready_and_a_parked_unit_is_cancelled_and_keeps_later_work_linked():
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    later = Scheduler(store)
+    assert later.enqueue(item('later', owner=OWNER, capture=50), 0)
+    assert chain(store) == ['a', 'b', 'later']
+    # Park 'b' out of the FIFO: its predecessor links straight to the next ready unit.
+    store.rows['jobs', 'a']['next'] = 'later'
+    park(store, 'b')
+    eraser = FakeEraser(store)
+
+    result = cancel(store, eraser)
+
+    assert result.outcome is Outcome.CANCELLED and result.erasure == 'complete'
+    assert sorted(eraser.deleted_uris) == ['gs://synthetic/a', 'gs://synthetic/b']
+    assert ('jobs', 'a') not in store.rows and ('jobs', 'b') not in store.rows
+    assert chain(store) == ['later']
+    assert [lease.item.segment_id for lease in Scheduler(store).pull(1, 10)] == ['later']
+
+
+def test_parked_unit_blocks_nothing_when_a_sibling_is_in_flight():
+    """All-or-nothing: a leased sibling keeps the whole upload, parked unit included, untouched."""
+    store = MemoryStore()
+    admit(store, ['a', 'b'])
+    park(store, 'a')
+    store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
+    before = deepcopy(store.rows)
+    eraser = FakeEraser(store)
+
+    assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
+
+    assert store.rows == before
+    assert eraser.deleted_uris == [] and eraser.archive_calls == []
+
+
+def test_second_cancel_after_a_parked_cancel_reports_complete_erasure():
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a')
+    queue_of(store).update(head='', tail='')
+    assert cancel(store, FakeEraser(store, fail_units=1)).erasure == 'pending'
+
+    retried = cancel(store, FakeEraser(store), now=200.0)
+    assert retried.outcome is Outcome.CANCELLED and retried.erasure == 'complete'
+    assert ('jobs', 'a') not in store.rows
+
+    again = cancel(store, FakeEraser(store), now=300.0)
+    assert again.outcome is Outcome.CANCELLED and again.erasure == 'complete'
+
+
+def test_another_owners_handle_cannot_cancel_a_parked_unit():
+    store = MemoryStore()
+    admit(store, ['a'])
+    park(store, 'a')
+    before = deepcopy(store.rows)
+    eraser = FakeEraser(store)
+
+    assert cancel(store, eraser, uid=OTHER).outcome is Outcome.NOT_FOUND
+
+    assert store.rows == before
+    assert eraser.deleted_uris == []
 
 
 def test_source_alias_units_are_not_cancellable():
