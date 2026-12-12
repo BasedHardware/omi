@@ -2234,8 +2234,14 @@ def test_every_outcome_is_pre_initialised_at_import():
     assert {'long_cap', 'retry_cap', 'deadline', 'provider_error', 'written'} <= outcomes
 
 
-def test_cloud_run_sync_scrapes_the_chunk_metrics():
-    profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
+@pytest.mark.parametrize('filename', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_integration.yaml'])
+def test_cloud_run_scrapes_the_chunk_metrics(monkeypatch, filename):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    monkeypatch.setenv('K_REVISION', 'backend-integration-test')
+    fast_finish.register_metrics()
+    profile = Path(__file__).resolve().parents[2] / 'deploy' / filename
     rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
     (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
     for metric in (
@@ -2245,8 +2251,11 @@ def test_cloud_run_sync_scrapes_the_chunk_metrics():
         fast_finish.CHUNK_QUEUE_SECONDS,
         fast_finish.WALL_SECONDS,
         fast_finish.AUDIO_SECONDS,
+        long_finish_metrics.READY,
+        long_finish_metrics.AUDIO,
     ):
-        samples = [s for family in metric.collect() for s in family.samples]
+        # The application disables Prometheus client-created timestamp samples.
+        samples = [s for family in metric.collect() for s in family.samples if not s.name.endswith('_created')]
         assert samples and all(re.fullmatch(rule['regex'], s.name) for s in samples)
 
 

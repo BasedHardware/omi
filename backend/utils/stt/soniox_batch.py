@@ -32,6 +32,7 @@ BASE_URL = 'https://api.soniox.com/v1'
 MODEL = SONIOX_HELD_RECOVERY_MODEL
 DEADLINE_SECONDS = 120
 MAX_HTTP_ATTEMPTS = 3
+MAX_BOUNDED_UNIT_SECONDS = 7200
 # A refused transcription DELETE (429, or still processing at the deadline) is
 # retried by later calls. Ids are never persisted, so a leaked transcription is
 # an orphan that counts toward Soniox's 2,000 stored-transcription cap; at the
@@ -167,7 +168,7 @@ def transcription_body(file_id, language, *, diarize=True):
 
 
 def _bounded_unit(duration):
-    return type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 7200
+    return type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= MAX_BOUNDED_UNIT_SECONDS
 
 
 def takeover_admitted(duration, max_seconds):
@@ -322,7 +323,7 @@ def transcribe(
                     reported_ms = state.get('audio_duration_ms')
                     seconds = (
                         reported_ms / 1000
-                        if type(reported_ms) is int and 0 < reported_ms <= MAX_AUDIO_SECONDS * 1000
+                        if type(reported_ms) is int and 0 < reported_ms <= MAX_BOUNDED_UNIT_SECONDS * 1000
                         else duration
                     )
                     long_finish_metrics.observe('soniox', seconds, 'billable')
