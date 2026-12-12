@@ -3444,6 +3444,7 @@ export interface IgnoredVoicesResponse {
 }
 
 export interface ImportJobResponse {
+  cancellation_pending?: boolean;
   conversations_created?: number | null;
   conversations_skipped?: number | null;
   created_at?: string | null;

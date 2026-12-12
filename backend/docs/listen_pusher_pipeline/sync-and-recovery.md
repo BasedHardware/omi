@@ -74,6 +74,17 @@ the upload exceeds its 500-segment limit; continuation transport sends the
 original utterances in chunks of at most 500. This path carries local speaker
 evidence and does not run the batch GPU diarizer when cloud audio sync is off.
 
+## Import job cancellation acknowledgement
+
+`POST /v1/import/jobs/{job_id}/cancel` returns the current `ImportJobResponse` after its
+cancellation transaction. The additive `cancellation_pending` boolean defaults to false for legacy
+records. True means cancellation was accepted but the worker has not acknowledged its final
+counters. Both GET job surfaces expose the same field. Pending jobs cancel without starting a
+worker; processing jobs remain cancelled while the owning worker atomically records final counters
+and clears the boolean. This acknowledgement does not remove conversations already imported.
+A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
+settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
+
 ## Legacy sync staging and batch cleanup custody
 
 Legacy sync no longer schedules staging deletion when it creates a signed URL.

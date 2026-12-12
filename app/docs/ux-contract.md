@@ -411,3 +411,16 @@ and add or tighten a rule in `check_mobile_ux_contract.py` (with a failing case 
 Closed episode headers use `OmiDateFormat.weekdayDate` with `timeRange` and `OmiDuration.compact`.
 
 Home's rows follow [home.md](home.md): one model (`buildHome`), one row shape (`HomeRowShell`), one swipe-delete.
+
+
+### Import cancellation
+
+Import history lets a pending/processing import be cancelled. The action is disabled while its
+request is pending. An accepted cancellation with `cancellation_pending=true` displays Cancelling
+until the owning worker acknowledges its final counters. Poll every three seconds, at most twenty
+settlement reads per visit; then retain Cancelling and the last known counts with an explicit Refresh
+control. A failed refresh never replaces history with an empty list. Once acknowledged, display
+Cancelled and stop polling. Old receipts without the additive field retain their legacy behavior.
+A stale read cannot restore Processing. If cancel fails, refresh to distinguish a worker that already
+finished; on an unsuccessful refresh or still-active job, retain the row and offer Try Again. Count
+badges wrap below the status so cancellation and refresh remain visible on narrow screens.

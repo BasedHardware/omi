@@ -44,11 +44,18 @@ class TestCancelImportJob:
     # (cancel_import_job_if_active), so the route only maps its answer.
     @pytest.mark.parametrize("status", ["pending", "processing"])
     def test_cancel_in_progress(self, status):
-        with patch.object(imports_mod.import_jobs_db, "get_import_job", return_value=_job(status)), patch.object(
-            imports_mod.import_jobs_db, "cancel_import_job_if_active", return_value=True
-        ) as cancel:
+        with patch.object(
+            imports_mod.import_jobs_db,
+            "get_import_job",
+            side_effect=[
+                _job(status),
+                {**_job("cancelled"), "cancellation_pending": status == "processing", "conversations_created": 4},
+            ],
+        ), patch.object(imports_mod.import_jobs_db, "cancel_import_job_if_active", return_value=True) as cancel:
             resp = imports_mod.cancel_import_job("j1", uid=UID)
         assert resp.status == ImportJobStatus.cancelled
+        assert resp.cancellation_pending == (status == "processing")
+        assert resp.conversations_created == 4
         cancel.assert_called_once_with("j1")
 
     @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
