@@ -56,6 +56,7 @@ async def test_health_and_metrics_remain_live_when_legacy_embedding_exhausts_thr
         return [1.0]
 
     fake_embedding = ModuleType('embedding')
+    fake_embedding.V2_EMBEDDING_ONLY_CPU = False
     fake_embedding.initialize_embeddings = lambda **_kw: None
     fake_embedding.embedding_endpoint = blocked_embedding
     fake_embedding.embedding_endpoint_v2 = blocked_embedding
@@ -112,11 +113,12 @@ def load_service(monkeypatch, entrypoint, *, startup_failure=None, inference=Non
 
     torch = ModuleType('torch')
     torch.device = lambda name: name
+    torch.set_num_threads = lambda n: setattr(torch, "threads", n)
     torch.cuda = SimpleNamespace(is_available=lambda: False)
     pyannote = ModuleType('pyannote.audio')
     pyannote.Model = SimpleNamespace(from_pretrained=model)
     pyannote.Pipeline = SimpleNamespace(from_pretrained=model)
-    pyannote.Inference = lambda _model, **_kw: SimpleNamespace(to=lambda _device: None)
+    pyannote.Inference = lambda _model, **_kw: SimpleNamespace(to=lambda device: setattr(torch, 'selected', device))
     for name, value in [('torch', torch), ('torchaudio', ModuleType('torchaudio')), ('pyannote.audio', pyannote)]:
         monkeypatch.setitem(sys.modules, name, value)
 
@@ -167,6 +169,38 @@ def test_legacy_startup_loads_all_models_without_enabling_batch(monkeypatch):
         ]
         assert client.get('/health').status_code == 200
         assert client.post('/v2/diarization').status_code == 404
+
+
+def test_cpu_only_startup_and_routes(monkeypatch):
+    monkeypatch.setenv('DIARIZER_V2_EMBEDDING_ONLY_CPU', 'true')
+    service, loaded = load_service(monkeypatch, 'main')
+    torch = importlib.import_module('torch')
+    torch.cuda.is_available = lambda: True
+    with TestClient(service.app) as client:
+        assert loaded == ['pyannote/wespeaker-voxceleb-resnet34-LM']
+        assert torch.threads == 2
+        assert torch.selected == 'cpu'
+        assert client.get('/health').status_code == client.get('/metrics').status_code == 200
+        for route in ('/v1/embedding', '/v1/diarization', '/v2/diarization'):
+            assert client.post(route, files={'file': ('test.wav', b'ab')}).status_code == 404
+        assert client.post('/v2/embedding', files={'file': ('test.wav', b'ab')}).json() == [1.0]
+        assert loaded == ['pyannote/wespeaker-voxceleb-resnet34-LM']
+
+
+def test_cpu_only_rejects_batch_entrypoint(monkeypatch):
+    monkeypatch.setenv('DIARIZER_V2_EMBEDDING_ONLY_CPU', 'true')
+    monkeypatch.setenv('DIARIZATION_V2_ENABLED', 'true')
+    service, loaded = load_service(monkeypatch, 'batch_main')
+    with pytest.raises(RuntimeError, match='interactive app only'), TestClient(service.app):
+        pytest.fail('misconfigured batch app must not listen')
+    assert loaded == []
+
+
+def test_cpu_only_model_failure_blocks_readiness(monkeypatch):
+    monkeypatch.setenv('DIARIZER_V2_EMBEDDING_ONLY_CPU', 'true')
+    service, _ = load_service(monkeypatch, 'main', startup_failure='pyannote/wespeaker-voxceleb-resnet34-LM')
+    with pytest.raises(RuntimeError, match='model-load failure'), TestClient(service.app):
+        pytest.fail('missing WeSpeaker model must not pass readiness')
 
 
 def test_batch_startup_requires_enable_and_loads_only_batch_models(monkeypatch):
