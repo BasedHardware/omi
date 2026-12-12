@@ -1633,8 +1633,6 @@ async def _user_subscription_response(
         return UserSubscriptionResponse(
             subscription=_byok_unlimited_subscription(basic_limits.transcription_seconds),
             transcription_seconds_used=usage.get('transcription_seconds', 0),
-            # Wire convention (see WIRE BRIDGE below): unlimited remains 0; a
-            # finite allowance must be the real positive limit.
             transcription_seconds_limit=basic_limits.transcription_seconds or 0,
             words_transcribed_used=usage.get('words_transcribed', 0),
             words_transcribed_limit=0,
