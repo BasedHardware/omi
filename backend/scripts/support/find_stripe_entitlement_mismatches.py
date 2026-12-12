@@ -11,6 +11,10 @@ Usage:
 
 The script is read-only. It does not repair users.
 
+Inverse check (#26365): ``--refunded-canceled-since YYYY-MM-DD`` lists owners whose stored paid
+plan still points at a canceled subscription whose current period was fully refunded on or after
+that date. It reads refunds, their subscriptions and the user rows, and writes nothing.
+
 The Firestore target follows ``FIRESTORE_DATABASE_ID`` (``omi-uc1`` after the SCA-6184
 single-region cutover). The production project defaults to ``omi-uc1``.
 The database it read is recorded in the output so a run can name it.
@@ -42,6 +46,7 @@ from config.plan_catalog import (  # noqa: E402 - path bootstrap above is intent
 )
 
 from database.firestore_target import PROD_PROJECT, resolve_database_id  # noqa: E402
+from utils.refunded_period import charge_fully_refunded, payments_fully_refunded  # noqa: E402
 
 DEFAULT_PRICE_TO_PLAN = {price_id: plan.value for price_id, plan in RECOGNIZED_STRIPE_PRICE_PLAN_TYPES.items()}
 ENV_PRICE_PLAN_KEYS = {env_var: plan.value for env_var, plan in BILLING_ENV_VAR_PLAN_TYPES.items()}
@@ -82,12 +87,16 @@ class Mismatch:
     firestore_exists: bool
 
 
-def stripe_get(api_key: str, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+def stripe_get(
+    api_key: str, path: str, params: dict[str, Any] | None = None, *, version: str | None = None
+) -> dict[str, Any]:
     url = f"https://api.stripe.com/v1/{path}"
     if params:
         url += "?" + urllib.parse.urlencode(params, doseq=True)
     req = urllib.request.Request(url)
     req.add_header("Authorization", f"Bearer {api_key}")
+    if version:
+        req.add_header("Stripe-Version", version)
     with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 support script, fixed host
         return json.load(resp)
 
@@ -247,6 +256,93 @@ def compare_firestore(
     return mismatches
 
 
+# The backend SDK's pinned API version: a charge carries ``invoice`` and an invoice ``charge``.
+REFUND_SCAN_STRIPE_VERSION = "2024-11-20.acacia"
+
+
+@dataclass
+class RefundedGrace:
+    uid: str
+    stripe_subscription_id: str
+    stripe_customer_id: str
+    current_period_end: int
+    firestore_plan: str
+    other_active_subscription_ids: list[str]
+
+
+def find_refunded_canceled_subscriptions(api_key: str, since: int, now: int) -> list[dict[str, Any]]:
+    """Canceled first-party subscriptions still inside a period whose every payment was fully refunded."""
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    params: dict[str, Any] = {"created[gte]": since, "limit": 100, "expand[]": "data.charge.invoice"}
+    while True:
+        page = stripe_get(api_key, "refunds", params, version=REFUND_SCAN_STRIPE_VERSION)
+        data: list[dict[str, Any]] = page.get("data", [])
+        for refund in data:
+            charge: Any = refund.get("charge")
+            invoice: Any = cast(dict[str, Any], charge).get("invoice") if isinstance(charge, dict) else None
+            subscription_id: Any = (
+                cast(dict[str, Any], invoice).get("subscription") if isinstance(invoice, dict) else None
+            )
+            if not isinstance(subscription_id, str) or subscription_id in seen or not charge_fully_refunded(charge):
+                continue
+            seen.add(subscription_id)
+            sub = stripe_get(api_key, f"subscriptions/{subscription_id}", version=REFUND_SCAN_STRIPE_VERSION)
+            metadata: dict[str, Any] = cast(dict[str, Any], sub.get("metadata") or {})
+            period_end: Any = sub.get("current_period_end")
+            if (
+                sub.get("status") != "canceled"
+                or not metadata.get("uid")
+                or metadata.get("app_id")
+                or type(period_end) is not int
+                or period_end <= now
+            ):
+                continue
+            invoices = stripe_get(
+                api_key,
+                "invoices",
+                {"subscription": subscription_id, "status": "paid", "limit": 100, "expand[]": "data.charge"},
+                version=REFUND_SCAN_STRIPE_VERSION,
+            )
+            if payments_fully_refunded(cast(list[dict[str, Any]], invoices.get("data", [])), period_end):
+                found.append(sub)
+        if not page.get("has_more") or not data:
+            return found
+        params["starting_after"] = data[-1]["id"]
+        time.sleep(0.05)
+
+
+def compare_refunded_canceled(
+    project: str, api_key: str, subscriptions: list[dict[str, Any]], *, database: str | None = None
+) -> list[RefundedGrace]:
+    """Keep the subscriptions whose owner's stored paid plan still points at them."""
+    from google.cloud import firestore
+
+    db = firestore.Client(project=project, database=firestore_database(project, database))
+    affected: list[RefundedGrace] = []
+    for sub in subscriptions:
+        uid: str = sub["metadata"]["uid"]
+        snap: Any = cast(Any, db.collection("users").document(uid).get(["subscription"]))  # type: ignore[reportUnknownMemberType]
+        data: dict[str, Any] = cast(dict[str, Any], snap.to_dict() or {}) if snap.exists else {}
+        fs_sub: dict[str, Any] = cast(dict[str, Any], data.get("subscription") or {})
+        fs_plan: Any = fs_sub.get("plan")
+        if fs_plan not in PAID_PLANS or fs_sub.get("stripe_subscription_id") != sub["id"]:
+            continue
+        customer_id = str(sub.get("customer") or "")
+        active = stripe_get(api_key, "subscriptions", {"customer": customer_id, "status": "active", "limit": 100})
+        affected.append(
+            RefundedGrace(
+                uid=uid,
+                stripe_subscription_id=sub["id"],
+                stripe_customer_id=customer_id,
+                current_period_end=sub["current_period_end"],
+                firestore_plan=fs_plan,
+                other_active_subscription_ids=[row["id"] for row in active.get("data", []) if row["id"] != sub["id"]],
+            )
+        )
+    return affected
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default=os.getenv("GOOGLE_CLOUD_PROJECT", PROD_PROJECT))
@@ -257,6 +353,11 @@ def main() -> int:
     parser.add_argument("--output", help="Optional JSON output path")
     parser.add_argument(
         "--include-skipped", action="store_true", help="Include skipped Stripe subs with no uid/unknown price in output"
+    )
+    parser.add_argument(
+        "--refunded-canceled-since",
+        type=lambda day: int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()),
+        help="Read-only inverse check: refunds from this UTC date whose canceled subscription still serves a paid plan",
     )
     args = parser.parse_args()
 
@@ -269,6 +370,30 @@ def main() -> int:
     if not api_key:
         print("STRIPE_API_KEY is required", file=sys.stderr)
         return 2
+
+    if args.refunded_canceled_since is not None:
+        refunded = find_refunded_canceled_subscriptions(api_key, args.refunded_canceled_since, int(time.time()))
+        affected = compare_refunded_canceled(args.project, api_key, refunded, database=database)
+        report = {
+            "project": args.project,
+            "firestore_database": database,
+            "scanned_at": datetime.now(timezone.utc).isoformat(),
+            "refunds_since": args.refunded_canceled_since,
+            "refunded_canceled_subscription_count": len(refunded),
+            "still_paid_count": len(affected),
+            "covered_by_another_active_subscription_count": sum(
+                1 for row in affected if row.other_active_subscription_ids
+            ),
+            "still_paid": [asdict(row) for row in affected],
+        }
+        text = json.dumps(report, indent=2, sort_keys=True)
+        if args.output:
+            with open(args.output, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        print(
+            json.dumps({key: value for key, value in report.items() if key != "still_paid"}, indent=2, sort_keys=True)
+        )
+        return 1 if affected else 0
 
     stripe_by_uid, skipped = build_stripe_source_of_truth(api_key, args.statuses)
     mismatches = compare_firestore(args.project, stripe_by_uid, database=database)

@@ -9,6 +9,7 @@ unless Stripe's live state proves the event late (#27851, tests below).
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import stripe
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 from database.legal_holds import DestructiveOperationInProgress
 from models.users import PlanLimits, PlanType, Subscription, SubscriptionStatus
 from routers import payment
+from utils import subscription as subscription_utils
 from utils.observability import billing_webhook
 
 STATUSES = ('active', 'trialing', 'past_due', 'unpaid', 'canceled', 'incomplete', 'incomplete_expired', 'paused')
@@ -42,6 +44,7 @@ def lane(monkeypatch):
         owner=True,
         stripe_obj=None,
         deletion_blocked=False,
+        invoices=[],
     )
 
     async def run_blocking(executor, fn, *args, **kwargs):
@@ -80,7 +83,7 @@ def lane(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', effect('customer'))
-    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state.replacement)
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kwargs: state.replacement)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', effect('credits'))
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', effect('fair_use'))
     for module, method, name in (
@@ -96,6 +99,8 @@ def lane(monkeypatch):
         'retrieve',
         lambda *args: stripe.Subscription.construct_from(state.stripe_obj, 'fixture'),
     )
+    # Paid invoices of the fixture subscription, each with its charge as Stripe expands it (#26365).
+    monkeypatch.setattr(payment.stripe.Invoice, 'list', lambda **kwargs: SimpleNamespace(data=state.invoices))
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', effect('stripe_metadata'))
     monkeypatch.setattr(payment.stripe.Subscription, 'cancel', effect('stripe_cancel'))
     monkeypatch.setattr(payment.stripe_utils, 'cancel_subscription_for_account_deletion', effect('deletion_cancel'))
@@ -684,7 +689,7 @@ def test_write_failure_propagates_after_customer_and_unlock_partial_effects(lane
     assert [name for name, _ in lane.calls] == ['customer', 'conversations', 'memories', 'actions']
 
 
-@pytest.mark.parametrize('kind', ['invoice.payment_failed', 'charge.refunded', 'charge.dispute.created', 'unknown'])
+@pytest.mark.parametrize('kind', ['invoice.payment_failed', 'charge.dispute.created', 'unknown'])
 def test_unhandled_event_has_no_entitlement_effect(lane, kind):
     lane.event = event(kind, 'active')
     assert run(lane) == {'status': 'success'}
@@ -1451,3 +1456,316 @@ def test_late_paid_restore_uses_customer_lookup_and_newer_invoice_shape(lane, mo
     }
     run(lane)
     assert lane.current.plan == PlanType.unlimited_v2
+
+
+# Full refund and cancel (#26365). Ruling 2026-12-09: a full refund plus a cancellation ends the plan
+# at once unless something else covers the owner. An ordinary cancel keeps its paid-through access, a
+# partial refund ends nothing, and a different subscription, a prepaid code or a Play row keeps Pro.
+
+AMOUNT = 26991
+
+
+def _period_invoice(refunded=0, invoice_id='in-renewal', period_end=NOW + 100):
+    return {
+        'id': invoice_id,
+        'status': 'paid',
+        'amount_paid': AMOUNT,
+        'subscription': 'sub-current',
+        'lines': {'data': [{'period': {'start': NOW - 100, 'end': period_end}}]},
+        'charge': {'id': f'ch-{invoice_id}', 'amount': AMOUNT, 'amount_refunded': refunded},
+    }
+
+
+def _refund_event(refunded=AMOUNT, charge_id='ch-in-renewal'):
+    charge = {'id': charge_id, 'amount': AMOUNT, 'amount_refunded': refunded}
+    return {'id': 'evt-refund', 'type': 'charge.refunded', 'data': {'object': charge}}
+
+
+def _cancel_event():
+    canceled = event('customer.subscription.deleted', 'canceled', PlanType.unlimited_v2)
+    canceled['data']['object']['latest_invoice'] = {'id': 'in-renewal', 'status': 'paid'}
+    return canceled
+
+
+@pytest.fixture
+def refunds(lane, monkeypatch):
+    """Charge reads for ``lane.invoices``: the live charge with its invoice expanded."""
+
+    def retrieve(charge_id, **kwargs):
+        for invoice in lane.invoices:
+            if invoice['charge']['id'] == charge_id:
+                return {**invoice['charge'], 'invoice': invoice}
+        raise stripe.error.InvalidRequestError('No such charge', 'id', code='resource_missing')
+
+    monkeypatch.setattr(payment.stripe.Charge, 'retrieve', retrieve)
+    lane.current = _stored_paid()
+    lane.invoices = [_period_invoice()]
+    return lane
+
+
+def _names(lane):
+    return [name for name, _ in lane.calls]
+
+
+def test_full_refund_before_cancel_gets_no_grace(refunds):
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    # The refund's own event arrives while the subscription still runs: nothing to end yet.
+    refunds.stripe_obj = _canceled_snapshot(status='active')
+    refunds.event = _refund_event()
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current == _stored_paid()
+    assert refunds.calls == []
+    refunds.event = _cancel_event()
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current.plan == PlanType.basic
+    assert refunds.current.cancel_at_period_end is False
+    assert refunds.current.limits == PlanLimits(transcription_seconds=7)
+    assert _names(refunds) == ['write', 'telemetry', 'credits']
+
+
+def test_full_refund_after_cancel_ends_the_grace(refunds):
+    refunds.event = _cancel_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    refunds.calls.clear()
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _refund_event()
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current.plan == PlanType.basic
+    assert refunds.current.stripe_subscription_id == 'sub-current'
+    assert refunds.current.cancel_at_period_end is False
+    assert _names(refunds) == ['write', 'credits']
+
+
+def test_ordinary_cancel_without_a_refund_keeps_paid_through_access(refunds):
+    refunds.event = _cancel_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    assert refunds.current.cancel_at_period_end is True
+    assert refunds.current.current_period_end == NOW + 100
+
+
+@pytest.mark.parametrize('refunded', [1, AMOUNT - 1])
+def test_partial_refund_keeps_paid_through_access_in_either_order(refunds, refunded):
+    refunds.invoices = [_period_invoice(refunded=refunded)]
+    refunds.event = _cancel_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    refunds.calls.clear()
+    refunds.stripe_obj = _canceled_snapshot()
+    # A partial snapshot is skipped unread; a snapshot that claims more than Stripe holds now is
+    # judged by the live charge.
+    for snapshot in (refunded, AMOUNT):
+        refunds.event = _refund_event(refunded=snapshot)
+        assert run(refunds) == {'status': 'success'}
+        assert refunds.current.plan == PlanType.unlimited_v2
+        assert refunds.calls == []
+
+
+def test_refund_of_one_of_two_payments_for_the_period_is_partial(refunds):
+    # A mid-period upgrade bills the same period twice. Refunding only the upgrade is a partial refund.
+    refunds.invoices = [_period_invoice(), _period_invoice(refunded=AMOUNT, invoice_id='in-upgrade')]
+    refunds.event = _cancel_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _refund_event(charge_id='ch-in-upgrade')
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    refunds.invoices = [_period_invoice(refunded=AMOUNT), _period_invoice(refunded=AMOUNT, invoice_id='in-upgrade')]
+    refunds.event = _refund_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.basic
+
+
+def test_refund_of_an_earlier_period_keeps_the_current_grace(refunds):
+    refunds.invoices = [_period_invoice(), _period_invoice(refunded=AMOUNT, invoice_id='in-old', period_end=NOW - 100)]
+    refunds.event = _cancel_event()
+    run(refunds)
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _refund_event(charge_id='ch-in-old')
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+
+
+def _other_paid(**fields):
+    return Subscription(
+        plan=PlanType.operator,
+        stripe_subscription_id='sub-other',
+        current_price_id='price_operator',
+        current_period_end=NOW + 500,
+        limits=PlanLimits(transcription_seconds=123),
+        **fields,
+    )
+
+
+@pytest.mark.parametrize(
+    'other',
+    [
+        _other_paid,
+        # A prepaid code is a no-card subscription of its own.
+        lambda: _other_paid(prepaid=True, cancel_at_period_end=True),
+    ],
+)
+@pytest.mark.parametrize('order', ['refund_first', 'cancel_first'])
+def test_another_active_subscription_or_prepaid_code_keeps_pro(refunds, other, order):
+    refunds.replacement = other()
+    if order == 'cancel_first':
+        # The grace row for the refunded subscription is stored when the refund arrives.
+        refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+        refunds.stripe_obj = _canceled_snapshot()
+        refunds.event = _refund_event()
+    else:
+        refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+        refunds.event = _cancel_event()
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current.model_dump_json() == other().model_dump_json()
+
+
+@pytest.mark.parametrize(
+    'stored',
+    [
+        # The row already belongs to a different subscription.
+        lambda: _stored_paid(sub_id='sub-other'),
+        # Google Play bills this owner.
+        lambda: Subscription(plan=PlanType.unlimited_v2, provider='play', current_period_end=NOW + 500),
+        # Already Basic, or no row at all.
+        _stored_basic,
+        lambda: None,
+    ],
+)
+def test_refund_changes_only_a_stored_grace_of_the_refunded_subscription(refunds, stored):
+    refunds.current = stored()
+    before = refunds.current
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _refund_event()
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current == before
+    assert refunds.calls == []
+
+
+def test_late_and_repeated_events_do_not_restore_a_refunded_period(refunds, monkeypatch):
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _refund_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.basic
+    ended = refunds.current.model_dump_json()
+    refunds.calls.clear()
+    # The same refund again, a paid invoice delivered late, and an old active snapshot (#27851).
+    paid = {'id': 'in-renewal', 'subscription': 'sub-current', 'status': 'paid'}
+    for replay in (
+        _refund_event(),
+        {'id': 'evt-invoice', 'type': 'invoice.paid', 'data': {'object': paid}},
+        event('customer.subscription.updated', 'active', PlanType.unlimited_v2, created=NOW - 50),
+    ):
+        refunds.event = replay
+        run(refunds)
+        assert refunds.current.model_dump_json() == ended
+        assert refunds.calls == []
+    # The cancel delivered again still projects Basic.
+    refunds.event = _cancel_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.basic
+
+
+def test_refund_between_the_grace_decision_and_its_write_still_ends_the_plan(refunds, monkeypatch):
+    # Cancel first, refund a moment later: the refund's own event can run against the older row
+    # before the cancel writes its grace, so the cancel checks once more after the write.
+    reads = iter([[_period_invoice()], [_period_invoice(refunded=AMOUNT)]])
+    monkeypatch.setattr(payment.stripe.Invoice, 'list', lambda **kwargs: SimpleNamespace(data=next(reads)))
+    refunds.event = _cancel_event()
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current.plan == PlanType.basic
+    assert _names(refunds)[-2:] == ['write', 'credits']
+
+
+@pytest.mark.parametrize('retry_after_stripe_error', [False, True])
+def test_late_payment_rechecks_refund_after_restoring_grace(refunds, monkeypatch, retry_after_stripe_error):
+    refunds.current = _stored_basic()
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _invoice_event('invoice.paid')
+    reads = [SimpleNamespace(data=[_period_invoice()])]
+    if retry_after_stripe_error:
+        reads.append(stripe.APIConnectionError('fixture'))
+    reads.append(SimpleNamespace(data=[_period_invoice(refunded=AMOUNT)]))
+    monkeypatch.setattr(payment.stripe.Invoice, 'list', Mock(side_effect=reads))
+    if retry_after_stripe_error:
+        with pytest.raises(HTTPException) as exc:
+            run(refunds)
+        assert exc.value.status_code == 503
+        assert refunds.current.plan == PlanType.unlimited_v2
+    assert run(refunds) == {'status': 'success'}
+    assert refunds.current.plan == PlanType.basic
+
+
+@pytest.mark.parametrize('event_factory', [_cancel_event, _refund_event])
+def test_stripe_lookup_failure_preserves_other_paid_coverage(refunds, monkeypatch, event_factory):
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = event_factory()
+    monkeypatch.setattr(
+        payment, 'find_active_paid_subscription_for_user', subscription_utils.find_active_paid_subscription_for_user
+    )
+    monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: 'cus-fixture')
+
+    def unavailable(**kwargs):
+        raise stripe.APIConnectionError('fixture')
+
+    monkeypatch.setattr(payment.stripe.Subscription, 'list', unavailable)
+    with pytest.raises(stripe.APIConnectionError):
+        run(refunds)
+    assert refunds.current == _stored_paid()
+    assert 'write' not in _names(refunds)
+
+
+def test_refund_kill_switch_restores_paid_through_access_after_a_refund(refunds, monkeypatch):
+    monkeypatch.setenv(payment.refunded_period.GUARD, 'false')
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.event = _cancel_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    refunds.calls.clear()
+    refunds.stripe_obj = _canceled_snapshot()
+    refunds.event = _refund_event()
+    run(refunds)
+    assert refunds.current.plan == PlanType.unlimited_v2
+    assert refunds.calls == []
+
+
+@pytest.mark.parametrize(
+    'arrange',
+    [
+        # A one-off charge with no invoice, and a charge Stripe no longer has.
+        lambda lane: lane.invoices[0]['charge'].update(id='ch-other'),
+        # A creator app subscription.
+        lambda lane: lane.stripe_obj['metadata'].update(app_id='creator-fixture'),
+        # Account deletion in progress.
+        lambda lane: setattr(lane, 'deletion_blocked', True),
+    ],
+)
+def test_refund_outside_a_first_party_grace_has_no_entitlement_effect(refunds, arrange):
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    arrange(refunds)
+    refunds.event = _refund_event()
+    run(refunds)
+    assert refunds.current == _stored_paid()
+    assert 'write' not in _names(refunds)
+
+
+def test_refund_read_failure_is_retried_instead_of_guessing(refunds, monkeypatch):
+    def unavailable(**kwargs):
+        raise stripe.error.APIConnectionError('fixture outage')
+
+    monkeypatch.setattr(payment.stripe.Invoice, 'list', unavailable)
+    refunds.invoices = [_period_invoice(refunded=AMOUNT)]
+    refunds.stripe_obj = _canceled_snapshot()
+    for attempt in (_cancel_event(), _refund_event()):
+        refunds.event = attempt
+        with pytest.raises(stripe.error.APIConnectionError):
+            run(refunds)
+        assert refunds.current == _stored_paid()
+        assert refunds.calls == []

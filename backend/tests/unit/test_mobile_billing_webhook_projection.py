@@ -51,7 +51,7 @@ def webhook(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_existing_user_subscription', lambda uid: state['stored'])
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
     monkeypatch.setattr(payment.users_db, 'clear_stripe_renewal_state', lambda uid, subscription_id: False)
-    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid: state['replacement'])
+    monkeypatch.setattr(payment, 'find_active_paid_subscription_for_user', lambda uid, **kwargs: state['replacement'])
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', lambda uid: None)
     monkeypatch.setattr(payment, 'clear_fair_use_on_upgrade', lambda uid: None)
     monkeypatch.setattr(payment.conversations_db, 'unlock_all_conversations', lambda uid: None)
