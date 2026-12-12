@@ -1,6 +1,7 @@
 package conversationviews
 
 import (
+	"encoding/json"
 	"errors"
 	"path"
 	"testing"
@@ -116,5 +117,45 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	page, err := store.List(t.Context(), call, conversations.Filter{Limit: 1, IncludeDiscarded: true})
 	if err != nil || len(page.Rows) != 1 || page.Rows[0].Title != "New title" || !page.Rows[0].UpdatedAt.After(old.UpdateTime) {
 		t.Fatalf("next list projection = %+v, %v", page, err)
+	}
+}
+
+func TestStructuredFolderRows(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New(""))
+	call := apitest.CallForTest(t, ownerID)
+	sections := []any{map[string]any{"heading": "Plan", "body_markdown": "Next steps"}}
+	events := []any{map[string]any{"title": "Review", "start": "2026-01-02T12:00:00Z"}}
+	actions := []any{map[string]any{"description": "Send notes", "completed": false}}
+	for _, id := range []string{"locked", "open"} {
+		seedDetail(t, b, id, map[string]any{"folder_id": "work", "discarded": false, "is_locked": id == "locked",
+			"structured": map[string]any{"sections": sections, "events": events, "action_items": actions}})
+	}
+	page, err := store.InFolder(t.Context(), call, "work", folders.Page{Limit: 2})
+	if err != nil || len(page) != 2 {
+		t.Fatalf("folder = %+v, %v", page, err)
+	}
+	for _, view := range page {
+		body, ok := view.Body.(map[string]any)
+		if !ok {
+			t.Fatalf("body = %#v", view.Body)
+		}
+		wire := wireObject(t, body)
+		note, ok := wire["structured"].(map[string]any)
+		wantEvents, wantActions := events, actions
+		if wire["id"] == "locked" {
+			wantEvents, wantActions = []any{}, []any{}
+		}
+		if !ok {
+			t.Fatal("missing structured note")
+		}
+		for key, want := range map[string][]any{"sections": sections, "events": wantEvents, "action_items": wantActions} {
+			got, err := json.Marshal(note[key])
+			expected, marshalErr := json.Marshal(want)
+			if err != nil || marshalErr != nil || string(got) != string(expected) {
+				t.Errorf("%v %s = %s, want %s (%v, %v)", wire["id"], key, got, expected, err, marshalErr)
+			}
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -113,6 +114,37 @@ func TestFilterBoundsAndPrecedence(t *testing.T) {
 		}
 		if _, err := decodeFilter(list)(in); err == nil || err.Detail != want {
 			t.Errorf("list=%t: %v", list, err)
+		}
+	}
+}
+
+func TestStructuredArrays(t *testing.T) {
+	t.Parallel()
+	row := Detail{
+		Sections:    []any{map[string]any{"heading": "Summary", "body_markdown": "Notes"}},
+		Events:      []any{map[string]any{"title": "Call", "start": "2026-01-02T12:00:00Z"}},
+		ActionItems: []any{map[string]any{"description": "Follow up"}},
+	}
+	locked := row
+	locked.Locked = true
+	for _, tc := range []struct {
+		row                       Detail
+		sections, events, actions []any
+	}{
+		{row, row.Sections, row.Events, row.ActionItems},
+		{locked, row.Sections, []any{}, []any{}},
+		{Detail{}, []any{}, []any{}, []any{}},
+	} {
+		note, ok := Render(tc.row)["structured"].(map[string]any)
+		if !ok {
+			t.Fatal("missing structured note")
+		}
+		for key, want := range map[string][]any{"sections": tc.sections, "events": tc.events, "action_items": tc.actions} {
+			got, err := json.Marshal(note[key])
+			expected, marshalErr := json.Marshal(want)
+			if err != nil || marshalErr != nil || string(got) != string(expected) {
+				t.Errorf("%v %s = %s, want %s (%v, %v)", tc.row.ID, key, got, expected, err, marshalErr)
+			}
 		}
 	}
 }

@@ -155,10 +155,12 @@ func TestScoresUseDueDayAndCreatedWeek(t *testing.T) {
 	seed(t, b, "", goals.Document{"time_zone": "America/Los_Angeles"})
 	day := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	seed(t, b, "/action_items/due", goals.Document{"due_at": day, "created_at": day.AddDate(0, 0, -7), "completed": true})
+	seed(t, b, "/action_items/done", goals.Document{"due_at": day, "created_at": day.AddDate(0, 0, -7), "completed": true})
+	seed(t, b, "/action_items/open", goals.Document{"due_at": day, "created_at": day.AddDate(0, 0, -7), "completed": false})
 	seed(t, b, "/action_items/weekly", goals.Document{"created_at": day.AddDate(0, 0, -6), "completed": false})
 	seed(t, b, "/action_items/deleted", goals.Document{"due_at": day, "created_at": day, "deleted": true, "completed": true})
 	daily, ok := read(t, s, call, goals.Read{Operation: goals.DailyScore}).(goals.Document)
-	if !ok || daily["date"] != "2026-01-01" || daily["total_tasks"] != int64(1) || daily["score"] != float64(100) {
+	if !ok || daily["date"] != "2026-01-01" || daily["total_tasks"] != int64(3) || daily["score"] != 67 {
 		t.Fatalf("daily = %v", daily)
 	}
 	value := read(t, s, call, goals.Read{Operation: goals.Scores})
@@ -166,7 +168,7 @@ func TestScoresUseDueDayAndCreatedWeek(t *testing.T) {
 	if !ok {
 		t.Fatalf("scores = %v", value)
 	}
-	for key, want := range map[string]float64{"daily": 100, "weekly": 0, "overall": 50} {
+	for key, want := range map[string]float64{"daily": 66.7, "weekly": 0, "overall": 50} {
 		bucket, ok := got[key].(goals.Document)
 		if !ok || bucket["score"] != want {
 			t.Errorf("%s = %v, want score %v", key, got[key], want)

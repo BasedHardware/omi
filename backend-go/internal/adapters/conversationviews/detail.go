@@ -298,11 +298,14 @@ func (s *Store) project(owner string, row storedDetail, version time.Time) (Deta
 	detail := Detail{
 		Recording: row.Recording, HomeHidden: row.HomeHidden, Derived: row.Derived,
 		Language: row.Language, Emoji: row.Structured.Emoji, Category: category(row.Structured.Category), AppResults: row.AppResults,
-		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview,
+		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview, Sections: row.Structured.Sections,
 		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,
 		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, FolderID: row.FolderID,
 		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: row.Compressed,
 		Protection: row.Protection, Visibility: valueOr(row.Visibility, "private"),
+	}
+	if !row.Locked {
+		detail.Events, detail.ActionItems = row.Structured.Events, row.Structured.ActionItems
 	}
 	if row.RecordedStart != nil && row.RecordedEnd != nil && !row.RecordedEnd.Before(*row.RecordedStart) {
 		arrival, clock := row.Arrival, row.Clock

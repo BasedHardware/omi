@@ -195,20 +195,23 @@ func queryPage(in apix.Input) (int, int, *apix.Error) {
 }
 
 func validateFilter(f Filter, list bool) *apix.Error {
-	switch {
-	case f.Start != nil && f.End != nil && f.Start.After(*f.End):
+	if f.Start != nil && f.End != nil && f.Start.After(*f.End) {
 		return badFilter("start_date must be earlier than or equal to end_date")
-	case list && len(f.Sources) > 1 && len(f.Statuses) > 1:
-		return badFilter("multiple sources cannot be combined with multiple statuses")
-	case len(f.Statuses) > 20:
-		return badFilter("statuses accepts at most 20 values")
-	case len(f.Sources) > 20:
-		return badFilter("sources accepts at most 20 values")
-	case len(f.Sources) > 1 && len(f.Statuses) > 1:
-		return badFilter("multiple sources cannot be combined with multiple statuses")
-	default:
-		return nil
 	}
+	// List reports incompatible filters first. Count reports size limits first.
+	incompatible := len(f.Sources) > 1 && len(f.Statuses) > 1
+	if !list || !incompatible {
+		if len(f.Statuses) > 20 {
+			return badFilter("statuses accepts at most 20 values")
+		}
+		if len(f.Sources) > 20 {
+			return badFilter("sources accepts at most 20 values")
+		}
+	}
+	if incompatible {
+		return badFilter("multiple sources cannot be combined with multiple statuses")
+	}
+	return nil
 }
 
 func decodeNoise(in apix.Input) (NoiseQuery, *apix.Error) {

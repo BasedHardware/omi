@@ -70,6 +70,7 @@ type Detail struct {
 	AppResults                             []AppResult
 	StoredTiming                           *Timing
 	ID, Title, Overview                    string
+	Sections, Events, ActionItems          []any
 	Source, Status, Protection, Visibility string
 	CreatedAt, UpdatedAt                   time.Time
 	StartedAt, FinishedAt                  *time.Time

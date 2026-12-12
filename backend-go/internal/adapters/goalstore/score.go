@@ -34,8 +34,8 @@ func (t tally) score(precision float64) float64 {
 	return math.RoundToEven(float64(t.completed)/float64(t.total)*100*precision) / precision
 }
 
-func (t tally) wire(precision float64) goals.Document {
-	return goals.Document{"score": t.score(precision), "completed_tasks": t.completed, "total_tasks": t.total}
+func (t tally) tasks() goals.Document {
+	return goals.Document{"completed_tasks": t.completed, "total_tasks": t.total}
 }
 
 func rangeFilters(field string, start, end time.Time) []docstore.Filter {
@@ -75,7 +75,8 @@ func dailyScore(tx docstore.TenantReadTx, req goals.Read, now time.Time) (goals.
 			t.completed++
 		}
 	}
-	daily := t.wire(1)
+	daily := t.tasks()
+	daily["score"] = int(t.score(1))
 	daily["date"] = start.Format(time.DateOnly)
 	return daily, nil
 }
@@ -119,7 +120,9 @@ func aggregateScores(ctx context.Context, tx *docstore.Tx, parent docstore.Ref, 
 			return nil, countErr
 		}
 		tallies[window.name] = counts
-		out[window.name] = counts.wire(10)
+		bucket := counts.tasks()
+		bucket["score"] = counts.score(10)
+		out[window.name] = bucket
 	}
 	out["default_tab"] = defaultTab(tallies["daily"], tallies["weekly"], tallies["overall"])
 	return out, nil

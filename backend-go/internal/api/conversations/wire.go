@@ -55,9 +55,12 @@ func Render(row Detail) map[string]any {
 	} else {
 		body["data_protection_level"] = row.Protection
 	}
+	if row.Locked {
+		row.Events, row.ActionItems = nil, nil
+	}
 	note := map[string]any{
 		"title": row.Title, "overview": row.Overview, "emoji": "💬", "category": "other",
-		"events": []any{}, "action_items": []any{}, "sections": []any{},
+		"events": noteArray(row.Events), "action_items": noteArray(row.ActionItems), "sections": noteArray(row.Sections),
 	}
 	if row.Emoji != nil {
 		note["emoji"] = *row.Emoji
@@ -68,6 +71,13 @@ func Render(row Detail) map[string]any {
 	body["structured"] = note
 	body["transcript_segments"], body["transcript_segments_compressed"] = row.Segments, row.Compressed
 	return body
+}
+
+func noteArray(items []any) []any {
+	if items == nil {
+		return []any{}
+	}
+	return items
 }
 
 func recordedSpan(row Detail) (any, any) {
