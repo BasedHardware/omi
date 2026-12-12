@@ -29,7 +29,7 @@ func TestTypedRunsDecodeThenHandlerThenEncode(t *testing.T) {
 		},
 		func(resp string) apix.Output { return apix.Output{Status: 201, Body: resp} },
 	)
-	call := apix.CallForTest(t, apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "uid-test-1"}})
+	call := apix.NewCallForTest(t.Context(), apix.TestCall{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "uid-test-1"}})
 
 	out, err := handler(t.Context(), call, apix.Input{Body: []byte("hello")})
 	if err != nil || out.Status != 201 || out.Body != "uid-test-1:hello" {
@@ -48,7 +48,7 @@ func TestCallOperationIsStableForAnIdempotencyKeyAndUniqueWithout(t *testing.T) 
 	t.Parallel()
 	principal := apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "uid-test-1"}
 	keyed := apix.TestCall{Principal: principal, IdempotencyKey: "key-1", Unit: "edge", Method: "POST", Pattern: "/v1/x"}
-	first, second := apix.CallForTest(t, keyed), apix.CallForTest(t, keyed)
+	first, second := apix.NewCallForTest(t.Context(), keyed), apix.NewCallForTest(t.Context(), keyed)
 	if first.Operation("charge") != second.Operation("charge") {
 		t.Fatal("the same idempotency key gave two operations")
 	}
@@ -60,7 +60,7 @@ func TestCallOperationIsStableForAnIdempotencyKeyAndUniqueWithout(t *testing.T) 
 	}
 	other := keyed
 	other.Principal.Tenant = "uid-test-2"
-	if apix.CallForTest(t, other).Operation("charge") == first.Operation("charge") {
+	if apix.NewCallForTest(t.Context(), other).Operation("charge") == first.Operation("charge") {
 		t.Fatal("two tenants share an operation")
 	}
 }

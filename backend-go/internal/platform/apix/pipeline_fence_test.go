@@ -103,7 +103,7 @@ func TestFenceRefusalStopsAdmission(t *testing.T) {
 	t.Parallel()
 	refuse := testFence(func(string, string, apix.Policy) (apix.Admit, error) {
 		return func(_ context.Context, p apix.Principal, _ apix.Input) (apix.Principal, *apix.Error) {
-			return p, &apix.Error{Status: http.StatusForbidden, Reason: apix.ReasonBYOKKeyMissing, Detail: "missing provider"}
+			return apix.Principal{}, &apix.Error{Status: http.StatusForbidden, Reason: apix.ReasonBYOKKeyMissing, Detail: "missing provider"}
 		}, nil
 	})
 	later := testFence(func(string, string, apix.Policy) (apix.Admit, error) {
@@ -141,7 +141,7 @@ func TestFenceCannotChangeAuthenticatedPrincipal(t *testing.T) {
 		{name: "edit scopes in place", mutate: func(p *apix.Principal) { p.Scopes[0] = "things.write" }},
 		{
 			name: "tenant UID with refusal", mutate: func(p *apix.Principal) { p.Tenant = "other-tenant" },
-			refuse: &apix.Error{Status: http.StatusForbidden, Reason: apix.ReasonForbidden},
+			refuse: &apix.Error{Status: http.StatusForbidden, Reason: apix.ReasonForbidden, Detail: "denied"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,6 +157,12 @@ func TestFenceCannotChangeAuthenticatedPrincipal(t *testing.T) {
 			b := newBench(t, unitOf(route(http.MethodPost, path, limitedPolicy(apix.OutageRefuse), echo)),
 				withAuth(apix.AuthFirebaseUser, auth), withFences(fence))
 			got := b.do(t, request{method: http.MethodPost, path: path, uid: testUID})
+			if tc.refuse != nil {
+				if got.Code != http.StatusForbidden || !sameBody(t, got.Body.Bytes(), detailOf("denied")) || len(b.limiter.keys) != 0 {
+					t.Fatalf("refusal answered %d %s, slots %v", got.Code, got.Body, b.limiter.keys)
+				}
+				return
+			}
 			if got.Code != http.StatusInternalServerError || !sameBody(t, got.Body.Bytes(), detailOf("Internal Server Error")) {
 				t.Fatalf("principal mutation answered %d %s", got.Code, got.Body)
 			}

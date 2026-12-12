@@ -84,7 +84,7 @@ func Bearer(uid string) string { return "Bearer " + TestAdminKey + uid }
 // CallForTest returns a live Call for tenant with optional validated provider names.
 func CallForTest(tb testing.TB, tenant string, keys ...string) apix.Call {
 	tb.Helper()
-	return apix.CallForTest(tb, apix.TestCall{
+	return apix.NewCallForTest(tb.Context(), apix.TestCall{
 		Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: tenant, Keys: slices.Clone(keys)},
 		Unit:      "apitest", Method: http.MethodPost, Pattern: "/apitest",
 	})

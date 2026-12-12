@@ -12,13 +12,12 @@ package apix
 import (
 	"context"
 	"slices"
-	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
 // Call is the capability of one authenticated request. Only this package mints one, after
-// authentication and admission, and CallForTest mints one for tests. It must not be stored
+// authentication and admission, and NewCallForTest mints one for tests. It must not be stored
 // in a struct or captured by a goroutine: it is valid only until the handler returns.
 //
 // It satisfies docstore.Live, so a handler's adapter passes it to Store.Fenced and
@@ -166,7 +165,7 @@ func (u Unit) Series() int {
 	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
-// TestCall describes the Call that CallForTest mints.
+// TestCall describes the Call that NewCallForTest mints.
 type TestCall struct {
 	Principal   Principal
 	AudienceUID string
@@ -176,11 +175,10 @@ type TestCall struct {
 	Unit, Method, Pattern string
 }
 
-// CallForTest returns a live Call for an adapter's or a family's own tests, valid until the
-// test ends. Production code gets a Call only from the shell.
-func CallForTest(tb testing.TB, spec TestCall) Call {
-	tb.Helper()
-	c := newCall(tb.Context(), nil, spec.Principal, routeIdentity{
+// NewCallForTest is the sealed Call constructor for apitest. Archcheck
+// restricts ForTest functions to test code and the test kit.
+func NewCallForTest(ctx context.Context, spec TestCall) Call {
+	c := newCall(ctx, nil, spec.Principal, routeIdentity{
 		unit: spec.Unit, method: spec.Method, pattern: spec.Pattern,
 	}, spec.IdempotencyKey, "test-request")
 	c.audienceUID = func() string { return spec.AudienceUID }
