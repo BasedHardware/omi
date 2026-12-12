@@ -65,7 +65,7 @@ func ResolveChat(c Config, sw Switches, body map[string]any) (Resolved, *Rejecti
 	if rejected != nil {
 		return Resolved{}, rejected
 	}
-	resolved := Resolved{Lane: lane, Active: c.Routes[lane.ActiveRoute], LastKnownGood: c.Routes[lane.LastKnownGood], Request: request}
+	resolved := Resolved{Lane: lane.clone(), Active: c.Routes[lane.ActiveRoute].clone(), LastKnownGood: c.Routes[lane.LastKnownGood].clone(), Request: request}
 	if !lane.Traits.Dream {
 		return resolved, nil
 	}
@@ -126,7 +126,7 @@ func ResolveEmbedding(c Config, body map[string]any) (ResolvedSingle, EmbeddingR
 	if rejected != nil {
 		return ResolvedSingle{}, EmbeddingRequest{}, rejected
 	}
-	return ResolvedSingle{Lane: lane, Route: c.Routes[lane.ActiveRoute]}, request, nil
+	return ResolvedSingle{Lane: lane.clone(), Route: c.Routes[lane.ActiveRoute].clone()}, request, nil
 }
 
 // ResolveSystemOne binds a decision-model request to its lane and active route. Unlike the
@@ -142,7 +142,7 @@ func ResolveSystemOne(c Config, body map[string]any, questionOrder []string) (Re
 	if rejected != nil {
 		return ResolvedSingle{}, SystemOneRequest{}, rejected
 	}
-	return ResolvedSingle{Lane: lane, Route: c.Routes[lane.ActiveRoute]}, request, nil
+	return ResolvedSingle{Lane: lane.clone(), Route: c.Routes[lane.ActiveRoute].clone()}, request, nil
 }
 
 // Serving is the route that receives live traffic for a resolved request, and why.
