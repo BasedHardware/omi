@@ -148,10 +148,10 @@ class OmiClient:
                 if not offset < next_offset <= offset + page_size:
                     break
                 offset = next_offset
-            elif more == "false" or not page or not isinstance(page, list):
+            elif not page or not isinstance(page, list):
                 raise NotFoundError(message=f"{label} not found: {item_id}")
             else:
-                # Legacy lists filter after paging, so short pages aren't final.
+                # Filtering after paging can leave a nonempty page with Has-More: false.
                 offset += page_size
 
         raise ServerError(message=f"{label} lookup incomplete. Retry later.")

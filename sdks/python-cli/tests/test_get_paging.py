@@ -59,9 +59,10 @@ def test_partial_page_resumes_at_server_offset(scan):
     lookup([(OTHER, headers), ([TARGET], {})], [0, 1], 0)
 
 
-def test_complete_short_page(scan):
-    lookup, _ = scan
-    lookup([(OTHER, {"X-Omi-Has-More": "false"})], [0], 5)
+@pytest.mark.parametrize("following,code", [([TARGET], 0), ([], 5)])
+def test_filtered_short_page_with_negative_has_more(scan, following, code):
+    lookup, offsets = scan
+    lookup([(OTHER, {"X-Omi-Has-More": "false"}), (following, {})], offsets[:2], code)
 
 
 @pytest.mark.parametrize("resume", [None, "0", "bad", "999"])
