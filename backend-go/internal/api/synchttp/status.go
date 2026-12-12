@@ -131,7 +131,7 @@ func (p Ports) wait(ctx context.Context, c apix.Call, in apix.Input) output {
 }
 
 func (p Ports) collect(ctx context.Context, c apix.Call, ids []string, all bool) output {
-	ready, err := p.Processor.Wait(ctx, c, ids)
+	ready, err := p.Receipts.Wait(ctx, c, ids)
 	if errors.Is(err, ErrTransportDown) {
 		return p.receipts(ctx, c, []Status{}, ids)
 	}
