@@ -39,7 +39,8 @@ for port in [18102, 18104, 18103, 18105, 18080, 18081, 18085, 18089, 19099]:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(('127.0.0.1', port))
 PY
-go build -o "$out/" ./cmd/apid ./cmd/apiddiff ./cmd/gatewayd
+go build -o "$out/" ./cmd/apiddiff ./cmd/gatewayd
+go build -tags apidfixture -o "$out/" ./cmd/apid
 "$out/apid" --dump-routes --mode=all >"$out/all"
 export PARITY_DIR="$out" ADMIN_KEY=demo-admin-parity-only STT_SERVICE_MODELS=parakeet
 export GATEWAYD_LISTEN_ADDR=127.0.0.1:18104 GATEWAYD_OPS_ADDR=127.0.0.1:18105

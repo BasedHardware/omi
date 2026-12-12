@@ -2,10 +2,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rsa"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,15 +13,13 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
-	jose "github.com/go-jose/go-jose/v4"
-
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -41,6 +36,11 @@ func main() {
 }
 
 const candidateUnit = "candidatescontrol"
+
+// localAuth returns the transport for Firebase key fetches and whether it serves a
+// local fixture key set. The production build uses defaultAuth (auth.go); only the
+// apidfixture build (fixture.go) and the package tests serve a fixture.
+var localAuth = defaultAuth
 
 var demoProject = regexp.MustCompile(`^demo-[a-z0-9][a-z0-9-]{0,23}[a-z0-9]$`)
 
@@ -152,17 +152,20 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) err
 }
 
 func runCandidate(ctx context.Context, addr string, stdout io.Writer) (err error) {
-	project, emulator, keys := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("APID_FIREBASE_JWKS_FILE")
-	if !demoProject.MatchString(project) || !loopback(emulator, false) || keys == "" {
+	project, emulator := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST")
+	if !demoProject.MatchString(project) || !loopback(emulator, false) {
 		return errors.New("apid requires a demo FIRESTORE_PROJECT, FIRESTORE_EMULATOR_HOST and APID_FIREBASE_JWKS_FILE")
 	}
-	fixture, err := loadFixture(keys)
+	keys, fixture, err := localAuth(project, emulator, new(githubreleases.Config))
 	if err != nil {
 		return err
 	}
+	if !fixture {
+		return errors.New("the candidate proof requires the apidfixture build and APID_FIREBASE_JWKS_FILE")
+	}
 	verifier, err := firebaseauth.New(firebaseauth.Config{
 		ProjectID: project, Clock: clock.System{},
-		HTTPClient: &http.Client{Timeout: 3 * time.Second, Transport: fixture},
+		HTTPClient: &http.Client{Timeout: 3 * time.Second, Transport: keys},
 	})
 	if err != nil {
 		return err
@@ -242,51 +245,4 @@ func serve(ctx context.Context, server *http.Server, listener net.Listener) erro
 		serveErr = nil
 	}
 	return errors.Join(serveErr, <-drained)
-}
-
-// Snapshot the public fixture at boot so readiness never relies on a lazy file
-// open and key refreshes cannot switch to an unvalidated file.
-type fixtureKeys []byte
-
-func loadFixture(path string) (fixtureKeys, error) {
-	const limit = 64 << 10 // firebaseauth's default MaxKeysBytes
-	invalid := errors.New("APID_FIREBASE_JWKS_FILE requires a local public RS256 key set")
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return nil, invalid
-	}
-	defer func() {
-		if closeErr := root.Close(); closeErr != nil {
-			slog.Warn("apid fixture directory close failed")
-		}
-	}()
-	name := filepath.Base(path)
-	info, err := root.Stat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limit {
-		return nil, invalid
-	}
-	file, err := root.Open(name)
-	if err != nil {
-		return nil, invalid
-	}
-	data, readErr := io.ReadAll(io.LimitReader(file, limit+1))
-	closeErr := file.Close()
-	var set jose.JSONWebKeySet
-	if readErr != nil || closeErr != nil || len(data) > limit || json.Unmarshal(data, &set) != nil || len(set.Keys) == 0 {
-		return nil, invalid
-	}
-	seen := make(map[string]bool)
-	for _, key := range set.Keys {
-		pub, ok := key.Key.(*rsa.PublicKey)
-		if !ok || !key.Valid() || pub.N.BitLen() < 2048 || key.KeyID == "" || seen[key.KeyID] ||
-			(key.Use != "" && key.Use != "sig") || (key.Algorithm != "" && key.Algorithm != "RS256") {
-			return nil, invalid
-		}
-		seen[key.KeyID] = true
-	}
-	return data, nil
-}
-
-func (f fixtureKeys) RoundTrip(_ *http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(f))}, nil
 }

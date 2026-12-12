@@ -44,6 +44,7 @@ type batch struct {
 	flags          *edgestore.Flags
 	github         *githubreleases.Client
 	githubConfig   githubreleases.Config
+	jwks           http.RoundTripper // Firebase key transport (see localAuth)
 	namespace      string
 }
 
@@ -77,8 +78,9 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 }
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
-	if os.Getenv("APID_FIREBASE_JWKS_FILE") != "" && (!demoProject.MatchString(os.Getenv("FIRESTORE_PROJECT")) || !loopback(os.Getenv("FIRESTORE_EMULATOR_HOST"), false)) {
-		return nil, errors.New("APID_FIREBASE_JWKS_FILE requires a loopback demo emulator")
+	var err error
+	if b.jwks, _, err = localAuth(os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), &b.githubConfig); err != nil {
+		return nil, err
 	}
 	selected, err := reg.resolve(opt.mode, opt.names)
 	if err != nil {
@@ -238,22 +240,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	return b.configureAuth(auth, project, emulator)
+	return b.configureAuth(auth, project)
 }
 
-func (b *batch) configureAuth(auth apix.Authenticators, project, emulator string) error {
-	var err error
-	client := &http.Client{Timeout: 3 * time.Second}
-	if keys := os.Getenv("APID_FIREBASE_JWKS_FILE"); keys != "" {
-		if !demoProject.MatchString(project) || !loopback(emulator, false) {
-			return errors.New("fixture JWKS requires a loopback demo emulator")
-		}
-		b.githubConfig.Base = "http://127.0.0.1:1"
-		client.Transport, err = loadFixture(keys)
-		if err != nil {
-			return err
-		}
-	}
+func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
+	client := &http.Client{Timeout: 3 * time.Second, Transport: b.jwks}
 	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
 	if err != nil {
 		return err
