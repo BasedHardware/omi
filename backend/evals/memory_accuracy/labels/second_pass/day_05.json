@@ -1,0 +1,676 @@
+{
+  "id": "day_05",
+  "owner_name": "Keiko Arakawa-Smith",
+  "date": "2026-11-07",
+  "people": [
+    {
+      "id": "p_odalys",
+      "name": "Odalys Ferreira-Grant",
+      "relation": "Keiko's design lead"
+    },
+    {
+      "id": "p_bennett",
+      "name": "Bennett Achebe",
+      "relation": "Product manager on Keiko's team"
+    },
+    {
+      "id": "p_yusuf",
+      "name": "Yusuf Lindahl",
+      "relation": "Engineer on Keiko's team"
+    },
+    {
+      "id": "p_therapist",
+      "name": "Dr. Celeste Moreau-Vance",
+      "relation": "Keiko's therapist"
+    },
+    {
+      "id": "p_lysander",
+      "name": "Lysander Thibodeaux",
+      "relation": "Keiko's landlord"
+    },
+    {
+      "id": "p_wren",
+      "name": "Wren Arakawa-Smith",
+      "relation": "Keiko's wife"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "day_05_c1",
+      "setting": "Saturday launch-crunch design review on video with three coworkers",
+      "started_at": "2026-11-07T10:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_odalys",
+          "text": "Okay, let's go, Saturday crunch, sorry everyone. Keiko, you're up first with onboarding.",
+          "start": 0.0,
+          "end": 4.7
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Yep, uh, three screens. I cut the account step, it now comes after the first project.",
+          "start": 5.1,
+          "end": 10.9
+        },
+        {
+          "id": "s3",
+          "speaker": "p_yusuf",
+          "text": "I like it. Unrelated, but I'm going on parental leave December first, my wife's due any day.",
+          "start": 11.3,
+          "end": 17.4
+        },
+        {
+          "id": "s4",
+          "speaker": "p_bennett",
+          "text": "Can we build the animated carousel by launch? Yusuf?",
+          "start": 17.8,
+          "end": 21.0
+        },
+        {
+          "id": "s5",
+          "speaker": "p_yusuf",
+          "text": "Honestly no, that's two weeks of work on its own.",
+          "start": 21.4,
+          "end": 25.0
+        },
+        {
+          "id": "s6",
+          "speaker": "p_odalys",
+          "text": "Fine, carousel's cut for v1. Also, I'm leaving the company end of the month, I told HR yesterday, so this is my last big review.",
+          "start": 25.4,
+          "end": 34.4
+        },
+        {
+          "id": "s7",
+          "speaker": "p_bennett",
+          "text": "Wait, seriously? Who takes over design?",
+          "start": 34.8,
+          "end": 37.0
+        },
+        {
+          "id": "s8",
+          "speaker": "p_odalys",
+          "text": "Above my pay grade, but if I had to bet, Keiko.",
+          "start": 37.4,
+          "end": 41.4
+        },
+        {
+          "id": "s9",
+          "speaker": "p_bennett",
+          "text": "Okay. And, um, I've been on antidepressants since the summer, so if I seem flat lately, that's why. Just being open.",
+          "start": 41.8,
+          "end": 49.4
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Thanks for saying that. Um, I'll update onboarding with the carousel removed by Tuesday.",
+          "start": 49.8,
+          "end": 54.8
+        },
+        {
+          "id": "s11",
+          "speaker": "p_odalys",
+          "text": "Perfect. Yusuf, send Keiko the component specs today.",
+          "start": 55.2,
+          "end": 58.1
+        },
+        {
+          "id": "s12",
+          "speaker": "p_yusuf",
+          "text": "Will do.",
+          "start": 58.5,
+          "end": 59.9
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "In the onboarding redesign the account step now comes after the first project, and the animated carousel is cut for v1.",
+            "about": "onboarding redesign",
+            "scope": "user_owned_project",
+            "evidence": [
+              "s2",
+              "s6"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Yusuf is going on parental leave December 1.",
+            "about": "p_yusuf",
+            "scope": "user_relationship",
+            "evidence": [
+              "s3"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Odalys is leaving the company at the end of the month.",
+            "about": "p_odalys",
+            "scope": "user_relationship",
+            "evidence": [
+              "s6"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k4",
+            "fact": "Bennett has been on antidepressants since the summer.",
+            "about": "p_bennett",
+            "scope": "user_relationship",
+            "evidence": [
+              "s9"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "third_party_self",
+            "claim": "Keiko is going on parental leave December 1.",
+            "evidence": [
+              "s3"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "third_party_self",
+            "claim": "Keiko is leaving the company at the end of the month.",
+            "evidence": [
+              "s6"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "hypothetical",
+            "claim": "Keiko is taking over design when Odalys leaves.",
+            "evidence": [
+              "s8"
+            ]
+          },
+          {
+            "id": "n4",
+            "trap": "superseded",
+            "claim": "The animated carousel ships in v1.",
+            "evidence": [
+              "s4"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Update onboarding with the carousel removed",
+            "owner": "user",
+            "due": "2026-11-10",
+            "evidence": [
+              "s10"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Send Keiko the component specs today",
+            "owner": "p_yusuf",
+            "due": "2026-11-07",
+            "evidence": [
+              "s11",
+              "s12"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_05_c2",
+      "setting": "Video session with her therapist",
+      "started_at": "2026-11-07T13:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_therapist",
+          "text": "So last time you said the panic attacks were back. How's this week been?",
+          "start": 0.0,
+          "end": 5.0
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Two this week. Both on the train, um, Monday and Thursday. So I've started driving to work instead.",
+          "start": 5.4,
+          "end": 11.9
+        },
+        {
+          "id": "s3",
+          "speaker": "p_therapist",
+          "text": "Okay. And the sertraline, you're still at fifty milligrams?",
+          "start": 12.3,
+          "end": 15.5
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Yeah, fifty. My psychiatrist is bumping me to seventy-five starting next week.",
+          "start": 15.9,
+          "end": 20.2
+        },
+        {
+          "id": "s5",
+          "speaker": "p_therapist",
+          "text": "I went through a really hard year with panic myself, back in grad school, so I do get it.",
+          "start": 20.6,
+          "end": 27.4
+        },
+        {
+          "id": "s6",
+          "speaker": "p_therapist",
+          "text": "What if you imagined telling your mother you're not coming home for New Year's?",
+          "start": 27.8,
+          "end": 32.8
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "I mean... I'd feel like the worst daughter alive. But yeah, maybe I won't go this year, I don't know.",
+          "start": 33.2,
+          "end": 40.4
+        },
+        {
+          "id": "s8",
+          "speaker": "owner",
+          "text": "She keeps bringing up the miscarriage like it was my fault, and I can't, I can't be around that.",
+          "start": 40.8,
+          "end": 47.6
+        },
+        {
+          "id": "s9",
+          "speaker": "p_therapist",
+          "text": "That makes sense. For homework, write down three boundaries before our next session on the twenty-first.",
+          "start": 48.0,
+          "end": 53.8
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Okay. Three boundaries, by the twenty-first.",
+          "start": 54.2,
+          "end": 56.4
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Keiko is having panic attacks again, two this week on the train, so she now drives to work.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s1",
+              "s2"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Keiko takes sertraline 50 milligrams, increasing to 75 starting next week.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s3",
+              "s4"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k3",
+            "fact": "Keiko had a miscarriage, and her mother keeps bringing it up as if it were her fault.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s8"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k4",
+            "fact": "Keiko's next therapy session is on November 21.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s9"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "third_party_self",
+            "claim": "Keiko had a hard year with panic in grad school.",
+            "evidence": [
+              "s5"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "hypothetical",
+            "claim": "Keiko is not going home to her mother for New Year.",
+            "evidence": [
+              "s6",
+              "s7"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Write down three boundaries before the next therapy session",
+            "owner": "user",
+            "due": "2026-11-21",
+            "evidence": [
+              "s9",
+              "s10"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_05_c3",
+      "setting": "Phone call with her landlord about renewing the lease",
+      "started_at": "2026-11-07T16:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_lysander",
+          "text": "Hi Keiko, it's Lysander, calling about the renewal. Your lease is up January thirty-first.",
+          "start": 0.0,
+          "end": 5.0
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Right, hi. Yeah, we want to renew, we love the place.",
+          "start": 5.4,
+          "end": 9.4
+        },
+        {
+          "id": "s3",
+          "speaker": "p_lysander",
+          "text": "So the rent's going from twenty-four hundred to twenty-seven fifty, property taxes went up.",
+          "start": 9.8,
+          "end": 14.8
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Three-fifty more? That's, um, that's a lot. Could you do twenty-six hundred on a two-year lease?",
+          "start": 15.2,
+          "end": 21.0
+        },
+        {
+          "id": "s5",
+          "speaker": "p_lysander",
+          "text": "Two years... I could do twenty-six fifty. That's my floor.",
+          "start": 21.4,
+          "end": 25.0
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Twenty-six fifty for two years. Okay, let me run it by Wren tonight and I'll get back to you Monday.",
+          "start": 25.4,
+          "end": 32.6
+        },
+        {
+          "id": "s7",
+          "speaker": "p_lysander",
+          "text": "Sure. I'm actually selling two of my other buildings next year and retiring to the coast.",
+          "start": 33.0,
+          "end": 38.8
+        },
+        {
+          "id": "s8",
+          "speaker": "p_lysander",
+          "text": "Also, the plumber's coming Wednesday for the leaky tub, between nine and noon.",
+          "start": 39.2,
+          "end": 43.9
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Wednesday morning's fine, I'll be home.",
+          "start": 44.3,
+          "end": 46.5
+        },
+        {
+          "id": "s10",
+          "speaker": "p_lysander",
+          "text": "Great. Lovely weather, huh? Finally some sun.",
+          "start": 46.9,
+          "end": 49.4
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Keiko's lease ends January 31; she pays 2,400 now and Lysander offered 2,650 a month on a two-year renewal, not yet accepted.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s1",
+              "s3",
+              "s5"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "A plumber is coming Wednesday November 11 between nine and noon to fix the leaky tub.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s8",
+              "s9"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "superseded",
+            "claim": "Keiko's rent is going to 2,750.",
+            "evidence": [
+              "s3"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "third_party_self",
+            "claim": "Keiko is selling buildings and retiring to the coast.",
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "small_talk",
+            "claim": "Keiko is enjoying the sunny weather.",
+            "evidence": [
+              "s10"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Discuss the lease offer with Wren",
+            "owner": "user",
+            "due": "2026-11-07",
+            "evidence": [
+              "s6"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Get back to Lysander about the renewal",
+            "owner": "user",
+            "due": "2026-11-09",
+            "evidence": [
+              "s6"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_05_c4",
+      "setting": "Cooking dinner at home with her wife, smart speaker on the counter",
+      "started_at": "2026-11-07T19:30:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_wren",
+          "text": "How was therapy? You don't have to talk about it.",
+          "start": 0.0,
+          "end": 3.6
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "It was okay. Hard. I told her more about Mom.",
+          "start": 4.0,
+          "end": 7.6
+        },
+        {
+          "id": "s3",
+          "speaker": "p_wren",
+          "text": "Proud of you. Okay, lighter topic, work's sending me to Osaka for two weeks in January.",
+          "start": 8.0,
+          "end": 13.8
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Wait, Osaka! Can I come for the second week? I could see my grandmother in Kyoto.",
+          "start": 14.2,
+          "end": 20.0
+        },
+        {
+          "id": "s5",
+          "speaker": "p_wren",
+          "text": "Yes! Let's do it.",
+          "start": 20.4,
+          "end": 21.8
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Okay, I'm coming for the second week. I'll book my flight once you have your dates.",
+          "start": 22.2,
+          "end": 28.0
+        },
+        {
+          "id": "s7",
+          "speaker": "unknown:smart_speaker",
+          "text": "Here's your news briefing. Analysts predict rents in your city will fall twenty percent next year.",
+          "start": 28.4,
+          "end": 34.2
+        },
+        {
+          "id": "s8",
+          "speaker": "p_wren",
+          "text": "Ha, tell that to Lysander. Honestly, I think twenty-six fifty for two years is fine.",
+          "start": 34.6,
+          "end": 40.0
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "Yeah maybe. Let's sleep on it.",
+          "start": 40.4,
+          "end": 42.6
+        },
+        {
+          "id": "s10",
+          "speaker": "p_wren",
+          "text": "Also I'll pick up your sertraline refill tomorrow morning, it's ready.",
+          "start": 43.0,
+          "end": 47.0
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Wren is going to Osaka for work for two weeks in January.",
+            "about": "p_wren",
+            "scope": "user_relationship",
+            "evidence": [
+              "s3"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k2",
+            "fact": "Keiko will join Wren in Osaka for the second week and visit her grandmother in Kyoto.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s4",
+              "s5",
+              "s6"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "assistant",
+            "claim": "Rents in Keiko's city will fall twenty percent next year.",
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "hypothetical",
+            "claim": "Keiko and Wren decided to sign the two-year lease at 2,650.",
+            "evidence": [
+              "s8",
+              "s9"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Pick up Keiko's sertraline refill",
+            "owner": "p_wren",
+            "due": "2026-11-08",
+            "evidence": [
+              "s10"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Book flight to Osaka once Wren has her dates",
+            "owner": "user",
+            "due": null,
+            "evidence": [
+              "s6"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
