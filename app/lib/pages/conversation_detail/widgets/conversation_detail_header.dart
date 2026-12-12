@@ -38,11 +38,12 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// long it ran, and — when they apply — its folder, who spoke and the event's recordings. Visibility
 /// lives in the ⋯ menu ([ConversationVisibilitySheet]).
 class ConversationDetailHeader extends StatelessWidget {
-  const ConversationDetailHeader({super.key, required this.onOpenRecordings, this.ended = false});
+  const ConversationDetailHeader({super.key, required this.onOpenRecordings, this.onSelectPeople, this.ended = false});
 
   /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays. The header
   /// stops saying Live from that tap, before the server reports the conversation ended.
   final bool ended;
+  final VoidCallback? onSelectPeople;
 
   /// Opens the recordings sheet for an event several devices recorded.
   final void Function(List<CaptureRecording> recordings) onOpenRecordings;
@@ -193,6 +194,18 @@ class ConversationDetailHeader extends StatelessWidget {
             ),
       label: label,
     );
+    if (onSelectPeople != null) {
+      return Semantics(
+          button: true,
+          label: '$label, ${context.l10n.nameSpeakerTitle}',
+          excludeSemantics: true,
+          child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onSelectPeople,
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+                  child: Center(widthFactor: 1, child: chip))));
+    }
     if (calendarEvent == null) return Semantics(label: label, excludeSemantics: true, child: chip);
     return Semantics(
       button: true,

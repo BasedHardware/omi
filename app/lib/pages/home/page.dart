@@ -1015,7 +1015,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
               child: Scaffold(
                 backgroundColor: OmiColors.surface0,
                 resizeToAvoidBottomInset: false,
-                appBar: _buildAppBar(context, onHome),
+                appBar: _buildAppBar(context),
                 body: GestureDetector(
                   onTap: () => primaryFocus?.unfocus(),
                   child: Stack(
@@ -1162,7 +1162,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     final provider = context.read<ConversationProvider>();
     await routeToPage(
       context,
-      YourDaysPage(onShowRange: (start, end) => unawaited(provider.filterConversationsByDateRange(start, end))),
+      YourDaysPage(onShowRange: (start, end) {
+        if (!context.mounted) return;
+        context.read<HomeProvider>().setIndex(HomeProvider.homeTab);
+        unawaited(provider.filterConversationsByDateRange(start, end));
+      }),
     );
   }
 
@@ -1173,7 +1177,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         )
       : Row(children: buttons);
 
-  PreferredSizeWidget _buildAppBar(BuildContext context, bool onHome) {
+  PreferredSizeWidget _buildAppBar(BuildContext context) {
     // Experimental design: the trailing buttons share one capsule in the footer's style.
     final glass = ExperimentalDesign.of(context);
     final fill = glass ? Colors.transparent : null;
@@ -1197,17 +1201,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
             ),
           ),
           _trailing(glass, [
-            if (onHome)
-              HeaderCircleButton(
-                color: fill,
-                key: const ValueKey('home_calendar_button'),
-                semanticLabel: context.l10n.yourDaysTitle,
-                icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
-                onTap: () {
-                  OmiHaptics.selection();
-                  unawaited(_openCalendar(context));
-                },
-              ),
+            HeaderCircleButton(
+              color: fill,
+              key: const ValueKey('home_calendar_button'),
+              semanticLabel: context.l10n.yourDaysTitle,
+              icon: FaIcon(FontAwesomeIcons.calendar, size: 16, color: OmiColors.textSecondary),
+              onTap: () {
+                OmiHaptics.selection();
+                unawaited(_openCalendar(context));
+              },
+            ),
             // Search: conversations, recaps, tasks and memories, from any page of the shell.
             HeaderCircleButton(
               color: fill,

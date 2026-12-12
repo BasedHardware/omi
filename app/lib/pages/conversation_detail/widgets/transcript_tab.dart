@@ -49,6 +49,8 @@ import 'package:omi/providers/review_provider.dart';
 /// The conversation detail's Transcript tab: the speaker-summary action, then the transcript (or
 /// the imported text of an external conversation), with segment editing and speaker naming.
 class TranscriptWidgets extends StatefulWidget {
+  final ({String id, int serial})? selectRequest;
+  final VoidCallback? onRequestHandled;
   final Key? transcriptKey;
   final String searchQuery;
   final int currentResultIndex;
@@ -60,6 +62,8 @@ class TranscriptWidgets extends StatefulWidget {
   const TranscriptWidgets({
     super.key,
     this.transcriptKey,
+    this.selectRequest,
+    this.onRequestHandled,
     this.searchQuery = '',
     this.currentResultIndex = -1,
     this.onTapWhenSearchEmpty,
@@ -88,14 +92,34 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   /// Height of the fade the conversation page paints above its floating bar.
   static const double _barFade = 28;
 
-  /// The last person tagged during a labeling pass. Its outcome card waits for Done instead of
-  /// interrupting every label.
-  ({String personId, String personName, int linesLabeled})? _deferredOutcome;
-
   @override
   void dispose() {
     _ownOutcome?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant TranscriptWidgets oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectRequest != widget.selectRequest) _handleSelectionRequest();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _handleSelectionRequest();
+  }
+
+  void _handleSelectionRequest() {
+    final request = widget.selectRequest;
+    if (request == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || request != widget.selectRequest) return;
+      final provider = context.read<ConversationDetailProvider>();
+      if (provider.conversationOrNull?.id != request.id) return;
+      widget.onRequestHandled?.call();
+      _beginSelection(provider);
+    });
   }
 
   /// [first] is the line the reader held to get here: it starts out chosen.
@@ -234,17 +258,29 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     final conversation = provider.conversation;
     final lines = provider.recordingSegments.where((s) => selection.contains(s.id)).toList();
     if (lines.isEmpty) return;
+    final anchor = lines.first;
+    final voice = provider.voiceSegmentsFor(anchor.id, provider.sourceSpeakerId(anchor.id, anchor.speakerId));
+    final voiceIds = voice.map((line) => line.id).toSet();
+    final sameVoice = voiceIds.containsAll(selection);
     showSpeakerQuickPicker(
       context,
       segments: provider.recordingSegments,
-      onPicked: (personId, personName) {
+      selected: lines,
+      others: sameVoice ? voice.where((line) => !selection.contains(line.id)).toList() : const [],
+      onPicked: (personId, personName, preview) {
+        if (!mounted || provider.conversationOrNull?.id != conversation.id) return false;
+        final current = {for (final line in provider.recordingSegments) line.id: line};
+        if (preview.any((line) => !identical(current[line.id], line))) {
+          OmiFeedback.error(context, context.l10n.speakerSelectionChanged);
+          return false;
+        }
         final assigned = _startSpeakerAssignment(
           provider,
           conversation.id,
           lines.first.speakerId,
           personId,
           personName,
-          [for (final line in lines) line.id],
+          [for (final line in preview) line.id],
           false,
         );
         if (assigned && mounted) setState(() => _selection = null);
@@ -253,20 +289,11 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
     );
   }
 
-  /// Done: one summary update for the whole pass, then the outcome of the last tag.
+  /// Done updates the summary once for the whole pass.
   void _finishLabeling(ConversationDetailProvider provider) {
     OmiHaptics.light();
     setState(() => _selection = null);
     provider.confirmSpeakerLabelingSession();
-    final deferred = _deferredOutcome;
-    _deferredOutcome = null;
-    if (deferred != null) {
-      _outcome.follow(
-        personId: deferred.personId,
-        personName: deferred.personName,
-        linesLabeled: deferred.linesLabeled,
-      );
-    }
   }
 
   Future<void> _undoLabel(ConversationDetailProvider provider) async {
@@ -383,8 +410,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
       clipPlayback: canPlayClips ? widget.playbackController : null,
       playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
-      // The name heads a turn; naming it names that voice's lines, which the sheet lists to uncheck.
-      defaultApplyToSpeaker: true,
+      defaultApplyToSpeaker: false,
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
         return _startSpeakerAssignment(
           provider,
@@ -532,14 +558,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
                     ? context.l10n.speakerLabelLinesLabeled(provider.lastSpeakerAppliedCount)
                     : context.l10n.speakerRecordingCoverage('saved', provider.lastSpeakerAppliedCount));
           }
-          if (mounted && resolvedId != 'user' && provider.conversationOrNull?.id == conversationId) {
-            if (provider.speakerLabelingSessionActive) {
-              _deferredOutcome = (personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
-            } else {
-              _outcome.follow(personId: resolvedId, personName: personName, linesLabeled: linesLabeled);
-            }
-          }
-          // Last: the outcome card above must not depend on analytics succeeding.
+          // A label-only correction never starts voice learning or a matching poll.
           PlatformManager.instance.analytics.taggedSegment(resolvedId == 'user' ? 'User' : 'User Person');
         }
       }),

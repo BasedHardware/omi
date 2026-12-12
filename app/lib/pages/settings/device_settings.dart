@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
+import 'package:omi/pages/settings/phone_call_settings_page.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
@@ -131,7 +133,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Future<void> _loadDeviceFeatures() async {
     final deviceProvider = context.read<DeviceProvider>();
     // BtDevice.empty() (id '') is the nothing-remembered sentinel, not a device to connect to.
-    if (deviceProvider.pairedDevice?.id.isEmpty ?? true) return;
+    if (!deviceProvider.isConnected || (deviceProvider.pairedDevice?.id.isEmpty ?? true)) return;
     final connection = await ServiceManager.instance().device.ensureConnection(deviceProvider.pairedDevice!.id);
     if (connection == null) return;
     final features = await connection.getFeatures();
@@ -566,11 +568,18 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           ),
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.sdCard),
+          key: const ValueKey('settings_row_offlineSync'),
           title: l10n.offlineSync,
           trailing: pendingSeconds > 0 ? _PendingSyncChip(seconds: pendingSeconds) : null,
           showChevron: true,
           onTap: () => openDeviceOfflineSync(context, provider),
         ),
+        if (PhoneCallsFeature.visible)
+          OmiSettingsRow(
+              key: const ValueKey('settings_row_phoneCalls'),
+              leading: const FaIcon(FontAwesomeIcons.phone),
+              title: l10n.phoneCalls,
+              onTap: () => routeToPage(context, const PhoneCallSettingsPage())),
         // Language is chosen in one place; the device page links to it.
         OmiSettingsRow(
           key: const Key('device_transcription_language'),
@@ -685,6 +694,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     final deviceStreaming = capture != null && deviceSource != null && deviceSource != 'phone';
 
     return Scaffold(
+      key: const ValueKey('settings_page_device'),
       backgroundColor: OmiColors.surface0,
       appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.deviceSettings)),
       body: ListView(

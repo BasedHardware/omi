@@ -690,13 +690,13 @@ class MemoriesMessageWidget extends StatefulWidget {
 }
 
 class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
-  late List<bool> conversationDetailLoading;
+  final _loadingIds = <String>{};
+  bool _expanded = false;
   bool _showDots = true;
   Timer? _dotsTimer;
 
   @override
   void initState() {
-    conversationDetailLoading = List.filled(widget.messageMemories.length, false);
     if (widget.showTypingIndicator && widget.messageText == '…' && widget.message.thinkings.isEmpty) {
       _dotsTimer = Timer(const Duration(milliseconds: 500), () {
         if (mounted) {
@@ -790,42 +790,56 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
           )
         else if (widget.showTypingIndicator && widget.message.thinkings.any((t) => t.toLowerCase().contains('chart')))
           const _ChartShimmer(),
-        const SizedBox(height: 16),
-        Column(
-          key: const ValueKey('chat-citation-list'),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var data in widget.messageMemories.indexed)
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(0.0, 4.0, 0.0, 4.0),
-                child: GestureDetector(
-                  key: ValueKey('chat-citation-${data.$2.id}'),
-                  onTap: () => _openCitedConversation(data.$1, data.$2),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
-                    width: double.maxFinite,
-                    decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${tryDecodeText(data.$2.structured.emoji)} ${presentableNoteTitle(data.$2.structured.title, const [])}',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+        if (widget.messageMemories.isNotEmpty)
+          Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Semantics(
+                  expanded: _expanded,
+                  child: OmiButton.tertiary(
+                      key: const ValueKey('chat-sources-toggle'),
+                      label: context.l10n.chatSourcesCount(widget.messageMemories.length),
+                      size: OmiButtonSize.compact,
+                      onPressed: () => setState(() => _expanded = !_expanded)))),
+        AnimatedSize(
+            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : OmiMotion.of(context).quick,
+            alignment: Alignment.topCenter,
+            child: !_expanded
+                ? const SizedBox.shrink()
+                : Column(
+                    key: const ValueKey('chat-citation-list'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var data in widget.messageMemories.indexed)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(0.0, 4.0, 0.0, 4.0),
+                          child: GestureDetector(
+                            key: ValueKey('chat-citation-${data.$2.id}'),
+                            onTap: () => _openCitedConversation(data.$1, data.$2),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
+                              width: double.maxFinite,
+                              decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${tryDecodeText(data.$2.structured.emoji)} ${presentableNoteTitle(data.$2.structured.title, const [])}',
+                                      style: Theme.of(context).textTheme.bodyMedium,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _loadingIds.contains(data.$2.id)
+                                      ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
+                                      : FaIcon(FontAwesomeIcons.chevronRight, size: 16, color: OmiColors.textTertiary),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        conversationDetailLoading[data.$1]
-                            ? OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textSecondary)
-                            : FaIcon(FontAwesomeIcons.chevronRight, size: 16, color: OmiColors.textTertiary),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+                    ],
+                  )),
       ],
     );
   }
@@ -843,12 +857,12 @@ class _MemoriesMessageWidgetState extends State<MemoriesMessageWidget> {
       conversations: memProvider,
       conversationId: citation.id,
       fetchConversation: (id) async {
-        if (conversationDetailLoading[index]) return null;
-        setState(() => conversationDetailLoading[index] = true);
+        if (_loadingIds.contains(citation.id)) return null;
+        setState(() => _loadingIds.add(citation.id));
         try {
           return await fetch(id);
         } finally {
-          if (mounted) setState(() => conversationDetailLoading[index] = false);
+          if (mounted) setState(() => _loadingIds.remove(citation.id));
         }
       },
     );

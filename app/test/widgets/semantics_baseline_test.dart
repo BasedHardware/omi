@@ -13,7 +13,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
-import 'package:omi/pages/chat/widgets/chat_followup_chip.dart';
+
 import 'package:omi/pages/chat/widgets/jump_to_latest_button.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
@@ -553,16 +553,15 @@ Future<SurfaceSemanticsReport> _measureChat(WidgetTester tester) async {
   return _tryMeasure(
     tester,
     surface: 'chat',
-    pumpedWidget: 'ChatJumpToLatestButton + ChatFollowUpChip',
+    pumpedWidget: 'ChatJumpToLatestButton',
     notes: [
-      'ChatPage not pumped: architect B1 teardown on #14315. These two widgets already set Semantics.label separately from Key.',
+      'ChatPage not pumped: architect B1 teardown on #14315. The jump control sets Semantics.label separately from Key.',
     ],
     app: _app(
       Scaffold(
         body: Column(
           children: [
             ChatJumpToLatestButton(label: 'Latest', onTap: () {}),
-            ChatFollowUpChip(question: 'What was decided?', onSend: (_) {}),
           ],
         ),
       ),

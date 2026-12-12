@@ -52,7 +52,7 @@ import 'package:omi/pages/chat/widgets/chat_apps_drawer.dart';
 import 'package:omi/pages/chat/widgets/chat_composer_parts.dart';
 import 'package:omi/pages/chat/widgets/chat_chrome.dart';
 import 'package:omi/pages/chat/widgets/chat_entrance.dart';
-import 'package:omi/pages/chat/widgets/chat_followup_chip.dart';
+
 import 'package:omi/ui/ui.dart';
 
 class ChatPage extends StatefulWidget {
@@ -314,8 +314,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           provider.sendingMessage,
           provider.isUploadingFiles,
           provider.selectedFiles.length,
-          // A follow-up is only shown after the reply finishes.
-          provider.chatMutationInProgress || provider.messages.isEmpty ? null : provider.messages.last.followUpQuestion,
           connectivity.isConnected,
         ),
         builder: (context, _, child) {
@@ -400,6 +398,8 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     });
   }
 
+  bool get _hasDayScope => _chatScope?.startDate != null || _chatScope?.endDate != null;
+
   Widget _buildTranscript(MessageProvider provider) {
     // Keyboard animation changes constraints, not transcript membership.
     final messageKeys = [for (final message in provider.messages) _chatMessageRowKey(message)];
@@ -426,7 +426,12 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                     onNotification: _handleScrollNotification,
                     child: ListView.custom(
                       controller: scrollController,
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, ChatScrollPolicy.transcriptBottomPadding),
+                      padding: EdgeInsets.fromLTRB(
+                          18,
+                          16,
+                          18,
+                          ChatScrollPolicy.transcriptBottomPadding +
+                              (_hasDayScope ? MediaQuery.textScalerOf(context).scale(16) + 44 : 0)),
                       childrenDelegate: _StableChatMessageDelegate(
                         messageKeys: messageKeys,
                         builder: (context, chatIndex) {
@@ -454,7 +459,15 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                     ),
                   ),
                 ),
-                if (_chatScrollMode == ChatScrollMode.freeScrolling && _showLatestJump) _buildJumpToLatestButton(),
+                Column(mainAxisSize: MainAxisSize.min, children: [
+                  if (_chatScrollMode == ChatScrollMode.freeScrolling && _showLatestJump) _buildJumpToLatestButton(),
+                  if (_hasDayScope)
+                    Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: _ComposerChip(
+                            label: context.l10n.chatScopeAbout(_chatScope!.title ?? context.l10n.yourDaysTitle),
+                            onRemove: () => setState(() => _chatScope = null))),
+                ]),
               ],
             ),
           ),
@@ -471,16 +484,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       builder: (context, voiceRecorderProvider, child) {
         final voiceActive = voiceRecorderProvider.isActive;
         final recording = voiceRecorderProvider.state == VoiceRecorderState.recording;
-        final latest = provider.messages.isEmpty ? null : provider.messages.last;
-        final followUp = latest != null &&
-                latest.sender == MessageSender.ai &&
-                !provider.isReplyFailed(latest) &&
-                !provider.chatMutationInProgress &&
-                !provider.isLoadingMessages &&
-                !provider.isClearingChat
-            ? latest.followUpQuestion
-            : null;
-        final compactFollowUp = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom < 400;
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -494,6 +497,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                 final scope = _chatScope;
                 final hasConversation = scope?.type == 'conversation' && (scope?.id?.isNotEmpty ?? false);
                 final hasDays = scope != null && (scope.startDate != null || scope.endDate != null);
+                if (hasDays && provider.messages.isNotEmpty) return const SizedBox.shrink();
                 if (!hasConversation && !hasDays) return const SizedBox.shrink();
                 final l10n = context.l10n;
                 return Padding(
@@ -526,16 +530,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   textFieldFocusNode.requestFocus();
                   OmiHaptics.selection();
                 },
-              ),
-            if (followUp != null && connectivityProvider.isConnected && !voiceActive)
-              Padding(
-                key: const Key('chat_followup_suggestions'),
-                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xs),
-                child: ChatFollowUpChip(
-                  question: followUp,
-                  onSend: _sendMessageUtil,
-                  maxLines: compactFollowUp ? 1 : 2,
-                ),
               ),
             ChatComposerEntrance(
               bottom: true,
@@ -1039,7 +1033,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     _isProgrammaticScroll = true;
 
-    if (distance > 350 || !animated) {
+    if (distance > 350 || !animated || MediaQuery.disableAnimationsOf(context)) {
       scrollController.jumpTo(target);
       _isProgrammaticScroll = false;
       return;
@@ -1223,6 +1217,8 @@ class _ComposerChip extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
           child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
               decoration: BoxDecoration(

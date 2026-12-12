@@ -37,7 +37,6 @@
   "app/lib/pages/capture/widgets/widgets.dart": 2,
   "app/lib/pages/chat/page.dart": 17,
   "app/lib/pages/chat/widgets/ai_message.dart": 7,
-  "app/lib/pages/chat/widgets/chat_followup_chip.dart": 1,
   "app/lib/pages/chat/widgets/content_blocks/chat_block_chrome.dart": 3,
   "app/lib/pages/chat/widgets/content_blocks/question_card_block.dart": 2,
   "app/lib/pages/chat/widgets/content_blocks/task_card_block.dart": 1,

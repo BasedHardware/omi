@@ -761,16 +761,12 @@ class _SyncPageState extends State<SyncPage> {
     final needsAttention = isPending && context.read<SyncProvider>().needsAttentionWalsCount > 0;
     return OmiEmptyState(
       glyph: FaIcon(
-        isPending && !needsAttention
-            ? FontAwesomeIcons.circleCheck
-            : isCorrupted
-                ? FontAwesomeIcons.triangleExclamation
-                : FontAwesomeIcons.clockRotateLeft,
+        (isPending && !needsAttention) || isCorrupted ? FontAwesomeIcons.circleCheck : FontAwesomeIcons.clockRotateLeft,
       ),
       title: isPending
           ? context.l10n.noPendingRecordings
           : isCorrupted
-              ? context.l10n.syncStatusFileUnavailable
+              ? context.l10n.noFailedRecordings
               : context.l10n.noProcessedRecordings,
       message: isPending && !needsAttention ? context.l10n.allCaughtUp : null,
     );

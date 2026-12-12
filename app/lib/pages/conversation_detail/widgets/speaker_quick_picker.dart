@@ -15,22 +15,27 @@ import 'package:omi/utils/l10n_extensions.dart';
 Future<void> showSpeakerQuickPicker(
   BuildContext context, {
   required List<TranscriptSegment> segments,
-  required bool Function(String personId, String personName) onPicked,
+  required List<TranscriptSegment> selected,
+  required List<TranscriptSegment> others,
+  required bool Function(String personId, String personName, List<TranscriptSegment> preview) onPicked,
 }) {
   return showOmiSheet<void>(
     context: context,
     title: context.l10n.nameSpeakerTitle,
-    builder: (_) => SpeakerQuickPicker(segments: segments, onPicked: onPicked),
+    builder: (_) => SpeakerQuickPicker(segments: segments, selected: selected, others: others, onPicked: onPicked),
   );
 }
 
 /// "You", then the people already named in this conversation, then the ones named most recently,
 /// then everyone else by name; "Add Person" types a new name. One tap assigns — there is no Save.
 class SpeakerQuickPicker extends StatefulWidget {
-  const SpeakerQuickPicker({super.key, required this.segments, required this.onPicked});
+  const SpeakerQuickPicker(
+      {super.key, required this.segments, required this.selected, required this.others, required this.onPicked});
 
   final List<TranscriptSegment> segments;
-  final bool Function(String personId, String personName) onPicked;
+  final List<TranscriptSegment> selected;
+  final List<TranscriptSegment> others;
+  final bool Function(String personId, String personName, List<TranscriptSegment> preview) onPicked;
 
   /// The picker's order: in this conversation (most lines first), then most recently used, then
   /// by name.
@@ -59,6 +64,8 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
   final TextEditingController _name = TextEditingController();
   final TextEditingController _search = TextEditingController();
   bool _adding = false;
+  bool _includeOthers = false;
+  List<TranscriptSegment> get _preview => [...widget.selected, if (_includeOthers) ...widget.others];
 
   @override
   void dispose() {
@@ -77,7 +84,7 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
         };
       } catch (_) {}
     }
-    if (widget.onPicked(personId, personName) && mounted) Navigator.pop(context);
+    if (widget.onPicked(personId, personName, _preview) && mounted) Navigator.pop(context);
   }
 
   String? _newNameProblem(List<Person> people) {
@@ -95,6 +102,7 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final preview = _preview;
     final people = context.watch<PeopleProvider?>()?.people ?? SharedPreferencesUtil().cachedPeople;
     final ordered = SpeakerQuickPicker.order(people, widget.segments, SharedPreferencesUtil().speakerLabelLastUsedMs);
     final query = _search.text.trim().toLowerCase();
@@ -108,6 +116,23 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
+          Text(l10n.selectedCount(preview.length), style: OmiType.subhead),
+          ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 120),
+              child: ListView.builder(
+                  shrinkWrap: true,
+                  primary: false,
+                  itemCount: preview.length,
+                  itemBuilder: (context, index) => Text(preview[index].text,
+                      style: OmiType.footnote, key: ValueKey('speaker_preview_${preview[index].id}')))),
+          if (widget.others.isNotEmpty)
+            OmiSettingsRow.toggle(
+                key: const Key('speaker_include_other_lines'),
+                title:
+                    l10n.tagOtherSegmentsFromSpeaker(_includeOthers ? widget.others.length : 0, widget.others.length),
+                value: _includeOthers,
+                onChanged: (value) => setState(() => _includeOthers = value)),
+          const SizedBox(height: OmiSpacing.sm),
           if (_adding) ...[
             TextField(
               key: const Key('speaker_quick_picker_new_name'),
