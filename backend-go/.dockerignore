@@ -6,6 +6,8 @@
 !cmd/apid/*.go
 !cmd/workerd/
 !cmd/workerd/*.go
+!cmd/gatewayd/
+!cmd/gatewayd/*.go
 !cmd/batchshadowd/
 !cmd/batchshadowd/*.go
 !cmd/pushd/
