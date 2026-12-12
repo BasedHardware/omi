@@ -477,7 +477,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get integrations => 'Integrationer';
 
   @override
-  String get feedbackBug => 'Feedback / Fejl';
+  String get suggestFeature => 'Foreslå en funktion';
 
   @override
   String get helpCenter => 'Hjælpecenter';
@@ -955,16 +955,6 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used af $limit min brugt denne måned';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used af $limit ord brugt denne måned';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used af $limit indsigter opnået denne måned';
   }
 
   @override
@@ -17268,4 +17258,50 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalenderen er synkroniseret';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis prøveperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, trækkes i dag';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Det får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Din lyd er gemt på denne telefon. Omi fortsætter med at forsøge at uploade den automatisk.';
+
+  @override
+  String get syncBackupChecking => 'Omi tjekker, om serveren har modtaget al den lyd, der blev optaget live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Dette sletter alle $count lydfiler i denne optagelse.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på denne telefon uden bekræftet transskription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Gennemgå optagelser';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Send $duration af optagelserne fra denne telefon til Omi til transskription? Dette bruger minutter i skyen.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Send til skyen';
+
+  @override
+  String get syncKeepOnPhone => 'Behold på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Disse optagelser er ikke tilgængelige til transskription i skyen lige nu. Prøv venligst igen senere.';
 }

@@ -25,9 +25,9 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /readyz, port: http}
           livenessProbe:
-            httpGet: {path: /livez, port: http}
+            httpGet: {path: /healthz, port: http}
           env:
             - {name: LISTEND_UPSTREAM, value: {{ .Values.upstream | quote }}}
             - {name: LISTEND_EDGE_PERCENT, value: {{ .Values.edgePercent | quote }}}

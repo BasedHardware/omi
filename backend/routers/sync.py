@@ -55,7 +55,6 @@ from utils.batch_pipeline.intake import (
     accept_upload as accept_batch_upload,
     get_durable_job_status,
     repair_upload_owner_matches,
-    privacy_blocked_response,
 )
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
@@ -114,6 +113,7 @@ from config.go_batch import session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
+from utils.sync.admission_responses import privacy_blocked_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
@@ -886,7 +886,7 @@ async def sync_local_files_v2(
             return (
                 JSONResponse(status_code=200, content=deleted_conversation_result(0))
                 if is_conversation_deleted(error)
-                else privacy_blocked_response()
+                else privacy_blocked_response(error)
             )
         conversation_id = None  # No stale record wait, live-owner lookup or explicit binding for unknown time.
     if repair_identity is None and (recent_wait := await memoized_record_wait(uid, conversation_id)) is not None:
@@ -1198,7 +1198,7 @@ async def sync_local_files_v2(
                 return (
                     JSONResponse(status_code=200, content=deleted_conversation_result(0))
                     if is_conversation_deleted(error)
-                    else privacy_blocked_response()
+                    else privacy_blocked_response(error)
                 )
             # Old WALs may carry a live conversation stamp. Keep custody proof
             # authenticated against the submitted ID, but never use it as a
@@ -1352,6 +1352,50 @@ async def sync_local_files_v2(
 
             custody_lease.stored(paths, archive_paths)
 
+        async def annotate_coverage_wait(response: JSONResponse) -> None:
+            # Batch intake can discover a registered owner after the direct lookup
+            # declined. Only an actual coverage wait from that owner carries proof.
+            if response.status_code != 503 or not getattr(response, 'coverage_wait', False):
+                return
+            compatible = x_omi_wal_coverage == '1'
+            OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
+            recovery_target = getattr(response, 'coverage_wait_conversation', None)
+            recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
+            if recovery_device and recovery_wait_observed:
+                await run_blocking(
+                    db_executor,
+                    remember_recovery_waits,
+                    recovery_device,
+                    recovery_target,
+                    recovery_file_ids,
+                    int(time.time()),
+                )
+            precheck = compatible and coverage_precheck_enabled(uid)
+            if precheck or (compatible and recovery_wait_observed):
+                response.headers['X-Omi-Wal-Coverage'] = 'pending'
+            coverage = getattr(response, 'retry_coverage', None)
+            if (
+                precheck
+                and coverage is not None
+                and recovery_device
+                and filenames == upload_filenames
+                and coverage_names_supported(filenames)
+            ):
+                owner, memo_key, size = coverage
+                issued_at = int(time.time())
+                remaining = await run_blocking(db_executor, coverage_wait_remaining_seconds, memo_key)
+                if remaining > 1:
+                    response.headers['X-Omi-Wal-Coverage'] = issue_coverage_ticket(
+                        uid,
+                        recovery_device,
+                        supplied_conversation_id or '-',
+                        content_id,
+                        owner,
+                        memo_key,
+                        size,
+                        issued_at + min(remaining - 1, COVERAGE_TICKET_SECONDS),
+                    )
+
         candidate_policy = resolve_batch_policy(uid)
         intake_evidence = IntakeRouteEvidence()
         batch_policy = (
@@ -1405,45 +1449,7 @@ async def sync_local_files_v2(
                 **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             )
         if isinstance(record_response, JSONResponse):
-            coverage = getattr(record_response, 'retry_coverage', None)
-            if getattr(record_response, 'coverage_wait', False):
-                compatible = x_omi_wal_coverage == '1'
-                OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
-                recovery_target = getattr(record_response, 'coverage_wait_conversation', None)
-                recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
-                if recovery_device and recovery_wait_observed:
-                    await run_blocking(
-                        db_executor,
-                        remember_recovery_waits,
-                        recovery_device,
-                        recovery_target,
-                        recovery_file_ids,
-                        int(time.time()),
-                    )
-                if compatible and (coverage_precheck_enabled(uid) or recovery_wait_observed):
-                    record_response.headers['X-Omi-Wal-Coverage'] = 'pending'
-            if (
-                x_omi_wal_coverage == '1'
-                and coverage is not None
-                and client_device_context.client_device_id
-                and filenames == upload_filenames
-                and coverage_names_supported(filenames)
-                and coverage_precheck_enabled(uid)
-            ):
-                owner, memo_key, size = coverage
-                issued_at = int(time.time())
-                remaining = await run_blocking(db_executor, coverage_wait_remaining_seconds, memo_key)
-                if remaining > 1:
-                    record_response.headers['X-Omi-Wal-Coverage'] = issue_coverage_ticket(
-                        uid,
-                        client_device_context.client_device_id,
-                        supplied_conversation_id or '-',
-                        content_id,
-                        owner,
-                        memo_key,
-                        size,
-                        issued_at + min(remaining - 1, COVERAGE_TICKET_SECONDS),
-                    )
+            await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
             # staged bytes and identified the exact conversation memo writer.
             # An early memo hit has not verified the bytes. A coverage wait can
@@ -1590,6 +1596,8 @@ async def sync_local_files_v2(
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
+                if repair_identity is None and isinstance(batch_response, JSONResponse):
+                    await annotate_coverage_wait(batch_response)
                 if (
                     isinstance(batch_response, JSONResponse)
                     and batch_response.status_code == 202
@@ -1720,8 +1728,8 @@ def release_sync_upload_hold(job_id: str, uid: str = Depends(auth.get_current_us
 
     try:
         release_for_open(FirestoreStore(f'batch_pipeline_{current_stage()}'), uid, job_id, time.time())
-    except BatchPrivacyBlocked:
-        return privacy_blocked_response()
+    except BatchPrivacyBlocked as error:
+        return privacy_blocked_response(error)
     return {'accepted': True}
 
 
@@ -1753,8 +1761,8 @@ def _read_sync_job_status(job_id: str, uid: str, x_omi_custody_repair_protocol: 
             if x_omi_custody_repair_protocol == '1'
             else get_durable_job_status(job_id, uid)
         )
-    except BatchPrivacyBlocked:
-        return privacy_blocked_response()
+    except BatchPrivacyBlocked as error:
+        return privacy_blocked_response(error)
     except Exception as error:
         if not is_transaction_retry_failure(error):
             raise
@@ -2234,7 +2242,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     task_uid = payload.get('uid')
     if isinstance(task_uid, str) and await run_blocking(db_executor, account_deletion_blocks_user_work, task_uid):
         # Cloud Tasks retains the task; a restore can resume processing.
-        return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+        return JSONResponse(status_code=409, content={'status': 'account_pending_deletion'})
 
     # The v2 conversation-merge dispatch runs OUTSIDE the payload-parse guard so its
     # transient GCS/Firestore failures (during the doc read, artifact upload, or doc

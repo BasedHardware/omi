@@ -478,7 +478,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get integrations => 'Integrácie';
 
   @override
-  String get feedbackBug => 'Spätná väzba / chyba';
+  String get suggestFeature => 'Navrhnúť funkciu';
 
   @override
   String get helpCenter => 'Centrum pomoci';
@@ -958,16 +958,6 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used z $limit min použitých tento mesiac';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used z $limit slov použitých tento mesiac';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used z $limit postrehov získaných tento mesiac';
   }
 
   @override
@@ -17269,4 +17259,50 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendár bol synchronizovaný';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez skúšobnej verzie zadarmo';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, účtované dnes';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Toto získate s Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Vaše audio je uložené v tomto telefóne. Omi ho bude naďalej skúšať nahrať automaticky.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontroluje, či server prijal všetko audio nahrané naživo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tým sa vymažú všetky zvukové súbory v tejto nahrávke ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration v tomto telefóne bez potvrdenej transkripcie';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Prezrieť nahrávky';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Odoslať $duration nahrávok z tohto telefónu do Omi na transkripciu? Tím sa využijú minúty v cloude.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Odoslať do cloudu';
+
+  @override
+  String get syncKeepOnPhone => 'Ponechať v telefóne';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Tieto nahrávky momentálne nie sú dostupné na transkripciu v cloude. Skúste to prosím neskôr.';
 }

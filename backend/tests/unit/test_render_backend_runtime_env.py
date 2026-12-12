@@ -574,10 +574,10 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     integration_min = "--min-instances=${{ inputs.runtime_env == 'prod' && '3' || '0' }}"
     # 2026-11-01 packing: enrichment (/v2/enrichment/run) holds LLM-bound requests at ~27% CPU,
     # so concurrency 40 scaled integration 3 -> 8.3 instances. 80 per instance with 64 postprocess
-    # threads (prod overlay) and 4Gi packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
+    # threads (prod overlay) and ops-owned memory packs them; 80 x 35 also widens MCP's slot ceiling. Dev keeps
     # 40/2Gi with the default 24 threads.
     for flag in (
-        "--memory=${{ inputs.runtime_env == 'prod' && '4Gi' || '2Gi' }}",
+        "--memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_integration || '2Gi' }}",
         "--concurrency=${{ inputs.runtime_env == 'prod' && '80' || '40' }}",
         integration_min,
         # 2026-11-20: the cap is live-resolved (prod fresh-service default 35) so a capacity
@@ -1640,8 +1640,7 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 # SCA-6364: count-verified list bookmarks serve on the list-serving API roles; shadow off.
                 wanted.update(conversation_list_bookmark=100, conversation_list_bookmark_shadow=0)
         if environment == 'prod' and (enabled or name == 'gke/backend-listen'):
-            # SCA-6348: the late-erasure owner share on every reconciler and purge-consumer host.
-            wanted['bpp_late_erasure_execute'] = 10
+            assert env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS']['value'] == 'account_deleted', name
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
@@ -1663,10 +1662,9 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         values_path = _SCRIPT.parents[1] / 'charts' / chart / f'{environment}_omi_{chart.replace("-", "_")}_values.yaml'
         values = yaml.safe_load(values_path.read_text())
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
-        chart_wanted = {**expected}
         if environment == 'prod' and chart == 'backend-listen':
-            chart_wanted['bpp_late_erasure_execute'] = 10  # SCA-6348 owner share
-        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == chart_wanted
+            assert chart_env['BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS'] == 'account_deleted'
+        assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 

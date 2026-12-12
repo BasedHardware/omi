@@ -477,7 +477,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get integrations => 'Integratsioonid';
 
   @override
-  String get feedbackBug => 'Tagasiside / viga';
+  String get suggestFeature => 'Soovita funktsiooni';
 
   @override
   String get helpCenter => 'Abikeskus';
@@ -955,16 +955,6 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used/$limit min kasutatud sel kuul';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used/$limit sõna kasutatud sel kuul';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used/$limit ülevaadet saadud sel kuul';
   }
 
   @override
@@ -17267,4 +17257,50 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalender sünkronitud';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tasuta prooviaega pole';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, võetakse täna';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Mida Omi Pro sulle annab.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'See kustutab selle salvestise kõik $count helifaili.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration selles telefonis ilma kinnitatud transkriptsioonita';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Vaata salvestisi üle';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Kas saata $duration salvestisi sellest telefonist Omile transkripteerimiseks? See kasutab pilveminuteid.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Saada pilve';
+
+  @override
+  String get syncKeepOnPhone => 'Hoia telefonis';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
 }

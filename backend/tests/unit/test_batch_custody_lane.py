@@ -106,7 +106,7 @@ def test_wal_prefix_matches_the_handoff_job_ids():
 
 def test_only_sweep_origins_and_custody_rows_are_counted():
     before = {(loop, lane): _reads(loop, lane) for loop in SWEEP_LOOPS.values() for lane in LANES}
-    observe('task:batch_projection_pump', JOBS, 1, _snapshot('a', ROWS['wal']))
+    observe('task:batch_shadow_late_take', JOBS, 1, _snapshot('a', ROWS['wal']))
     observe('http:/v2/batch-pipeline/reconcile', JOBS, 1, _snapshot('a', ROWS['wal']))
     observe('task:batch_commit_wake', 'users/conversations', 1, _snapshot('a', ROWS['wal'], 'users'))
     observe('task:batch_commit_wake', JOBS, 1, None)

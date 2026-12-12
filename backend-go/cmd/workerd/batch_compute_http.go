@@ -25,24 +25,17 @@ const (
 	batchComputeTimeout = 4 * time.Second
 )
 
-// The claim transaction applies the duration limit, including frame tolerance.
-type batchComputeClaims interface {
-	LeaseExternalWithin(ctx context.Context, kinds []string, limit int, maxSeconds float64) ([]queue.Leased, error)
-}
-
 // The compute adapter owns tenant scopes and reservation checks.
 type batchGPUCompute interface {
-	Delivered(context.Context, queue.Leased) (batch.ComputeLease, error)
+	Pull(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
 	Heartbeat(context.Context, batch.ExternalLease) (batch.ExternalLease, error)
 	Authorize(context.Context, batch.ExternalLease) (batch.ComputeGrant, error)
 	Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error)
 }
 
 type batchComputeEndpoint struct {
-	queue      batchComputeClaims
-	compute    batchGPUCompute
-	caller     func(context.Context, string) int
-	pullChunks func(context.Context, batch.PullRequest) ([]batchLeaseWire, error)
+	compute batchGPUCompute
+	caller  func(context.Context, string) int
 }
 
 func authorizeBatchCompute(validate func(context.Context, string, string) (*idtoken.Payload, error), audience, serviceAccountSubject string) func(context.Context, string) int {
@@ -250,14 +243,14 @@ func (e batchComputeEndpoint) pull(w http.ResponseWriter, r *http.Request, body 
 
 func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	if request.Wait == 0 {
-		return e.claimPass(ctx, request)
+		return e.compute.Pull(ctx, request)
 	}
 	wait, cancel := context.WithTimeout(ctx, request.Wait)
 	defer cancel()
 	ticker := time.NewTicker(batchComputeRecheck)
 	defer ticker.Stop()
 	for wait.Err() == nil {
-		leases, err := e.claimPass(wait, request)
+		leases, err := e.compute.Pull(wait, request)
 		if len(leases) != 0 || (err != nil && wait.Err() == nil) {
 			return leases, err
 		}
@@ -268,43 +261,6 @@ func (e batchComputeEndpoint) poll(ctx context.Context, request batch.PullReques
 		}
 	}
 	return []batchLeaseWire{}, ctx.Err()
-}
-
-func (e batchComputeEndpoint) claimPass(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
-	if e.pullChunks != nil {
-		return e.pullChunks(ctx, request)
-	}
-	leases := make([]batchLeaseWire, 0, request.Limit)
-	for _, kind := range []batch.Kind{batch.KindComputeFresh, batch.KindComputeRecent, batch.KindComputeDeep} {
-		limit := request.Limit - len(leases)
-		if kind != batch.KindComputeFresh {
-			limit = min(limit, request.BackfillSlots)
-		}
-		if limit == 0 {
-			break
-		}
-		claims, claimErr := e.queue.LeaseExternalWithin(ctx, []string{string(kind)}, limit, request.MaxItemSeconds+0.5/16000)
-		if kind != batch.KindComputeFresh {
-			request.BackfillSlots -= len(claims)
-		}
-		for _, claim := range claims {
-			lease, err := e.compute.Delivered(ctx, claim)
-			switch {
-			case err == nil:
-				leases = append(leases, wireBatchLease(lease))
-			case errors.Is(err, queue.ErrLease), errors.Is(err, queue.ErrErased):
-			default:
-				claimErr = errors.Join(claimErr, err)
-			}
-		}
-		if claimErr != nil {
-			if len(leases) > 0 {
-				return leases, nil // Deliver claims already acquired and validated.
-			}
-			return nil, claimErr
-		}
-	}
-	return leases, nil
 }
 
 type batchHeartbeatWire struct {
@@ -427,10 +383,19 @@ func (e batchComputeEndpoint) complete(w http.ResponseWriter, r *http.Request, b
 }
 
 func (e batchComputeEndpoint) fail(w http.ResponseWriter, r *http.Request, body *batchFailWire) {
-	e.settleReport(w, r, body.batchIdentityWire, batch.Settlement{Action: rules.ComputeFail, Evidence: rules.ComputeEvidence{
+	evidence := rules.ComputeEvidence{
 		Quarantine: body.Quarantine, PaddedRetry: body.Padded, WorkerFailure: body.Failure,
 		SpeechSeconds: body.Speech, VAD: (*rules.VADReceipt)(body.VAD),
-	}})
+	}
+	// RawMessage retains JSON null, which would otherwise force quarantine.
+	if string(evidence.WorkerFailure) == "null" {
+		evidence.WorkerFailure = nil
+	}
+	if !rules.ValidFailureEvidence(evidence) {
+		batchComputeError(w, http.StatusUnprocessableEntity)
+		return
+	}
+	e.settleReport(w, r, body.batchIdentityWire, batch.Settlement{Action: rules.ComputeFail, Evidence: evidence})
 }
 
 func (e batchComputeEndpoint) deferWork(w http.ResponseWriter, r *http.Request, body *batchDeferWire) {

@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Адзнагадзенне / Памылка",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Прапанаваць функцыю",
     "helpCenter": "Центр дапамогі",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} з {limit} слоў выкарыстана гэты месяц",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} з {limit} ўсвідомленняў атрыманы гэты месяц",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -12675,5 +12650,17 @@
     "deviceCalendarAccessOff": "Доступ да календара выключаны. Уключыце яго ў Параметрах.",
     "deviceCalendarNoCalendars": "На гэтай прыладзе няма календароў.",
     "deviceCalendarOnThisDevice": "На гэтай прыладзе",
-    "deviceCalendarSynced": "Каляндар сінхранізаваны"
+    "deviceCalendarSynced": "Каляндар сінхранізаваны",
+    "paywallTrialMonthlyNoTrial": "Без бясплатнага пробнага перыяду",
+    "paywallTrialChargedToday": "{price}, спісваецца сёння",
+    "paywallPlanHeadline": "Вось што вы атрымліваеце з Omi Pro.",
+    "syncWaitingAutoRetry": "Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.",
+    "syncBackupChecking": "Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.",
+    "syncDeleteWholeRecording": "Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ({count}).",
+    "syncPhonePending": "{duration} на гэтым тэлефоне без пацверджанай транскрыпцыі",
+    "syncReviewRecordings": "Прагледзець запісы",
+    "syncPhoneReviewBody": "Даслаць {duration} запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.",
+    "syncSendToCloud": "Даслаць у воблака",
+    "syncKeepOnPhone": "Пакінуць на тэлефоне",
+    "syncPhoneReviewFailed": "Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней."
 }

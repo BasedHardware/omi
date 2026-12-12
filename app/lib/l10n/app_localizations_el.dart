@@ -480,7 +480,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get integrations => 'Ενσωματώσεις';
 
   @override
-  String get feedbackBug => 'Σχόλια / Σφάλμα';
+  String get suggestFeature => 'Προτείνετε μια λειτουργία';
 
   @override
   String get helpCenter => 'Κέντρο Βοήθειας';
@@ -960,16 +960,6 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used από $limit λεπτά χρησιμοποιήθηκαν αυτόν τον μήνα';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used από $limit λέξεις χρησιμοποιήθηκαν αυτόν τον μήνα';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used από $limit πληροφορίες αποκτήθηκαν αυτόν τον μήνα';
   }
 
   @override
@@ -17402,4 +17392,50 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Το ημερολόγιο συγχρονίστηκε';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Χωρίς δωρεάν δοκιμή';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, χρέωση σήμερα';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Δείτε τι παίρνετε με το Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο. Το Omi θα συνεχίσει να προσπαθεί να τον ανεβάσει αυτόματα.';
+
+  @override
+  String get syncBackupChecking => 'Το Omi ελέγχει αν ο διακομιστής έλαβε όλο τον ήχο που ηχογραφήθηκε ζωντανά.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Αυτό θα διαγράψει όλα τα $count αρχεία ήχου αυτής της εγγραφής.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration σε αυτό το τηλέφωνο χωρίς επιβεβαιωμένη μεταγραφή';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Επισκόπηση ηχογραφήσεων';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Αποστολή $duration ηχογραφήσεων από αυτό το τηλέφωνο στο Omi για μεταγραφή; Αυτό χρησιμοποιεί λεπτά cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Αποστολή στο cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Διατήρηση στο τηλέφωνο';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα.';
 }

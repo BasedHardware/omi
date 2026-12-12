@@ -478,7 +478,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get integrations => 'Integraciones';
 
   @override
-  String get feedbackBug => 'Feedback / Error';
+  String get suggestFeature => 'Sugerir una función';
 
   @override
   String get helpCenter => 'Centro de ayuda';
@@ -956,16 +956,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used de $limit mins usados este mes';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used de $limit palabras usadas este mes';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used de $limit insights obtenidos este mes';
   }
 
   @override
@@ -17333,4 +17323,50 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendario sincronizado';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sin prueba gratis';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, se cobra hoy';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Esto es lo que obtienes con Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Tu audio está guardado en este teléfono. Omi seguirá intentando subirlo automáticamente.';
+
+  @override
+  String get syncBackupChecking => 'Omi está comprobando si el servidor recibió todo el audio grabado en directo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Esto eliminará los $count archivos de audio de esta grabación.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration en este teléfono sin transcripción confirmada';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revisar grabaciones';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '¿Enviar $duration de grabaciones de este teléfono a Omi para transcribir? Esto consume minutos de nube.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Enviar a la nube';
+
+  @override
+  String get syncKeepOnPhone => 'Mantener en el teléfono';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Estas grabaciones no están disponibles para transcripción en la nube en este momento. Inténtalo de nuevo más tarde.';
 }

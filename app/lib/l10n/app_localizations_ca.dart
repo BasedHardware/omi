@@ -479,7 +479,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get integrations => 'Integracions';
 
   @override
-  String get feedbackBug => 'Comentaris / Error';
+  String get suggestFeature => 'Suggereix una funció';
 
   @override
   String get helpCenter => 'Centre d\'ajuda';
@@ -960,16 +960,6 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used de $limit min utilitzats aquest mes';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used de $limit paraules utilitzades aquest mes';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used de $limit informacions obtingudes aquest mes';
   }
 
   @override
@@ -17367,4 +17357,50 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendari sincronitzat';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Sense prova gratuïta';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, es cobra avui';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Això és el que obtens amb Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'El vostre àudio està desat en aquest telèfon. Omi seguirà intentant pujar-lo automàticament.';
+
+  @override
+  String get syncBackupChecking => 'Omi està comprovant si el servidor ha rebut tot l\'àudio enregistrat en directe.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Això eliminarà tots els $count fitxers d\'àudio d\'aquesta gravació.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration en aquest telèfon sense transcripció confirmada';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revisa els enregistraments';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Voleu enviar $duration d\'enregistraments d\'aquest telèfon a Omi per a la transcripció? Això utilitza minuts de núvol.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Envia al núvol';
+
+  @override
+  String get syncKeepOnPhone => 'Mantén al telèfon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aquests enregistraments no estan disponibles ara per ara per a la transcripció al núvol. Torneu-ho a provar més tard.';
 }

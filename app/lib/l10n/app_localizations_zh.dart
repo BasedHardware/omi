@@ -470,7 +470,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get integrations => '集成';
 
   @override
-  String get feedbackBug => '反馈 / Bug';
+  String get suggestFeature => '建议新功能';
 
   @override
   String get helpCenter => '帮助中心';
@@ -944,16 +944,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '本月已用 $used/$limit 分钟';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '本月已用 $used/$limit 单词';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '本月获得 $used/$limit 条见解';
   }
 
   @override
@@ -16987,4 +16977,48 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '日历已同步';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '无免费试用';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price，今天扣款';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro 为你带来这些。';
+
+  @override
+  String get syncWaitingAutoRetry => '您的音频已保存在此手机上。Omi 将继续尝试自动上传。';
+
+  @override
+  String get syncBackupChecking => 'Omi 正在检查服务器是否已接收所有实时录制的音频。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '这将删除此录音中的全部 $count 个音频文件。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 在本手机上尚未确认转写';
+  }
+
+  @override
+  String get syncReviewRecordings => '查看录音';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '将本手机上的 $duration 录音发送到 Omi 进行转写？这将使用云端分钟数。';
+  }
+
+  @override
+  String get syncSendToCloud => '发送到云端';
+
+  @override
+  String get syncKeepOnPhone => '保留在手机上';
+
+  @override
+  String get syncPhoneReviewFailed => '这些录音目前无法进行云端转写。请稍后再试。';
 }

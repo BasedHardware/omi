@@ -476,7 +476,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get integrations => 'Integracje';
 
   @override
-  String get feedbackBug => 'Opinia / Błąd';
+  String get suggestFeature => 'Zaproponuj funkcję';
 
   @override
   String get helpCenter => 'Centrum pomocy';
@@ -956,16 +956,6 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'Wykorzystano $used z $limit min w tym miesiącu';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Wykorzystano $used z $limit słów w tym miesiącu';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Uzyskano $used z $limit spostrzeżeń w tym miesiącu';
   }
 
   @override
@@ -17326,4 +17316,50 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendarz został zsynchronizowany';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Bez darmowego okresu próbnego';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, płatne od dziś';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Oto co dostajesz z Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Twoje audio jest zapisane na tym telefonie. Omi będzie nadal próbować przesłać je automatycznie.';
+
+  @override
+  String get syncBackupChecking => 'Omi sprawdza, czy serwer odebrał całe audio nagrane na żywo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Spowoduje to usunięcie wszystkich $count plików audio w tym nagraniu.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na tym telefonie bez potwierdzonej transkrypcji';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Przejrzyj nagrania';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Wysłać $duration nagrań z tego telefonu do Omi w celu transkrypcji? To zużyje minuty w chmurze.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Wyślij do chmury';
+
+  @override
+  String get syncKeepOnPhone => 'Zachowaj na telefonie';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później.';
 }

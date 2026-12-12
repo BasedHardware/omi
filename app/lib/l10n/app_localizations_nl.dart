@@ -478,7 +478,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get integrations => 'Integraties';
 
   @override
-  String get feedbackBug => 'Feedback / Fout';
+  String get suggestFeature => 'Een functie voorstellen';
 
   @override
   String get helpCenter => 'Helpcentrum';
@@ -957,16 +957,6 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used van $limit min gebruikt deze maand';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used van $limit woorden gebruikt deze maand';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used van $limit inzichten verkregen deze maand';
   }
 
   @override
@@ -17324,4 +17314,50 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Agenda gesynchroniseerd';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Geen gratis proefperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, vandaag afgeschreven';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Dit krijg je met Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Je audio is opgeslagen op deze telefoon. Omi blijft proberen het automatisch te uploaden.';
+
+  @override
+  String get syncBackupChecking => 'Omi controleert of de server alle live opgenomen audio heeft ontvangen.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Hiermee worden alle $count audiobestanden in deze opname verwijderd.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration op deze telefoon zonder bevestigde transcriptie';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Opnames beoordelen';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Wil je $duration aan opnames van deze telefoon naar Omi sturen voor transcriptie? Dit gebruikt cloudminuten.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Naar cloud verzenden';
+
+  @override
+  String get syncKeepOnPhone => 'Op telefoon houden';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Deze opnames zijn nu niet beschikbaar voor cloudtranscriptie. Probeer het later opnieuw.';
 }

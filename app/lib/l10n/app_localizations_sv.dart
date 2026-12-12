@@ -477,7 +477,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get integrations => 'Integrationer';
 
   @override
-  String get feedbackBug => 'Återkoppling / Bugg';
+  String get suggestFeature => 'Föreslå en funktion';
 
   @override
   String get helpCenter => 'Hjälpcenter';
@@ -957,16 +957,6 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used av $limit min använt denna månad';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used av $limit ord använt denna månad';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used av $limit insikter vunna denna månad';
   }
 
   @override
@@ -17285,4 +17275,50 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalendern är synkroniserad';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis provperiod';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, debiteras i dag';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Det här får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ditt ljud är sparat på den här telefonen. Omi kommer att fortsätta försöka ladda upp det automatiskt.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollerar om servern har tagit emot allt ljud som har spelats in live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Detta raderar alla $count ljudfiler i den här inspelningen.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på den här telefonen utan bekräftad transkription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Granska inspelningar';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Skicka $duration av inspelningar från den här telefonen till Omi för transkription? Detta använder molnminuter.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Skicka till molnet';
+
+  @override
+  String get syncKeepOnPhone => 'Behåll på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare.';
 }

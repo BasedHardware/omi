@@ -389,8 +389,8 @@ def test_metric_names_are_frozen_kept_and_backed_by_collectors():
     names = {value for key, value in vars(c).items() if key.startswith('METRIC_')}
     # 15 frozen by slice A + 2 GPU-overflow gauges (slice B follow-up) + the overflow-spend counter
     # (#24637, read by the omi-batch-vendor-overflow-spend alert) + the short-speech skip counter
-    # + the overflow-pump diversion and slot-wait counters (SCA-5986) + bucketed attempt audio.
-    assert len(names) == 22
+    # + the overflow-pump diversion and slot-wait counters + bucketed attempt audio and three paid VAD counters.
+    assert len(names) == 25
     assert c.METRIC_OVERFLOW_AUDIO in names
     assert {c.METRIC_OVERFLOW_DIVERTED, c.METRIC_SLOT_WAITS} <= names
     assert all(name.startswith('omi_batch_pipeline_vendor_') for name in names)
@@ -404,12 +404,12 @@ def test_metric_names_are_frozen_kept_and_backed_by_collectors():
         ('en', 'en'),
         (' EN_us ', 'en'),
         ('fr-CA', 'gpu_supported'),
-        ('zh-Hant', 'eval_unsupported'),
-        ('ja', 'eval_unsupported'),
-        ('ko', 'eval_unsupported'),
-        ('hi', 'eval_unsupported'),
-        ('ar', 'eval_unsupported'),
-        ('he', 'eval_unsupported'),
+        ('zh-Hant', 'zh'),
+        ('ja', 'ja'),
+        ('ko', 'ko'),
+        ('hi', 'hi'),
+        ('ar', 'ar'),
+        ('he', 'he'),
         ('tr', 'modulate_tail'),
         ('multi', 'other'),
         ('', 'other'),
@@ -431,7 +431,12 @@ def test_attempt_audio_uses_only_closed_buckets_and_reasons(language, bucket, re
     assert {labels['language_bucket'] for labels in emitted} <= {
         'en',
         'gpu_supported',
-        'eval_unsupported',
+        'zh',
+        'ja',
+        'ko',
+        'hi',
+        'ar',
+        'he',
         'modulate_tail',
         'other',
     }

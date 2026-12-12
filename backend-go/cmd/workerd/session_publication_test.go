@@ -198,3 +198,22 @@ func TestSessionPublicationAndSummaryOnPostgresAndFirestore(t *testing.T) {
 		t.Fatal("conversation was recreated")
 	}
 }
+
+// Exercise both migrations together at the adapter composition boundary.
+func TestFinishedRecordingPublicationTargets(t *testing.T) {
+	store, _, pool, _ := openSessionHTTPTestStores(t)
+	ctx := t.Context()
+	if err := store.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+ INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed,kind,dirty_since,last_result_at,finish)
+ SELECT 'owner',id,id,1,2,2,1,'native_record',now(),now(),CASE WHEN id='finished' THEN '{}'::jsonb END
+ FROM (VALUES ('finished'),('open')) AS recordings(id)`); err != nil {
+		t.Fatal(err)
+	}
+	targets, err := store.PublicationTargets(ctx, time.Now(), 10)
+	if err != nil || len(targets) != 1 || targets[0].ID != "finished" {
+		t.Fatalf("only the finished recording skips the debounce: %+v %v", targets, err)
+	}
+}

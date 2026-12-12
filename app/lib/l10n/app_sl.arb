@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Povratne informacije / Napaka",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "Predlagaj funkcijo",
     "helpCenter": "Центр помоћи",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} od {limit} besed porabljenega ta mesec",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} od {limit} uvidov pridobljenih ta mesec",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -12675,5 +12650,17 @@
     "deviceCalendarAccessOff": "Dostop do koledarja je izklopljen. Vklopite ga v nastavitvah.",
     "deviceCalendarNoCalendars": "Na tej napravi ni koledarjev.",
     "deviceCalendarOnThisDevice": "Na tej napravi",
-    "deviceCalendarSynced": "Koledar je sinhroniziran"
+    "deviceCalendarSynced": "Koledar je sinhroniziran",
+    "paywallTrialMonthlyNoTrial": "Brez brezplačnega preizkusa",
+    "paywallTrialChargedToday": "{price}, bremenitev danes",
+    "paywallPlanHeadline": "To dobite z Omi Pro.",
+    "syncWaitingAutoRetry": "Vaš zvok je shranjen na tem telefonu. Omi ga bo še naprej poskušal samodejno naložiti.",
+    "syncBackupChecking": "Omi preverja, ali je strežnik prejel ves zvok, posnet v živo.",
+    "syncDeleteWholeRecording": "To bo izbrisalo vseh {count} zvočnih datotek v tem posnetku.",
+    "syncPhonePending": "{duration} na tem telefonu brez potrjene transkripcije",
+    "syncReviewRecordings": "Preglej posnetke",
+    "syncPhoneReviewBody": "Pošlji {duration} posnetkov s tega telefona v Omi za transkripcijo? To porabi minute v oblaku.",
+    "syncSendToCloud": "Pošlji v oblak",
+    "syncKeepOnPhone": "Obdrži na telefonu",
+    "syncPhoneReviewFailed": "Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje."
 }

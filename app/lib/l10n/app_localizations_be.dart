@@ -476,7 +476,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get integrations => 'Інтэграцыі';
 
   @override
-  String get feedbackBug => 'Адзнагадзенне / Памылка';
+  String get suggestFeature => 'Прапанаваць функцыю';
 
   @override
   String get helpCenter => 'Центр дапамогі';
@@ -956,16 +956,6 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used з $limit хвіл. выкарыстана гэты месяц';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used з $limit слоў выкарыстана гэты месяц';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used з $limit ўсвідомленняў атрыманы гэты месяц';
   }
 
   @override
@@ -17310,4 +17300,50 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Каляндар сінхранізаваны';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Без бясплатнага пробнага перыяду';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, спісваецца сёння';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Вось што вы атрымліваеце з Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ваша аўдыё захавана на гэтым тэлефоне. Omi будзе працягваць спрабаваць загрузіць яго аўтаматычна.';
+
+  @override
+  String get syncBackupChecking => 'Omi правярае, ці атрымаў сервер увесь аўдыё, запісаны ў рэальным часе.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Гэта выдаліць усе аўдыёфайлы ў гэтым запісе ($count).';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration на гэтым тэлефоне без пацверджанай транскрыпцыі';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Прагледзець запісы';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Даслаць $duration запісаў з гэтага тэлефона ў Omi для транскрыпцыі? Гэта будзе выкарыстоўваць хмарныя хвіліны.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Даслаць у воблака';
+
+  @override
+  String get syncKeepOnPhone => 'Пакінуць на тэлефоне';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Гэтыя запісы зараз недаступныя для хмарнай транскрыпцыі. Спрабуйце яшчэ раз пазней.';
 }

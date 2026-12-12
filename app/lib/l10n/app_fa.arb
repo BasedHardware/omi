@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "بازخورد / مشکل",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "پیشنهاد یک قابلیت",
     "helpCenter": "مرکز کمک",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} از {limit} کلمه این ماه استفاده‌شده است",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} از {limit} بینش این ماه کسب‌شده است",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -12675,5 +12650,17 @@
     "deviceCalendarAccessOff": "دسترسی به تقویم خاموش است. آن را در تنظیمات روشن کنید.",
     "deviceCalendarNoCalendars": "هیچ تقویمی در این دستگاه وجود ندارد.",
     "deviceCalendarOnThisDevice": "در این دستگاه",
-    "deviceCalendarSynced": "تقویم همگام‌سازی شد"
+    "deviceCalendarSynced": "تقویم همگام‌سازی شد",
+    "paywallTrialMonthlyNoTrial": "بدون دوره آزمایشی رایگان",
+    "paywallTrialChargedToday": "{price}، امروز کسر می‌شود",
+    "paywallPlanHeadline": "این چیزی است که با Omi Pro به دست می‌آورید.",
+    "syncWaitingAutoRetry": "صدای شما روی این گوشی ذخیره شده است. Omi تلاش برای بارگذاری خودکار آن را ادامه می‌دهد.",
+    "syncBackupChecking": "Omi در حال بررسی این است که آیا سرور تمام صداهای ضبط‌شده به‌صورت زنده را دریافت کرده است.",
+    "syncDeleteWholeRecording": "این عمل تمام {count} فایل صوتی این ضبط را حذف می‌کند.",
+    "syncPhonePending": "{duration} روی این تلفن بدون رونویسی تأییدشده",
+    "syncReviewRecordings": "بازبینی ضبط‌ها",
+    "syncPhoneReviewBody": "آیا {duration} از ضبط‌های این تلفن برای رونویسی به Omi ارسال شود؟ این کار از دقایق ابری استفاده می‌کند.",
+    "syncSendToCloud": "ارسال به ابر",
+    "syncKeepOnPhone": "نگه‌داشتن روی تلفن",
+    "syncPhoneReviewFailed": "این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید."
 }

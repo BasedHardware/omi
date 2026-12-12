@@ -1308,9 +1308,9 @@ below have their own switches; all three off is the pre-drain behaviour):
   assignment transaction replays it exactly as the check would have.
 - A recovery wake that stops at its 64-row or 30 s bound hands the owner to
   the drain. Owed follow-ups join behind follow-up discovery, as before.
-- Log lines: `event=batch_projection action=owner_drain outcome=turn steps=
-  advanced= more= elapsed_ms=` per turn, and `action=owner_chain
-  outcome=claim_busy`.
+- Log lines (DEBUG; prod uses counters): `event=batch_projection
+  action=owner_drain outcome=turn steps= advanced= more= elapsed_ms=` and
+  `action=owner_chain outcome=claim_busy`.
 
 ### Follow-up desync (2026-11-05)
 

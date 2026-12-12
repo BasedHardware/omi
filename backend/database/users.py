@@ -366,6 +366,12 @@ def get_onboarding_paywall_test_arms(uid: str, *, firestore_client=None) -> dict
     return value if isinstance(value, dict) else {}
 
 
+def set_paywall_test_arm(uid: str, test: str, record: dict, *, firestore_client=None) -> None:
+    """Store one test's arm. Update cannot recreate a deleted profile."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    client.collection('users').document(uid).update({f'paywall_tests.{test}': record})
+
+
 def set_user_cancellation_feedback(uid: str, reason: str, reason_details: Optional[str] = None):
     user_ref = db.collection('users').document(uid)
     user_ref.set(

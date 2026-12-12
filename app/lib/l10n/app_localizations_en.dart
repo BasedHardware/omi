@@ -476,7 +476,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get integrations => 'Integrations';
 
   @override
-  String get feedbackBug => 'Feedback / Bug';
+  String get suggestFeature => 'Suggest a feature';
 
   @override
   String get helpCenter => 'Help Center';
@@ -953,16 +953,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used of $limit min used this month';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used of $limit words used this month';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used of $limit insights gained this month';
   }
 
   @override
@@ -17245,4 +17235,50 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Calendar synced';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'No free trial';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, charged today';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Here\'s what you get with Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Your audio is saved on this phone. Omi will keep trying to upload it automatically.';
+
+  @override
+  String get syncBackupChecking => 'Omi is checking whether the server received all the audio recorded live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'This deletes all $count audio files in this recording.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration on this phone without confirmed transcription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Review recordings';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Send $duration of recordings from this phone to Omi for transcription? This uses cloud minutes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Send to cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Keep on phone';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'These recordings aren’t available for cloud transcription right now. Try again later.';
 }

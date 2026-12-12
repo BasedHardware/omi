@@ -482,7 +482,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get integrations => 'Integrationen';
 
   @override
-  String get feedbackBug => 'Feedback / Fehler';
+  String get suggestFeature => 'Funktion vorschlagen';
 
   @override
   String get helpCenter => 'Hilfe-Center';
@@ -962,16 +962,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used von $limit Min. diesen Monat genutzt';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used von $limit Wörtern diesen Monat genutzt';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used von $limit Erkenntnissen diesen Monat gewonnen';
   }
 
   @override
@@ -17413,4 +17403,50 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Kalender synchronisiert';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Keine kostenlose Testphase';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, wird heute abgebucht';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Das bekommst du mit Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ihre Audiodaten sind auf diesem Telefon gespeichert. Omi versucht weiterhin, sie automatisch hochzuladen.';
+
+  @override
+  String get syncBackupChecking => 'Omi prüft, ob der Server alle live aufgenommenen Audiodaten erhalten hat.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Dadurch werden alle $count Audiodateien dieser Aufnahme gelöscht.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration auf diesem Telefon ohne bestätigte Transkription';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Aufnahmen überprüfen';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '$duration der Aufnahmen von diesem Telefon zur Transkription an Omi senden? Dadurch werden Cloud-Minuten verbraucht.';
+  }
+
+  @override
+  String get syncSendToCloud => 'In die Cloud senden';
+
+  @override
+  String get syncKeepOnPhone => 'Auf dem Telefon behalten';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Diese Aufnahmen sind derzeit nicht für die Cloud-Transkription verfügbar. Bitte versuchen Sie es später erneut.';
 }

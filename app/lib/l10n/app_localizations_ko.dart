@@ -471,7 +471,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get integrations => '연동';
 
   @override
-  String get feedbackBug => '피드백 / 버그';
+  String get suggestFeature => '기능 제안하기';
 
   @override
   String get helpCenter => '고객센터';
@@ -945,16 +945,6 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '이번 달 $limit분 중 $used분 사용';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit단어 중 $used단어 사용';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit개 중 $used개의 인사이트 획득';
   }
 
   @override
@@ -17024,4 +17014,48 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => '캘린더 동기화 완료';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '무료 체험 없음';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, 오늘 결제';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro로 누리는 혜택입니다.';
+
+  @override
+  String get syncWaitingAutoRetry => '오디오는 이 휴대전화에 저장되어 있습니다. Omi가 자동으로 업로드를 계속 시도합니다.';
+
+  @override
+  String get syncBackupChecking => 'Omi가 서버가 라이브로 녹음된 모든 오디오를 수신했는지 확인하고 있습니다.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '이 녹음의 오디오 파일 $count개가 모두 삭제됩니다.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 동안 이 휴대전화에서 확정된 텍스트 변환 없음';
+  }
+
+  @override
+  String get syncReviewRecordings => '녹음 검토';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '이 휴대전화의 $duration 녹음을 Omi로 보내 텍스트 변환할까요? 클라우드 시간이 사용됩니다.';
+  }
+
+  @override
+  String get syncSendToCloud => '클라우드로 보내기';
+
+  @override
+  String get syncKeepOnPhone => '휴대전화에 보관';
+
+  @override
+  String get syncPhoneReviewFailed => '현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요.';
 }

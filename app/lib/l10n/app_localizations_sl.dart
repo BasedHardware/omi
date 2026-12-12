@@ -476,7 +476,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get integrations => 'Integracije';
 
   @override
-  String get feedbackBug => 'Povratne informacije / Napaka';
+  String get suggestFeature => 'Predlagaj funkcijo';
 
   @override
   String get helpCenter => 'Центр помоћи';
@@ -954,16 +954,6 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used od $limit min porabljenega ta mesec';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used od $limit besed porabljenega ta mesec';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used od $limit uvidov pridobljenih ta mesec';
   }
 
   @override
@@ -17298,4 +17288,50 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'Koledar je sinhroniziran';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Brez brezplačnega preizkusa';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bremenitev danes';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'To dobite z Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Vaš zvok je shranjen na tem telefonu. Omi ga bo še naprej poskušal samodejno naložiti.';
+
+  @override
+  String get syncBackupChecking => 'Omi preverja, ali je strežnik prejel ves zvok, posnet v živo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'To bo izbrisalo vseh $count zvočnih datotek v tem posnetku.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na tem telefonu brez potrjene transkripcije';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Preglej posnetke';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Pošlji $duration posnetkov s tega telefona v Omi za transkripcijo? To porabi minute v oblaku.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Pošlji v oblak';
+
+  @override
+  String get syncKeepOnPhone => 'Obdrži na telefonu';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
 }

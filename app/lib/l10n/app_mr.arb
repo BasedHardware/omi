@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "प्रतिक्रिया / बग",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "वैशिष्ट्य सुचवा",
     "helpCenter": "मदत केंद्र",
     "@helpCenter": {
         "description": "Help center menu item"
@@ -1095,28 +1092,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "या महिन्यात {used} of {limit} शब्द वापरले",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "या महिन्यात {used} of {limit} अंतर्दृष्टी मिळवली",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -12675,5 +12650,17 @@
     "deviceCalendarAccessOff": "कॅलेंडर अ‍ॅक्सेस बंद आहे. सेटिंग्जमध्ये तो चालू करा.",
     "deviceCalendarNoCalendars": "या डिव्हाइसवर कॅलेंडर नाहीत.",
     "deviceCalendarOnThisDevice": "या डिव्हाइसवर",
-    "deviceCalendarSynced": "कॅलेंडर सिंक झाला"
+    "deviceCalendarSynced": "कॅलेंडर सिंक झाला",
+    "paywallTrialMonthlyNoTrial": "मोफत ट्रायल नाही",
+    "paywallTrialChargedToday": "{price}, आज शुल्क आकारले जाईल",
+    "paywallPlanHeadline": "Omi Pro सोबत तुम्हाला हे मिळते.",
+    "syncWaitingAutoRetry": "तुमचा ऑडिओ या फोनवर साठवला आहे. Omi तो आपोआप अपलोड करण्याचा प्रयत्न करत राहील.",
+    "syncBackupChecking": "Omi तपासत आहे की सर्व्हरने लाइव्हमध्ये रेकॉर्ड केलेला सर्व ऑडिओ मिळाला आहे का.",
+    "syncDeleteWholeRecording": "यामुळे या रेकॉर्डिंगमधील सर्व {count} ऑडिओ फाइल्स हटवल्या जातील.",
+    "syncPhonePending": "{duration} या फोनवरील रेकॉर्डिंगचे ट्रान्स्क्रिप्शन अद्याप पुष्टीकृत नाही",
+    "syncReviewRecordings": "रेकॉर्डिंग पहा",
+    "syncPhoneReviewBody": "या फोनवरील {duration} रेकॉर्डिंग ट्रान्स्क्रिप्शनसाठी Omiकडे पाठवायचे का? यामध्ये क्लाउड मिनिटे वापरल्या जातील.",
+    "syncSendToCloud": "क्लाउडवर पाठवा",
+    "syncKeepOnPhone": "फोनवर ठेवा",
+    "syncPhoneReviewFailed": "या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा."
 }

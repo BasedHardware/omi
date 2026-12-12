@@ -475,7 +475,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get integrations => 'एकीकरण';
 
   @override
-  String get feedbackBug => 'प्रतिक्रिया / बग';
+  String get suggestFeature => 'कोई फ़ीचर सुझाएँ';
 
   @override
   String get helpCenter => 'सहायता केंद्र';
@@ -953,16 +953,6 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'इस महीने $used/$limit मिनट उपयोग किए गए';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'इस महीने $used/$limit शब्द उपयोग किए गए';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'इस महीने $used/$limit अंतर्दृष्टि प्राप्त कीं';
   }
 
   @override
@@ -17253,4 +17243,50 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'कैलेंडर सिंक हो गया';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'कोई फ्री ट्रायल नहीं';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, आज चार्ज होगा';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro के साथ आपको यह मिलता है।';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'आपका ऑडियो इस फ़ोन पर सहेजा गया है। Omi इसे स्वतः अपलोड करने की कोशिश करता रहेगा।';
+
+  @override
+  String get syncBackupChecking => 'Omi जाँच कर रहा है कि सर्वर को लाइव रिकॉर्ड किया गया सारा ऑडियो मिला है या नहीं।';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'इससे इस रिकॉर्डिंग की सभी $count ऑडियो फ़ाइलें हटा दी जाएंगी।';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration इस फ़ोन पर बिना पुष्ट ट्रांसक्रिप्शन के';
+  }
+
+  @override
+  String get syncReviewRecordings => 'रिकॉर्डिंग की समीक्षा करें';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'इस फ़ोन की $duration रिकॉर्डिंग ट्रांसक्रिप्शन के लिए Omi को भेजें? इससे क्लाउड मिनट खर्च होंगे।';
+  }
+
+  @override
+  String get syncSendToCloud => 'क्लाउड पर भेजें';
+
+  @override
+  String get syncKeepOnPhone => 'फ़ोन पर रखें';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ये रिकॉर्डिंग अभी क्लाउड ट्रांसक्रिप्शन के लिए उपलब्ध नहीं हैं। कृपया बाद में पुनः प्रयास करें।';
 }

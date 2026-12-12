@@ -328,6 +328,9 @@ decides whether that sweep remains an activation gate.
 
 Pre-activation evidence (switch `off`, from GMP):
 
+Verify the serving Integration revision has the [GMP keep rule](../listen_pusher_pipeline/changes/2026-12-11-gmp-allowance-and-diagnostics.md)
+for the generation counter. An absent series cannot establish zero releases.
+
 - Every reader role serves a revision containing this change.
 - `sum by (outcome)(increase(omi_batch_allowance_generation_changes_total[24h]))`
   is non-empty. This shows the controller is visiting owners. With the switch

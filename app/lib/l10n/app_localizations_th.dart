@@ -475,7 +475,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get integrations => 'การเชื่อมต่อ';
 
   @override
-  String get feedbackBug => 'คำติชม / รายงานข้อผิดพลาด';
+  String get suggestFeature => 'เสนอฟีเจอร์';
 
   @override
   String get helpCenter => 'ศูนย์ช่วยเหลือ';
@@ -952,16 +952,6 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'ใช้ไป $used จาก $limit นาทีในเดือนนี้';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'ใช้ไป $used จาก $limit คำในเดือนนี้';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'ได้รับข้อมูลเชิงลึก $used จาก $limit รายการในเดือนนี้';
   }
 
   @override
@@ -17187,4 +17177,50 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ซิงค์ปฏิทินแล้ว';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ไม่มีช่วงทดลองใช้ฟรี';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price เรียกเก็บวันนี้';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'นี่คือสิ่งที่คุณได้รับกับ Omi Pro';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'เสียงของคุณถูกบันทึกไว้ในโทรศัพท์เครื่องนี้แล้ว Omi จะพยายามอัปโหลดโดยอัตโนมัติต่อไป';
+
+  @override
+  String get syncBackupChecking => 'Omi กำลังตรวจสอบว่าเซิร์ฟเวอร์ได้รับเสียงที่บันทึกแบบสดทั้งหมดหรือไม่';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'การดำเนินการนี้จะลบไฟล์เสียงทั้งหมด $count ไฟล์ในการบันทึกนี้';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ในโทรศัพท์นี้ที่ยังไม่ได้ยืนยันการถอดเสียง';
+  }
+
+  @override
+  String get syncReviewRecordings => 'ตรวจสอบการบันทึก';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'ส่งการบันทึก $duration จากโทรศัพท์นี้ไปให้ Omi ถอดเสียงหรือไม่ ซึ่งจะใช้นาทีคลาวด์';
+  }
+
+  @override
+  String get syncSendToCloud => 'ส่งไปยังคลาวด์';
+
+  @override
+  String get syncKeepOnPhone => 'เก็บไว้ในโทรศัพท์';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
 }

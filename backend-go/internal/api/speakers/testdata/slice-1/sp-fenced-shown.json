@@ -1,0 +1,32 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "speech-speakers",
+  "id": "sp-fenced-shown",
+  "rules": [
+    "sp.fenced"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "id_seed": 7,
+    "firestore": {
+      "account_deletions/uid-test-speakers": {"fields": {"wipe_status": {"stringValue": "completed"}}}
+    },
+    "redis": {},
+    "providers": [],
+    "faults": []
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/speaker-tag-prompts/shown",
+    "query": [],
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-speakers"
+      ]
+    ],
+    "json": {}
+  },
+  "normalize": [],
+  "then": null
+}

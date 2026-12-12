@@ -476,7 +476,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get integrations => 'ইন্টিগ্রেশনগুলি';
 
   @override
-  String get feedbackBug => 'প্রতিক্রিয়া / বাগ';
+  String get suggestFeature => 'একটি ফিচার প্রস্তাব করুন';
 
   @override
   String get helpCenter => 'সহায়তা কেন্দ্র';
@@ -955,16 +955,6 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return 'এই মাসে $limit মিনিটের মধ্যে $used ব্যবহৃত হয়েছে';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'এই মাসে $limit শব্দের মধ্যে $used ব্যবহৃত হয়েছে';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'এই মাসে $limit অন্তর্দৃষ্টির মধ্যে $used প্রাপ্ত হয়েছে';
   }
 
   @override
@@ -17260,4 +17250,50 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'ক্যালেন্ডার সিঙ্ক হয়েছে';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'কোনো ফ্রি ট্রায়াল নেই';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, আজই চার্জ হবে';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Pro-তে আপনি যা পাবেন।';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'আপনার অডিও এই ফোনে সংরক্ষিত আছে। Omi এটি স্বয়ংক্রিয়ভাবে আপলোড করার চেষ্টা চালিয়ে যাবে।';
+
+  @override
+  String get syncBackupChecking => 'Omi যাচাই করছে সার্ভার লাইভে রেকর্ড করা সমস্ত অডিও পেয়েছে কিনা।';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'এটি এই রেকর্ডিংয়ের মোট $countটি অডিও ফাইল মুছে ফেলবে।';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'এই ফোনে নিশ্চিতকৃত ট্রান্সক্রিপশন ছাড়া $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'রেকর্ডিং পর্যালোচনা করুন';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'এই ফোন থেকে $duration রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।';
+  }
+
+  @override
+  String get syncSendToCloud => 'ক্লাউডে পাঠান';
+
+  @override
+  String get syncKeepOnPhone => 'ফোনে রাখুন';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।';
 }

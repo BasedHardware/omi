@@ -471,7 +471,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get integrations => '連携';
 
   @override
-  String get feedbackBug => 'フィードバック / バグ報告';
+  String get suggestFeature => '機能を提案';
 
   @override
   String get helpCenter => 'ヘルプセンター';
@@ -946,16 +946,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '今月 $limit分中$used分使用済み';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '今月 $limit語中$used語使用済み';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '今月 $limit個中$used個のインサイト取得済み';
   }
 
   @override
@@ -17014,4 +17004,48 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get deviceCalendarSynced => 'カレンダーを同期しました';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '無料トライアルなし';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price、本日請求';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Proでできること。';
+
+  @override
+  String get syncWaitingAutoRetry => '音声はこの端末に保存されています。Omiが自動的にアップロードを試み続けます。';
+
+  @override
+  String get syncBackupChecking => 'Omiは、サーバーがライブで録音されたすべての音声を受信したかどうかを確認しています。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'この録音の$count件の音声ファイルがすべて削除されます。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration間、この電話で文字起こしが未確定のまま';
+  }
+
+  @override
+  String get syncReviewRecordings => '録音を確認';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'この電話の$durationの録音をOmiに送信して文字起こししますか？クラウド時間を消費します。';
+  }
+
+  @override
+  String get syncSendToCloud => 'クラウドに送信';
+
+  @override
+  String get syncKeepOnPhone => '電話に残す';
+
+  @override
+  String get syncPhoneReviewFailed => '現在、これらの録音はクラウドでの文字起こしに利用できません。後でもう一度お試しください。';
 }

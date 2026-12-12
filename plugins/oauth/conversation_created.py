@@ -48,7 +48,9 @@ async def callback_auth_notion_crm(request: Request, state: str, code: str):
     Callback from Notion Oauth.
     """
 
-    uid = get_notion().uid_from_state(state)
+    # Consume the state atomically: it is single-use, so a replayed callback
+    # finds no record and is rejected here, before any token exchange.
+    uid = get_notion().consume_state_token(state)
     if not uid:
         raise HTTPException(status_code=400, detail='Invalid OAuth state')
 

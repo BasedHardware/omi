@@ -8,6 +8,7 @@ from pathlib import Path
 import ssl
 import time
 from typing import TypedDict
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -19,7 +20,13 @@ from database.guarded_scan import GuardedScan, Outcome
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline import record_seal_repair
 from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
-from utils.batch_pipeline.record_producer_proof import NAMESPACE, parse_pusher_pod_proof, producer_tokens_dead
+from utils.batch_pipeline.record_producer_proof import (
+    NAMESPACE,
+    parse_queried_pod_proof,
+    pod_selector,
+    producer_proof_coverage,
+    producer_tokens_dead,
+)
 from utils.other.local_storage import create_storage_client
 
 DISCOVERY_LIMIT = 128
@@ -31,7 +38,6 @@ DISCOVERY_PAGES = 4
 # select it. It is advisory: an unreadable or lost cursor restarts discovery at the head, and every row is
 # re-read and re-checked before a seal. Only apply mode writes it (one hourly run at a time: Forbid).
 CURSOR_KEY = 'record_seal_sweeper_cursor'
-POD_LIST_PATH = f'/api/v1/namespaces/{NAMESPACE}/pods?labelSelector=app.kubernetes.io%2Fname%3Dpusher'
 SERVICE_ACCOUNT_PATH = Path('/var/run/secrets/kubernetes.io/serviceaccount')
 MAX_INVENTORY_BYTES = 8 * 1024 * 1024
 
@@ -105,15 +111,24 @@ def _exact_page(job_ids, limit):
     return job_ids
 
 
-def read_pusher_pod_proof():
-    """One TLS-verified, consistent PodList. Partial lists never prove absence."""
+def pod_list_path(coverage):
+    return f'/api/v1/namespaces/{NAMESPACE}/pods?labelSelector=' + quote(pod_selector(coverage), safe='')
+
+
+def read_producer_pod_proof():
+    """One TLS-verified, consistent PodList. Partial lists never prove absence.
+
+    The query covers the engines named by RECORD_PRODUCER_PROOF_COVERAGE (default pusher), and the
+    proof records that coverage: only a dual-label LIST can release a pushd token by pod absence.
+    """
+    coverage = producer_proof_coverage()
     captured_at = datetime.now(timezone.utc).isoformat()
     token = (SERVICE_ACCOUNT_PATH / 'token').read_text().strip()
     if not token or (SERVICE_ACCOUNT_PATH / 'namespace').read_text().strip() != NAMESPACE:
         raise ValueError('scoped in-cluster identity required')
     context = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT_PATH / 'ca.crt'))
     request = Request(
-        'https://kubernetes.default.svc' + POD_LIST_PATH,
+        'https://kubernetes.default.svc' + pod_list_path(coverage),
         headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'},
     )
     with urlopen(request, context=context, timeout=15) as response:
@@ -121,7 +136,7 @@ def read_pusher_pod_proof():
     if len(payload) > MAX_INVENTORY_BYTES:
         raise ValueError('inventory budget exceeded')
     # The shared parser retains only names/start epochs and a digest in memory.
-    return parse_pusher_pod_proof(payload, captured_at)
+    return parse_queried_pod_proof(payload, captured_at, coverage)
 
 
 def discover_pending(client, namespace, *, budget=None, limit=DISCOVERY_LIMIT, after=None, keyed=False):
@@ -183,7 +198,7 @@ def sweep(
     storage_client,
     artifacts,
     *,
-    inventory=read_pusher_pod_proof,
+    inventory=read_producer_pod_proof,
     discover=discover_pending,
     mode: str = 'apply',
     budget=None,
@@ -451,7 +466,7 @@ def run(*, progress=lambda _: None):
         store,
         None,
         None,
-        inventory=read_pusher_pod_proof,
+        inventory=read_producer_pod_proof,
         mode=mode,
         budget=budget,
         progress=progress,

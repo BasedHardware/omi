@@ -17,10 +17,10 @@ const probeTimeout = 2 * time.Second
 
 func healthHandler(stopping <-chan struct{}, ready func(context.Context) error) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+	live := func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
+	}
+	checkReady := func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), probeTimeout)
 		defer cancel()
 		if ready(ctx) != nil {
@@ -33,7 +33,11 @@ func healthHandler(stopping <-chan struct{}, ready func(context.Context) error) 
 		default:
 			w.WriteHeader(http.StatusOK)
 		}
-	})
+	}
+	mux.HandleFunc("GET /health", live)
+	mux.HandleFunc("GET /healthz", live)
+	mux.HandleFunc("GET /ready", checkReady)
+	mux.HandleFunc("GET /readyz", checkReady)
 	return mux
 }
 
