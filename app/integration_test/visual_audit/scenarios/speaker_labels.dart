@@ -135,14 +135,29 @@ Future<void> _scrollToTop(AuditRun a) async {
   await a.settle();
 }
 
-/// Tapping a name names that voice's lines by default; the outcome card waits for the labeling
-/// pass to end, so Done follows the tag.
+/// Detail corrects the tapped line only. Neither saving nor Done asks to learn a voice.
 Future<void> _tagFirstSpeakerAsMaya(AuditRun a) async {
   await _scrollToTop(a);
   await a.tap(find.text('Speaker 1').first);
   await a.tap(find.text('Maya Chen'));
   await a.tap(find.text('Save'));
+  final context = a.tester.element(find.byType(TranscriptWidget));
+  final detail = context.read<ConversationDetailProvider>();
+  final outcome = context.read<SpeakerTagOutcomeController>();
+  expect(detail.lastSpeakerAppliedCount, 1);
+  expect(detail.recordingSegments.where((line) => line.personId == 'p-maya').map((line) => line.id), ['s0']);
+  expect(outcome.outcome, isNull);
   await a.tap(find.byKey(const Key('speaker_labeling_done')));
+  expect(outcome.outcome, isNull);
+  expect(find.byType(SpeakerTagOutcomeCard), findsNothing);
+}
+
+/// A separately authorized voice tag is a fixture for the outcome card. Detail has no training
+/// action. Exercise its correction first, then drive the real polling and review UI independently.
+Future<void> _showVoiceTagOutcome(AuditRun a, SpeakerTagOutcomeController outcome) async {
+  await _tagFirstSpeakerAsMaya(a);
+  outcome.follow(personId: 'p-maya', personName: 'Maya Chen', linesLabeled: 1);
+  await a.settle();
 }
 
 /// The live page with one voice whose label was carried in from the previous conversation.
@@ -218,7 +233,7 @@ final speakerLabelScenarios = <AuditScenario>[
     id: 'speaker-labels-tag-outcome',
     title: 'After tagging: lines labeled, voice learned, earlier conversations',
     page: _transcript,
-    state: 'An unnamed speaker tagged as Maya; the server reports the voice learned and two earlier matches',
+    state: 'A separate voice tag for Maya; the server reports the voice learned and two earlier matches',
     run: (a) async {
       final outcome = SpeakerTagOutcomeController(
         fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen')),
@@ -226,10 +241,9 @@ final speakerLabelScenarios = <AuditScenario>[
         pollInterval: const Duration(seconds: 3),
       );
       await _pumpTranscript(a, _unnamedConversation('outcome'), outcome: outcome);
-      await _tagFirstSpeakerAsMaya(a);
+      await _showVoiceTagOutcome(a, outcome);
       expect(find.byKey(const Key('speaker_tag_outcome_voice_pending')), findsOneWidget);
-      await a.shot('Tag Speaker 1 as Maya Chen: the card says what the tag did while the voice is learned',
-          step: 'learning');
+      await a.shot('Voice tag for Maya Chen: the card shows the label while the voice is learned', step: 'learning');
 
       await a.tester.pump(const Duration(seconds: 3));
       await a.settle();
@@ -269,7 +283,7 @@ final speakerLabelScenarios = <AuditScenario>[
     id: 'speaker-labels-tag-outcome-more-speech',
     title: 'After tagging: voice not learned yet',
     page: _transcript,
-    state: 'An unnamed speaker tagged as Maya; the server reports too little clear speech',
+    state: 'A separate voice tag for Maya; the server reports too little clear speech',
     run: (a) async {
       final outcome = SpeakerTagOutcomeController(
         fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'needs_more_speech')),
@@ -277,9 +291,9 @@ final speakerLabelScenarios = <AuditScenario>[
         pollInterval: const Duration(milliseconds: 100),
       );
       await _pumpTranscript(a, _unnamedConversation('outcome-short'), outcome: outcome);
-      await _tagFirstSpeakerAsMaya(a);
+      await _showVoiceTagOutcome(a, outcome);
       expect(find.byKey(const Key('speaker_tag_outcome_voice_needs_more_speech')), findsOneWidget);
-      await a.shot('Tag a speaker with little clear speech: the card says why the voice was not learned');
+      await a.shot('The card explains that there was too little clear speech to learn the voice');
       outcome.dismiss();
     },
   ),
@@ -287,7 +301,7 @@ final speakerLabelScenarios = <AuditScenario>[
     id: 'speaker-labels-tag-outcome-cloud-off',
     title: 'After tagging: voice not learned because cloud audio is off',
     page: _transcript,
-    state: 'An unnamed speaker tagged as Maya; the server reports disabled; Remember voices is on, cloud audio off',
+    state: 'A separate voice tag for Maya; the server reports disabled; Remember voices is on, cloud audio off',
     run: (a) async {
       final outcome = SpeakerTagOutcomeController(
         fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'disabled')),
@@ -296,9 +310,9 @@ final speakerLabelScenarios = <AuditScenario>[
       );
       await _pumpTranscript(a, _unnamedConversation('outcome-cloud-off'),
           outcome: outcome, voice: {'cloudAudio': false});
-      await _tagFirstSpeakerAsMaya(a);
+      await _showVoiceTagOutcome(a, outcome);
       expect(find.byKey(const Key('voice_blocker_cloudAudioOff')), findsOneWidget);
-      await a.shot('Tag a speaker with cloud audio off: the card names cloud audio, not the Remember voices switch');
+      await a.shot('With cloud audio off, the card names cloud audio as the blocker');
       outcome.dismiss();
     },
   ),
@@ -306,7 +320,7 @@ final speakerLabelScenarios = <AuditScenario>[
     id: 'speaker-labels-tag-outcome-no-audio',
     title: 'After tagging: voice not learned although every setting is on now',
     page: _transcript,
-    state: 'An unnamed speaker tagged as Maya; the server reports disabled; every setting is on now',
+    state: 'A separate voice tag for Maya; the server reports disabled; every setting is on now',
     run: (a) async {
       final outcome = SpeakerTagOutcomeController(
         fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'disabled')),
@@ -314,9 +328,9 @@ final speakerLabelScenarios = <AuditScenario>[
         pollInterval: const Duration(milliseconds: 100),
       );
       await _pumpTranscript(a, _unnamedConversation('outcome-no-audio'), outcome: outcome, voice: const {});
-      await _tagFirstSpeakerAsMaya(a);
+      await _showVoiceTagOutcome(a, outcome);
       expect(find.byKey(const Key('voice_blocker_labelAgain')), findsOneWidget);
-      await a.shot('Tag a speaker whose label gave no voice sample: label them again, no switch to blame');
+      await a.shot('When a voice sample is missing, the card offers another label');
       outcome.dismiss();
     },
   ),

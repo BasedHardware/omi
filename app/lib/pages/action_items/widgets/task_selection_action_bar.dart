@@ -28,7 +28,10 @@ class TaskSelectionActionBar extends StatefulWidget {
 }
 
 class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with SingleTickerProviderStateMixin {
-  bool _exportInProgress = false;
+  Future<TaskIntegrationApp?>? _destinationRead;
+  bool _writing = false;
+  bool get _busy => _destinationRead != null || _writing;
+
   late final AnimationController _animationController;
   late final Animation<Offset> _slideAnimation;
 
@@ -54,7 +57,7 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       builder: (context, provider, _) {
         final isActive = provider.isSelectionMode;
         final taskCount = provider.selectedCount;
-        final canExport = taskCount > 0 && !_exportInProgress;
+        final canExport = taskCount > 0 && !_busy;
 
         if (isActive) {
           _animationController.forward();
@@ -82,10 +85,13 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
                     children: [
                       OmiButton.tertiary(
                         label: context.l10n.cancel,
-                        onPressed: _exportInProgress
+                        onPressed: _writing
                             ? null
                             : () {
+                                if (_writing) return;
                                 OmiHaptics.light();
+                                // A late lookup must not export a new selection, even of the same tasks.
+                                _destinationRead = null;
                                 provider.endSelection();
                               },
                       ),
@@ -121,15 +127,19 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
   }
 
   Future<void> _handleExport(BuildContext context, ActionItemsProvider provider) async {
-    if (_exportInProgress) return;
-    setState(() => _exportInProgress = true);
+    if (_busy) return;
     OmiHaptics.light();
     final selection = provider.selectedItems;
     final ids = Set<String>.of(selection);
+    final integrations = context.read<TaskIntegrationProvider>();
+    final read = integrations.resolveExportTarget();
+    setState(() {
+      _destinationRead = read;
+    });
     try {
-      final integrations = Provider.of<TaskIntegrationProvider>(context, listen: false);
-      final target = await integrations.resolveExportTarget();
+      final target = await read;
       if (!context.mounted ||
+          !identical(read, _destinationRead) ||
           !provider.isSelectionMode ||
           !identical(selection, provider.selectedItems) ||
           !setEquals(ids, provider.selectedItems)) {
@@ -150,20 +160,25 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
         );
         return;
       }
+      setState(() => _writing = true);
       await provider.bulkExportSelected(context, target);
     } finally {
-      if (mounted) setState(() => _exportInProgress = false);
+      if (mounted && identical(read, _destinationRead)) {
+        setState(() {
+          _destinationRead = null;
+          _writing = false;
+        });
+      }
     }
   }
 
-  /// Bulk delete cannot be undone: confirm every time (docs/ux-contract.md §4).
   Future<void> _move(ActionItemsProvider provider) async {
     final current = provider.projectSession();
     final tasks = provider.actionItems.where((t) => provider.selectedItems.contains(t.id)).toList();
     if (tasks.isEmpty) return;
     final choice = await showTaskProjects(context, tasks: tasks);
     if (!mounted || choice == null || !current()) return;
-    setState(() => _exportInProgress = true);
+    setState(() => _writing = true);
     final failed = <String>[];
     for (final task in tasks) {
       if (!current()) break;
@@ -171,7 +186,7 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       if (!await provider.moveToProject(task.id, choice.id, current: current)) failed.add(task.id);
     }
     if (!mounted) return;
-    setState(() => _exportInProgress = false);
+    setState(() => _writing = false);
     if (!current()) return;
     if (failed.isEmpty) {
       provider.endSelection();
@@ -184,6 +199,7 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
     }
   }
 
+  /// Bulk delete cannot be undone: confirm every time (docs/ux-contract.md §4).
   Future<void> _handleDelete(BuildContext context, ActionItemsProvider provider, int taskCount) async {
     OmiHaptics.light();
     final l10n = context.l10n;

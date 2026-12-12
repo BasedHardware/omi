@@ -730,8 +730,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                   !provider.isSearching &&
                   _dueFilter == null &&
                   _emptyActionsFloat(provider))
-                // Floats, so the centred empty state stays level with Home's.
-                PositionedDirectional(top: OmiSpacing.xxs, end: 0, child: _buildEmptyActions()),
+                // Float to align with Home, and keep the tab animation from repainting these controls.
+                PositionedDirectional(top: OmiSpacing.xxs, end: 0, child: RepaintBoundary(child: _buildEmptyActions())),
               // Selection-mode action bar is mounted at the home page's outer
               // Stack so it paints above the BottomNavBar (mirrors the
               // conversations merge bar). Don't mount it here.
