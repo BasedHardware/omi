@@ -1,3 +1,5 @@
+// Manage task projects and pick a destination without changing the underlying task draft.
+// New projects start with one real task and retain that task across a failed project write.
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -220,6 +222,21 @@ class _ProjectsState extends State<_Projects> {
             );
           }
 
+          Widget noProject() => ListTile(
+                contentPadding: EdgeInsets.zero,
+                minLeadingWidth: 24,
+                horizontalTitleGap: OmiSpacing.sm,
+                leading: Icon(Icons.folder_off_outlined, size: 22, color: OmiColors.textSecondary),
+                title: Text(l.tasksNoProject, style: OmiType.callout),
+                trailing: hasCommonChoice && currentProject == null ? const Icon(Icons.check_rounded) : null,
+                onTap: busy != null
+                    ? null
+                    : () => Navigator.pop<ProjectChoice>(context, (id: null, anchor: null, draftName: null)),
+              );
+          Widget archivedLabel() => Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.sm),
+                child: Text(l.taskProjectArchived, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+              );
           if (empty) {
             return SingleChildScrollView(
                 child: OmiEmptyState(
@@ -243,36 +260,28 @@ class _ProjectsState extends State<_Projects> {
                       placeholder: l.search,
                       onChanged: (s) => setState(() => query = s.trim().toLowerCase()))),
             Flexible(
-                child: CustomScrollView(
-                    shrinkWrap: true,
-                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                    slivers: [
-                  if (!managing)
-                    SliverToBoxAdapter(
-                        child: ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            minLeadingWidth: 24,
-                            horizontalTitleGap: OmiSpacing.sm,
-                            leading: Icon(Icons.folder_off_outlined, size: 22, color: OmiColors.textSecondary),
-                            title: Text(l.tasksNoProject, style: OmiType.callout),
-                            trailing:
-                                hasCommonChoice && currentProject == null ? const Icon(Icons.check_rounded) : null,
-                            onTap: busy != null
-                                ? null
-                                : () =>
-                                    Navigator.pop<ProjectChoice>(context, (id: null, anchor: null, draftName: null)))),
-                  if (query.isNotEmpty && projects.isEmpty && archived.isEmpty)
-                    SliverToBoxAdapter(child: OmiEmptyState(icon: Icons.search_off, title: l.noResultsFound)),
-                  SliverList.builder(itemCount: projects.length, itemBuilder: (_, i) => projectRow(projects[i])),
-                  if (archived.isNotEmpty) ...[
-                    SliverToBoxAdapter(
-                        child: Padding(
-                            padding: const EdgeInsets.only(top: OmiSpacing.sm),
-                            child: Text(l.taskProjectArchived,
-                                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)))),
-                    SliverList.builder(itemCount: archived.length, itemBuilder: (_, i) => projectRow(archived[i])),
-                  ],
-                ])),
+                child: !showSearch
+                    ? SingleChildScrollView(
+                        child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                            if (!managing) noProject(),
+                            for (final project in projects) projectRow(project),
+                            if (archived.isNotEmpty) archivedLabel(),
+                            for (final project in archived) projectRow(project),
+                          ]))
+                    : CustomScrollView(keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, slivers: [
+                        if (!managing) SliverToBoxAdapter(child: noProject()),
+                        if (query.isNotEmpty && projects.isEmpty && archived.isEmpty)
+                          SliverToBoxAdapter(child: OmiEmptyState(icon: Icons.search_off, title: l.noResultsFound)),
+                        SliverList.builder(itemCount: projects.length, itemBuilder: (_, i) => projectRow(projects[i])),
+                        if (archived.isNotEmpty) ...[
+                          SliverToBoxAdapter(child: archivedLabel()),
+                          SliverList.builder(
+                              itemCount: archived.length, itemBuilder: (_, i) => projectRow(archived[i])),
+                        ],
+                      ])),
             if (!managing)
               Row(children: [
                 if (canCreate)
@@ -546,7 +555,6 @@ class _FirstTaskListState extends State<_FirstTaskList> {
           child: rows.isEmpty
               ? SingleChildScrollView(child: OmiEmptyState(icon: Icons.search_off, title: l.noResultsFound))
               : ListView.separated(
-                  shrinkWrap: true,
                   keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   itemCount: rows.length,
                   separatorBuilder: (_, __) => Divider(height: 1, color: OmiColors.border),

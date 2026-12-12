@@ -1,3 +1,5 @@
+// Exercise real task and project controls with fictional data in the mobile Home shell.
+// Set OMI_RENDER_OUTPUT to capture a visual review without connecting an account.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -7,7 +9,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
-import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -212,7 +213,7 @@ void main() {
     p.selectItem('task-0');
     p.selectItem('task-1');
     await shot(t, '12-selection');
-    showTaskProjects(ctx, tasks: p.actionItems.take(2).toList());
+    await t.tap(find.byIcon(Icons.drive_file_move_outline));
     await shot(t, '13-bulk');
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     await t.binding.handlePopRoute();

@@ -109,6 +109,9 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
     final visible = query.isEmpty ? ordered : ordered.where((p) => p.name.toLowerCase().contains(query)).toList();
     final problem = _newNameProblem(people);
     final newName = _name.text.trim();
+    Widget quote(int index) =>
+        Text(preview[index].text, style: OmiType.callout, key: ValueKey('speaker_preview_${preview[index].id}'));
+    Widget divider() => Divider(color: OmiColors.border, height: OmiSpacing.md);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: OmiSpacing.md),
@@ -123,14 +126,18 @@ class _SpeakerQuickPickerState extends State<SpeakerQuickPicker> {
             constraints: const BoxConstraints(maxHeight: 160),
             padding: const EdgeInsets.all(OmiSpacing.sm),
             decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-            child: ListView.separated(
-              primary: false,
-              shrinkWrap: true,
-              itemCount: preview.length,
-              separatorBuilder: (_, __) => Divider(color: OmiColors.border, height: OmiSpacing.md),
-              itemBuilder: (context, index) => Text(preview[index].text,
-                  style: OmiType.callout, key: ValueKey('speaker_preview_${preview[index].id}')),
-            ),
+            child: preview.length <= 3
+                ? SingleChildScrollView(
+                    primary: false,
+                    child:
+                        Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                      for (var i = 0; i < preview.length; i++) ...[if (i > 0) divider(), quote(i)],
+                    ]))
+                : ListView.separated(
+                    primary: false,
+                    itemCount: preview.length,
+                    separatorBuilder: (_, __) => divider(),
+                    itemBuilder: (_, index) => quote(index)),
           ),
           const SizedBox(height: OmiSpacing.xs),
           if (widget.others.isNotEmpty)
