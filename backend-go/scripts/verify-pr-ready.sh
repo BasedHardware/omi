@@ -31,14 +31,6 @@ production_deps() {
     [[ -n $bins ]] || { echo "No commands found" >&2; return 1; }
     while read -r bin deps; do
         [[ " $deps " == *" testing "* ]] || continue
-        # Shrink only: queue.GuardedForTest imports testing until #28180.
-        case "${bin#github.com/BasedHardware/omi/backend-go/cmd/}" in
-            batchreplayd|batchshadowd|jobd|maintd|workerd)
-                if [[ " $deps " == *" github.com/BasedHardware/omi/backend-go/internal/queue "* ]]; then
-                    echo "Known queue dependency: $bin"
-                    continue
-                fi ;;
-        esac
         echo "$bin depends on testing" >&2
         failed=1
     done <<<"$bins"
@@ -55,7 +47,8 @@ docker_context() {
 }
 
 ci_race() {
-    REDIS_TEST_ADDR="" TEST_REDIS_REQUIRED="" ./scripts/with-firestore.sh go test -race -count=1 ./...
+    REDIS_TEST_ADDR="" TEST_REDIS_REQUIRED="" TEST_FIRESTORE_REQUIRED=1 \
+        ./scripts/with-postgres.sh ./scripts/with-firestore.sh go test -race -count=1 ./...
 }
 
 live_race() (
