@@ -298,18 +298,30 @@ class FirestoreFolders:
         digest = port_mutation_digest('folders', 'reorder', folder_ids)
         if read_port_mutation(self.owner, self.transaction, mutation_id, digest) is not None:
             return True
-        writer = self.transaction if self.transaction is not None else self.client.batch()
-        for i, folder_id in enumerate(folder_ids):
-            writer.update(
-                self.ref.document(folder_id),
-                {
-                    'order': i,
-                    'updated_at': datetime.now(timezone.utc),
-                    'revision': firestore.Increment(2),
-                },
-            )
-        if self.transaction is None:
-            writer.commit()
+        if self.transaction is not None:
+            for i, folder_id in enumerate(folder_ids):
+                self.transaction.update(
+                    self.ref.document(folder_id),
+                    {
+                        'order': i,
+                        'updated_at': datetime.now(timezone.utc),
+                        'revision': firestore.Increment(2),
+                    },
+                )
+        elif folder_ids:
+            batch_size = 450
+            for start in range(0, len(folder_ids), batch_size):
+                batch = self.client.batch()
+                for offset, folder_id in enumerate(folder_ids[start : start + batch_size]):
+                    batch.update(
+                        self.ref.document(folder_id),
+                        {
+                            'order': start + offset,
+                            'updated_at': datetime.now(timezone.utc),
+                            'revision': firestore.Increment(2),
+                        },
+                    )
+                batch.commit()
         write_port_mutation(self.owner, self.transaction, mutation_id, digest, 'folders', '')
         return True
 
