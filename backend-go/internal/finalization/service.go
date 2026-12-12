@@ -222,7 +222,7 @@ func (s *Service) beginWork(ctx context.Context, run guardedRun, claim Claim) (T
 	}
 	var snapshot Conversation
 	var reconcile bool
-	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+	err := s.guardBegin(ctx, run, claim, func(ctx context.Context, g queue.Guarded) error {
 		var err error
 		snapshot, reconcile, err = source.BeginSync(ctx, g, claim)
 		return err
@@ -237,19 +237,25 @@ func (s *Service) beginWork(ctx context.Context, run guardedRun, claim Claim) (T
 	return TerminalPending, snapshot, validateSource(claim, snapshot)
 }
 
-func (s *Service) begin(ctx context.Context, run guardedRun, claim Claim) (TerminalState, error) {
-	var reconcile bool
+// guardBegin settles prior receipts before either begin path can fence a
+// stale or discarded revision. Initializing claims do not own it yet.
+func (s *Service) guardBegin(ctx context.Context, run guardedRun, claim Claim, begin func(context.Context, queue.Guarded) error) error {
 	job := run.Job()
 	replay := claim.Reconcile || job.Attempts > 1 || job.BudgetRequeues > 0 || job.Reason != nil
-	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-		// A merge, lock or discard can make Begin fence the revision before
-		// fanout. Settle only prior receipts under the new guard first.
-		if replay && !claim.Initializing && !s.usesServingNotes(claim) {
+	return run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+		if replay && !claim.Initializing {
 			event := IntegrationEvent{ConversationID: claim.Intent.Ref.ID, Revision: claim.Intent.Revision}
 			if _, err := s.Integrations.Deliver(ctx, g, event, nil, DeliveryBudget{}); err != nil {
 				return err
 			}
 		}
+		return begin(ctx, g)
+	})
+}
+
+func (s *Service) begin(ctx context.Context, run guardedRun, claim Claim) (TerminalState, error) {
+	var reconcile bool
+	err := s.guardBegin(ctx, run, claim, func(ctx context.Context, g queue.Guarded) error {
 		var err error
 		reconcile, err = s.Lifecycle.Begin(ctx, g, claim)
 		return err

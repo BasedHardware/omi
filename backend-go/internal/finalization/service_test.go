@@ -1,6 +1,7 @@
 package finalization
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -298,5 +299,38 @@ func TestPendingUsageRecoveredBeforeStaleFence(t *testing.T) {
 	defer p.mu.Unlock()
 	if p.pendingUsage || p.deliveries != 1 {
 		t.Fatalf("pending=%v sends=%d", p.pendingUsage, p.deliveries)
+	}
+}
+
+type staleSyncDocuments struct{ *fakePorts }
+
+func (p staleSyncDocuments) BeginSync(_ context.Context, _ queue.Guarded, _ Claim) (Conversation, bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deliveries == 0 {
+		p.deliveries++
+		p.pendingUsage = true
+		return Conversation{}, false, queue.Classify(errors.New("bookkeeping interrupted"), queue.Retry(CauseStore, 0))
+	}
+	return Conversation{}, false, ErrStale
+}
+
+func TestServingSyncRecoversPendingUsageBeforeStaleFence(t *testing.T) {
+	t.Parallel()
+	p, req := fixture()
+	s, h := setup(t, p, queuetest.Policy())
+	s.Documents = staleSyncDocuments{p}
+	s.NotesPrompt = notesPromptStub{}
+	intent := Intent{Ref: req.Ref, JobID: JobID(req.Ref, 1), Revision: 1, Trigger: rules.SyncUpdate}
+	p.intent = intent
+	if _, err := s.Dispatch(t.Context(), intent); err != nil {
+		t.Fatal(err)
+	}
+	h.Start(map[string]queue.Handler{Kind: s})
+	settled(t, h, intent, queue.TerminalFenced)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pendingUsage || p.deliveries != 1 || !p.fenced {
+		t.Fatalf("pending=%v sends=%d fenced=%v", p.pendingUsage, p.deliveries, p.fenced)
 	}
 }

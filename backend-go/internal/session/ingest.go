@@ -48,14 +48,14 @@ type UploadDetails struct {
 	Kind         Kind
 	RecordRanges []RecordRange
 	Finish       *Finish
-	// Keys is the complete manifest when an upload arrives in several requests.
+	// Keys lists the complete upload, including single-request native records.
 	Keys []IdempotencyKey
 }
 
 // ValidManifest keeps multipart receipts external-only. Staged parts carry
 // no record evidence, so a later request cannot supply it on their behalf.
 func (d UploadDetails) ValidManifest() bool {
-	if d.ContentID == "" && len(d.Keys) == 0 {
+	if d.ContentID == "" {
 		return true
 	}
 	kind, _ := d.Kind.Normalize()
@@ -87,6 +87,14 @@ func (s Intake) AdmitUpload(ctx context.Context, uid string, input []Audio, deta
 	chunks, keys, err := prepareUpload(uid, input, details.Keys)
 	if err != nil {
 		return UploadReceipt{}, err
+	}
+	// Records must arrive in one request. A manifest cannot name missing chunks.
+	if details.Kind != "" && details.Kind != ExternalUpload {
+		for _, key := range details.Keys {
+			if !slices.ContainsFunc(chunks, func(c Chunk) bool { return c.Key == key }) {
+				return UploadReceipt{}, ErrInvalid
+			}
+		}
 	}
 	handle := uploadHandle(keys)
 	receipt := UploadReceipt{Handle: handle}

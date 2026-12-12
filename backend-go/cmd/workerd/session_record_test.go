@@ -224,6 +224,29 @@ func TestSessionAdmissionRefusesRecordKindsWhileOffAndKeepsExternalUploads(t *te
 	}
 }
 
+func TestPythonNativeRecordAdmission(t *testing.T) {
+	b := openRecordBench(t, true)
+	audio := speechSessionWAV(1)
+	key := session.Key("owner", recordCapture, sha256.Sum256(audio))
+	// Keep the field names independent of the Go wire tags, as in go_session.Upload.submit.
+	body, err := json.Marshal(map[string]any{
+		"version": 1, "total_files": 1, "lane": "fresh", "chunk_keys": []string{string(key)}, "kind": "native_record",
+		"record_ranges": []map[string]any{{"start": recordCapture, "end": recordCapture + 60, "revision": 1}},
+		"finish":        map[string]any{"job_id": "job", "revision": 1, "upload_revision": 1, "sealed_at": recordCapture + 60},
+		"chunks": []map[string]any{{"wav": audio, "capture_at": recordCapture, "route": "gpu",
+			"meta": map[string]any{"engine_epoch": 1, "conversation_id": "recording"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	b.edge.admit(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, bytes.NewReader(body)), sessionOwnerProof{uid: "owner"})
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"disposition":"accepted"`) ||
+		b.count("SELECT count(*) FROM sessions WHERE kind='native_record' AND target_conversation_id='recording'") != 1 {
+		t.Fatalf("native record admission: %d %s", response.Code, response.Body)
+	}
+}
+
 func TestRecordManifestRefusedBeforeStaging(t *testing.T) {
 	b := openRecordBench(t, true)
 	objects := &memoryObjects{}
@@ -238,6 +261,18 @@ func TestRecordManifestRefusedBeforeStaging(t *testing.T) {
 		wire.ContentID = id
 		if code := b.post("owner", wire); code != http.StatusUnprocessableEntity {
 			t.Fatalf("record manifest returned %d", code)
+		}
+	}
+	wire.Keys = []session.IdempotencyKey{key}
+	for _, record := range []sessionRecordWire{
+		wire.sessionRecordWire,
+		{Kind: session.ExternalUpload, RecordRanges: wire.RecordRanges},
+		{Kind: session.ExternalUpload, Finish: wire.Finish},
+		{Kind: session.WAL, RecordRanges: wire.RecordRanges},
+	} {
+		wire.sessionRecordWire = record
+		if code := b.post("owner", wire); code != http.StatusUnprocessableEntity {
+			t.Fatalf("multipart record evidence returned %d", code)
 		}
 	}
 	if objects.creates != 0 || b.count("SELECT count(*) FROM session_external_parts") != 0 {

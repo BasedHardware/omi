@@ -115,8 +115,8 @@ func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/storage/v1/b/staging":
-			if r.URL.Query().Get("fields") != "lifecycle" {
-				t.Error("expected only lifecycle metadata")
+			if r.URL.Query().Get("fields") != "lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold" {
+				t.Error("expected lifecycle and retention metadata")
 			}
 			if _, err := io.WriteString(w, lifecycle); err != nil {
 				t.Error(err)
@@ -144,6 +144,30 @@ func fakeGCS(t *testing.T, listStatus int, granted []string, lifecycle string) *
 }
 
 const stagingLifecycle = `{"lifecycle":{"rule":[{"action":{"type":"Delete"},"condition":{"age":7,"matchesPrefix":["batch-pipeline/ns/session-staging/"]}}]}}`
+
+func TestStagingRetention(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields string
+		valid        bool
+	}{
+		{"disabled", `"softDeletePolicy":{"retentionDurationSeconds":"0"},"retentionPolicy":{"retentionPeriod":"0","isLocked":false},"defaultEventBasedHold":false`, true},
+		{"soft delete", `"softDeletePolicy":{"retentionDurationSeconds":"604800"}`, false},
+		{"retention", `"retentionPolicy":{"retentionPeriod":"1"}`, false},
+		{"locked", `"retentionPolicy":{"isLocked":true}`, false},
+		{"hold", `"defaultEventBasedHold":true`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := fakeGCS(t, http.StatusOK, stagingPermissions, "{"+tc.fields+","+stagingLifecycle[1:])
+			err := probeStaging(t.Context(), "staging", "batch-pipeline/ns/session-staging/owners/",
+				option.WithEndpoint(server.URL+"/storage/v1/"), option.WithoutAuthentication(), option.WithHTTPClient(server.Client()))
+			if (tc.valid && err != nil) || (!tc.valid && !errors.Is(err, errProbeInvalid)) {
+				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+}
 
 func TestStagingRequiresSevenDayDeleteForAllVersions(t *testing.T) {
 	t.Parallel()

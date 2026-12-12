@@ -259,7 +259,7 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return errors.Join(errProbeCredentials, err)
 	}
-	return checkStagingLifecycle(ctx, client, service.BasePath+"b/"+url.PathEscape(bucket)+"?fields=lifecycle", strings.TrimSuffix(prefix, "owners/"))
+	return checkStagingLifecycle(ctx, client, service.BasePath+"b/"+url.PathEscape(bucket)+"?fields=lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold", strings.TrimSuffix(prefix, "owners/"))
 }
 
 // The generated GCS condition type loses the distinction between absent
@@ -282,7 +282,15 @@ func validateStagingLifecycle(resp *http.Response, prefix string) error {
 		return err
 	}
 	var bucket struct {
-		Lifecycle struct {
+		SoftDeletePolicy struct {
+			Duration json.Number `json:"retentionDurationSeconds"`
+		} `json:"softDeletePolicy"`
+		RetentionPolicy struct {
+			Period json.Number `json:"retentionPeriod"`
+			Locked bool        `json:"isLocked"`
+		} `json:"retentionPolicy"`
+		DefaultEventBasedHold bool `json:"defaultEventBasedHold"`
+		Lifecycle             struct {
 			Rules []struct {
 				Action    gcs.BucketLifecycleRuleAction `json:"action"`
 				Condition map[string]json.RawMessage    `json:"condition"`
@@ -291,6 +299,15 @@ func validateStagingLifecycle(resp *http.Response, prefix string) error {
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&bucket); err != nil {
 		return err
+	}
+	// GCS encodes durations as decimal strings. Only absent or zero is safe.
+	for _, duration := range []json.Number{bucket.SoftDeletePolicy.Duration, bucket.RetentionPolicy.Period} {
+		if duration != "" && duration != "0" {
+			return errProbeInvalid
+		}
+	}
+	if bucket.RetentionPolicy.Locked || bucket.DefaultEventBasedHold {
+		return errProbeInvalid
 	}
 	for _, rule := range bucket.Lifecycle.Rules {
 		var prefixes []string
