@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault(
@@ -278,10 +278,23 @@ conv.parse_exact_conversation_reference = MagicMock(return_value=None)
 conv.clamp_conversation_search_pagination = MagicMock(return_value=(1, 10))
 conv.conversation_matches_date_range = MagicMock(return_value=True)
 conv.is_listen_finalization_dispatch_enabled = MagicMock(return_value=False)
+conv.conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS = 2000
 
 from utils.conversations.search import parse_search_date_range as _real_parse_search_date_range  # noqa: E402
+from utils.other.list_budget import (  # noqa: E402
+    REQUEST_STARTED_MONOTONIC_STATE_KEY as _real_request_started_state_key,
+    ListReadBudgetExhausted as _real_list_read_budget_exhausted,
+    list_read_budget_for_request as _real_list_read_budget_for_request,
+    resolve_list_read_max_documents as _real_resolve_list_read_max_documents,
+)
 
 conv.parse_search_date_range = _real_parse_search_date_range
+# The route's timeout wrapper uses these typed budget symbols even though the
+# rest of this suite stubs the module to keep router imports lightweight.
+conv.list_read_budget_for_request = _real_list_read_budget_for_request
+conv.resolve_list_read_max_documents = _real_resolve_list_read_max_documents
+conv.REQUEST_STARTED_MONOTONIC_STATE_KEY = _real_request_started_state_key
+conv.ListReadBudgetExhausted = _real_list_read_budget_exhausted
 
 
 async def _inline_run_blocking(_executor, fn, *args, **kwargs):
@@ -415,7 +428,7 @@ def test_exact_reference_uses_owner_scoped_hydration_without_semantic_search():
 
     assert resp.status_code == 200
     assert [item['id'] for item in resp.json()['items']] == [conversation_id]
-    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True)
+    get_by_id.assert_called_once_with('test-uid', [conversation_id], include_discarded=True, read_budget=ANY)
     mock_search.assert_not_called()
 
 

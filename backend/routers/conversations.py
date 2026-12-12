@@ -10,6 +10,7 @@ from utils.generated_compute import require_generated_compute, generated_compute
 import asyncio
 import contextvars
 import hashlib
+import json
 import os
 import time
 from concurrent.futures import Future, wait
@@ -185,13 +186,17 @@ from services.conversation_frame_evidence import delete_conversation_and_frame_e
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
+    LIST_READ_SERIALIZATION_HEADROOM_SECONDS,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
+    REQUEST_STARTED_MONOTONIC_STATE_KEY,
     finish_list_budget,
     indexed_list_reads_enabled,
     list_read_budget_for_request,
+    resolve_list_read_max_documents,
     resolve_list_read_budget_seconds,
 )
+from utils.other.raise_site import raise_site_of, serialized_detail_bytes, tag_raise_site
 from utils.conversations.calendar_linking import (
     get_overlapping_calendar_event,
     write_conversation_link_to_calendar_event,
@@ -206,6 +211,11 @@ from utils.conversations import paid_lock_recovery
 import logging
 
 logger = logging.getLogger(__name__)
+
+CONVERSATION_SEARCH_READ_BUDGET_SECONDS = 5.75
+CONVERSATION_SEARCH_503_EVENT = 'conversation_search_503'
+CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
+CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
 
 from config.llm_spend import background_outline_flex_enabled, v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
@@ -3190,6 +3200,7 @@ async def _search_exact_conversation_reference(
     end_timestamp: Optional[int],
     *,
     read_budget: ListReadBudget | None = None,
+    candidates_only: bool = False,
 ) -> Dict[str, Any]:
     read_options = {"read_budget": read_budget} if read_budget is not None else {}
     exact_page, exact_per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
@@ -3201,7 +3212,7 @@ async def _search_exact_conversation_reference(
         include_discarded=bool(search_request.include_discarded),
         **read_options,
     )
-    if read_budget is None:
+    if not candidates_only:
         await run_blocking(db_executor, _heal_locked_conversations_if_eligible, uid, conversations)
         conversations = [conversation for conversation in conversations if not conversation.get('is_locked')]
     conversations = [
@@ -3212,7 +3223,7 @@ async def _search_exact_conversation_reference(
     ]
     if exact_page != 1:
         conversations = []
-    if read_budget is None:
+    if not candidates_only:
         conversations = [transcribing_hold.project(row) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
@@ -3230,6 +3241,7 @@ async def _browse_speaker_conversations(
     end_timestamp: Optional[int],
     request: Request | None,
     response: Response | None,
+    budget: ListReadBudget | None = None,
 ) -> Dict[str, Any]:
     # Browsing one speaker's conversations: Typesense cannot filter by speaker, so walk Firestore
     # (a post-filter over Typesense's first page only ever found the latest 20 conversations).
@@ -3237,9 +3249,10 @@ async def _browse_speaker_conversations(
     include_discarded = bool(search_request.include_discarded)
     start_dt = datetime.fromtimestamp(start_timestamp, tz=timezone.utc) if start_timestamp is not None else None
     end_dt = datetime.fromtimestamp(end_timestamp, tz=timezone.utc) if end_timestamp is not None else None
-    budget = await run_blocking(
-        db_executor, conversation_scan_db.conversation_scan_budget, request, route='speaker-browse'
-    )
+    if budget is None:
+        budget = await run_blocking(
+            db_executor, conversation_scan_db.conversation_scan_budget, request, route='speaker-browse'
+        )
     # Admit recoverable matches before the helper drops locked rows, but persist
     # only this response page, not skipped pages or the scan's lookahead.
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
@@ -3276,7 +3289,55 @@ async def search_conversations_endpoint(
     request: Request = None,  # type: ignore[assignment]
     response: Response = None,  # type: ignore[assignment]
 ):
-    return await _search_conversation_page(search_request, uid, request, response)
+    request_state = getattr(request, 'state', None)
+    started = getattr(request_state, REQUEST_STARTED_MONOTONIC_STATE_KEY, time.monotonic())
+    speaker_browse = bool(search_request.speaker_id and not (search_request.query or '').strip())
+    max_documents = None
+    if speaker_browse:
+        max_documents = min(
+            conversation_scan_db.CONVERSATION_SCAN_MAX_DOCUMENTS,
+            resolve_list_read_max_documents(owner_uid=uid),
+        )
+    budget = list_read_budget_for_request(
+        request,
+        route='conversation-search',
+        seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
+        max_documents=max_documents,
+    )
+    timeout_seconds = budget.remaining_seconds
+    if speaker_browse:
+        timeout_seconds += LIST_READ_SERIALIZATION_HEADROOM_SECONDS
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
+    except (TimeoutError, ListReadBudgetExhausted) as exc:
+        error = tag_raise_site(
+            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
+        )
+        _log_conversation_search_503(error, started)
+        raise error from exc
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            _log_conversation_search_503(exc, started)
+        raise
+
+
+def _log_conversation_search_503(error: HTTPException, started: float) -> None:
+    fields = {
+        'event': CONVERSATION_SEARCH_503_EVENT,
+        'route': '/v1/conversations/search',
+        'http_status': 503,
+        'raise_site': raise_site_of(error),
+        'body_bytes': serialized_detail_bytes(error.detail),
+        'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+    }
+    logger.warning(
+        '%s %s',
+        CONVERSATION_SEARCH_503_EVENT,
+        json.dumps(fields, sort_keys=True),
+        extra=fields,
+    )
 
 
 async def search_task_conversation_candidates(
@@ -3293,10 +3354,14 @@ async def _search_conversation_page(
     response: Response | None,
     *,
     candidate_budget: ListReadBudget | None = None,
+    request_budget: ListReadBudget | None = None,
 ) -> Dict[str, Any]:
     candidates_only = candidate_budget is not None
+    read_budget = candidate_budget or request_budget
     if search_request.speaker_id and search_request.speaker_id != 'user':
-        person = await run_blocking(db_executor, users_db.get_person, uid, search_request.speaker_id)
+        person = await run_blocking(
+            db_executor, users_db.get_person, uid, search_request.speaker_id, budget=read_budget
+        )
         if person is None:
             raise HTTPException(status_code=404, detail="Speaker not found")
 
@@ -3313,12 +3378,13 @@ async def _search_conversation_page(
             uid,
             start_timestamp,
             end_timestamp,
-            read_budget=candidate_budget,
+            read_budget=read_budget,
+            candidates_only=candidates_only,
         )
 
     if not candidates_only and search_request.speaker_id and not (search_request.query or '').strip():
         return await _browse_speaker_conversations(
-            search_request, uid, start_timestamp, end_timestamp, request, response
+            search_request, uid, start_timestamp, end_timestamp, request, response, budget=read_budget
         )
 
     effective_page, effective_per_page = clamp_conversation_search_pagination(
@@ -3338,6 +3404,7 @@ async def _search_conversation_page(
             end_date=end_timestamp,
             speaker_id=search_request.speaker_id,
             include_locked=True,
+            read_budget=read_budget,
         )
         return search_results
 
@@ -3348,6 +3415,7 @@ async def _search_conversation_page(
     merge_cap = effective_per_page
     if effective_page == 1 and (search_request.query or '').strip():
         merge_cap = min(effective_per_page * 2, 250)
+    typesense_unavailable = False
     try:
         async with asyncio.TaskGroup() as tg:
             tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
@@ -3362,11 +3430,17 @@ async def _search_conversation_page(
                             ends_at=end_timestamp,
                             search_transcript_chunks=vector_db.search_transcript_chunks,
                             embed_query=vector_db.embeddings.aembed_query,
+                            budget=read_budget,
                         )
                     )
                 )
     except* ConversationSearchUnavailableError:
-        raise HTTPException(status_code=503, detail="Search temporarily unavailable")
+        typesense_unavailable = True
+    if typesense_unavailable:
+        raise tag_raise_site(
+            HTTPException(status_code=503, detail='Search temporarily unavailable'),
+            CONVERSATION_SEARCH_503_RAISE_SITE,
+        )
     search_results = tasks[0].result()
     transcript_ids: List[str] = tasks[1].result() if len(tasks) > 1 else []
     typesense_ids = [item.get('id') for item in search_results.get('items', []) if item.get('id')]
@@ -3378,7 +3452,7 @@ async def _search_conversation_page(
         page=effective_page,
         per_page=merge_cap,
     )
-    read_options = {"read_budget": candidate_budget} if candidate_budget is not None else {}
+    read_options = {"read_budget": read_budget} if read_budget is not None else {}
     conversations = await run_blocking(
         db_executor,
         lambda: conversations_db.get_conversations_by_id_without_photos(
