@@ -67,6 +67,9 @@ class TrafficState:
 
 REVISION_TARGET = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION'
 RECOVERY_ANNOTATION = 'omi.me/holdback-recovery'
+# Cloud Run reports a move only once the receiving revision has its instances: the prod
+# `backend` 10 -> 50 step took 161 s (run 48925673026), so 90 s failed a healthy release.
+TRAFFIC_SETTLE_SECONDS = 600
 
 
 class CloudRunTraffic:
@@ -177,7 +180,7 @@ class CloudRunTraffic:
         self._wait_for(state, target, annotations.get(RECOVERY_ANNOTATION))
 
     def _wait_for(self, state, target, marker):
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + TRAFFIC_SETTLE_SECONDS
         while (remaining_seconds := deadline - time.monotonic()) > 0:
             live = self.read(timeout=min(15, remaining_seconds))
             current_marker = live.annotations.get(RECOVERY_ANNOTATION)
