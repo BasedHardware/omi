@@ -221,6 +221,7 @@ from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
+from utils.conversations.v3 import first_open as v3_first_open
 from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
@@ -1878,6 +1879,8 @@ def get_conversation_by_id(
     polling = request is not None and request.query_params.get('status_poll') == '1'
     explicit_open = request is not None and request.headers.get('X-Omi-Recording-Detail') == '1'
     may_enrich = not polling and (explicit_open or not conversation.get('idle_backlog'))
+    if explicit_open and not polling:
+        v3_first_open.note(uid, conversation)
     if may_enrich and conversation.get('deferred') and not conversation.get('processing_deferred'):
         conversation = _enrich_deferred_conversation(uid, conversation, include_discarded=include_discarded)
         if source is not None and conversation.get('source') != source:
@@ -3640,6 +3643,8 @@ async def conversation_summary_stream(
     reject_live_target(conversation)
     await run_blocking(db_executor, require_generated_compute, uid, 'conversation_v3_summary_open')
     detail_intent = request.headers.get('X-Omi-Recording-Detail') if request is not None else None
+    if detail_intent == '1':
+        v3_first_open.note(uid, conversation)
     first_open_gating = v3_summary_first_open_gating_enabled()
     promote_llm = detail_intent == '1' and (first_open_gating or background_outline_flex_enabled())
     allow_generation = not first_open_gating or detail_intent != '0'

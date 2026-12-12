@@ -9,9 +9,11 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/stream/listen/lep"
@@ -323,5 +325,157 @@ func TestAuthShadowCountsOnlyMarkedHandshakeDenials(t *testing.T) {
 				t.Fatalf("shadow comparisons=%v, marked=%t", total, tc.marked)
 			}
 		})
+	}
+}
+
+func TestCloseAcknowledgedAndRelayed(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		code            int
+		reason          string
+		pythonInitiates bool
+	}{
+		{name: "client", code: websocket.CloseNormalClosure, reason: "finished"},
+		{name: "client empty", code: websocket.CloseNoStatusReceived},
+		{name: "Python", code: websocket.CloseNormalClosure, reason: "finished", pythonInitiates: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			code, reason := tc.code, tc.reason
+			payload := websocket.FormatCloseMessage(code, reason)
+			received := make(chan error, 1)
+			server, _ := testRelay(t, func(w http.ResponseWriter, r *http.Request) {
+				conn, err := upgrade(w, r, "")
+				if err == nil {
+					defer closeQuietly(conn)
+					if tc.pythonInitiates {
+						err = conn.WriteMessage(websocket.CloseMessage, payload)
+					}
+					if err == nil {
+						_, _, err = conn.ReadMessage()
+					}
+				}
+				received <- err
+			}, 0)
+			client := dialRelay(t, server.URL+listenPath, nil)
+			if !tc.pythonInitiates {
+				send(t, client, websocket.CloseMessage, payload)
+			}
+			_, _, err := client.ReadMessage()
+			check := func(err error) {
+				t.Helper()
+				peer, ok := errors.AsType[*websocket.CloseError](err)
+				if !ok || peer.Code != code || peer.Text != reason {
+					t.Errorf("wanted %d %q, got %v", code, reason, err)
+				}
+			}
+			check(err)
+			select {
+			case err := <-received:
+				check(err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing relayed close")
+			}
+		})
+	}
+}
+
+func TestAuthShadowAfterAcceptedUpgrade(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrade(w, r, "")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer closeQuietly(conn)
+		<-release
+		if err := conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(1008, "Conversation was deleted")); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer backend.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	target, err := url.Parse(wsURL(backend.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, registry, err := newServer(config{upstream: *target, project: "test-project"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(s.listen))
+	defer server.Close()
+	client := dialRelay(t, server.URL+listenPath, nil)
+	defer closeQuietly(client)
+	deadline := time.Now().Add(3 * time.Second)
+	for shadowAcceptances(t, registry) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no shadow comparison while socket open")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := shadowAcceptances(t, registry); got != 1 {
+		t.Fatalf("open socket comparisons = %v", got)
+	}
+	close(release)
+	_, _, err = client.ReadMessage()
+	if !websocket.IsCloseError(err, 1008) {
+		t.Fatal(err)
+	}
+	s.sessions.Wait()
+	if got := shadowAcceptances(t, registry); got != 1 {
+		t.Fatalf("comparisons after policy close = %v", got)
+	}
+}
+
+func shadowAcceptances(t *testing.T, registry *prometheus.Registry) float64 {
+	t.Helper()
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total float64
+	for _, f := range families {
+		if f.GetName() == firebaseauth.ShadowMetric {
+			for _, m := range f.GetMetric() {
+				value := m.GetCounter().GetValue()
+				if value != 0 && m.GetLabel()[0].GetValue() != "edge_deny_python_allow" {
+					t.Fatalf("unexpected shadow result: %v", m)
+				}
+				total += value
+			}
+		}
+	}
+	return total
+}
+
+func TestShadowTimeoutBeforePython(t *testing.T) {
+	t.Parallel()
+	s, registry, err := newServer(config{project: "test-project"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		o := s.observeAuth(t.Context(), "", listenPath)
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		select {
+		case <-o.done:
+		default:
+			t.Fatal("observer still waiting for Python after timeout")
+		}
+		o.observe(0, firebaseauth.PythonAccepted)
+	})
+	if got := shadowAcceptances(t, registry); got != 0 {
+		t.Fatalf("late verdict counted %v comparisons", got)
 	}
 }

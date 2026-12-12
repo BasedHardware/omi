@@ -306,6 +306,18 @@
   ],
   "dynamic": [
     {
+      "site": "backend/utils/batch_pipeline/retention.py",
+      "expression": "f'{store.namespace}_artifacts'",
+      "collection_pattern": "batch_pipeline_*_artifacts",
+      "owner": "Goal: Pipeline (SCA-8085)",
+      "unit": "one result generation bind plus attachment, including Firestore transaction retries",
+      "reads_per_unit_budget": 6,
+      "reads_per_day_budget": 11400000,
+      "basis": "planning-bound",
+      "source": "SCA-8085 design. One bind point read in retention.py plus one receipt point read per attempt in batch_pipeline_staging.retire_attached_result. At 1.9M results/day, first attempts use 3.8M reads/day. One bind plus five attach attempts per result gives 11.4M gross reads/day before application redeliveries and unattached uploads. Measure both stages including retries, redeliveries and unattached uploads. The flag ships off and the combined activation budget is at most 10M added reads/day without Margin approval.",
+      "reviewed": "2026-12-10"
+    },
+    {
       "site": "backend/database/batch_engine_pin.py",
       "expression": "f'{store.namespace}_owners'",
       "collection_pattern": "batch_pipeline_*_owners",
@@ -323,11 +335,11 @@
       "collection_pattern": "batch_pipeline_*_owners",
       "unit": "one eligible first-cohort upload attempt, including retries",
       "reads_per_unit_budget": 1,
-      "reads_per_day_budget": 500,
-      "source": "SCA-4373, 2026-12-07 05:35 UTC ruling. admission_pin uses the shared owner_reference for one non-retrying point read per eligible attempt, and sync intake reuses the result. The separate first-cohort planning cap is 500 attempts per day including retries, for at most 500 incremental pin reads per day. Ordinary Python uploads and the empty dark cohort add zero pin reads. Before Step 0, verify attempt volume and the daily ceiling at the cohort eligibility check, before the lookup.",
+      "reads_per_day_budget": 20000,
+      "source": "SCA-4373, 2026-12-07 05:35 UTC ruling updated 2026-12-11 (David Zhang short-term unblock). admission_pin uses the shared owner_reference for one non-retrying point read per eligible attempt, and sync intake reuses the result. The first-cohort planning cap was raised from 500 to 20000 attempts per UTC day (max 20000 incremental pin reads/day, ~$0.012/day) because 500 attempts exhausted in 69 minutes on a live 29k-WAL backlog and locked out Python-pinned sync for 22.8 h/day. Ordinary Python uploads and the empty dark cohort add zero pin reads.",
       "owner": "Goal: Pipeline / SCA-4373",
       "basis": "planning-bound",
-      "reviewed": "2026-12-07"
+      "reviewed": "2026-12-11"
     },
     {
       "site": "backend/utils/sync/go_batch_status.py",
@@ -812,6 +824,54 @@
       "source": "Loopback Firestore SDK meter for 180000 frames, 60 full pages, no retries: 7386 reads and 1383 writes for the whole path. This is one shared envelope across all sites. The two empty outbox queries per two-minute recovery tick add 1440 reads per day per plane; erasure and recovery work are additional. Daily planning assumes 100 capture hours. See the pendant journal serving contract.",
       "reviewed": "2026-12-03",
       "writes_per_unit_budget": 1383
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 16401,
+      "reads_per_day_budget": 4723488,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census runs at most once per 300s (288 passes/day). due_rows runs one limit(16385) aggregate count (<= 17 billed reads) and aborts without streaming if count > 16384; otherwise streams at most 16384 projected ready job rows (<= 16401 reads/pass, <= 4,723,488 reads/day). Shares a 24,593 reads/pass (7,082,784 reads/day) combined envelope with the point-read sites below.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_queues'",
+      "collection_pattern": "batch_pipeline_*_queues",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "f'{view.namespace}_control'",
+      "collection_pattern": "batch_pipeline_*_control",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
+    },
+    {
+      "site": "backend/utils/batch_pipeline/claimable_ready.py",
+      "expression": "'pendant_journal_' + stage_name()",
+      "collection_pattern": "pendant_journal_*",
+      "owner": "Goal: Margin",
+      "unit": "one leader-only 300s shadow claimable-ready census pass",
+      "reads_per_unit_budget": 8192,
+      "reads_per_day_budget": 2359296,
+      "basis": "planning-bound",
+      "source": "backend/utils/batch_pipeline/claimable_ready.py: leader-only read-only shadow census shares a hard MAX_POINTS=8192 projected point-read cap per 300s pass (288 passes/day, <= 2,359,296 reads/day) across queue, control, pendant journal and privacy authority snapshots.",
+      "reviewed": "2026-12-11"
     }
   ],
   "exempt": [

@@ -17318,4 +17318,16 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Lūk, ko jūs iegūstat ar Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.';
+
+  @override
+  String get syncBackupChecking => 'Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tas izdzēsīs visus $count šī ieraksta audio failus.';
+  }
 }

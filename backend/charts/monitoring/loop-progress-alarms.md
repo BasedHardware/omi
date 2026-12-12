@@ -10,7 +10,7 @@ GPU-to-vendor overflow pump moved nothing from 14:50Z to 23:13Z and no rule fire
 | --- | --- | --- |
 | `omi-batch-overflow-pump-stalled` | No overflow move in 5m, at least 8 vendor slots free for all of those 5m, and the GPU ring holds 500+ deep or 300+ fresh admissible units; for 2m | page |
 | `omi-scan-loop-no-progress` | A loop's rows stayed in its scan or errored in the last 10m and its last progress is older than 10m; for 5m | agent |
-| `omi-scan-loop-pass-stale` | A loop's last completed pass is older than 30m; for 5m | agent |
+| `omi-scan-loop-pass-stale` | A pass timestamp is older than 30m or an expected Integration scan has no pass sample for 30m, pending 5m | agent |
 | `omi-error-loop-repeating` | One `(namespace, job, event, exception_type)` pair appears in at least 11 of the last 12 five-minute buckets; for 5m | agent |
 
 ## Overflow pump stall
@@ -42,6 +42,43 @@ Read the per-loop metrics from the shared guarded-scan helper (SCA-7909):
 exports them the rules have no data and stay OK. They cannot be backtested, so they start at agent tier.
 The helper also exports `omi_scan_loop_saturated_passes_total{loop}`: a paging pass that ended with due
 rows it did not read. No rule reads it yet; it is the signal a page-tier no-progress rule needs.
+
+### Missing pass samples
+
+The stale rule keeps the age check for reporting loops. For missing samples it checks each of
+`artifact_cleanup`, `staging_reaper`, `batch_lease_recovery` and `batch_retry_recovery` separately on
+Cloud Run `backend-integration`. Each runs during periodic maintenance even with no rows. A pass
+from another service or a different loop cannot satisfy that obligation. One fresh replica suffices.
+
+The missing branch requires both of these signals from Integration.
+
+- A recent `omi_batch_leader_lease_total{role="upload_coalescing_scan",outcome="attempt"}`
+  sample. The serving supervisor starts this independent sibling only with
+  `BATCH_PIPELINE_SERVING_ENABLED=true`. Even an empty upload scan attempts its strict lease.
+- A last-progress gauge sample on a supervisor instance within 10 minutes, and one from
+  Integration 30–40 minutes ago. GuardedScan initializes it before a first pass. This keeps
+  earlier releases, a rollback, and the first 30 minutes of rollout quiet.
+
+Each missing loop contributes 1801 to the existing >1800 threshold, preserving its `loop` label
+and five-minute pending period. This value flags absence and does not measure elapsed time.
+Check the revision, scrape and `event=scan_loop_pass` logs before restarting a driver. A loss of
+the entire supervisor or scrape, including the independent signals, is covered by
+`omi-scrape-backend-integration` (SCA-8627): a whole-namespace scrape outage is separate from a
+missing pass, and this rule cannot see it.
+Do not infer a schedule from imports or from past activity. The overflow pump can skip a scan
+when disabled or out of slots, and optional workers and Scheduler jobs have separate controls.
+The pump page still requires waiting work and spare capacity. Remove a loop from the query
+and the test roster before making it optional. Add a loop only with a verified periodic driver,
+an enablement signal and a replay at its slowest supported cadence.
+
+Replay with `PROMTOOL_BIN=/path/to/promtool bash test.sh tests/unit/test_loop_progress_alerts.py`
+from `backend/`. The fixture executes the exported query, threshold and pending period. After
+#27993 serves, Release should verify both signals and the four pass labels before provisioning
+through SCA-8568. Confirm the rule stays at agent tier with `omi-tier-silent` and check the
+individual alert instances in Grafana. Roll back only this change by restoring the prior query
+and annotations in both exports and reprovisioning.
+
+### No progress
 
 A replay of the no-progress condition on the pump's own pass log lines (stayed = scanned minus
 moved minus settled) fires 39% of the week: rows of privacy-blocked owners stay in the scan

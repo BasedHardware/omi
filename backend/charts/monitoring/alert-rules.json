@@ -32920,6 +32920,139 @@
     "record": null
   },
   {
+    "uid": "omi-batch-soniox-hours-warning",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Backend-sync",
+    "title": "Batch Soniox - over 900 audio-h/day",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "(sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill|backend-integration\",provider=\"soniox\"}[24h])) / 3600) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 900",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-11T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Batch Soniox exceeded 900 audio-hours in 24 hours (about $108 at $0.12/h)",
+      "threshold": "sum(increase(omi_batch_pipeline_vendor_attempt_audio_seconds_total{provider=soniox}[24h])) / 3600 > 900, for 5m",
+      "user_impact": "Spend warning only. No traffic is held or rerouted.",
+      "scope": "gmp-cloud-run omi_batch_pipeline_vendor_attempt_audio_seconds_total{provider=soniox} on the three sync services: every settled Soniox attempt in the batch provider-STT stage (any outcome), i.e. languages Parakeet cannot serve (Soniox first since table soniox-unsupported-1127), failover from Modulate, and English overflow while Modulate is down. Excludes live and legacy prerecorded Soniox.",
+      "verification": "Compare the 24-hour sum with the same UTC hours on previous weekdays. The separate 1,500-hour rule pages for runaway usage.",
+      "evaluated_bad": "Over 900 audio-hours, including expected growth or extra failover from Modulate",
+      "evaluated_good": "At most 900 audio-hours of Soniox batch audio in 24 hours",
+      "safe_next_action": "Compare vendor attempt hours by language_bucket and provider_reason with Modulate health and overflow. Check measured VAD coverage before estimating savings. No routing change is automatic.",
+      "dashboard_url": "https://monitor.omi.me/d/6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
+      "runbook": "backend/docs/runbooks/batch-vendor-routing-capacity.md"
+    },
+    "labels": {
+      "component": "sync",
+      "impact": "infrastructure",
+      "severity": "warning",
+      "instatus_component": "api",
+      "alert_identity": "omi-batch-soniox-hours-warning",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
     "uid": "omi-batch-privacy-erasure-dead-letter",
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
@@ -38427,7 +38560,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"})",
+          "expr": "(1801 * max by (loop) (absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"artifact_cleanup\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"staging_reaper\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_lease_recovery\"}[30m]) or absent_over_time(omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",loop=\"batch_retry_recovery\"}[30m])) and on () (max_over_time(omi_batch_leader_lease_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\",role=\"upload_coalescing_scan\",outcome=\"attempt\"}[10m]) and on (instance) max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m])) and on () max_over_time(omi_scan_loop_last_progress_timestamp_seconds{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[10m] offset 30m)) or on (loop) (time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds{project_id=\"based-hardware\"}))",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -38526,12 +38659,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A bounded scan loop that exports its last-pass time has not completed a pass for 30 minutes",
-      "threshold": "time() - max by (loop) (omi_scan_loop_last_pass_timestamp_seconds) > 1800, for 5m",
-      "user_impact": "The loop's work is not being attempted at all; what it owns (overflow, cleanup, redrives) accumulates.",
-      "scope": "gmp-cloud-run: loops exporting the SCA-7909 last-pass gauge. A loop whose every exporter is gone drops out of the query (the series goes stale) and does not fire; this catches a live process whose loop stopped.",
-      "verification": "Not backtested: the gauge is new (SCA-7909). Check the scheduler or maintenance tick that drives the loop, and the service's recent deploys. 1800 s assumes each loop passes at least every 10 minutes; a slower loop needs its own threshold before promotion.",
-      "safe_next_action": "Restore the loop's driver (scheduler job, maintenance tick, leader lease). Do not mute.",
+      "summary": "A bounded scan has a stale pass timestamp or an expected Integration scan has stopped reporting",
+      "threshold": "Last pass age > 1800s or no samples for an expected Integration loop for 30m, pending 5m. The missing branch returns 1801 to signal absence.",
+      "user_impact": "Cleanup or recovery may be falling behind. Missing telemetry can also mean a scrape failure.",
+      "scope": "Existing pass gauges across the project. Missing samples are checked per loop only for artifact cleanup, staging reaping, lease recovery and retry recovery on backend-integration.",
+      "verification": "Check event=scan_loop_pass by loop, Integration revision and GMP scrape health. Verify the serving supervisor and its maintenance lease before treating silence as a stalled worker.",
+      "safe_next_action": "Restore the failed scrape or loop driver. Check intentional pauses and deployment status first.",
       "dashboard_url": "https://monitor.omi.me/d/5be48038-a72b-4938-99ed-7a8747655294",
       "runbook": "backend/charts/monitoring/loop-progress-alarms.md"
     },
@@ -38706,6 +38839,222 @@
         "alertname"
       ],
       "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-scrape-backend-integration",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Scrape health",
+    "title": "backend-integration GMP scrape has no live target while Cloud Run runs instances",
+    "condition": "F",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(absent_over_time(up{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[5m]) or (max(up{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}) < bool 1))",
+          "instant": true,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "timeSeriesList",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "beuxmaq8oxhq8e",
+        "model": {
+          "aliasBy": "instances",
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "instant": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "queryType": "timeSeriesList",
+          "range": true,
+          "refId": "B",
+          "timeSeriesList": {
+            "alignmentPeriod": "300s",
+            "crossSeriesReducer": "REDUCE_MAX",
+            "filters": [
+              "metric.type",
+              "=",
+              "run.googleapis.com/container/instance_count",
+              "AND",
+              "resource.label.service_name",
+              "=",
+              "backend-integration"
+            ],
+            "groupBys": [],
+            "perSeriesAligner": "ALIGN_MAX",
+            "preprocessor": "none",
+            "projectName": "based-hardware",
+            "view": "FULL"
+          }
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "C",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$C > 0 && $D > 0",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "refId": "E",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "F",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "F"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "E",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "F",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-12T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "__dashboardUid__": "omi-resilience-fallbacks",
+      "__panelId__": "6",
+      "summary": "backend-integration has had no live GMP scrape target for 5m while Cloud Run reported running instances; Integration telemetry is blind, which is not the same as stalled work",
+      "threshold": "max(absent_over_time(up{namespace=\"backend-integration\"}[5m]) or (max(up{namespace=\"backend-integration\"}) < bool 1)), AND Cloud Monitoring run.googleapis.com/container/instance_count{service_name=\"backend-integration\"} > 0, both sustained 5m. Detection is about 11 minutes after the last sample; with this rule's 1m group wait the first routed notification stays inside the 15-minute budget (SCA-8627 F1).",
+      "user_impact": "Integration scan, overflow-pump and enrichment alerts stop reading real data, and a stalled scan looks exactly like a healthy one. This is not confirmed user impact by itself.",
+      "scope": "gmp-cloud-run job omi-cloud-run-application-metrics, namespace backend-integration only. The expectation that the service should be scraped comes from Cloud Monitoring container instance_count for backend-integration, which Cloud Run reports independently of the sidecar scrape. Zero instances (scale to zero, a disabled or deleted service) leave the independent signal empty or zero and this rule quiet. The project-wide max(up) canary in datasource-health.json stays green on another service and cannot replace this.",
+      "verification": "Read up{namespace=\"backend-integration\"} on the gmp-cloud-run datasource and the Cloud Run service instance count and serving revision in the console. Another Cloud Run service keeping the project-wide max(up) at 1 is not evidence Integration is scraped; compare the namespace label and the revision. After provisioning, confirm the condition reads 0 (not NoData) while Integration is healthy: that proves the Cloud Monitoring gate and the GMP query join. Absence implies both the scrape sample and the SCA-7910 supervisor signals are gone, so the missing-pass rule cannot fire. GMP replay 2026-12-12 over 6h: 361 one-minute points, no absence and no down. Promtool replay: firing 11m after the last sample; the 1m rule group wait keeps the first notification within 15m.",
+      "safe_next_action": "Inspect the Integration sidecar, its RunMonitoring attachment and the latest revision rollout; a service at zero instances is not this alert and needs no action. Restore the scrape through the documented Cloud Run and GMP deployment path. Do not mute, and do not read silence as a stopped loop.",
+      "runbook": "backend/charts/monitoring/README.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "observability",
+      "alert_identity": "omi-scrape-backend-integration",
+      "component": "observability",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "1m",
       "group_interval": "1h",
       "repeat_interval": "24h",
       "mute_time_intervals": [

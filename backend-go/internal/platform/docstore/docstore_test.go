@@ -77,6 +77,36 @@ func TestFencedWritesForAnOwnerWhoIsNotBeingDeleted(t *testing.T) {
 	}
 }
 
+func TestFencedCommitTimeReturnsTheDocumentVersionAndRefusesDeletion(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	const owner = "commit-time"
+	const path = "users/" + owner + "/notes/n1"
+	doc := ref(t, "users", owner, "notes", "n1")
+	live := &alive{tenant: owner}
+	commit, err := b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Create(doc, note{Text: "kept"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.Raw.Doc(path).Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commit.IsZero() || !commit.Equal(snapshot.UpdateTime) {
+		t.Fatalf("commit %v, document update time %v", commit, snapshot.UpdateTime)
+	}
+
+	b.Mark(t, owner, map[string]any{"wipe_status": "pending_deletion"})
+	commit, err = b.Store.FencedCommitTime(t.Context(), live, owner, func(tx *docstore.Tx) error {
+		return tx.Delete(doc)
+	})
+	if !errors.Is(err, docstore.ErrOwnerDeleting) || !commit.IsZero() || !b.Exists(t, path) {
+		t.Fatalf("deletion fence returned time %v and error %v, want zero time and ErrOwnerDeleting with the document preserved", commit, err)
+	}
+}
+
 func TestFencedRefusesAnOwnerWithADeletionMarker(t *testing.T) {
 	t.Parallel()
 	b := open(t)

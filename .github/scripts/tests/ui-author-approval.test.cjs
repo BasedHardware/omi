@@ -550,27 +550,30 @@ function stackFixture() {
   f.p.base = {ref:'lane/firestore',sha:'b'.repeat(40)};
   f.context.payload = {issue:{number:1,pull_request:{}}};
   const main = 'c'.repeat(40);
-  f.github.rest.git = {getRef:async ({ref}) => {
-    assert.equal(ref,'heads/main');
-    return {data:{object:{sha:main}}};
-  }};
+  // A stack is judged against its own lane base; main is never read.
+  f.github.rest.git = {getRef:async () => assert.fail('a stack does not compare with main')};
   return {...f,main,headSha:f.p.head.sha};
 }
-test('stacked non-UI PR clears approval using the immutable diff against main', async () => {
+// #28081: an 11-line backend fix stacked on lane/retire-stale-referrals was asked
+// for UI approval because the lane's own UI (#28079) was charged to it.
+test('a stacked backend-only PR clears approval even when its lane carries UI', async () => {
   const f = stackFixture();
   f.github.rest.repos.compareCommitsWithBasehead = async args => {
     f.calls.push(args);
-    return {data:{files:[{filename:'backend/router.py'}],commits:[],total_commits:0}};
+    const files = args.basehead.startsWith(`${f.p.base.sha}...`) ? [{filename:'backend/router.py'}]
+      : [{filename:'backend/router.py'}, ...ui];
+    return {data:{files,commits:[],total_commits:0}};
   };
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
-  assert.equal(f.calls[0].basehead,`${f.main}...${f.headSha}`);
+  assert.equal(f.statuses.at(-1).description,'UI approval satisfied or not required for stacked PR compared with its base');
+  assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${f.headSha}`]);
   assert.equal(f.comments[1].length,0);
 });
-test('stacked UI inherited from the lane still requires approval at the exact head', async () => {
+test('a stacked PR that adds UI to its lane requires approval at the exact head', async () => {
   const f = stackFixture();
   await run(f);
-  assert.equal(f.calls[0].basehead,`${f.main}...${f.headSha}`);
+  assert.equal(f.calls[0].basehead,`${f.p.base.sha}...${f.headSha}`);
   assert.equal(f.statuses.at(-1).state,'failure');
   f.comments[1].push(approve);
   await run(f);
@@ -592,29 +595,21 @@ test('same-head stacks require an approval on each affected PR', async () => {
   f.comments[2] = [];
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
-  assert.equal(f.calls.length,1);
+  assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${f.headSha}`,`${'e'.repeat(40)}...${f.headSha}`]);
   f.comments[2].push(approve);
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
 });
-test('stack approval refuses if main or the lane moves during verification', async () => {
-  for (const moved of ['main','lane']) {
-    const f = stackFixture();
-    f.comments[1].push(approve);
-    const paginate = f.github.paginate;
-    f.github.paginate = (method,args) => {
-      if (method === 'comments') {
-        if (moved === 'main') {
-          f.github.rest.git.getRef = async () => ({data:{object:{sha:'d'.repeat(40)}}});
-        } else {
-          f.prs[0] = {...f.p,base:{...f.p.base,sha:'d'.repeat(40)}};
-        }
-      }
-      return paginate(method,args);
-    };
-    await assert.rejects(run(f),/moved during verification/);
-    assert.equal(f.statuses.at(-1).state,'failure');
-  }
+test('stack approval refuses if the lane moves during verification', async () => {
+  const f = stackFixture();
+  f.comments[1].push(approve);
+  const paginate = f.github.paginate;
+  f.github.paginate = (method,args) => {
+    if (method === 'comments') f.prs[0] = {...f.p,base:{...f.p.base,sha:'d'.repeat(40)}};
+    return paginate(method,args);
+  };
+  await assert.rejects(run(f),/moved during verification/);
+  assert.equal(f.statuses.at(-1).state,'failure');
 });
 test('all evidence is immutable across H -> B -> H movement', async () => {
   const f = fixture();
@@ -862,17 +857,15 @@ test('R29 carry refuses gated UI changes and a later reject suppresses all carry
   assert.equal(f.statuses.at(-1).state,'failure');
   assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${B}`]);
 });
-test('incomplete or unsafe Compare evidence cannot fall through to PR-owned UI equivalence', async () => {
+test('unsafe or malformed Compare evidence cannot fall through to PR-owned UI equivalence', async () => {
   const nonUI = {filename:'backend/router.py'};
   for (const [label, range] of [
     ['behind', {status:'behind',ahead_by:0,behind_by:1,total_commits:0}],
     ['contradictory ancestry', {behind_by:1}],
     ['missing ancestry', {behind_by:undefined}],
     ['diverged with inconsistent counts', {status:'diverged',behind_by:0}],
-    ['file cap', {files:Array.from({length:300},(_, i) => ({filename:`backend/${i}.py`}))}],
     ['missing files', {files:undefined}],
     ['malformed filename', {files:[{}]}],
-    ['commit cap', {ahead_by:250,total_commits:250}],
     ['gate script', {files:[{filename:'.github/scripts/ui-author-approval.cjs'}]}],
     ['renamed workflow', {files:[{filename:'archive/approval.yml',status:'renamed',
       previous_filename:'.github/workflows/ui-author-approval.yml'}]}],
@@ -890,6 +883,75 @@ test('incomplete or unsafe Compare evidence cannot fall through to PR-owned UI e
     assert.equal(f.statuses.at(-1).state,'failure',label);
     assert.deepEqual(f.calls.map(c => c.basehead),[`${f.p.base.sha}...${B}`],label);
   }
+});
+// #27994: approved at ae4564e, then a merge from main (609 commits; approved..head
+// listed 300 of 1,578 files) dropped the approval though the PR's own UI hunks
+// were unchanged. Too large to list is not unsafe: the range takes no shortcut
+// and the PR-own-change proof decides.
+test('a merge from main too large to list carries only through the PR-owned UI proof', async () => {
+  const truncated = Array.from({length:300},(_, i) => ({filename:`backend/${i}.py`}));
+  const mainMerge = {status:'ahead',ahead_by:609,behind_by:0,total_commits:609,files:truncated};
+  // Gate sources by ref; an unlisted range carries only when they match at both heads.
+  const gateSource = (f, changedAt = null) => {
+    f.github.rest.repos.getContent = async ({path, ref}) => {
+      assert.match(path,/ui-author-approval\.(cjs|yml)$/);
+      const text = ref === changedAt ? `${path} v2` : `${path} v1`;
+      return {data:{encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')}};
+    };
+    return f;
+  };
+  const withRange = (f, range) => {
+    gateSource(f);
+    const compare = f.github.rest.repos.compareCommitsWithBasehead;
+    f.github.rest.repos.compareCommitsWithBasehead = async args => {
+      if (args.basehead !== `${f.approved}...${B}`) return compare(args);
+      f.calls.push(args);
+      return {data:range};
+    };
+    return f;
+  };
+  const same = [home('@@ -1 +1 @@\n+Text(a)')];
+  const f = withRange(contentFixture({approvedFiles:same,headFiles:same}), mainMerge);
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.equal(f.statuses.at(-1).description,'Approved by kodjima33 (carried from aaaaaaa; same PR UI changes)');
+  assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+
+  // The same range with a new PR-owned UI hunk needs a fresh approval.
+  const edited = withRange(contentFixture({approvedFiles:same,headFiles:[home('@@ -1 +1 @@\n+Text(b)')]}), mainMerge);
+  await run(edited);
+  assert.equal(edited.statuses.at(-1).state,'failure');
+
+  // An unlisted range cannot show a gate edit, so the PR's own diff is checked for one.
+  const gate = {filename:'.github/scripts/ui-author-approval.cjs', status:'modified', patch:'@@ -1 +1 @@\n+x'};
+  const gated = withRange(contentFixture({approvedFiles:same,headFiles:[...same,gate]}), mainMerge);
+  await run(gated);
+  assert.equal(gated.statuses.at(-1).state,'failure');
+
+  // A gate edit brought in from main refuses too: unseen in the capped list, seen in the sources.
+  const fromMain = gateSource(withRange(contentFixture({approvedFiles:same,headFiles:same}), mainMerge), B);
+  await run(fromMain);
+  assert.equal(fromMain.statuses.at(-1).state,'failure');
+  // And a gate path the capped list does show refuses without reading sources.
+  const shown = withRange(contentFixture({approvedFiles:same,headFiles:same}),
+    {...mainMerge, files:[...truncated.slice(1), {filename:'.github/workflows/ui-author-approval.yml'}]});
+  shown.github.rest.repos.getContent = async () => assert.fail('a listed gate edit refuses first');
+  await run(shown);
+  assert.equal(shown.statuses.at(-1).state,'failure');
+
+  // A rebase whose ranges both sides exceed the cap follows the same rule.
+  const rebase = {status:'diverged',ahead_by:609,behind_by:3,total_commits:609,files:truncated};
+  const rebased = gateSource(contentFixture({approvedFiles:same,headFiles:same}));
+  const compare = rebased.github.rest.repos.compareCommitsWithBasehead;
+  rebased.github.rest.repos.compareCommitsWithBasehead = async args => {
+    if (args.basehead === `${rebased.approved}...${B}`) return {data:rebase};
+    if (args.basehead === `${B}...${rebased.approved}`) {
+      return {data:{status:'diverged',ahead_by:3,behind_by:609,total_commits:3,files:truncated}};
+    }
+    return compare(args);
+  };
+  await run(rebased);
+  assert.equal(rebased.statuses.at(-1).state,'success');
 });
 test('R29 carry scans Swift in the range by content', async () => {
   const f = carryFixture({rangeFiles:[{filename:'desktop/macos/Desktop/Sources/Chrome/Custom.swift'}]});
@@ -977,34 +1039,29 @@ test('content carry refuses edited, added, removed, unreadable and patchless UI 
   assert.equal(f.statuses.at(-1).state,'failure','a later reject still withdraws');
 });
 
-test('a stack carry compares the PR UI change against main, not the lane tip', async () => {
-  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
-  const main = 'e'.repeat(40);
-  f.p.base = {ref:'lane/x', sha:'c'.repeat(40)};
-  f.context.payload = {issue:{number:1,pull_request:{}}};
-  f.headSha = B;
-  f.github.rest.git.getRef = async ({ref}) => ref === 'heads/main' ? {data:{object:{sha:main}}}
-    : (() => { if (!f.refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404}); })();
-  const lane = [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/lane.dart', status:'added', patch:'@@ -0,0 +1 @@\n+L2'}];
-  const approvedFromMain = [home('@@ -1 +1 @@\n+Text(a)')];
-  f.github.rest.repos.compareCommitsWithBasehead = async args => {
-    f.calls.push(args);
-    const [base, head] = args.basehead.split('...');
-    const files = base === main ? (head === f.approved ? approvedFromMain : lane) : [home('@@ -1 +1 @@\n+Text(a)')];
-    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged',ahead_by:1,behind_by:1}};
+test('a stack carry compares the PR UI change against its lane base, not main', async () => {
+  const own = [home('@@ -1 +1 @@\n+Text(a)')];
+  const stacked = (approvedFiles, headFiles) => {
+    const f = contentFixture({approvedFiles, headFiles});
+    f.p.base = {ref:'lane/x', sha:'c'.repeat(40)};
+    f.context.payload = {issue:{number:1,pull_request:{}}};
+    f.headSha = B;
+    const lockRefs = f.github.rest.git.getRef;
+    f.github.rest.git.getRef = async args => {
+      assert.notEqual(args.ref,'heads/main','a stack does not compare with main');
+      return lockRefs(args);
+    };
+    return f;
   };
-  await run(f).catch(() => {});
-  assert.equal(f.statuses.at(-1).state,'failure','UI the lane added after the approval refuses the carry');
-  assert.ok(f.calls.some(c => c.basehead === `${main}...${f.approved}`));
-  assert.ok(!f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
-  // Same UI change against main at both heads: the stack carry holds.
-  const g = contentFixture({approvedFiles:approvedFromMain, headFiles:approvedFromMain});
-  Object.assign(g.p, {base:{ref:'lane/x', sha:'c'.repeat(40)}});
-  g.context.payload = {issue:{number:1,pull_request:{}}};
-  g.headSha = B;
-  g.github.rest.git.getRef = f.github.rest.git.getRef;
+  // The lane gaining UI of its own does not change what this PR adds to it.
+  const f = stacked(own, own);
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+  // A new UI hunk in the stacked PR itself refuses the carry.
+  const g = stacked(own, [...own, {filename:'app/lib/widgets/lane.dart', status:'added', patch:'@@ -0,0 +1 @@\n+L2'}]);
   await run(g);
-  assert.equal(g.statuses.at(-1).state,'success');
+  assert.equal(g.statuses.at(-1).state,'failure');
 });
 
 // David 2026-11-29: the gate fires on what a user sees, and stays closed when unsure.

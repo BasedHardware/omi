@@ -23,19 +23,7 @@ const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.
 
 // PublicationTargets lists sessions due for publication.
 func (s *Store) PublicationTargets(ctx context.Context, now time.Time, limit int) ([]PublicationTarget, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uid,session_id FROM sessions s
-        WHERE deleted_at IS NULL AND empty_at IS NULL AND (
-          (revision=0 AND `+noActiveChunks+`) OR
-          (conversation_id IS NULL AND (revision>0 OR EXISTS(
-            SELECT 1 FROM session_chunks c JOIN queue_tenants q USING(uid)
-            WHERE c.uid=s.uid AND c.session_id=s.session_id AND c.state IN ('pending','reserved')
-            AND (c.route<>'gpu' OR q.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))))) OR
-          (dirty_since IS NOT NULL AND
-            (last_result_at <= $1::timestamptz-interval '10 seconds' OR dirty_since <= $1::timestamptz-interval '60 seconds')) OR
-          (dirty_since IS NOT NULL AND finish IS NOT NULL AND `+noActiveChunks+`))
-		ORDER BY CASE WHEN conversation_id IS NULL THEN last_chunk_at
-		  ELSE LEAST(last_result_at+interval '10 seconds',dirty_since+interval '60 seconds') END,
-		  uid,session_id LIMIT $2`, now, limit)
+	rows, err := s.pool.Query(ctx, `SELECT uid, session_id FROM session_publication_targets($1, $2)`, now, limit)
 	if err != nil {
 		return nil, err
 	}

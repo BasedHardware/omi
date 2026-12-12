@@ -1,0 +1,67 @@
+package main
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchfollow"
+)
+
+type sessionConfig struct {
+	edgeKey, bucket, namespace        string
+	audience, subject, privacySubject string
+	modulateKey, sonioxKey            string
+	byok, nativeRecord                bool
+	summary                           batchfollow.Dispatch
+}
+
+func (s *sessionConfig) read(lookup lookupEnv) error {
+	var err error
+	s.nativeRecord, err = parseNativeRecord(lookup(nativeRecordEnv))
+	if err != nil {
+		return err
+	}
+	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")
+	if s.edgeKey == "" {
+		return nil
+	}
+	s.bucket, _ = lookup("GO_BATCH_SESSION_BUCKET")
+	s.namespace, _ = lookup("GO_BATCH_SESSION_NAMESPACE")
+	s.audience, _ = lookup("GO_BATCH_COMPUTE_AUDIENCE")
+	s.subject, _ = lookup("GO_BATCH_COMPUTE_SUBJECT")
+	s.privacySubject, _ = lookup("GO_BATCH_PRIVACY_SUBJECT")
+	if len(s.edgeKey) < 32 || !batchOpaqueID(s.bucket, 223) || !batchOpaqueID(s.namespace, 64) || !strings.HasPrefix(s.namespace, "batch_pipeline_") || s.audience == "" || s.subject == "" {
+		return errors.New("invalid session log edge, staging or compute configuration")
+	}
+	s.byok, err = sessionBYOK(lookup)
+	if err != nil {
+		return err
+	}
+	s.modulateKey, _ = lookup("MODULATE_API_KEY")
+	s.sonioxKey, _ = lookup("SONIOX_API_KEY")
+	if strings.TrimSpace(s.modulateKey) == "" || strings.TrimSpace(s.sonioxKey) == "" {
+		return errors.New("session requires MODULATE_API_KEY and SONIOX_API_KEY")
+	}
+	d := &s.summary
+	d.Queue, _ = lookup("GO_BATCH_SESSION_SUMMARY_QUEUE")
+	d.Handler, _ = lookup("GO_BATCH_SESSION_SUMMARY_HANDLER")
+	d.Audience = d.Handler
+	d.InvokerSA, _ = lookup("GO_BATCH_SESSION_SUMMARY_INVOKER")
+	if *d != (batchfollow.Dispatch{}) && (!strings.HasPrefix(d.Queue, "projects/") || !strings.HasPrefix(d.Handler, "https://") || d.InvokerSA == "") {
+		return errors.New("invalid session summary dispatch configuration")
+	}
+	return nil
+}
+
+// sessionBYOK reads the BYOK admission kill switch. Unset means on: Python
+// decides which owners are BYOK and signs that decision into the owner proof.
+func sessionBYOK(lookup lookupEnv) (bool, error) {
+	switch value, _ := lookup("GO_BATCH_SESSION_BYOK"); value {
+	case "", "on":
+		return true, nil
+	case "off":
+		return false, nil
+	default:
+		return false, errors.New("invalid GO_BATCH_SESSION_BYOK; want on or off")
+	}
+}

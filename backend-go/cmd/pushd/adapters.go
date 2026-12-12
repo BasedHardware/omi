@@ -31,7 +31,6 @@ func unported() []string {
 	return []string{
 		"realtime app integrations (trigger_realtime_integrations)",
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
-		"finalization (process_conversation_task)",
 		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
 	}
 }

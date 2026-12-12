@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/kitstore"
@@ -157,6 +158,14 @@ func TestBatchHTTPFundingExemptions(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.byok {
+				bad := httptest.NewRecorder()
+				server.routes().ServeHTTP(bad, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/batch/owner/units",
+					strings.NewReader(`{"unit_id":"unit","input":"rejected","order_at":"2026-01-01T00:00:00Z","route":"invalid"}`)))
+				if bad.Code != http.StatusBadRequest {
+					t.Fatalf("invalid route returned %d", bad.Code)
+				}
+			}
 			response := httptest.NewRecorder()
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/batch/owner/units",
 				strings.NewReader(`{"unit_id":"unit","input":"audio","order_at":"2026-01-01T00:00:00Z","route":"provider"}`))
@@ -177,4 +186,15 @@ func TestBatchHTTPFundingExemptions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRequestDeadlinePrecedesWriteTimeout(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil)
+	withRequestDeadline(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) >= 90*time.Second {
+			t.Fatal("database work can outlive response deadline")
+		}
+	})).ServeHTTP(httptest.NewRecorder(), req)
 }

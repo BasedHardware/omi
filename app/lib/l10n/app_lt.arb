@@ -5172,5 +5172,8 @@
     "deviceCalendarSynced": "Kalendorius sinchronizuotas",
     "paywallTrialMonthlyNoTrial": "Be nemokamo bandomojo laikotarpio",
     "paywallTrialChargedToday": "{price}, nuskaitoma šiandien",
-    "paywallPlanHeadline": "Štai ką gaunate su Omi Pro."
+    "paywallPlanHeadline": "Štai ką gaunate su Omi Pro.",
+    "syncWaitingAutoRetry": "Jūsų garsas išsaugotas šiame telefone. Omi toliau bandys jį įkelti automatiškai.",
+    "syncBackupChecking": "Omi tikrina, ar serveris gavo visus tiesiogiai įrašytus garso įrašus.",
+    "syncDeleteWholeRecording": "Tai ištrins visus {count} šio įrašo garso failus."
 }

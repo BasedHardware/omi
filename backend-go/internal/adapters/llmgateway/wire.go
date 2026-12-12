@@ -241,7 +241,8 @@ func (c *client) send(caller LiveCaller, req *http.Request, key string, lookup, 
 	}
 	text, err := c.read(resp, key, lookup, v2)
 	if closeErr := resp.Body.Close(); closeErr != nil && err == nil {
-		return "", classify(CauseTransient, resp.StatusCode, 0)
+		// The read already decided the outcome. Never retry a completed call for cleanup.
+		return text, nil
 	}
 	return text, err
 }

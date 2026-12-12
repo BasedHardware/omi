@@ -5172,5 +5172,8 @@
     "deviceCalendarSynced": "Kalendārs sinhronizēts",
     "paywallTrialMonthlyNoTrial": "Bez bezmaksas izmēģinājuma",
     "paywallTrialChargedToday": "{price}, maksa tiek iekasēta šodien",
-    "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro."
+    "paywallPlanHeadline": "Lūk, ko jūs iegūstat ar Omi Pro.",
+    "syncWaitingAutoRetry": "Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.",
+    "syncBackupChecking": "Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.",
+    "syncDeleteWholeRecording": "Tas izdzēsīs visus {count} šī ieraksta audio failus."
 }

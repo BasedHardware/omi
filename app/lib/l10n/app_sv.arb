@@ -5172,5 +5172,8 @@
     "deviceCalendarSynced": "Kalendern är synkroniserad",
     "paywallTrialMonthlyNoTrial": "Ingen gratis provperiod",
     "paywallTrialChargedToday": "{price}, debiteras i dag",
-    "paywallPlanHeadline": "Det här får du med Omi Pro."
+    "paywallPlanHeadline": "Det här får du med Omi Pro.",
+    "syncWaitingAutoRetry": "Ditt ljud är sparat på den här telefonen. Omi kommer att fortsätta försöka ladda upp det automatiskt.",
+    "syncBackupChecking": "Omi kontrollerar om servern har tagit emot allt ljud som har spelats in live.",
+    "syncDeleteWholeRecording": "Detta raderar alla {count} ljudfiler i den här inspelningen."
 }
