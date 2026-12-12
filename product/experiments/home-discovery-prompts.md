@@ -11,20 +11,25 @@ the account. PostHog records results under the same key with its assignment flag
 | `mobile-home-tasks-card` | 4, 7, 10, then every 3 days | At least 5 open tasks in a complete unfiltered task list and no tap or dismissal in 14 days | Open Tasks |
 
 Day 1 is the first local day this install reaches the slot while signed in with a remembered
-pendant and the experiment program enabled. Day 1 is quiet. The same schedule applies to
+Omi pendant and the experiment program enabled. Day 1 is quiet when all three experiments are on. The same schedule applies to
 free and paid users. Earlier Home prompts and the yearly switch have priority. Ineligible
 and control slots use the existing quiet-payer fallback. With all three rules off the
-agent row uses its previous schedule. Settings has the Mac row in both Mac arms.
+agent row uses its previous schedule. If only Mac or Tasks is running, the agent row remains
+the fallback. Settings has the Mac row in both Mac arms.
 
-Both variants emit `$feature_flag_called` at the same eligible Home opportunity. The
+Both variants emit `$feature_flag_called` at the same eligible opportunity on the selected
+Home tab in the foreground. The
 separate Shown events count impressions. The opportunity can include a slot built off screen
 because the assignment decision uses the same slot evaluation for both arms.
 
 **Primary metric:** mean pendant-connected hours per exposed account over 14 days,
 including accounts with zero hours. Connected time is our wear proxy. Use
-`Mobile Device Health Daily` and sum `connected_hours` per account. Deduplicate daily reports
-by account and reported local day in the final readout. Wait for the full window plus
-two days for telemetry to arrive. Check arm counts, sample ratio and prompt dismissals.
+`Mobile Device Health Daily` and sum `connected_hours` per account. This field counts
+established Omi pendant links and excludes days with incomplete link history.
+[The readout](../../contracts/analytics/consumers/home-discovery-wear.hogql) deduplicates
+reports by account and reported day, measures the 14 complete days after exposure, and
+reports observed zeroes separately from accounts that never report. Wait two days
+for telemetry after the window. Check coverage, arm counts, sample ratio and prompt dismissals.
 Report separate effect sizes and confidence intervals and account for three comparisons
 when declaring a winner.
 

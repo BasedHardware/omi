@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +15,8 @@ import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/agent_connect/agent_card_gate.dart';
+import 'package:omi/services/experiments/home_discovery_prompt_gate.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/share_omi_for_mac.dart';
 
@@ -68,11 +72,11 @@ void main() {
     expect(homeTasksPromptDue(5, _today, threshold), isTrue);
   });
 
-  Future<void> seed({int elapsed = 0}) async {
+  Future<void> seed({int elapsed = 0, bool agentEligible = false}) async {
     SharedPreferences.setMockInitialValues({
       'uid': _uid,
       'homeDiscovery/firstDay/$_uid': homeDiscoveryLocalDay(_today) - elapsed,
-      'agentCard/v1/dismissed/$_uid': true,
+      'agentCard/v1/dismissed/$_uid': !agentEligible,
     });
     await SharedPreferencesUtil.init();
   }
@@ -82,6 +86,8 @@ void main() {
     String arm = 'test',
     ActionItemsProvider? tasks,
     HomeProvider? home,
+    Future<HomeDiscoveryFlags?> Function()? readFlags,
+    void Function(HomeDiscoveryPrompt prompt, String arm)? recordExposure,
   }) async {
     await withClock(
         Clock.fixed(_today),
@@ -92,8 +98,9 @@ void main() {
                 body: SafeArea(
                     child: HomeDiscoveryPrompts(
                   fallback: const Text('fallback'),
-                  readFlags: () async => (agent: true, mac: true, tasks: true),
+                  readFlags: readFlags ?? () async => (agent: true, mac: true, tasks: true),
                   assignArm: (prompt, uid) => arm,
+                  recordExposure: recordExposure,
                 )),
               ),
               brightness: Brightness.light,
@@ -159,6 +166,50 @@ void main() {
     addTearDown(tasks.dispose);
     await tasks.ensureLoaded();
     await mount(tester, tasks: tasks);
+    expect(find.text('You have 6 unresolved tasks'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('late flags do not leak the AI card to control, and a fresh off rule restores it', (tester) async {
+    await seed(elapsed: 1, agentEligible: true);
+    AgentCardGate.resetInstance(AgentCardGate(hasAnyConnection: () async => false));
+    addTearDown(AgentCardGate.resetInstance);
+    final firstRead = Completer<HomeDiscoveryFlags?>();
+    var reads = 0;
+    final arms = <String>[];
+    await mount(tester,
+        arm: 'control',
+        readFlags: () {
+          reads++;
+          return reads == 1 ? firstRead.future : Future.value((agent: false, mac: true, tasks: true));
+        },
+        recordExposure: (prompt, arm) => arms.add(arm));
+    final agent = find.byKey(const ValueKey('home_agent_card'));
+    expect(agent, findsNothing);
+    firstRead.complete((agent: true, mac: true, tasks: true));
+    await tester.pumpAndSettle();
+    expect(agent, findsNothing);
+    expect(arms, contains('control'));
+    await tester.pump(const Duration(minutes: 2));
+    await tester.pumpAndSettle();
+    expect(agent, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an eligible tasks control has no exposure until Home is selected', (tester) async {
+    await seed(elapsed: 3);
+    final tasks = _tasks();
+    final home = HomeProvider()..setIndex(HomeProvider.tasksTab);
+    addTearDown(tasks.dispose);
+    addTearDown(home.dispose);
+    await tasks.ensureLoaded();
+    final exposures = <HomeDiscoveryPrompt>[];
+    await mount(tester,
+        arm: 'control', tasks: tasks, home: home, recordExposure: (prompt, arm) => exposures.add(prompt));
+    expect(exposures, isEmpty);
+    home.setIndex(HomeProvider.homeTab);
+    await tester.pumpAndSettle();
+    expect(exposures, contains(HomeDiscoveryPrompt.tasks));
     expect(find.text('You have 6 unresolved tasks'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

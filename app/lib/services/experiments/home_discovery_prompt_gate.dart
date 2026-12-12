@@ -7,14 +7,29 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
+typedef HomeDiscoveryFlags = ({bool agent, bool mac, bool tasks});
+
 abstract final class HomeDiscoveryPromptGate {
-  static Future<({bool agent, bool mac, bool tasks})> read() async {
-    final answers = await Future.wait([
-      _enabled(_AgentPrompt.enabledFlag, const String.fromEnvironment('OMI_HOME_AI_CARD')),
-      _enabled(_MacPrompt.enabledFlag, const String.fromEnvironment('OMI_HOME_MAC_CARD')),
-      _enabled(_TasksPrompt.enabledFlag, const String.fromEnvironment('OMI_HOME_TASKS_CARD')),
-    ]);
-    return (agent: answers[0], mac: answers[1], tasks: answers[2]);
+  static const _debugFlags = (
+    agent: String.fromEnvironment('OMI_HOME_AI_CARD') == '1',
+    mac: String.fromEnvironment('OMI_HOME_MAC_CARD') == '1',
+    tasks: String.fromEnvironment('OMI_HOME_TASKS_CARD') == '1',
+  );
+
+  static Future<HomeDiscoveryFlags?> read() async {
+    if (kDebugMode && (_debugFlags.agent || _debugFlags.mac || _debugFlags.tasks)) return _debugFlags;
+    if (!AnalyticsManager.trackingEnabled) return (agent: false, mac: false, tasks: false);
+    final analytics = AnalyticsManager();
+    try {
+      if (!await analytics.reloadFeatureFlags().timeout(const Duration(seconds: 5))) return null;
+      return (
+        agent: analytics.isBooleanFeatureEnabledCached(_AgentPrompt.enabledFlag),
+        mac: analytics.isBooleanFeatureEnabledCached(_MacPrompt.enabledFlag),
+        tasks: analytics.isBooleanFeatureEnabledCached(_TasksPrompt.enabledFlag),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static String agentArm(String uid) => kDebugMode && const String.fromEnvironment('OMI_HOME_AI_CARD') == '1'
@@ -38,15 +53,6 @@ abstract final class HomeDiscoveryPromptGate {
 
   static void _record(String key, String arm) {
     AnalyticsManager().recordFeatureFlagExposure(key, arm);
-  }
-
-  static Future<bool> _enabled(String flag, String debugOverride) async {
-    if (kDebugMode && debugOverride == '1') return true;
-    try {
-      return await AnalyticsManager().isFeatureEnabled(flag).timeout(const Duration(seconds: 2));
-    } catch (_) {
-      return false;
-    }
   }
 }
 

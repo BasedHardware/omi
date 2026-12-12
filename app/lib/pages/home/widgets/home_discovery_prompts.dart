@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
@@ -36,11 +37,12 @@ bool homeTasksPromptDue(int count, DateTime now, int answeredAt) =>
     (answeredAt == 0 || now.millisecondsSinceEpoch - answeredAt >= const Duration(days: 14).inMilliseconds);
 
 class HomeDiscoveryPrompts extends StatefulWidget {
-  const HomeDiscoveryPrompts({super.key, required this.fallback, this.readFlags, this.assignArm});
+  const HomeDiscoveryPrompts({super.key, required this.fallback, this.readFlags, this.assignArm, this.recordExposure});
 
   final Widget fallback;
-  final Future<({bool agent, bool mac, bool tasks})> Function()? readFlags;
+  final Future<HomeDiscoveryFlags?> Function()? readFlags;
   final String Function(HomeDiscoveryPrompt prompt, String uid)? assignArm;
+  final void Function(HomeDiscoveryPrompt prompt, String arm)? recordExposure;
 
   @override
   State<HomeDiscoveryPrompts> createState() => _HomeDiscoveryPromptsState();
@@ -48,8 +50,11 @@ class HomeDiscoveryPrompts extends StatefulWidget {
 
 class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with WidgetsBindingObserver {
   String? _flagUid;
-  Future<({bool agent, bool mac, bool tasks})>? _flags;
+  Future<HomeDiscoveryFlags?>? _flags;
+  Timer? _flagRefresh;
   Timer? _midnight;
+  bool _foreground = true;
+  bool _onHome = false;
   final _macAnchor = GlobalKey();
   bool _sharingMac = false;
 
@@ -62,22 +67,56 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _flagRefresh?.cancel();
     _midnight?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) setState(() {});
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
+    if (foreground) {
+      setState(() => _flags = null);
+    } else {
+      _flagRefresh?.cancel();
+    }
+  }
+
+  void _refreshFlags() {
+    final read = (widget.readFlags ?? HomeDiscoveryPromptGate.read)();
+    _flags = read;
+    unawaited(read.then((flags) {
+      if (!mounted || !_foreground || !_onHome || !identical(_flags, read)) return;
+      _flagRefresh?.cancel();
+      _flagRefresh = Timer(flags == null ? const Duration(seconds: 10) : const Duration(minutes: 2), () {
+        setState(_refreshFlags);
+      });
+    }));
   }
 
   @override
   Widget build(BuildContext context) {
-    final prefs = SharedPreferencesUtil();
-    final uid = prefs.uid;
-    if (_flagUid != uid) {
+    final uid = SharedPreferencesUtil().uid;
+    final index = context.select<HomeProvider?, int?>((home) => home?.selectedIndex);
+    final onHome = (index == null || index == HomeProvider.homeTab) && (ModalRoute.isCurrentOf(context) ?? true);
+    final ownsPendant = context.select<DeviceProvider?, bool>((provider) {
+      final device = provider?.pairedDevice ?? SharedPreferencesUtil().btDevice;
+      return device.id.isNotEmpty && device.type == DeviceType.omi;
+    });
+    if (_flagUid != uid || (!_onHome && onHome)) {
       _flagUid = uid;
-      _flags = uid.isEmpty ? null : (widget.readFlags ?? HomeDiscoveryPromptGate.read)();
+      _flags = null;
+    }
+    _onHome = onHome;
+    if (!_onHome || !_foreground) {
+      _flagRefresh?.cancel();
+      _midnight?.cancel();
+      return widget.fallback;
+    }
+    if (uid.isNotEmpty && ownsPendant && _flags == null) {
+      _refreshFlags();
     }
     return HomeAgentCard(
       fallback: widget.fallback,
@@ -85,18 +124,17 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         key: ValueKey(uid),
         future: _flags,
         builder: (context, snapshot) {
+          if (!ownsPendant || uid.isEmpty) return agent ?? widget.fallback;
           final flags = snapshot.data;
-          if (flags == null || (!flags.agent && !flags.mac && !flags.tasks)) return agent ?? widget.fallback;
-          final ownsPendant =
-              context.select<DeviceProvider?, bool>((provider) => provider?.hasRememberedDevice ?? false);
-          if (!ownsPendant) return agent ?? widget.fallback;
+          if (flags == null) return widget.fallback;
+          if (!flags.agent && !flags.mac && !flags.tasks) return agent ?? widget.fallback;
           return _choose(context, uid, flags, agent);
         },
       ),
     );
   }
 
-  Widget _choose(BuildContext context, String uid, ({bool agent, bool mac, bool tasks}) flags, Widget? agent) {
+  Widget _choose(BuildContext context, String uid, HomeDiscoveryFlags flags, Widget? agent) {
     final prefs = SharedPreferencesUtil();
     final now = clock.now();
     final nextDay = DateTime(now.year, now.month, now.day + 1);
@@ -108,6 +146,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     final firstDay = prefs.getInt(firstDayKey, defaultValue: today);
     if (prefs.getInt(firstDayKey) == 0) prefs.saveInt(firstDayKey, today);
     final prompt = homeDiscoveryPrompt(now, firstDay);
+    final fallback = (flags.agent ? null : agent) ?? widget.fallback;
     final macKey = 'homeDiscovery/macRetired/$uid';
     final tasksKey = 'homeDiscovery/tasksAnsweredAt/$uid';
     final canShowMac = prompt == HomeDiscoveryPrompt.mac &&
@@ -126,7 +165,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         if (!canShowMac ||
             !_showTest(
                 HomeDiscoveryPrompt.mac, uid, HomeDiscoveryPromptGate.macArm, HomeDiscoveryPromptGate.recordMac)) {
-          return widget.fallback;
+          return fallback;
         }
         return _observed(
             uid,
@@ -156,7 +195,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         if (!canShowTasks ||
             !_showTest(HomeDiscoveryPrompt.tasks, uid, HomeDiscoveryPromptGate.tasksArm,
                 HomeDiscoveryPromptGate.recordTasks)) {
-          return widget.fallback;
+          return fallback;
         }
         final count = taskCount;
         return _observed(
@@ -190,7 +229,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
         }
         return widget.fallback;
       case null:
-        return widget.fallback;
+        return fallback;
     }
   }
 
@@ -202,7 +241,13 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
   ) {
     final arm = widget.assignArm?.call(prompt, uid) ?? assign(uid);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && SharedPreferencesUtil().uid == uid) record(arm);
+      if (!mounted || !_foreground || !_onHome || SharedPreferencesUtil().uid != uid) return;
+      final override = widget.recordExposure;
+      if (override == null) {
+        record(arm);
+      } else {
+        override(prompt, arm);
+      }
     });
     return arm == 'test';
   }

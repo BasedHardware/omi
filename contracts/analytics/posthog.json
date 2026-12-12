@@ -2029,7 +2029,8 @@
    "purpose": "ops",
    "reader": [
     "contracts/analytics/consumers/device-link-build-health.hogql",
-    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql",
+    "contracts/analytics/consumers/home-discovery-wear.hogql"
    ],
    "waiver": {
     "by": "David Zhang",
