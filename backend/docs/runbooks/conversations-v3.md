@@ -924,6 +924,8 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
   recorded in the ledger. Fix the cause, then `resume`. Never describe a blocked or partial run as
   complete. `status` shows partitions committed, windows, Home-visible rows, outline calls and
   notes processed or failed.
+- **Re-transcription.** To redo a window from the original audio (new Soniox transcripts on the
+  sources, then a live re-derive), use [conversation-retranscribe.md](conversation-retranscribe.md).
 - **Live re-derive (`--mode rederive-live`).** Replans one owner's finished live v3 windows in
   `[since, until)` from their source recordings with the current planner, after a planner fix (the
   live builder keeps finished windows as they are). `until` must be at least 15 minutes ago.

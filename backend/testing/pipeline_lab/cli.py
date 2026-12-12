@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from testing.pipeline_lab import orchestrator, worktrees
+from testing.pipeline_lab.retranscribe import cli as retranscribe_cli
 from testing.pipeline_lab.contracts import ITEM_KINDS, MARKS, STAGES, Verdict, utc_iso
 from testing.pipeline_lab.ledger import DEFAULT_BUDGET_USD, SpendLedger
 from testing.pipeline_lab.registry import DriverNotRegistered, Registry, ToolContext, load_plugins
@@ -298,6 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
         'path', help='scenario run (--keep) or compare directory, lab store root, or <root>/runs/<run id>'
     )
     view.add_argument('--port', type=int, default=0, help='port to bind (default: a free one)')
+    retranscribe_cli.add_parser(sub, common)
     sub.add_parser('stages', parents=[common], help='stages in order and their registered drivers')
     sub.add_parser('doctor', parents=[common], help='roots, permissions and plugins')
     return parser
@@ -778,6 +780,8 @@ def main(argv: Optional[Sequence[str]] = None, *, registry: Optional[Registry] =
             return orchestrator.EXIT_ERROR
         _emit(report if as_json else _Raw(affected_map.format_text(report) + '\n'), as_json)
         return 0
+    if args.command == 'retranscribe':  # private inputs and outputs under --out: no run store is opened here
+        return retranscribe_cli.run(args, as_json)
     try:
         store = Store.open(Path(args.root) if args.root else None, Path(args.verdicts) if args.verdicts else None)
         if registry is None:

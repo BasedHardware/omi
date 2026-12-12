@@ -551,6 +551,10 @@
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."
   },
+  "backend/scripts/conversation_retranscribe.py:user_conversations": {
+    "policy": "both",
+    "reason": "Operator re-transcription of one owner's live v3 window: reads and fences that owner's recordings and rows by id under the re-derive loader's protections; all lookups remain scoped to the owner."
+  },
   "backend/scripts/conversation_transaction_expiry_emulator_test.py:collection": {
     "policy": "operator",
     "reason": "Offline operator utility; explicit raw ownership/recovery inspection, never a product read."

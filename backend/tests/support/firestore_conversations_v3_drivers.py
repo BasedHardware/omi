@@ -312,6 +312,9 @@ def entries():
         DriverEntry(
             'database.conversations_v3_rederive.load_live_rederive',
             base={'uid': SHAPE_UID, 'since': FROZEN_NOW, 'until': FROZEN_LATER, 'run_id': 'shape-run'},
+            neutrals={
+                'live_scope': (None, 'absent preserves the range read; present uses by-id reads, not a new query')
+            },
         ),
         DriverEntry(
             'database.conversations_v3.backfill_window_metadata',

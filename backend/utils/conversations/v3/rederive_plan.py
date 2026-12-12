@@ -88,7 +88,7 @@ def _retire_patch(survivor, run_id, prior):
     }
 
 
-def live_outcome(rows, existing, recordings, *, since, until, run_id):
+def live_outcome(rows, existing, recordings, *, since, until, run_id, live_scope=None):
     """Turn a live re-derive's planned rows into what it writes, retires and records for undo.
 
     Protected rows are never written. A rebuilt window equal to its stored row is not written (no
@@ -96,6 +96,7 @@ def live_outcome(rows, existing, recordings, *, since, until, run_id):
     every other eligible row it absorbs is retired into it. Returns (rows to write, retire patches,
     touched row ids, recordings to commit, undo priors, ledger counts).
     """
+    live_scope = rederive_store.normalize_live_scope(live_scope)
     protected = {cid for cid, row in existing.items() if row.get('_v3_protected')}
     eligible = {cid: row for cid, row in existing.items() if cid not in protected}
     planned = [row for row in rows if row['id'] not in protected]
@@ -162,6 +163,22 @@ def live_outcome(rows, existing, recordings, *, since, until, run_id):
     if len(sources) + 2 * len(retire) + len(lineage) + 2 > store.BATCH_MAX_WRITES:
         # Reserve a write for each retirement and its task-link marker, plus the lineage, row and lease.
         raise Conflict('backfill_partition_budget')
+    if live_scope is not None:
+        # New rows split from approved sources are in scope; existing rows outside the approved set are not.
+        # A resumed attempt may touch only its own recovered new rows, never another pre-existing row.
+        run_owned = {
+            cid
+            for cid, prior in eligible.items()
+            if prior['_v3_raw'].get('v3_rederive_live_run') == run_id and cid not in live_scope['conversation_ids']
+        }
+        if (
+            not sources <= set(live_scope['recording_ids'])
+            or touched
+            - set(live_scope['conversation_ids'])
+            - {row['id'] for row in write if row['id'] not in eligible}
+            - run_owned
+        ):
+            raise Conflict('rederive_live_scope')
     new_sources = {row['id']: set(row.get('v3_recording_ids') or []) for row in write}
     priors = []
     for cid in sorted(touched):

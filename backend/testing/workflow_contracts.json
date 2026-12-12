@@ -122,6 +122,25 @@
       ]
     },
     {
+      "id": "conversation_operator_retranscribe",
+      "risk": "high",
+      "sources": [
+        "backend/scripts/conversation_retranscribe.py"
+      ],
+      "tests": [
+        "tests/unit/test_conversation_retranscribe.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "plan performs no writes and candidate no production writes; output is counts and digests only",
+        "a recording is re-transcribed only when every row claiming it is rebuilt, and a row only when all its sources are",
+        "each paid unit is claimed durably before dispatch and never paid again without a stored result",
+    "stored speech no retained audio unit covers is kept, never dropped",
+        "writes keep the persisted protection level and require the planned update time and fresh privacy authority",
+        "every changed document is written ahead to an encrypted owner-only ledger and undo restores only exact apply output"
+      ]
+    },
+    {
       "id": "task_candidate_resolution",
       "risk": "high",
       "sources": [

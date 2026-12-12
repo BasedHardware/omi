@@ -198,9 +198,18 @@ def conversations(strict):
     }
 
 
-async def rederive(report=None):
+async def rederive(report=None, live_scope=None):
     report = {} if report is None else report
-    outcome = await service.reconcile(UID, derive=True, live=True, since=SINCE, until=UNTIL, run_id=RUN, report=report)
+    outcome = await service.reconcile(
+        UID,
+        derive=True,
+        live=True,
+        since=SINCE,
+        until=UNTIL,
+        run_id=RUN,
+        report=report,
+        live_scope=live_scope,
+    )
     return outcome, report
 
 
@@ -1137,6 +1146,17 @@ def test_the_dry_run_reports_live_speech_no_window_claimed(owner, strict):
     owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))
     est = backfill.estimate_live_partition(UID, {'since': SINCE, 'until': UNTIL}, 'dry-run', now=UNTIL)
     assert est['sources_unclaimed'] == 1
+    scoped = backfill.estimate_live_partition(
+        UID,
+        {'since': SINCE, 'until': UNTIL},
+        'dry-run',
+        now=UNTIL,
+        live_scope={
+            'recording_ids': [source['id'] for source in sources],
+            'conversation_ids': [row['id'] for row in rows],
+        },
+    )
+    assert scoped['sources'] == len(sources) and scoped.get('sources_unclaimed', 0) == 0
 
 
 @pytest.mark.asyncio
@@ -1159,6 +1179,60 @@ async def test_the_run_ledger_counts_live_speech_no_window_claimed(owner, strict
     owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))
     outcome, report = await rederive()
     assert outcome == 'committed' and report['sources_unclaimed'] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_run_ignores_an_unclaimed_recording_outside_the_approved_plan(owner, strict):
+    sources, rows = lunch(count=3)
+    unclaimed = source('r9', AT + timedelta(minutes=30), words=400)
+    owner(*sources, *rows, unclaimed)
+    before = deepcopy(unclaimed)
+    scope = {
+        'recording_ids': [source['id'] for source in sources],
+        'conversation_ids': [row['id'] for row in rows],
+    }
+    outcome, report = await rederive(live_scope=scope)
+    assert outcome == 'committed' and report.get('sources_unclaimed', 0) == 0
+    assert strict.rows[path('r9')] == before
+    assert not any('r9' in (row.get('v3_recording_ids') or []) for row in conversations(strict).values())
+
+
+@pytest.mark.asyncio
+async def test_a_scoped_run_refuses_an_unapproved_claimant_instead_of_duplicating_its_speech(owner, strict):
+    sources, rows = lunch(count=3)
+    outside = fragment('outside', sources[0])
+    owner(*sources, *rows, outside)
+    before = conversations(strict)
+    scope = {
+        'recording_ids': [source['id'] for source in sources],
+        'conversation_ids': [row['id'] for row in rows],
+    }
+    outcome, report = await rederive(live_scope=scope)
+    assert outcome == 'blocked' and report['blocked_reason'] == 'rederive_live_scope'
+    assert conversations(strict) == before and not priors(strict)
+
+
+@pytest.mark.asyncio
+async def test_the_write_fence_rejects_an_out_of_scope_source_even_if_the_loader_is_bypassed(
+    owner, strict, monkeypatch
+):
+    sources, rows = lunch(count=3)
+    owner(*sources, *rows, source('r9', AT + timedelta(minutes=30), words=400))
+    before = conversations(strict)
+    original = rederive_store.load_live_rederive
+
+    def bypass_scope(*args, **kwargs):
+        kwargs['live_scope'] = None
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(rederive_store, 'load_live_rederive', bypass_scope)
+    scope = {
+        'recording_ids': [source['id'] for source in sources],
+        'conversation_ids': [row['id'] for row in rows],
+    }
+    outcome, report = await rederive(live_scope=scope)
+    assert outcome == 'blocked' and report['blocked_reason'] == 'rederive_live_scope'
+    assert conversations(strict) == before and not priors(strict)
 
 
 @pytest.mark.asyncio
@@ -1967,6 +2041,7 @@ async def test_a_live_run_step_replans_with_the_live_loader(monkeypatch, histori
         'status': 'planned',
         'mode': backfill.LIVE_MODE,
         'partitions': [{'since': SINCE, 'until': UNTIL, 'status': 'pending'}],
+        'rederive_live_scope': {'recording_ids': ['r0'], 'conversation_ids': ['c0']},
     }
     if historical_timing is not None:
         run['historical_timing'] = historical_timing
@@ -1984,6 +2059,7 @@ async def test_a_live_run_step_replans_with_the_live_loader(monkeypatch, histori
     await backfill.run_step(UID, RUN, 0, 'derive')
     assert calls[0]['live'] is True and calls[0]['derive'] is True and calls[0]['rederive'] is False
     assert calls[0]['historical_timing'] == historical_timing
+    assert calls[0]['live_scope'] == {'recording_ids': ['r0'], 'conversation_ids': ['c0']}
     # The settled partition records the owner-surface baselines undo compares against, for its own copies.
     assert baselines == [(RUN, ['c0'])]
 
