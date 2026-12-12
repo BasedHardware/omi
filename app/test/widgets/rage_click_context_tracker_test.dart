@@ -23,7 +23,6 @@ Widget _personalScreen(void Function(String target) onTarget) {
           ),
           IconButton(onPressed: () {}, tooltip: 'Message $_name', icon: const Icon(Icons.more_horiz)),
           GestureDetector(onTap: () {}, child: const Text('Lunch with $_name')),
-          Semantics(identifier: 'home_search', child: GestureDetector(onTap: () {}, child: const Text('Search'))),
           Semantics(identifier: _email, child: GestureDetector(onTap: () {}, child: const Text('Mail'))),
           const Expanded(child: Text('$_name $_email')),
         ]),
@@ -42,7 +41,6 @@ Future<List<String>> _tapEverything(WidgetTester tester) async {
   await tester.tap(find.text('Profile'));
   await tester.tap(find.byType(IconButton));
   await tester.tap(find.text('Lunch with $_name'));
-  await tester.tap(find.text('Search'));
   await tester.tap(find.text('Mail'));
   await tester.tap(find.text('$_name $_email').last); // plain body text
   return targets;
@@ -55,8 +53,7 @@ void _expectOnlyCodeNames(List<String> targets) {
     'button', // the label is never read, only the role
     'button', // nor the tooltip
     'tap_target',
-    'home_search', // a code-defined identifier
-    'tap_target', // an identifier that is not code-shaped falls back to the role
+    'tap_target', // nor a Semantics identifier
     'unlabeled_surface',
   ]);
   for (final target in targets) {
@@ -66,7 +63,7 @@ void _expectOnlyCodeNames(List<String> targets) {
 }
 
 void main() {
-  testWidgets('sends only roles and code-defined identifiers, never on-screen names or emails', (tester) async {
+  testWidgets('sends only control roles, never on-screen names or emails', (tester) async {
     _expectOnlyCodeNames(await _tapEverything(tester));
   });
 
@@ -74,4 +71,35 @@ void main() {
     _expectOnlyCodeNames(await _tapEverything(tester));
     expect(tester.binding.semanticsEnabled, isFalse);
   }, semanticsEnabled: false);
+
+  testWidgets('closing a route puts back the page name recorded for the route beneath', (tester) async {
+    String? current;
+    final restored = <String?>[];
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigator,
+      navigatorObservers: [ScreenContextObserver(current: () => current, restore: restored.add)],
+      home: const Text('Home'),
+    ));
+
+    // pageOpened('Settings') runs just before the push, as in settings_destinations.dart.
+    current = 'Settings';
+    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('Settings page')));
+    await tester.pumpAndSettle();
+    // A page that names nothing keeps the page beneath it.
+    navigator.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('Profile page')));
+    await tester.pumpAndSettle();
+    current = 'Profile Change Name';
+    showDialog<void>(context: navigator.currentContext!, builder: (_) => const Text('Dialog'));
+    await tester.pumpAndSettle();
+
+    navigator.currentState!.pop(); // dialog
+    await tester.pumpAndSettle();
+    navigator.currentState!.pop(); // Profile
+    await tester.pumpAndSettle();
+    navigator.currentState!.pop(); // Settings, back to Home, which no page name covered
+    await tester.pumpAndSettle();
+
+    expect(restored, ['Settings', 'Settings', null]);
+  });
 }

@@ -13,11 +13,12 @@ typedef RageClickContextCallback = void Function({required String target});
 /// result as the `target` super property. A rage click is detected on the third
 /// nearby tap, so the matching context from the earlier taps is already native.
 ///
-/// Only names fixed in code leave the phone: a `Semantics.identifier` shaped like
-/// one, otherwise the control's role. Rendered text, semantics labels and
-/// tooltips can hold a person's name, email or conversation title, so they are
-/// never read. The screen comes only from code-defined page names
-/// (`AnalyticsManager.pageOpened`, the Home tabs), not from this tracker.
+/// Only the control's role leaves the phone (`button`, `link`, `text_field`,
+/// `slider`, `tap_target`, else `unlabeled_surface`). Rendered text, semantics
+/// labels, identifiers and tooltips can hold a person's name, email or
+/// conversation title, so they are never read. The screen comes only from
+/// code-defined page names (`AnalyticsManager.pageOpened`, the Home tabs), kept
+/// in step with the route stack by [ScreenContextObserver].
 ///
 /// It reads the semantics annotations already present in the render tree
 /// instead of holding a `SemanticsHandle`: a held handle makes every frame of
@@ -59,17 +60,7 @@ String? resolveRageClickTarget(Offset position, {required int viewId}) {
   return _findTarget(inRoute) ?? 'unlabeled_surface';
 }
 
-/// A code-defined identifier: lowercase words joined by `_`, `.`, `-` or `:`.
-/// Spaces, `@` and capitals are refused so prose or an email cannot pass.
-final RegExp _codeIdentifier = RegExp(r'^[a-z][a-z0-9_.:-]{0,63}$');
-
 String? _findTarget(List<RenderObject> path) {
-  for (final node in path) {
-    if (node is! SemanticsAnnotationsMixin) continue;
-    final identifier = node.properties.identifier;
-    if (identifier != null && _codeIdentifier.hasMatch(identifier)) return identifier;
-  }
-
   // The control's kind, nearest first; a plain tap handler only when no node
   // says what it is (Material buttons put their gesture handler below the
   // node that marks them as a button).
@@ -88,4 +79,36 @@ String? _findTarget(List<RenderObject> path) {
     if (node is RenderSemanticsGestureHandler && node.onTap != null) return 'tap_target';
   }
   return null;
+}
+
+/// Keeps the code-defined `screen` analytics name on the page in view after a
+/// route closes, instead of the last page that was named.
+///
+/// `AnalyticsManager.pageOpened` names a page just before its route is pushed,
+/// so the name in effect at push time belongs to that route, or to the page
+/// beneath it when the route names nothing. When a route is popped, the name
+/// recorded for the route now on top comes back; a route pushed before any
+/// name was set gets the generic `unnamed_screen`.
+class ScreenContextObserver extends NavigatorObserver {
+  ScreenContextObserver({String? Function()? current, void Function(String? name)? restore})
+      : _current = current ?? (() => AnalyticsManager().screenName),
+        _restore = restore ?? AnalyticsManager().restoreScreenName;
+
+  final String? Function() _current;
+  final void Function(String? name) _restore;
+  final Expando<({String? name})> _names = Expando();
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _names[route] = (name: _current());
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (newRoute != null) _names[newRoute] = (name: _current());
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    final recorded = previousRoute == null ? null : _names[previousRoute];
+    if (recorded != null) _restore(recorded.name);
+  }
 }

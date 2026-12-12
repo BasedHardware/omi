@@ -376,6 +376,7 @@ class AnalyticsManager {
   @visibleForTesting
   static void resetForTesting() {
     _adapter = null;
+    _screenName = null;
     _initStarted = false;
     _pendingTimedEvents.clear();
     _lastSentPersonProperty.clear();
@@ -435,14 +436,35 @@ class AnalyticsManager {
     track(eventName, properties: properties);
   }
 
-  void setInteractionContext({String? screenName, required String target}) =>
-      PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
-        final adapter = _adapter;
-        if (adapter == null || !adapter.isInitialized) return;
-        try {
-          adapter.setInteractionContext(screenName: screenName, target: target);
-        } catch (_) {}
-      });
+  static String? _screenName;
+
+  /// The code-defined page name last set by [pageOpened] or a Home tab.
+  String? get screenName => _screenName;
+
+  /// Puts a page's name back when the route above it closes; `null` (a page
+  /// nothing named) sends the generic `unnamed_screen`.
+  void restoreScreenName(String? name) {
+    _screenName = name;
+    final value = name ?? 'unnamed_screen';
+    PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
+      final adapter = _adapter;
+      if (adapter == null || !adapter.isInitialized) return;
+      try {
+        adapter.registerSuperProperties({r'$screen_name': value, 'screen': value});
+      } catch (_) {}
+    });
+  }
+
+  void setInteractionContext({String? screenName, required String target}) {
+    if (screenName != null) _screenName = screenName;
+    PlatformService.executeIfSupported(PlatformService.isAnalyticsSupported, () {
+      final adapter = _adapter;
+      if (adapter == null || !adapter.isInitialized) return;
+      try {
+        adapter.setInteractionContext(screenName: screenName, target: target);
+      } catch (_) {}
+    });
+  }
 
   setPeopleValues() {
     _setUserPropertiesBatch({
