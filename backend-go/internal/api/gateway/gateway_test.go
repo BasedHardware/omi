@@ -229,7 +229,7 @@ func TestServiceAuthenticationNamesTheAssertedUserAsTenant(t *testing.T) {
 			t.Errorf("%s: %+v", tc.name, refused)
 		}
 	}
-	unset := New(Config{}, Ports{}).Routes[1].Verify
+	unset := New(Config{}, Ports{Entropy: &recorder{now: testNow}}).Routes[1].Verify
 	if _, refused := unset(input(nil, ""), testNow); refused == nil || refused.Status != 503 {
 		t.Errorf("a gateway with no token configured must refuse every caller: %+v", refused)
 	}

@@ -119,7 +119,7 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	}
 	return gateway.New(cfg.unit, gateway.Ports{
 		Resolver:  resolver,
-		Providers: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
+		Providers: providers, Streams: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	}), nil
 }
 

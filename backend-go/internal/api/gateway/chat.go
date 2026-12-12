@@ -53,6 +53,7 @@ type completion struct {
 	reason  apix.Reason
 	body    rules.Value
 	entries []LedgerEntry
+	stream  *chatStream
 }
 
 func failed(failure rules.Failure, entries []LedgerEntry) completion {
@@ -85,6 +86,10 @@ func (u *unit) chat(ctx context.Context, call apix.Call, in apix.Input) (apix.Ou
 		return u.refuse(RouteChat, notPorted("proactivity budget"), headers)
 	}
 	done := u.complete(ctx, call, in, caller, body, run{requestID: requestID, invocation: u.ports.Entropy.UUID()})
+	if done.stream != nil {
+		headers["Content-Type"] = "text/event-stream; charset=utf-8"
+		return apix.Output{Status: 200, Header: headers, StreamWithCall: done.stream.write}, nil
+	}
 	u.record(ctx, call, caller.UserUID, done.entries)
 	return u.reply(RouteChat, done.reason, done.status, done.body, headers)
 }
@@ -109,7 +114,7 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 	if r.keyed && (len(plan.Serving.Steps) == 0 || !slices.Contains(keyedProviders(), plan.Serving.Steps[0].Ref.Provider)) {
 		return failed(rules.InvalidRequest("idempotency requires a single-dispatch chat route", ""), nil)
 	}
-	if plan.Stream {
+	if plan.Stream && (r.keyed || u.ports.Streams == nil) {
 		return failed(notPorted("streaming"), nil)
 	}
 	j := job{
@@ -123,6 +128,9 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 			return rules.ChatReceipt(response, rules.CacheRequested(step.Request)), rules.ChatCacheMode(step.Request), true
 		},
 	}
+	if plan.Stream {
+		j.stream = &chatStream{unit: u, inv: inv, owner: caller.UserUID, trace: j.trace}
+	}
 	if r.keyed {
 		j.budget = 1
 	}
@@ -131,6 +139,9 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 		plan.HasLKG && plan.Serving.ArtifactID != plan.LastKnownGood.ArtifactID && slices.Contains(plan.LKGOn, failure.Class) {
 		// The last-known-good route answers a failure of the serving route once.
 		response, failure = u.runRoute(ctx, call, j, plan.LastKnownGood, failure.Class)
+	}
+	if failure == nil && j.stream != nil {
+		return completion{stream: j.stream}
 	}
 	entries := u.entries(inv, j.trace)
 	if failure != nil {
