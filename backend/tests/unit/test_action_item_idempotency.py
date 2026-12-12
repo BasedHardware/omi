@@ -394,13 +394,13 @@ def test_client_idempotency_key_strips_and_drops_blank():
 
 def _stub_router_create(monkeypatch, *, capture, saved_fields=None):
     monkeypatch.setattr(action_items_router.task_links, 'validate_task_links', lambda *args, **kwargs: None)
-    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', lambda *args, **kwargs: None)
+    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', lambda *args, **kwargs: [0.1])
     monkeypatch.setattr(action_items_router, 'submit_with_context', lambda *args, **kwargs: None)
     monkeypatch.setattr(action_items_router, 'send_action_item_data_message', lambda **kwargs: None)
 
     def _create(uid, data, idempotency_key=None, **kwargs):
         capture.append({'data': data, 'idempotency_key': idempotency_key})
-        return f'task-{len(capture)}'
+        return kwargs.get('document_id') or f'task-{len(capture)}'
 
     monkeypatch.setattr(action_items_db, 'create_action_item', _create)
     monkeypatch.setattr(
@@ -485,6 +485,7 @@ def test_create_dispatches_auto_sync_outside_the_database_pool(monkeypatch):
     postprocess_pool = object()
     submitted_to = []
     database_submissions = []
+    created_ids = []
 
     monkeypatch.setattr(action_items_router, 'postprocess_executor', postprocess_pool, raising=False)
     monkeypatch.setattr(
@@ -497,20 +498,24 @@ def test_create_dispatches_auto_sync_outside_the_database_pool(monkeypatch):
     monkeypatch.setattr(legacy_db_executor, 'submit', lambda function: database_submissions.append(function))
     monkeypatch.setattr(action_items_router, 'db_executor', legacy_db_executor, raising=False)
     monkeypatch.setattr(action_items_router.task_links, 'validate_task_links', lambda *args, **kwargs: None)
-    monkeypatch.setattr(action_items_db, 'create_action_item', lambda *args, **kwargs: 'task-1')
+    monkeypatch.setattr(
+        action_items_db,
+        'create_action_item',
+        lambda *args, **kwargs: created_ids.append(kwargs['document_id']) or created_ids[-1],
+    )
     monkeypatch.setattr(
         action_items_db,
         'get_action_item',
-        lambda *args, **kwargs: {'id': 'task-1', 'description': 'Plan launch', 'completed': False},
+        lambda _uid, task_id: {'id': task_id, 'description': 'Plan launch', 'completed': False},
     )
-    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', lambda *args, **kwargs: None)
+    monkeypatch.setattr(action_items_router, 'upsert_action_item_vector', lambda *args, **kwargs: [0.1])
 
     result = action_items_router.create_action_item(
         action_items_router.CreateActionItemRequest(description='Plan launch'),
         uid='user-1',
     )
 
-    assert result.id == 'task-1'
+    assert result.id == created_ids[0]
     assert submitted_to == [postprocess_pool], (
         'the task auto-sync coordinator must run on postprocess_executor so its Firestore '
         'children can acquire db_executor workers'

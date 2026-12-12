@@ -148,6 +148,13 @@ async def run_listen_finalization_job(
                 return JSONResponse(status_code=500, content={'status': 'retry'})
             logger.warning('event=conversation_finalization_sync_reprocess outcome=retry retry_class=%s', reason)
             return retry_response(RetryReason(reason))
+    if isinstance(payload, dict) and payload.get('kind') == 'action_item_vector_retry':
+        from utils.action_item_vector_retry import run_action_item_vector_retry
+
+        status = await run_blocking(postprocess_executor, run_action_item_vector_retry, payload)
+        if status == 'invalid_payload':
+            return JSONResponse(status_code=400, content={'status': status})
+        return JSONResponse(status_code=200, content={'status': status})
     parsed = _parse_task_payload(payload)
     if parsed is None:
         logger.warning('listen finalization handler dropped invalid opaque task payload')

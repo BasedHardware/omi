@@ -1082,11 +1082,11 @@ ACTION_ITEMS_NAMESPACE = "ns4"
 def upsert_action_item_vector(uid: str, action_item_id: str, description: str) -> List[float] | None:
     """Index one action item for semantic search.
 
-    Every caller runs this *after* the Firestore write has already committed, so an
-    embedding/Pinecone failure must not propagate: it would turn a successful
-    create/update into an HTTP 500 (and make clients retry a write that landed).
-    Degrades to ``None`` — the task is simply absent from semantic search until it
-    is next indexed, matching ``find_similar_action_items``.
+    The action-item create route may preflight this before its Firestore write;
+    other callers use it after committing. Provider/index failures degrade to
+    ``None`` rather than raising, so callers must inspect the result before
+    treating a create or repair as complete. The external write fence applies
+    to every call.
     """
     if index is None:
         logger.warning('Pinecone index not initialized, skipping action item vector upsert')
