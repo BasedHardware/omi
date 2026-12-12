@@ -91,6 +91,14 @@ func CallForTest(tb testing.TB, tenant string, keys ...string) apix.Call {
 	})
 }
 
+// PublicCallForTest builds a public request with an optional audience and no tenant.
+func PublicCallForTest(tb testing.TB, audience string) apix.Call {
+	tb.Helper()
+	return apix.NewCallForTest(tb.Context(), testcall.Spec[apix.Principal]{
+		Principal: apix.Principal{Class: apix.AuthNone}, AudienceUID: audience,
+	})
+}
+
 // Kit is one unit mounted on a real apix.Server.
 type Kit struct {
 	// Server is the shell the unit is mounted on.

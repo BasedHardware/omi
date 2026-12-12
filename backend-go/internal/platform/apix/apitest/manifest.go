@@ -289,8 +289,9 @@ func policyProblems(unit apix.Unit, manifest map[string]manifestPolicy, limits m
 
 // Declaration pairs a dependency-free unit with its read-only eligibility.
 type Declaration struct {
-	Unit     apix.Unit
-	ReadOnly bool
+	Unit         apix.Unit
+	ReadOnly     bool
+	ApproveCache func(method, pattern string) bool
 }
 
 // CheckDeclarations compares the entire inventory against one manifest snapshot.
@@ -321,7 +322,8 @@ func CheckDeclarations(tb testing.TB, declarations []Declaration, budget int) {
 			}
 			owners[key] = u.Name
 			effect := r.Policy.Effect
-			if effect != apix.EffectPureRead && (d.ReadOnly || (effect != apix.EffectMutation && effect != apix.EffectReadWithCache)) {
+			valid := effect == apix.EffectPureRead || effect == apix.EffectReadWithCache || effect == apix.EffectMutation
+			if !valid || d.ReadOnly && !r.AllowsReadOnly(d.ApproveCache) {
 				tb.Errorf("%s: %s has invalid Effect %d (read-only=%t)", u.Name, key, effect, d.ReadOnly)
 			}
 		}

@@ -1,4 +1,4 @@
-// Command apid serves the local Candidate control proof.
+// Command apid serves selected read-only API units or the local Candidate control proof.
 package main
 
 import (
@@ -50,10 +50,10 @@ func loopback(addr string, allowZero bool) bool {
 }
 
 type options struct {
-	addr  string
-	mode  SelectionMode
-	names []string
-	dump  bool
+	addr, ops string
+	mode      SelectionMode
+	names     []string
+	dump      bool
 }
 
 func (opt *options) setMode(value string) error {
@@ -83,11 +83,20 @@ func parseArgs(args []string) (options, error) {
 		return nil
 	})
 	flags.Func("mode", "read-only or all", opt.setMode)
-	flags.Func("allowlist", "comma-separated unit names", func(value string) error {
+	setNames := func(value string) error {
 		if opt.names != nil || value == "" {
 			return errors.New("invalid allowlist")
 		}
 		opt.names = strings.Split(value, ",")
+		return nil
+	}
+	flags.Func("allowlist", "comma-separated unit names", setNames)
+	flags.Func("units", "comma-separated unit names", setNames)
+	flags.Func("ops-listen", "loopback ops host:port", func(value string) error {
+		if opt.ops != "" || !loopback(value, true) {
+			return errors.New("invalid ops listener")
+		}
+		opt.ops = value
 		return nil
 	})
 	flags.Func("listen", "loopback host:port", func(value string) error {
@@ -100,8 +109,12 @@ func parseArgs(args []string) (options, error) {
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return options{}, errors.New("invalid apid flags")
 	}
+	return validateOptions(opt)
+}
+
+func validateOptions(opt options) (options, error) {
 	if opt.dump {
-		if opt.addr != "" {
+		if opt.addr != "" || opt.ops != "" {
 			return options{}, errors.New("dump cannot listen")
 		}
 		if opt.mode == 0 {
@@ -109,8 +122,12 @@ func parseArgs(args []string) (options, error) {
 		}
 		return opt, nil
 	}
-	if opt.mode != 0 || len(opt.names) != 1 || opt.names[0] != candidateUnit {
-		return options{}, errors.New("expected --allowlist candidatescontrol [--listen loopback-IP:port]")
+	if opt.mode == ModeReadOnly && len(opt.names) > 0 {
+		if opt.ops == "" {
+			opt.ops = "127.0.0.1:9090"
+		}
+	} else if opt.ops != "" || opt.mode != 0 || len(opt.names) != 1 || opt.names[0] != candidateUnit {
+		return options{}, errors.New("expected --mode=read-only --units=... or --allowlist candidatescontrol")
 	}
 	if opt.addr == "" {
 		opt.addr = "127.0.0.1:8080"
@@ -125,6 +142,15 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) (er
 	}
 	if opt.dump {
 		return reg.dumpRoutes(stdout, opt.mode, opt.names)
+	}
+	if opt.mode == ModeReadOnly {
+		b := &batch{}
+		defer func() { err = errors.Join(err, b.close()) }()
+		server, bootErr := b.server(ctx, opt, reg)
+		if bootErr != nil {
+			return bootErr
+		}
+		return server.Serve(ctx)
 	}
 	project, emulator, keys := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("APID_FIREBASE_JWKS_FILE")
 	if !demoProject.MatchString(project) || !loopback(emulator, false) || keys == "" {

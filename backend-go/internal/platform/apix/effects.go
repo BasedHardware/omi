@@ -21,6 +21,12 @@ func (e Effect) valid() bool {
 	return false
 }
 
+// AllowsReadOnly checks the same route-specific approval for inventory and serving.
+func (r Route) AllowsReadOnly(approveCache func(method, pattern string) bool) bool {
+	return r.Policy.Effect == EffectPureRead || (r.Policy.Effect == EffectReadWithCache &&
+		approveCache != nil && approveCache(r.Method, r.Pattern))
+}
+
 // MountReadOnly admits the whole unit only if every route is a pure read or
 // a cache read approved by method and pattern. A nil approval allows pure reads only.
 func (s *Server) MountReadOnly(u Unit, approveCache func(method, pattern string) bool) error {
@@ -28,8 +34,7 @@ func (s *Server) MountReadOnly(u Unit, approveCache func(method, pattern string)
 	u.Routes = slices.Clone(u.Routes)
 	var problems []string
 	for _, r := range u.Routes {
-		if r.Policy.Effect == EffectPureRead || (r.Policy.Effect == EffectReadWithCache &&
-			approveCache != nil && approveCache(r.Method, r.Pattern)) {
+		if r.AllowsReadOnly(approveCache) {
 			continue
 		}
 		problems = append(problems, r.Method+" "+r.Pattern+": Policy.Effect is not approved for read-only mounting")

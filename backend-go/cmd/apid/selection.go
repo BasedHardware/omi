@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,7 +13,7 @@ import (
 type SelectionMode uint8
 
 const (
-	// ModeReadOnly permits only pure reads. No cache writes are approved.
+	// ModeReadOnly permits pure reads and individually approved cache reads.
 	ModeReadOnly SelectionMode = iota + 1
 	// ModeFull also permits units that construct write dependencies.
 	ModeFull
@@ -35,29 +34,34 @@ type Binding struct {
 type UnitDescriptor struct {
 	Declaration apix.Unit
 	Mode        SelectionMode
-	Build       func(context.Context) (map[RouteKey]Binding, error)
+	CacheReads  map[RouteKey]bool
+	Build       func(*batch) (map[RouteKey]Binding, error)
 }
 
 type registry []UnitDescriptor
 
-// registeredUnits is the single D4 inventory. The local Candidate proof uses
-// its own exact-path handler and is not a deployable apix unit.
-func registeredUnits() registry { return nil }
+func (d UnitDescriptor) approveCache(method, pattern string) bool {
+	return d.CacheReads[RouteKey{method, pattern}]
+}
+
+func (d UnitDescriptor) readOnly(r apix.Route) bool {
+	return d.Mode == ModeReadOnly && r.AllowsReadOnly(d.approveCache)
+}
 
 // mount resolves the entire positive allowlist before invoking any constructor.
 // Call on a fresh server before listening and discard it on any error.
-func (reg registry) mount(ctx context.Context, server *apix.Server, mode SelectionMode, names []string) error {
+func (reg registry) mount(deps *batch, server *apix.Server, mode SelectionMode, names []string) error {
 	selected, err := reg.resolve(mode, names)
 	if err != nil {
 		return err
 	}
 	for _, d := range selected {
-		unit, buildErr := d.bind(ctx)
+		unit, buildErr := d.bind(deps)
 		if buildErr != nil {
 			return fmt.Errorf("build %s: %w", d.Declaration.Name, buildErr)
 		}
 		if mode == ModeReadOnly {
-			err = server.MountReadOnly(unit, nil)
+			err = server.MountReadOnly(unit, d.approveCache)
 		} else {
 			err = server.Mount(unit)
 		}
@@ -114,17 +118,17 @@ func (d UnitDescriptor) validate(mode SelectionMode, routes map[string]string) e
 		}
 		routes[key] = u.Name
 		e := r.Policy.Effect
-		if e != apix.EffectPureRead && (d.Mode != ModeFull || (e != apix.EffectMutation && e != apix.EffectReadWithCache)) {
+		if !d.readOnly(r) && (d.Mode != ModeFull || (e != apix.EffectPureRead && e != apix.EffectMutation && e != apix.EffectReadWithCache)) {
 			return fmt.Errorf("%s: unsupported effect for %s", u.Name, key)
 		}
 	}
 	return nil
 }
 
-func (d UnitDescriptor) bind(ctx context.Context) (apix.Unit, error) {
+func (d UnitDescriptor) bind(deps *batch) (apix.Unit, error) {
 	u := d.Declaration
 	u.Routes = slices.Clone(u.Routes)
-	bindings, err := d.Build(ctx)
+	bindings, err := d.Build(deps)
 	if err != nil {
 		return apix.Unit{}, err
 	}
