@@ -20,11 +20,14 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from git_bash import bash_executable, bash_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github/workflows/desktop-swift-ci.yml"
@@ -89,6 +92,17 @@ def _runner_text() -> str:
 
 def _suite_runner_text() -> str:
     return SUITE_RUNNER_PATH.read_text(encoding="utf-8")
+
+
+def _metadata_command(package: Path, bundle: Path, fake_bin: Path, configuration: str) -> list[str]:
+    bash = bash_executable()
+    # Set PATH inside Bash: Git for Windows prepends its own tools at startup.
+    return [
+        bash, "-c", 'export PATH="$1:$PATH"; shift; exec "$BASH" "$@"', "bash",
+        bash_path(fake_bin, bash),
+        bash_path(REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh", bash),
+        bash_path(package, bash), bash_path(bundle, bash), configuration, "arm64",
+    ]
 
 
 def _job_text(workflow_text: str, job_id: str) -> str:
@@ -381,7 +395,7 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                     "STATIC_OUTCOME": "skipped", "LAUNCHER_OUTCOME": "skipped", "TEST_OUTCOME": "skipped",
                     "COMPILE_OUTCOME": outcome,
                 }
-                result = subprocess.run(["bash", "-e", "-c", script], env=environment, capture_output=True, text=True)
+                result = subprocess.run([bash_executable(), "-e", "-c", script], env=environment, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, outcome == "success", result.stderr)
 
     def test_siri_advisory_narrows_only_pr_events(self):
@@ -596,19 +610,22 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
                 '#!/bin/sh\n'
                 'if [ "$1 $2" = "swift package" ]; then cat "$SIRI_TEST_PACKAGE_DESCRIPTION"; exit 0; fi\n'
                 'touch "$SIRI_TEST_PROCESSOR_MARKER"; exit 99\n',
-                encoding="utf-8",
+                encoding="utf-8", newline="\n",
             )
             xcrun.chmod(0o755)
+            bash = bash_executable()
+            python = fake_bin / "python3"
+            python.write_text(
+                f'#!/bin/sh\nexec {shlex.quote(bash_path(Path(sys.executable), bash))} "$@"\n',
+                encoding="utf-8", newline="\n",
+            )
+            python.chmod(0o755)
             description = root / "package.json"
             environment = os.environ | {
-                "PATH": f"{fake_bin}:{os.environ['PATH']}",
-                "SIRI_TEST_PACKAGE_DESCRIPTION": str(description),
-                "SIRI_TEST_PROCESSOR_MARKER": str(marker),
+                "SIRI_TEST_PACKAGE_DESCRIPTION": bash_path(description, bash),
+                "SIRI_TEST_PROCESSOR_MARKER": bash_path(marker, bash),
             }
-            command = [
-                "bash", str(REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh"),
-                str(package), str(bundle), "Release", "arm64", "--expect-absent",
-            ]
+            command = [*_metadata_command(package, bundle, fake_bin, "Release"), "--expect-absent"]
             description.write_text(json.dumps({"targets": [{"name": "Omi Computer", "sources": []}]}))
             result = subprocess.run(command, env=environment, text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -637,24 +654,26 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             fake_bin.mkdir()
             marker = root / "processor-called"
             (fake_bin / "xcodebuild").write_text(
-                '#!/bin/sh\nprintf "%s\\nBuild version 27A1\\n" "$SIRI_TEST_XCODE"\n', encoding="utf-8")
+                '#!/bin/sh\nprintf "%s\\nBuild version 27A1\\n" "$SIRI_TEST_XCODE"\n', encoding="utf-8", newline="\n")
+            (fake_bin / "xcode-select").write_text(
+                '#!/bin/sh\necho /fixture/Developer\n', encoding="utf-8", newline="\n")
             (fake_bin / "xcrun").write_text(
-                '#!/bin/sh\ntouch "$SIRI_TEST_PROCESSOR_MARKER"; exit 99\n', encoding="utf-8")
+                '#!/bin/sh\n'
+                'if [ "$1" = --sdk ]; then echo /fixture/SDK; exit 0; fi\n'
+                'if [ "$1" = appintentsmetadataprocessor ]; then touch "$SIRI_TEST_PROCESSOR_MARKER"; fi\n'
+                'exit 99\n', encoding="utf-8", newline="\n")
             for tool in fake_bin.iterdir():
                 tool.chmod(0o755)
-            command = [
-                "bash", str(REPO_ROOT / "desktop/macos/scripts/embed-app-intents-metadata.sh"),
-                str(package), str(bundle), "Debug", "arm64",
-            ]
+            command = _metadata_command(package, bundle, fake_bin, "Debug")
+            marker_path = bash_path(marker, command[0])
             for version, reaches_processor in (
                 ("Xcode 26.6", False), ("Xcode 27.0", True), ("Xcode 27.1", True), ("Xcode 28.0", True),
             ):
                 with self.subTest(version=version):
                     marker.unlink(missing_ok=True)
                     environment = os.environ | {
-                        "PATH": f"{fake_bin}:{os.environ['PATH']}",
                         "SIRI_TEST_XCODE": version,
-                        "SIRI_TEST_PROCESSOR_MARKER": str(marker),
+                        "SIRI_TEST_PROCESSOR_MARKER": marker_path,
                     }
                     result = subprocess.run(command, env=environment, text=True, capture_output=True, check=False)
                     self.assertNotEqual(result.returncode, 0)
@@ -1063,11 +1082,11 @@ class DesktopSwiftCIContractTests(unittest.TestCase):
             "VERIFY_RESULT": "failure",
             "RELEASE_RESULT": "skipped",
         }
-        failed = subprocess.run(["bash", "-e", "-c", script], env=os.environ | base, capture_output=True, text=True)
+        failed = subprocess.run([bash_executable(), "-e", "-c", script], env=os.environ | base, capture_output=True, text=True)
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn("Desktop Swift Static & Test Contracts ended 'failure'", failed.stderr)
         passed = subprocess.run(
-            ["bash", "-e", "-c", script],
+            [bash_executable(), "-e", "-c", script],
             env=os.environ | base | {"VERIFY_RESULT": "success"},
             capture_output=True,
             text=True,
