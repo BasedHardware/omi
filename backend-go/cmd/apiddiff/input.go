@@ -52,7 +52,6 @@ type requestCase struct {
 	Path    string            `json:"path"`
 	Query   map[string]string `json:"query"`
 	Headers map[string]string `json:"headers"`
-	Tags    []string          `json:"tolerance_tags"`
 	route   int
 }
 

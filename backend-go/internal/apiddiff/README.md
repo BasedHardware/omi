@@ -15,7 +15,7 @@ one case as a JSON array or as objects on separate lines. Paths are decoded
 and concrete. Query and header values are strings. For example
 
 ```jsonl
-{"method":"GET","path":"/v1/apps/example","query":{"lang":"en"},"headers":{"Accept":"application/json"},"tolerance_tags":["review"]}
+{"method":"GET","path":"/v1/apps/example","query":{"lang":"en"},"headers":{"Accept":"application/json"}}
 {"method":"HEAD","path":"/v1/health"}
 ```
 
@@ -28,17 +28,19 @@ and concrete. Query and header values are strings. For example
 - Each worker requests Python then Go, with a separate timeout and an 8 MiB
   body limit per request. Concurrency ranges from 1 to 64. Transport errors
   count as failures even when both sides fail (`TestTimeoutAndRedirect`).
-- Status and media type must match. Valid JSON ignores object order and
-  preserves array order, missing keys, nulls and numeric types. Other bodies
+- Status and media type must match. For JSON media types, comparison ignores object
+  order and preserves array order, missing keys, nulls and numeric types. Other bodies
   compare byte for byte. Differences include up to 100 JSON pointer entries,
-  Python first (`TestCompare`, `TestParity`). Tags annotate cases without
-  waiving mismatches. Numeric X-Firestore-Reads and X-Firestore-Read-Count
-  headers are informational.
+  Python first (`TestCompare`, `TestParity`). Both requests strip `Accept-Encoding`
+  and disable automatic compression so servers return uncompressed bodies.
 - The table and JSON include every manifest row. Case numbers start at 1
   and route indexes at 0 (`TestCoverageAndOrdering`). The JSON file is
   optional. Ordering is stable for fixed observations (`TestDeterministicJSON`).
   Measured times vary. Deltas subtract Python from Go at each nearest-rank
   percentile over completed pairs (`TestPercentiles`).
-- Exit 0 means all executed cases matched. Check uncovered and excluded
-  rows separately before cutover. Exit 1 indicates a difference or request
-  failure. Exit 2 indicates invalid configuration, input or report I/O.
+- Mountable reads with verbs other than GET or HEAD show `unsupported_method`.
+  Other out-of-scope rows show `excluded`. Neither counts toward coverage.
+- Exit 0 means all executed cases matched. Exit 1 indicates a difference or
+  request failure. With `--require-coverage`, any eligible route without a case
+  (`uncovered`) also causes exit 1 after reporting. Exit 2 indicates invalid
+  configuration, input or report I/O.

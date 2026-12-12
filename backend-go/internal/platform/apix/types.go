@@ -111,6 +111,8 @@ type Input struct {
 	// Header returns a request header. A handler sees only the headers its Policy.Headers
 	// lists. Authenticators and fences see all of them.
 	Header func(name string) string
+	// HeaderNames lists request headers for authenticators and fences only. Nil for handlers.
+	HeaderNames func() []string
 	// HeaderValues returns all values of an allowed request header, in receipt order.
 	HeaderValues func(name string) []string
 	// Body contains the original request bytes, bounded by Policy.MaxBodyBytes. It is nil
@@ -128,7 +130,7 @@ type Output struct {
 	// Set Content-Type in Header. A non-nil Raw takes precedence over Body and streams.
 	Raw []byte
 	// Reason labels a served response with a reason declared by the unit.
-	// Empty uses the shell default. Admin impersonation keeps its shell reason.
+	// Empty and ReasonOK use the shell default. Admin impersonation keeps its shell reason.
 	Reason Reason
 	// Header is added to the response.
 	Header map[string]string
