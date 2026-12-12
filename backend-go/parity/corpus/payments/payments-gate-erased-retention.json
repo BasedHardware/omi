@@ -1,0 +1,84 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "account_deletions/uid-test-payments": {
+        "fields": {
+          "wipe_status": {
+            "stringValue": "wipe_completed"
+          }
+        }
+      },
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-gate-erased-retention",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.deletion"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": {
+        "code": "account_deletion_in_progress",
+        "retryable": false,
+        "status": "wipe_completed"
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/retention-offer",
+    "query": []
+  }
+}
