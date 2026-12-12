@@ -39,6 +39,9 @@ type Waiter struct {
 
 var _ api.ReceiptWaiter = Waiter{}
 
+// errUnavailable answers 503: the waiter is misconfigured or cannot confirm its subscription.
+var errUnavailable = errors.New("syncreceipts: receipt waiter unavailable")
+
 func (w Waiter) key(name string) string {
 	if w.Stage != "" && w.Stage != "prod" {
 		return w.Stage + ":" + name
@@ -51,6 +54,9 @@ func (w Waiter) key(name string) string {
 // the first job published within the window, or nothing when the window ends, the instance
 // drains or the request ends. A Redis transport failure is api.ErrTransportDown.
 func (w Waiter) Wait(ctx context.Context, c apix.Call, ids []string) ([]string, error) {
+	if w.Redis == nil || w.Clock == nil {
+		return nil, errUnavailable
+	}
 	owner := c.Tenant()
 	ack, cancel := context.WithTimeout(ctx, AckTimeout)
 	sub, err := w.Redis.Subscribe(ack, w.key("sync_receipt_ready:"+owner))
@@ -116,7 +122,7 @@ func (w Waiter) failed(ctx context.Context, err error) ([]string, error) {
 	}
 	callErr, ok := errors.AsType[*redisx.CallError](err)
 	if !ok || callErr.Kind != redisx.KindTransient || callErr.Code == "subscribe_ack" {
-		return nil, errors.New("syncreceipts: receipt waiter unavailable")
+		return nil, errUnavailable
 	}
 	return nil, api.ErrTransportDown
 }

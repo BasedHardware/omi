@@ -116,6 +116,15 @@ func TestNothingFinishedAnswersEmptyAtTheWindowDrainOrDisconnect(t *testing.T) {
 	}
 }
 
+func TestAnIncompleteWaiterIsUnavailableNotAPanic(t *testing.T) {
+	c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	for _, w := range []syncreceipts.Waiter{{}, {Clock: clock.System{}}} {
+		if _, err := w.Wait(t.Context(), c, []string{"bp_a"}); err == nil || errors.Is(err, api.ErrTransportDown) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestRedisDownIsTheTransportFallback(t *testing.T) {
 	redis, err := redisx.New(redisx.Config{Addr: closedAddr(t)})
 	if err != nil {

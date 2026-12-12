@@ -17,3 +17,4 @@ Dark: no binary constructs it. The composition root passes the instance's drain 
 | The 20 s window, an instance drain or a disconnect answers nothing | `TestNothingFinishedAnswersEmptyAtTheWindowDrainOrDisconnect` |
 | A Redis transport failure is `ErrTransportDown`, so every job falls back to the status poll | `TestRedisDownIsTheTransportFallback` |
 | No subscription confirmation within 3 s is a 503, not the fallback | `TestAMissingSubscriptionConfirmationIsUnavailable` |
+| A waiter built without Redis or a clock answers 503 instead of panicking | `TestAnIncompleteWaiterIsUnavailableNotAPanic` |
