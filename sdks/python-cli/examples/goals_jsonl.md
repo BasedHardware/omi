@@ -63,7 +63,7 @@ python goals_to_jsonl.py goals.json --status active -o ~/Reports/active_goals.js
 | :--- | :--- | :--- | :--- |
 | `inputs` | Positional | One or more JSON export files, or `-` for stdin | *(Required)* |
 | `--output` | `-o` | Destination JSONL file path | `stdout` |
-| `--status` | `--status` | Filter goals by status (`all`, `active`, `completed`, `inactive`) | `all` |
+| `status` | `--status` | Filter goals by status (`all`, `active`, `completed`, `inactive`) | `all` |
 | `--overwrite` | `--overwrite` | Allow overwriting existing destination files | `False` |
 
 ---
@@ -82,9 +82,9 @@ Each line is a complete, self-contained JSON object without outer wrappers or tr
 | `min_value` | `number \| null` | Minimum scale value |
 | `max_value` | `number \| null` | Maximum scale value |
 | `unit` | `string \| null` | Metric unit label (e.g. `books`, `km`, `hours`) |
-| `is_active` | `boolean` | `false` only for inactive/archived goals; stays `true` for completed goals, so combine with `is_completed` |
+| `is_active` | `boolean` | `false` for inactive goals — paused, abandoned, archived, or inactive; stays `true` for completed goals, so combine with `is_completed` |
 | `is_completed` | `boolean` | Completed status flag (`true` or `false`) |
-| `progress_pct` | `number \| null` | Calculated completion percentage (e.g. `75.5`) |
+| `progress_pct` | `number \| null` | Calculated completion percentage (e.g. `75.5`); `null` for qualitative goals with no metric, and for goals with no measurable progress — `100.0` only when completed |
 | `created_at` | `string \| null` | ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
 | `updated_at` | `string \| null` | ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) |
 
