@@ -676,3 +676,116 @@ def test_a4_verified_authorized_reenter_ledger_counted_not_orphan(monkeypatch, c
     out2 = _report(capsys)
     assert out2['unresolved'] == 1
     assert out2['orphan_ledger_entries'] == 1
+
+
+def _approved_id(monkeypatch, redrive, intent_id='approved'):
+    import hashlib
+
+    monkeypatch.setattr(redrive, 'HISTORY_LOST_ERASE', frozenset({hashlib.sha256(intent_id.encode()).hexdigest()}))
+    return intent_id
+
+
+def test_history_lost_erase_admits_only_the_pinned_recording_policy_intents(monkeypatch):
+    """David's SCA-6348 ruling: only the pinned intents re-enter; their cause alone admits nothing."""
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    approved = _approved_id(monkeypatch, redrive)
+    lost = {'uid': 'owner', 'reason': 'recording_policy', 'dead_letter_error': 'receipt_history_unavailable'}
+
+    def row(intent_id, **data):
+        return SimpleNamespace(id=intent_id, to_dict=lambda: {**lost, **data})
+
+    assert redrive.classify(row(approved)) == 'eligible'
+    assert redrive.classify(row('other')) == 'skip_dead_letter:receipt_history_unavailable'
+    assert redrive.classify(row(approved, reason='data_protection')) == 'skip_dead_letter:receipt_history_unavailable'
+    assert redrive.classify(row(approved, artifact_id='receipt')) == 'skip_dead_letter:receipt_history_unavailable'
+    assert redrive.classify(row(approved, dead_letter_error='scope_history_ambiguous')) == (
+        'skip_dead_letter:scope_history_ambiguous'
+    )
+    assert len(redrive.HISTORY_LOST_ERASE) == 1
+
+
+def test_pinned_set_holds_exactly_the_ruled_intents():
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    assert len(redrive.HISTORY_LOST_ERASE) == 36
+    assert all(len(h) == 64 and int(h, 16) >= 0 for h in redrive.HISTORY_LOST_ERASE)
+
+
+def test_claim_relabels_an_approved_history_lost_intent(monkeypatch):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    approved = _approved_id(monkeypatch, redrive)
+    reference = MagicMock()
+    data = {'uid': 'owner', 'reason': 'recording_policy', 'dead_letter_error': 'receipt_history_unavailable'}
+    snapshot = SimpleNamespace(id=approved, to_dict=lambda: dict(data), reference=reference, update_time=COPIED)
+    report = redrive.Report()
+    assert redrive.claim(snapshot, COPIED, report) is True
+    fields = reference.update.call_args.args[0]
+    assert fields == {'dead_letter_error': 'migration_epoch', 'dead_lettered_at': COPIED}
+    assert report.writes == 1
+
+    other = SimpleNamespace(id='other', to_dict=lambda: dict(data), reference=MagicMock(), update_time=COPIED)
+    assert redrive.claim(other, COPIED, report) is True
+    other.reference.update.assert_not_called()
+
+
+def test_history_lost_origin_counts_copied_receipts_as_before_the_change(monkeypatch):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    copied = SimpleNamespace(reference=SimpleNamespace(path='batch_pipeline_prod_artifacts/copied'), create_time=COPIED)
+    copied.create_time = EPOCH - timedelta(hours=1)
+    fresh = SimpleNamespace(
+        reference=SimpleNamespace(path='batch_pipeline_prod_artifacts/fresh'), create_time=EPOCH + timedelta(hours=1)
+    )
+    kept_time = EPOCH - timedelta(days=4)
+    kept = SimpleNamespace(reference=SimpleNamespace(path='batch_pipeline_prod_artifacts/kept'), create_time=COPIED)
+    kept.create_time = EPOCH - timedelta(hours=1)
+    source = MagicMock()
+    source.document.side_effect = lambda path: SimpleNamespace(path=path)
+    source.get_all.side_effect = lambda references, field_paths: [
+        SimpleNamespace(exists=ref.path.endswith('kept'), reference=ref, create_time=kept_time) for ref in references
+    ]
+
+    def unavailable(client, references, fields, read_time):
+        raise late_sweeps.InvalidArgument('outside the version retention window')
+
+    monkeypatch.setattr(late_sweeps, '_historical_get_all', unavailable)
+    plain = late_sweeps.MigrationOrigin(source, EPOCH - timedelta(days=3), EPOCH)
+    with pytest.raises(late_sweeps.PermanentSweepError, match='receipt_history_unavailable'):
+        plain.receipt_create_times([copied, fresh, kept])
+
+    origin = redrive.HistoryLostOrigin(source, EPOCH - timedelta(days=3), EPOCH)
+    assert origin.receipt_create_times([copied, fresh, kept]) == {
+        'batch_pipeline_prod_artifacts/copied': redrive.EARLIEST,
+        'batch_pipeline_prod_artifacts/kept': kept_time,
+    }
+
+
+def test_history_lost_origin_reraises_other_permanent_errors(monkeypatch):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    monkeypatch.setattr(
+        late_sweeps.MigrationOrigin,
+        'receipt_create_times',
+        MagicMock(side_effect=late_sweeps.PermanentSweepError('scope_history_unavailable')),
+    )
+    origin = redrive.HistoryLostOrigin(MagicMock(), EPOCH - timedelta(days=3), EPOCH)
+    with pytest.raises(late_sweeps.PermanentSweepError, match='scope_history_unavailable'):
+        origin.receipt_create_times([SimpleNamespace(reference=SimpleNamespace(path='x'), create_time=COPIED)])
+
+
+def test_origin_for_uses_history_lost_origin_only_for_approved_intents(monkeypatch):
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    approved = _approved_id(monkeypatch, redrive)
+    data = {'uid': 'owner', 'reason': 'recording_policy', 'changed_at': EPOCH - timedelta(days=3)}
+    source = MagicMock()
+    source.collection.return_value.document.return_value.get.return_value = SimpleNamespace(
+        exists=True, to_dict=lambda: dict(data), create_time=EPOCH - timedelta(days=3)
+    )
+    report = redrive.Report()
+    event = SimpleNamespace(id=approved, to_dict=lambda: dict(data))
+    assert type(redrive.origin_for(source, event, EPOCH, report)) is redrive.HistoryLostOrigin
+    event = SimpleNamespace(id='other', to_dict=lambda: dict(data))
+    assert type(redrive.origin_for(source, event, EPOCH, report)) is late_sweeps.MigrationOrigin
