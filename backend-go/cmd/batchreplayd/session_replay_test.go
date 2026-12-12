@@ -40,8 +40,14 @@ func TestSessionReplayPublishesQuietTranscript(t *testing.T) {
 	t.Cleanup(func() { replayOK(t, base.close()) })
 	replay, err := openSessionReplay(ctx, base, corpus, c.Name, sha)
 	replayOK(t, err)
-	for _, step := range []batchstub.Step{{Do: "upload", Upload: "u1"}, {Do: "upload", Upload: "u1"}, {Do: "drain"}} {
+	for _, step := range []batchstub.Step{{Do: "upload", Upload: "u1"}, {Do: "upload", Upload: "u1"},
+		{Do: "lease", Who: "worker"}, {Do: "complete", Who: "worker", Override: "token"},
+		{Do: "complete", Who: "worker"}, {Do: "complete", Who: "worker"},
+		{Do: "lease", Who: "worker"}, {Do: "complete", Who: "worker"}, {Do: "drain"}} {
 		replayOK(t, replay.step(ctx, step))
+		if step.Override == "token" && replay.claims[step.Who].reported {
+			t.Fatal("bad token consumed the first completion")
+		}
 	}
 	replayOK(t, replay.finish(ctx))
 	state, settled, input, err := replay.snapshot(ctx)

@@ -26,15 +26,15 @@ const (
 )
 
 type metrics struct {
-	registry  *prometheus.Registry
-	active    prometheus.Gauge
-	sessions  *prometheus.CounterVec
-	frames    *prometheus.CounterVec
-	drops     *prometheus.CounterVec
-	dropBytes *prometheus.CounterVec
-	dispatch  *prometheus.CounterVec
-	unported  *prometheus.CounterVec
-	inflight  prometheus.Gauge
+	registry             *prometheus.Registry
+	active               prometheus.Gauge
+	sessions             *prometheus.CounterVec
+	frames               *prometheus.CounterVec
+	drops                *prometheus.CounterVec
+	dropBytes            *prometheus.CounterVec
+	dispatch             *prometheus.CounterVec
+	unported             *prometheus.CounterVec
+	finalizationRequests *prometheus.CounterVec
 
 	settingsReads     *prometheus.CounterVec
 	firestoreReads    *prometheus.CounterVec
@@ -70,9 +70,9 @@ func newMetrics() *metrics {
 		unported: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_pushd_unported_sessions_total", Help: "Sessions, or webhook notifications, that needed a capability pushd does not own.",
 		}, []string{"capability"}),
-		inflight: prometheus.NewGauge(prometheus.GaugeOpts{
-			Name: "omi_pushd_finalizations_inflight", Help: "Process-scoped finalization tasks running.",
-		}),
+		finalizationRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_pushd_finalization_requests_total", Help: "External close notices and unexpected legacy finalization requests.",
+		}, []string{"route", "byok"}),
 		settingsReads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "omi_pushd_settings_reads_total", Help: "Per-socket settings reads by result (ok, redis_error, firestore_error, error).",
 		}, []string{"result"}),
@@ -101,13 +101,18 @@ func newMetrics() *metrics {
 			Name: "omi_pushd_fcm_device_sends_total", Help: "FCM device sends by final firebase_admin platform code, or OK.",
 		}, []string{"code"}),
 	}
-	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.inflight,
+	m.registry.MustRegister(m.active, m.sessions, m.frames, m.drops, m.dropBytes, m.dispatch, m.unported, m.finalizationRequests,
 		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.webhookDeliveries, m.webhookAttempts, m.fcmNotifications, m.fcmDevices,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
 		m.drops.WithLabelValues(q)
 		m.dropBytes.WithLabelValues(q)
+	}
+	for _, route := range []string{"external", "unexpected"} {
+		for _, byok := range []string{"false", "true"} {
+			m.finalizationRequests.WithLabelValues(route, byok)
+		}
 	}
 	return m
 }
@@ -126,6 +131,14 @@ func (m *metrics) frame(op pushd.Opcode, valid bool) {
 		return
 	}
 	m.frames.WithLabelValues(strconv.FormatUint(uint64(op), 10)).Inc()
+}
+
+func (m *metrics) recordFinalizationRequest(p pushd.Process) {
+	route := "unexpected"
+	if p.External {
+		route = "external"
+	}
+	m.finalizationRequests.WithLabelValues(route, strconv.FormatBool(p.HasBYOK)).Inc()
 }
 
 func (m *metrics) dispatched(sink string, err error) {

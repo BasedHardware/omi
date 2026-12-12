@@ -24,6 +24,12 @@ EXPERIMENT = 'outline_keep_stored'
 LATER = AT + timedelta(hours=1)
 
 
+@pytest.fixture(autouse=True)
+def earlier_outline_path(monkeypatch):
+    """This file covers the path ``OMI_V3_OUTLINE_POLICY=off`` keeps as the kill switch."""
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+
+
 def row(fingerprint, **extra):
     return {'fingerprint': fingerprint, 'entries': [{'first_line': 1, 'title': fingerprint}], **extra}
 

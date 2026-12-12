@@ -17305,4 +17305,17 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Inilah yang Anda dapatkan dengan Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio Anda disimpan di ponsel ini. Omi akan terus mencoba mengunggahnya secara otomatis.';
+
+  @override
+  String get syncBackupChecking =>
+      'Omi sedang memeriksa apakah server menerima semua audio yang direkam secara langsung.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ini akan menghapus semua $count file audio dalam rekaman ini.';
+  }
 }

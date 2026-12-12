@@ -11,7 +11,8 @@
   "note": "Update this from a fresh billing measurement; the estimate prices flags as measured_requests_per_day x days_per_month."
  },
  "budget": {
-  "monthly_usd": 500,
+  "monthly_usd": 700,
+  "policy_note": "David Zhang set a standing $700/month ceiling on 2026-12-07 (SCA-3921). SCA-3665 retains the savings target of under $500/month in the vendor projection.",
   "days_per_month": 30,
   "source": "PostHog public price tiers (per unit); warehouse per-row rate derived from billing projection.",
   "tiers": {
@@ -64,14 +65,7 @@
   "other_monthly_usd": {
    "session_replay": 27.63
   },
-  "planned": [],
-  "waiver": {
-   "monthly_usd": 685,
-   "by": "David Zhang",
-   "date": "2026-12-05",
-   "reason": "PostHog /flags requests from Android 1.0.573 (about 2,245 users) and other old builds cannot be cut without user-visible flag fallbacks; return to 500 when they upgrade (SCA-3665). Raised from 660 to 675 on 2026-12-04 to keep MCP Active in full for new-account retention indicators; confirmed by David Zhang on 2026-12-05. Raised from 675 to 685 on 2026-12-05 by David Zhang in the agent connect PR (#27463) thread to keep Agent Key Created, Agent Connect Option Tapped and the Home agent card events in full, so the agent connect funnel reads exact counts.",
-   "expires": "2027-01-31"
-  }
+  "planned": []
  },
  "functions": [
   {

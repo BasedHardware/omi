@@ -9,8 +9,8 @@ CUSTODY_SRC := ../src/lib/core/custody.c ../src/lib/core/custody.h
 test_custody: test_custody.c $(CUSTODY_SRC)
 	$(CC) $(CFLAGS) -o $@ test_custody.c ../src/lib/core/custody.c
 
-test_sd_card: test_sd_card.c ../src/sd_card.c $(CUSTODY_SRC) $(STUB_HEADERS)
-	$(CC) $(SD_CFLAGS) -o $@ test_sd_card.c ../src/lib/core/custody.c
+test_sd_card: test_sd_card.c ../src/sd_card.c ../src/lib/core/sd_power_fsm.c $(CUSTODY_SRC) $(STUB_HEADERS)
+	$(CC) $(SD_CFLAGS) -o $@ test_sd_card.c ../src/lib/core/custody.c ../src/lib/core/sd_power_fsm.c
 
 test_storage: test_storage.c ../src/lib/core/storage.c $(CUSTODY_SRC) $(STUB_HEADERS)
 	$(CC) $(SD_CFLAGS) -o $@ test_storage.c ../src/lib/core/custody.c

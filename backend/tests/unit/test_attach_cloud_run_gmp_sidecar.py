@@ -1388,6 +1388,29 @@ def test_patch_service_cpu_throttling_flag_enables_request_based_cpu():
     assert rendered['spec']['template']['metadata']['annotations']['run.googleapis.com/cpu-throttling'] == 'true'
 
 
+@pytest.mark.parametrize('profile', ['backend_integration', 'backend_sync', 'sync', 'sidecar'])
+def test_gmp_retains_allowance_rollover_decisions_and_excludes_only_diagnostic_series(profile):
+    config = yaml.safe_load((SCRIPT.parents[1] / f'deploy/cloud_run_gmp_{profile}.yaml').read_text())
+    rules = config['spec']['endpoints'][0]['metricRelabeling']
+
+    def kept(name):
+        labels = {'__name__': name}
+        for rule in rules:
+            value = ';'.join(labels.get(key, '') for key in rule['sourceLabels'])
+            if bool(re.fullmatch(rule['regex'], value)) != (rule['action'] == 'keep'):
+                return False
+        return True
+
+    assert kept('omi_batch_allowance_generation_changes_total')
+    assert kept('omi_batch_allowance_held_units')
+    assert kept('omi_batch_pipeline_projection_overlap_register')
+    assert not kept('omi_stt_cost_routing_ignored_deaths_total')
+    for suffix in ('bucket', 'sum', 'count'):
+        assert not kept('privacy_session_cycle_operations_' + suffix)
+        assert not kept('omi_batch_pipeline_inter_upload_gap_seconds_' + suffix)
+        assert kept('omi_batch_pipeline_upload_hold_age_seconds_' + suffix)
+
+
 def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
     root = SCRIPT.parents[2]
     config = yaml.safe_load((root / 'backend/deploy/cloud_run_gmp_sync.yaml').read_text())

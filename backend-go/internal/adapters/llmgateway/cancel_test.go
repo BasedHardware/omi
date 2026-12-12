@@ -128,3 +128,31 @@ func TestTransportTimeoutIsTransientWithoutDialText(t *testing.T) {
 }
 
 var _ net.Error = timeoutNetError{}
+
+type closeFailure struct {
+	*strings.Reader
+	closed bool
+}
+
+func (b *closeFailure) Close() error {
+	b.closed = true
+	return errors.New("late close error")
+}
+
+func TestAcknowledgedCompletionSurvivesCloseFailure(t *testing.T) {
+	t.Parallel()
+	c, ok := dialTestGateway(t, "https://gateway.test", clock.System{}).(*client)
+	if !ok {
+		t.Fatal("unexpected client type")
+	}
+	body := &closeFailure{Reader: strings.NewReader(okCompletion)}
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set(idempotencyAck, r.Header.Get(idempotencyHeader))
+		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: body}, nil
+	})
+	text, err := c.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
+	if err != nil || text != "{\"title\":\"Example\"}" || !body.closed {
+		t.Fatalf("completion %q closed=%v err=%v", text, body.closed, err)
+	}
+}

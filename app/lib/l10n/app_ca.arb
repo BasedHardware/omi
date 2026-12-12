@@ -5172,5 +5172,8 @@
     "deviceCalendarSynced": "Calendari sincronitzat",
     "paywallTrialMonthlyNoTrial": "Sense prova gratuïta",
     "paywallTrialChargedToday": "{price}, es cobra avui",
-    "paywallPlanHeadline": "Això és el que obtens amb Omi Pro."
+    "paywallPlanHeadline": "Això és el que obtens amb Omi Pro.",
+    "syncWaitingAutoRetry": "El vostre àudio està desat en aquest telèfon. Omi seguirà intentant pujar-lo automàticament.",
+    "syncBackupChecking": "Omi està comprovant si el servidor ha rebut tot l'àudio enregistrat en directe.",
+    "syncDeleteWholeRecording": "Això eliminarà tots els {count} fitxers d'àudio d'aquesta gravació."
 }

@@ -204,7 +204,7 @@ async def test_an_empty_answer_reads_no_marker(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_sigterm_releases_an_already_waiting_request_without_returning_job_ids(monkeypatch):
-    monkeypatch.setattr(pod_drain, '_draining', False)
+    monkeypatch.setattr(pod_drain, '_drain_started_at', None)
     harness = Harness(monkeypatch, jobs={'job-a': legacy_job('processing')})
     waiter = harness.start('job-a')
     await asyncio.wait_for(harness.listening.wait(), 2)

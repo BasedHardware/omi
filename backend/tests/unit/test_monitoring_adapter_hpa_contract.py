@@ -10,6 +10,7 @@ import yaml
 
 from scripts.diff_prod_adapter import (
     API_SERVICES,
+    CLAIMABLE_RULE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
@@ -45,10 +46,10 @@ def _live_config():
     return yaml.safe_load(configmap['data']['config.yaml'])
 
 
-def test_prod_values_render_differs_from_live_only_by_the_approved_listen_rule():
+def test_prod_render_adds_only_the_shadow_rule_and_listen_transition():
     # The reconciliation contract in one assertion: every rule the values file
     # renders must equal the captured live rule verbatim, except the approved
-    # #27963 listen transition (response_code="101" + or vector(0)).
+    # listen transition and the additive claimable census.
     assert normalized_config(_values_config()) == expected_config(_live_config())
 
 
@@ -303,7 +304,7 @@ def _comparison_inputs():
     return rendered, {'data': {'config.yaml': yaml.safe_dump(live)}}, deployment, {'items': live_apis}
 
 
-def test_diff_allows_only_the_approved_listen_change_and_api_port_default():
+def test_diff_allows_only_listen_shadow_and_api_port_default():
     assert compare(*_comparison_inputs())[1] == []
 
 
@@ -388,3 +389,21 @@ def test_rollback_review_before_live_ownership_adoption():
     rendered[0]['data']['config.yaml'] = live['data']['config.yaml']
     apiservices['items'][1]['metadata'].pop('annotations')
     assert compare(rendered, live, deployment, apiservices, allow_reviewed_changes=False)[1] == []
+
+
+def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
+    supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
+    for rules in (supplied['external'], _values_config()['externalRules']):
+        assert [rule for rule in rules if rule['name']['as'] == CLAIMABLE_RULE['name']['as']] == [CLAIMABLE_RULE]
+    query = CLAIMABLE_RULE['metricsQuery']
+    assert 'max by (namespace, worker_release)' in query
+    assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
+    assert query.count('priority=~"fresh|recent|deep"') == 2
+    assert 'claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 60' in query
+    assert 'capacity_refreshed_at_seconds' not in query and 'vector(0)' not in query
+    live = _live_config()
+    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    assert expected_config(live) == normalized_config(_values_config())
+    live['externalRules'][-1]['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match='claimable'):
+        expected_config(live)

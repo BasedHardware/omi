@@ -68,7 +68,8 @@ from utils.batch_pipeline.gpu_skip_metrics import register_on as register_gpu_sk
 from utils.batch_pipeline.worker_metrics import COLLECTORS as WORKER_IO_COLLECTORS, commit_wake as commit_wake_count
 from utils.batch_pipeline.errors import FatalGpuError
 from utils.batch_pipeline.merge_wait import COLLECTORS as MERGE_WAIT_COLLECTORS
-from utils.batch_pipeline.leader import PUMP_RECOVERY, LeaderLease
+from utils.batch_pipeline import claimable_ready
+from utils.batch_pipeline.leader import CLAIMABLE_CENSUS, PUMP_RECOVERY, LeaderLease
 from utils.batch_pipeline.pump import Pump
 from utils.batch_pipeline.result_protocol import REFUSED as RESULT_PROTOCOL_REFUSED
 from utils.batch_pipeline.scheduler import Scheduler
@@ -326,6 +327,7 @@ async def run_process(store: Any, artifacts: Any, registry: CollectorRegistry, s
             namespace=os.environ.get('POD_NAMESPACE', 'unscoped'),
             capacity_sampling=True,
             live_ready_leader=pump_leader,
+            claimable_leader=LeaderLease(store, CLAIMABLE_CENSUS, ttl_seconds=claimable_ready.INTERVAL),
             # SCA-6363: one pod (the pump leader) takes the 300 s uncapped ready count for dashboards.
             uncapped_leader=pump_leader,
             # The sampler heartbeat gates per-pod GPU busy-time in the adapter;

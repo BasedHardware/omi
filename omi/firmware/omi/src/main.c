@@ -33,6 +33,7 @@
 #include "safe_mode.h"
 #include "spi_flash.h"
 #include "wdog_facade.h"
+#include "wdog_supervisor_zephyr.h"
 
 LOG_MODULE_REGISTER(main, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -203,7 +204,17 @@ int main(void)
     CODE_UNREACHABLE;
 #endif
 
-    // Initialize Haptic driver first; this is building up for future of omi turn on sequence - long press to turn on
+    // Initialize LEDs before haptic so error_haptic() can blink LEDs on failure
+    LOG_INF("Initializing LEDs...\n");
+
+    ret = led_start();
+    if (ret) {
+        LOG_ERR("Failed to initialize LEDs (err %d)", ret);
+        error_led_driver();
+        return ret;
+    }
+
+    // Initialize Haptic driver; this is building up for future of omi turn on sequence - long press to turn on
     // instead of short press
 #ifdef CONFIG_OMI_ENABLE_HAPTIC
     ret = haptic_init();
@@ -216,16 +227,6 @@ int main(void)
         play_haptic_milli(100);
     }
 #endif
-
-    // Initialize LEDs
-    LOG_INF("Initializing LEDs...\n");
-
-    ret = led_start();
-    if (ret) {
-        LOG_ERR("Failed to initialize LEDs (err %d)", ret);
-        error_led_driver();
-        return ret;
-    }
 
     // Suspend unused modules
     LOG_PRINTK("\n");
@@ -275,6 +276,9 @@ int main(void)
     LOG_INF("Button initialized");
     activate_button_work();
 #endif
+
+    // Start multi-thread watchdog supervisor before launching worker threads
+    omi_wdog_supervisor_start();
 
     // SD Card
     ret = app_sd_init();
@@ -349,7 +353,7 @@ int main(void)
         }
 #endif
         safe_mode_poll();
-        watchdog_feed();
+        (void) omi_wdog_supervisor_feed_if_healthy();
 #ifdef CONFIG_OMI_ENABLE_MONITOR
         monitor_log_metrics();
 #endif

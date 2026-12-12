@@ -42,6 +42,16 @@ def unlink_ready_in_transaction(tx: Transaction, job: dict) -> bool:
     return True
 
 
+def probe_queue_head(tx, job: dict) -> None:
+    """The pre-policy privacy and journal fences shared by pulls and their read-only shadow."""
+    tx.probe_write_privacy(
+        job['owner_id'],
+        (job['conversation_id'],) if job.get('conversation_id') else (),
+        job.get('privacy_generation'),
+    )
+    tx.check_journal(job['owner_id'], job.get('journal_generation'))
+
+
 class PullTransaction:
     """A pull transaction whose index queries see the jobs it already wrote.
 

@@ -24,11 +24,10 @@ maxSessions: 1000
 maxFrameBytes: 4194304
 receiveTimeoutSeconds: 300
 # SIGTERM: readiness fails at once (the preStop hook already flipped it), open sockets get
-# shutdownGraceSeconds to move, are closed 1012, their queues get drainTimeoutSeconds and
-# finalizations finalizeTimeoutSeconds. terminationGracePeriodSeconds is derived from these.
+# shutdownGraceSeconds to move, are closed 1012, and their queues get drainTimeoutSeconds.
+# terminationGracePeriodSeconds is derived from these.
 shutdownGraceSeconds: 10
 drainTimeoutSeconds: 30
-finalizeTimeoutSeconds: 30
 podMonitoring:
   enabled: true
 # Sized from the measured 34 KiB heap per live socket with audio flowing

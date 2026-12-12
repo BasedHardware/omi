@@ -5268,5 +5268,8 @@
     "deviceCalendarSynced": "Naptár szinkronizálva",
     "paywallTrialMonthlyNoTrial": "Nincs ingyenes próbaidőszak",
     "paywallTrialChargedToday": "{price}, terhelés ma",
-    "paywallPlanHeadline": "Ezt kapod az Omi Próval."
+    "paywallPlanHeadline": "Ezt kapod az Omi Próval.",
+    "syncWaitingAutoRetry": "A hanganyagod el van mentve ezen a telefonon. Az Omi továbbra is megpróbálja automatikusan feltölteni.",
+    "syncBackupChecking": "Az Omi ellenőrzi, hogy a szerver megkapta-e az élőben rögzített összes hangot.",
+    "syncDeleteWholeRecording": "Ez törli a felvétel összes {count} hangfájlját."
 }

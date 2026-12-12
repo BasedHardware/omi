@@ -47,7 +47,9 @@ PROJECTION_OUTBOX_SCAN = 'projection_outbox_scan'
 # Artifact cleanup deletes at a fleet-wide pace (SCA-8001): one deleter, fail closed, also for explicit
 # reconcile calls and when the advisory maintenance lease is off or failing open.
 ARTIFACT_CLEANUP = 'artifact_cleanup'
-STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP})
+# Only sampling children contend. The pump lease can be held by a non-sampling sibling.
+CLAIMABLE_CENSUS = 'claimable_census'
+STRICT_ROLES = frozenset({UPLOAD_COALESCING_SCAN, PROJECTION_OUTBOX_SCAN, ARTIFACT_CLEANUP, CLAIMABLE_CENSUS})
 # Cover supervised tick jitter and sample RPCs between configured samples;
 # the default sampling cadence remains 300s.
 TIMELINESS_LEASE_GRACE_SECONDS = 60.0

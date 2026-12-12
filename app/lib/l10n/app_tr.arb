@@ -5207,5 +5207,8 @@
     "deviceCalendarSynced": "Takvim senkronize edildi",
     "paywallTrialMonthlyNoTrial": "Ücretsiz deneme yok",
     "paywallTrialChargedToday": "{price}, bugün tahsil edilir",
-    "paywallPlanHeadline": "Omi Pro ile elde ettikleriniz."
+    "paywallPlanHeadline": "Omi Pro ile elde ettikleriniz.",
+    "syncWaitingAutoRetry": "Sesiniz bu telefona kaydedildi. Omi bunu otomatik olarak yüklemeyi denemeye devam edecek.",
+    "syncBackupChecking": "Omi, sunucunun canlı kaydedilen tüm sesleri alıp almadığını kontrol ediyor.",
+    "syncDeleteWholeRecording": "Bu işlem, bu kayıttaki {count} ses dosyasının tamamını silecektir."
 }
