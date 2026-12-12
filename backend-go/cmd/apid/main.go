@@ -20,6 +20,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -134,6 +135,9 @@ func validateOptions(opt options) (options, error) {
 }
 
 func run(ctx context.Context, args []string, stdout io.Writer, reg registry) error {
+	if len(args) > 0 && args[0] == "--probe" {
+		return apix.Probe(ctx, "127.0.0.1:9090", args[1:])
+	}
 	opt, err := parseArgs(args)
 	if err != nil {
 		return err

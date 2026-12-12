@@ -218,3 +218,27 @@ func TestStripAcceptEncoding(t *testing.T) {
 		t.Fatal(calls.Load())
 	}
 }
+
+func TestCoverageOnly(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "cases")
+	if err := os.WriteFile(file, []byte(one), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--coverage-only", "--require-coverage", "--cases", file}
+	for _, tc := range []struct {
+		dump string
+		want int
+	}{
+		{manifest, 1},
+		{manifest[:strings.Index(manifest, "},")+1] + "]", 0},
+		{"[]", 2},
+	} {
+		var out bytes.Buffer
+		if got := run(t.Context(), args, strings.NewReader(tc.dump), &out, io.Discard); got != tc.want || strings.Contains(out.String(), "match") {
+			t.Errorf("got %d want %d: %s", got, tc.want, &out)
+		}
+	}
+	if got := run(t.Context(), append(args, "--python-base", "http://127.0.0.1"), strings.NewReader(manifest), io.Discard, io.Discard); got != 2 {
+		t.Fatal("ignored supplied parity origin")
+	}
+}

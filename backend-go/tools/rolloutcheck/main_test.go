@@ -8,7 +8,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -164,12 +163,6 @@ func TestStartupOutput(t *testing.T) {
 }
 
 func TestIsolatedExecution(t *testing.T) {
-	if _, err := socketFilter(); err != nil {
-		t.Skip(err)
-	}
-	if _, err := exec.LookPath("setpriv"); err != nil {
-		t.Skip(err)
-	}
 	dir := t.TempDir()
 	t.Setenv("ROLLOUT_TEST", "must not leak")
 	write(t, filepath.Join(dir, "main.go"), `package main

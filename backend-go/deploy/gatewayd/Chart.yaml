@@ -1,0 +1,5 @@
+apiVersion: v2
+name: gatewayd
+description: Private dark deployment of the Omi Go gatewayd service
+type: application
+version: 0.1.0
