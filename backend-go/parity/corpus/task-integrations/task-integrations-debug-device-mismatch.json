@@ -1,0 +1,70 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-01T12:00:00Z",
+    "firestore": {},
+    "id_seed": 38007,
+    "providers": [],
+    "redis": {
+      "users:uid-test-1:client_device_write:macos_abcdef12": "1",
+      "users:uid-test-1:platform_write:desktop": "1"
+    }
+  },
+  "id": "task-integrations-debug-device-mismatch",
+  "normalize": [],
+  "python": {
+    "commit": "d757bc0be5b0ccdaa69d4be961b102379375c0ad",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "device-binding"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Device scope mismatch"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "task-integrations",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ],
+      [
+        "X-App-Platform",
+        "macos"
+      ],
+      [
+        "X-Device-Id-Hash",
+        "abcdef12"
+      ],
+      [
+        "X-Omi-Debug",
+        "true"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/task-intelligence/debug/evaluations/evaluation-1",
+    "query": [
+      [
+        "device_id",
+        "ios_12345678"
+      ]
+    ]
+  }
+}

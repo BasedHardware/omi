@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
@@ -76,7 +77,7 @@ func (c *connection) run(ctx context.Context) {
 	if settings.PrivateCloudSync {
 		s.m.unported.WithLabelValues("private_cloud_custody").Inc()
 	}
-	c.session = pushd.NewSession(c.params, c.timelineV2, settings, s.m)
+	c.session = pushd.NewSession(c.params, uuid.NewString(), c.timelineV2, settings, s.m)
 	defer c.session.Close()
 
 	stop := make(chan struct{})
@@ -158,20 +159,16 @@ func (c *connection) act(ctx context.Context, a pushd.Action) {
 	s := c.srv
 	switch a.Kind {
 	case pushd.ActNone, pushd.ActCustody:
+	case pushd.ActProcessClose:
+		// Private-cloud sessions are refused until custody handles this close action.
+		s.m.recordFinalizationRequest(a.Close)
+		if a.Reply != nil && !s.send(ctx, c.ws, a.Reply) {
+			c.closeFor(pushd.CloseInternal, reasonApplication)
+		}
 	case pushd.ActReply:
 		if !s.send(ctx, c.ws, a.Reply) {
 			c.closeFor(pushd.CloseInternal, reasonApplication)
 		}
-	case pushd.ActFinalize:
-		ws := c.ws
-		reply := func(result []byte) {
-			// The durable transition is authoritative; a reply after the socket closed is
-			// dropped, never a finalization failure.
-			if !s.send(ctx, ws, pushd.FinalizationResultFrame(result)) {
-				s.log.Info("pushd finalization result undeliverable after source close")
-			}
-		}
-		s.startFinalization(ctx, c.params.UID, c.params.ClientKind, a.Finalize, reply)
 	}
 }
 

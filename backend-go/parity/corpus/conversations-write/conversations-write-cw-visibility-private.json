@@ -1,0 +1,152 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-12-07T21:38:49Z",
+    "firestore": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "owner_uid": {
+            "stringValue": "uid-test-conversation-write"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {
+                    "values": []
+                  }
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          },
+          "visibility": {
+            "stringValue": "shared"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "redis": {}
+  },
+  "id": "conversations-write-cw-visibility-private",
+  "normalize": [
+    "generated-id"
+  ],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "R3"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "status": "Ok"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 5,
+      "firestore_writes": 3,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-conversation-write/conversations/note": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-12-01T10:00:00Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "home_source_version": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "id": {
+            "stringValue": "note"
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "events": {
+                  "arrayValue": {}
+                },
+                "title": {
+                  "stringValue": "Original"
+                }
+              }
+            }
+          },
+          "visibility": {
+            "stringValue": "private"
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-conversation-write/episode_links/note": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "conversations-write",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-conversation-write"
+      ]
+    ],
+    "json": null,
+    "method": "PATCH",
+    "path": "/v1/conversations/note/visibility",
+    "query": [
+      [
+        "value",
+        "private"
+      ]
+    ]
+  }
+}

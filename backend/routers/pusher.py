@@ -1884,6 +1884,8 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
                         if len(record_close_requests) < 128:
                             record_close_requests.add(conversation_id)
+                    if res.get('finalization_route') == 'external':
+                        return  # The durable worker has its own dispatch and result path.
                     logger.info(f"Pusher received process_conversation request: {conversation_id} {uid}")
                     # Durable finalization already has a Firestore owner. It
                     # must survive an originating listen socket close after

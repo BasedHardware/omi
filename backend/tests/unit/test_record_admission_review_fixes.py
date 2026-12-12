@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 
-from config.batch_pipeline import RecordOwnerContention
 from config.policy import BatchUnitPolicy
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_store import FirestoreTransaction
@@ -101,36 +100,6 @@ def test_dark_legacy_shadow_uses_its_existing_read_without_claim_or_reload(monke
     monkeypatch.setattr(shadow, '_reserve_budget', lambda *_: 'duplicate')
     shadow._run_shadow('synthetic', 'record')
     assert read.call_count == 1
-
-
-@pytest.mark.parametrize('winner', [None, 'legacy_final_pass_v1', 'batch_live_v1', 'batch_sync_v1'])
-def test_shadow_reloads_failed_cas_and_retries_only_when_needed(monkeypatch, winner):
-    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
-    refreshed = {'id': 'record', 'record_lane_owner': winner, 'updated_at': 2}
-    read = Mock(return_value=refreshed)
-    claim = Mock(side_effect=[None, 3])
-    monkeypatch.setattr(shadow.conversations_db, 'get_conversation', read)
-    monkeypatch.setattr(shadow.conversations_db, 'claim_record_lane_owner', claim)
-    result = shadow._claim_shadow_owner('synthetic', 'record', {'id': 'record', 'updated_at': 1})
-    assert read.call_count == 1
-    if winner in {'batch_live_v1', 'batch_sync_v1'}:
-        assert result is None and claim.call_count == 1
-    else:
-        assert result['record_lane_owner'] == 'legacy_final_pass_v1'
-        assert claim.call_count == (2 if winner is None else 1)
-        assert result['updated_at'] == (3 if winner is None else 2)
-        if winner is None:
-            assert claim.call_args.args[-1] == 2
-
-
-def test_shadow_contention_is_bounded_and_explicitly_retryable(monkeypatch):
-    monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'true')
-    read, claim = Mock(return_value={'updated_at': 2}), Mock(return_value=None)
-    monkeypatch.setattr(shadow.conversations_db, 'get_conversation', read)
-    monkeypatch.setattr(shadow.conversations_db, 'claim_record_lane_owner', claim)
-    with pytest.raises(RecordOwnerContention):
-        shadow._claim_shadow_owner('synthetic', 'record', {'updated_at': 1})
-    assert read.call_count == claim.call_count == 3
 
 
 @pytest.mark.parametrize('already_owned', [False, True])
@@ -226,9 +195,6 @@ async def test_finalizer_reloads_contention_inside_attempt_and_defers_without_bu
         ('', 'en', 'desktop', True, True),
         (None, 'de-DE', 'desktop', True, True),
         ('en', None, 'desktop', True, True),
-        ('', '', 'desktop', True, None),  # no language at all keeps the legacy route
-        ('', 'vi', 'desktop', True, None),
-        ('vi', 'en', 'desktop', True, None),  # a set conversation language wins over the user's
         ('', 'en', 'omi', True, False),  # only desktop uploads are record-origin
         ('', 'en', 'desktop', False, False),  # and only with the live record lane on
     ],
@@ -285,7 +251,6 @@ async def test_desktop_record_origin_uses_the_escape_language(
             batch_enabled=True, live_record_enabled=live_record
         ),  # integration intake uses dataclasses.replace (contract (c))
     )
-    if expected is None:
-        assert outcome is None and not bindings
-    else:
-        assert outcome is not None and len(bindings) == 1 and bindings[0].record_origin is expected
+    # The legacy-route rows (expected None) went with legacy sync transcription (plan C C11):
+    # legacy is never served, so an escape language takes the provider route instead.
+    assert outcome is not None and len(bindings) == 1 and bindings[0].record_origin is expected

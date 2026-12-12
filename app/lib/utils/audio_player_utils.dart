@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:flutter_sound/flutter_sound.dart';
@@ -29,6 +30,9 @@ class AudioPlayerUtils extends ChangeNotifier {
   AudioPlayerUtils._internal();
 
   FlutterSoundPlayer? _audioPlayer;
+  Future<void> Function()? _releaseIosSession;
+  Future<void> _playbackTransition = Future.value();
+  int _playbackAttempt = 0;
   String? _currentPlayingId;
   bool _isProcessingAudio = false;
 
@@ -58,14 +62,11 @@ class AudioPlayerUtils extends ChangeNotifier {
 
   /// Lazily initialize the audio player only when needed
   Future<void> _ensurePlayerInitialized() async {
-    if (_audioPlayer != null) return;
-
-    _audioPlayer = FlutterSoundPlayer();
-
-    if (_audioPlayer != null && !_audioPlayer!.isOpen()) {
-      await _audioPlayer!.openPlayer();
+    final player = _audioPlayer ??= FlutterSoundPlayer();
+    if (!player.isOpen()) {
+      await player.openPlayer();
       // onProgress emits nothing unless a subscription interval is set (default 0ms).
-      await _audioPlayer!.setSubscriptionDuration(const Duration(milliseconds: 100));
+      await player.setSubscriptionDuration(const Duration(milliseconds: 100));
     }
   }
 
@@ -89,65 +90,72 @@ class AudioPlayerUtils extends ChangeNotifier {
       return;
     }
 
-    if (_isProcessingAudio) return;
-
-    if (isPlaying(wal.id)) {
-      await _stopPlayback();
-      return;
-    }
-
-    await _startPlayback(wal);
+    if (_isProcessingAudio && !isPlaying(wal.id)) return;
+    await _selectPlayback(isPlaying(wal.id) ? null : wal);
   }
 
-  Future<void> _stopPlayback() async {
-    await _audioPlayer?.stopPlayer();
-    _currentPlayingId = null;
-    _currentPosition = Duration.zero;
-    _totalDuration = Duration.zero;
-    _positionSubscription?.cancel();
-    notifyListeners();
-  }
+  /// Let the conversation player activate its own session after any pending WAL release.
+  Future<void> stopForConversationPlayback() => _currentPlayingId == null ? _playbackTransition : _selectPlayback(null);
 
-  Future<void> _startPlayback(Wal wal) async {
+  Future<void> _selectPlayback(Wal? wal) {
+    final attempt = ++_playbackAttempt;
+    _currentPlayingId = wal?.id;
     _isProcessingAudio = true;
     _currentPosition = Duration.zero;
     _totalDuration = Duration.zero;
+    _positionSubscription?.cancel();
+    // An exit, new selection or completion can arrive while decoding or acquiring the session.
+    // Finish the previous transition before touching the shared native player or audio session.
+    _playbackTransition = _playbackTransition.then((_) => _applyPlayback(wal, attempt));
     notifyListeners();
+    return _playbackTransition;
+  }
 
-    // Initialize player lazily on first use
-    await _ensurePlayerInitialized();
+  Future<void> _applyPlayback(Wal? wal, int attempt) async {
+    if (attempt != _playbackAttempt) return;
+    try {
+      if (_audioPlayer?.isStopped == false) await _audioPlayer!.stopPlayer();
+      await _releasePlaybackSession();
+      if (wal == null || attempt != _playbackAttempt) return;
 
-    final audioFilePath = await _getOrCreateAudioFile(wal);
-    if (audioFilePath == null) {
-      _resetPlaybackState();
-      Logger.error('AudioPlayerUtils: Unable to create playable audio file for WAL ${wal.id}');
+      await _ensurePlayerInitialized();
+      final path = await _getOrCreateAudioFile(wal);
+      if (attempt != _playbackAttempt) return;
+      if (path == null) throw StateError('No playable audio file');
+      if (Platform.isIOS) _releaseIosSession = await acquireWalPlaybackSession(AVAudioSession());
+      if (attempt != _playbackAttempt) return;
+      await _audioPlayer!.startPlayer(
+        fromURI: path,
+        whenFinished: () {
+          if (attempt == _playbackAttempt) unawaited(_selectPlayback(null));
+        },
+      );
+      if (attempt == _playbackAttempt) _setupPositionTracking(wal);
+    } catch (error) {
+      await _releasePlaybackSession();
+      if (attempt != _playbackAttempt) return;
+      _currentPlayingId = null;
+      Logger.error('AudioPlayerUtils: Unable to change WAL playback: ${error.runtimeType}');
       AppSnackbar.showSnackbarError(
         globalNavigatorKey.currentContext?.l10n.audioPlaybackFailed ??
             'Unable to play audio. The file may be corrupted or missing.',
       );
-      return;
+    } finally {
+      if (attempt == _playbackAttempt) {
+        _isProcessingAudio = false;
+        notifyListeners();
+      }
     }
-
-    _currentPlayingId = wal.id;
-    _isProcessingAudio = false;
-
-    await _audioPlayer?.startPlayer(fromURI: audioFilePath, whenFinished: () => _onPlaybackFinished());
-
-    _setupPositionTracking(wal);
   }
 
-  void _onPlaybackFinished() {
-    Logger.debug('Audio playback finished');
-    _resetPlaybackState();
-  }
-
-  void _resetPlaybackState() {
-    _currentPlayingId = null;
-    _currentPosition = Duration.zero;
-    _totalDuration = Duration.zero;
-    _isProcessingAudio = false;
-    _positionSubscription?.cancel();
-    notifyListeners();
+  Future<void> _releasePlaybackSession() async {
+    final release = _releaseIosSession;
+    _releaseIosSession = null;
+    try {
+      await release?.call();
+    } catch (error) {
+      Logger.error('AudioPlayerUtils: Unable to release WAL playback session: ${error.runtimeType}');
+    }
   }
 
   void _setupPositionTracking(Wal wal) {
@@ -450,7 +458,50 @@ class AudioPlayerUtils extends ChangeNotifier {
   @override
   void dispose() {
     _positionSubscription?.cancel();
-    _audioPlayer?.closePlayer();
+    ++_playbackAttempt;
+    unawaited(_playbackTransition.then((_) async {
+      try {
+        await _audioPlayer?.closePlayer();
+      } finally {
+        await _releasePlaybackSession();
+      }
+    }));
     super.dispose();
   }
+}
+
+/// Promote only an ambient session, which iOS silences with the Ring/Silent switch.
+/// A microphone, CallKit, or another player keeps its existing session configuration.
+Future<Future<void> Function()?> acquireWalPlaybackSession(AVAudioSession session) async {
+  final category = await session.category;
+  if (category != AVAudioSessionCategory.ambient && category != AVAudioSessionCategory.soloAmbient) return null;
+  final options = await session.categoryOptions;
+  final mode = await session.mode;
+  if (await session.category != category) return null;
+  final playbackOptions = category == AVAudioSessionCategory.ambient
+      ? AVAudioSessionCategoryOptions.mixWithOthers
+      : AVAudioSessionCategoryOptions.none;
+  await session.setCategory(AVAudioSessionCategory.playback, playbackOptions, AVAudioSessionMode.defaultMode);
+
+  Future<bool> stillOwned() async =>
+      await session.mode == AVAudioSessionMode.defaultMode &&
+      await session.categoryOptions == playbackOptions &&
+      await session.category == AVAudioSessionCategory.playback;
+
+  Future<void> release() async {
+    if (!await stillOwned()) return;
+    try {
+      await session.setActive(false, avOptions: AVAudioSessionSetActiveOptions.notifyOthersOnDeactivation);
+    } finally {
+      if (await stillOwned()) await session.setCategory(category, options, mode);
+    }
+  }
+
+  try {
+    if (!await session.setActive(true)) throw StateError('Audio session unavailable');
+  } catch (_) {
+    if (await stillOwned()) await session.setCategory(category, options, mode);
+    rethrow;
+  }
+  return release;
 }

@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from database import apps as apps_db
-from database import redis_db
+from database import apps_catalog_cache, redis_db
 from models.app import App, AppBaseModel, AppCatalogItem, ChatTool
 from routers import apps as apps_router
 from utils import apps as apps_utils
@@ -73,8 +73,8 @@ def marketplace(monkeypatch, app_doc):
         redis_db, 'r', SimpleNamespace(get=redis.get, set=lambda key, value, ex: redis.__setitem__(key, value))
     )
     monkeypatch.setattr(apps_utils, 'get_memory_cache', lambda: memory)
+    monkeypatch.setattr(apps_db, 'get_memory_cache', lambda: memory)
     monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
-    monkeypatch.setattr(apps_utils, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)])
     monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)])
     monkeypatch.setattr(apps_utils, 'get_popular_apps_db', lambda: [copy.deepcopy(app_doc)])
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [])
@@ -112,7 +112,7 @@ def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace
         _assert_projected(data[0] if isinstance(data, list) else data)
     _assert_projected(apps_utils.get_available_app_by_id('app-1', 'owner'))
     assert len(redis) == 3
-    for payload in map(json.loads, redis.values()):
+    for payload in map(apps_catalog_cache.decode_zlib_json, redis.values()):
         _assert_projected(payload[0] if isinstance(payload, list) else payload)
     key = apps_db.PUBLIC_APPROVED_APPS_CACHE_KEY
     _assert_projected(memory[key][0])
@@ -124,7 +124,7 @@ def test_marketplace_responses_and_cache_entries_exclude_credentials(marketplace
 
 def test_private_owner_slice_excludes_credentials(marketplace, app_doc, monkeypatch):
     client, memory, _ = marketplace
-    monkeypatch.setattr(apps_utils, 'get_public_approved_apps_db', lambda: [])
+    monkeypatch.setattr(apps_db, 'get_public_approved_apps_db', lambda: [])
     monkeypatch.setattr(apps_utils, 'get_private_apps', lambda uid: [copy.deepcopy(app_doc)])
     app_doc.update(private=True, approved=False)
     response = client.get('/v1/apps')
@@ -157,7 +157,7 @@ def test_marketplace_bypasses_legacy_redis_app_projections(marketplace, app_doc,
     new_keys = redis.keys() - legacy_keys
     assert len(new_keys) == 3
     for key in new_keys:
-        payload = json.loads(redis[key])
+        payload = apps_catalog_cache.decode_zlib_json(redis[key])
         _assert_projected(payload[0] if isinstance(payload, list) else payload)
 
 
@@ -169,7 +169,7 @@ def test_owner_visibility_change_submits_mcp_app_for_review(marketplace, app_doc
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda app_id: None)
     monkeypatch.setattr(apps_router, 'invalidate_approved_apps_cache', lambda: None)
     monkeypatch.setattr(
-        apps_utils, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)] if app_doc['approved'] else []
+        apps_db, 'get_public_approved_apps_db', lambda: [copy.deepcopy(app_doc)] if app_doc['approved'] else []
     )
     response = client.patch('/v1/apps/app-1/change-visibility', params={'private': 'false'})
     assert response.status_code == 200

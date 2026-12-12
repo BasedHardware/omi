@@ -129,6 +129,11 @@ def test_expired_quarantine_reaches_existing_recovery(setup, monkeypatch):
     )
     # Query enumeration is outside this transaction test's strict fake scope.
     monkeypatch.setattr(store, 'due', lambda state, now, limit: ['bad'] if state == 'leased' else [])
+    monkeypatch.setattr(
+        store,
+        'due_page',
+        lambda state, now, limit=100, after=None: [('bad', 1)] if state == 'leased' and not after else [],
+    )
     assert Scheduler(store).recover(2) == 1
     prepared = recovery.protocol.prepare('bad', binding.owner_id, 3)
     assert prepared['recovery_state'] == 'prepared'

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-sync-recordings.png",
+      "platform": "mobile-ios",
+      "description": "One recording downloaded from SD and separate live backup copies",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-sync-files.png",
+      "platform": "mobile-ios",
+      "description": "Files by offset within the recording",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-sync-confirm.png",
+      "platform": "mobile-ios",
+      "description": "Confirm deletion of all 25 files in this recording",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-sync-server-wait.png",
+      "platform": "mobile-ios",
+      "description": "Repeated server failures with automatic upload enabled",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -49,6 +49,12 @@ RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and proce
 BLOCKED = Counter(
     'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
 )
+SET_ASIDE = Counter(
+    'omi_conversations_v3_set_aside_total',
+    'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
+    'outcome full is a park whose list had no room',
+    ['reason', 'outcome'],
+)
 END_LOCK_WAIT_SECONDS = Histogram(
     'omi_conversations_v3_end_lock_wait_seconds',
     'Seconds the builder pass of a user End spent getting the account builder lock, by how it ended: free '
@@ -647,12 +653,39 @@ for method in ('legacy', 'script_aware'):
         WORD_FLOOR_COMPLETIONS.labels(method, floor)
 
 MODEL_CALLS = Counter('omi_conversations_v3_model_calls_total', 'Metered model calls', ['kind'])
+# The first explicit open of a v3 conversation (first_open.py), by its age since it ended.
+FIRST_OPEN_AGES = ('lt1h', '1to24h', '1to7d', 'gt7d')
+FIRST_OPENS = Counter('omi_conversations_v3_first_opens_total', 'v3 conversations opened for the first time', ['age'])
+for age in FIRST_OPEN_AGES:
+    FIRST_OPENS.labels(age)
 # visited: the stored outline was in the list as main writes it. kept: only experiment outline_keep_stored
 # kept it, and the pass would otherwise have asked the model (a call saved). kept_open: kept, on a stretch
 # that is not ready for an outline, where main shows a placeholder instead.
 OUTLINE_REUSE = Counter(
     'omi_conversations_v3_outline_reuse_total', 'Stretches answered from the stored outline list', ['source']
 )
+# Outline model calls by why the pass asked (path) and why no stored outline answered (miss). It counts the same
+# calls as MODEL_CALLS{kind="outline"}, so the two sum to the same total. The labels come from the pass's in-memory
+# state (utils/conversations/v3/outline_calls.py, its PATHS and MISSES): bounded enums, never an account,
+# conversation or content label.
+OUTLINE_CALLS = Counter(
+    'omi_conversations_v3_outline_calls_total',
+    'Outline model calls by path (ready, on_open, retry) and miss reason (new, lines, background, preceding, '
+    'failed, other)',
+    ['path', 'miss'],
+)
+# Initialize each reachable series so a later first occurrence has a zero baseline.
+OUTLINE_CALLS.labels('retry', 'failed')
+for _path in ('ready', 'on_open'):
+    for _miss in ('new', 'lines', 'background', 'preceding', 'other'):
+        OUTLINE_CALLS.labels(_path, _miss)
+
+
+def outline_called(labels):
+    path, miss = labels or ('ready', 'other')
+    safe_metric(lambda: OUTLINE_CALLS.labels(path, miss).inc())
+
+
 NON_V3 = Gauge(
     'omi_conversations_v3_active_pendant_users_legacy',
     'Daily active pendant users whose latest capture is not a recording',

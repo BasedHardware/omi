@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -18,66 +18,18 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/batch"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
+
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// The test records the duration predicate and exercises the real PA-2 claims.
-// Platform's filtered query is a separate dependency, so all seeded jobs fit.
-type testBatchComputeQueue struct {
-	*queue.Store
-	maxSeconds []float64
+type countedGPU struct {
+	sessionGPU
+	pulls int
 }
 
-func (s *testBatchComputeQueue) LeaseExternalWithin(ctx context.Context, kinds []string, limit int, maxSeconds float64) ([]queue.Leased, error) {
-	s.maxSeconds = append(s.maxSeconds, maxSeconds)
-	return s.LeaseExternal(ctx, kinds, limit)
-}
-
-type testBatchComputePort struct {
-	store *queue.Store
-}
-
-func (p testBatchComputePort) Delivered(ctx context.Context, claim queue.Leased) (batch.ComputeLease, error) {
-	job, err := batch.DecodeJob(claim.Job)
-	if err != nil {
-		return batch.ComputeLease{}, err
-	}
-	key := batch.UnitKey{OwnerID: job.OwnerID, Epoch: job.Epoch, SegmentID: job.SegmentID}
-	var delivered batch.ComputeLease
-	err = p.store.Tenant(ctx, key.OwnerID, func(scope *queue.Scope) error {
-		current, loadErr := scope.Get(ctx, claim.Key)
-		if loadErr != nil {
-			return loadErr
-		}
-		if current.Token != claim.Token {
-			return queue.ErrLease
-		}
-		delivered = batch.ComputeLease{
-			Lease: batch.ExternalLease{Key: key, JobKey: current.Key, Token: current.Token, Attempt: current.Attempts,
-				LeasedUntil: time.Now().Add(time.Minute)},
-			Unit: batch.Unit{Key: key, Position: rules.Position{CaptureAt: 1734000000.0000002},
-				Audio: batch.ObjectRef{URI: "gs://synthetic/audio", Generation: 9007199254740993}},
-			Operation: queue.OperationID(current.Key, batch.StepCompute),
-		}
-		return nil
-	})
-	return delivered, err
-}
-
-func (p testBatchComputePort) Heartbeat(ctx context.Context, lease batch.ExternalLease) (batch.ExternalLease, error) {
-	err := p.store.RenewExternal(ctx, lease.JobKey, lease.Token)
-	lease.LeasedUntil = time.Now().Add(time.Minute)
-	return lease, err
-}
-
-func (p testBatchComputePort) Settle(ctx context.Context, report batch.Settlement) (batch.SettlementReceipt, error) {
-	err := p.store.SettleExternal(ctx, report.Lease.JobKey, report.Lease.Token, queue.Done())
-	return batch.SettlementReceipt{Disposition: rules.ComputeReady, Changed: err == nil}, err
-}
-
-func (p testBatchComputePort) Authorize(_ context.Context, lease batch.ExternalLease) (batch.ComputeGrant, error) {
-	return batch.ComputeGrant{Allowed: lease.Key.SegmentID == "fresh"}, nil
+func (g *countedGPU) Pull(ctx context.Context, r batch.PullRequest) ([]batchLeaseWire, error) {
+	g.pulls++
+	return g.sessionGPU.Pull(ctx, r)
 }
 
 func computeRequest(t *testing.T, h http.Handler, action, body, token string) *httptest.ResponseRecorder {
@@ -91,75 +43,70 @@ func computeRequest(t *testing.T, h http.Handler, action, body, token string) *h
 	return w
 }
 
-func queueBatchCompute(t *testing.T) batchComputeEndpoint {
+func packedCompute(t *testing.T) (*countedGPU, http.Handler) {
 	t.Helper()
-	h := queuetest.Open(t, queuetest.Policy(), batch.Declarations()...)
-	s := &testBatchComputeQueue{Store: h.Store}
-	p := testBatchComputePort{store: h.Store}
-	return batchComputeEndpoint{queue: s, compute: p, caller: func(context.Context, string) int { return http.StatusOK }}
+	store, _, _, q := openSessionHTTPTestStores(t)
+	gpu := &countedGPU{}
+	gpu.sessionGPU = sessionGPU{queue: q, store: store, lease: time.Minute}
+	e := batchComputeEndpoint{compute: gpu, caller: func(context.Context, string) int { return http.StatusOK }}
+	return gpu, e.routes()
 }
 
-func enqueueBatchCompute(t *testing.T, q batchComputeClaims, kind batch.Kind, segment string) queue.Job {
+func seedGPU(t *testing.T, g *countedGPU, capture, duration float64, fresh bool) string {
 	t.Helper()
-	n, err := batch.NewJob(batch.Job{
-		OwnerID: "synthetic-owner", Epoch: 9, SegmentID: segment, Kind: kind, FundingExempt: true,
-		AudioDuration: time.Second, CustodyDeadline: time.Now().Add(time.Hour),
+	const uid = "synthetic-owner"
+	key := session.Key(uid, capture, sha256.Sum256([]byte("clip")))
+	metadata := computeJSON(t, session.Metadata{Fresh: fresh, EngineEpoch: 9})
+	err := g.queue.Tenant(t.Context(), uid, func(sc *queue.Scope) error {
+		_, _, err := g.store.Admit(t.Context(), sc.Admitting(), session.Chunk{UID: uid, Key: key, CaptureStart: capture, CaptureEnd: capture + duration,
+			State: session.Pending, Route: session.GPU, Metadata: json.RawMessage(metadata), Object: session.ObjectRef{URI: "gs://synthetic/audio", Generation: 9007199254740993}})
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, ok := q.(*testBatchComputeQueue)
-	if !ok {
-		t.Fatal("test expected a real queue")
-	}
-	job, err := store.Enqueue(t.Context(), n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return job
+	return string(key)
 }
 
-func TestBatchComputeClaimsFreshThenRecentAndReservesSlots(t *testing.T) {
+func TestBatchComputeClaimsFreshThenBackfillAndReservesSlots(t *testing.T) {
 	t.Parallel()
-	e := queueBatchCompute(t)
-	deep := enqueueBatchCompute(t, e.queue, batch.KindComputeDeep, "deep")
-	enqueueBatchCompute(t, e.queue, batch.KindComputeRecent, "recent")
-	enqueueBatchCompute(t, e.queue, batch.KindComputeFresh, "fresh")
-	w := computeRequest(t, e.routes(), "pull", `{"version":1,"limit":3,"backfill_slots":1,"max_item_seconds":60}`, "token")
-	var reply struct {
-		batchWireVersion
-		Leases []batchLeaseWire `json:"leases"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK || len(reply.Leases) != 2 {
-		t.Fatalf("pull status=%d reply=%s error=%v", w.Code, w.Body, err)
-	}
-	fresh, recent := reply.Leases[0], reply.Leases[1]
-	if fresh.Segment != "fresh" || recent.Segment != "recent" || fresh.Attempt != 1 || recent.Attempt != 1 {
-		t.Fatalf("expected fresh and recent first: %+v", reply.Leases)
-	}
-	if fresh.Item.Audio.Generation != 9007199254740993 || fresh.Item.CaptureAt != 1734000000.0000002 {
-		t.Fatalf("lease input lost precision: %+v", fresh.Item)
-	}
-	store, ok := e.queue.(*testBatchComputeQueue)
-	if !ok {
-		t.Fatal("expected captured queue calls")
-	}
-	for _, maxSeconds := range store.maxSeconds {
-		if math.Abs(maxSeconds-(60+0.5/16000)) > 1e-12 {
-			t.Fatalf("claim cap=%f, missing half-sample tolerance", maxSeconds)
+	g, h := packedCompute(t)
+	const capture = 1734000000.0000002
+	first := seedGPU(t, g, capture-140, 60, false)
+	second := seedGPU(t, g, capture-70, 60, false)
+	fresh := seedGPU(t, g, capture, 60+0.4/16000, true)
+	seedGPU(t, g, capture+70, 60+0.6/16000, true)
+	pull := func(slots int, want string) {
+		t.Helper()
+		w := computeRequest(t, h, "pull", computeJSON(t, batchPullWire{batchWireVersion: batchWireVersion{1}, Limit: 3, BackfillSlots: &slots, MaxSeconds: 60}), "token")
+		var reply struct {
+			Leases []batchLeaseWire `json:"leases"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("pull %d: %s %v", w.Code, w.Body, err)
+		}
+		if want == "" && len(reply.Leases) == 0 {
+			return
+		}
+		if len(reply.Leases) != 1 || reply.Leases[0].Segment != want || reply.Leases[0].Attempt != 1 {
+			t.Fatalf("want %q on first attempt, got %+v", want, reply.Leases)
+		}
+		item := reply.Leases[0].Item
+		if item.Audio.Generation != 9007199254740993 || want == fresh && item.CaptureAt != capture {
+			t.Fatalf("lease lost precision: %+v", item)
 		}
 	}
-	actual, err := store.Get(t.Context(), deep.Key)
-	if err != nil || actual.Attempts != 0 {
-		t.Fatalf("deep row used a reserved slot: %+v %v", actual, err)
-	}
+	pull(1, fresh)
+	pull(0, "")
+	pull(1, first)
+	pull(1, second)
 }
 
 func TestBatchComputeRefusesStaleTokenAndSealsViaScopedPort(t *testing.T) {
 	t.Parallel()
-	e := queueBatchCompute(t)
-	job := enqueueBatchCompute(t, e.queue, batch.KindComputeFresh, "fresh")
-	pull := computeRequest(t, e.routes(), "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60}`, "token")
+	g, h := packedCompute(t)
+	segment := seedGPU(t, g, 100, 1, true)
+	pull := computeRequest(t, h, "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60}`, "token")
 	var reply struct {
 		Leases []batchLeaseWire `json:"leases"`
 	}
@@ -175,20 +122,25 @@ func TestBatchComputeRefusesStaleTokenAndSealsViaScopedPort(t *testing.T) {
 		token string
 		code  int
 	}{{strconv.FormatInt(old+1, 10), http.StatusConflict}, {lease.Token, http.StatusOK}, {lease.Token, http.StatusConflict}} {
-		identity := batchHeartbeatWire{batchWireVersion{1}, batchIdentityWire{job.Tenant, 9, "fresh", job.Key, tc.token}}
+		identity := batchHeartbeatWire{batchWireVersion{1}, batchIdentityWire{"synthetic-owner", 9, segment, lease.JobKey, tc.token}}
 		body := computeJSON(t, identity)
-		if got := computeRequest(t, e.routes(), "heartbeat", body, "token").Code; got != tc.code {
+		if got := computeRequest(t, h, "heartbeat", body, "token").Code; got != tc.code {
 			t.Fatalf("heartbeat = %d, want %d", got, tc.code)
 		}
 		if tc.code == http.StatusOK {
 			auth := computeJSON(t, batchAuthorizeWire{batchWireVersion{1}, []batchIdentityWire{identity.batchIdentityWire}})
-			if got := computeRequest(t, e.routes(), "authorize", auth, "token"); !strings.Contains(got.Body.String(), `"allowed":["fresh"]`) {
+			if got := computeRequest(t, h, "authorize", auth, "token"); !strings.Contains(got.Body.String(), `"allowed":["`+segment+`"]`) {
 				t.Fatalf("authorize did not use scoped port: %s", got.Body)
 			}
 		}
+		if got := computeRequest(t, h, "release", body, "token").Code; got != tc.code {
+			t.Fatalf("release = %d, want %d", got, tc.code)
+		}
+		// After an authorized release the same token can only replay the durable outcome.
 		result := batchResultWire{Operation: lease.Operation, Object: batchObjectWire{"gs://synthetic/result", 42}, Outcome: rules.Success}
-		if got := computeRequest(t, e.routes(), "complete", computeJSON(t, batchCompleteWire{identity, result}), "token").Code; got != tc.code {
-			t.Fatalf("complete = %d, want %d", got, tc.code)
+		got := computeRequest(t, h, "complete", computeJSON(t, batchCompleteWire{identity, result}), "token")
+		if tc.token != lease.Token && got.Code != http.StatusConflict || tc.token == lease.Token && (got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"changed":false`)) {
+			t.Fatalf("completion after release: %d %s", got.Code, got.Body)
 		}
 	}
 }
@@ -204,17 +156,13 @@ func computeJSON(t *testing.T, body any) string {
 
 func TestBatchComputeLongPollExpiresAndRechecks(t *testing.T) {
 	t.Parallel()
-	e := queueBatchCompute(t)
-	store, ok := e.queue.(*testBatchComputeQueue)
-	if !ok {
-		t.Fatal("expected captured queue calls")
-	}
+	g, h := packedCompute(t)
 	before := time.Now()
-	w := computeRequest(t, e.routes(), "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":175}`, "token")
+	w := computeRequest(t, h, "pull", `{"version":1,"limit":1,"backfill_slots":0,"max_item_seconds":60,"wait_ms":175}`, "token")
 	elapsed := time.Since(before)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"leases":[]`) ||
-		elapsed < 175*time.Millisecond || elapsed > 2*time.Second || len(store.maxSeconds) < 2 || len(store.maxSeconds) > 4 {
-		t.Fatalf("poll status=%d body=%s elapsed=%v checks=%d", w.Code, w.Body, elapsed, len(store.maxSeconds))
+		elapsed < 175*time.Millisecond || elapsed > 2*time.Second || g.pulls < 2 || g.pulls > 4 {
+		t.Fatalf("poll status=%d body=%s elapsed=%v checks=%d", w.Code, w.Body, elapsed, g.pulls)
 	}
 }
 
@@ -265,7 +213,7 @@ func TestBatchComputeRejectsUnknownVersionAndOversizedPoll(t *testing.T) {
 	}
 }
 
-type invalidComputePort struct{ testBatchComputePort }
+type invalidComputePort struct{ sessionGPU }
 
 func (invalidComputePort) Settle(context.Context, batch.Settlement) (batch.SettlementReceipt, error) {
 	return batch.SettlementReceipt{}, session.ErrInvalid
@@ -284,5 +232,43 @@ func TestBatchComputeMapsSemanticReportFailureTo422(t *testing.T) {
 	got := computeRequest(t, e.routes(), "complete", computeJSON(t, batchCompleteWire{identity, result}), "token")
 	if got.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status=%d, want 422", got.Code)
+	}
+}
+
+type failureRecorder struct {
+	sessionGPU
+	reports []batch.Settlement
+}
+
+func (p *failureRecorder) Settle(_ context.Context, report batch.Settlement) (batch.SettlementReceipt, error) {
+	p.reports = append(p.reports, report)
+	return batch.SettlementReceipt{Disposition: rules.ComputeRetry, Changed: true}, nil
+}
+
+func TestBatchFailureEvidenceBeforeSettlement(t *testing.T) {
+	t.Parallel()
+	port := &failureRecorder{}
+	e := batchComputeEndpoint{compute: port, caller: func(context.Context, string) int { return http.StatusOK }}
+	job, err := batch.NewJob(batch.Job{Kind: batch.KindComputeFresh, OwnerID: "owner", Epoch: 1, SegmentID: "unit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := batchFailWire{batchHeartbeatWire: batchHeartbeatWire{batchWireVersion{1}, batchIdentityWire{"owner", 1, "unit", job.Key, "1"}}}
+	for _, raw := range []string{`{}`, `{"stage":"fetch_decode","reason":"invalid"}`} {
+		body.Failure = json.RawMessage(raw)
+		if got := computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token"); got.Code != http.StatusUnprocessableEntity || len(port.reports) != 0 {
+			t.Errorf("invalid failure reached settlement, status %d", got.Code)
+		}
+	}
+	port.reports = nil
+	body.Failure = json.RawMessage("null")
+	got := computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token")
+	if got.Code != http.StatusOK || len(port.reports) != 1 || port.reports[0].Evidence.WorkerFailure != nil {
+		t.Fatal("null worker failure must reach settlement as absent")
+	}
+	body.Failure = json.RawMessage(`{"stage":"fetch_decode","reason":"staged_audio_invalid"}`)
+	got = computeRequest(t, e.routes(), "fail", computeJSON(t, body), "token")
+	if got.Code != http.StatusOK || len(port.reports) != 2 || string(port.reports[1].Evidence.WorkerFailure) != string(body.Failure) {
+		t.Fatal("valid worker failure must reach settlement unchanged")
 	}
 }

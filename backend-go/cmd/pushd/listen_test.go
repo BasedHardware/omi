@@ -74,16 +74,13 @@ func TestFramesReachEverySinkAndQueuesDrainAfterPeerClose(t *testing.T) {
 		send(t, ws, audioFrame(float64(i), make([]byte, 32000)))
 	}
 	send(t, ws, frameOf(pushd.OpSpeakerSample, `{"person_id":"p","conversation_id":"conv","segment_ids":["s"]}`))
-	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"conv","language":"en"}`))
 	// Close at once: the transcript and speaker queues have not flushed yet. Python keeps
 	// consuming after the socket ends; so must pushd.
 	if err := ws.Close(websocket.StatusNormalClosure, ""); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	eventually(t, "session end", func() bool { return sessionCount(h.m, "success", reasonPeer) == 1 })
-	// Finalization runs at process scope, so it may finish after the session.
-	eventually(t, "finalization", func() bool { _, _, finalized, _ := rec.snapshot(); return finalized == 1 })
-	transcripts, audio, _, learned := rec.snapshot()
+	transcripts, audio, learned := rec.snapshot()
 	if transcripts[sinkIntegrations] != 1 || transcripts[sinkTranscriptWebhook] != 1 {
 		t.Fatalf("transcripts = %v", transcripts)
 	}
@@ -158,20 +155,30 @@ func TestSettingsFailureClosesWith1011(t *testing.T) {
 	}
 }
 
-func TestCloseControlAnswersAndFinalizationRepliesWith201(t *testing.T) {
+func TestDelayedPlatform104RepliesJobQueuedAndTouchesNothing(t *testing.T) {
 	t.Parallel()
-	rec := newRecorder(pushd.Settings{})
-	rec.reply = []byte(`{"status": "ok"}`)
-	h := startHarness(t, testConfig(), rec.sinks())
+	h := startHarness(t, testConfig(), shadowSinks(pushd.Settings{}))
 	ws := h.dial(t, "uid=u&record_close_protocol=3")
 	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"c","record_close_only":true,"request_id":"r",`+
 		`"phase":"prepare","watermark":0}`))
 	if got := readOne(t, ws); string(got) != string(pushd.RecordCloseResultFrame("c", "r", pushd.ClosePrepare, "unsupported", 0)) {
 		t.Fatalf("206 = %q", got)
 	}
-	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"c"}`))
-	if got := readOne(t, ws); string(got) != "\xc9\x00\x00\x00"+`{"status": "ok"}` {
-		t.Fatalf("201 = %q", got)
+	// The next frame read must be the legacy reply. A reply to the external
+	// notice would appear first on this same socket.
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"close","finalization_route":"external"}`))
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"c","finalization_job_id":"j","dispatch_generation":1}`))
+	if got := readOne(t, ws); string(got) != "\xc9\x00\x00\x00"+`{"conversation_id": "c", "error": "job_queued", "terminal": false}` {
+		t.Fatalf("legacy reply = %q", got)
+	}
+	send(t, ws, frameOf(pushd.OpProcess, `{"conversation_id":"keyed","byok_keys":{"google":"synthetic-key"}}`))
+	if got := readOne(t, ws); string(got) != "\xc9\x00\x00\x00"+`{"conversation_id": "keyed", "error": "durable_job_required"}` {
+		t.Fatalf("legacy rejection = %q", got)
+	}
+	for _, labels := range [][2]string{{"external", "false"}, {"unexpected", "false"}, {"unexpected", "true"}} {
+		if count := value(h.m.finalizationRequests.WithLabelValues(labels[0], labels[1])); count != 1 {
+			t.Fatalf("metric %v = %v", labels, count)
+		}
 	}
 	hangUp(t, ws)
 }

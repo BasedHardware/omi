@@ -16,6 +16,7 @@ FOLDER = '/api/folders/betdycdziadc0e'
 MUTE = '/api/v1/provisioning/mute-timings/omi-tier-silent'
 CONTACTS = '/api/v1/provisioning/contact-points'
 RULES_API = '/api/v1/provisioning/alert-rules'
+DATASOURCE_QUERY = '/api/ds/query'
 
 
 class FakeGrafana:
@@ -29,6 +30,7 @@ class FakeGrafana:
         }
         self.calls = []
         self.writes = []
+        self.query_sample = 1
         self.after_write = lambda: None
 
     def rules(self):
@@ -38,6 +40,14 @@ class FakeGrafana:
         self.calls.append((method, path))
         if method == 'GET':
             return copy.deepcopy(self.live if path == RULES_API else self.dependencies[path])
+        if path == DATASOURCE_QUERY:
+            assert method == 'POST'
+            ref = body['queries'][0]['refId']
+            frame = {
+                'schema': {'fields': [{'type': 'number'}]},
+                'data': {'values': [[self.query_sample]]},
+            }
+            return {'results': {ref: {'frames': [frame]}}}
 
         self.writes.append((method, path))
         if method == 'DELETE':
@@ -64,18 +74,20 @@ def provisioner(monkeypatch):
 @pytest.fixture
 def scenario(provisioner, tmp_path):
     p = provisioner
-    desired = p.source_definitions(p.RULES)
+    desired, canaries = p.source_definitions(p.RULES)
     previous = desired[PROMOTED] | {'title': 'Original promoted alert', 'provenance': 'api', 'id': 17}
     neighbor = desired[HUMAN] | {'uid': 'neighbor', 'provenance': 'api', 'id': 18}
-    api = FakeGrafana({PROMOTED: previous, 'neighbor': neighbor})
+    api = FakeGrafana(canaries | {PROMOTED: previous, 'neighbor': neighbor})
     path = tmp_path / 'idle-backlog.json'
     identity = p.snapshot_identity('a' * 40, '123')
-    return SimpleNamespace(p=p, api=api, desired=desired, path=path, identity=identity, previous=previous)
+    return SimpleNamespace(
+        p=p, api=api, desired=desired, path=path, identity=identity, previous=previous, canaries=canaries
+    )
 
 
 def capture(scenario):
     s = scenario
-    s.p.prepare(s.api, s.desired, s.path, s.identity)
+    s.p.prepare(s.api, s.desired, s.path, s.identity, canaries=s.canaries)
     return s.p.load_snapshot(s.path, s.identity)
 
 
@@ -88,8 +100,12 @@ def test_prepare_is_read_only_and_exclusively_records_both_previews(scenario, ca
         PROMOTED: {'title': {'before': s.previous['title'], 'after': s.desired[PROMOTED]['title']}},
         HUMAN: {'create': s.desired[HUMAN]},
     }
-    assert set(snapshot['non_targets']) == {'neighbor'}
-    assert set(s.api.calls) == {('GET', path) for path in ('/api/org', RULES_API, FOLDER, MUTE, CONTACTS)}
+    assert set(snapshot['non_targets']) == {'neighbor', *s.p.CANARY_UIDS}
+    assert s.api.calls == [
+        *[('GET', path) for path in ('/api/org', RULES_API, FOLDER, CONTACTS, MUTE)],
+        *[('POST', DATASOURCE_QUERY)] * len(s.p.CANARY_UIDS),
+    ]
+    assert not s.api.writes
     logged = capsys.readouterr().out
     assert all(f'Preview for {uid}:' in logged for uid in (PROMOTED, HUMAN))
     with pytest.raises(FileExistsError):
@@ -126,7 +142,7 @@ def test_apply_creates_and_restore_deletes_both_when_both_preimages_are_absent(s
         ('DELETE', f'{RULES_API}/{PROMOTED}'),
         ('DELETE', f'{RULES_API}/{HUMAN}'),
     ]
-    assert set(s.api.live) == {'neighbor'}
+    assert set(s.api.live) == {'neighbor', *s.p.CANARY_UIDS}
 
 
 def test_restore_refuses_when_preexisting_rule_is_missing(scenario):
@@ -248,6 +264,101 @@ def test_prepare_refuses_missing_dependencies(scenario, dependency, response, ex
     assert not s.api.writes
 
 
+@pytest.mark.parametrize('field', ['folderUID', 'ruleGroup'])
+def test_prepare_refuses_preimage_outside_reviewed_group(scenario, field):
+    s = scenario
+    s.api.live[PROMOTED][field] = 'elsewhere'
+    with pytest.raises(ValueError, match=f'{PROMOTED}: preimage is outside the reviewed folder or rule group'):
+        capture(s)
+    assert not s.path.exists()
+    assert not s.api.writes
+
+
+@pytest.mark.parametrize('field', ['folderUID', 'ruleGroup'])
+def test_load_snapshot_refuses_preimage_outside_reviewed_group(scenario, field):
+    s = scenario
+    snapshot = capture(s)
+    snapshot['previous'][PROMOTED][field] = 'elsewhere'
+    s.path.write_text(json.dumps(snapshot))
+    with pytest.raises(ValueError, match=f'{PROMOTED}: preimage is outside the reviewed folder or rule group'):
+        s.p.load_snapshot(s.path, s.identity)
+
+
+@pytest.mark.parametrize(
+    'change',
+    [None, {'isPaused': True}, {'execErrState': 'Error'}, {'noDataState': 'NoData'}, {'title': 'Live drift'}],
+    ids=['missing', 'paused', 'wrong-error-state', 'wrong-no-data-state', 'definition-drift'],
+)
+def test_prepare_refuses_invalid_live_datasource_canary(scenario, change):
+    s = scenario
+    uid = s.p.CANARY_UIDS[0]
+    if change is None:
+        del s.api.live[uid]
+    else:
+        s.api.live[uid].update(change)
+    with pytest.raises(ValueError, match=f'{uid}: expected an active, source-matching datasource canary'):
+        capture(s)
+    assert ('POST', DATASOURCE_QUERY) not in s.api.calls
+    assert not s.path.exists()
+    assert not s.api.writes
+
+
+@pytest.mark.parametrize(
+    'case,expected_error',
+    [
+        ('matching', None),
+        ('drift', 'expected an active, source-matching datasource canary'),
+        ('missing', 'datasource canary is missing from the pinned rules export'),
+        ('failed-probe', 'query failed'),
+    ],
+)
+def test_prepare_cli_checks_canaries_from_pinned_export(scenario, tmp_path, monkeypatch, capsys, case, expected_error):
+    s = scenario
+    uid = s.p.CANARY_UIDS[0]
+    pinned = tmp_path / 'monitoring'
+    shutil.copytree(s.p.RULES.parent / 'alerts', pinned / 'alerts')
+    export = pinned / s.p.RULES.name
+    shutil.copyfile(s.p.RULES, export)
+    pinned_title = 'Pinned datasource canary'
+    for path in (export, pinned / 'alerts' / 'datasource-health.json'):
+        rules = json.loads(path.read_text())
+        canary = next(rule for rule in rules if rule['uid'] == uid)
+        if case == 'missing':
+            rules.remove(canary)
+        else:
+            canary['title'] = pinned_title
+        path.write_text(json.dumps(rules))
+    if case in ('matching', 'failed-probe'):
+        s.api.live[uid]['title'] = pinned_title
+    if case == 'failed-probe':
+        s.api.query_sample = None
+    monkeypatch.setattr(s.p, 'Grafana', lambda *_: s.api)
+    monkeypatch.setenv('MONITOR_GRAFANA_TOKEN', 'test-token')
+    monkeypatch.setattr(
+        sys,
+        'argv',
+        [
+            'provision_batch_idle_backlog.py',
+            'prepare',
+            '--rules-file',
+            str(export),
+            '--backup-file',
+            str(s.path),
+            '--source-sha',
+            s.identity['source_sha'],
+            '--source-run-id',
+            s.identity['source_run_id'],
+        ],
+    )
+
+    assert s.p.main() == (1 if expected_error else 0)
+    if expected_error:
+        assert f'{uid}: {expected_error}' in capsys.readouterr().err
+    assert s.path.exists() == (expected_error is None)
+    assert (('POST', DATASOURCE_QUERY) in s.api.calls) == (case in ('matching', 'failed-probe'))
+    assert not s.api.writes
+
+
 @pytest.mark.parametrize('restore', [False, True])
 def test_wrong_org_refuses_mutation(scenario, restore):
     s = scenario
@@ -272,10 +383,9 @@ def test_prepare_refuses_mixed_or_foreign_group(scenario, provenance, expected):
 
 def test_apply_rechecks_group_provenance(scenario):
     s = scenario
-    s.api.live[PROMOTED]['ruleGroup'] = 'Original group'
+    del s.api.live[PROMOTED]
     snapshot = capture(s)
-    # An independently typed backup with an incompatible destination must
-    # still refuse even when its target preimages and non-target hashes match.
+    # A provenance change must refuse even if the non-target hashes match.
     s.api.live['neighbor']['provenance'] = ''
     snapshot['non_targets'] = s.p.fingerprints(s.api.live)
     with pytest.raises(ValueError, match='destination group provenance changed'):

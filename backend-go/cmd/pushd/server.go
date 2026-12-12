@@ -26,15 +26,13 @@ type server struct {
 
 	mu    sync.Mutex
 	conns map[*connection]struct{}
-
-	finalizing sync.WaitGroup
 }
 
 func newServer(cfg config, s sinks, m *metrics, log *slog.Logger) *server {
 	return &server{cfg: cfg, sinks: s, m: m, log: log, conns: map[*connection]struct{}{}}
 }
 
-// routes serves the pod. lifetime outlives every socket: consumers and finalizations run
+// routes serves the pod. lifetime outlives every socket: consumers run
 // under it, not under the HTTP request, and it ends only after the drain.
 func (s *server) routes(lifetime context.Context) http.Handler {
 	mux := http.NewServeMux()
@@ -177,25 +175,9 @@ func (s *server) sessions() int {
 	return len(s.conns)
 }
 
-// startFinalization runs one opcode-104 task at process scope: it outlives its socket and
-// is drained at shutdown, like Python's start_background_task.
-func (s *server) startFinalization(ctx context.Context, uid, clientKind string, p pushd.Process, reply func([]byte)) {
-	s.finalizing.Add(1)
-	s.m.inflight.Inc()
-	go func() {
-		defer s.finalizing.Done()
-		defer s.m.inflight.Dec()
-		err := s.sinks.finalizer.Finalize(ctx, uid, clientKind, p, reply)
-		s.m.dispatched(sinkFinalization, err)
-		if err != nil {
-			s.log.Error("pushd finalization failed", "error_type", errorType(err))
-		}
-	}()
-}
-
 // shutdown drains the pod: readiness fails, new sockets are refused 1001, open sockets get
 // shutdownGrace to end and are then closed 1012 (uvicorn's restart code), every socket's
-// queues drain, and finalizations get finalizeTimeout.
+// queues drain.
 func (s *server) shutdown(ctx context.Context) error {
 	s.beginDrain()
 	if s.cfg.shutdownGrace > 0 {
@@ -213,15 +195,6 @@ func (s *server) shutdown(ctx context.Context) error {
 		c.closeFor(pushd.CloseServiceRestart, reasonShutdown)
 	}
 	waitUntil(ctx, func() bool { return s.sessions() == 0 })
-	done := make(chan struct{})
-	go func() { s.finalizing.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(s.cfg.finalizeTimeout):
-		return errors.New("pushd finalizations still running at the shutdown deadline")
-	case <-ctx.Done():
-		return errors.New("pushd shutdown deadline elapsed")
-	}
 	if s.sessions() != 0 {
 		return errors.New("pushd sockets still open at the shutdown deadline")
 	}

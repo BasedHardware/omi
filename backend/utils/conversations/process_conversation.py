@@ -230,6 +230,7 @@ from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
 from utils import ai_profile_refresh
+from utils.executor_marks import no_provider_call
 from utils.executors import llm_executor, postprocess_executor, submit_with_context
 from utils.llm.conversation_processing import (
     conversation_notes_steps,
@@ -2357,6 +2358,7 @@ def _write_action_items(uid: str, conversation: Conversation, trigger: Optional[
 
     created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]
 
+    @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync():
         asyncio.run(auto_sync_action_items_batch(uid, identity.deliverable(created_items)))
 
@@ -3577,6 +3579,7 @@ def _process_conversation_steps(
 
         if not is_reprocess:
 
+            @no_provider_call  # the user's webhook: never holds the summary permit's drain (SCA-3508)
             def _run_webhook():
                 asyncio.run(conversation_created_webhook(uid, conversation))
 

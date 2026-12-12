@@ -22,6 +22,9 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   @override
   List<LocalRecording> get recordings => _recordings;
 
+  @override
+  bool get hasOwnerUnknownAudio => false;
+
   set recordings(List<LocalRecording> value) {
     _recordings = value;
     notifyListeners();
@@ -70,7 +73,8 @@ class _Recordings extends ChangeNotifier implements LocalRecordingsProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-LocalRecording _rec(String id, LocalRecordingState state, {int minutesAgo = 10, bool retryCanHelp = true}) =>
+LocalRecording _rec(String id, LocalRecordingState state,
+        {int minutesAgo = 10, bool retryCanHelp = true, bool onDeviceOnly = false}) =>
     LocalRecording(
       fileName: id,
       filePath: '/tmp/$id.bin',
@@ -81,6 +85,7 @@ LocalRecording _rec(String id, LocalRecordingState state, {int minutesAgo = 10, 
       seconds: 60,
       state: state,
       retryCanHelp: retryCanHelp,
+      onDeviceOnly: onDeviceOnly,
     );
 
 Widget _app(_Recordings recordings, Widget child) => ChangeNotifierProvider<LocalRecordingsProvider>.value(
@@ -114,6 +119,8 @@ void main() {
     bool sendable(LocalRecording r, {bool onDevice = false}) =>
         sendableFromPhone(r, onDeviceActive: onDevice, now: now);
     expect(sendable(_rec('w', LocalRecordingState.pending)), isTrue);
+    expect(sendable(_rec('private', LocalRecordingState.pending, onDeviceOnly: true)), isFalse,
+        reason: 'a switch to cloud cannot turn Transcribe all into consent for private audio');
     expect(sendable(_rec('w', LocalRecordingState.pending), onDevice: true), isFalse,
         reason: 'on-device transcription owns the waiting ones');
     expect(sendable(_rec('f', LocalRecordingState.failed)), isTrue);

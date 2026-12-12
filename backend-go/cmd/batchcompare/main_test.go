@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,5 +141,51 @@ func TestRefusesGitWorktreeThroughSymlink(t *testing.T) {
 		if err := writeReport(filepath.Join(path, "report.json"), batchcompare.Report{}); err == nil {
 			t.Fatal("accepted Git worktree output")
 		}
+	}
+}
+
+func TestFinalRejectsAmbiguousCounters(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "final.json")
+	for _, counters := range []string{`"reads":22,"reads":20`, `"reads":22,"Reads":20`} {
+		if err := os.WriteFile(path, []byte(`{"firestore":{`+counters+`,"writes":0}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readFinal(path); err == nil {
+			t.Errorf("accepted ambiguous Firestore evidence %s", counters)
+		}
+	}
+	raw := []byte(`{"uploads":[{"owner":"o","id":"u","speech_ms":1,"paid":{"gpu":1},"text":[]}],"firestore":{"reads":20,"writes":0}}`)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := readFinal(path); err != nil || len(state.Uploads) != 1 || state.Uploads[0].Paid["gpu"] != 1 {
+		t.Fatalf("valid metrics failed to decode: %v", err)
+	}
+}
+
+func TestRejectOversizedEvidence(t *testing.T) {
+	t.Parallel()
+	// Whitespace keeps the JSON valid even at the byte limit. A truncated
+	// prefix must never be accepted as complete evidence.
+	path := filepath.Join(t.TempDir(), "final.json")
+	if err := os.WriteFile(path, []byte("{}"+strings.Repeat(" ", maxInputBytes-1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFinal(path); err == nil {
+		t.Fatal("accepted oversized final state")
+	}
+	data, err := batchcompare.Encode(testRecord("python"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := string(data) + strings.Repeat(" ", (1<<20)-len(data)-1) + "\n"
+	var lines []io.Reader
+	for range maxInputBytes / len(line) {
+		lines = append(lines, strings.NewReader(line))
+	}
+	lines = append(lines, bytes.NewReader(data))
+	if _, err := scanStream(io.MultiReader(lines...), "python", ""); err == nil {
+		t.Fatal("accepted oversized stream")
 	}
 }

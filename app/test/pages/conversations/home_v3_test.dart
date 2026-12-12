@@ -209,6 +209,9 @@ class _StubLocalRecordings extends ChangeNotifier implements LocalRecordingsProv
   final List<LocalRecording> recordings;
 
   @override
+  bool get hasOwnerUnknownAudio => false;
+
+  @override
   bool isPlaying(LocalRecording recording) => false;
 
   @override
@@ -216,6 +219,9 @@ class _StubLocalRecordings extends ChangeNotifier implements LocalRecordingsProv
 
   @override
   Future<void> refresh() async {}
+
+  @override
+  Future<void> refreshExportAvailability() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

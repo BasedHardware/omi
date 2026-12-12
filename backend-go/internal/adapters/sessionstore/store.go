@@ -51,7 +51,15 @@ type database interface {
 }
 
 // Ready checks that the session log schema is current.
-func (s *Store) Ready(ctx context.Context) error { return s.checkSchema(ctx, s.pool, nil) }
+func (s *Store) Ready(ctx context.Context) error {
+	if err := s.checkSchema(ctx, s.pool, nil); err != nil {
+		return err
+	}
+	if _, err := s.pool.Exec(ctx, "SELECT uid, session_id FROM session_publication_targets(clock_timestamp(), 0) LIMIT 0"); err != nil {
+		return fmt.Errorf("session_publication_targets unavailable (run sessionprivacy.Migrate): %w", err)
+	}
+	return nil
+}
 
 func (s *Store) checkSchema(ctx context.Context, db database, apply pgx.Tx) error {
 	files, err := migrations.ReadDir("migrations")

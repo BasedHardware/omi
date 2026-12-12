@@ -6,6 +6,7 @@ from typing import Any
 from google.api_core.exceptions import NotFound
 
 from utils.observability.held_content import record_erasure
+from utils.other import storage
 from utils.sync import cap_hold
 
 
@@ -94,10 +95,7 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
     for path in {item[key] for item in objects for key in ('audio_path', 'metadata_path') if item.get(key)}:
         if not path.startswith(f'chunks/{uid}/cap-held/'):
             raise ValueError('hold audio owner mismatch')
-        try:
-            cap_hold.get_private_cloud_sync_bucket().blob(path).delete()
-        except NotFound:
-            pass
+        _delete_every_generation(cap_hold.get_private_cloud_sync_bucket(), path)
     if row.get('live_custody_version') == 4:
         # Keep the publication idempotency barrier after source deletion. A lost
         # writer reply must not recreate/retranscribe a capture already recovered.
@@ -113,3 +111,21 @@ def _erase_objects(uid: str, snapshot: Any, row: dict[str, Any]) -> None:
         )
     else:
         snapshot.reference.delete()
+
+
+def _delete_every_generation(bucket: Any, path: str) -> None:
+    """The sync bucket keeps object versions, so a delete without a generation only hides the audio."""
+    if not storage.uses_real_gcs_bucket(bucket):
+        try:
+            bucket.blob(path).delete()
+        except NotFound:
+            pass
+        return
+    # A prefix listing also returns longer names; erase only this exact object.
+    for blob in list(bucket.list_blobs(prefix=path, versions=True)):
+        if blob.name != path:
+            continue
+        try:
+            blob.delete(if_generation_match=blob.generation)
+        except NotFound:
+            pass

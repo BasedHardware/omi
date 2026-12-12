@@ -16312,7 +16312,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ni na seznamu? Vklopite jo, pridržite blizu telefona in jo nato seznanite kot novo napravo.';
+      'Naprave, ki so že nastavljene na tem telefonu, so navedene zgoraj in ne bodo prikazane med seznanjanjem nove naprave. Je ni na seznamu? Vklopite jo, držite jo blizu telefona in jo seznanite.';
 
   @override
   String get voiceSetupTitle => 'Naučite Omi prepoznavati glasove';
@@ -17207,7 +17207,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Velja. Petek ob 10 je prost. Pokličite do srede in ga zadržimo.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Prenesite vse';
 
   @override
   String get captureCheckSttKey => 'Preverite ključ API';
@@ -17217,4 +17217,131 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon se segreva, premor';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Pridobite še $days dni brezplačno. Vaše preizkusno obdobje zdaj traja do $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Pridobite še $days dni brezplačno';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Končano. Vaše brezplačno preizkusno obdobje zdaj traja do $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mes. prvo leto';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mes. naslednje leto';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Letno obračunavanje: $amount dne $date, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Vaš načrt preide na letno plačilo. Letno obračunavanje: $amount dne $date, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Ostanite za $price/mes.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Končano. Zaračunali vam bomo $amount dne $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount bo zaračunano $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'To je $price/mes. za eno leto, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Vaš načrt preide na letno plačilo. To je $price/mes. za eno leto, nato $renewal na leto. Danes se ne zaračuna nič.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Obdrži moj načrt';
+
+  @override
+  String get deviceCalendarTitle => 'Koledar naprave';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinhronizirajte koledarje s te naprave za zapiske s sestankov in klepet.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Dostop do koledarja je izklopljen. Vklopite ga v nastavitvah.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Na tej napravi ni koledarjev.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Na tej napravi';
+
+  @override
+  String get deviceCalendarSynced => 'Koledar je sinhroniziran';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Brez brezplačnega preizkusa';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, bremenitev danes';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'To dobite z Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Vaš zvok je shranjen na tem telefonu. Omi ga bo še naprej poskušal samodejno naložiti.';
+
+  @override
+  String get syncBackupChecking => 'Omi preverja, ali je strežnik prejel ves zvok, posnet v živo.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'To bo izbrisalo vseh $count zvočnih datotek v tem posnetku.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration na tem telefonu brez potrjene transkripcije';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Preglej posnetke';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Pošlji $duration posnetkov s tega telefona v Omi za transkripcijo? To porabi minute v oblaku.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Pošlji v oblak';
+
+  @override
+  String get syncKeepOnPhone => 'Obdrži na telefonu';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
 }

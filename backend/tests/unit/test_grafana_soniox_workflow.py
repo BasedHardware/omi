@@ -21,6 +21,12 @@ def step_by_name(steps, name):
     return next(step for step in steps if step.get('name') == name)
 
 
+def test_dashboard_json_validation_runs_for_every_scope():
+    workflow = load_workflow()
+    validate = step_by_name(workflow['jobs']['validate']['steps'], 'Validate dashboard JSON')
+    assert 'if' not in validate
+
+
 def test_soniox_scope_is_prod_gated_and_skips_every_dashboard_write():
     workflow = load_workflow()
     inputs = workflow['on']['workflow_dispatch']['inputs']

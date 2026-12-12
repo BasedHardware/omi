@@ -20085,9 +20085,9 @@
     "@pairingPairNewDevice": {
         "description": "Button: open Apple's accessory picker for a device not set up yet"
     },
-    "pairingNewDeviceHint": "Not listed? Turn it on, hold it close to your phone, then pair it as a new device.",
+    "pairingNewDeviceHint": "Devices already set up on this phone are listed above and won't appear when you pair a new one. Not listed? Turn it on, hold it close to your phone, then pair it.",
     "@pairingNewDeviceHint": {
-        "description": "Connect page: hint under the Pair a New Device button"
+        "description": "Pairing screens (Connect page and onboarding, iOS): hint under the 'Pair a New Device' button, shown while the 'Your devices' list is above it. Apple's pairing sheet hides devices already set up on this phone, so they must be picked from the list; any other device is turned on, held close, then paired."
     },
     "voiceSetupTitle": "Teach Omi to recognize voices",
     "@voiceSetupTitle": {
@@ -21329,5 +21329,238 @@
     "capturePhoneWarm": "Phone warm, pausing",
     "@capturePhoneWarm": {
         "description": "Short status on the recording screen and Home live card (must fit one line): on-device transcription is briefly paused because the phone is hot. Audio is still being kept."
+    },
+    "cancelOfferMoreDaysBody": "Take {days} more days free. Your trial now runs until {date}.",
+    "@cancelOfferMoreDaysBody": {
+        "description": "Cancel flow offer: extra free trial days, with the new trial end date",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferMoreDaysAccept": "Get {days} More Days Free",
+    "@cancelOfferMoreDaysAccept": {
+        "description": "Cancel flow offer button: accept extra free trial days",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            }
+        }
+    },
+    "cancelOfferMoreDaysApplied": "Done. Your free trial now runs until {date}.",
+    "@cancelOfferMoreDaysApplied": {
+        "description": "Toast after the extra free days were added",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferPerMonthFirstYear": "{price}/mo for your first year",
+    "@cancelOfferPerMonthFirstYear": {
+        "description": "Cancel flow offer headline: yearly plan price shown per month, first year",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferPerMonthNextYear": "{price}/mo for your next year",
+    "@cancelOfferPerMonthNextYear": {
+        "description": "Cancel flow offer headline for a yearly subscriber: per month price for the next year",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferBilledYearly": "Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferBilledYearly": {
+        "description": "Under the per month price: the yearly amount, the charge date and the renewal price",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferSwitchToYearly": "Your plan switches to yearly. Billed yearly: {amount} on {date}, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferSwitchToYearly": {
+        "description": "Under the per month price for a monthly subscriber: plan switches to yearly, amount, charge date, renewal price",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferStayPerMonth": "Stay for {price}/mo",
+    "@cancelOfferStayPerMonth": {
+        "description": "Cancel flow offer button: keep the plan at the per month price",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferBilledApplied": "Done. You'll be billed {amount} on {date}.",
+    "@cancelOfferBilledApplied": {
+        "description": "Toast after the yearly offer was applied",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmTitle": "{amount} billed on {date}",
+    "@cancelOfferConfirmTitle": {
+        "description": "Confirm dialog title before a discounted yearly plan is applied: the amount billed and the date (the most prominent price)",
+        "placeholders": {
+            "amount": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmBody": "That's {price}/mo for the year, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferConfirmBody": {
+        "description": "Confirm dialog body: per month equivalent, renewal price, nothing charged today",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmSwitchBody": "Your plan switches to yearly. That's {price}/mo for the year, then {renewal} a year. Nothing is charged today.",
+    "@cancelOfferConfirmSwitchBody": {
+        "description": "Confirm dialog body for a monthly plan switching to yearly",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            },
+            "renewal": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelOfferConfirmKeep": "Keep My Plan",
+    "@cancelOfferConfirmKeep": {
+        "description": "Confirm dialog button: apply the discounted yearly price and keep the plan"
+    },
+    "deviceCalendarTitle": "Device Calendar",
+    "@deviceCalendarTitle": {
+        "description": "Name of the integration that reads calendars stored on this Android phone. Title on its settings page."
+    },
+    "deviceCalendarConnectBody": "Sync calendars from this device for meeting notes and chat.",
+    "@deviceCalendarConnectBody": {
+        "description": "One-line explanation under the title on the phone calendar connect screen, above the Connect button."
+    },
+    "deviceCalendarAccessOff": "Calendar access is off. Turn it on in Settings.",
+    "@deviceCalendarAccessOff": {
+        "description": "Shown when the user denied the phone's calendar permission; Settings means the phone's system settings app."
+    },
+    "deviceCalendarNoCalendars": "No calendars on this device.",
+    "@deviceCalendarNoCalendars": {
+        "description": "Shown on the phone calendar settings page when the phone has no calendars to choose from."
+    },
+    "deviceCalendarOnThisDevice": "On this device",
+    "@deviceCalendarOnThisDevice": {
+        "description": "Section header for phone calendars that belong to no named account (local calendars)."
+    },
+    "deviceCalendarSynced": "Calendar synced",
+    "@deviceCalendarSynced": {
+        "description": "Short confirmation toast after the user taps Sync Now and the phone calendar events were uploaded."
+    },
+    "paywallTrialMonthlyNoTrial": "No free trial",
+    "@paywallTrialMonthlyNoTrial": {
+        "description": "Trial paywall, monthly plan card footnote when the free trial is offered on the yearly plan only"
+    },
+    "paywallTrialChargedToday": "{price}, charged today",
+    "@paywallTrialChargedToday": {
+        "description": "Trial paywall price line under the button for a plan sold without a free trial; price is the recurring price, e.g. $29.99/month",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallPlanHeadline": "Here's what you get with Omi Pro.",
+    "@paywallPlanHeadline": {
+        "description": "Paywall headline when the selected plan has no free trial"
+    },
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "@syncWaitingAutoRetry": {
+        "description": "Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled."
+    },
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "@syncBackupChecking": {
+        "description": "Explains why backup copies of live conversations are still listed on this phone in Offline Sync."
+    },
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording.",
+    "@syncDeleteWholeRecording": {
+        "description": "First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "syncPhonePending": "{duration} on this phone without confirmed transcription",
+    "@syncPhonePending": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncReviewRecordings": "Review recordings",
+    "@syncReviewRecordings": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewBody": "Send {duration} of recordings from this phone to Omi for transcription? This uses cloud minutes.",
+    "@syncPhoneReviewBody": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncSendToCloud": "Send to cloud",
+    "@syncSendToCloud": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncKeepOnPhone": "Keep on phone",
+    "@syncKeepOnPhone": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewFailed": "These recordings aren’t available for cloud transcription right now. Try again later.",
+    "@syncPhoneReviewFailed": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
     }
 }

@@ -1056,6 +1056,24 @@ export interface CampaignSnapshotResponse {
   reward_status: string;
 }
 
+export interface CancelFlowOfferRequest {
+  reason?: string | null;
+}
+
+export interface CancelFlowOfferResponse {
+  arm?: string | null;
+  charge_date?: number | null;
+  currency?: string | null;
+  experiment: string;
+  extension_days?: number | null;
+  first_year_amount?: number | null;
+  group?: string | null;
+  monthly_equivalent_amount?: number | null;
+  offer?: string | null;
+  renewal_amount?: number | null;
+  trial_end?: number | null;
+}
+
 export interface CancelSubscriptionRequest {
   reason?: string | null;
   reason_details?: string | null;
@@ -4138,6 +4156,11 @@ export interface OAuthUrlResponse {
 
 export type OfflineQueueInstruction = "none" | "drain" | "quarantine";
 
+export interface OnboardingPaywallTestsResponse {
+  placement?: string | null;
+  trial_terms?: string | null;
+}
+
 export interface OnboardingStateResponse {
   acquisition_source?: string;
   completed?: boolean;
@@ -4843,6 +4866,17 @@ export interface Recommendation {
 }
 
 export type RecommendationSubjectKind = "candidate" | "task" | "workstream" | "artifact" | "decision" | "agent_open_loop";
+
+export interface ReconcileDeviceMeetingsRequest {
+  calendar_source: string;
+  live_event_ids?: Array<string>;
+  window_end: string;
+  window_start: string;
+}
+
+export interface ReconcileDeviceMeetingsResponse {
+  removed: number;
+}
 
 export interface RecordAudioPartial {
   applied_generation?: number;
@@ -6111,6 +6145,7 @@ export interface SyncLocalFilesResultResponse {
   frame_outcomes_v1?: Array<FrameProcessingRange> | null;
   held_audio?: boolean | null;
   new_memories?: Array<string>;
+  speech_detected_no_text?: boolean | null;
   total_segments?: number;
   updated_memories?: Array<string>;
 }
@@ -7163,6 +7198,8 @@ export interface OmiApiSchemas {
   "CalendarSelectionUpdate": CalendarSelectionUpdate;
   "CampaignAttributionResponse": CampaignAttributionResponse;
   "CampaignSnapshotResponse": CampaignSnapshotResponse;
+  "CancelFlowOfferRequest": CancelFlowOfferRequest;
+  "CancelFlowOfferResponse": CancelFlowOfferResponse;
   "CancelSubscriptionRequest": CancelSubscriptionRequest;
   "CandidateAcceptanceRequest": CandidateAcceptanceRequest;
   "CandidateAction": CandidateAction;
@@ -7550,6 +7587,7 @@ export interface OmiApiSchemas {
   "NotificationSettingsResponse": NotificationSettingsResponse;
   "OAuthUrlResponse": OAuthUrlResponse;
   "OfflineQueueInstruction": OfflineQueueInstruction;
+  "OnboardingPaywallTestsResponse": OnboardingPaywallTestsResponse;
   "OnboardingStateResponse": OnboardingStateResponse;
   "OnboardingStateUpdate": OnboardingStateUpdate;
   "OpenLoopAnswerRequest": OpenLoopAnswerRequest;
@@ -7639,6 +7677,8 @@ export interface OmiApiSchemas {
   "ReceiptQuery": ReceiptQuery;
   "Recommendation": Recommendation;
   "RecommendationSubjectKind": RecommendationSubjectKind;
+  "ReconcileDeviceMeetingsRequest": ReconcileDeviceMeetingsRequest;
+  "ReconcileDeviceMeetingsResponse": ReconcileDeviceMeetingsResponse;
   "RecordAudioPartial": RecordAudioPartial;
   "RecordLlmUsageBucketRequest": RecordLlmUsageBucketRequest;
   "RecordedClock": RecordedClock;
@@ -8777,6 +8817,16 @@ export interface OmiApiPaths {
       operationId: "store_calendar_meeting_v1_calendar_meetings_post";
       responses: {
         "200": StoreMeetingResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/calendar/meetings/reconcile": {
+    post: {
+      operationId: "reconcile_device_calendar_meetings_v1_calendar_meetings_reconcile_post";
+      responses: {
+        "200": ReconcileDeviceMeetingsResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -11188,6 +11238,24 @@ export interface OmiApiPaths {
       };
     };
   };
+  "/v1/payments/cancel-flow-offer": {
+    get: {
+      operationId: "get_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_get";
+      responses: {
+        "200": CancelFlowOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+    post: {
+      operationId: "accept_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_post";
+      responses: {
+        "200": CancelFlowOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
   "/v1/payments/checkout-session": {
     post: {
       operationId: "create_checkout_session_endpoint_v1_payments_checkout_session_post";
@@ -11223,6 +11291,16 @@ export interface OmiApiPaths {
       operationId: "start_new_owner_offer_endpoint_v1_payments_new_owner_offer_start_post";
       responses: {
         "200": NewOwnerOfferResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/payments/onboarding-paywall-tests": {
+    post: {
+      operationId: "onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post";
+      responses: {
+        "200": OnboardingPaywallTestsResponse;
         "401": void;
         "422": HTTPValidationError;
       };
@@ -15376,6 +15454,27 @@ export async function list_calendar_meetings_v1_calendar_meetings_get(query: { s
 export async function store_calendar_meeting_v1_calendar_meetings_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: StoreMeetingRequest, init?: OmiApiClientInit): Promise<StoreMeetingResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/calendar/meetings`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function reconcile_device_calendar_meetings_v1_calendar_meetings_reconcile_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: ReconcileDeviceMeetingsRequest, init?: OmiApiClientInit): Promise<ReconcileDeviceMeetingsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/calendar/meetings/reconcile`;
   const _search = "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "POST",
@@ -19953,6 +20052,49 @@ export async function get_available_plans_endpoint_v1_payments_available_plans_g
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function get_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_get(query: { reason?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<CancelFlowOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/cancel-flow-offer`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function accept_cancel_flow_offer_endpoint_v1_payments_cancel_flow_offer_post(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CancelFlowOfferRequest, init?: OmiApiClientInit): Promise<CancelFlowOfferResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/cancel-flow-offer`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function create_checkout_session_endpoint_v1_payments_checkout_session_post(header: { X_App_Platform?: string, X_Omi_Storefront_Region?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CreateCheckoutRequest, init?: OmiApiClientInit): Promise<PaymentCheckoutSessionResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/checkout-session`;
@@ -20025,6 +20167,29 @@ export async function start_new_owner_offer_endpoint_v1_payments_new_owner_offer
       ...init?.headers,
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Omi_Storefront_Region !== undefined ? { "X-Omi-Storefront-Region": String(header.X_Omi_Storefront_Region) } : {}),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function onboarding_paywall_tests_endpoint_v1_payments_onboarding_paywall_tests_post(query: { assign?: boolean }, header: { X_App_Platform?: string, X_App_Build?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<OnboardingPaywallTestsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/payments/onboarding-paywall-tests`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
@@ -25037,4 +25202,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 568 client methods generated.
+// Total: 572 client methods generated.

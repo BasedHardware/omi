@@ -8,7 +8,6 @@ job polling is window-admitted because an unbounded reconciler drain produced th
 """
 
 from database.sync_snapshot_resolve_cache import sync_snapshot_resolve_job
-from database.legal_holds import DestructiveOperationInProgress
 from utils import backfill_hours_cap
 from utils.sync import future_capture_request, minimal_redrive, playback_build
 from utils.sync.future_capture_request import Outcome as FutureCaptureOutcome
@@ -16,7 +15,6 @@ from utils.other.playback_identity import PlaybackSourceChanged
 from utils.capture.coverage_endpoint import router as coverage_router
 from utils.capture import shared_receipt_http
 from utils.sync.owner_cancel_endpoint import router as owner_cancel_router
-from utils.observability.sync_phases import sync_attempt, set_sync_metrics_lane
 from utils.observability.sync_upload import compare_recovery_label, observe_hold_age
 import asyncio
 import json
@@ -49,7 +47,6 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from database.batch_privacy_attempt import with_batch_privacy_attempt
 from utils.batch_pipeline import go_session_intake
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
@@ -60,11 +57,7 @@ from utils.batch_pipeline.intake import (
     repair_upload_owner_matches,
     privacy_blocked_response,
 )
-from utils.batch_pipeline.intake_outcome import (
-    IntakeRouteEvidence,
-    legacy_landing_outcome,
-    record_upload_outcome,
-)
+from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence, record_upload_outcome
 from models.sync_job_status import (
     SyncJobStartResponse,
     SyncReceiptsWaitRequest,
@@ -87,32 +80,24 @@ from database import capture_end as capture_end_db
 from database import pipeline_ledger
 from database import fair_use as fair_use_db
 from database import users as users_db
-from database.memories import historical_scan_memo_scope
-from database.firestore_transaction_retry import is_transaction_retry_failure, transaction_retry_deadline_scope
-from database.person_aliases import people_scan_attempt
+from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_read_origin import read_origin
 from database.sync_jobs import (
     SyncLedgerFenceMode,
-    TERMINAL_STATUSES,
     RUN_LOCK_TTL_SECONDS,
-    QUEUED_DISPATCH_STALE_SECONDS,
     create_sync_job,
-    delete_sync_job,
     delete_sync_job_run_lock_epoch,
-    fenced_mark_job_queued_for_retry,
     get_sync_ledger_fence_mode,
     sync_ledger_fence_standby_configured,
     get_sync_job,
     is_sync_job_stale,
     mark_job_completed,
     mark_job_failed,
-    mark_job_queued_for_retry,
     sync_job_uses_ledger_fence,
     try_acquire_sync_job_run_lock,
     try_acquire_job_run_lock,
     release_job_run_lock,
-    release_job_run_lock_strict,
     update_sync_job,
 )
 from database.sync_ledger import (
@@ -128,11 +113,7 @@ from routers.listen.contracts import persisted_started_seconds
 from config.go_batch import session_log_configured
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.sync.cap_hold import hold_capture_if_exhausted
-from utils.sync.admission_responses import (
-    owner_cancelled_response,
-    sync_content_in_progress_response,
-    sync_finalization_retrying,
-)
+from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.sync.assignment_errors import SyncAssignmentSuperseded
 from utils.analytics import record_sync_v1_usage as record_usage
@@ -154,7 +135,6 @@ from google.api_core import exceptions as google_api_exceptions
 from utils.cloud_tasks import (
     DISPATCH_DEADLINE_SECONDS,
     enqueue_sync_job,
-    enqueue_sync_job_budget_replacement,
     enqueue_audio_merge_job_deferred,
     get_sync_tasks_max_attempts,
     is_cloud_tasks_dispatch_enabled,
@@ -184,19 +164,14 @@ from utils.fair_use import (
     trigger_classifier_if_needed,
 )
 from utils.observability.fallback import record_fallback
-from utils.observability.reasons import ReasonFamily, SyncDispatchFailureReason, reason_label
 from utils.multipart import MultipartMaxPartSizeRoute, SYNC_AUDIO_MAX_PART_SIZE, max_part_size
 from utils.metrics import (
     OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL,
     OMI_SYNC_COVERAGE_PRECHECK_AVOIDED_AUDIO_BYTES_TOTAL,
     OMI_SYNC_COVERAGE_PRECHECK_DEFERRALS_TOTAL,
-    OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL,
-    OMI_SYNC_DISPATCH_FAILURES_TOTAL,
     OMI_SYNC_JOB_POLL_REQUESTS_TOTAL,
     OMI_SYNC_JOB_POLL_THROTTLED_TOTAL,
-    OMI_SYNC_LANE_JOBS_TOTAL,
     OMI_SYNC_LANE_ADMISSIONS_TOTAL,
-    OMI_SYNC_QUEUE_WAIT_SECONDS,
     OMI_SYNC_RECORDING_AGE_SECONDS,
 )
 from utils.sync.poll_limit import SYNC_POLL_WINDOW_SECONDS, admit_sync_job_poll, with_custody_hold_poll_hint
@@ -220,44 +195,22 @@ from utils.subscription import (
     resolve_transcription_allowance,
 )
 from utils.sync import playback as sync_playback
-from utils.sync.input_limits import (
-    BackfillInputLimitExceeded,
-    BackfillStoragePressure,
-    validate_backfill_uploads,
-    validate_backfill_paths,
-)
+from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfill_uploads, validate_backfill_paths
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
+    observed_upload_names,
     get_timestamp_from_path,
     get_wav_duration,
     retrieve_file_paths,
 )
-from utils.sync.pipeline import (
-    _OrderedTurnstile,
-    _cleanup_files,
-    delete_staged_blobs_async,
-    download_staged_files,
-    _finalize_sync_job_failure,
-    finalize_sync_job_failure_now,
-    finalize_sync_job_superseded,
-    SyncJobRunLeaseLost,
-    bind_or_converge_sync_ledger_completion,
-    _finalize_sync_audio_files,
-    _reprocess_merged_conversations,
-    _RESPONSE_FENCED_CONVERSATION_IDS,
-    _retrieve_file_paths_v2,
-    _record_capture_time_admission,
-    run_full_pipeline_background_async,
-    _stage_files_to_gcs,
-    build_person_embeddings_cache,
-    process_segment,
-    retrieve_vad_segments,
-    SyncConversationPersistenceFenced,
-)
+from utils.sync.legacy_segment_core import finalize_sync_job_failure_now
+from utils.sync.ledger_completion import SyncJobRunLeaseLost, bind_or_converge_sync_ledger_completion
+from utils.sync.segment_split import _cleanup_files, retrieve_vad_segments
+from utils.sync.upload_staging import _record_capture_time_admission, _retrieve_file_paths_v2
 from utils.sync.empty_upload import EmptySyncUpload, prepare_sync_uploads, nonempty_manifest_claims
 from utils.sync.job_retry_policy import terminal_repeat_failure_kwargs
 from utils.sync.capture_clock import (
@@ -279,7 +232,6 @@ from utils.sync.receipt_clock import (
 )
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
 from utils.stt.pod_drain import is_draining
-from utils.speaker_learning_jobs import schedule_person_voice_learning_retries
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
     bounded_fair_use_retry_after,
@@ -313,7 +265,6 @@ from utils.batch_pipeline.live_upload import (
 )
 from utils.sync.wal_receipt_lookup import accepted_wal_receipt, prepare_coverage_recovery
 from utils.sync.content_id import compute_sync_content_id, compute_sync_content_ids
-from utils.sync.failure_reason import stamped_failure_kwargs
 from utils.sync.capture_manifest import (
     COVERAGE_TICKET_SECONDS,
     RECOVERY_HEADER,
@@ -335,26 +286,6 @@ from utils.sync.provenance import capture_matches_server_conversation as _captur
 from utils.sync import batch_census, cap_hold_redrive
 
 logger = logging.getLogger(__name__)
-
-# Give short account-operation fences a chance to clear before asking the
-# client to pause. Persistent holds use a short, bounded in-request recheck.
-SYNC_DISPATCH_HOLD_RETRY_AFTER_SECONDS = 60
-SYNC_DISPATCH_HOLD_RECHECK_SECONDS = 2.0
-SYNC_DISPATCH_HOLD_RECHECK_INTERVAL_SECONDS = 0.1
-
-
-async def _stage_files_to_gcs_with_hold_recheck(paths: List[str]) -> None:
-    deadline = time.monotonic() + SYNC_DISPATCH_HOLD_RECHECK_SECONDS
-    while True:
-        try:
-            await run_blocking(sync_executor, _stage_files_to_gcs, paths)
-            return
-        except DestructiveOperationInProgress:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise
-            await asyncio.sleep(min(SYNC_DISPATCH_HOLD_RECHECK_INTERVAL_SECONDS, remaining))
-
 
 # Audio constants
 AUDIO_SAMPLE_RATE = 16000
@@ -895,9 +826,8 @@ async def sync_local_files_v2(
     """
     # Empty/torn-header clips contain no audio frames. Acknowledge them before
     # clock/age admission; a bogus date on zero audio has nothing to recover.
-    # Bind the request's trace before any handler or custody-wait mark can fire.
     designed_refusal.bind_request(x_cloud_trace_context)
-    upload_filenames = [f.filename or '' for f in files]
+    upload_filenames = observed_upload_names(files)
     supplied_conversation_id = conversation_id  # Authenticate original custody proof before ignoring a stale target.
     repair_identity = repair_job_id if isinstance(repair_job_id, str) else None
     capture_received_at = time.time()
@@ -968,7 +898,6 @@ async def sync_local_files_v2(
         recording_session_id = recording_session_id.strip() or None
     else:
         recording_session_id = None
-    sync_app_build = sanitize_app_build(x_app_version)
     ledger_fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
     if ledger_fence_mode is SyncLedgerFenceMode.STANDBY:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
@@ -986,7 +915,6 @@ async def sync_local_files_v2(
                 'detail': 'Sync is briefly pausing safely; local audio was not consumed',
             },
         )
-    ledger_fence_active = ledger_fence_mode is SyncLedgerFenceMode.ACTIVE
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.
@@ -1026,7 +954,6 @@ async def sync_local_files_v2(
     # draining/dark (M3 review; batch intake reads the mode the same way).
     legacy_mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
     legacy_allowed = legacy_dark.legacy_admission_allowed(legacy_mode)
-    legacy_mode_read_at = time.monotonic()
     lane_decision = classify_sync_lane(
         filenames,
         client_device_id=client_device_context.client_device_id if has_server_capture_proof else None,
@@ -1180,9 +1107,7 @@ async def sync_local_files_v2(
     # Detect source
     source = detect_source_from_filenames([f.filename for f in files])
 
-    cloud_tasks_dispatch_enabled = is_cloud_tasks_dispatch_enabled()
     byok_enabled = has_byok_keys()
-    cloud_task_eligible = cloud_tasks_dispatch_enabled and not byok_enabled
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
@@ -1427,6 +1352,50 @@ async def sync_local_files_v2(
 
             custody_lease.stored(paths, archive_paths)
 
+        async def annotate_coverage_wait(response: JSONResponse) -> None:
+            # Batch intake can discover a registered owner after the direct lookup
+            # declined. Only an actual coverage wait from that owner carries proof.
+            if response.status_code != 503 or not getattr(response, 'coverage_wait', False):
+                return
+            compatible = x_omi_wal_coverage == '1'
+            OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
+            recovery_target = getattr(response, 'coverage_wait_conversation', None)
+            recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
+            if recovery_device and recovery_wait_observed:
+                await run_blocking(
+                    db_executor,
+                    remember_recovery_waits,
+                    recovery_device,
+                    recovery_target,
+                    recovery_file_ids,
+                    int(time.time()),
+                )
+            precheck = compatible and coverage_precheck_enabled(uid)
+            if precheck or (compatible and recovery_wait_observed):
+                response.headers['X-Omi-Wal-Coverage'] = 'pending'
+            coverage = getattr(response, 'retry_coverage', None)
+            if (
+                precheck
+                and coverage is not None
+                and recovery_device
+                and filenames == upload_filenames
+                and coverage_names_supported(filenames)
+            ):
+                owner, memo_key, size = coverage
+                issued_at = int(time.time())
+                remaining = await run_blocking(db_executor, coverage_wait_remaining_seconds, memo_key)
+                if remaining > 1:
+                    response.headers['X-Omi-Wal-Coverage'] = issue_coverage_ticket(
+                        uid,
+                        recovery_device,
+                        supplied_conversation_id or '-',
+                        content_id,
+                        owner,
+                        memo_key,
+                        size,
+                        issued_at + min(remaining - 1, COVERAGE_TICKET_SECONDS),
+                    )
+
         candidate_policy = resolve_batch_policy(uid)
         intake_evidence = IntakeRouteEvidence()
         batch_policy = (
@@ -1480,45 +1449,7 @@ async def sync_local_files_v2(
                 **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             )
         if isinstance(record_response, JSONResponse):
-            coverage = getattr(record_response, 'retry_coverage', None)
-            if getattr(record_response, 'coverage_wait', False):
-                compatible = x_omi_wal_coverage == '1'
-                OMI_SYNC_COVERAGE_MULTIPART_WAITS_TOTAL.labels(protocol='coverage_v1' if compatible else 'legacy').inc()
-                recovery_target = getattr(record_response, 'coverage_wait_conversation', None)
-                recovery_wait_observed = bool(recovery_file_ids and recovery_target and recovery_target != '-')
-                if recovery_device and recovery_wait_observed:
-                    await run_blocking(
-                        db_executor,
-                        remember_recovery_waits,
-                        recovery_device,
-                        recovery_target,
-                        recovery_file_ids,
-                        int(time.time()),
-                    )
-                if compatible and (coverage_precheck_enabled(uid) or recovery_wait_observed):
-                    record_response.headers['X-Omi-Wal-Coverage'] = 'pending'
-            if (
-                x_omi_wal_coverage == '1'
-                and coverage is not None
-                and client_device_context.client_device_id
-                and filenames == upload_filenames
-                and coverage_names_supported(filenames)
-                and coverage_precheck_enabled(uid)
-            ):
-                owner, memo_key, size = coverage
-                issued_at = int(time.time())
-                remaining = await run_blocking(db_executor, coverage_wait_remaining_seconds, memo_key)
-                if remaining > 1:
-                    record_response.headers['X-Omi-Wal-Coverage'] = issue_coverage_ticket(
-                        uid,
-                        client_device_context.client_device_id,
-                        supplied_conversation_id or '-',
-                        content_id,
-                        owner,
-                        memo_key,
-                        size,
-                        issued_at + min(remaining - 1, COVERAGE_TICKET_SECONDS),
-                    )
+            await annotate_coverage_wait(record_response)
             # Only this branch has both checked the signed manifest against
             # staged bytes and identified the exact conversation memo writer.
             # An early memo hit has not verified the bytes. A coverage wait can
@@ -1665,6 +1596,8 @@ async def sync_local_files_v2(
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
+                if repair_identity is None and isinstance(batch_response, JSONResponse):
+                    await annotate_coverage_wait(batch_response)
                 if (
                     isinstance(batch_response, JSONResponse)
                     and batch_response.status_code == 202
@@ -1719,487 +1652,27 @@ async def sync_local_files_v2(
                 },
             )
 
-        if legacy_allowed and time.monotonic() - legacy_mode_read_at > legacy_dark.ADMISSION_REVALIDATE_SECONDS:
-            # A legacy job is created only on a young mode read: a request that read 'on'
-            # and then stalled (a long batch decode, a slow fallback) must not carry it past
-            # a draining re-home of the same conversation (final_pass_rehome's flip grace).
-            legacy_mode = await run_blocking(db_executor, legacy_dark.current_mode, uid)
-            legacy_allowed = legacy_dark.legacy_admission_allowed(legacy_mode)
-
-        if not legacy_allowed:
-            # Legacy-dark (contract (h)): never create a legacy job. Content legacy
-            # already owns is answered by the fence; anything else keeps its audio.
-            ledger_row = await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
-            owner_job_present = await run_blocking(db_executor, legacy_dark.legacy_owner_job_present, ledger_row)
-            decision = legacy_dark.fence_decision(ledger_row, legacy_mode, owner_job_present=owner_job_present)
-            if record_response is RecordUploadRoute.LEGACY and decision.action is not legacy_dark.FenceAction.ACK:
-                # The conversation's durable legacy_final_pass_v1 owner holds this recording
-                # (h, invariant 4), even with no content-ledger row: acknowledge it as batch
-                # intake does, never a 409 retry loop and never a new legacy job (M3 review).
-                decision = legacy_dark.FenceDecision(
-                    legacy_dark.FenceAction.ACK,
-                    legacy_dark.LegacyDarkReason.LEGACY_ACTIVE,
-                    legacy_dark.LegacyOwnership.ACTIVE,
-                )
-            await run_blocking(sync_executor, _cleanup_files, paths)
-            await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
-            if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
-                await erase_rejected_archives()
-            return (
-                legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
-                or legacy_dark.admission_refused_response()
+        # Legacy sync transcription is deleted (plan C C11): never create a legacy job. Content
+        # legacy already owns is answered by the fence; anything else keeps its audio.
+        ledger_row = await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
+        owner_job_present = await run_blocking(db_executor, legacy_dark.legacy_owner_job_present, ledger_row)
+        decision = legacy_dark.fence_decision(ledger_row, legacy_mode, owner_job_present=owner_job_present)
+        if record_response is RecordUploadRoute.LEGACY and decision.action is not legacy_dark.FenceAction.ACK:
+            # The conversation's durable legacy_final_pass_v1 owner holds this recording
+            # (h, invariant 4), even with no content-ledger row: acknowledge it as batch
+            # intake does, never a 409 retry loop and never a new legacy job (M3 review).
+            decision = legacy_dark.FenceDecision(
+                legacy_dark.FenceAction.ACK,
+                legacy_dark.LegacyDarkReason.LEGACY_ACTIVE,
+                legacy_dark.LegacyOwnership.ACTIVE,
             )
-        if record_response is RecordUploadRoute.LEGACY:
-            admission_reason = legacy_dark.LegacyAdmissionReason.LEGACY_RECORD_OWNER
-        elif batch_attempted:
-            admission_reason = legacy_dark.LegacyAdmissionReason.INTAKE_FALLBACK
-        else:
-            admission_reason = legacy_dark.LegacyAdmissionReason.BATCH_NOT_ENABLED
-        legacy_dark.record_legacy_admission(admission_reason, legacy_mode)
-        legacy_outcome = legacy_landing_outcome(intake_evidence, candidate_batch_enabled=candidate_policy.batch_enabled)
-        if legacy_outcome is not None:
-            # Fresh routing decisions only: an upload following a durable owner
-            # (legacy record owner, prior content receipt, final-pass owner) has
-            # no fresh decision and stays outside the closed outcome set.
-            record_upload_outcome(legacy_outcome)
-
-        # Create Redis job — total_segments=0 until VAD completes in background
-        await run_blocking(
-            db_executor,
-            create_sync_job,
-            uid,
-            total_files=len(files),
-            total_segments=0,
-            job_id=job_id,
-            # Live WAL uploads already supply their target and recording session.
-            # Session-only uploads keep an unknown target; do not infer membership.
-            recording_ids=[recording_session_id] if recording_session_id else [],
-            target_conversation_id=conversation_id if isinstance(conversation_id, str) else None,
-            lane=lane_decision.lane.value,
-            capture_time_trust=lane_decision.trust.value,
-            recording_age_seconds=lane_decision.maximum_age_seconds,
-            content_id=content_id,
-            # A named enqueue can lose its acknowledgement after Cloud Tasks
-            # accepts it. Mark eligible jobs as Cloud Tasks-owned before that
-            # call so the ambiguity never starts an unfenced inline twin.
-            dispatch_mode='cloud_tasks' if cloud_task_eligible else 'inline',
-            **({'end_id': checkpoint_id, 'end_through_s': audio_end_seconds} if checkpoint_id else {}),
-            policy=batch_policy,
-            ledger_fence_mode=(
-                SyncLedgerFenceMode.ACTIVE.value if ledger_fence_active else SyncLedgerFenceMode.LEGACY.value
-            ),
-        )
-        claim = await run_blocking(
-            db_executor,
-            claim_sync_content,
-            uid,
-            content_id,
-            job_id,
-            lane_decision.lane.value,
-        )
-        if claim.get('outcome') == 'owner_cancelled':
+        await run_blocking(sync_executor, _cleanup_files, paths)
+        await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
+        if decision.ownership is legacy_dark.LegacyOwnership.OWNER_CANCELLED:
             await erase_rejected_archives()
-            await run_blocking(db_executor, mark_job_failed, job_id, 'Owner cancelled', reason_code='owner_cancelled')
-            return owner_cancelled_response(claim.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
-        if claim.get('outcome') in {'completed', 'held'}:
-            cached_result = claim.get('result') or {}
-            await run_blocking(db_executor, mark_job_completed, job_id, cached_result)
-            if backfill_slot_acquired:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                backfill_slot_acquired = False
-            return JSONResponse(
-                status_code=202,
-                content={
-                    'job_id': job_id,
-                    'status': 'completed',
-                    'total_files': len(files),
-                    'total_segments': cached_result.get('total_segments', 0),
-                    'poll_after_ms': 0,
-                    'lane': lane_decision.lane.value,
-                },
-            )
-        if claim.get('outcome') == 'capped':
-            # Keep the ordinary 202 -> failed-job contract: the shipped WAL
-            # reconciler retries this content with its per-file budget. An
-            # upload 400 strands it, while a scoped 503 pauses the whole account.
-            await run_blocking(
-                db_executor,
-                mark_job_failed,
-                job_id,
-                'Repeated content failure paused',
-                reason_code='sync_repeat_failure_paused',
-            )
-            if backfill_slot_acquired:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                backfill_slot_acquired = False
-            failure_key = claim.get('failure_key')
-            logger.warning(
-                'event=sync_repeat_failure_cap outcome=paused lane=%s failure_key=%s device_hash=%s',
-                lane_decision.lane.value,
-                failure_key if failure_key in {'invalid_audio', 'persistent_persistence'} else 'unknown',
-                client_device_context.client_device_id[-8:] if client_device_context.client_device_id else 'none',
-            )
-            return JSONResponse(
-                status_code=202,
-                content={
-                    'job_id': job_id,
-                    'status': 'failed',
-                    'total_files': len(files),
-                    'total_segments': 0,
-                    'poll_after_ms': 0,
-                    'lane': lane_decision.lane.value,
-                },
-            )
-        if claim.get('outcome') == 'busy':
-            if checkpoint_id:
-                await end_checkpoint.observe_existing_upload(
-                    uid,
-                    checkpoint_id,
-                    content_id,
-                    conversation_id,
-                    audio_end_seconds if isinstance(audio_end_seconds, (float, int)) else None,
-                )
-            await run_blocking(db_executor, delete_sync_job, job_id)
-            if backfill_slot_acquired:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                backfill_slot_acquired = False
-            return sync_content_in_progress_response(claim.get('job_id'))
-        try:
-            OMI_SYNC_LANE_JOBS_TOTAL.labels(
-                lane=lane_decision.lane.value,
-                trust=lane_decision.trust.value,
-                outcome='admitted',
-            ).inc()
-        except Exception:
-            pass
-
-        # Transfer ownership of raw paths to the background task
-        await _offer_shadow_upload(
-            uid=uid,
-            content_id=content_id,
-            paths=paths,
-            lane=lane_decision.lane.value,
-            age=lane_decision.maximum_age_seconds,
-            conversation_id=conversation_id if isinstance(conversation_id, str) else None,
-            source=source.value,
-            device_id=client_device_context.client_device_id,
-            byok=byok_enabled,
-            policy=batch_policy,
-            should_lock=should_lock,
-        )
-        owned_paths = list(paths)
-        paths = []  # Prevent finally cleanup of files now owned by bg task
-
-        if lane_decision.lane == SyncLane.BACKFILL and not cloud_task_eligible:
-            # Fail closed: backfill may run only on the dedicated queue/service.
-            # BYOK cannot be serialized into Cloud Tasks, so it is retained on
-            # device until an isolated BYOK path exists.
-            await run_blocking(sync_executor, _cleanup_files, owned_paths)
-            await _finalize_sync_job_failure(
-                job_id=job_id,
-                uid=uid,
-                content_id=content_id,
-                error_code='sync_backfill_dispatch_unavailable',
-                outcome=TranscriptionOutcome.CONFIG_ERROR,
-                provider='unknown',
-                model='unknown',
-                lane=lane_decision.lane.value,
-            )
-            if backfill_slot_acquired:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                backfill_slot_acquired = False
-            return JSONResponse(
-                status_code=503,
-                headers={'Retry-After': '30', 'X-Omi-Rate-Limit-Reason': 'backfill_capacity'},
-                content={
-                    'code': 'backfill_capacity',
-                    'detail': 'Historical recovery is temporarily unavailable; local audio was not consumed',
-                },
-            )
-
-        dispatched = False
-        # Fresh BYOK requests retain the legacy inline path. Backfill was
-        # rejected above because it may never consume fresh capacity.
-        if cloud_task_eligible:
-            try:
-                # sync_executor, NOT storage_executor — same reasoning as the
-                # file save above (#7372): a saturated storage pool would queue
-                # the staging upload and delay the 202.
-                await _stage_files_to_gcs_with_hold_recheck(owned_paths)
-            except Exception as e:
-                dispatch_hold = isinstance(e, DestructiveOperationInProgress)
-                dispatch_reason = (
-                    SyncDispatchFailureReason.DISPATCH_HOLD
-                    if dispatch_hold
-                    else SyncDispatchFailureReason.STAGING_FAILED
-                )
-                failure_reason = dispatch_reason.value
-                OMI_SYNC_DISPATCH_FAILURES_TOTAL.labels(
-                    reason=reason_label(ReasonFamily.SYNC_DISPATCH, dispatch_reason, SyncDispatchFailureReason)
-                ).inc()
-                logger.log(
-                    logging.INFO if dispatch_hold else logging.ERROR,
-                    'event=sync_dispatch outcome=%s reason=%s lane=%s exception_type=%s',
-                    'held' if dispatch_hold else 'staging_failed',
-                    failure_reason,
-                    lane_decision.lane.value,
-                    type(e).__name__,
-                )
-                # Staging failed before any task was submitted, so it is safe
-                # to remove partial blobs, terminalize, and free the claim for
-                # a client WAL retry.
-                await delete_staged_blobs_async(owned_paths)
-                await run_blocking(sync_executor, _cleanup_files, owned_paths)
-                await _finalize_sync_job_failure(
-                    job_id=job_id,
-                    uid=uid,
-                    content_id=content_id,
-                    error_code='dispatch_hold' if dispatch_hold else 'sync_dispatch_staging_failed',
-                    outcome=TranscriptionOutcome.UPSTREAM_ERROR,
-                    provider='unknown',
-                    model='unknown',
-                    lane=lane_decision.lane.value,
-                )
-                if backfill_slot_acquired:
-                    await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                    backfill_slot_acquired = False
-                if dispatch_hold:
-                    designed_refusal.mark_designed_refusal('dispatch_hold', x_cloud_trace_context)
-                    return JSONResponse(
-                        status_code=503,
-                        headers={
-                            'Retry-After': str(SYNC_DISPATCH_HOLD_RETRY_AFTER_SECONDS),
-                            'X-Omi-Rate-Limit-Reason': failure_reason,
-                        },
-                        content={
-                            'code': 'dispatch_hold',
-                            'detail': 'Sync dispatch is temporarily paused; local audio was not consumed',
-                        },
-                    )
-                return JSONResponse(
-                    status_code=503,
-                    headers={'Retry-After': '30'},
-                    content={
-                        'code': 'sync_dispatch_unavailable',
-                        'detail': 'Sync dispatch is temporarily unavailable; local audio was not consumed',
-                    },
-                )
-
-            enqueue_payload = {
-                'schema_version': 1,
-                'job_id': job_id,
-                'uid': uid,
-                'raw_blob_paths': owned_paths,
-                **({'raw_capture_paths': archive_paths} if archive_paths else {}),
-                **({'capture_evidence_claims': capture_claims} if capture_claims else {}),
-                'source': source.value,
-                'should_lock': should_lock,
-                'conversation_id': conversation_id,
-                'recording_session_id': recording_session_id,
-                'audio_start_seconds': audio_start_seconds,
-                'audio_end_seconds': audio_end_seconds,
-                'geolocation': geolocation.model_dump(mode='json') if geolocation else None,
-                'client_device_id': client_device_context.client_device_id,
-                'client_platform': client_device_context.platform,
-                'enqueued_at': time.time(),
-                **({'capture_received_at': early_capture_received_at} if early_capture_received_at is not None else {}),
-                'lane': lane_decision.lane.value,
-                'capture_time_trust': lane_decision.trust.value,
-                'recording_age_seconds': lane_decision.maximum_age_seconds,
-                'content_id': content_id,
-                'ledger_fence_mode': (
-                    SyncLedgerFenceMode.ACTIVE.value if ledger_fence_active else SyncLedgerFenceMode.LEGACY.value
-                ),
-            }
-            enqueue_error = None
-            for enqueue_attempt in range(0 if dispatched else 2):
-                try:
-                    await run_blocking(db_executor, enqueue_sync_job, enqueue_payload)
-                    dispatched = True
-                    break
-                except Exception as e:
-                    enqueue_error = e
-
-            if dispatched:
-                try:
-                    OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode='cloud_tasks', app_build=sync_app_build).inc()
-                except Exception:
-                    pass
-                record_product_event(
-                    'sync_job_enqueued',
-                    client_kind=resolve_client_kind(x_app_platform=x_app_platform, user_agent=None),
-                    app_build=sync_app_build,
-                    uid=uid,
-                )
-            else:
-                # A lost Cloud Tasks acknowledgement is ambiguous: the named
-                # task may already exist and can be executing. Preserve every
-                # durable worker input and claim, and never start inline work.
-                logger.error(
-                    'event=sync_dispatch outcome=enqueue_uncertain lane=%s enqueue_attempts=2 exception_type=%s',
-                    lane_decision.lane.value,
-                    type(enqueue_error).__name__ if enqueue_error is not None else 'Exception',
-                )
-                try:
-                    OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode='enqueue_uncertain', app_build=sync_app_build).inc()
-                except Exception:
-                    pass
-                try:
-                    await run_blocking(sync_executor, _cleanup_files, owned_paths)
-                    await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
-                except Exception as e:
-                    logger.error(
-                        'event=sync_post_enqueue_cleanup outcome=failed exception_type=%s',
-                        type(e).__name__,
-                    )
-                return JSONResponse(
-                    status_code=202,
-                    content={
-                        'job_id': job_id,
-                        'status': 'queued',
-                        'total_files': len(files),
-                        'total_segments': 0,
-                        'poll_after_ms': 3000,
-                        'lane': lane_decision.lane.value,
-                    },
-                )
-
-            if dispatched:
-                try:
-                    # The handler instance downloads from GCS; local copies are done
-                    await run_blocking(sync_executor, _cleanup_files, owned_paths)
-                    await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
-                except Exception as e:
-                    logger.error(
-                        'event=sync_post_enqueue_cleanup outcome=failed exception_type=%s',
-                        type(e).__name__,
-                    )
-
-        if not dispatched:
-            if not cloud_tasks_dispatch_enabled:
-                record_fallback(
-                    component='sync_dispatch',
-                    from_mode='cloud_tasks',
-                    to_mode='inline',
-                    reason='dispatch_disabled',
-                    outcome='recovered',
-                )
-                try:
-                    OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode='inline', app_build=sync_app_build).inc()
-                except Exception:
-                    pass
-                record_product_event(
-                    'sync_job_enqueued',
-                    client_kind=resolve_client_kind(x_app_platform=x_app_platform, user_agent=None),
-                    app_build=sync_app_build,
-                    uid=uid,
-                )
-            elif byok_enabled:
-                record_fallback(
-                    component='sync_dispatch',
-                    from_mode='cloud_tasks',
-                    to_mode='inline',
-                    reason='byok',
-                    outcome='recovered',
-                )
-                try:
-                    OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL.labels(mode='inline', app_build=sync_app_build).inc()
-                except Exception:
-                    pass
-                record_product_event(
-                    'sync_job_enqueued',
-                    client_kind=resolve_client_kind(x_app_platform=x_app_platform, user_agent=None),
-                    app_build=sync_app_build,
-                    uid=uid,
-                )
-
-            # Inline work needs the same lease as Cloud Tasks. Without it, a
-            # long healthy inline worker looks stale to a polling client and its
-            # durable retry claim can be released underneath it.
-            acquire_inline_lock = try_acquire_sync_job_run_lock if ledger_fence_active else try_acquire_job_run_lock
-            inline_run_lock_token = await run_blocking(db_executor, acquire_inline_lock, job_id)
-            if inline_run_lock_token:
-                converged = None
-                can_start = True
-                if ledger_fence_active:
-                    try:
-                        converged = await run_blocking(
-                            db_executor,
-                            bind_or_converge_sync_ledger_completion,
-                            job_id=job_id,
-                            uid=uid,
-                            content_id=content_id,
-                            run_lock_token=inline_run_lock_token,
-                        )
-                    except SyncJobRunLeaseLost:
-                        # A higher epoch is now the durable owner. Drop our
-                        # unused Redis lease so the winner is not blocked for
-                        # the full lock TTL, and keep local material for retry.
-                        can_start = False
-                        logger.warning('event=sync_inline outcome=ledger_lease_lost')
-                        try:
-                            await run_blocking(db_executor, release_job_run_lock, job_id, inline_run_lock_token)
-                        except Exception:
-                            pass
-                        inline_run_lock_token = None
-                if can_start:
-                    if converged is not None:
-                        await run_blocking(sync_executor, _cleanup_files, owned_paths)
-                        await run_blocking(sync_executor, shutil.rmtree, job_dir, True)
-                        await run_blocking(db_executor, release_job_run_lock, job_id, inline_run_lock_token)
-                        return JSONResponse(
-                            status_code=202,
-                            content={
-                                'job_id': job_id,
-                                'status': 'completed',
-                                'total_files': len(files),
-                                'total_segments': converged.get('total_segments', 0),
-                                'poll_after_ms': 0,
-                                'lane': lane_decision.lane.value,
-                            },
-                        )
-                    # Async coordinator: runs on event loop, offloads blocking work to pools.
-                    # No thread pool slot held for the full pipeline duration (fixes #7361).
-                    start_background_task(
-                        run_full_pipeline_background_async(
-                            job_id,
-                            uid,
-                            owned_paths,
-                            source,
-                            should_lock,
-                            job_dir,
-                            conversation_id,
-                            geolocation=geolocation,
-                            client_device_id=client_device_context.client_device_id,
-                            client_platform=client_device_context.platform,
-                            sync_lane=lane_decision.lane.value,
-                            content_id=content_id,
-                            run_lock_token=inline_run_lock_token if ledger_fence_active else None,
-                            inline_run_lock_token=inline_run_lock_token,
-                            content_run_bound=ledger_fence_active,
-                            ledger_fence_active=ledger_fence_active,
-                            **({'raw_capture_paths': archive_paths} if archive_paths else {}),
-                            **({'capture_evidence_claims': capture_claims} if capture_claims else {}),
-                            recording_session_id=recording_session_id,
-                            audio_start_seconds=audio_start_seconds,
-                            audio_end_seconds=audio_end_seconds,
-                            capture_received_at=early_capture_received_at,
-                        ),
-                        name=f'sync_pipeline:{job_id}',
-                    )
-            else:
-                logger.warning('event=sync_inline outcome=lease_unavailable')
-
-        return JSONResponse(
-            status_code=202,
-            content={
-                'job_id': job_id,
-                'status': 'queued',
-                'total_files': len(files),
-                'total_segments': 0,
-                'poll_after_ms': 3000,
-                'lane': lane_decision.lane.value,
-            },
+        return (
+            legacy_dark.fence_response(decision, total_files=len(files), lane=lane_decision.lane.value)
+            or legacy_dark.admission_refused_response()
         )
     except FutureCaptureRefused:
         return JSONResponse(
@@ -2552,42 +2025,82 @@ async def _wait_for_sync_receipts(body: SyncReceiptsWaitRequest, request: Reques
         return result
 
 
+# The sync-jobs preamble must end below every wall that can end the attempt first: the
+# TimeoutMiddleware cap (HTTP_SYNC_JOBS_RUN_TIMEOUT) and the Cloud Tasks dispatch deadline.
+# An explicit SYNC_JOB_HANDLER_BUDGET_SECONDS override still wins (the local stacks set 20s).
+SYNC_JOB_RESPONSE_MARGIN_SECONDS = 120.0
+SYNC_JOB_ROUTE_TIMEOUT_SECONDS = float(os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT') or 1500)
+
+
+def _resolve_sync_job_handler_budget(
+    route_timeout_seconds: float,
+    override: Optional[str],
+    *,
+    dispatch_deadline_seconds: float = DISPATCH_DEADLINE_SECONDS,
+) -> float:
+    attempt_cap_seconds = min(route_timeout_seconds, dispatch_deadline_seconds)
+    budget_seconds = (
+        float(override) if override not in (None, '') else (attempt_cap_seconds - SYNC_JOB_RESPONSE_MARGIN_SECONDS)
+    )
+    if not 0 < budget_seconds < attempt_cap_seconds:
+        raise ValueError(
+            'SYNC_JOB_HANDLER_BUDGET_SECONDS must be positive and strictly below the earliest attempt wall '
+            f'(HTTP_SYNC_JOBS_RUN_TIMEOUT and the Cloud Tasks dispatch deadline, {attempt_cap_seconds!r}s); '
+            f'got {budget_seconds!r}'
+        )
+    return budget_seconds
+
+
+SYNC_JOB_HANDLER_BUDGET_SECONDS = _resolve_sync_job_handler_budget(
+    SYNC_JOB_ROUTE_TIMEOUT_SECONDS, os.environ.get('SYNC_JOB_HANDLER_BUDGET_SECONDS')
+)
+
+
+def _preamble_deferral_fallback() -> JSONResponse:
+    """The 409 keeps the queue owning the retry; record the switch so it cannot fail dark."""
+    record_fallback(
+        component='sync_dispatch',
+        from_mode='budget_replacement',
+        to_mode='queue_retry',
+        reason='preamble_timeout',
+        outcome='degraded',
+    )
+    return JSONResponse(status_code=409, content={'status': 'locked'})
+
+
 @router.post("/v2/sync-jobs/run", include_in_schema=False)
 @sync_snapshot_resolve_job
 async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    """Run one admitted sync job from its Cloud Tasks delivery."""
-    # One absolute budget deadline for the whole request, anchored at the
-    # middleware's request-start stamp (the same omi_request_started_monotonic
-    # utils.other.list_budget derives read deadlines from; TimeoutMiddleware
-    # writes it before call_next, so verify_cloud_tasks_oidc time is charged
-    # against this wall — a stalled dependency cannot push the budget past the
-    # middleware cap). Callers without the stamp fall back to route entry.
-    # The dict rides every path into the attempt body, whose budget anchors at
-    # the same absolute deadline. The wrapper closes before the attempt body is
-    # awaited: the body brings its own budget anchored at this same deadline,
-    # and two timeout contexts armed at the same instant would deliver a
-    # second cancellation into the body's post-expiry recovery work.
+    """Serve the batch tasks that still share the sync-jobs queue.
+
+    Legacy sync transcription is deleted (plan C C11): any other delivery, including a
+    stale legacy job task, is consumed with a 200 so Cloud Tasks never retries it.
+    """
+    # The preamble (parse, fence read, cohort warm) ends before the earliest attempt
+    # wall, anchored at the middleware's request-start stamp; a stall answers 409 so
+    # the queue, not this handler, owns the retry.
     middleware_request_start = getattr(getattr(request, 'state', None), 'omi_request_started_monotonic', None)
     budget_anchor = middleware_request_start if isinstance(middleware_request_start, float) else time.monotonic()
-    entry_state: dict = {'budget_deadline_monotonic': budget_anchor + SYNC_JOB_HANDLER_BUDGET_SECONDS}
-    route_deadline = entry_state['budget_deadline_monotonic']
-    try:
-        async with asyncio.timeout_at(route_deadline):
-            fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
-    except TimeoutError:
-        logger.warning('event=sync_transcription_job outcome=handler_preamble_expired phase=fence_read')
-        return _budget_deferral_fallback('preamble_timeout', 'degraded')
-    if fence_mode is SyncLedgerFenceMode.STANDBY:
-        return JSONResponse(status_code=503, content={'status': 'cutover_standby'})
+    route_deadline = budget_anchor + SYNC_JOB_HANDLER_BUDGET_SECONDS
     try:
         async with asyncio.timeout_at(route_deadline):
             payload = await request.json()
     except TimeoutError:
         logger.warning('event=sync_transcription_job outcome=handler_preamble_expired phase=parse')
-        return _budget_deferral_fallback('preamble_timeout', 'degraded')
+        return _preamble_deferral_fallback()
     except Exception:
-        return await _run_sync_job_body(request, task_retry_count, entry_state)
-    if isinstance(payload, dict) and payload.get('kind') == 'batch_final_pass':
+        payload = None
+    kind = payload.get('kind') if isinstance(payload, dict) else None
+    if kind in ('batch_final_pass', 'sync_reprocess'):
+        try:
+            async with asyncio.timeout_at(route_deadline):
+                fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
+        except TimeoutError:
+            logger.warning('event=sync_transcription_job outcome=handler_preamble_expired phase=fence_read')
+            return _preamble_deferral_fallback()
+        if fence_mode is SyncLedgerFenceMode.STANDBY:
+            return JSONResponse(status_code=503, content={'status': 'cutover_standby'})
+    if kind == 'batch_final_pass':
         from routers.enrichment import _task
         from utils.conversations.final_pass_retry import consume as consume_speaker_pass
 
@@ -2597,1105 +2110,18 @@ async def run_sync_job(request: Request, task_retry_count: int = Depends(verify_
         return JSONResponse(
             status_code=200, content=await run_blocking(postprocess_executor, consume_speaker_pass, *task)
         )
-    if isinstance(payload, dict) and payload.get('kind') == 'sync_reprocess':
+    if kind == 'sync_reprocess':
         if isinstance(payload.get('uid'), str):
             try:
                 async with asyncio.timeout_at(route_deadline):
                     await warm_rollout_cohorts(payload['uid'])
             except TimeoutError:
                 logger.warning('event=sync_transcription_job outcome=handler_preamble_expired phase=cohort_warm')
-                return _budget_deferral_fallback('preamble_timeout', 'degraded')
+                return _preamble_deferral_fallback()
         return await enrichment_response(payload)
-    if minimal_redrive.parse_mode(payload) and not minimal_redrive.enabled():
-        # Kill switch, before the sequencer lease and any lock, download or paid
-        # call: the task, staged audio and ledger claim stay retained.
-        logger.warning('event=sync_minimal_redrive outcome=refused reason=disabled')
-        return JSONResponse(status_code=409, content={'status': 'minimal_redrive_disabled'})
-    return await _run_sync_job_body(request, task_retry_count, entry_state)
-
-
-# The TimeoutMiddleware cap (HTTP_SYNC_JOBS_RUN_TIMEOUT, default 1500s) answers
-# 504 without cancelling the pipeline coroutine, so on Starlette's
-# BaseHTTPMiddleware the request stays open until the pipeline returns and
-# Cloud Run terminates it at the service's maximum request timeout instead.
-# The handler must end the attempt itself, below every wall that can end it
-# first: the middleware cap, the dispatch deadline every named task carries
-# (utils/cloud_tasks.py DISPATCH_DEADLINE_SECONDS — past it the queue retries
-# while this handler still runs), and the run lock's TTL (past it a retry can
-# reacquire the lock the budget still holds). The budget below therefore
-# defaults to the earliest of those walls minus a fixed response margin; an
-# explicit env override still wins (the local stacks set 20s under a 30s route
-# timeout), but any budget that is not strictly below all three fails at
-# startup — that configuration reproduces the exact lingering-request path
-# this cap exists to prevent.
-SYNC_JOB_RESPONSE_MARGIN_SECONDS = 120.0
-SYNC_JOB_ROUTE_TIMEOUT_SECONDS = float(os.environ.get('HTTP_SYNC_JOBS_RUN_TIMEOUT') or 1500)
-# Kept below the handler budget for Firestore transaction retries (deadline-
-# aware contention budget in database/firestore_transaction_retry.py): retries
-# stop while the remaining budget cannot cover the next attempt's reserve, and
-# this margin absorbs the one in-flight attempt the helper cannot stop (a
-# started chain ends within Firestore's 270 s lifetime), leaving time for
-# finalization and the response.
-SYNC_TRANSACTION_RETRY_SAFETY_MARGIN_SECONDS = 120.0
-
-
-def _resolve_sync_job_handler_budget(
-    route_timeout_seconds: float,
-    override: Optional[str],
-    *,
-    dispatch_deadline_seconds: float = DISPATCH_DEADLINE_SECONDS,
-    run_lock_ttl_seconds: float = RUN_LOCK_TTL_SECONDS,
-) -> float:
-    attempt_cap_seconds = min(route_timeout_seconds, dispatch_deadline_seconds, run_lock_ttl_seconds)
-    budget_seconds = (
-        float(override) if override not in (None, '') else (attempt_cap_seconds - SYNC_JOB_RESPONSE_MARGIN_SECONDS)
-    )
-    if not 0 < budget_seconds < attempt_cap_seconds:
-        raise ValueError(
-            'SYNC_JOB_HANDLER_BUDGET_SECONDS must be positive and strictly below the '
-            'earliest attempt wall — HTTP_SYNC_JOBS_RUN_TIMEOUT, the Cloud Tasks '
-            f'dispatch deadline ({dispatch_deadline_seconds!r}s), and the run lock TTL '
-            f'({run_lock_ttl_seconds!r}s), i.e. below {attempt_cap_seconds!r}s — '
-            f'otherwise the queue retries the attempt while this handler still owns '
-            f'it and the lingering-request path returns (got {budget_seconds!r})'
-        )
-    return budget_seconds
-
-
-SYNC_JOB_HANDLER_BUDGET_SECONDS = _resolve_sync_job_handler_budget(
-    SYNC_JOB_ROUTE_TIMEOUT_SECONDS, os.environ.get('SYNC_JOB_HANDLER_BUDGET_SECONDS')
-)
-
-# A budget expiry preserves the run lock for its full TTL (RUN_LOCK_TTL_SECONDS,
-# 1800s), which outlives every queue-level Cloud Tasks retry: with the
-# five-attempt queue contract (provisioned as --max-attempts=5 by
-# .github/actions/sync-backfill-lifecycle/action.yml and mirrored by
-# utils/cloud_tasks.py get_sync_tasks_max_attempts) and the queue's
-# seconds-to-minutes backoff, a 409 would spend all remaining attempts
-# deferring against the held lock and exhaust the task before any delivery could
-# reacquire it, leaving the job nonterminal. The expired attempt therefore acks
-# and schedules one replacement named task for after the lock is guaranteed gone;
-# the 409 stays only as the fallback when no replacement could be scheduled.
-SYNC_JOB_BUDGET_REPLACEMENT_DELAY_SECONDS = RUN_LOCK_TTL_SECONDS + 60
-
-
-def _resolve_sync_job_replacement_enqueue_timeout(
-    route_timeout_seconds: float,
-    budget_seconds: float,
-    *,
-    dispatch_deadline_seconds: float = DISPATCH_DEADLINE_SECONDS,
-    run_lock_ttl_seconds: float = RUN_LOCK_TTL_SECONDS,
-) -> float:
-    # The replacement enqueue runs after the budget has expired, so it must fit
-    # inside the margin the configured budget actually leaves below the earliest
-    # attempt wall — the same minimum of route cap, dispatch deadline, and run
-    # lock TTL that caps the budget, with the other half as response headroom —
-    # rather than a fixed fraction of the default margin that an explicit
-    # override can exceed, or a route cap above the dispatch deadline, which
-    # would let post-budget work cross the wall Cloud Tasks ends the attempt at.
-    attempt_cap_seconds = min(route_timeout_seconds, dispatch_deadline_seconds, run_lock_ttl_seconds)
-    return (attempt_cap_seconds - budget_seconds) / 2
-
-
-SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS = _resolve_sync_job_replacement_enqueue_timeout(
-    SYNC_JOB_ROUTE_TIMEOUT_SECONDS, SYNC_JOB_HANDLER_BUDGET_SECONDS
-)
-# Cleanup that must still run after the attempt's deadline-bearing work has
-# ended — clearing the deferral marker when the replacement enqueue failed,
-# draining the sequencer heartbeat before its response is returned — gets half
-# of the response headroom (the enqueue deadline above already spent the first
-# half of the margin), so this work cannot hold the response to the
-# middleware/dispatch wall the budget exists to stay under.
-SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS = SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS / 2
-SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS = 'deferred_handler_budget'
-# Each replacement is a fresh named task whose queue-level retry count starts
-# at zero, so the chain carries its own count: once a job has spent the queue's
-# attempt contract in whole-budget attempts, no further replacement is
-# scheduled and the task ends through the queue instead of chaining until the
-# staged audio expires.
-SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY = 'budget_deferrals'
-
-
-def _is_handler_budget_deferral(response: JSONResponse) -> bool:
-    try:
-        return json.loads(response.body).get('status') == SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS
-    except Exception:
-        return False
-
-
-def _budget_deferral_fallback(reason: str, outcome: str) -> JSONResponse:
-    """The 409 keeps the queue — not this handler — owning the retry; record the
-    switch so the deferred-recovery path cannot fail dark."""
-    record_fallback(
-        component='sync_dispatch',
-        from_mode='budget_replacement',
-        to_mode='queue_retry',
-        reason=reason,
-        outcome=outcome,
-    )
-    return JSONResponse(status_code=409, content={'status': 'locked'})
-
-
-def _is_uncertain_enqueue_error(error: BaseException) -> bool:
-    """Whether a failed replacement enqueue leaves the task's existence unknown.
-
-    A Cloud Tasks transport/deadline failure cannot prove the named task was
-    not created: the create request may have been received and executed before
-    the error surfaced. Those outcomes must keep the deferred marker guarding
-    the poll window instead of clearing it as a proven non-creation.
-    """
-    if isinstance(error, (TimeoutError, ConnectionError)):
-        return True
-    return isinstance(
-        error,
-        (
-            google_api_exceptions.ServiceUnavailable,
-            google_api_exceptions.DeadlineExceeded,
-            google_api_exceptions.GatewayTimeout,
-            google_api_exceptions.InternalServerError,
-        ),
-    )
-
-
-async def _clear_deferral_marker_after_failed_replacement(
-    marker_write: Optional[asyncio.Future], job_id: str, post_budget_deadline: float
-) -> None:
-    """Clear a deferral marker whose replacement chain failed, ordered safely.
-
-    The marker suppresses stale detection until the instant the replacement
-    would have run; with no replacement scheduled that window is an
-    unnecessary nonterminal stall outlasting the preserved lock, so clear it
-    before handing the retry back to the queue. Best-effort and bounded by
-    the remaining headroom on the one shared post-attempt cleanup deadline —
-    a lost clear only keeps today's stall.
-
-    The clear is ordered behind the marker write: an expiry cancels only the
-    await, so the write's CAS can still be mid-flight in db_executor, and a
-    clear that completed first would be overwritten by the late-applied
-    marker — recreating the exact stall this clear exists to remove. A write
-    that still has not settled by the cleanup deadline skips the clear: a
-    racy clear buys nothing the surviving marker does not already cost.
-
-    A marker write that already settled with an error is included: the EVAL
-    can have applied on the server while the client lost the response, so a
-    live ``deferred_until`` can survive a "failed" write with no replacement
-    enqueued behind it.
-    """
-    if marker_write is not None and not marker_write.done():
-        try:
-            async with asyncio.timeout_at(post_budget_deadline + SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS):
-                await asyncio.shield(marker_write)
-        except Exception:
-            # The write's own late failure also settles it — the clear below
-            # is then ordered and safe to run. Only a write still running
-            # past the cleanup deadline forces the skip.
-            if not marker_write.done():
-                _consume_detached_outcome(marker_write)
-                logger.warning('event=sync_transcription_job outcome=handler_budget_deferral_marker_drain_failed')
-                return
-    try:
-        async with asyncio.timeout_at(post_budget_deadline + SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS):
-            cleared = await run_blocking(db_executor, update_sync_job, job_id, {'deferred_until': None})
-        if cleared is None:
-            raise RuntimeError('deferred marker clear did not apply')
-    except Exception:
-        # A surviving marker keeps stale recovery suppressed long after the
-        # queue-owned retries exhaust — a materially worse state than the
-        # clean re-arm the primary fallback reason implies, so it gets its
-        # own bounded record rather than hiding behind a warning log.
-        logger.warning('event=sync_transcription_job outcome=handler_budget_deferral_marker_clear_failed')
-        record_fallback(
-            component='sync_dispatch',
-            from_mode='budget_replacement',
-            to_mode='queue_retry',
-            reason='marker_clear_failed',
-            outcome='degraded',
-        )
-
-
-async def _defer_sync_job_after_handler_budget_expiry(
-    request: Request,
-    attempt_state: Optional[dict] = None,
-    *,
-    terminal_cleanup: bool = False,
-    deadline: Optional[float] = None,
-) -> JSONResponse:
-    """Ack a budget-expired attempt against a replacement scheduled past the
-    preserved run lock's TTL. Queue-level retries cannot outlive that lock, so
-    spending them now would exhaust the task on lock-held 409s; when no
-    replacement can be scheduled, the 409 fallback keeps the queue — not this
-    handler — owning the retry.
-
-    ``terminal_cleanup=True`` is the terminal-job variant used after a strict
-    lock release could not be confirmed: the job is already terminal, so the
-    deferred-marker write is both unnecessary (no stale status poll can
-    terminalize a terminal job) and structurally impossible
-    (``update_sync_job`` refuses to mutate terminal states), and the
-    replacement's redelivery hits the terminal branch's retry-only cleanup
-    either way — the deferral schedules that one replacement directly. The
-    attempt-cap guard is bypassed exactly at its boundary for this variant:
-    the cap bounds whole-budget re-runs, while this replacement only
-    redelivers the terminal branch's cleanup.
-
-    ``deadline`` optionally carries an existing absolute post-budget
-    deadline (the terminal recovery's), so replacement creation and the
-    cleanup drains it feeds through ``attempt_state`` share one wall instead
-    of stacking fresh allowances against the route cap."""
-    if not is_cloud_tasks_dispatch_enabled():
-        return _budget_deferral_fallback('dispatch_disabled', 'degraded')
-    try:
-        payload = dict(await request.json())
-        job_id = payload['job_id']
-        uid = payload['uid']
-        deferrals = payload.get(SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY, 0)
-        if isinstance(deferrals, bool) or not isinstance(deferrals, int) or deferrals < 0:
-            raise ValueError('budget deferral count must be a non-negative integer')
-    except Exception as error:
-        logger.warning(
-            'event=sync_transcription_job outcome=handler_budget_replacement_failed exception_type=%s',
-            type(error).__name__,
-        )
-        return _budget_deferral_fallback('malformed', 'degraded')
-    if deferrals + 1 >= get_sync_tasks_max_attempts() and not terminal_cleanup:
-        # Original delivery plus replacements have used the whole attempt
-        # contract. Ending here through the queue leaves the lock preserved for
-        # any live leaf; once it expires, the stale self-heal on the status
-        # poll finalizes the job through the owned finalizer. The
-        # terminal-cleanup variant is exempt exactly at this boundary: its
-        # replacement never re-runs a whole budget — it redelivers the
-        # terminal branch's retry-only cleanup — and without it a direct
-        # backfill job's unconfirmed-release 409s would spend the cap with no
-        # cleanup retry ever landing and the per-UID slot held to its TTL
-        # (direct deliveries have no sequencer sweep to fail the job later).
-        logger.error(
-            'event=sync_transcription_job outcome=handler_budget_deferrals_exhausted deferrals=%d',
-            deferrals,
-        )
-        return _budget_deferral_fallback('deferrals_exhausted', 'exhausted')
-    # One absolute deadline for all post-budget work — the sequencer
-    # owner-count write, run-lock acquire drain, marker, and replacement
-    # enqueue: each block getting its own margin-sized timeout would sum to
-    # the whole route margin, letting the middleware 504 fire before the
-    # deferral response is returned. The same deadline object is carried into
-    # the post-attempt cleanup waits (marker drain and clear, heartbeat drain)
-    # through attempt_state, so a slow enqueue cannot buy each cleanup wait a
-    # fresh margin-sized timeout either.
-    post_budget_deadline = (
-        deadline if deadline is not None else time.monotonic() + SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS
-    )
-    if attempt_state is not None:
-        attempt_state['post_budget_deadline'] = post_budget_deadline
-    # The expiry that reached here may have cancelled only the await of the run
-    # lock acquire: its executor leaf can still land the TTL'd SET minutes
-    # later, so a schedule computed from now can come due while that lock is
-    # held and spend the replacement's whole short-backoff attempt contract on
-    # 409s. The replacement is therefore anchored to a confirmed acquisition —
-    # the drained acquire's completion upper-bounds the instant Redis started
-    # the TTL — and an acquire that cannot be settled inside the shared
-    # deadline leaves that start unbounded: no schedule is provably past the
-    # lock, so the deferral refuses to guess and keeps the queue-owned 409.
-    acquire = attempt_state.get('run_lock_acquire') if attempt_state is not None else None
-    acquired_at: Optional[float] = None
-    if acquire is not None:
-        try:
-            async with asyncio.timeout_at(post_budget_deadline):
-                await asyncio.shield(acquire)
-            acquired_at = time.time()
-        except Exception as error:
-            logger.warning(
-                'event=sync_transcription_job outcome=handler_budget_deferral_acquire_unsettleable exception_type=%s',
-                type(error).__name__,
-            )
-            _consume_detached_outcome(acquire)
-            return _budget_deferral_fallback('acquire_unsettled', 'degraded')
-    schedule_at = int(
-        (acquired_at if acquired_at is not None else time.time()) + SYNC_JOB_BUDGET_REPLACEMENT_DELAY_SECONDS
-    )
-    payload[SYNC_JOB_BUDGET_DEFERRALS_PAYLOAD_KEY] = deferrals + 1
-    enqueue_started = False
-    marker_write: Optional[asyncio.Future] = None
-    if terminal_cleanup:
-        # The terminal-job variant skips the marker entirely: the write's
-        # stale-poll protection is moot on a job whose status poll is already
-        # answered, and update_sync_job's terminal-state refusal would turn
-        # this deferral into a permanent marker_failed 409 loop — spending
-        # every short-backoff queue retry against the surviving lock with no
-        # scheduled replacement behind them.
-        logger.info(
-            'event=sync_transcription_job outcome=handler_budget_terminal_cleanup_replacement_deferred '
-            'job_status=terminal deferrals=%d',
-            deferrals + 1,
-        )
-        try:
-            async with asyncio.timeout_at(post_budget_deadline):
-                await run_blocking(db_executor, enqueue_sync_job_budget_replacement, payload, schedule_at)
-        except Exception as error:
-            uncertain_enqueue = _is_uncertain_enqueue_error(error)
-            logger.warning(
-                'event=sync_transcription_job outcome=handler_budget_terminal_cleanup_replacement_failed '
-                'exception_type=%s uncertain=%s',
-                type(error).__name__,
-                int(uncertain_enqueue),
-            )
-            if uncertain_enqueue:
-                return _budget_deferral_fallback('enqueue_uncertain', 'degraded')
-            return _budget_deferral_fallback('enqueue_failed', 'degraded')
-        logger.info(
-            'event=sync_transcription_job outcome=handler_budget_deferred replacement_at=%d deferrals=%d',
-            schedule_at,
-            deferrals + 1,
-        )
-        return JSONResponse(status_code=200, content={'status': SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS})
-    try:
-        async with asyncio.timeout_at(post_budget_deadline):
-            # Marker first, and required: the preserved run lock expires before
-            # the replacement is due, so without the marker a status poll in
-            # that unlocked gap can terminally fail the job before its
-            # continuation runs. A failed marker write therefore falls back to
-            # the queue-owned 409 rather than acking against an unprotected
-            # poll window.
-            # A budget-deferred job's protection must outlast the replacement's
-            # scheduled time: the backfill lane is concurrency-capped, so a
-            # replacement can sit queued well past its schedule_at before a
-            # worker picks it up. The stale poller's own congestion allowance
-            # (QUEUED_DISPATCH_STALE_SECONDS) is exactly the horizon to reuse —
-            # the marker expires only after the job would already be
-            # dispatch-lost by normal queued-staleness had it never deferred.
-            # The write runs as a retained, shielded task: the deadline expiry
-            # cancels only the await below while the CAS keeps running in
-            # db_executor, and the retained task is what the cleanup path
-            # drains before any clear — a late-applied marker can then never
-            # land after the clear that exists to remove it.
-            marker_write = asyncio.ensure_future(
-                run_blocking(
-                    db_executor,
-                    update_sync_job,
-                    job_id,
-                    {'deferred_until': schedule_at + QUEUED_DISPATCH_STALE_SECONDS},
-                )
-            )
-            try:
-                # update_sync_job's failure sentinel on a non-None check: a
-                # missing/nonmutable job or a CAS that lost every retry. The
-                # marker is not on the job, so the deferral must not continue
-                # as if it were. The EVAL can still have applied server-side
-                # while the client lost the response, so the fallback below
-                # performs the same ordered drain-and-clear as the timeout
-                # class instead of returning while a live marker survives.
-                if await asyncio.shield(marker_write) is None:
-                    raise RuntimeError('deferred marker write did not apply')
-            except Exception as error:
-                logger.warning(
-                    'event=sync_transcription_job outcome=handler_budget_deferral_marker_failed exception_type=%s',
-                    type(error).__name__,
-                )
-                await _clear_deferral_marker_after_failed_replacement(marker_write, job_id, post_budget_deadline)
-                return _budget_deferral_fallback('marker_failed', 'degraded')
-            # Flagged before the enqueue call, not after: a deadline expiry
-            # while the marker write itself is still awaiting must be
-            # classified as a marker failure (the enqueue never ran and no
-            # replacement can exist), not as an uncertain enqueue whose
-            # marker-retention semantics assume a possibly-created task.
-            enqueue_started = True
-            await run_blocking(db_executor, enqueue_sync_job_budget_replacement, payload, schedule_at)
-    except Exception as error:
-        uncertain_enqueue = enqueue_started and _is_uncertain_enqueue_error(error)
-        logger.warning(
-            'event=sync_transcription_job outcome=handler_budget_replacement_failed ' 'exception_type=%s uncertain=%s',
-            type(error).__name__,
-            int(uncertain_enqueue),
-        )
-        if uncertain_enqueue:
-            # An exception here is not proof of non-creation: a transport or
-            # deadline failure may have left the named task alive, and the
-            # marker's whole purpose is to guard the poll window until a
-            # scheduled continuation runs. Clearing it would let a status poll
-            # terminally stale-finalize the job in the gap before a replacement
-            # that may still arrive, so the marker stays and the fallback keeps
-            # queue-owned retries against it.
-            return _budget_deferral_fallback('enqueue_uncertain', 'degraded')
-        if not enqueue_started:
-            # The deadline expired before the enqueue call began — most
-            # plausibly while the marker write itself was still awaiting its
-            # Redis executor call. No replacement can exist, so this is the
-            # marker-failure class: the marker clear below removes any
-            # late-applied marker (with no replacement it is the exact
-            # nonterminal stall that clear exists to prevent), and the
-            # recorded reason distinguishes it from a failed create call.
-            fallback_reason = 'marker_timeout'
-        else:
-            fallback_reason = 'enqueue_failed'
-        await _clear_deferral_marker_after_failed_replacement(marker_write, job_id, post_budget_deadline)
-        return _budget_deferral_fallback(fallback_reason, 'degraded')
-    logger.info(
-        'event=sync_transcription_job outcome=handler_budget_deferred replacement_at=%d deferrals=%d',
-        schedule_at,
-        deferrals + 1,
-    )
-    return JSONResponse(status_code=200, content={'status': SYNC_JOB_HANDLER_BUDGET_DEFERRED_STATUS})
-
-
-async def _release_expired_attempt_run_lock(
-    attempt_state: dict, *, deadline: Optional[float] = None, strict: bool = False
-) -> bool:
-    """Release an expired run lock after terminalization or a read-only preamble.
-
-    A terminal Redis transition is the pipeline's proven result: the
-    redelivery's terminal branch only retries exact-job cleanup and never
-    re-transcribes, so the preserved lock no longer protects anything this
-    attempt owns. Best-effort — a failed release keeps the lock until its TTL
-    and the redelivery defers against it, exactly the lease-loss path. The
-    optional deadline bounds the release to the remaining response headroom;
-    expiry skips it, again leaving the lock to its TTL.
-
-    Cohort warming has no in-flight pipeline/storage mutation. A confirmed
-    release also lets that preamble timeout retain its queue-owned 409.
-
-    ``strict=True`` demands confirmed release before a queue retry: terminal
-    cleanup returns 500 and cohort-read expiry returns 409. If the lock stays
-    held until TTL, short-backoff retries burn the whole attempt contract
-    without reaching work or cleanup; a direct backfill slot can then stick
-    until its own TTL. Unconfirmed releases keep the preserved-lock deferral,
-    which acks and schedules one replacement past the lock's TTL.
-    """
-    job_id = attempt_state.get('job_id')
-    lock_token = attempt_state.get('lock_token')
-    if not isinstance(job_id, str) or not isinstance(lock_token, str) or not lock_token:
-        return False
-    release = release_job_run_lock_strict if strict else release_job_run_lock
-    try:
-        if deadline is None:
-            return bool(await run_blocking(db_executor, release, job_id, lock_token))
-        async with asyncio.timeout_at(deadline):
-            return bool(await run_blocking(db_executor, release, job_id, lock_token))
-    except Exception as error:
-        logger.warning(
-            'event=sync_transcription_job outcome=terminal_expiry_lock_release_failed exception_type=%s',
-            type(error).__name__,
-        )
-        return False
-
-
-async def _run_sync_job_body(request: Request, task_retry_count: int, attempt_state: Optional[dict] = None):
-    """Run one Cloud Tasks attempt inside the in-request budget.
-
-    The budget anchors here, at handler entry, so payload parsing, lock
-    admission, staged-file downloads, and the pipeline share one deadline
-    instead of the pipeline budget starting only after pre-pipeline I/O. On
-    expiry the attempt is cancelled exactly like a lost lease: the run lock
-    and staged audio stay held, so a replacement attempt can never overlap an
-    executor leaf that cancellation cannot stop. Because that lock outlives
-    every queue-level retry, the attempt acks and schedules one delayed
-    replacement instead of returning a 409 that would burn the task's retry
-    budget against the preserved lock. An expiry before lock admission owns
-    nothing — no lock to outlive, no leaf to overlap — and keeps the
-    queue-owned 409 retry instead of that replacement delay. (Post-attempt
-    sequencer cleanup in the caller stays outside the budget on purpose: once
-    an attempt has produced its response, expiring there must not rewrite it.)
-    """
-    # Set by _run_sync_job_attempt immediately before it first reaches the run
-    # lock: only then does an expiry have a preserved lock whose TTL the
-    # replacement delay must outlive. A caller-provided state dict (the
-    # sequenced wrapper) also receives the shared post-budget deadline so its
-    # post-attempt cleanup waits cannot each spend a fresh margin.
-    state = attempt_state if attempt_state is not None else {}
-    # The sequenced wrapper performs fence/begin/prior-read I/O before this
-    # point; a deadline captured there anchors the budget to route entry so
-    # that preamble time is charged against the same single wall. Direct
-    # deliveries pass no anchor and get a fresh full budget.
-    anchored_deadline = state.get('budget_deadline_monotonic')
-    remaining = (
-        max(0.0, anchored_deadline - time.monotonic())
-        if isinstance(anchored_deadline, float)
-        else SYNC_JOB_HANDLER_BUDGET_SECONDS
-    )
-    budget = asyncio.timeout(remaining)
-    # Firestore transaction retries under this attempt stop with the request
-    # budget's remaining time minus a margin for post-transaction pipeline
-    # work (finalization, response): run_blocking copies the scoped deadline
-    # into every executor leaf, so the retry budget can never outlive the
-    # attempt wall even though a cancelled blocking leaf cannot be interrupted.
-    retry_deadline = (
-        anchored_deadline
-        if isinstance(anchored_deadline, float)
-        else time.monotonic() + SYNC_JOB_HANDLER_BUDGET_SECONDS
-    ) - SYNC_TRANSACTION_RETRY_SAFETY_MARGIN_SECONDS
-    try:
-        with transaction_retry_deadline_scope(retry_deadline):
-            async with budget:
-                return await _run_sync_job_attempt(request, task_retry_count, state)
-    except TimeoutError:
-        if state.pop('cohort_warm_pending', False):
-            # Warming moved behind the no-op checks, but a read timeout must
-            # still return the original 409 before any paid work. Release
-            # only our confirmed token; uncertainty keeps the existing
-            # preserved-lock continuation, never retries against a held lock.
-            logger.warning('event=sync_transcription_job outcome=handler_preamble_expired phase=cohort_warm')
-            cleanup_started = time.monotonic()
-            release_deadline = cleanup_started + SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS
-            continuation_deadline = cleanup_started + SYNC_JOB_BUDGET_REPLACEMENT_ENQUEUE_TIMEOUT_SECONDS
-            state['post_budget_deadline'] = release_deadline
-            if await _release_expired_attempt_run_lock(state, deadline=release_deadline, strict=True):
-                return _budget_deferral_fallback('preamble_timeout', 'degraded')
-            return await _defer_sync_job_after_handler_budget_expiry(request, state, deadline=continuation_deadline)
-        if not budget.expired():
-            raise
-        if not state.get('run_lock_reached'):
-            logger.warning('event=sync_transcription_job outcome=handler_budget_expired lock=none')
-            return _budget_deferral_fallback('pre_lock_expiry', 'degraded')
-        # A pipeline that already published a terminal result can be cancelled
-        # while its staged-blob/backfill-slot cleanup is still awaiting. The
-        # deferral cannot write its marker (update_sync_job rejects terminal
-        # jobs), so its 409 would burn the queue's retries against the
-        # preserved lock and hold the per-UID backfill slot until slot TTL.
-        # The established terminal_cleanup_retry 500 redelivers into the
-        # terminal branch, which retries only the exact-job cleanup and never
-        # re-transcribes, with the run lock released now that no leaf of this
-        # attempt owns it.
-        job_id = state.get('job_id')
-        if isinstance(job_id, str):
-            # Bounded by the same post-budget deadline contract as the
-            # deferral's marker/enqueue work: this Redis read and the lock
-            # release below run after the budget expired, so without a bound a
-            # backlogged db_executor or a stalling Redis could consume the
-            # whole response margin and let the middleware or the Cloud Tasks
-            # dispatch deadline terminate the request first — recreating the
-            # lingering-attempt behavior this budget exists to prevent.
-            # Expiry falls back conservatively: skip the recovery and defer,
-            # exactly as when the read fails.
-            recovery_deadline = time.monotonic() + SYNC_JOB_POST_ATTEMPT_CLEANUP_TIMEOUT_SECONDS
-            try:
-                async with asyncio.timeout_at(recovery_deadline):
-                    expired_job = await run_blocking(db_executor, get_sync_job, job_id)
-            except Exception as error:
-                logger.warning(
-                    'event=sync_transcription_job outcome=handler_budget_expired_terminal_read_failed '
-                    'exception_type=%s',
-                    type(error).__name__,
-                )
-                expired_job = None
-            if expired_job is not None and expired_job.get('status') in TERMINAL_STATUSES:
-                logger.error(
-                    'event=sync_transcription_job status=terminal_cleanup_retry job_status=%s '
-                    'outcome=handler_budget_expired',
-                    expired_job.get('status'),
-                )
-                # The 500 below hands the queue a retry-only obligation (the
-                # redelivery's terminal branch never re-transcribes), so the
-                # release behind it must be confirmed: an unconfirmed release
-                # leaves the lock held to its TTL while every short-backoff
-                # retry deflects off it as a 409 — the task exhausts without
-                # one cleanup retry landing, and a direct backfill job's
-                # per-UID slot then sticks for its ~2-day TTL. An
-                # unconfirmable release keeps the preserved-lock contract
-                # instead: ack and schedule one replacement past the lock's
-                # TTL, exactly like a nonterminal budget expiry.
-                if not await _release_expired_attempt_run_lock(state, deadline=recovery_deadline, strict=True):
-                    logger.warning(
-                        'event=sync_transcription_job outcome=terminal_cleanup_retry_release_unconfirmed '
-                        'job_status=%s',
-                        expired_job.get('status'),
-                    )
-                    # The deferral inherits this recovery's absolute deadline
-                    # (not a fresh enqueue allowance) so replacement creation
-                    # and the heartbeat drain it feeds stay inside the one
-                    # post-budget wall the route margin was sized for.
-                    return await _defer_sync_job_after_handler_budget_expiry(
-                        request, state, terminal_cleanup=True, deadline=recovery_deadline
-                    )
-                return JSONResponse(
-                    status_code=500,
-                    content={'status': 'terminal_cleanup_retry', 'job_status': expired_job.get('status')},
-                )
-        logger.warning('event=sync_transcription_job outcome=handler_budget_expired lock=preserved')
-        return await _defer_sync_job_after_handler_budget_expiry(request, state)
-
-
-@sync_attempt
-@with_batch_privacy_attempt
-async def _run_sync_job_attempt(request: Request, task_retry_count: int, attempt_state: dict):
-    """Cloud Tasks handler: runs one sync job inside the request.
-
-    Auth is the Cloud Tasks OIDC token (verify_cloud_tasks_oidc), not Firebase.
-    Response semantics drive the queue: 2xx consumes the task, 409 while the
-    run-lock is held retries later, 500 retries with backoff.
-
-    Idempotency: a per-job Redis run-lock serializes concurrent deliveries;
-    terminal jobs are acked without re-running; segments completed by a prior
-    attempt are skipped via the processed-segment ledger inside the pipeline.
-    """
-    runtime_fence_mode = await run_blocking(db_executor, get_sync_ledger_fence_mode)
-    if runtime_fence_mode is SyncLedgerFenceMode.STANDBY:
-        # Do not parse/download/acquire while the one-time cutover has paused
-        # Cloud Tasks. A non-2xx response retains the task and staged audio.
-        return JSONResponse(status_code=503, content={'status': 'cutover_standby'})
-
-    release_lock = True
-    try:
-        payload = await request.json()
-        job_id = payload['job_id']
-        uid = payload['uid']
-        if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
-            # Keep the original task and staged capture available for restore or
-            # the final wipe. Acknowledging here would permanently drop it.
-            return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
-        blob_paths = list(payload['raw_blob_paths'])
-        source = ConversationSource(payload.get('source') or 'omi')
-        should_lock = bool(payload.get('should_lock', False))
-        conversation_id = payload.get('conversation_id')
-        recording_session_id = payload.get('recording_session_id')
-        if isinstance(recording_session_id, str):
-            recording_session_id = recording_session_id.strip() or None
-        else:
-            recording_session_id = None
-        audio_start_seconds = payload.get('audio_start_seconds')
-        audio_end_seconds = payload.get('audio_end_seconds')
-        if not isinstance(audio_start_seconds, (int, float)) or isinstance(audio_start_seconds, bool):
-            audio_start_seconds = None
-        if not isinstance(audio_end_seconds, (int, float)) or isinstance(audio_end_seconds, bool):
-            audio_end_seconds = None
-        geolocation = geolocation_from_private_header(
-            json.dumps(payload.get('geolocation')) if payload.get('geolocation') else None
-        )
-        client_device_id = payload.get('client_device_id')
-        client_platform = payload.get('client_platform')
-        raw_capture_paths = payload.get('raw_capture_paths') or []
-        if (
-            not isinstance(raw_capture_paths, list)
-            or len(raw_capture_paths) > 20
-            or any(
-                not isinstance(path, str) or not path.startswith((f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/'))
-                for path in raw_capture_paths
-            )
-        ):
-            raise HTTPException(status_code=400, detail='Invalid raw capture linkage')
-        capture_claims = payload.get('capture_evidence_claims')
-        if not isinstance(capture_claims, dict) or len(capture_claims) > 20:
-            capture_claims = {}
-        sync_lane = payload.get('lane') if payload.get('lane') in ('fresh', 'backfill') else SyncLane.FRESH.value
-        set_sync_metrics_lane(sync_lane)
-        content_id = payload.get('content_id') if isinstance(payload.get('content_id'), str) else None
-        payload_uses_fence = payload.get('ledger_fence_mode') == SyncLedgerFenceMode.ACTIVE.value
-        redrive_mode = minimal_redrive.parse_mode(payload)
-        enqueued_at = payload.get('enqueued_at')
-        if not isinstance(client_device_id, str):
-            client_device_id = None
-        if not isinstance(client_platform, str):
-            client_platform = None
-        if isinstance(enqueued_at, (int, float)):
-            try:
-                OMI_SYNC_QUEUE_WAIT_SECONDS.labels(lane=sync_lane).observe(max(0.0, time.time() - enqueued_at))
-            except Exception:
-                pass
-    except Exception as e:
-        # A malformed payload will not fix itself on retry — consume it.
-        logger.error(f'sync job handler: invalid payload, dropping task: {e}')
-        return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'invalid_payload'})
-
-    # The persisted job mode, not ambient configuration after admission,
-    # selects the protocol. A payload mode covers the expired-job recovery
-    # path where the Redis document is already gone.
-    initial_job = await run_blocking(db_executor, get_sync_job, job_id)
-    ledger_fence_active = (
-        await run_blocking(db_executor, sync_job_uses_ledger_fence, initial_job) if initial_job else payload_uses_fence
-    )
-    if ledger_fence_active and runtime_fence_mode is not SyncLedgerFenceMode.ACTIVE:
-        return JSONResponse(status_code=503, content={'status': 'fence_mode_mismatch'})
-
-    # Fail-closed lock: Redis errors propagate → 500 → Cloud Tasks retries later.
-    # Marked before the acquire is issued, not after it returns: an expiry that
-    # lands mid-acquire can still leave the lock held inside the executor, so it
-    # must take the preserved-lock deferral rather than the pre-lock branch.
-    attempt_state['run_lock_reached'] = True
-    # The expiry handler needs the identity of the lock it may have to release
-    # (terminal-during-cleanup recovery) — recorded before the acquire for the
-    # same mid-acquire-expiry reason.
-    attempt_state['job_id'] = job_id
-    acquire_task_lock = try_acquire_sync_job_run_lock if ledger_fence_active else try_acquire_job_run_lock
-    # Flagged before the acquisition call, not after: a cancellation landing
-    # mid-acquire can still leave the Redis lock held, so the expiry handler
-    # must already treat this attempt as lock-owning (conservative deferral).
-    attempt_state['run_lock_reached'] = True
-    # The acquire itself runs as a retained, shielded task: a budget expiry
-    # cancels only the await — the executor leaf can still land the TTL'd SET
-    # afterwards — so the pending task is left on attempt_state for the
-    # deferral to drain and anchor the replacement's schedule to the confirmed
-    # acquisition. A settle here (token or empty) leaves nothing to drain, and
-    # the entry is removed before the attempt continues.
-    acquire = asyncio.ensure_future(run_blocking(db_executor, acquire_task_lock, job_id))
-    attempt_state['run_lock_acquire'] = acquire
-    lock_token = await asyncio.shield(acquire)
-    attempt_state.pop('run_lock_acquire', None)
-    attempt_state['lock_token'] = lock_token
-    if not lock_token:
-        logger.warning(f'sync job {job_id}: run-lock held by another attempt, deferring')
-        return JSONResponse(status_code=409, content={'status': 'locked'})
-
-    try:
-        job = await run_blocking(db_executor, get_sync_job, job_id)
-        if job:
-            ledger_fence_active = await run_blocking(db_executor, sync_job_uses_ledger_fence, job)
-            if ledger_fence_active and runtime_fence_mode is not SyncLedgerFenceMode.ACTIVE:
-                return JSONResponse(status_code=503, content={'status': 'fence_mode_mismatch'})
-        if not job:
-            # Job TTL (24h) expired before dispatch — staged blobs are gone or
-            # about to be (1-day lifecycle); the app re-uploads on 404.
-            logger.warning(f'sync job {job_id}: job expired before dispatch, dropping task')
-            await delete_staged_blobs_async(blob_paths)
-            if sync_lane == SyncLane.BACKFILL.value:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-            if content_id and ledger_fence_active:
-                # The Redis job is gone and this handler holds its fresh
-                # compare-delete token. Releasing only the matching old claim
-                # restores the WAL's 404 -> re-upload recovery path.
-                await run_blocking(db_executor, release_sync_content_claim_after_job_retired, uid, content_id, job_id)
-            elif content_id:
-                await run_blocking(db_executor, release_sync_content_claim, uid, content_id, job_id)
-            if ledger_fence_active:
-                await run_blocking(db_executor, delete_sync_job_run_lock_epoch, job_id)
-            return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'job_expired'})
-
-        if job['status'] in TERMINAL_STATUSES:
-            # Duplicate delivery, stale-detector-failed job, or a prior attempt
-            # that finished. Never re-run terminal jobs — the app may already be
-            # re-uploading these files as a new job.
-            await delete_staged_blobs_async(blob_paths, uid=uid, content_id=content_id, job_id=job_id)
-            if job.get('lane') == SyncLane.BACKFILL.value:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-            if content_id and job['status'] in ('failed', 'partial_failure'):
-                release_claim = (
-                    release_sync_content_claim_after_job_retired if ledger_fence_active else release_sync_content_claim
-                )
-                await run_blocking(
-                    db_executor, release_claim, uid, content_id, job_id, **terminal_repeat_failure_kwargs(job)
-                )
-            if ledger_fence_active:
-                await run_blocking(db_executor, delete_sync_job_run_lock_epoch, job_id)
-            return JSONResponse(status_code=200, content={'status': 'acked', 'job_status': job['status']})
-
-        converged = None
-        if ledger_fence_active:
-            converged = await run_blocking(
-                db_executor,
-                bind_or_converge_sync_ledger_completion,
-                job_id=job_id,
-                uid=uid,
-                content_id=content_id,
-                run_lock_token=lock_token,
-            )
-        if converged is not None:
-            await delete_staged_blobs_async(blob_paths, uid=uid, content_id=content_id, job_id=job_id)
-            if sync_lane == SyncLane.BACKFILL.value:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-            return JSONResponse(status_code=200, content={'status': 'done', 'reconciled': True})
-
-        # Membership is only needed for actual work. Epoch, migration, lock,
-        # expired-job, terminal and reconciled deliveries keep their existing
-        # acknowledgement/cleanup paths without a cohort-store round trip.
-        attempt_state['cohort_warm_pending'] = True
-        try:
-            await warm_rollout_cohorts(uid)
-        except TimeoutError:
-            # Let the wrapper confirm release before it returns the 409.
-            release_lock = False
-            raise
-        attempt_state.pop('cohort_warm_pending', None)
-
-        if await run_blocking(db_executor, should_skip_background_account_mutation, uid):
-            await _finalize_sync_job_failure(
-                job_id=job_id,
-                uid=uid,
-                content_id=content_id,
-                error_code='account_cutover',
-                outcome=TranscriptionOutcome.UPSTREAM_ERROR,
-                provider='unknown',
-                model='unknown',
-                lane=sync_lane,
-                run_lock_token=lock_token if ledger_fence_active else None,
-            )
-            await delete_staged_blobs_async(blob_paths)
-            if sync_lane == SyncLane.BACKFILL.value:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-            if content_id:
-                release_claim = (
-                    release_sync_content_claim_after_job_retired if ledger_fence_active else release_sync_content_claim
-                )
-                await run_blocking(db_executor, release_claim, uid, content_id, job_id)
-            logger.info('event=sync_transcription_job outcome=skipped reason=account_cutover lane=%s', sync_lane)
-            return JSONResponse(status_code=200, content={'status': 'skipped', 'reason': 'account_cutover'})
-
-        if sync_lane == SyncLane.BACKFILL.value:
-            staged = await run_blocking(storage_executor, download_staged_files, blob_paths, bounded_backfill=True)
-        else:
-            staged = await run_blocking(storage_executor, download_staged_files, blob_paths)
-        if not staged:
-            # Blobs deleted by the bucket's 1-day lifecycle (deep queue backlog).
-            await _finalize_sync_job_failure(
-                job_id=job_id,
-                uid=uid,
-                content_id=content_id,
-                error_code='sync_staged_audio_expired',
-                outcome=TranscriptionOutcome.UPSTREAM_ERROR,
-                provider='unknown',
-                model='unknown',
-                lane=sync_lane,
-                run_lock_token=lock_token if ledger_fence_active else None,
-            )
-            await delete_staged_blobs_async(blob_paths)
-            if sync_lane == SyncLane.BACKFILL.value:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-            return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'staged_audio_expired'})
-
-        job_dir = f'syncing/{uid}/{job_id}'
-        try:
-            # One memo per locked task attempt, in the pipeline's async context.
-            # run_blocking copies this context into each executor leaf; scope exit
-            # closes inherited memo references even if a cancelled leaf outlives us.
-            # The in-request budget (see _run_sync_job_body) wraps this whole
-            # attempt; on expiry the coordinator is cancelled like a lease loss
-            # and the wrapper preserves the run lock for the redelivery.
-            with historical_scan_memo_scope(uid), people_scan_attempt():
-                await run_full_pipeline_background_async(
-                    job_id,
-                    uid,
-                    blob_paths,
-                    source,
-                    should_lock,
-                    job_dir,
-                    conversation_id,
-                    geolocation=geolocation,
-                    task_mode=True,
-                    client_device_id=client_device_id,
-                    client_platform=client_platform,
-                    sync_lane=sync_lane,
-                    content_id=content_id,
-                    run_lock_token=lock_token if ledger_fence_active else None,
-                    content_run_bound=ledger_fence_active,
-                    ledger_fence_active=ledger_fence_active,
-                    **({'raw_capture_paths': raw_capture_paths} if raw_capture_paths else {}),
-                    **({'capture_evidence_claims': capture_claims} if capture_claims else {}),
-                    recording_session_id=recording_session_id,
-                    audio_start_seconds=audio_start_seconds,
-                    audio_end_seconds=audio_end_seconds,
-                    capture_received_at=payload.get('capture_received_at'),
-                    **({'redrive_mode': redrive_mode} if redrive_mode else {}),
-                )
-        except BackfillStoragePressure:
-            raise
-        except (SyncConversationPersistenceFenced, SyncAssignmentSuperseded):
-            # Both mean another generation or the user owns this conversation.
-            # Acknowledge the delivery terminally: retrying cannot change it.
-            latest_job = await run_blocking(db_executor, get_sync_job, job_id) or job
-            await finalize_sync_job_superseded(
-                job_id=job_id,
-                run_lock_token=lock_token if ledger_fence_active else None,
-                lane=sync_lane,
-                provider=latest_job.get('stt_provider') or 'unknown',
-                model=latest_job.get('stt_model') or 'unknown',
-            )
-            if sync_lane == SyncLane.BACKFILL.value:
-                await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-            if content_id:
-                release_claim = (
-                    release_sync_content_claim_after_job_retired if ledger_fence_active else release_sync_content_claim
-                )
-                await run_blocking(db_executor, release_claim, uid, content_id, job_id)
-            await delete_staged_blobs_async(blob_paths)
-            logger.info('event=sync_transcription_job outcome=superseded lane=%s', sync_lane)
-            return JSONResponse(status_code=200, content={'status': 'superseded'})
-        except SyncJobRunLeaseLost as error:
-            latest_job = await run_blocking(db_executor, get_sync_job, job_id)
-            if latest_job and latest_job.get('status') in TERMINAL_STATUSES:
-                logger.error(
-                    'event=sync_transcription_job status=terminal_cleanup_retry job_status=%s exception_type=%s',
-                    latest_job.get('status'),
-                    type(error).__name__,
-                )
-                return JSONResponse(
-                    status_code=500,
-                    content={'status': 'terminal_cleanup_retry', 'job_status': latest_job.get('status')},
-                )
-            release_lock = False
-            logger.warning('event=sync_transcription_job outcome=lease_lost retry_material=preserved')
-            return JSONResponse(status_code=409, content={'status': 'locked'})
-        except Exception as e:
-            max_attempts = get_sync_tasks_max_attempts()
-            latest_job = await run_blocking(db_executor, get_sync_job, job_id) or job
-            if latest_job.get('status') in TERMINAL_STATUSES:
-                # A terminal Redis transition can succeed before a subsequent
-                # durable-claim release/cleanup fails. Never turn that proven
-                # result back into a queued retry or a second failure. A 500
-                # is deliberate: Cloud Tasks redelivers into the terminal
-                # branch, which retries only exact-job cleanup and never
-                # downloads or transcribes the audio again.
-                logger.error(
-                    'event=sync_transcription_job status=terminal_cleanup_retry job_status=%s exception_type=%s',
-                    latest_job.get('status'),
-                    type(e).__name__,
-                )
-                return JSONResponse(
-                    status_code=500,
-                    content={'status': 'terminal_cleanup_retry', 'job_status': latest_job.get('status')},
-                )
-            if ledger_fence_active and task_retry_count >= max_attempts - 1:
-                # A pipeline leaf can durably complete the content ledger and
-                # then fail before it publishes the matching Redis terminal
-                # result. This must win even on the task's final delivery:
-                # there may be no later Cloud Tasks retry to converge it.
-                try:
-                    converged = await run_blocking(
-                        db_executor,
-                        bind_or_converge_sync_ledger_completion,
-                        job_id=job_id,
-                        uid=uid,
-                        content_id=content_id,
-                        run_lock_token=lock_token,
-                    )
-                except SyncJobRunLeaseLost:
-                    release_lock = False
-                    logger.warning('event=sync_transcription_job outcome=lease_lost retry_material=preserved')
-                    return JSONResponse(status_code=409, content={'status': 'locked'})
-                if converged is not None:
-                    logger.info('event=sync_transcription_job outcome=reconciled_after_pipeline_exception')
-                    await delete_staged_blobs_async(blob_paths, uid=uid, content_id=content_id, job_id=job_id)
-                    if sync_lane == SyncLane.BACKFILL.value:
-                        await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                    return JSONResponse(status_code=200, content={'status': 'done', 'reconciled': True})
-            failure = sync_failure_from_exception(e, provider=latest_job.get('stt_provider'))
-            sync_model = latest_job.get('stt_model')
-            if not failure.retryable or task_retry_count >= max_attempts - 1:
-                logger.error(
-                    'event=sync_transcription_job outcome=%s status=failed_final lane=%s '
-                    'attempt=%d exception_type=%s',
-                    failure.outcome.value,
-                    sync_lane,
-                    task_retry_count + 1,
-                    type(e).__name__,
-                )
-                await _finalize_sync_job_failure(
-                    job_id=job_id,
-                    uid=uid,
-                    content_id=content_id,
-                    error_code=failure.error_code,
-                    outcome=failure.outcome,
-                    provider=failure.provider,
-                    model=sync_model,
-                    lane=sync_lane,
-                    run_lock_token=lock_token if ledger_fence_active else None,
-                    **stamped_failure_kwargs(e),  # internal cause, not upstream_error
-                )
-                await delete_staged_blobs_async(blob_paths)
-                if sync_lane == SyncLane.BACKFILL.value:
-                    await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-                return JSONResponse(status_code=200, content={'status': 'failed_final'})
-            # Reset to 'queued' so the stale detector cannot terminally fail the
-            # job while the Cloud Tasks retry backoff elapses. Blobs are kept.
-            logger.warning(
-                'event=sync_transcription_job outcome=%s status=retrying lane=%s ' 'attempt=%d exception_type=%s',
-                failure.outcome.value,
-                sync_lane,
-                task_retry_count + 1,
-                type(e).__name__,
-            )
-            if ledger_fence_active:
-                retry_mutation = await run_blocking(
-                    db_executor,
-                    fenced_mark_job_queued_for_retry,
-                    job_id,
-                    lock_token,
-                    task_retry_count + 1,
-                    failure.error_code,
-                )
-                if not retry_mutation.applied:
-                    latest_job = await run_blocking(db_executor, get_sync_job, job_id) or job
-                    if latest_job.get('status') in TERMINAL_STATUSES:
-                        logger.error(
-                            'event=sync_transcription_job status=terminal_cleanup_retry job_status=%s '
-                            'exception_type=%s',
-                            latest_job.get('status'),
-                            type(e).__name__,
-                        )
-                        return JSONResponse(
-                            status_code=500,
-                            content={'status': 'terminal_cleanup_retry', 'job_status': latest_job.get('status')},
-                        )
-                    release_lock = False
-                    logger.warning('event=sync_transcription_job outcome=lease_lost stage=retry_reset')
-                    return JSONResponse(status_code=409, content={'status': 'locked'})
-            else:
-                retried = await run_blocking(
-                    db_executor,
-                    mark_job_queued_for_retry,
-                    job_id,
-                    task_retry_count + 1,
-                    failure.error_code,
-                )
-                if retried is None:
-                    logger.warning('event=sync_transcription_job outcome=retry_reset_missing_job')
-                    return JSONResponse(status_code=500, content={'status': 'retry'})
-            return JSONResponse(status_code=500, content={'status': 'retry'})
-
-        # A terminal failure is not proof that staging has a surviving copy.
-        # Cleanup verifies the completed ledger's byte-bound archive receipt.
-        await delete_staged_blobs_async(blob_paths, uid=uid, content_id=content_id, job_id=job_id)
-        if sync_lane == SyncLane.BACKFILL.value:
-            await run_blocking(db_executor, release_backfill_slot, uid, job_id)
-        return JSONResponse(status_code=200, content={'status': 'done'})
-    except (BackfillInputLimitExceeded, BackfillStoragePressure) as error:
-        # Defer capacity pressure without a terminal invalid-input result. Reset
-        # processing so the stale detector cannot fail it during task backoff.
-        if ledger_fence_active:
-            mutation = await run_blocking(
-                db_executor,
-                fenced_mark_job_queued_for_retry,
-                job_id,
-                lock_token,
-                task_retry_count + 1,
-                'sync_resource_limit',
-            )
-            queued = mutation.applied
-        else:
-            queued = await run_blocking(
-                db_executor, mark_job_queued_for_retry, job_id, task_retry_count + 1, 'sync_resource_limit'
-            )
-        if not queued:
-            release_lock = False
-            return JSONResponse(status_code=409, content={'status': 'locked'})
-        # 409, not 503: a fast 503 reads as target overload and slows the whole
-        # queue, and over-limit legacy input fails identically on every attempt.
-        logger.warning(
-            'event=sync_transcription_job outcome=deferred reason=%s',
-            'backfill_input_limit' if isinstance(error, BackfillInputLimitExceeded) else 'backfill_storage_pressure',
-        )
-        return JSONResponse(status_code=409, content={'status': 'locked'})
-    except SyncJobRunLeaseLost as error:
-        latest_job = await run_blocking(db_executor, get_sync_job, job_id)
-        if latest_job and latest_job.get('status') in TERMINAL_STATUSES:
-            # ``INVALID_STATE`` can race with a terminal transition after a
-            # worker's last check. Preserve the terminal result and retry only
-            # its exact-job cleanup on the next delivery.
-            logger.error(
-                'event=sync_transcription_job status=terminal_cleanup_retry job_status=%s exception_type=%s',
-                latest_job.get('status'),
-                type(error).__name__,
-            )
-            return JSONResponse(
-                status_code=500,
-                content={'status': 'terminal_cleanup_retry', 'job_status': latest_job.get('status')},
-            )
-        release_lock = False
-        logger.warning('event=sync_transcription_job outcome=lease_lost retry_material=preserved')
-        return JSONResponse(status_code=409, content={'status': 'locked'})
-    except asyncio.CancelledError:
-        # A Cloud Run/Tasks timeout may cancel this coordinator while an
-        # executor leaf is still mutating state. Preserve the token until TTL
-        # so a retry cannot run concurrently with that leaf.
-        release_lock = False
-        logger.warning('event=sync_transcription_job outcome=cancelled lock=preserved')
-        raise
-    finally:
-        if release_lock:
-            await run_blocking(db_executor, release_job_run_lock, job_id, lock_token)
+    legacy_dark.record_dark_ack(legacy_dark.LegacyDarkReason.LEGACY_RETIRED)
+    logger.warning('event=sync_transcription_job outcome=dropped reason=legacy_retired')
+    return JSONResponse(status_code=200, content={'status': 'dropped', 'reason': 'legacy_retired'})
 
 
 # A destructive operation (explicit memory deletion, retention cleanup) owns the
@@ -3816,7 +2242,7 @@ async def _handle_audio_merge_job(request: Request, task_retry_count: int):
     task_uid = payload.get('uid')
     if isinstance(task_uid, str) and await run_blocking(db_executor, account_deletion_blocks_user_work, task_uid):
         # Cloud Tasks retains the task; a restore can resume processing.
-        return JSONResponse(status_code=503, content={'status': 'account_pending_deletion'})
+        return JSONResponse(status_code=409, content={'status': 'account_pending_deletion'})
 
     # The v2 conversation-merge dispatch runs OUTSIDE the payload-parse guard so its
     # transient GCS/Firestore failures (during the doc read, artifact upload, or doc
@@ -4251,7 +2677,7 @@ async def _run_conversation_merge_job(payload: dict, task_retry_count: int):
 @router.post('/v2/cap-hold-recovery/sweep', include_in_schema=False)
 @read_origin('job:cap_hold_recovery')
 async def sweep_cap_hold_recovery(_retry_count: int = Depends(verify_cloud_tasks_oidc)):
-    return await cap_hold_redrive.sweep()
+    return await cap_hold_redrive.sweep_with_journal()
 
 
 @router.post('/v2/batch-census/run', include_in_schema=False)

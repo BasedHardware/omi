@@ -61,6 +61,11 @@ def load_manifest(path: Path = MANIFEST) -> Mapping[str, Any]:
                 raise ReconcileError(f"{env}/{job['name']}: lifecycle must be planned when specified")
             if not all(job.get(field) for field in ("region", "schedule", "time_zone", "attempt_deadline")):
                 raise ReconcileError(f"{env}/{job['name']}: missing schedule fields")
+            retry_count = _mapping(job.get("retry")).get("retry_count")
+            if retry_count is not None and (
+                isinstance(retry_count, bool) or not isinstance(retry_count, int) or not 0 <= retry_count <= 5
+            ):
+                raise ReconcileError(f"{env}/{job['name']}: retry_count must be an integer from 0 to 5")
             target = _mapping(job.get("target"))
             if (
                 target.get("type") != "http"
@@ -138,6 +143,10 @@ def desired_resource(session: Any, project: str, job: Mapping[str, Any]) -> dict
             "maxRetryDuration": retry["max_retry"],
             "minBackoffDuration": retry["min_backoff"],
         }
+        # Cloud Scheduler omits a zero retryCount from job resources; send it only
+        # when declared nonzero so the comparison matches the live resource.
+        if retry.get("retry_count"):
+            resource["retryConfig"]["retryCount"] = int(retry["retry_count"])
     return resource
 
 

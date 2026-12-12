@@ -64,7 +64,7 @@ func serve() int {
 	return 0
 }
 
-// run serves until ctx ends, then drains. Sockets and finalizations live under their own
+// run serves until ctx ends, then drains. Sockets live under their own
 // lifetime context, cancelled only after the drain, so SIGTERM never cuts work mid-call.
 func run(ctx context.Context, cfg config, s sinks, m *metrics, log *slog.Logger) error {
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -95,7 +95,7 @@ func serveUntil(ctx context.Context, srv *server, httpServer *http.Server, serve
 		return fmt.Errorf("pushd serve: %w", err)
 	case <-ctx.Done():
 	}
-	deadline := cfg.shutdownGrace + cfg.drainTimeout + cfg.finalizeTimeout + 15*time.Second
+	deadline := cfg.shutdownGrace + cfg.drainTimeout + 15*time.Second
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	drainErr := srv.shutdown(drain)

@@ -16343,7 +16343,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Nincs a listában? Kapcsold be, tartsd közel a telefonhoz, majd párosítsd új eszközként.';
+      'Az ezen a telefonon már beállított eszközök a fenti listában szerepelnek, és nem jelennek meg, amikor új eszközt párosítasz. Nincs a listában? Kapcsold be, tartsd a telefonod közelében, majd párosítsd.';
 
   @override
   String get voiceSetupTitle => 'Tanítsd meg Ominek a hangok felismerését';
@@ -17242,7 +17242,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get homeSampleConversationLine3 => 'Rendben. Péntek 10 óra szabad. Hívjon szerdáig, és megtartjuk.';
 
   @override
-  String get phoneOnlyDownloadAll => 'Download all';
+  String get phoneOnlyDownloadAll => 'Összes letöltése';
 
   @override
   String get captureCheckSttKey => 'API-kulcs ellenőrzése';
@@ -17252,4 +17252,132 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefon meleg, szünet';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Kérj még $days ingyenes napot. A próbaidőszakod most $date-ig tart.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Kérek még $days ingyenes napot';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Kész. Az ingyenes próbaidőszakod most $date-ig tart.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/hó az első évben';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/hó a következő évben';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Éves számlázás: $amount, időpont: $date, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Az előfizetésed éves lesz. Éves számlázás: $amount, időpont: $date, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Maradok $price/hó áron';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Kész. Terhelés: $amount, időpont: $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount terhelése: $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Ez $price/hó egy évig, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Az előfizetésed éves lesz. Ez $price/hó egy évig, utána évi $renewal. Ma semmit nem terhelünk.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Megtartom az előfizetésem';
+
+  @override
+  String get deviceCalendarTitle => 'Eszköznaptár';
+
+  @override
+  String get deviceCalendarConnectBody =>
+      'Szinkronizáld az eszköz naptárait a megbeszélés-jegyzetekhez és a csevegéshez.';
+
+  @override
+  String get deviceCalendarAccessOff => 'A naptárhoz való hozzáférés ki van kapcsolva. Kapcsold be a Beállításokban.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Nincs naptár ezen az eszközön.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Ezen az eszközön';
+
+  @override
+  String get deviceCalendarSynced => 'Naptár szinkronizálva';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Nincs ingyenes próbaidőszak';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, terhelés ma';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Ezt kapod az Omi Próval.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'A hanganyagod el van mentve ezen a telefonon. Az Omi továbbra is megpróbálja automatikusan feltölteni.';
+
+  @override
+  String get syncBackupChecking => 'Az Omi ellenőrzi, hogy a szerver megkapta-e az élőben rögzített összes hangot.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ez törli a felvétel összes $count hangfájlját.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ezen a telefonon megerősített átirat nélkül';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Felvételek áttekintése';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Elküldöd ${duration}nyi felvételt erről a telefonról az Ominak átirat készítéséhez? Ez felhőperceket használ fel.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Küldés a felhőbe';
+
+  @override
+  String get syncKeepOnPhone => 'Megtartás a telefonon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ezek a felvételek jelenleg nem érhetők el felhőbeli átirathoz. Kérlek, próbáld újra később.';
 }

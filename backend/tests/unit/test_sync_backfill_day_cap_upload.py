@@ -14,7 +14,7 @@ from tests.unit.test_sync_capture_time_skew import client, _default_skew, _filen
 from routers import sync as router
 from utils import backfill_hours_cap as day_cap
 from utils.batch_pipeline import admission
-from utils.sync import pipeline
+from utils.sync import legacy_segment_core as pipeline
 from utils.transcription_allowance import TranscriptionAllowance
 
 DAY = 86400

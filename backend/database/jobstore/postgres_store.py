@@ -361,6 +361,29 @@ class PostgresStore:
             ).fetchall()
         return [row[0] for row in rows]
 
+    def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
+        """``due`` with a cursor: ``(key, due value)`` oldest first, after ``after`` (SCA-7909)."""
+        if state not in _DUE_FIELDS:
+            raise ValueError('only recoverable states may be scanned')
+        bounded = max(1, min(limit, 100))
+        with self._read_conn() as conn:
+            psycopg_sql = sql()
+            column = psycopg_sql.Identifier(_DUE_FIELDS[state])  # a fixed column name, never caller text
+            if after is None:
+                query = psycopg_sql.SQL(
+                    'SELECT key, {} FROM jobs WHERE namespace = %s AND state = %s AND {} <= %s '
+                    'ORDER BY {}, key COLLATE "C" LIMIT %s'
+                ).format(column, column, column)
+                params = (self.namespace, state, now, bounded)
+            else:
+                query = psycopg_sql.SQL(
+                    'SELECT key, {} FROM jobs WHERE namespace = %s AND state = %s AND {} <= %s '
+                    'AND ({}, key COLLATE "C") > (%s, %s COLLATE "C") ORDER BY {}, key COLLATE "C" LIMIT %s'
+                ).format(column, column, column, column)
+                params = (self.namespace, state, now, after[0], after[1], bounded)
+            rows = conn.execute(query, params).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
     def protected_retries(self, now, limit, *, after=None):
         with self._read_conn() as conn:
             return [row[1] for row in self.protected_page_in(conn, 'retry', now, min(100, limit), after=after)]

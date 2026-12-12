@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"context"
 	"crypto/sha256"
 	"testing"
 	"time"
@@ -135,5 +136,36 @@ func assertPaidCalls(t *testing.T, s *Store, want int) {
 	err := s.pool.QueryRow(t.Context(), "SELECT paid_calls,speech_seconds FROM owner_usage WHERE uid='owner'").Scan(&calls, &seconds)
 	if err != nil || calls != want || seconds != 0 {
 		t.Fatalf("paid usage = %d calls and %v seconds, %v", calls, seconds, err)
+	}
+}
+
+func TestClaimSkipsLockedSession(t *testing.T) {
+	s, q := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		addComputeChunk(t, s, sc.Admitting(), 100, session.GPU)
+		addComputeChunk(t, s, sc.Admitting(), 3000, session.GPU)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, beginErr := s.pool.Begin(ctx)
+	if beginErr != nil {
+		t.Fatal(beginErr)
+	}
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	var locked float64
+	if err := tx.QueryRow(ctx, "SELECT capture_start_s FROM session_chunks ORDER BY received_at,chunk_key LIMIT 1 FOR UPDATE").Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := s.Claim(ctx, session.GPU, 1, 10, time.Minute)
+	if err != nil || len(claims) != 1 || claims[0].Chunk.CaptureStart == locked {
+		t.Fatalf("expected one claim from the unlocked session, got %+v, %v", claims, err)
 	}
 }

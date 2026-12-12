@@ -1,4 +1,10 @@
-"""Read-only pod/abandon proof plus opt-in server-observed token leases."""
+"""Read-only pod/abandon proof plus opt-in server-observed token leases.
+
+Contract 2 (pushd custody C0, SCA-8610): a token names its producer engine (absent means
+``pusher``), and a proof releases a pushd token by pod absence only when the reader that
+built the proof's query recorded that it covered pushd pods. File, legacy and hand-built
+proofs cover ``pusher`` only, so they always hold pushd tokens.
+"""
 
 from datetime import datetime
 import hashlib
@@ -10,6 +16,45 @@ from config.record_audio import PRODUCER_START_MARGIN_SECONDS
 from config import record_seal_rules as lease
 
 NAMESPACE = 'prod-omi-backend'
+# Raised only together with the admission probe's expected table (.github/scripts).
+PRODUCER_PROOF_CONTRACT = 2
+POD_ENGINE_LABEL = 'app.kubernetes.io/name'
+# Ordered: the selector lists engines in this order.
+PRODUCER_ENGINES = ('pusher', 'pushd')
+DEFAULT_COVERAGE = frozenset({'pusher'})
+DUAL_COVERAGE = frozenset(PRODUCER_ENGINES)
+
+
+class _ReaderCoverage(frozenset):
+    """Engines the reader's own query covered. Only ``parse_queried_pod_proof`` makes one."""
+
+
+def producer_proof_coverage(value=None):
+    """``RECORD_PRODUCER_PROOF_COVERAGE``: absent or ``pusher`` is today's query; ``pusher,pushd`` is dual.
+
+    Any other value raises, so a typo never widens or narrows the proof silently.
+    """
+    if value is None:
+        value = lease.producer_proof_coverage_value()
+    engines = frozenset(part.strip() for part in value.split(',') if part.strip()) or DEFAULT_COVERAGE
+    if engines not in (DEFAULT_COVERAGE, DUAL_COVERAGE):
+        raise ValueError('record producer proof coverage must be "pusher" or "pusher,pushd"')
+    return engines
+
+
+def pod_selector(coverage):
+    """The label selector a reader with this coverage must query, in one LIST."""
+    if coverage == DEFAULT_COVERAGE:
+        return f'{POD_ENGINE_LABEL}=pusher'
+    if coverage == DUAL_COVERAGE:
+        return f'{POD_ENGINE_LABEL} in ({",".join(PRODUCER_ENGINES)})'
+    raise ValueError('unsupported producer proof coverage')
+
+
+def proof_coverage(proof):
+    """Engines a proof may release by pod absence. Only a reader-built proof covers pushd."""
+    coverage = proof.get('coverage') if isinstance(proof, dict) else None
+    return coverage if type(coverage) is _ReaderCoverage else DEFAULT_COVERAGE
 
 
 def _timestamp(value):
@@ -24,7 +69,22 @@ def load_pusher_pod_proof(path, captured_at):
 
 
 def parse_pusher_pod_proof(payload, captured_at):
-    """Shared file/API parser; callers never need to persist cluster inventory."""
+    """File/legacy parser: pusher pods only, and the proof covers ``pusher`` only."""
+    return _parse_pod_proof(payload, captured_at, DEFAULT_COVERAGE)
+
+
+def parse_queried_pod_proof(payload, captured_at, coverage):
+    """Parse the LIST a reader made with ``pod_selector(coverage)``, recording that coverage."""
+    proof = _parse_pod_proof(payload, captured_at, coverage)
+    proof['coverage'] = _ReaderCoverage(coverage)
+    return proof
+
+
+def _parse_pod_proof(payload, captured_at, coverage):
+    """Shared parser; callers never need to persist cluster inventory."""
+    labels = frozenset(coverage)
+    if labels not in (DEFAULT_COVERAGE, DUAL_COVERAGE):
+        raise ValueError('unsupported producer proof coverage')
     raw = json.loads(payload)
     captured = _timestamp(captured_at)
     if not math.isfinite(captured) or not 0 <= time.time() - captured <= 300:
@@ -45,10 +105,10 @@ def parse_pusher_pod_proof(payload, captured_at):
             metadata.get('namespace') != NAMESPACE
             or not isinstance(name, str)
             or not name
-            or (metadata.get('labels') or {}).get('app.kubernetes.io/name') != 'pusher'
+            or (metadata.get('labels') or {}).get(POD_ENGINE_LABEL) not in labels
             or name in pods
         ):
-            raise ValueError('scoped pusher pod list required')
+            raise ValueError('scoped producer pod list required')
         statuses = (item.get('status') or {}).get('containerStatuses') or []
         starts = []
         for status in statuses:
@@ -90,6 +150,10 @@ def producer_tokens_dead(tokens, proof, *, producers_stopped=False, uid=None, ro
                 return False
             continue  # Explicit operator fallback for pre-identity tokens only.
         if not isinstance(value, dict):
+            return False
+        # Absent means a Python pusher token. An engine outside the allow-list is never dead.
+        engine = value.get('producer_engine', 'pusher')
+        if engine not in PRODUCER_ENGINES:
             return False
         pod, started = value.get('pod'), value.get('process_started_at')
         if (
@@ -142,6 +206,8 @@ def producer_tokens_dead(tokens, proof, *, producers_stopped=False, uid=None, ro
             or started + PRODUCER_START_MARGIN_SECONDS > proof['captured_at']
         ):
             return False
+        if engine not in proof_coverage(proof):
+            return False  # This proof's query never listed this engine's pods: absence proves nothing.
         if pod not in proof['pods']:
             continue
         current_start = proof['pods'][pod]

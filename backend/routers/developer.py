@@ -786,13 +786,13 @@ def update_memory(
         )
 
     memory_service = MemoryService(db_client=db)
+    if request.visibility is not None and request.visibility not in ['public', 'private']:
+        raise HTTPException(status_code=422, detail="visibility must be 'public' or 'private'")
     if request.content is not None:
         if not request.content.strip():
             raise HTTPException(status_code=422, detail="content must not be empty")
         memory_service.update_content(uid, memory_id, request.content.strip())
     if request.visibility is not None:
-        if request.visibility not in ['public', 'private']:
-            raise HTTPException(status_code=422, detail="visibility must be 'public' or 'private'")
         try:
             memory_service.update_visibility(uid, memory_id, request.visibility)
         except CanonicalVisibilityRetryError as exc:

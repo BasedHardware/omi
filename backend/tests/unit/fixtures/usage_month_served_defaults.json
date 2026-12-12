@@ -204,22 +204,9 @@
         "category": "rollout",
         "value": "60"
       },
-      "all_levers_sha256": "a8a57fb0c7d22dac318b78aec9cdbe091fdf92212d25e6be8a9d2b30db3f5d32",
+      "all_levers_sha256": "070755bb8838281cf8b5970e18045531595d901ae628f4d996c3ae8e71c1805d",
       "usage_month_cache": 100,
       "usage_month_total": 100
-    },
-    "/environments/prod/cloud_run/services/backend-projection-pump/env": {
-      "all_levers_sha256": "a8a57fb0c7d22dac318b78aec9cdbe091fdf92212d25e6be8a9d2b30db3f5d32",
-      "usage_month_cache": 100,
-      "usage_month_total": 100,
-      "FSR_USAGE_MONTH_TOTAL_EPOCH": {
-        "value": "c2fs_20261026_r1",
-        "category": "rollout"
-      },
-      "FSR_USAGE_MONTH_TTL_SECONDS": {
-        "value": "60",
-        "category": "rollout"
-      }
     },
     "/environments/prod/cloud_run/services/backend-sync-backfill/env": {
       "FSR_USAGE_MONTH_TOTAL_EPOCH": {
@@ -230,7 +217,7 @@
         "category": "rollout",
         "value": "60"
       },
-      "all_levers_sha256": "6051dc6ba876f7c2aa36a1af835720aa726ea2c9226def0549549139b83aa46e",
+      "all_levers_sha256": "a1492daa08d1fd804c75552c3ed4ca3420d635a702a732b1b1d05b82c51fb9b1",
       "usage_month_cache": 0,
       "usage_month_total": 0
     },
@@ -243,7 +230,7 @@
         "category": "rollout",
         "value": "60"
       },
-      "all_levers_sha256": "751e03293a7198b3b7cec04c6c9164be736875697bf18b27824fd392b3c79cb9",
+      "all_levers_sha256": "52a61324c78139d523e9f8670d8262409d0f429b785774aff3405ebfb09733c5",
       "usage_month_cache": 100,
       "usage_month_total": 100
     },
@@ -256,7 +243,7 @@
         "category": "rollout",
         "value": "60"
       },
-      "all_levers_sha256": "a8a57fb0c7d22dac318b78aec9cdbe091fdf92212d25e6be8a9d2b30db3f5d32",
+      "all_levers_sha256": "070755bb8838281cf8b5970e18045531595d901ae628f4d996c3ae8e71c1805d",
       "usage_month_cache": 100,
       "usage_month_total": 100
     },
@@ -282,7 +269,7 @@
         "category": "rollout",
         "value": "60"
       },
-      "all_levers_sha256": "b23c49e2c7e98e028ef12eb3321a57cda73ddd65b776125affacc61eadca9ed6",
+      "all_levers_sha256": "3dddaf1e93885fe83d2900aa08d387a0aa20652f9b83b231d01e15e1000e4644",
       "usage_month_cache": 0,
       "usage_month_total": 0
     },
@@ -451,7 +438,7 @@
         "category": "rollout",
         "value": "c2fs_20261026_r1"
       },
-      "all_levers_sha256": "a8a57fb0c7d22dac318b78aec9cdbe091fdf92212d25e6be8a9d2b30db3f5d32",
+      "all_levers_sha256": "070755bb8838281cf8b5970e18045531595d901ae628f4d996c3ae8e71c1805d",
       "usage_month_cache": 100,
       "usage_month_total": 100
     },
@@ -460,7 +447,7 @@
         "category": "rollout",
         "value": "c2fs_20261026_r1"
       },
-      "all_levers_sha256": "6051dc6ba876f7c2aa36a1af835720aa726ea2c9226def0549549139b83aa46e",
+      "all_levers_sha256": "a1492daa08d1fd804c75552c3ed4ca3420d635a702a732b1b1d05b82c51fb9b1",
       "usage_month_cache": 0,
       "usage_month_total": 0
     },
@@ -469,7 +456,7 @@
         "category": "rollout",
         "value": "c2fs_20261026_r1"
       },
-      "all_levers_sha256": "751e03293a7198b3b7cec04c6c9164be736875697bf18b27824fd392b3c79cb9",
+      "all_levers_sha256": "52a61324c78139d523e9f8670d8262409d0f429b785774aff3405ebfb09733c5",
       "usage_month_cache": 100,
       "usage_month_total": 100
     },
@@ -478,18 +465,9 @@
         "category": "rollout",
         "value": "c2fs_20261026_r1"
       },
-      "all_levers_sha256": "a8a57fb0c7d22dac318b78aec9cdbe091fdf92212d25e6be8a9d2b30db3f5d32",
+      "all_levers_sha256": "070755bb8838281cf8b5970e18045531595d901ae628f4d996c3ae8e71c1805d",
       "usage_month_cache": 100,
       "usage_month_total": 100
-    },
-    "/overlay/gke/backend-listen/env": {
-      "FSR_USAGE_MONTH_TOTAL_EPOCH": {
-        "category": "rollout",
-        "value": "c2fs_20261026_r1"
-      },
-      "all_levers_sha256": "b23c49e2c7e98e028ef12eb3321a57cda73ddd65b776125affacc61eadca9ed6",
-      "usage_month_cache": 0,
-      "usage_month_total": 0
     }
   }
 }
