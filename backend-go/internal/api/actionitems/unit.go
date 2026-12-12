@@ -2,7 +2,7 @@
 // backend/routers/action_items.py. It decodes, decides with the pure rules in its rules
 // package, and reaches Firestore, Redis and the queue only through the ports in ports.go.
 // The behaviour it reproduces, where it departs and why are in
-// docs/ports/action-items/DESIGN.md.
+// docs/ports/actionitems/DESIGN.md.
 package actionitems
 
 import (
@@ -86,18 +86,22 @@ func user(maxBody int64, headers ...string) apix.Policy {
 	return apix.Policy{Effect: apix.EffectMutation,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
 		Headers: headers,
 	}
 }
 
 func (u unit) routes() []apix.Route {
-	listPolicy := user(apix.BodyNone, "User-Agent", "If-None-Match")
+	read := user(apix.BodyNone)
+	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
+	listPolicy := read
+	listPolicy.Headers = []string{"User-Agent", "If-None-Match"}
+	listPolicy.Effect = apix.EffectReadWithCache
 	// backend/utils/rate_limit_config.py:196; the limiter fails open as Python's does.
 	listPolicy.RateLimit = apix.RateLimit{
 		Name: "action_items:list", Subject: apix.SubjectUID, Max: 12, Window: time.Minute, Outage: apix.OutageAllow,
 	}
-	countPolicy := user(apix.BodyNone)
+	countPolicy := read
 	countPolicy.DataDomain = apix.DomainConversations // backend/route_policy_manifest.yaml
 	public := apix.Policy{Effect: apix.EffectPureRead,
 		Auth: []apix.AuthClass{apix.AuthNone}, Deletion: apix.GateNone, RateLimit: apix.NoRateLimit(),
@@ -110,7 +114,7 @@ func (u unit) routes() []apix.Route {
 	return []apix.Route{
 		{Method: "PATCH", Pattern: "/v1/action-items/batch", Policy: user(bodyBatch),
 			Handle: apix.Typed(body(rules.ParseReorder), u.reorder, receipt)},
-		{Method: "GET", Pattern: "/v1/action-items/pending-sync", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/pending-sync", Policy: read,
 			Handle: apix.Typed(noInput, u.pendingSync, json200)},
 		{Method: "PATCH", Pattern: "/v1/action-items/sync-batch", Policy: user(bodyBatch),
 			Handle: apix.Typed(body(rules.ParseSync), u.syncBatch, receipt)},
@@ -118,11 +122,11 @@ func (u unit) routes() []apix.Route {
 			Handle: apix.Typed(decodeCreate, u.create, json200)},
 		{Method: "GET", Pattern: "/v1/action-items", Policy: listPolicy,
 			Handle: apix.Typed(decodeList, u.list, output)},
-		{Method: "GET", Pattern: "/v1/action-items/search", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/search", Policy: read,
 			Handle: apix.Typed(decodeSearch, u.search, json200)},
-		{Method: "GET", Pattern: "/v1/action-items/ids", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/ids", Policy: read,
 			Handle: apix.Typed(decodeIDs, u.ids, output)},
-		{Method: "GET", Pattern: "/v1/action-items/{action_item_id}", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/action-items/{action_item_id}", Policy: read,
 			Handle: apix.Typed(item, u.get, output)},
 		{Method: "PATCH", Pattern: "/v1/action-items/{action_item_id}", Policy: user(bodyItem),
 			Handle: apix.Typed(decodeUpdate, u.update, json200)},
@@ -132,7 +136,7 @@ func (u unit) routes() []apix.Route {
 			Handle: apix.Typed(item, u.remove, noContent)},
 		{Method: "POST", Pattern: "/v1/action-items/batch-delete", Policy: user(bodyBatch),
 			Handle: apix.Typed(body(rules.ParseDeleteIDs), u.removeMany, json200)},
-		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items", Policy: user(apix.BodyNone),
+		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items", Policy: read,
 			Handle: apix.Typed(conversation, u.conversationItems, json200)},
 		{Method: "GET", Pattern: "/v1/conversations/{conversation_id}/action-items/count", Policy: countPolicy,
 			Handle: apix.Typed(conversation, u.conversationCount, json200)},

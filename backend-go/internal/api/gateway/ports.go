@@ -69,8 +69,6 @@ type Config struct {
 	ServiceToken string
 	// AllowedCallers is the parsed LLM_GATEWAY_ALLOWED_CALLERS.
 	AllowedCallers []string
-	// MetricsSecret guards GET /metrics; empty refuses every scrape.
-	MetricsSecret string
 	// KeyedEnabled is the idempotency kill switch; KeyedEnvironment is dev, prod or local.
 	KeyedEnabled     bool
 	KeyedEnvironment string

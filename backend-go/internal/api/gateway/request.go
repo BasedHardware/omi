@@ -83,7 +83,7 @@ func (u *unit) verify(in apix.Input, _ time.Time) (apix.Principal, *apix.Error) 
 	if refused := denied(denial); refused != nil {
 		return apix.Principal{}, refused
 	}
-	if u.cfg.RejectForwardedKeys && u.credentials(in).Mode == BYOK {
+	if u.cfg.RejectForwardedKeys && u.hasForwardedKey(in) {
 		return apix.Principal{}, &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "forwarded provider keys are unavailable"}
 	}
 	return apix.Principal{Class: apix.AuthSignedToken, Tenant: caller.UserUID, RateKey: caller.Name}, nil
@@ -109,6 +109,19 @@ func denied(denial rules.Denial) *apix.Error {
 		return &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "service caller is not allowed"}
 	}
 	return &apix.Error{Status: 403, Reason: apix.ReasonForbidden, Detail: "invalid service caller"}
+}
+
+func (u *unit) hasForwardedKey(in apix.Input) bool {
+	if in.HeaderNames == nil {
+		return u.credentials(in).Mode == BYOK
+	}
+	for _, name := range in.HeaderNames() {
+		name = strings.ToLower(name)
+		if strings.HasPrefix(name, "x-omi-byok-") && strings.HasSuffix(name, "-key") {
+			return true
+		}
+	}
+	return false
 }
 
 // credentials reads the forwarded provider keys of the configured providers.

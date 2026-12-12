@@ -149,6 +149,9 @@ retention applies (ruling David 2026-11-29):
   play, and then only for rows the age rule keeps. Deletes run in one batch: one reference census,
   concurrent batches of 32 with a yield between them, one list rebuild and one index save. 20k rows
   take a few seconds of file I/O (`local_audio_retention_test`).
+- **Uploads with speech and no recovered text** keep their synced phone audio for 60 days after
+  server confirmation under either age policy. A positive job verdict protects all member WALs.
+  Under the recent-audio cap or low disk, those copies are evicted after other eligible copies.
 - **Playback copies** age out after 7 days under every policy, "Always" and the kill switch
   included. A copy whose file is missing is dropped at the next sweep.
 

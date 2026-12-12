@@ -1,11 +1,13 @@
 package apix
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -15,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -147,6 +150,9 @@ func (x *exchange) run(request context.Context) {
 	x.connectionDeadline(ctx, writeGrace)
 
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	if refusal == nil && policy.JSONBody {
+		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
+	}
 	if refusal == nil {
 		refusal = x.admit(ctx, body)
 	}
@@ -253,7 +259,7 @@ func (x *exchange) serve(request context.Context, out Output) {
 		reason = ReasonAdminImpersonation
 	}
 	undeclared := false
-	if out.Reason != "" && reason != ReasonAdminImpersonation {
+	if out.Reason != "" && out.Reason != ReasonOK && reason != ReasonAdminImpersonation {
 		reason = out.Reason
 		if !x.m.reasons[reason] {
 			reason, undeclared = ReasonUnknown, true
@@ -387,4 +393,38 @@ func newRequestID() string {
 // unixSeconds is t as Python's time.time() reports it: whole seconds plus the fraction.
 func unixSeconds(t time.Time) float64 {
 	return float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second)
+}
+
+// FastAPI parses nonempty JSON before solve_dependencies. Missing bodies,
+// other media types and schema errors are validated after admission.
+func checkJSON(contentType string, body []byte) *reply {
+	if len(body) == 0 {
+		return nil
+	}
+	if contentType != "" {
+		media, _, _ := strings.Cut(contentType, ";")
+		main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
+		if main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
+			return nil
+		}
+	}
+	// Starlette passes bytes to json.loads, which strips a leading UTF-8 BOM.
+	body = bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})
+	if !utf8.Valid(body) {
+		r := fromError(&Error{Status: 400, Reason: ReasonBadJSON, Detail: "There was an error parsing the body"}, nil)
+		return &r
+	}
+	if json.Valid(body) {
+		return nil
+	}
+	// FastAPI uses zero-based character positions. Go counts bytes through
+	// the offending byte, except at EOF where the position is already past it.
+	var raw json.RawMessage
+	err := json.Unmarshal(body, &raw)
+	offset := int64(len(body))
+	if syntax, ok := errors.AsType[*json.SyntaxError](err); ok && syntax.Error() != "unexpected end of JSON input" {
+		offset = syntax.Offset - 1
+	}
+	r := fromError(BadJSON(int64(utf8.RuneCount(body[:offset]))), nil)
+	return &r
 }

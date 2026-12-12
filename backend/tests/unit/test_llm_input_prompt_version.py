@@ -104,6 +104,8 @@ PINNED: dict[str, dict[str, str]] = {
         # data policy excludes (utils/llm/conversation_processing.py). That only replaces a call that previously
         # raised, so successful inputs keep identical prompt text and output and notes-16 checkpoints stay reusable.
         'notes-16': '9ec480ff8ceea21d0aaba1b369e41ff4e97073b682d05e78bb4e7a62b1eac528',
+        # notes-17 applies normalized output-language instructions to every notes writer.
+        'notes-17': '08e244304c77edd20aaf10b89e67af5e0bb7e4a0564e8539097c3365bb96336f',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

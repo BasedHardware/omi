@@ -12,7 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -358,7 +358,7 @@ func TestSearchAndIDsReadThroughTheStore(t *testing.T) {
 	}
 }
 
-func TestSharingStoresALinkAndAnAcceptNeedsTheGrantRead(t *testing.T) {
+func TestSharePreviewAndRecipientAcceptance(t *testing.T) {
 	t.Parallel()
 	a := serve(t, options{})
 	a.seed(t, "t1", map[string]any{"description": "Shared task"})
@@ -382,17 +382,29 @@ func TestSharingStoresALinkAndAnAcceptNeedsTheGrantRead(t *testing.T) {
 	if own := a.refused(t, a.call, "POST /v1/action-items/accept", accept); own.Status != 400 || own.Detail != "Cannot accept your own shared tasks" {
 		t.Errorf("accepting your own share = %v %v", own, own.Detail)
 	}
-	recipient := apitest.CallForTest(t, a.uid+"-recipient")
+	recipient := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: a.uid + "-recipient"}, Unit: "action-items", Method: "POST", Pattern: "/v1/action-items/accept"})
 	preview := request{path: map[string]string{"token": token}}
-	for route, r := range map[string]request{"GET /v1/action-items/shared/{token}": preview, "POST /v1/action-items/accept": accept} {
-		// docstore refuses a read of another tenant's rows; until it offers a grant read the
-		// two routes that need the sharer's rows say so instead of answering with nothing.
-		if blocked := a.refused(t, recipient, route, r); blocked.Status != 503 || blocked.Reason != actionitems.ReasonShareReadUnavailable {
-			t.Errorf("%s = %v", route, blocked)
-		}
+	public := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}, Unit: "action-items", Method: "GET", Pattern: "/v1/action-items/shared/{token}"})
+	out, err := a.do(t, public, "GET /v1/action-items/shared/{token}", preview)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if first, err := a.store.AcceptShare(t.Context(), recipient, token); err != nil || !first {
-		t.Errorf("a refused accept consumed the recipient's acceptance: first %v err %v", first, err)
+	body := decoded(t, out)
+	tasks := cast[[]any](body["tasks"])
+	if body["sender_name"] != "Sam" || len(tasks) != 1 || cast[map[string]any](tasks[0])["description"] != "Shared task" {
+		t.Fatalf("preview = %v", body)
+	}
+	out, err = a.do(t, recipient, "POST /v1/action-items/accept", accept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := texts(decoded(t, out)["created"])
+	rows, err := a.store.GetMany(t.Context(), recipient, ids)
+	if err != nil || len(rows) != 1 || rows[0]["description"] != "Shared task" {
+		t.Fatalf("recipient rows %v err %v", rows, err)
+	}
+	if again := a.refused(t, recipient, "POST /v1/action-items/accept", accept); again.Status != 409 {
+		t.Errorf("second accept = %v", again)
 	}
 	unknown := request{path: map[string]string{"token": "no-such-token"}, body: `{"token":"no-such-token"}`}
 	for _, route := range []string{"GET /v1/action-items/shared/{token}", "POST /v1/action-items/accept"} {

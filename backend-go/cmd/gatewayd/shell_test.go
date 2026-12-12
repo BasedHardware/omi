@@ -137,6 +137,9 @@ func front(t *testing.T, unit apix.Unit) http.Handler {
 		case err != nil:
 			writeError(t, w, &apix.Error{Status: 500, Reason: apix.ReasonUnknown, Detail: "Internal Server Error"})
 		default:
+			if out.Reason == "" {
+				t.Errorf("%s %s missing output reason", route.Method, route.Pattern)
+			}
 			write(t, w, out.Status, out.Header, out.Body)
 		}
 	})

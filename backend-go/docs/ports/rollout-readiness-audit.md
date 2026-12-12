@@ -1,29 +1,57 @@
-# Five-binary rollout readiness
+# Go rollout readiness
 
 **Hold a uniform Cloud Run service rollout.** Use the worker and relay charts with the
 budget checks below, put a private proxy in front of the API, keep the gateway off live
 traffic, and schedule maintenance as a job.
 
-Paths start at `backend-go/`. Worker and relay use main `c0e42f22ada2` plus this patch.
-API, gateway and maintenance citations use `2021762329d8`, `d05f8448e23a` and
-`2e802b51ebfd` respectively. The maintenance branch was gone at fetch time. Its pinned
-commit is in main and its command tree is unchanged. No staged code was merged.
-Shared API paths below abbreviate `internal/platform/apix/` as `apix/`.
+Paths start at `backend-go/`. The probe inventory below covers current commands.
+The detailed review focuses on workerd, listend, apid, gatewayd and maintd.
+Historical API, gateway and maintenance references use `2021762329d8`,
+`d05f8448e23a` and `2e802b51ebfd`. Shared API paths abbreviate
+`internal/platform/apix/` as `apix/`.
+
+## F1. Scope
+
+`pushd` serves push WebSockets and `batchshadowd serve` runs the batch shadow
+worker. Both have their own deployment and drain contracts. Their probe paths
+are inventoried here, but neither is approved for rollout by this review.
+Comparison tools, replay and the conformance server are outside the five targets.
+
+## F2. Native build
+
+Build production listend with `CGO_ENABLED=1` and `-tags libopus,silero` using
+`Dockerfile.listend` and its pinned libopus and ONNX Runtime libraries.
+The portable CGO-disabled check only exercises the fallback build.
+Run `make test-listend-native` with the native libraries before promotion.
+
+## F3. GET probe matrix
+
+A dash means the binary does not register that probe. Use the exact paths
+below. A successful dependency check alone cannot establish liveness during drain.
+
+| Binary | Liveness | Readiness | Listener or behavior |
+| --- | --- | --- | --- |
+| apid | /healthz | /readyz | Batch ops :9090. The candidatescontrol demo serves both on the API listener and checks the deletion marker for readiness. |
+| apiddiff | — | — | Local comparison CLI |
+| batchcompare | — | — | Offline comparison CLI |
+| batchreplayd | — | — | Replay protocol only |
+| batchshadowd | /health | /ready | Serve mode checks startup, dependencies and shutdown |
+| gatewayd | /healthz | /readyz | Ops :9091. Proof configuration has no registered dependency checks. |
+| jobd | /healthz (store ping) | — | A store failure also fails this check. No separate process probe. |
+| listend | /healthz | /readyz | :8080. /livez aliases liveness. Drain keeps liveness at 200 and flips readiness to 503. |
+| maintd | — | — | One-shot maintenance job |
+| pushd | /health | /ready | Readiness fails during drain |
+| workerd | /healthz | /readyz | :8080. /health and /ready are aliases. Readiness checks the queue and shutdown. |
 
 ## Release matrix
 
-GET probes return 200 when healthy. Readiness returns 503 on drain or failed registered
-checks. Metrics return 200 on successful collection. JSON means stderr slog
-`time,level,msg`. All five handle SIGINT and SIGTERM. Service exit 0 means clean drain,
-1 means startup/configuration or propagated runtime failure. Budgets exclude finalizers.
-
-| Binary | Live and ready | Scrape | Logs | Drain and exit | Image and testing dependency |
-| --- | --- | --- | --- | --- | --- |
-| workerd | :8080 /healthz or /health, /readyz or /ready | :9090 /metrics | JSON plus default slog | 25s workers + up to 3s refund + 25s join, 0/1 | Dockerfile, static, testing yes |
-| listend | :8080 /livez, /readyz or /healthz | same :8080 /metrics | default text | 80s then 8s HTTP overlapping <30s WS jitter, session wait, 0/1 | Dockerfile.listend, native CGO, testing no |
-| apid batch | 127.0.0.1:8080 API, 127.0.0.1:9090 /healthz and /readyz | :9090 /metrics, also edge API route below | JSON + request_id, address on stdout | 0s delay + 10s API + 2s ops, 0/1 | Dockerfile.apid, static, testing no |
-| gatewayd | 127.0.0.1:8081 API, 127.0.0.1:9091 /healthz and /readyz | :9091 /metrics | JSON + request_id | 5s delay + 30s API + 2s ops, 0/1 | absent, testing no |
-| maintd messaging-cleanup | one-shot, no HTTP | none, terminal log counts | JSON, text usage | 540s run + 10s drain then Stop, 0 success, 1 failure, 2 usage | absent, testing yes |
+| Target | Scrape | Logs | Drain and exit | Image |
+| --- | --- | --- | --- | --- |
+| workerd | :9090 /metrics | JSON plus default slog | 25s workers + up to 3s refund + 25s join, 0/1 | Dockerfile, static |
+| listend | :8080 /metrics | JSON with severity and message | 80s then 8s HTTP overlapping <30s WS jitter, session wait, 0/1 | Dockerfile.listend, native CGO |
+| apid batch | :9090 /metrics, also edge API route below | JSON + request_id, address on stdout | 0s delay + 10s API + 2s ops, 0/1 | Dockerfile.apid, static |
+| gatewayd | :9091 /metrics | JSON + request_id | 5s delay + 30s API + 2s ops, 0/1 | absent |
+| maintd messaging-cleanup | none, terminal log counts | JSON, text usage | 540s run + 10s drain then Stop, 0 success, 1 failure, 2 usage | absent |
 
 ## P0 before first prod traffic
 
@@ -45,10 +73,11 @@ checks. Metrics return 200 on successful collection. JSON means stderr slog
 - **Protect the relay scrape before routing ingress.** `cmd/listend/main.go:48-62`
   serves unauthenticated metrics on the WS listener, without a scrape concurrency cap.
   Allowlist WS routes at ingress and keep the chart scraper internal
-  (`deploy/listend/templates/listend.yaml:26-30,95`). Never use /healthz for relay
-  liveness. It deliberately fails during drain (`cmd/listend/server.go:62-68`).
-- **Size termination before deploying.** Cloud Run's 10s SIGTERM window cannot cover
-  any full service budget above. Use GKE with measured headroom or implement a shorter
+  (`deploy/listend/templates/listend.yaml:26-30,95`). Use /healthz for liveness
+  and /readyz for readiness.
+- **Size termination before deploying.** Cloud Run sends SIGTERM and allows 10s before SIGKILL.
+  Every Go unit deployed there must finish its entire drain, including finalizers,
+  within 10s. The service defaults above exceed that window. Use GKE with measured headroom or implement a shorter
   platform-specific total deadline including cleanup. Do not count preStop twice.
   - Worker chart gives 35s with SHUTDOWN_SECONDS=25
     (`deploy/workerd/templates/deployment.yaml:21,64,118-127`). The two separate
@@ -75,8 +104,7 @@ checks. Metrics return 200 on successful collection. JSON means stderr slog
 ### Probes, failure handling and shutdown
 
 - **Fixed here.** Worker GET aliases share the original handlers
-  (`cmd/workerd/http.go:16-41`). Relay GET /readyz shares the original readiness
-  state (`cmd/listend/main.go:54-63`). Existing chart paths still work. Both pinned
+  (`cmd/workerd/http.go:16-41`). The relay chart uses the split probes in F3. Both pinned
   API shells could answer 200 if a dependency finished after drain started.
   Pick up main's second drain check in `apix/server.go:202-225` before shipping.
 - **Worker readiness covers the queue only.** `cmd/workerd/main.go:22-64,78-136`
@@ -121,9 +149,9 @@ checks. Metrics return 200 on successful collection. JSON means stderr slog
   `cmd/apid/main.go:32-39,147-150`, `cmd/gatewayd/main.go:35-42` and
   `cmd/maintd/main.go:60-86` emit JSON without Cloud Logging's message, severity
   or logging.googleapis.com/trace. Map msg to message and level to severity
-  (WARN to WARNING), preserve time and original fields. Parse relay default text
-  (`cmd/listend/main.go:28-35`) and worker global slog
-  (`cmd/workerd/finalization_runtime.go:290`) until both use a tested JSON default.
+  (WARN to WARNING), preserve time and original fields. Listend already emits these JSON keys
+  on stderr. Parse worker global slog separately
+  (`cmd/workerd/finalization_runtime.go:290`).
   Filter CLI stdout/usage separately. No common request ID outside apix.
 - **Bound log fields.** Pinned shells pass unmatched request methods through
   `apix/pipeline.go:80,108`. This patch maps unknown methods to other in
@@ -169,14 +197,9 @@ checks. Metrics return 200 on successful collection. JSON means stderr slog
   Pinned apid Redis Close tolerates serial repeats but races concurrent callers
   (`internal/platform/redisx/redisx.go:107-122`). Retain main's pool lock at
   `internal/platform/redisx/redisx.go:111-121` when integrating.
-- All five built with CGO_ENABLED=0. Exact `go list -deps` match for testing only
-  in worker and maintenance via `internal/queue/guard.go:10,101,110`. Review test
-  helper isolation with queue owners while preserving testing.TB restrictions.
-  Import presence alone does not prove test code survives linking. Worker and API
-  static images use UID/GID 65532 (`Dockerfile:9-24`, `Dockerfile.apid:9-16`).
-  Relay requires CGO=1, libopus and Silero tags for production, UID/GID 65532
-  (`Dockerfile.listend:25-42`, repository-root build context). Tagged dependency
-  listing also excludes testing. Run native image smoke tests before promotion.
+- Verify that `go list -deps ./cmd/... | grep -x testing` prints nothing.
+  Worker and API static images use UID/GID 65532 (`Dockerfile`, `Dockerfile.apid`).
+  Build the relay from repository root as described in F2 and smoke-test the native image.
 - Empty-environment executions confirmed service exit 1, maintenance usage 2 and
   maintenance configuration 1. Race tests cover the changed packages. Image builds,
   live cloud termination, production IAM and end-to-end log ingestion remain unverified.

@@ -80,7 +80,7 @@ func (u *unit) service(method, pattern string, maxBody int64, timeout apix.Timeo
 }
 
 func (u *unit) health(context.Context, apix.Call, apix.Input) (apix.Output, error) {
-	return apix.Output{Status: 200, Body: Body(`{"status":"healthy"}`)}, nil
+	return apix.Output{Reason: apix.ReasonOK, Status: 200, Body: Body(`{"status":"healthy"}`)}, nil
 }
 
 // ready reports the loaded configuration, or 503 when a managed provider that serves a lane
@@ -116,7 +116,7 @@ func (u *unit) reply(route string, reason apix.Reason, status int, body rules.Va
 		return apix.Output{}, err
 	}
 	u.ports.Observer.Outcome(route, reason)
-	return apix.Output{Status: status, Body: Body(raw), Header: headers}, nil
+	return apix.Output{Reason: reason, Status: status, Body: Body(raw), Header: headers}, nil
 }
 
 // refuse renders a gateway error.

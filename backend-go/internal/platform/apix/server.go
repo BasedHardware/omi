@@ -55,6 +55,8 @@ type Config struct {
 	TrustedProxyHops int
 	// Fences are checked in this order after authentication and the deletion gate.
 	Fences []Fence
+	// ActivityHook is required only by routes declaring AuthWithActivityHooks.
+	ActivityHook ActivityHook
 }
 
 // DefaultTimeouts returns the duration Python gives each class when no environment

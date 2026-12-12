@@ -1,0 +1,201 @@
+package synchttp
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"mime"
+	"mime/multipart"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+type clip struct {
+	File
+	data     []byte
+	original string
+}
+
+func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+func multipartError(shared bool, code, message string) output {
+	if shared {
+		return detail(400, message)
+	}
+	return coded(400, code, "Invalid sync multipart upload")
+}
+
+func parts(in apix.Input, shared bool) ([]clip, output) {
+	media, params, err := mime.ParseMediaType(in.Header("Content-Type"))
+	if !strings.HasPrefix(strings.ToLower(in.Header("Content-Type")), "multipart/form-data") {
+		return nil, missing("body", "files")
+	}
+	if err != nil || media != "multipart/form-data" || params["boundary"] == "" {
+		return nil, multipartError(shared, "malformed_multipart", "Missing boundary in multipart.")
+	}
+	reader := multipart.NewReader(bytes.NewReader(in.Body), params["boundary"])
+	return readParts(reader, shared)
+}
+
+func readParts(reader *multipart.Reader, shared bool) ([]clip, output) {
+	var files []clip
+	counts := map[string]int{}
+	for {
+		part, e := reader.NextRawPart()
+		if errors.Is(e, io.EOF) && errors.Unwrap(e) == nil {
+			break
+		}
+		if e != nil {
+			return nil, multipartError(shared, "malformed_multipart", "Malformed multipart body")
+		}
+		_, params, e := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		name, named := params["name"]
+		if !validDisposition(e, named) {
+			return nil, multipartError(shared, "malformed_multipart", `The Content-Disposition header field "name" must be provided.`)
+		}
+		filename, isFile := params["filename"]
+		if o := countPart(counts, isFile, shared); o.Status != 0 {
+			return nil, o
+		}
+		data, e := io.ReadAll(io.LimitReader(part, maxPart+1))
+		if e != nil {
+			return nil, multipartError(shared, "malformed_multipart", "Malformed multipart body")
+		}
+		if len(data) > maxPart {
+			return nil, multipartError(shared, "too_large", "Part exceeded maximum size of 204800KB.")
+		}
+		if name != "files" {
+			continue
+		}
+		if !isFile {
+			return nil, invalid("body", "files", "value_error", "Value error, Expected UploadFile, received: <class 'str'>", string(data))
+		}
+		files = append(files, clip{Name: filename, original: filename, data: data})
+	}
+	if len(files) == 0 {
+		return nil, missing("body", "files")
+	}
+	return files, output{}
+}
+
+func countPart(counts map[string]int, isFile, shared bool) output {
+	kind := "fields"
+	if isFile {
+		kind = "files"
+	}
+	counts[kind]++
+	if counts[kind] > 1000 {
+		return multipartError(shared, "too_many_parts", "Too many "+kind+". Maximum number of "+kind+" is 1000.")
+	}
+	return output{}
+}
+
+func validSparse(q Sparse) bool {
+	valid := func(n *int64, limit int64) bool { return n != nil && *n >= 0 && *n <= limit }
+	return valid(q.Hour, 100000000) && valid(q.Epoch, 1<<53-1) && valid(q.First, 1<<53-1) && q.Count >= 1 && q.Count <= 16384 &&
+		matches(`^[a-zA-Z0-9_-]{1,128}$`, q.Conversation) && matches(`^[a-zA-Z0-9_.-]{1,255}$`, q.Name) &&
+		matches(`^[0-9a-f]{64}$`, q.SHA256) && matches(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`, q.Root)
+}
+
+func (p Ports) expand(ctx context.Context, c apix.Call, in apix.Input, files []clip) output {
+	descriptor := in.Header("X-Omi-Shared-Receipt")
+	if descriptor == "" {
+		return missing("header", "X-Omi-Shared-Receipt")
+	}
+	if len(in.Query("conversation_id")) == 0 {
+		return missing("query", "conversation_id")
+	}
+	if len(descriptor) > 1024 {
+		return invalid("header", "X-Omi-Shared-Receipt", "string_too_long", "String should have at most 1024 characters", descriptor)
+	}
+	retry, e := p.Cache.Coverage(ctx, c)
+	if e != nil {
+		return detail(503, "Coverage rate limiter unavailable")
+	}
+	if retry > 0 {
+		return retryAfter(detail(429, "Coverage query rate exceeded"), retry)
+	}
+	miss := detail(409, "Capture receipt unavailable")
+	miss.Header = headers{"X-Omi-Shared-Receipt": "miss"}
+	var q Sparse
+	if json.Unmarshal([]byte(descriptor), &q) != nil || !validSparse(q) || len(files) != 1 || files[0].Name != q.Name || q.Conversation != query(in, "conversation_id") || len(files[0].data) == 0 || len(files[0].data) > 8<<20 {
+		return miss
+	}
+	data, err := p.Blobs.Recover(ctx, c, q, files[0].data)
+	if errors.Is(err, ErrPrivacyBlocked) {
+		return detail(403, "Capture unavailable")
+	}
+	if err != nil || len(data) > 8<<20 || digest(data) != q.SHA256 {
+		return miss
+	}
+	files[0].data = data
+	return output{}
+}
+
+func matches(expr, s string) bool { return regexp.MustCompile(expr).MatchString(s) }
+
+func canonical(files []clip) []clip {
+	re := regexp.MustCompile(`^(.+?)(_clke[0-9a-z]{1,32})?_([0-9]+(?:\.[0-9]+)?)_(u[0-9]{1,9})\.bin$`)
+	kept := files[:0]
+	old, names := map[string]bool{}, map[string]bool{}
+	for _, f := range files {
+		if len(f.data) <= 4 {
+			continue
+		}
+		old[f.Name] = true
+		f.Name = re.ReplaceAllString(f.Name, "${1}_${4}${2}_${3}.bin")
+		names[f.Name] = true
+		kept = append(kept, f)
+	}
+	if len(old) != len(names) {
+		for i := range kept {
+			kept[i].Name = kept[i].original
+		}
+	}
+	return kept
+}
+
+func timestamp(name string) (float64, bool) {
+	raw := name[strings.LastIndexByte(name, '_')+1:]
+	if i := strings.LastIndexByte(raw, '.'); i >= 0 {
+		raw = raw[:i]
+	}
+	raw = strings.TrimSpace(raw)
+	if !matches(`^[+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`, raw) {
+		return 0, false
+	}
+	stamp, err := strconv.ParseFloat(raw, 64)
+	if stamp > 1e10 {
+		stamp /= 1000
+	}
+	return stamp, err == nil && stamp > 0 && stamp < 253402300800
+}
+
+func offsets(in apix.Input, b *Batch) output {
+	for i, key := range []string{"audio_start_seconds", "audio_end_seconds"} {
+		if len(in.Query(key)) == 0 {
+			continue
+		}
+		raw := query(in, key)
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil || math.IsInf(v, 0) || math.IsNaN(v) {
+			return invalid("query", key, "float_parsing", "Input should be a valid number, unable to parse string as a number", raw)
+		}
+		if i == 0 {
+			b.Start = &v
+		} else {
+			b.End = &v
+		}
+	}
+	return output{}
+}
+
+func validDisposition(err error, named bool) bool { return err == nil && named }
