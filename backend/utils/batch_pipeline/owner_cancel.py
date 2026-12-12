@@ -4,8 +4,8 @@
 
 1. **Fence**: one store transaction over the intake, the content ledger and every
    sibling unit. Nothing is written unless every unit is detached from compute
-   (queued, retry, allowance/vendor held, quarantined without a running recovery,
-   dead). The units become the existing terminal ``privacy_blocked`` state with
+   (queued, retry, allowance/vendor held, quarantined or parked without a running
+   recovery, dead). The units become the existing terminal ``privacy_blocked`` state with
    ``merge_pending=False``, queued units are unlinked from the owner's FIFO,
    allowance-hold counts are released, and the intake and ledger are stamped.
    A worker transaction that leased, merged or projected a unit first makes the
@@ -45,7 +45,9 @@ ALLOWANCE_HELD = 'allowance_held'
 ALLOWANCE_OWNERS = 'allowance_holds'
 
 # Detached from compute: no lease, no merge or projection in flight.
-CANCELLABLE_STATES = frozenset({'ready', 'retry', ALLOWANCE_HELD, 'vendor_held', 'quarantined', 'dead', FENCED_STATE})
+CANCELLABLE_STATES = frozenset(
+    {'ready', 'retry', ALLOWANCE_HELD, 'vendor_held', 'quarantined', 'quarantine_parked', 'dead', FENCED_STATE}
+)
 # A paid or operator recovery has been prepared or is running for the unit.
 _RUNNING_RECOVERY = frozenset({'prepared', 'running'})
 _OPERATOR_INTENTS = ('speech_redrive', 'terminal_disposition', 'silence_disposition')
@@ -111,8 +113,10 @@ def _processed(ledger: dict) -> bool:
 def _detached(job: dict) -> bool:
     if job.get('state') not in CANCELLABLE_STATES or job.get('token'):
         return False
-    if job.get('state') == 'quarantined' and job.get('recovery_state') in _RUNNING_RECOVERY:
+    if job.get('state') in {'quarantined', 'quarantine_parked'} and job.get('recovery_state') in _RUNNING_RECOVERY:
         return False
+    if job.get('state') == 'quarantine_parked' and job.get('result'):
+        return False  # a committed transcript is never erased
     return not any(
         isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
         for key in _OPERATOR_INTENTS
