@@ -1,0 +1,38 @@
+story_id: e01s03
+title: "One saved recap per meeting"
+spec: e01s03-meeting-recap.md
+status: failing
+bcps: 5
+tasks:
+  - id: e01s03-t01
+    description: "Recap model + persistence: one recap record per meeting reusing CoachModel/CoachStore (coach.sqlite); regeneration overwrites, does not accumulate."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit", "storage"]
+  - id: e01s03-t02
+    description: "Auto-generate on recording stop: content = short summary + decisions + open questions, each citing transcript turns. Recap never creates tasks; commitments stay in Review."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit"]
+  - id: e01s03-t03
+    description: "Failure path: failed generation leaves transcript and Review fully usable and surfaces the error; a manual Regenerate button re-runs on demand."
+    verify: "xcrun swift test --package-path desktop/macos/Desktop --filter 'PrivateCoach.*Tests'"
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["unit"]
+  - id: e01s03-t04
+    description: "Recap view in the meeting/session UI renders the saved recap with its citation labels."
+    verify-script: "Follow e01s03-meeting-recap.md#recap-flow in the running omi-coach bundle. Record observed results; procedure text alone is not passing evidence."
+    risk: P1
+    status: failing
+    allure:
+      severity: high
+      categories: ["manual", "e2e"]

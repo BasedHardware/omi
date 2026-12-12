@@ -1,0 +1,72 @@
+version: 2
+name: private-meeting-coach
+tier: manual
+description: >-
+  Private on-device meeting coach bundle (com.omi.omi-coach). The coach runs no automation
+  bridge by design, so this flow is driven through AX (agent-swift) against a bundle built with
+  `OMI_APP_NAME=omi-coach ./run.sh`.
+app: com.omi.omi-coach
+covers:
+  - desktop/macos/Desktop/Sources/Startup/OmiEntryPoint.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/PrivateCoachApp.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachWorkspace.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachViews.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachCardPanel.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachCaptureSession.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachSpeechModels.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachCardEngine.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachModel.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachModels.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachStore.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachCommitmentExtractor.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachChatWindowObserver.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachLocalAgent.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachSharing.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachCodexClient.swift
+  - desktop/macos/Desktop/Sources/MeetingCoach/CoachRecapGenerator.swift
+
+steps:
+  - id: S1
+    name: Launch without account or network
+    do: "Open /Applications/omi-coach.app. Verify one coach window appears with no sign-in screen, and `lsof -p <pid> -i` lists no network sockets."
+    expect:
+      text_visible:
+        - Session
+        - Tasks
+
+  - id: S2
+    name: Live session produces both channels
+    do: "With Microphone and System audio toggled on and permissions granted, press Start. Speak, and play audio from another app. Verify transcript rows labeled Microphone and System audio appear, and no audio file is written under the coach container."
+    expect:
+      text_visible:
+        - Listening
+        - Microphone
+        - System audio
+
+  - id: S3
+    name: Coaching card and pause
+    do: "While the session runs, ask a question aloud. Verify at most one card appears in the floating panel with Copy and Dismiss. Press Pause and verify no further cards appear until Resume."
+    expect:
+      text_visible:
+        - Resume
+
+  - id: S4
+    name: Review extracted tasks
+    do: "Press Stop. Verify Tasks found lists candidates with their evidence quote. Accept one and verify it moves to Tasks."
+    expect:
+      text_visible:
+        - Tasks found
+
+  - id: S5
+    name: Watch one chat window
+    do: "Pick a single chat window (for example Slack) and grant screen access. Verify Watching <window> shows, an unchanged window is not re-read, and closing the window shows Source Removed."
+    expect:
+      text_visible:
+        - Stop Watching
+
+  - id: S6
+    name: Explicit cloud sharing
+    do: "In Share, verify Send to ChatGPT requires Sign In With ChatGPT before any content leaves the Mac. Press Copy and Open Claude and verify text is only copied to the clipboard and claude.ai opens."
+    expect:
+      text_visible:
+        - Share

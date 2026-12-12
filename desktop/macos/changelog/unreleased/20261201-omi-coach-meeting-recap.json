@@ -1,0 +1,3 @@
+{
+  "change": "Omi Coach now saves a recap with a summary, decisions, and open questions after you stop a meeting, each citing the transcript turns it came from. Regenerate refreshes it in place, and a failed generation keeps your transcript, review items, and the previous recap."
+}

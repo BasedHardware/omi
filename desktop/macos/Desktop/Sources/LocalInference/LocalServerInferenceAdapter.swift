@@ -185,18 +185,20 @@ struct LocalServerInferenceAdapter: LocalInferenceService {
     }
     let status = (response as? HTTPURLResponse)?.statusCode ?? -1
     guard (200...299).contains(status) else {
-      // The body of a llama-server 4xx/5xx is the actual error. Without it a
-      // context overflow, a grammar compile failure and an OOM are all "400".
-      let detail = String(decoding: data.prefix(600), as: UTF8.self)
-        .replacingOccurrences(of: "\n", with: " ")
-      Self.emit(
-        "LOCAL_SERVER_CALL outcome=http_\(status) elapsed_ms=\(elapsedMs()) request_bytes=\(promptBytes) detail=\(detail)"
-      )
+      // Error bodies can echo meeting or OCR text; log metadata only.
+      Self.emit(Self.httpErrorLogLine(status: status, elapsedMs: elapsedMs(), requestBytes: promptBytes))
       throw LocalInferenceError.httpStatus(status)
     }
+
     let usage = try? JSONDecoder().decode(OpenAIUsageEnvelope.self, from: data)
     Self.emit(
-      "LOCAL_SERVER_CALL outcome=ok elapsed_ms=\(elapsedMs()) request_bytes=\(promptBytes) prompt_tokens=\(usage?.usage?.promptTokens ?? -1) completion_tokens=\(usage?.usage?.completionTokens ?? -1) finish=\(usage?.choices?.first?.finishReason ?? "unknown")"
+      Self.okLogLine(
+        elapsedMs: elapsedMs(),
+        requestBytes: promptBytes,
+        promptTokens: usage?.usage?.promptTokens,
+        completionTokens: usage?.usage?.completionTokens,
+        finishReason: usage?.choices?.first?.finishReason
+      )
     )
     let completion: OpenAIChatCompletionResponse
     do {
@@ -211,6 +213,32 @@ struct LocalServerInferenceAdapter: LocalInferenceService {
     } catch {
       throw LocalInferenceError.invalidResponse("undecodable_content")
     }
+  }
+  /// Status, timing and request size only — the single place non-2xx calls are
+  /// described, so a server's response body can never reach the log.
+  static func httpErrorLogLine(status: Int, elapsedMs: Int, requestBytes: Int) -> String {
+    "LOCAL_SERVER_CALL outcome=http_\(status) elapsed_ms=\(elapsedMs) request_bytes=\(requestBytes)"
+  }
+
+  static let allowedFinishReasons: Set<String> = [
+    "stop", "length", "content_filter", "tool_calls", "function_call",
+  ]
+
+  /// Restricts server-supplied `finish_reason` to a fixed token set so an
+  /// echoing or misbehaving server cannot smuggle response text into logs.
+  static func sanitizedFinishReason(_ raw: String?) -> String {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      !trimmed.isEmpty
+    else {
+      return "unknown"
+    }
+    return allowedFinishReasons.contains(trimmed) ? trimmed : "other"
+  }
+
+  static func okLogLine(
+    elapsedMs: Int, requestBytes: Int, promptTokens: Int?, completionTokens: Int?, finishReason: String?
+  ) -> String {
+    "LOCAL_SERVER_CALL outcome=ok elapsed_ms=\(elapsedMs) request_bytes=\(requestBytes) prompt_tokens=\(promptTokens ?? -1) completion_tokens=\(completionTokens ?? -1) finish=\(sanitizedFinishReason(finishReason))"
   }
 
   private static let callLog = Logger(subsystem: "com.omi.desktop", category: "local-inference")
