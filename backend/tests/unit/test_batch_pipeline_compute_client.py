@@ -1,6 +1,9 @@
 """GPU-safe private RPC composition, bounded bodies and OIDC."""
 
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+import threading
 import json
 from urllib.error import URLError
 from unittest.mock import Mock
@@ -9,6 +12,7 @@ import pytest
 
 from utils.batch_pipeline.compute_client import ComputeClient, failure_outcome, InvalidReceipt
 from utils.batch_pipeline.contracts import LeasedWork
+from utils.batch_pipeline.remote_scheduler import RemoteScheduler
 from tests.unit.test_batch_pipeline_scheduler import item
 
 
@@ -159,3 +163,46 @@ def test_shadow_projection_refuses_unbounded_or_invalid_receipts(raw):
     )
     with pytest.raises(ValueError):
         client.shadow_project('synthetic-shadow', {'words': []})
+
+
+def test_worker_clients_reuse_one_connection_across_threads_without_replaying_denials():
+    peers = []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            peers.append(self.client_address)
+            data = b'{"version":1,"allowed":["segment"],"leases":[]}'
+            self.send_response(503 if len(peers) == 5 else 200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        serving = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01})
+        serving.start()
+        local = f'http://127.0.0.1:{server.server_port}/'
+        client = ComputeClient('https://synthetic.invalid', 'audience', 'dev', token=lambda: 'synthetic')
+        remote = RemoteScheduler('https://go.invalid', 'audience', token_source=lambda: 'synthetic')
+        client.url = remote._url = local
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                assert client([lease()])['allowed'] == ['segment']
+                assert pool.submit(client, [lease()]).result(timeout=3)['allowed'] == ['segment']
+                assert remote._call('pull', {})['leases'] == []
+                assert pool.submit(remote._call, 'pull', {}).result(timeout=3)['leases'] == []
+                with pytest.raises(OSError):
+                    client([lease()])
+            assert len(peers) == 5
+            assert peers[0] == peers[1] == peers[4]
+            assert peers[2] == peers[3]
+        finally:
+            client._pool.clear()
+            remote._client.close()
+            server.shutdown()
+            serving.join(timeout=2)

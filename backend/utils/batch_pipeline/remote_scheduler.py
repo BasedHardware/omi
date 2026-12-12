@@ -130,7 +130,7 @@ class RemoteScheduler:
     completion replays need no process-local lease index or expiry memo.
     """
 
-    def __init__(self, base_url, audience, *, token_source=None, send=httpx.stream):
+    def __init__(self, base_url, audience, *, token_source=None, send=None):
         parsed = urlsplit(base_url)
         if (
             parsed.scheme != 'https'
@@ -144,7 +144,8 @@ class RemoteScheduler:
         ):
             raise ValueError('explicit HTTPS Go compute origin and OIDC audience required')
         self._url = base_url.rstrip('/') + _PATH
-        self._send = send
+        self._client = httpx.Client() if send is None else None
+        self._send = self._client.stream if self._client is not None else send
         self._token_source = token_source or partial(_fetch_oidc_token, audience)
         self._token_lock = threading.Lock()
         self._oidc, self._refresh_at = '', 0.0
@@ -258,7 +259,9 @@ class RemoteScheduler:
                 'limit': limit,
                 'backfill_slots': min(limit, slots - capacity.reserved_fresh_slots),
                 'max_item_seconds': ceiling,
-                'wait_ms': 250,
+                # Mixed flights try both engines. One immediate claim per turn,
+                # then the pump's existing idle backoff if both were empty.
+                'wait_ms': 0,
             },
         )
         try:

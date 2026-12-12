@@ -6,9 +6,10 @@ import os
 import threading
 import time
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 from urllib.error import URLError
 
+import urllib3
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2.id_token import fetch_id_token
 
@@ -26,7 +27,9 @@ class InvalidReceipt(ValueError):
 
 
 def failure_outcome(error):
-    if isinstance(error, TimeoutError) or (isinstance(error, URLError) and isinstance(error.reason, TimeoutError)):
+    if isinstance(error, (TimeoutError, urllib3.exceptions.TimeoutError)) or (
+        isinstance(error, URLError) and isinstance(error.reason, TimeoutError)
+    ):
         return 'timeout'
     return 'invalid_receipt' if isinstance(error, InvalidReceipt) else 'transport'
 
@@ -42,9 +45,29 @@ class ComputeClient:
         self.base_url = base_url.rstrip('/')
         self.audience, self.stage = audience, stage
         self._token_source = token or (lambda: fetch_id_token(GoogleRequest(), audience))
-        self._send = send or urlopen
+        # One thread-safe connection pool per worker authority. Never replay a POST.
+        self._pool = urllib3.PoolManager(maxsize=8, retries=False)
+        self._send = send
         self._token, self._refresh_at = '', 0.0
         self._lock = threading.Lock()
+
+    def _post(self, request, *, timeout):
+        if self._send is not None:
+            return self._send(request, timeout=timeout)
+        response = self._pool.request(
+            'POST',
+            request.full_url,
+            body=request.data,
+            headers=dict(request.header_items()),
+            timeout=timeout,
+            redirect=False,
+            preload_content=False,
+            decode_content=False,
+        )
+        if response.status != 200:
+            response.close()
+            raise OSError(f'compute HTTP {response.status}')
+        return response
 
     def __call__(self, leases: list[LeasedWork]) -> dict:
         with self._lock:
@@ -67,7 +90,7 @@ class ComputeClient:
             },
         )
         try:
-            with self._send(request, timeout=AUTHORIZE_TIMEOUT_SECONDS) as response:
+            with self._post(request, timeout=AUTHORIZE_TIMEOUT_SECONDS) as response:
                 raw = response.read(65537)
             if len(raw) > 65536:
                 raise InvalidReceipt('oversized spend admission response')
@@ -113,7 +136,7 @@ class ComputeClient:
             headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'},
         )
         # No application retry: the backend durably starts the intent once.
-        with self._send(request, timeout=600) as response:
+        with self._post(request, timeout=600) as response:
             raw = response.read(4097)
         if len(raw) > 4096:
             raise ValueError('oversized shadow recovery response')
@@ -135,7 +158,7 @@ class ComputeClient:
             method='POST',
             headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'},
         )
-        with self._send(request, timeout=5) as response:
+        with self._post(request, timeout=5) as response:
             raw = response.read(4097)
         if len(raw) > 4096:
             raise ValueError('bounded shadow projection receipt required')
@@ -168,7 +191,7 @@ class ComputeClient:
             headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'},
         )
         try:
-            with self._send(request, timeout=COMMIT_WAKE_TIMEOUT_SECONDS) as response:
+            with self._post(request, timeout=COMMIT_WAKE_TIMEOUT_SECONDS) as response:
                 raw = response.read(4097)
         except Exception:
             self._refresh_at = 0.0

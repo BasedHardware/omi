@@ -5,7 +5,7 @@ IO and loads no models. One instance owns one GPU, with a lock across the entire
 chain. Missing results denote retryable failures per the scheduler contract.
 """
 
-from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_futures
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait as wait_futures
 from dataclasses import dataclass
 import math
 import logging
@@ -247,12 +247,12 @@ def speech_windows(item, samples, spans, config):
 
 
 class _DecodePrefetch:
-    """Fetch/decode admitted items ahead of the GPU, consumed strictly in order.
+    """Fetch/decode admitted items ahead of the GPU, preserving order within each owner.
 
     At most ``limit`` items are submitted but not yet consumed, and beyond the
     first such item their summed audio stays within ``ahead_seconds``. Callers
     process one bounded group at a time, so prefetch never crosses into the
-    next decoded group. Exceptions surface from ``take`` on the calling thread.
+    next decoded group. The caller resolves each future against its own item.
     """
 
     def __init__(self, executor, decode, items, limit, ahead_seconds, prepared=None):
@@ -260,7 +260,6 @@ class _DecodePrefetch:
         self._limit, self._ahead_seconds = limit, ahead_seconds
         self._futures: dict[int, Future] = {}
         self._submitted = 0
-        self._consumed = 0
         if prepared is not None:
             # Leading decodes prepared outside the GPU section, matched by
             # position and object identity only.
@@ -272,25 +271,31 @@ class _DecodePrefetch:
 
     def _fill(self):
         while self._submitted < len(self._items):
-            outstanding = self._submitted - self._consumed
-            if outstanding >= self._limit:
+            if len(self._futures) >= self._limit:
                 return
-            ahead = sum(self._items[i].duration_seconds for i in range(self._consumed, self._submitted))
-            if outstanding and ahead + self._items[self._submitted].duration_seconds > self._ahead_seconds:
+            ahead = sum(self._items[i].duration_seconds for i in self._futures)
+            if self._futures and ahead + self._items[self._submitted].duration_seconds > self._ahead_seconds:
                 return
             self._futures[self._submitted] = self._executor.submit(self._decode, self._items[self._submitted])
             self._submitted += 1
 
-    def take(self, index):
-        if index != self._consumed:
-            raise RuntimeError('prefetch must be consumed in admitted order')
+    def _next_index(self):
+        # Only the first outstanding decode per owner can advance. Dict
+        # insertion order breaks ties in favor of the original flight order.
+        heads = {}
+        for index in self._futures:
+            heads.setdefault(self._items[index].owner_id, index)
+        if len(heads) == 1:
+            return next(iter(heads.values()))
+        ready, _ = wait_futures([self._futures[i] for i in heads.values()], return_when=FIRST_COMPLETED)
+        return next(i for i in heads.values() if self._futures[i] in ready)
+
+    def take(self, *, ordered):
         self._fill()
+        index = next(iter(self._futures)) if ordered else self._next_index()
         future = self._futures.pop(index)
-        self._consumed += 1
-        # Start the following fetches before blocking: they overlap this
-        # item's wait and its VAD on the GPU.
-        self._fill()
-        return future.result()
+        self._fill()  # Overlap the next fetch with this item's VAD.
+        return self._items[index], future
 
     def close(self):
         """Never leave fetches running after the flight; discard their outcomes."""
@@ -862,12 +867,14 @@ class PipelineWorker:
             strict_shadow = {}
 
             def decoded_units():
-                for index, item in enumerate(items):
+                for item in items:
                     self.counts['items'] += 1
                     try:
                         if prefetch is not None:
-                            # Decode not finished before the chain needed it: IO wait under the GPU lock.
-                            samples = self.timings.call('prefetch_wait', prefetch.take, index)
+                            with self.timings.measure('prefetch_wait'):
+                                # Packed segmentation retains the original batch order.
+                                item, future = prefetch.take(ordered=self.flight is not None)
+                                samples = future.result()
                         else:
                             samples = self._decode_context(item)
                         samples, frozen_language, frozen_stream, shadow_silent = samples
@@ -1034,6 +1041,9 @@ class PipelineWorker:
                     fail(item, exc, stage)
 
             phase.mark('chain_vad_phase')
+            # Only serial VAD may run ahead. Restore admission order before
+            # populating the bounded context index, ASR, and publication.
+            states = {item.segment_id: states[item.segment_id] for item in items if item.segment_id in states}
             # Predecessors in this flight become visible before any lookup;
             # earlier flights' tails persist in the bounded index.
             for state in states.values():
