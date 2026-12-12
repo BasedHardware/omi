@@ -305,6 +305,8 @@ for every locale (`hardcoded-text` counts `Text('…')` with letters in it).
 - A setting applies when it changes. A page with a Save button is an editor (§2): it guards unsaved
   edits. Developer webhook saves acknowledge only the values submitted; newer edits made during
   the request remain unsaved and retain the Save/discard guard.
+- Saving an unrelated webhook leaves the cached audio URL and interval unchanged. The default
+  audio interval is applied only when the audio webhook itself is being saved.
 - Developer webhook loads, toggles and saves belong to the login session that opened the editor.
   Account changes (including signing back into the same account) or page disposal stop new sends
   and 401 replays; late responses cannot update cached fields, saved baselines or show a toast.

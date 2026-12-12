@@ -311,6 +311,47 @@ void main() {
     expect(writes.last.url, endsWith('/realtime_transcript'));
   });
 
+  test('saving another webhook leaves a cached audio URL with no interval unchanged', () async {
+    final prefs = SharedPreferencesUtil();
+    prefs.webhookAudioBytes = 'https://example.com/cached-audio';
+    prefs.webhookAudioBytesDelay = '';
+    respond = (request) async {
+      if (request.method == 'PUT') return http.Response('{"status":"ok"}', 200);
+      if (request.url.endsWith('/audio_bytes')) return http.Response('{}', 503);
+      if (request.url.endsWith('/status')) {
+        return http.Response(
+            jsonEncode({
+              'memory_created': false,
+              'realtime_transcript': false,
+              'audio_bytes': false,
+              'day_summary': false,
+            }),
+            200);
+      }
+      return http.Response('{"url":""}', 200);
+    };
+    final settings = provider();
+    addTearDown(settings.dispose);
+    await settings.initialize();
+    expect(settings.hasUnsavedWebhookChanges, isFalse);
+    sent.clear();
+
+    settings.webhookOnTranscriptReceived.text = 'https://example.com/edited-transcript';
+    expect(await settings.saveSettings(), isTrue);
+    expect(sent, hasLength(1));
+    expect(sent.single.method, 'PUT');
+    expect(sent.single.url, endsWith('/realtime_transcript'));
+    expect(settings.webhookAudioBytes.text, 'https://example.com/cached-audio');
+    expect(settings.webhookAudioBytesDelay.text, isEmpty);
+    expect(prefs.webhookAudioBytes, 'https://example.com/cached-audio');
+    expect(prefs.webhookAudioBytesDelay, isEmpty);
+    expect(settings.hasUnsavedWebhookChanges, isFalse);
+
+    // Saving again cannot manufacture an audio update from a defaulted interval.
+    expect(await settings.saveSettings(), isTrue);
+    expect(sent, hasLength(1));
+  });
+
   test('disposing during a save ignores its receipt and clears only its local busy flag', () async {
     final started = Completer<void>();
     final release = Completer<http.Response>();

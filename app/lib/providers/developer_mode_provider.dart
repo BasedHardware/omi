@@ -277,7 +277,9 @@ class DeveloperModeProvider extends BaseProvider {
       setIsLoading(false);
       return false;
     }
-    if (webhookAudioBytes.text.isNotEmpty && webhookAudioBytesDelay.text.isEmpty) {
+    if (webhooksToSave.contains('audio_bytes') &&
+        webhookAudioBytes.text.isNotEmpty &&
+        webhookAudioBytesDelay.text.isEmpty) {
       webhookAudioBytesDelay.text = '5';
     }
     if (webhooksToSave.contains('realtime_transcript') &&
