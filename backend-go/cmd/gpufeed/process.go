@@ -33,12 +33,14 @@ func (g *group) start(ctx context.Context, n int, baseline bool) (retErr error) 
 	if err = listener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return err
 	}
-	args := []string{"-I", "../backend/diarizer/inference_worker.py", "--socket", path, "--sim"}
-	if baseline {
-		args = append(args, "--baseline")
-	}
 	for range n {
-		p := exec.CommandContext(ctx, "../backend/.venv/bin/python", args...)
+		// Fixed interpreter and script. Only this private listener's generated
+		// path and the closed baseline switch vary across children.
+		p := exec.CommandContext(ctx, "../backend/.venv/bin/python", "-I", "../backend/diarizer/inference_worker.py", "--sim")
+		p.Args = append(p.Args, "--socket", path)
+		if baseline {
+			p.Args = append(p.Args, "--baseline")
+		}
 		p.Env = []string{"OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
 		p.Stderr = os.Stderr
 		if err = p.Start(); err != nil {
