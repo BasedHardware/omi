@@ -10,12 +10,12 @@ import (
 )
 
 // ReadGlobal reads one document that belongs to no account: an app catalog entry, an
-// announcement, firmware metadata. It refuses any root outside globalReadable with
+// announcement, firmware metadata. It refuses a path under users/ or account_deletions/ with
 // ErrPath before any call is made, so it can never be the unfenced way to a tenant's data.
 // found is false, with no error, when the document is absent.
 func (s *Store) ReadGlobal(ctx context.Context, ref Ref, dst any) (found bool, err error) {
-	if !globalReadable(ref.path) {
-		return false, &GlobalPathError{}
+	if tenantScoped(ref.path) {
+		return false, fmt.Errorf("%w: a global read cannot address tenant data", ErrPath)
 	}
 	doc := s.client.Doc(ref.path)
 	if doc == nil {
@@ -42,12 +42,12 @@ func (s *Store) ReadGlobal(ctx context.Context, ref Ref, dst any) (found bool, e
 // ScanGlobal reads one bounded, projected page of a root collection that belongs to no
 // account. It keeps ScanCollection's bounds (a limit of 1 to 500 and a projection are
 // required; ties are ordered by document path) and adds the refusals a caller outside the
-// maintenance jobs needs: the collection must be globally readable, and a cursor
+// maintenance jobs needs: the collection may not be users or account_deletions, and a cursor
 // must name a document of the scanned collection. It never runs a collection-group query,
 // which would reach collections nested under a tenant.
 func (s *Store) ScanGlobal(ctx context.Context, scan GroupScan) ([]ScanRow, error) {
-	if !globalReadable(scan.Collection) {
-		return nil, &GlobalPathError{}
+	if tenantScoped(scan.Collection) {
+		return nil, fmt.Errorf("%w: a global scan cannot address tenant data", ErrPath)
 	}
 	if scan.AfterPath == "" && len(scan.After) != 0 {
 		return nil, ErrPath
@@ -63,11 +63,12 @@ func (s *Store) ScanGlobal(ctx context.Context, scan GroupScan) ([]ScanRow, erro
 
 // ScanGlobalChildren reads one bounded, projected page of a collection directly under a
 // document that belongs to no account, such as trends/{id}/topics. scan.Collection is the
-// child collection's id. It keeps ScanGlobal's bounds and refusals: the parent must have a globally
-// readable root, and a cursor must name a document of that collection.
+// child collection's id. It keeps ScanGlobal's bounds and refusals: the parent may not be, or
+// be under, users or account_deletions, and a cursor must name a document of the scanned
+// collection.
 func (s *Store) ScanGlobalChildren(ctx context.Context, parent Ref, scan GroupScan) ([]ScanRow, error) {
-	if !globalReadable(parent.path) {
-		return nil, &GlobalPathError{}
+	if parent.path == "" || tenantScoped(parent.path) {
+		return nil, fmt.Errorf("%w: a global scan cannot address tenant data", ErrPath)
 	}
 	if scan.Limit <= 0 || scan.Limit > 500 || len(scan.Fields) == 0 ||
 		scan.Collection == "" || strings.Contains(scan.Collection, "/") || scan.Collection == "." || scan.Collection == ".." {
@@ -111,10 +112,11 @@ func (s *Store) ScanGlobalChildren(ctx context.Context, parent Ref, scan GroupSc
 // CountGlobalChildren counts the documents of a collection directly under a document that
 // belongs to no account, such as plugins/{id}/usage_history, that match every filter. It runs
 // one aggregation query and transfers no document: Firestore bills one read per batch of up
-// to 1000 matched index entries. The parent must have a globally readable root.
+// to 1000 matched index entries. The parent may not be, or be under, users or
+// account_deletions.
 func (s *Store) CountGlobalChildren(ctx context.Context, parent Ref, collection string, filters ...Filter) (int64, error) {
-	if !globalReadable(parent.path) {
-		return 0, &GlobalPathError{}
+	if parent.path == "" || tenantScoped(parent.path) {
+		return 0, fmt.Errorf("%w: a global count cannot address tenant data", ErrPath)
 	}
 	if collection == "" || strings.Contains(collection, "/") || collection == "." || collection == ".." {
 		return 0, ErrPath
@@ -134,22 +136,12 @@ func (s *Store) CountGlobalChildren(ctx context.Context, parent Ref, collection 
 	return value.GetIntegerValue(), nil
 }
 
-// GlobalPathError identifies an unapproved root without disclosing the supplied path.
-type GlobalPathError struct{}
-
-func (*GlobalPathError) Error() string { return "docstore: root is not globally readable" }
-func (*GlobalPathError) Unwrap() error { return ErrPath }
-
-// Keep this separate from globalTransactional. Some transaction roots also
-// contain account records and must never be exposed by unfenced scans.
-func globalReadable(path string) bool {
+// tenantScoped reports whether a document or collection path is, or is under, a root
+// collection that holds one account's data (users) or decides whether an account may be read
+// at all (account_deletions). Nothing in this file can address them: a tenant document is
+// read through FencedRead, which checks the owner's deletion marker first, and the marker
+// itself through ReadDeletionMarker.
+func tenantScoped(path string) bool {
 	root, _, _ := strings.Cut(path, "/")
-	switch root {
-	case "catalog", "announcements", "plugins", "plugins_data", "trends", "omi_flags", "omi_flags_meta",
-		"desktop_update_channels", "desktop_release_manifests",
-		"desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy":
-		return true
-	default:
-		return false
-	}
+	return root == "users" || root == MarkerCollection
 }

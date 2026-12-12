@@ -9,7 +9,6 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type memoryReads struct {
@@ -59,7 +58,7 @@ func TestJobViewPreservesOptionalFieldsAndFrozenRoute(t *testing.T) {
 			Exists: true, Fields: map[string]any{"segment_id": "legacy", "owner_id": "u", "state": "ready"},
 		},
 	}}}
-	got, err := src.Jobs(t.Context(), queuetest.Admitting(t, "u"), []string{"missing", "provider", "legacy"})
+	got, err := src.Jobs(t.Context(), queue.AdmittingForTest(t, "u"), []string{"missing", "provider", "legacy"})
 	if err != nil || len(got) != 3 {
 		t.Fatalf("read jobs: count=%d, err=%v", len(got), err)
 	}
@@ -81,7 +80,7 @@ func TestLedgerRejectsForeignAndNestedRows(t *testing.T) {
 	src := Source{Namespace: "batch_pipeline_prod", R: memoryReads{ledger: map[docstore.Ref][]docstore.ScanRow{
 		testRef(t, "users", "u"): {{Path: "users/u/sync_content_ledger/ours"}, {Path: "users/other/sync_content_ledger/theirs"}},
 	}}}
-	rows, err := src.Ledger(t.Context(), queuetest.Admitting(t, "u"), "u", time.Time{}, 10)
+	rows, err := src.Ledger(t.Context(), queue.AdmittingForTest(t, "u"), "u", time.Time{}, 10)
 	if rows != nil || !errors.Is(err, errUnreadable) {
 		t.Fatalf("foreign row: count=%d, err=%v", len(rows), err)
 	}
@@ -104,7 +103,7 @@ func TestReadsRejectForeignDocumentsAndInvalidCapabilities(t *testing.T) {
 	if _, err := src.Jobs(t.Context(), queue.Admitting{}, []string{"seg"}); !errors.Is(err, queue.ErrState) {
 		t.Fatalf("inactive scope: %v", err)
 	}
-	scope := queuetest.Admitting(t, "u")
+	scope := queue.AdmittingForTest(t, "u")
 	if _, err := src.Ledger(t.Context(), scope, "other", time.Time{}, 10); !errors.Is(err, docstore.ErrOwnerMismatch) {
 		t.Fatalf("foreign ledger: %v", err)
 	}
@@ -127,7 +126,7 @@ func TestEveryReadAttemptIsMeteredIncludingFailuresAndEmptyResults(t *testing.T)
 		R:         memoryReads{},
 		CountCall: func(label string) { labels = append(labels, label) },
 	}
-	scope := queuetest.Admitting(t, "u")
+	scope := queue.AdmittingForTest(t, "u")
 	if _, err := src.Jobs(t.Context(), scope, []string{"missing"}); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +166,7 @@ func TestReadsRejectMalformedNumericEvidence(t *testing.T) {
 			source := Source{Namespace: speechNamespace, R: memoryReads{docs: map[docstore.Ref]docstore.Snapshot{
 				ref: {Exists: true, Fields: map[string]any{"owner_id": "owner", "segment_id": "segment", tc.field: "malformed"}},
 			}}}
-			a := queuetest.Admitting(t, "owner")
+			a := queue.AdmittingForTest(t, "owner")
 			var err error
 			if tc.table == "jobs" {
 				_, err = source.Jobs(t.Context(), a, []string{"segment"})

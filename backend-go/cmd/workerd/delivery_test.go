@@ -9,7 +9,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
-	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type guardedRecipient func(context.Context, queue.Guarded, integrationfanout.Delivery) (integrationfanout.Result, error)
@@ -31,7 +30,7 @@ func TestF14DeliveryUsesActiveFinalizationGuardAndReceipt(t *testing.T) {
 		return integrationfanout.Result{Disposition: integrationfanout.Transient}, nil
 	})
 	port := integrationDelivery{service: integrationfanout.Service{Sender: sender, Receipts: integrations.Receipts{Store: bench.Store}}}
-	guard := queuetest.Guarded(t, owner, "fixture")
+	guard := queue.GuardedForTest(t, owner, "fixture")
 	event := finalization.IntegrationEvent{ConversationID: "fixture", Revision: 1, FanoutKey: "conversation:fixture:finalization:1"}
 	targets := []finalization.Target{{AppID: "app", Enabled: true, Created: true, URL: "https://synthetic.invalid"}}
 	if dropped, err := port.Deliver(t.Context(), guard, event, targets, finalization.DeliveryBudget{Attempt: 1, Epoch: 1}); dropped || err == nil {
@@ -50,7 +49,7 @@ func TestF14DeliveryUsesActiveFinalizationGuardAndReceipt(t *testing.T) {
 func TestDeliveryBooksAttemptsEvenOnRetry(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	guard := queuetest.Guarded(t, "owner", "job")
+	guard := queue.GuardedForTest(t, "owner", "job")
 	sender := guardedRecipient(func(_ context.Context, _ queue.Guarded, d integrationfanout.Delivery) (integrationfanout.Result, error) {
 		if d.AppID == "retry" {
 			return integrationfanout.Result{Disposition: integrationfanout.Transient, Status: 503, Failure: integrationfanout.HTTPFailure}, nil
@@ -78,7 +77,7 @@ func TestDeliveryBooksAttemptsEvenOnRetry(t *testing.T) {
 func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
 	t.Parallel()
 	bench := docstoretest.Open(t)
-	guard := queuetest.Guarded(t, "owner", "job")
+	guard := queue.GuardedForTest(t, "owner", "job")
 	calls := 0
 	sender := guardedRecipient(func(context.Context, queue.Guarded, integrationfanout.Delivery) (integrationfanout.Result, error) {
 		calls++
