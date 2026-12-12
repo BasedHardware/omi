@@ -3724,17 +3724,35 @@
       },
       "runs_on": null
     },
-    "mobile_daily_train.yml/dispatch": {
-      "budget_p50_minutes": 9,
-      "display_name": "dispatch",
-      "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 3,
-      "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
+    "mobile_daily_train.yml/cycle-check": {
+      "budget_p50_minutes": 1,
+      "display_name": "cycle-check",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 48,
+      "if": "${{ github.event.schedule == '17,47 * * * *' && vars.IOS_SUBMIT_IMMEDIATELY != 'false' }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: daily beta, Tue/Thu production and manual runs continue on this fallback when direct execution is disabled. Nine minutes cover checkout and Codemagic queue and store checks. The direct job is mutually exclusive.",
+      "rationale": "SCA-6956: One short read of each release workflow every half hour prevents background polls from evicting pending release work.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "mobile_daily_train.yml/dispatch": {
+      "budget_p50_minutes": 9,
+      "display_name": "dispatch",
+      "expected_runs_class": "non-pr-or-unsampled",
+      "expected_runs_per_day": 51,
+      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA != 'true' }}",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "cycle-check",
+      "owner": "CI maintainers",
+      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day on the Codemagic route. Busy polls yield before dispatch. The queue timeout is separate from median runtime.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3746,13 +3764,13 @@
       "budget_p50_minutes": 2,
       "display_name": "run-direct",
       "expected_runs_class": "non-pr",
-      "expected_runs_per_day": 3,
-      "if": "${{ vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
+      "expected_runs_per_day": 51,
+      "if": "${{ !cancelled() && (github.event.schedule != '17,47 * * * *' || needs.cycle-check.outputs.idle == 'true') && vars.MOBILE_CONTROL_PLANE_DIRECT_GHA == 'true' && github.ref == 'refs/heads/main' }}",
       "matrix": {},
       "matrix_size": 1,
-      "needs": [],
+      "needs": "cycle-check",
       "owner": "CI maintainers",
-      "rationale": "SCA-6956: daily beta promotion, two weekly production trains and manual runs when direct execution is enabled. Two minutes allow checkout, Play client setup and REST health and store checks. The Codemagic job is mutually exclusive.",
+      "rationale": "SCA-6956: Allow the former three trains plus 48 iOS polls per day when direct execution replaces Codemagic. iOS-only polls skip Play setup.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -7343,9 +7361,12 @@
     "mobile_daily_train.yml": {
       "name": "Mobile daily train",
       "owner": "CI maintainers",
-      "rationale": "2026-12-05 (SCA-6956 + SCA-6858): linear mobile release conveyor. Tue/Thu 13:30 UTC schedule runs the self-gated production train BEFORE daily 14:00 UTC promote-beta (TestFlight Everyone + PostHog canaryBuilds sync) so production admission evaluates the prior day's beta first. Manual workflow_dispatch supports mode, platform, dry_run, optional pins, ios_replacement_reason, and capture_health_override.",
+      "rationale": "SCA-6956: reconcile processed and approved iOS builds twice hourly, retain daily beta and Tue/Thu train, and allow a scoped urgent iOS declaration.",
       "triggers": {
         "schedule": [
+          {
+            "cron": "17,47 * * * *"
+          },
           {
             "cron": "30 13 * * 2,4"
           },
@@ -7370,11 +7391,22 @@
               "description": "Release-blocking regression or fix reference required to replace an already attached iOS build",
               "type": "string"
             },
+            "ios_urgent": {
+              "default": "normal",
+              "description": "Urgent iOS only, requires an exact pin. Releases to everyone on approval.",
+              "options": [
+                "normal",
+                "production-incident",
+                "customer-blocking"
+              ],
+              "type": "choice"
+            },
             "mode": {
               "default": "train",
-              "description": "train (prod release) or promote-beta (daily iOS TestFlight Everyone)",
+              "description": "Production train, iOS review and release cycle, or TestFlight promotion",
               "options": [
                 "train",
+                "ios-cycle",
                 "promote-beta"
               ],
               "type": "choice"
