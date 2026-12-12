@@ -1,0 +1,84 @@
+import 'dart:convert';
+
+import 'package:uuid/uuid.dart';
+
+import 'package:omi/backend/http/api/task_suggestions.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/review.dart';
+import 'package:omi/env/env.dart';
+
+typedef ProjectDetail = ({EntityRef ref, String status, String? goalId});
+
+/// The index has names only. Resolve status and goal on demand, never fan out
+/// a workstream detail read for every project on a list refresh.
+class TaskProjectsApi {
+  TaskProjectsApi({String? baseUrl, this.send}) : base = baseUrl ?? Env.apiBaseUrl ?? '';
+  final String base;
+  final ApiSend? send;
+
+  Future<ProjectDetail?> detail(String id, bool Function() current) => _request(id, null, current);
+
+  Future<ProjectDetail?> update(String id, Map<String, String> changes, bool Function() current) =>
+      _request(id, changes, current);
+
+  Future<Map<String, String>?> _headers(bool Function() current) async {
+    if (!current()) return null;
+    final result = await TaskSuggestionsApi(baseUrl: base, send: send).generation();
+    if (result is! ApiSuccess<int> || !current()) return null;
+    return {'X-Account-Generation': '${result.data}', 'Idempotency-Key': const Uuid().v4()};
+  }
+
+  Future<ProjectDetail?> _request(String id, Map<String, String>? changes, bool Function() current) async {
+    final headers = changes == null ? const <String, String>{} : await _headers(current);
+    if (headers == null || !current()) return null;
+    final result = await executeApi<ProjectDetail>(
+        send: send,
+        canSend: current,
+        request: ApiRequest(
+            url: '${base}v1/workstreams/${Uri.encodeComponent(id)}',
+            method: changes == null ? 'GET' : 'PATCH',
+            headers: headers,
+            body: changes == null ? '' : jsonEncode(changes)),
+        decode: (body) {
+          final data = jsonDecode(body) as Map<String, dynamic>;
+          final row = changes == null ? data['workstream'] as Map<String, dynamic> : data;
+          if (row['workstream_id'] != id) throw const FormatException('Unexpected project');
+          return (
+            ref: EntityRef(entityId: id, type: EntityType.project, name: row['title'] as String),
+            status: row['status'] as String,
+            goalId: row['goal_id'] as String?
+          );
+        });
+    return current() && result is ApiSuccess<ProjectDetail> ? result.data : null;
+  }
+
+  Future<String?> create(String taskId, String title, bool Function() current) async {
+    final headers = await _headers(current);
+    if (headers == null || !current()) return null;
+    final result = await executeApi<String>(
+        send: send,
+        canSend: current,
+        request: ApiRequest(
+            url: '${base}v1/work-intents',
+            method: 'POST',
+            headers: headers,
+            body: jsonEncode({'origin': 'task', 'task_id': taskId, 'title': title})),
+        decode: (body) {
+          final row = jsonDecode(body) as Map<String, dynamic>;
+          if (row['task_id'] != taskId) throw const FormatException('Unexpected task');
+          return row['workstream_id'] as String;
+        });
+    return current() && result is ApiSuccess<String> ? result.data : null;
+  }
+}
+
+/// Restrict automatic filing to an explicit, unambiguous project prefix.
+/// Runs only on create. Existing tasks, including manual clears, are never reclassified.
+EntityRef? matchingProject(String description, Iterable<EntityRef> projects) {
+  final text = description.trim().toLowerCase();
+  final matches = projects.where((project) {
+    final name = project.name.trim().toLowerCase();
+    return name.isNotEmpty && (text.startsWith('[$name] ') || text.startsWith('$name: '));
+  });
+  return matches.length == 1 ? matches.single : null;
+}

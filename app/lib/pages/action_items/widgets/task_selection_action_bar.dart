@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/settings/task_integrations_page.dart';
+import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -81,12 +82,18 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
                     children: [
                       OmiButton.tertiary(
                         label: context.l10n.cancel,
-                        onPressed: () {
-                          OmiHaptics.light();
-                          provider.endSelection();
-                        },
+                        onPressed: _exportInProgress
+                            ? null
+                            : () {
+                                OmiHaptics.light();
+                                provider.endSelection();
+                              },
                       ),
                       const Spacer(),
+                      OmiIconButton(
+                          icon: const Icon(Icons.drive_file_move_outline),
+                          label: context.l10n.taskProjectMove,
+                          onPressed: canExport ? () => _move(provider) : null),
                       // Destructive secondary: bulk delete. Icon-only on purpose so Export stays
                       // the visual primary; the count lives on that button.
                       OmiIconButton(
@@ -150,6 +157,33 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
   }
 
   /// Bulk delete cannot be undone: confirm every time (docs/ux-contract.md §4).
+  Future<void> _move(ActionItemsProvider provider) async {
+    final current = provider.projectSession();
+    final tasks = provider.actionItems.where((t) => provider.selectedItems.contains(t.id)).toList();
+    if (tasks.isEmpty) return;
+    final choice = await showTaskProjects(context, tasks: tasks);
+    if (!mounted || choice == null || !current()) return;
+    setState(() => _exportInProgress = true);
+    final failed = <String>[];
+    for (final task in tasks) {
+      if (!current()) break;
+      if (task.id == choice.anchor || task.workstreamId == choice.id) continue;
+      if (!await provider.moveToProject(task.id, choice.id, current: current)) failed.add(task.id);
+    }
+    if (!mounted) return;
+    setState(() => _exportInProgress = false);
+    if (!current()) return;
+    if (failed.isEmpty) {
+      provider.endSelection();
+    } else {
+      provider.clearSelection();
+      for (final id in failed) {
+        provider.toggleItemSelection(id);
+      }
+      OmiFeedback.error(context, context.l10n.taskProjectPartial);
+    }
+  }
+
   Future<void> _handleDelete(BuildContext context, ActionItemsProvider provider, int taskCount) async {
     OmiHaptics.light();
     final l10n = context.l10n;

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,66 @@ void main() {
     addTearDown(state.dispose);
     return state;
   }
+
+  test('project moves and explicit clears survive refresh without reassigning by title', () async {
+    String? project;
+    final writes = <Object?>[];
+    final state = provider((request) async {
+      Map<String, dynamic> task() => {...row('a'), 'description': 'Orchid: manual', 'workstream_id': project};
+      if (request.method == 'PATCH') {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body.keys, ['workstream_id']);
+        project = body['workstream_id'] as String?;
+        writes.add(project);
+        return fixture.response(task());
+      }
+      return fixture.response({
+        'action_items': [task()],
+        'has_more': false
+      });
+    });
+    await state.ensureLoaded();
+    final current = state.projectSession();
+    expect(await state.moveToProject('a', 'p', current: current), isTrue);
+    expect(state.actionItems.single.workstreamId, 'p');
+    expect(await state.moveToProject('a', null, current: current), isTrue);
+    await state.fetchActionItems();
+    expect(state.actionItems.single.workstreamId, isNull);
+    state.clearUserData();
+    expect(await state.moveToProject('a', 'late', current: current), isFalse);
+    expect(writes, ['p', null]);
+  });
+
+  test('Undo refuses to clear a manual change made on another device', () async {
+    var writes = 0;
+    final state = provider((request) async {
+      if (request.method == 'PATCH') writes++;
+      if (request.url.endsWith('/a')) return fixture.response({...row('a'), 'workstream_id': 'elsewhere'});
+      return fixture.response({
+        'action_items': [
+          {...row('a'), 'workstream_id': 'p'}
+        ],
+        'has_more': false
+      });
+    });
+    await state.ensureLoaded();
+    expect(await state.undoAutomaticProject(state.actionItems.single, current: state.projectSession()), isFalse);
+    expect(writes, 0);
+  });
+
+  test('a rejected project move retains its original link', () async {
+    final state = provider((request) async => request.method == 'PATCH'
+        ? fixture.response({}, 409)
+        : fixture.response({
+            'action_items': [
+              {...row('a'), 'workstream_id': 'original'}
+            ],
+            'has_more': false
+          }));
+    await state.ensureLoaded();
+    expect(await state.moveToProject('a', 'other', current: state.projectSession()), isFalse);
+    expect(state.actionItems.single.workstreamId, 'original');
+  });
 
   for (final oldStatus in [200, 403]) {
     test('a late $oldStatus full read cannot hide a newer remote task', () async {

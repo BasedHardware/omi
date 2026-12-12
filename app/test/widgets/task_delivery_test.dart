@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -63,6 +64,74 @@ void main() {
     ));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('background suggestions stay hidden and loaded completed matches appear on the next frame',
+      (tester) async {
+    final fixture = TaskDeliveryFixture()..rejected = true;
+    final gate = Completer<void>();
+    final provider = createProductionActionItemsProvider(send: (request) async {
+      if (request.url.contains('/v1/candidates')) await gate.future;
+      if (request.url.contains('/v1/action-items')) {
+        return fixture.response({
+          'action_items': [
+            fixture.task,
+            {...fixture.task, 'id': 'done', 'description': 'Completed fixture', 'completed': true}
+          ],
+          'has_more': false,
+        });
+      }
+      return fixture.send(request);
+    });
+    addTearDown(provider.dispose);
+    await provider.ensureLoaded();
+    await pump(tester, provider, const ActionItemsPage());
+    expect(find.byKey(const ValueKey('task_suggestions')), findsNothing);
+    final before = tester.getTopLeft(find.text(TaskDeliveryFixture.description));
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text(TaskDeliveryFixture.description)), before);
+    await tester.enterText(find.byType(EditableText), 'fixture');
+    await tester.pump();
+    expect(find.text('Completed fixture'), findsOneWidget);
+    expect(find.text('Completed'), findsOneWidget);
+    expect(find.text(TaskDeliveryFixture.description), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Projects manages existing workstreams, including archive and restore', (tester) async {
+    final fixture = TaskDeliveryFixture()..accepted = true;
+    var status = 'open';
+    final provider = createProductionActionItemsProvider(send: (request) async {
+      final path = Uri.parse(request.url).path;
+      if (path == '/v1/entities') {
+        return fixture.response({
+          'entities': [
+            {'entity_id': 'p', 'type': 'project', 'name': 'Orchid'}
+          ]
+        });
+      }
+      if (path == '/v1/workstreams/p') {
+        if (request.method == 'PATCH') status = jsonDecode(request.body)['status'] as String;
+        final row = {'workstream_id': 'p', 'title': 'Orchid', 'status': status};
+        return fixture.response(request.method == 'GET' ? {'workstream': row} : row);
+      }
+      return fixture.send(request);
+    });
+    addTearDown(provider.dispose);
+    await provider.ensureLoaded();
+    await pump(tester, provider, const ActionItemsPage());
+    await tester.tap(find.text('Projects'));
+    await tester.pumpAndSettle();
+    for (final action in ['Archive Project', 'Restore Project']) {
+      await tester.tap(find.text('Orchid').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      expect(status, action.startsWith('Archive') ? 'archived' : 'open');
+      expect(find.text('Archived'), status == 'archived' ? findsOneWidget : findsNothing);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('empty Tasks offers approval and displays exactly one saved task', (tester) async {
     final fixture = TaskDeliveryFixture();

@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as api;
 import 'package:omi/backend/http/api/task_suggestions.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/backend/http/api/review.dart' as review;
+import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_presentation.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -43,6 +46,7 @@ typedef CreateActionItemRequest = Future<ActionItemWithMetadata?> Function({
   String? conversationId,
   bool completed,
   String? idempotencyKey,
+  String? workstreamId,
 });
 typedef UpdateDueDateRequest = Future<ActionItemWithMetadata?> Function(String id, {DateTime? dueAt, bool clearDueAt});
 
@@ -59,6 +63,7 @@ class ActionItemsProvider extends ChangeNotifier {
     UpdateDueDateRequest? updateDueDateRequest,
     api.ActionItemsApi? actionItemsApi,
     TaskSuggestionsApi? taskSuggestionsApi,
+    TaskProjectsApi? projectsApi,
     AutomaticAppleRemindersExport? automaticAppleRemindersExport,
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
@@ -70,6 +75,7 @@ class ActionItemsProvider extends ChangeNotifier {
         _createActionItemRequest = createActionItemRequest ?? api.createActionItem,
         _updateDueDateRequest = updateDueDateRequest ?? api.updateActionItem,
         _actionItemsApi = actionItemsApi,
+        _projectsApi = projectsApi,
         _automaticAppleRemindersExport = automaticAppleRemindersExport ?? AutomaticAppleRemindersExport(),
         _exportActionItem = exportActionItem ?? ActionItemExportService.export {
     suggestions = taskSuggestionsApi == null
@@ -987,12 +993,72 @@ class ActionItemsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  final TaskProjectsApi? _projectsApi;
+  TaskProjectsApi get projectsApi => _projectsApi ?? TaskProjectsApi();
+  Map<String, EntityRef> projects = const {};
+  bool projectsFailed = false;
+  int _projectRead = 0;
+  Future<void>? _projectLoad;
+  bool Function() projectSession() {
+    final generation = _sessionGeneration;
+    return () => !_disposed && generation == _sessionGeneration;
+  }
+
+  Future<void> loadProjects() => _projectLoad ??= _loadProjects();
+  Future<void> _loadProjects() async {
+    final read = ++_projectRead;
+    final result = await review.getProjectEntities(send: projectsApi.send);
+    if (_disposed || read != _projectRead) return;
+    _projectLoad = null;
+    projectsFailed = result is! ApiSuccess<List<EntityRef>>;
+    if (result case ApiSuccess(:final data)) {
+      projects = {for (final project in data) project.entityId: project};
+    }
+    notifyListeners();
+  }
+
+  void recordProject(ProjectDetail detail) {
+    _projectRead++;
+    _projectLoad = null;
+    projects = {...projects, detail.ref.entityId: detail.ref};
+    notifyListeners();
+  }
+
+  Future<bool> undoAutomaticProject(ActionItemWithMetadata task, {required bool Function() current}) async {
+    bool unchanged() => current() && _actionItems.any((t) => t.id == task.id && t.workstreamId == task.workstreamId);
+    if (!unchanged() || task.workstreamId == null) return false;
+    final remote = await _actionItemsApi?.getById(task.id);
+    if (!unchanged() ||
+        remote is! ApiSuccess<ActionItemWithMetadata> ||
+        remote.data.id != task.id ||
+        remote.data.workstreamId != task.workstreamId) {
+      return false;
+    }
+    return moveToProject(task.id, null, current: unchanged);
+  }
+
+  Future<bool> moveToProject(String id, String? projectId, {required bool Function() current}) async {
+    if (!current()) return false;
+    final result = await _actionItemsApi?.moveProject(id, projectId, current);
+    if (!current() || result is! ApiSuccess<ActionItemWithMetadata>) return false;
+    final saved = result.data;
+    if (saved.id != id || saved.workstreamId != projectId) return false;
+    _taskWriteRevision++;
+    for (final list in [_actionItems, _homeDayItems]) {
+      final index = list.indexWhere((item) => item.id == id);
+      if (index >= 0) list[index] = list[index].copyWith(workstreamId: projectId);
+    }
+    notifyListeners();
+    return true;
+  }
+
   Future<ActionItemWithMetadata?> createActionItem({
     required String description,
     DateTime? dueAt,
     String? conversationId,
     bool completed = false,
     String? idempotencyKey,
+    String? workstreamId,
   }) async {
     final generation = _sessionGeneration;
     final optimisticItem = ActionItemWithMetadata(
@@ -1015,6 +1081,7 @@ class ActionItemsProvider extends ChangeNotifier {
         conversationId: conversationId,
         completed: completed,
         idempotencyKey: idempotencyKey,
+        workstreamId: workstreamId,
       );
       if (generation != _sessionGeneration) return null;
 
@@ -1283,10 +1350,10 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
-  void selectAllItems() {
+  void selectAllItems(Iterable<ActionItemWithMetadata> items) {
     _selectedItems
       ..clear()
-      ..addAll(_actionItems.map((i) => i.id));
+      ..addAll(items.map((i) => i.id));
     notifyListeners();
   }
 
@@ -1318,6 +1385,11 @@ class ActionItemsProvider extends ChangeNotifier {
   void clearUserData() {
     _taskWriteRevision++;
     _sessionGeneration++;
+    projects = const {};
+    _projectRead++;
+    _projectLoad = null;
+    projectsFailed = false;
+
     _initialLoad = null;
     _initialLoadCompleted = false;
     _isLoading = false;

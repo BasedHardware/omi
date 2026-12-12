@@ -17,7 +17,7 @@ List<Widget> projectTaskSections({
   final groups = <String?, List<ActionItemWithMetadata>>{};
   for (final item in items) {
     final id = item.workstreamId;
-    groups.putIfAbsent(projects.containsKey(id) ? id : null, () => []).add(item);
+    groups.putIfAbsent(id, () => []).add(item);
   }
   // Within a project: soonest due first, undated after, then the user's own order.
   for (final group in groups.values) {
@@ -31,7 +31,9 @@ List<Widget> projectTaskSections({
   final ordered = groups.keys.whereType<String>().toList()
     ..sort((a, b) {
       final bySize = groups[b]!.length.compareTo(groups[a]!.length);
-      return bySize != 0 ? bySize : projects[a]!.name.toLowerCase().compareTo(projects[b]!.name.toLowerCase());
+      return bySize != 0
+          ? bySize
+          : (projects[a]?.name ?? a).toLowerCase().compareTo((projects[b]?.name ?? b).toLowerCase());
     });
   // One delegate across projects: one sliver per project would still lay out
   // the first row of every off-screen project to estimate its scroll extent.
@@ -65,7 +67,9 @@ List<Widget> projectTaskSections({
             ),
             child: row == null
                 ? _ProjectHeader(
-                    project: entry.projectId == null ? null : projects[entry.projectId], count: group.length)
+                    unresolved: entry.projectId != null && !projects.containsKey(entry.projectId),
+                    project: projects[entry.projectId],
+                    count: group.length)
                 : buildRow(group[row], group),
           );
         },
@@ -77,15 +81,16 @@ List<Widget> projectTaskSections({
 }
 
 class _ProjectHeader extends StatelessWidget {
-  const _ProjectHeader({required this.project, required this.count});
+  const _ProjectHeader({required this.unresolved, required this.project, required this.count});
 
+  final bool unresolved;
   final EntityRef? project;
   final int count;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final title = project?.name ?? l10n.tasksNoProject;
+    final title = project?.name ?? (unresolved ? l10n.taskProjectUnknown : l10n.tasksNoProject);
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: Padding(

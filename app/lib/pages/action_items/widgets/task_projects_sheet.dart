@@ -1,0 +1,221 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/backend/schema/schema.dart';
+import 'package:omi/providers/action_items_provider.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+
+typedef ProjectChoice = ({String? id, String? anchor});
+
+Future<ProjectChoice?> showTaskProjects(BuildContext context, {List<ActionItemWithMetadata>? tasks, String? selected}) {
+  final provider = context.read<ActionItemsProvider>();
+  return showOmiSheet<ProjectChoice>(
+    context: context,
+    title: context.l10n.taskProjects,
+    builder: (_) => _Projects(provider: provider, tasks: tasks, selected: selected),
+  );
+}
+
+class _Projects extends StatefulWidget {
+  const _Projects({required this.provider, this.tasks, this.selected});
+  final ActionItemsProvider provider;
+  // Null opens management. An empty list is the picker for an unsaved task.
+  final List<ActionItemWithMetadata>? tasks;
+  final String? selected;
+
+  @override
+  State<_Projects> createState() => _ProjectsState();
+}
+
+class _ProjectsState extends State<_Projects> {
+  late final bool Function() current;
+  late final api = widget.provider.projectsApi;
+  bool busy = false;
+  bool loading = true;
+  final details = <String, ProjectDetail>{};
+
+  @override
+  void initState() {
+    super.initState();
+    current = widget.provider.projectSession();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await widget.provider.loadProjects();
+    if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (busy || !current()) return;
+    setState(() => busy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _open(String id, {required bool manage}) async {
+    final project = await api.detail(id, current);
+    if (!mounted || !current()) return;
+    final l = context.l10n;
+    if (project == null) {
+      OmiFeedback.error(context, l.taskProjectLoadError);
+      return;
+    }
+    details[id] = project;
+    widget.provider.recordProject(project);
+    if (!manage) {
+      final tasks = widget.tasks!;
+      if (project.status != 'open' ||
+          (tasks.isEmpty ? project.goalId != null : tasks.any((t) => t.goalId != project.goalId))) {
+        OmiFeedback.info(context, l.taskProjectMismatch);
+        return;
+      }
+      Navigator.pop<ProjectChoice>(context, (id: id, anchor: null));
+      return;
+    }
+    final archived = project.status == 'archived';
+    final rename = await showOmiSheet<bool>(
+        context: context,
+        title: project.ref.name,
+        builder: (sheet) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                    leading: const Icon(Icons.edit_outlined),
+                    title: Text(l.taskProjectRename),
+                    onTap: () => Navigator.pop(sheet, true)),
+                ListTile(
+                    leading: Icon(archived ? Icons.unarchive_outlined : Icons.archive_outlined),
+                    title: Text(archived ? l.taskProjectRestore : l.taskProjectArchive),
+                    onTap: () => Navigator.pop(sheet, false)),
+              ],
+            ));
+    if (!mounted || rename == null || !current()) return;
+    final name = rename ? await _name(context, project.ref.name) : null;
+    if (!mounted || !current() || (rename && (name == null || name == project.ref.name))) return;
+    final provider = widget.provider;
+    final updated =
+        await api.update(id, rename ? {'title': name!} : {'status': archived ? 'open' : 'archived'}, current);
+    if (!current()) return;
+    if (updated == null) {
+      if (mounted) OmiFeedback.error(context, l.taskProjectError);
+      return;
+    }
+    provider.recordProject(updated);
+    details[id] = updated;
+  }
+
+  Future<void> _create() async {
+    final l = context.l10n;
+    final available =
+        widget.provider.actionItems.where((t) => t.workstreamId == null && !t.id.startsWith('temp_')).toList();
+    final assigned = widget.tasks;
+    final anchor = assigned != null && assigned.isNotEmpty
+        ? available.where((t) => assigned.any((item) => item.id == t.id)).firstOrNull
+        : await showOmiSheet<ActionItemWithMetadata>(
+            context: context,
+            title: l.taskProjectNew,
+            builder: (sheet) => ListView(shrinkWrap: true, children: [
+                  Text(l.taskProjectAnchor, style: OmiType.subhead),
+                  for (final item in available)
+                    ListTile(title: Text(item.description), onTap: () => Navigator.pop(sheet, item)),
+                ]));
+    if (!mounted || !current() || anchor == null) return;
+    final title = await _name(context, null);
+    if (!mounted || title == null || !current()) return;
+    final provider = widget.provider;
+    final id = await api.create(anchor.id, title, current);
+    if (!current()) return;
+    if (id != null) {
+      await provider.receiveSavedTask(anchor.id);
+      if (!current()) return;
+      await provider.loadProjects();
+    }
+    if (!mounted || !current()) return;
+    if (id == null || widget.provider.projects[id]?.name != title) {
+      OmiFeedback.error(context, l.taskProjectCreateFailed);
+    } else if (assigned != null && assigned.isNotEmpty) {
+      Navigator.pop<ProjectChoice>(context, (id: id, anchor: anchor.id));
+    }
+  }
+
+  Future<String?> _name(BuildContext context, String? initial) =>
+      showOmiEditSheet<String>(context: context, builder: (_) => _ProjectName(initial: initial));
+
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    final tasks = widget.tasks;
+    return ListenableBuilder(
+        listenable: widget.provider,
+        builder: (context, _) {
+          final projects = widget.provider.projects.values.toList()
+            ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+          final canCreate =
+              (tasks ?? widget.provider.actionItems).any((t) => t.workstreamId == null && !t.id.startsWith('temp_'));
+          return ListView(shrinkWrap: true, children: [
+            if ((busy || loading) && ModalRoute.isCurrentOf(context) == true) const LinearProgressIndicator(),
+            if (widget.provider.projectsFailed)
+              ListTile(
+                  title: Text(l.taskProjectLoadError),
+                  trailing: OmiButton.tertiary(label: l.tryAgain, onPressed: _load)),
+            if (tasks != null)
+              ListTile(
+                  leading: const Icon(Icons.folder_off_outlined),
+                  title: Text(l.tasksNoProject),
+                  onTap: busy ? null : () => Navigator.pop<ProjectChoice>(context, (id: null, anchor: null))),
+            if (canCreate)
+              ListTile(
+                  leading: const Icon(Icons.create_new_folder_outlined),
+                  title: Text(l.taskProjectNew),
+                  onTap: busy ? null : () => _run(_create)),
+            if (!canCreate && tasks == null) Text(l.taskProjectAnchor, style: OmiType.subhead),
+            for (final project in projects)
+              ListTile(
+                  leading: Icon(widget.selected == project.entityId ? Icons.check : Icons.folder_outlined),
+                  title: Text(project.name),
+                  subtitle: details[project.entityId]?.status == 'archived' ? Text(l.taskProjectArchived) : null,
+                  onTap: busy ? null : () => _run(() => _open(project.entityId, manage: tasks == null)),
+                  trailing: tasks == null
+                      ? const Icon(Icons.chevron_right)
+                      : OmiIconButton(
+                          icon: const Icon(Icons.more_horiz),
+                          label: l.moreOptions,
+                          onPressed: busy ? null : () => _run(() => _open(project.entityId, manage: true)))),
+          ]);
+        });
+  }
+}
+
+class _ProjectName extends StatefulWidget {
+  const _ProjectName({this.initial});
+  final String? initial;
+  @override
+  State<_ProjectName> createState() => _ProjectNameState();
+}
+
+class _ProjectNameState extends State<_ProjectName> {
+  late String value = widget.initial ?? '';
+  @override
+  Widget build(BuildContext context) {
+    final l = context.l10n;
+    return OmiEditSheet(
+        title: widget.initial == null ? l.taskProjectNew : l.taskProjectRename,
+        isDirty: value != (widget.initial ?? ''),
+        child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextFormField(
+              initialValue: widget.initial,
+              autofocus: true,
+              maxLength: 256,
+              decoration: InputDecoration(labelText: l.taskProjectName),
+              onChanged: (text) => setState(() => value = text)),
+          OmiButton(label: l.save, onPressed: value.trim().isEmpty ? null : () => Navigator.pop(context, value.trim())),
+        ])));
+  }
+}

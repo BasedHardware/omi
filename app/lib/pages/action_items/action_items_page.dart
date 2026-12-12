@@ -17,11 +17,9 @@ import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
-import 'package:omi/providers/review_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/other/debouncer.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/home_bottom_bar.dart';
 
@@ -32,6 +30,7 @@ import 'widgets/action_item_form_sheet.dart';
 import 'widgets/action_item_shimmer_widget.dart';
 import 'widgets/task_row_parts.dart';
 import 'widgets/task_suggestions_section.dart';
+import 'widgets/task_projects_sheet.dart';
 
 // Re-export Goal from goals.dart for use in this file
 export 'package:omi/backend/http/api/goals.dart' show Goal;
@@ -76,7 +75,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
   // Search header lifecycle objects.
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
-  final Debouncer _searchDebouncer = Debouncer(delay: const Duration(milliseconds: 400));
+  TaskCategory? _dueFilter;
 
   @override
   bool get wantKeepAlive => true;
@@ -159,7 +158,6 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     _scrollController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
-    _searchDebouncer.cancel();
     super.dispose();
   }
 
@@ -180,37 +178,31 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     showActionItemFormSheet(context, defaultDueDate: defaultDueDate);
   }
 
-  Widget _buildFab() {
-    return Consumer<ActionItemsProvider>(
-      builder: (context, provider, _) {
-        // The selection action bar is mounted at the bottom of the Stack —
-        // when selection is active we suppress the FAB so the two don't
-        // visually compete.
-        if (provider.isSelectionMode) return const SizedBox.shrink();
-        return Positioned(
-          right: 20,
-          // Rides on top of the nav bar, so it follows the bar's height and the
-          // system inset the bar reserves rather than a literal tuned to one device.
-          bottom: homeBottomClearance(context),
-          child: Semantics(
-            button: true,
-            label: context.l10n.newTask,
-            excludeSemantics: true,
-            onTap: () => _showCreateActionItemSheet(defaultDueDate: _getDefaultDueDateForCategory(TaskCategory.today)),
-            child: FloatingActionButton(
-              heroTag: 'action_items_fab',
-              onPressed: () {
-                OmiHaptics.light();
-                _showCreateActionItemSheet(defaultDueDate: _getDefaultDueDateForCategory(TaskCategory.today));
-              },
-              backgroundColor: OmiColors.accent,
-              foregroundColor: OmiColors.onAccent,
-              child: const Icon(Icons.add),
-            ),
-          ),
-        );
-      },
-    );
+  Widget _filters() {
+    final l = context.l10n;
+    return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(children: [
+          ActionChip(
+              avatar: const Icon(Icons.folder_outlined, size: 18),
+              label: Text(l.taskProjects),
+              onPressed: () => showTaskProjects(context)),
+          for (final category in <TaskCategory?>[
+            null,
+            TaskCategory.overdue,
+            TaskCategory.today,
+            TaskCategory.tomorrow,
+            TaskCategory.later,
+            TaskCategory.noDeadline
+          ])
+            Padding(
+                padding: const EdgeInsetsDirectional.only(start: OmiSpacing.xs),
+                child: ChoiceChip(
+                    label: Text(category == null ? l.all : _getCategoryTitle(context, category)),
+                    selected: _dueFilter == category,
+                    onSelected: (selected) => setState(() => _dueFilter = selected ? category : null))),
+        ]));
   }
 
   Widget _buildPageHeader(ActionItemsProvider provider) {
@@ -223,29 +215,32 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
               placeholder: context.l10n.searchActionItems,
               controller: _searchController,
               focusNode: _searchFocusNode,
-              onChanged: (value) {
-                _searchDebouncer.run(() {
-                  if (!mounted) return;
-                  provider.setSearchQuery(value);
-                });
-              },
-              onCleared: () {
-                _searchDebouncer.cancel();
-                provider.clearSearchQuery();
-              },
+              onChanged: provider.setSearchQuery,
+              onCleared: provider.clearSearchQuery,
             ),
           ),
           const SizedBox(width: 4),
+          if (!provider.isSelectionMode)
+            OmiIconButton.filled(
+                icon: const Icon(Icons.add),
+                label: context.l10n.newTask,
+                onPressed: () =>
+                    _showCreateActionItemSheet(defaultDueDate: _getDefaultDueDateForCategory(TaskCategory.today))),
           _buildOverflowMenu(provider),
         ],
       ),
     );
   }
 
+  Iterable<ActionItemWithMetadata> _visibleTasks(ActionItemsProvider provider) =>
+      provider.filteredActionItems.where((item) =>
+          (provider.isSearching || item.completed == provider.showCompletedView) &&
+          (_dueFilter == null || matchesDueFilter(item, _dueFilter!)));
+
   Widget _buildOverflowMenu(ActionItemsProvider provider) {
     final showingCompleted = provider.showCompletedView;
-    final hasItems = provider.actionItems.isNotEmpty;
-    final allSelected = hasItems && provider.selectedCount == provider.actionItems.length;
+    final allSelected =
+        provider.hasSelection && _visibleTasks(provider).every((task) => provider.isItemSelected(task.id));
 
     return PullDownButton(
       itemBuilder: (context) => [
@@ -273,21 +268,19 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
               provider.clearSelection();
             } else {
               if (!provider.isSelectionMode) provider.startSelection();
-              provider.selectAllItems();
+              provider.selectAllItems(_visibleTasks(provider));
             }
           },
         ),
-        if (context.read<ReviewProvider?>()?.isOn ?? false)
-          PullDownMenuItem(
-            title: _groupByProject ? context.l10n.tasksGroupByDate : context.l10n.tasksGroupByProject,
-            iconWidget: Icon(_groupByProject ? Icons.event_outlined : Icons.folder_outlined, size: 18),
-            onTap: () {
-              OmiHaptics.light();
-              final review = context.read<ReviewProvider?>();
-              if (!_groupByProject && review != null && review.projects.isEmpty) review.loadProjects();
-              setState(() => _groupByProject = !_groupByProject);
-            },
-          ),
+        PullDownMenuItem(
+          title: _groupByProject ? context.l10n.tasksGroupByDate : context.l10n.tasksGroupByProject,
+          iconWidget: Icon(_groupByProject ? Icons.event_outlined : Icons.folder_outlined, size: 18),
+          onTap: () {
+            OmiHaptics.light();
+            if (!_groupByProject) provider.loadProjects();
+            setState(() => _groupByProject = !_groupByProject);
+          },
+        ),
         PullDownMenuItem(
           title: showingCompleted ? context.l10n.hideCompletedTasks : context.l10n.showCompletedTasks,
           iconWidget: Icon(showingCompleted ? Icons.visibility_off_outlined : Icons.visibility_outlined, size: 18),
@@ -510,6 +503,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                 child: RefreshIndicator(
                   onRefresh: () async {
                     OmiHaptics.medium();
+                    if (_groupByProject) provider.loadProjects();
                     return provider.forceRefreshActionItems();
                   },
                   // First load cross-fades the skeleton into the list in the same place (§10 Motion).
@@ -534,15 +528,34 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                                       ),
                                     ],
                                   )
-                                : categorizedItems.values.every((l) => l.isEmpty)
+                                : provider.actionItems.isEmpty && !provider.isSearching && _dueFilter == null
                                     ? _buildEmptyTasksList(provider)
                                     : _buildTasksList(categorizedItems, provider),
                           ),
                   ),
                 ),
               ),
-              // The empty state points to conversation capture on Home.
-              if (!categorizedItems.values.every((l) => l.isEmpty)) _buildFab(),
+
+              if (!showTypedStatus &&
+                  provider.actionItems.isEmpty &&
+                  !provider.isLoading &&
+                  !provider.isSearching &&
+                  _dueFilter == null &&
+                  provider.suggestions?.loadProblem == null &&
+                  (provider.suggestions?.items.isEmpty ?? true))
+                PositionedDirectional(
+                    top: 8,
+                    end: 12,
+                    child: Row(children: [
+                      OmiIconButton.filled(
+                          icon: const Icon(Icons.folder_outlined),
+                          label: context.l10n.taskProjects,
+                          onPressed: () => showTaskProjects(context)),
+                      OmiIconButton.filled(
+                          icon: const Icon(Icons.add),
+                          label: context.l10n.newTask,
+                          onPressed: () => _showCreateActionItemSheet()),
+                    ])),
               // Selection-mode action bar is mounted at the home page's outer
               // Stack so it paints above the BottomNavBar (mirrors the
               // conversations merge bar). Don't mount it here.
@@ -598,7 +611,10 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     ActionItemsProvider provider,
   ) {
     final isSearching = provider.isSearching;
-    final filteredItems = isSearching ? provider.filteredActionItems : const <ActionItemWithMetadata>[];
+    final filtered = isSearching || _dueFilter != null;
+    final results = filtered ? _visibleTasks(provider).toList() : const <ActionItemWithMetadata>[];
+    final open = results.where((item) => !item.completed).toList();
+    final done = results.where((item) => item.completed).toList();
 
     return CustomScrollView(
       controller: _scrollController,
@@ -606,32 +622,36 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
       slivers: [
         const SliverPadding(padding: EdgeInsets.only(top: 8)),
         SliverToBoxAdapter(child: _buildPageHeader(provider)),
+        SliverToBoxAdapter(child: _filters()),
         if (!isSearching) SliverToBoxAdapter(child: TaskSuggestionsSection(controller: provider.suggestions)),
 
-        if (isSearching) ...[
-          if (filteredItems.isEmpty)
-            SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildNoSearchResultsContent()))
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final item = filteredItems[index];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _buildTaskItem(
-                    item,
-                    provider,
-                    category: _getCategoryForItem(item),
-                    categoryItems: filteredItems,
-                  ),
-                );
-              }, childCount: filteredItems.length),
-            ),
+        if (filtered) ...[
+          if (results.isEmpty)
+            SliverFillRemaining(hasScrollBody: false, child: Center(child: _buildNoSearchResultsContent())),
+          for (final group in [open, done])
+            if (group.isNotEmpty) ...[
+              if (group.first.completed)
+                SliverToBoxAdapter(
+                    child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: OmiSectionHeader(context.l10n.completed))),
+              SliverList.builder(
+                  itemCount: group.length,
+                  itemBuilder: (context, index) {
+                    final item = group[index];
+                    return Padding(
+                        key: ValueKey(item.id),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child:
+                            _buildTaskItem(item, provider, category: _getCategoryForItem(item), categoryItems: group));
+                  }),
+            ],
         ] else if (_groupByProject) ...[
           const SliverPadding(padding: EdgeInsets.only(top: 6)),
           ...projectTaskSections(
             context: context,
             items: categorizedItems.values.expand((items) => items).toList(growable: false),
-            projects: context.watch<ReviewProvider?>()?.projects ?? const {},
+            projects: provider.projects,
             buildRow: (item, group) =>
                 _buildTaskItem(item, provider, category: _getCategoryForItem(item), categoryItems: group),
           ),

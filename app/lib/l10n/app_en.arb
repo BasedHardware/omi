@@ -15139,6 +15139,70 @@
     "@entityRecentConversations": {
         "description": "Section label"
     },
+    "taskProjects": "Projects",
+    "@taskProjects": {
+        "description": "Tasks project management: taskProjects"
+    },
+    "taskProjectUnknown": "Project unavailable",
+    "@taskProjectUnknown": {
+        "description": "Tasks project management: taskProjectUnknown"
+    },
+    "taskProjectNew": "New Project",
+    "@taskProjectNew": {
+        "description": "Tasks project management: taskProjectNew"
+    },
+    "taskProjectRename": "Rename Project",
+    "@taskProjectRename": {
+        "description": "Tasks project management: taskProjectRename"
+    },
+    "taskProjectArchive": "Archive Project",
+    "@taskProjectArchive": {
+        "description": "Tasks project management: taskProjectArchive"
+    },
+    "taskProjectRestore": "Restore Project",
+    "@taskProjectRestore": {
+        "description": "Tasks project management: taskProjectRestore"
+    },
+    "taskProjectAnchor": "Choose an unassigned task to start this project.",
+    "@taskProjectAnchor": {
+        "description": "Tasks project management: taskProjectAnchor"
+    },
+    "taskProjectName": "Project name",
+    "@taskProjectName": {
+        "description": "Tasks project management: taskProjectName"
+    },
+    "taskProjectMove": "Move to Project",
+    "@taskProjectMove": {
+        "description": "Tasks project management: taskProjectMove"
+    },
+    "taskProjectError": "Couldn’t update the project. Try again.",
+    "@taskProjectError": {
+        "description": "Tasks project management: taskProjectError"
+    },
+    "taskProjectLoadError": "Couldn’t load projects.",
+    "@taskProjectLoadError": {
+        "description": "Tasks project management: taskProjectLoadError"
+    },
+    "taskProjectPartial": "Some tasks couldn’t be moved. Check that the project and tasks share the same goal.",
+    "@taskProjectPartial": {
+        "description": "Tasks project management: taskProjectPartial"
+    },
+    "taskProjectArchived": "Archived",
+    "@taskProjectArchived": {
+        "description": "Tasks project management: taskProjectArchived"
+    },
+    "taskProjectMismatch": "Choose an open project with the same goal.",
+    "@taskProjectMismatch": {
+        "description": "Tasks project management: taskProjectMismatch"
+    },
+    "taskProjectAuto": "Added to {name}",
+    "@taskProjectAuto": {
+        "description": "Tasks project management: taskProjectAuto"
+    },
+    "taskProjectCreateFailed": "Couldn’t create a new project. This task may already have a project.",
+    "@taskProjectCreateFailed": {
+        "description": "Tasks project management: taskProjectCreateFailed"
+    },
     "tasksNoProject": "No project",
     "@tasksNoProject": {
         "description": "Group header for tasks without a project"
