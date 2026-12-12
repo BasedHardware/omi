@@ -3,9 +3,10 @@
 import os
 import tempfile
 from pathlib import Path
+from typing import Iterable
 
 
-def owned_scratch_path(value: str, *, include_harness: bool = False) -> str:
+def owned_scratch_path(value: str, *, include_harness: bool = False, extra_roots: Iterable[str] = ()) -> str:
     candidate = os.path.realpath(value)
     roots = [
         os.path.realpath('_temp'),
@@ -16,6 +17,9 @@ def owned_scratch_path(value: str, *, include_harness: bool = False) -> str:
         configured = os.environ.get('OMI_HARNESS_STATE_ROOT')
         if configured:
             roots.append(os.path.realpath(configured))
+    for extra in extra_roots:
+        if extra:
+            roots.append(os.path.realpath(extra))
     for root in roots:
         # Separator-aware containment also rejects the root itself. Resolve
         # symlinks before checking so a scratch link cannot escape the boundary.

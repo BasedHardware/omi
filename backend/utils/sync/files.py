@@ -333,7 +333,12 @@ def sync_wav_path(path: str) -> str:
 
 
 @sync_phase('decode_vad')
-def decode_files_to_wav(files_path: List[str], decoded_frames: Optional[dict[str, list[int]]] = None) -> List[str]:
+def decode_files_to_wav(
+    files_path: List[str],
+    decoded_frames: Optional[dict[str, list[int]]] = None,
+    *,
+    allowed_roots: Optional[tuple[str, ...]] = None,
+) -> List[str]:
     """Decode each uploaded sync file, isolating unreadable files from their batch.
 
     A batch shares one sync job, so failing the whole batch on a single bad file
@@ -346,7 +351,7 @@ def decode_files_to_wav(files_path: List[str], decoded_frames: Optional[dict[str
     for path in files_path:
         # Chat stages under syncing/ and batch workers use private temporary directories.
         try:
-            owned_scratch_path(path)
+            owned_scratch_path(path, extra_roots=allowed_roots or ())
         except ValueError as error:
             raise HTTPException(status_code=400, detail='Invalid sync file') from error
         wav_path = sync_wav_path(path)
