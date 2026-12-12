@@ -110,7 +110,14 @@ async def _reap_probe(spawn: asyncio.Task[asyncio.subprocess.Process]) -> None:
 
 async def _admit(uid: str, source: str | None, seconds: int) -> None:
     # This route calls Omi-paid Parakeet; Deepgram BYOK cannot exempt it.
-    allowance = await run_blocking(db_executor, resolve_transcription_allowance, uid, source=source, byok_active=False)
+    allowance = await run_blocking(
+        db_executor,
+        resolve_transcription_allowance,
+        uid,
+        source=source,
+        byok_active=False,
+        provision_subscription=False,
+    )
     if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
         raise HTTPException(status_code=503, detail='Transcription allowance temporarily unavailable')
     if not allowance.managed or (allowance.remaining_seconds is not None and seconds > allowance.remaining_seconds):
@@ -140,7 +147,7 @@ async def stt_transcribe(
     request: Request,
     file: UploadFile = File(...),
     diarize: bool = Form(True),
-    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "stt:transcribe")),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "stt:transcribe", fail_closed=True)),
 ):
     """Transcribe an uploaded audio file via parakeet. Per-user rate limited."""
     retired = gpu_fleet_off()

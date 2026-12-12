@@ -1319,7 +1319,7 @@ def check_tts_rate_limit(
         0  — allow
         1  — burst window exceeded
         2  — daily character limit exceeded
-       -1  — Redis error (fail-open: caller should allow the request)
+       -1  — Redis error (paid TTS must refuse the request)
     """
     try:
         burst_key = f'tts:burst:{uid}'

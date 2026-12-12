@@ -39,6 +39,12 @@ def test_appcast_deduplicates_staging_and_preserves_stable_default_channel():
     assert xml.count("<sparkle:channel>") == 1
 
 
+def test_release_secret_comparison_handles_non_ascii_header(monkeypatch):
+    monkeypatch.setenv('RELEASE_SECRET', 'synthetic-secret')
+    assert router._release_authorized('synthetic-secret')
+    assert not router._release_authorized('synthetic-sécret')
+
+
 def test_manual_download_prefers_explicit_dmg_then_github_zip_derivation():
     assert (
         _manual_download_url(_release(manual_download_url="https://example.com/custom.dmg"))
@@ -65,7 +71,11 @@ async def test_desktop_route_uses_shared_gemini_stream_and_style(monkeypatch):
         calls.append(kwargs)
         return _audio_chunks()
 
-    monkeypatch.setattr(router, 'run_blocking', _run_blocking)
+    async def run_blocking(executor, function, *args, **kwargs):
+        assert kwargs['char_count'] == len('hello') + len('warm and calm')
+        return await _run_blocking(executor, function, *args, **kwargs)
+
+    monkeypatch.setattr(router, 'run_blocking', run_blocking)
     monkeypatch.setattr(router, 'get_byok_key', lambda _provider: None)
     monkeypatch.setattr(router, 'get_tts_provider', lambda: 'gemini')
     monkeypatch.setattr(router, 'open_gemini_mp3_stream', open_stream)
@@ -156,3 +166,19 @@ async def test_desktop_gemini_provider_401_cannot_invalidate_omi_session(monkeyp
         await router.tts_synthesize(router.TtsSynthesizeRequest(text='hello', voice_id='shimmer'), uid='u')
 
     assert exc_info.value.status_code == 502
+
+
+def test_desktop_route_rejects_overlong_instructions(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_current_user_uid] = lambda: 'synthetic-owner'
+    monkeypatch.setattr(router, 'get_tts_provider', lambda: pytest.fail('provider selected'))
+
+    with TestClient(app) as client:
+        response = client.post(
+            '/v1/tts/synthesize', json={'text': 'hi', 'instructions': 'x' * (router._MAX_TTS_INSTRUCTION_CHARS + 1)}
+        )
+    assert response.status_code == 400, response.text
