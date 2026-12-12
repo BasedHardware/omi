@@ -20,7 +20,7 @@ Environment the Cloud Run job needs (`maintd` with no arguments prints this list
 
 Not needed: `ENCRYPTION_SECRET`. The Python job binds it only because importing `database.messaging` requires it (`backend/deploy/messaging/maintenance-job.json:47-54`); the cleanup decrypts nothing. Dropping the binding removes a secret from a deletion job.
 
-`backend-go/Dockerfile` does not currently package `cmd/maintd`. As a prerequisite for cutover, the deploy owner's PR must add `COPY cmd/maintd ./cmd/maintd` and run `go build -o /maintd ./cmd/maintd` in the build stage with the same target and CGO settings as `workerd`. Add `COPY --from=build /maintd /maintd` in the final stage. The distroless image has no `PATH`, so Cloud Run must use the absolute command `/maintd`.
+`backend-go/Dockerfile` packages `cmd/maintd` as `/maintd` in the distroless image. Cloud Run must override the default `/workerd` entrypoint with the absolute command `/maintd`.
 
 The deploy owner also needs to configure the following items.
 
