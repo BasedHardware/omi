@@ -214,3 +214,32 @@ func TestLoadRejectsDuplicatePolicyKeys(t *testing.T) {
 	doc := bytes.Replace(Compiled(), []byte(`"schema":`), []byte(`"schema":"ignored","schema":`), 1)
 	refuses(t, doc, "duplicate field")
 }
+
+func TestSnapshotAccessorsReturnDeepCopies(t *testing.T) {
+	s := loadCompiled(t)
+	const id = "test"
+	s.config.Routes[id] = rules.Route{
+		Fallbacks:       []rules.ProviderRef{{Model: "original"}},
+		ProviderOptions: map[string]any{"nested": []any{map[string]any{"key": "original"}}},
+	}
+	s.switches.FlexFirstLanes = map[string]bool{id: true}
+	s.switches.PTOverrides = map[string]rules.StateOverride{id: rules.OverrideAuto}
+
+	cfg := s.Config()
+	clear(cfg.Lanes)
+	cfg.Routes[id].Fallbacks[0].Model = "changed"
+	first(cfg.Routes[id].ProviderOptions, "nested")["key"] = "changed"
+	cfg.RateCards[0].ID = "changed"
+	sw := s.Switches()
+	clear(sw.FlexFirstLanes)
+	clear(sw.PTOverrides)
+
+	got := s.Config()
+	if len(got.Lanes) == 0 || got.RateCards[0].ID == "changed" || got.Routes[id].Fallbacks[0].Model != "original" ||
+		first(got.Routes[id].ProviderOptions, "nested")["key"] != "original" {
+		t.Error("mutating Config changed the snapshot")
+	}
+	if got := s.Switches(); !got.FlexFirstLanes[id] || got.PTOverrides[id] != rules.OverrideAuto {
+		t.Error("mutating Switches changed the snapshot")
+	}
+}

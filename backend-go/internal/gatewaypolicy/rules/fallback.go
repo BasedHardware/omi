@@ -10,7 +10,7 @@ func IsBYOKFailure(class FailureClass) bool {
 		return true
 	case TimeoutBeforeOutput, Provider402OmiPaid, Provider429OmiPaid, ReservedCapacityUnavailable,
 		Provider5xxOmiPaid, ProviderInvalidRequest, CapabilityMismatch, InvalidConfig:
-		return false
+		// Listed explicitly for exhaustiveness. Unknown classes also return false.
 	}
 	return false
 }
