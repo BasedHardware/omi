@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -286,6 +287,14 @@ class ReportTests(DoctorTestCase):
         self.assertFalse(doctor.apply_fixes(report, self.fx.root))
         self.assertTrue((self.fx.root / "fixed").exists())
         self.assertFalse((self.fx.root / "never").exists())
+
+    def test_apply_fixes_uses_the_resolved_shell_as_one_argument(self) -> None:
+        report = doctor.Report(findings=[doctor.Finding("a", "x", fix="touch fixed")])
+        shell = "C:/Program Files/Git/bin/bash.exe"
+        with patch.object(doctor, "bash_executable", return_value=shell), patch.object(doctor.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(doctor.apply_fixes(report, self.fx.root))
+        run.assert_called_once_with([shell, "-c", "touch fixed"], cwd=self.fx.root, check=False)
 
     def test_bootstrap_skips_absent_toolchains(self) -> None:
         self.fx.venv()

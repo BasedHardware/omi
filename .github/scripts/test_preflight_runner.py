@@ -707,9 +707,8 @@ class LaunchContractTests(unittest.TestCase):
 class PythonFloorTests(unittest.TestCase):
     """The runner must explain a below-floor interpreter instead of crashing later.
 
-    The check scripts import `git_bash`, whose module-scope PEP 604 unions need
-    Python >= 3.10; on hosts where PATH resolves `python3` to Xcode CLT 3.9 the
-    child would otherwise die with a bare TypeError.
+    The check scripts require Python >= 3.10. On hosts where PATH resolves
+    `python3` to Xcode CLT 3.9, report the floor before launching a child.
     """
 
     def test_floor_ok_tracks_the_running_interpreter(self) -> None:
