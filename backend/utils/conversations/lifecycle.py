@@ -1204,6 +1204,7 @@ def request_finalization(
     conversation_id: str,
     *,
     has_byok_keys: bool,
+    listen_local_byok: bool = False,
     trigger: ProcessingTrigger = ProcessingTrigger.CAPTURE_END,
     extra_updates: Mapping[str, Any] | None = None,
     require_cloud_tasks: bool = False,
@@ -1282,6 +1283,9 @@ def request_finalization(
             )
             return dict(intent) | {'route': 'blocked_byok'}
         resumed = jobs_db.resume_blocked_byok_job_for_live_session(intent['job_id'], firestore_client=firestore_client)
+        if listen_local_byok:
+            route = 'listen_local' if resumed['job_id'] and resumed['dispatch_generation'] is not None else 'noop'
+            return dict(resumed) | {'route': route}
         return dict(resumed) | {'route': 'pusher'}
 
     if not is_listen_finalization_dispatch_enabled():

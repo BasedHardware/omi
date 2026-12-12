@@ -158,20 +158,16 @@ func (c *connection) act(ctx context.Context, a pushd.Action) {
 	s := c.srv
 	switch a.Kind {
 	case pushd.ActNone, pushd.ActCustody:
+	case pushd.ActProcessClose:
+		// Private-cloud sessions are refused until custody handles this close action.
+		s.m.recordFinalizationRequest(a.Close)
+		if a.Reply != nil && !s.send(ctx, c.ws, a.Reply) {
+			c.closeFor(pushd.CloseInternal, reasonApplication)
+		}
 	case pushd.ActReply:
 		if !s.send(ctx, c.ws, a.Reply) {
 			c.closeFor(pushd.CloseInternal, reasonApplication)
 		}
-	case pushd.ActFinalize:
-		ws := c.ws
-		reply := func(result []byte) {
-			// The durable transition is authoritative; a reply after the socket closed is
-			// dropped, never a finalization failure.
-			if !s.send(ctx, ws, pushd.FinalizationResultFrame(result)) {
-				s.log.Info("pushd finalization result undeliverable after source close")
-			}
-		}
-		s.startFinalization(ctx, c.params.UID, c.params.ClientKind, a.Finalize, reply)
 	}
 }
 

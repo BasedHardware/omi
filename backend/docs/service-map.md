@@ -74,7 +74,7 @@ backend/
 Shared: Firestore, Redis
 
 backend (main.py)
-  ├── ws ──► pusher (pusher/)
+  ├── ws ──► pusher (pusher/) or the gated pushd candidate (backend-go/cmd/pushd)
   ├── ──────► diarizer (diarizer/)
   ├── ──────► vad (modal/; prod: zero)
   ├── ──────► parakeet (parakeet/)
