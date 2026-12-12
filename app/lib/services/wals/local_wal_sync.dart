@@ -633,10 +633,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     return groupWaits[group] ??= _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
   }
 
-  /// The long record wait keeps a recording out of the automatic drain only. A deliberate
-  /// single-recording upload and the daily coverage recovery still go through.
+  /// The long record wait and the unrecognised-refusal backoff keep a recording out of the automatic
+  /// drain only. A deliberate single-recording upload and the daily coverage recovery still go through.
   bool _recordWaitHolds(Wal wal, int nowSeconds) =>
-      wal.recordWaitHolds(nowSeconds) && !syncWalCoverageRecoveryDue(wal.filePath);
+      (wal.recordWaitHolds(nowSeconds) || _uploadGate.refusalBackoffHolds(wal.filePath)) &&
+      !syncWalCoverageRecoveryDue(wal.filePath);
 
   /// Keeps each recording's record-wait streak in step with the answer its upload just got.
   /// The gate's own pre-dispatch wait is not an answer and changes nothing.
@@ -4318,7 +4319,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         serverUnavailableStreak = 0;
         reportUploadProgress();
       } on SyncRateLimitedException {
-        UploadTrace.instance.noteGate('rate_limited');
         UploadTrace.instance.noteGate('rate_limited');
         // The cooldown is account-global, so every remaining batch would hit it too.
         DebugLogManager.logEvent('local_upload_rate_limited', {

@@ -12,6 +12,10 @@ class SyncUploadRefusalBody {
   bool get invalidCaptureTime =>
       code == 'invalid_capture_time' || detail == 'Invalid sync file format: invalid timestamp';
 
+  /// The server's own body code when it is a short machine token, else null. Diagnostic only:
+  /// it reaches analytics as `server_code` and never decides custody. Never the detail text.
+  String? get serverCode => code != null && _serverCode.hasMatch(code!) ? code : null;
+
   /// Only closed tokens can reach the WAL ledger or analytics.
   String get reasonCode {
     const tokens = {
@@ -109,3 +113,66 @@ int? syncRetryAfterSeconds(http.Response response) {
   if (raw == null) return null;
   return int.tryParse(raw.trim());
 }
+
+/// The server's body code on a refusal, as a bounded machine token, else null.
+String? syncUploadRefusalServerCode(http.Response response) => switch (decodeSyncUploadRefusal(response)) {
+      ApiSuccess(:final data) => data.serverCode,
+      ApiFailure() => null,
+    };
+
+class SyncUploadHttpException implements Exception {
+  final int statusCode;
+  final String message;
+
+  /// A closed rejection token for 4xx, or a bounded server diagnostic for 5xx.
+  /// Only record_capture_pending changes the scope of the cooldown.
+  final String? reasonCode;
+
+  /// The server's `Retry-After` (delta-seconds), when provided. The sync
+  /// dispatch and ledger-fence 5xx refusals carry one so the client pauses
+  /// instead of failing every remaining batch on the same gate; null when the
+  /// server gave no pacing guidance (e.g. platform-generated 503s). On an
+  /// unrecognised 4xx it is the first wait of that file's backoff.
+  final int? retryAfterSeconds;
+
+  /// Body pacing for one recording's wait; never an account cooldown.
+  final int? recordingWaitSeconds;
+
+  /// The body code of a 4xx refusal as the server wrote it ([SyncUploadRefusalBody.serverCode]).
+  /// Analytics only; [reasonCode] stays the closed token the ledger and the cooldown read.
+  final String? serverCode;
+
+  const SyncUploadHttpException(this.statusCode, this.message,
+      {this.retryAfterSeconds, this.reasonCode, this.recordingWaitSeconds, this.serverCode});
+
+  factory SyncUploadHttpException.server(http.Response response) => SyncUploadHttpException(
+        response.statusCode,
+        'Server is temporarily unavailable',
+        retryAfterSeconds: syncRetryAfterSeconds(response),
+        reasonCode: syncUploadServerWaitReasonCode(response),
+        recordingWaitSeconds: syncUploadServerWaitSeconds(response),
+      );
+
+  /// An answer the upload path has no branch for. A 4xx among them is an
+  /// [isUnrecognisedUploadRefusal]: the audio stays queued and its re-posts back off.
+  factory SyncUploadHttpException.unhandled(http.Response response) => SyncUploadHttpException(
+        response.statusCode,
+        'Upload failed unexpectedly',
+        retryAfterSeconds: syncRetryAfterSeconds(response),
+        serverCode: syncUploadRefusalServerCode(response),
+      );
+
+  @override
+  String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
+}
+
+const _handledUploadRefusalStatusCodes = {400, 401, 403, 408, 413, 429};
+
+/// A 4xx this build has no handling for (for example 409 `sync_batch_privacy_blocked`): the server
+/// said no and repeating the same bytes a few seconds later gets the same answer. Not the definitive
+/// 400/413, not authentication, not a request timeout and not a rate limit, which keep their own paths.
+bool isUnrecognisedUploadRefusal(Object error) =>
+    error is SyncUploadHttpException &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500 &&
+    !_handledUploadRefusalStatusCodes.contains(error.statusCode);

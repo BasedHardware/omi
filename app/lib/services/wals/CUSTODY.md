@@ -308,6 +308,21 @@ single-recording upload and the daily recovery attempt are not held. The file, i
 only paces re-posts and tells display that the recording is a backup copy
 being checked (`walIsConversationCopy`), not audio waiting its turn.
 
+A 4xx answer this build has no handling for (`isUnrecognisedUploadRefusal`: not
+400/413, 401/403, 408 or 429; for example 409 `sync_batch_privacy_blocked`)
+used to be retried like a network failure, every 5 to 60 seconds for good
+(#28256). `UploadRefusalBackoff` now paces the automatic re-posts of each
+refused file on its own clock: the first wait is the server's `Retry-After`
+(at least 30 seconds), or 15 minutes without one; each refusal that answers a
+post made after the wait ran out doubles it, up to six hours, and the file is
+then posted every six hours for good. An accepted upload clears the wait. The
+row stays `miss`, the file stays on the phone and in the queue, display is
+unchanged, other files (of the same recording too) are not held, and a
+deliberate single-recording upload and the daily recovery attempt go through.
+The waits are pacing metadata in preferences (`uploadRefusalBackoffV1`, per
+account, remembered for a day after they run out); losing them costs one
+extra post per file and never audio.
+
 HTTP 400/413 is feedback for Omi, not a per-recording user repair. The ledger
 stores only a closed reason token, HTTP status, first refusal time and last
 attempt time. Daily attempts stop seven days after the first refusal, except
