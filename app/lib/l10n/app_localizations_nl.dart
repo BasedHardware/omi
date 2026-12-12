@@ -17347,4 +17347,27 @@ class AppLocalizationsNl extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Hiermee worden alle $count audiobestanden in deze opname verwijderd.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration op deze telefoon zonder bevestigde transcriptie';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Opnames beoordelen';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Wil je $duration aan opnames van deze telefoon naar Omi sturen voor transcriptie? Dit gebruikt cloudminuten.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Naar cloud verzenden';
+
+  @override
+  String get syncKeepOnPhone => 'Op telefoon houden';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Deze opnames zijn nu niet beschikbaar voor cloudtranscriptie. Probeer het later opnieuw.';
 }

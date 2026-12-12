@@ -5175,5 +5175,11 @@
     "paywallPlanHeadline": "Dette får du med Omi Pro.",
     "syncWaitingAutoRetry": "Lyden din er lagret på denne telefonen. Omi vil fortsette å prøve å laste den opp automatisk.",
     "syncBackupChecking": "Omi sjekker om serveren har mottatt all lyd som ble tatt opp live.",
-    "syncDeleteWholeRecording": "Dette sletter alle {count} lydfilene i dette opptaket."
+    "syncDeleteWholeRecording": "Dette sletter alle {count} lydfilene i dette opptaket.",
+    "syncPhonePending": "{duration} på denne telefonen uten bekreftet transkripsjon",
+    "syncReviewRecordings": "Se gjennom opptak",
+    "syncPhoneReviewBody": "Send {duration} med opptak fra denne telefonen til Omi for transkripsjon? Dette bruker skyminutter.",
+    "syncSendToCloud": "Send til skyen",
+    "syncKeepOnPhone": "Behold på telefonen",
+    "syncPhoneReviewFailed": "Disse opptakene er ikke tilgjengelige for transkripsjon i skyen akkurat nå. Prøv igjen senere."
 }
