@@ -1,0 +1,182 @@
+// Package gpufeed schedules a finite window of candidate references. Only the
+// event loop mutates a Feed. Payloads never enter the durable queue.
+package gpufeed
+
+import (
+	"errors"
+	"slices"
+	"time"
+)
+
+// BytesPerSecond is 16 kHz, mono, signed little-endian PCM16.
+const BytesPerSecond = 32000
+
+// Unit contains opaque, local handles. The input order is the owner's order.
+type Unit struct {
+	ID      uint64
+	Owner   uint64
+	Samples int
+	Fresh   bool
+}
+
+// Limits bound preparing + ready audio, independently of busy GPU slots.
+type Limits struct {
+	AudioSeconds, Bytes, AheadPerConsumer int
+	MaxAge                                time.Duration
+}
+
+// DefaultLimits matches the pipeline's 1800s lookahead. The age and depth
+// are prototype settings, not live lease or authorization policy.
+func DefaultLimits() Limits {
+	return Limits{1800, 1800 * BytesPerSecond, 4, 15 * time.Second}
+}
+
+type entry struct {
+	Unit
+	pcm     []byte
+	readyAt time.Time
+	running bool
+}
+
+// Feed owns reservations from claim through terminal disposition.
+type Feed struct {
+	limits                    Limits
+	pending                   []Unit
+	active                    []*entry
+	consumers, busy, reserved int
+}
+
+// New validates the window before making any claim.
+func New(units []Unit, consumers int, limits Limits) (*Feed, error) {
+	if consumers < 1 || limits.AheadPerConsumer < 1 || limits.MaxAge <= 0 {
+		return nil, errors.New("invalid credits")
+	}
+	seen := make(map[uint64]bool)
+	for _, u := range units {
+		if u.ID == 0 || u.Owner == 0 || seen[u.ID] || u.Samples <= 0 ||
+			u.Samples > limits.Bytes/2 || u.Samples > limits.AudioSeconds*(BytesPerSecond/2) {
+			return nil, errors.New("invalid or oversized unit")
+		}
+		seen[u.ID] = true
+	}
+	return &Feed{pending: append([]Unit(nil), units...), consumers: consumers, limits: limits}, nil
+}
+
+// Done reports whether every candidate has a terminal disposition.
+func (f *Feed) Done() bool { return len(f.pending)+len(f.active) == 0 }
+
+// Claim spends a live consumer's prefetch credit and reserves the exact PCM
+// size *before* I/O. A slow owner cannot block other owners. Prefer fresh
+// owner heads, even if the cold backlog would otherwise consume every credit.
+func (f *Feed) Claim() (Unit, bool) {
+	if len(f.active)-f.busy >= f.consumers*f.limits.AheadPerConsumer {
+		return Unit{}, false
+	}
+	seen := make(map[uint64]bool)
+	for _, a := range f.active {
+		seen[a.Owner] = true
+	}
+	best := -1
+	for i, u := range f.pending {
+		if seen[u.Owner] {
+			continue
+		}
+		seen[u.Owner] = true
+		if f.reserved+2*u.Samples > min(f.limits.Bytes, f.limits.AudioSeconds*BytesPerSecond) {
+			continue
+		}
+		if best < 0 {
+			best = i
+		}
+		if u.Fresh {
+			best = i
+			break
+		}
+	}
+	if best < 0 {
+		return Unit{}, false
+	}
+	u := f.pending[best]
+	f.pending = slices.Delete(f.pending, best, best+1)
+	f.active = append(f.active, &entry{Unit: u})
+	f.reserved += 2 * u.Samples
+	return u, true
+}
+
+// Ready enqueues only a validated and authorized payload.
+func (f *Feed) Ready(id uint64, pcm []byte, at time.Time) {
+	for _, a := range f.active {
+		if a.ID == id {
+			a.pcm = pcm
+			a.readyAt = at
+			return
+		}
+	}
+}
+
+// Expired returns a queued unit to drop, and the next wake-up for the age guard.
+func (f *Feed) Expired(now time.Time) (uint64, time.Duration) {
+	wake := f.limits.MaxAge
+	for _, a := range f.active {
+		if a.pcm == nil {
+			continue
+		}
+		left := a.readyAt.Add(f.limits.MaxAge).Sub(now)
+		if left <= 0 {
+			return a.ID, 0
+		}
+		wake = min(wake, left)
+	}
+	return 0, wake
+}
+
+func bucket(u Unit) int { return (u.Samples - 1) / (30 * 16000) }
+
+// Take steals from the shared ready set, preferring fresh then short buckets,
+// FIFO within a bucket. Reserve the last free slot while a fresh head prepares.
+func (f *Feed) Take() (Unit, []byte, bool) {
+	var best *entry
+	freshPending := false
+	for _, a := range f.active {
+		if a.running {
+			continue
+		}
+		freshPending = freshPending || a.Fresh
+		if a.pcm == nil {
+			continue
+		}
+		if best == nil || (a.Fresh && !best.Fresh) || (a.Fresh == best.Fresh && bucket(a.Unit) < bucket(best.Unit)) {
+			best = a
+		}
+	}
+	free := f.consumers - f.busy
+	if best == nil || free <= 0 || (free == 1 && f.consumers > 1 && freshPending && !best.Fresh) {
+		return Unit{}, nil, false
+	}
+	best.running = true
+	f.busy++
+	f.reserved -= len(best.pcm)
+	pcm := best.pcm
+	best.pcm = nil
+	return best.Unit, pcm, true
+}
+
+// Finish releases an owner only after a terminal event. A failed connection
+// permanently removes that consumer's credits, leaving peers operational.
+func (f *Feed) Finish(id uint64, retire bool) {
+	for i, a := range f.active {
+		if a.ID != id {
+			continue
+		}
+		if a.running {
+			f.busy--
+		} else {
+			f.reserved -= 2 * a.Samples
+		}
+		if retire {
+			f.consumers--
+		}
+		f.active = slices.Delete(f.active, i, i+1)
+		return
+	}
+}
