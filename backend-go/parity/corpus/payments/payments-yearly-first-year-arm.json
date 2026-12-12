@@ -1,0 +1,253 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "omi_flags/yearly-switch-price-test": {
+        "fields": {
+          "active": {
+            "booleanValue": true
+          },
+          "rollout_percentage": {
+            "integerValue": "100"
+          }
+        }
+      },
+      "omi_flags_meta/state": {
+        "fields": {
+          "version": {
+            "integerValue": "1"
+          }
+        }
+      },
+      "users/uid-test-payments-arm-3": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/subscriptions/sub_fixture"
+        },
+        "respond": {
+          "json": {
+            "currency": "usd",
+            "current_period_start": 1768478000,
+            "customer": "cus_fixture",
+            "id": "sub_fixture",
+            "items": {
+              "data": [
+                {
+                  "id": "si_fixture",
+                  "price": {
+                    "active": true,
+                    "currency": "usd",
+                    "id": "price_fixture_month",
+                    "recurring": {
+                      "interval": "month",
+                      "interval_count": 1
+                    },
+                    "unit_amount": 2999
+                  },
+                  "quantity": 1
+                }
+              ]
+            },
+            "start_date": 1768478000,
+            "status": "active"
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/prices/price_fixture_year"
+        },
+        "respond": {
+          "json": {
+            "active": true,
+            "currency": "usd",
+            "id": "price_fixture_year",
+            "recurring": {
+              "interval": "year",
+              "interval_count": 1
+            },
+            "unit_amount": 25991
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "method": "GET",
+          "path": "/v1/coupons/omi-yearly-switch-first-year-199"
+        },
+        "respond": {
+          "json": {
+            "amount_off": 6091,
+            "currency": "usd",
+            "duration": "once",
+            "valid": true
+          },
+          "status": 200
+        }
+      },
+      {
+        "lane": "stripe",
+        "match": {
+          "body_contains": [
+            "subscription=sub_fixture",
+            "customer=cus_fixture",
+            "subscription_details[proration_date]=1768478400",
+            "discounts[0][coupon]=omi-yearly-switch-first-year-199"
+          ],
+          "method": "POST",
+          "path": "/v1/invoices/create_preview"
+        },
+        "respond": {
+          "json": {
+            "amount_due": 18000,
+            "currency": "usd",
+            "discounts": [
+              "di_fixture"
+            ],
+            "lines": {
+              "data": [
+                {
+                  "period": {
+                    "end": 1800010000
+                  },
+                  "proration": true
+                },
+                {
+                  "period": {
+                    "end": 1800000000
+                  }
+                }
+              ]
+            },
+            "total_discount_amounts": [
+              {
+                "amount": 6091
+              }
+            ]
+          },
+          "status": 200
+        }
+      }
+    ],
+    "redis": {}
+  },
+  "id": "payments-yearly-first-year-arm",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.yearly"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "amount_due_today": 18000,
+      "currency": "usd",
+      "eligible": true,
+      "experiment_arm": "first_year_199",
+      "first_billing_period": true,
+      "first_year_amount": 19900,
+      "monthly_amount": 2999,
+      "plan_id": "unlimited_v2",
+      "price_id": "price_fixture_year",
+      "proration_date": 1768478400,
+      "reason": "eligible",
+      "renews_at": 1800000000,
+      "savings_amount": 9997,
+      "yearly_amount": 25991
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/subscriptions/sub_fixture"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/prices/price_fixture_year"
+      },
+      {
+        "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "lane": "stripe",
+        "method": "GET",
+        "path": "/v1/coupons/omi-yearly-switch-first-year-199"
+      },
+      {
+        "body_sha256": "7b9d9b2b0e1622715881141f293a8dea15d5905c3c1aea1293f6be6c1cdc2949",
+        "lane": "stripe",
+        "method": "POST",
+        "path": "/v1/invoices/create_preview"
+      }
+    ],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments-arm-3"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/yearly-switch",
+    "query": [
+      [
+        "first_year_offer",
+        "true"
+      ],
+      [
+        "preview",
+        "true"
+      ]
+    ]
+  }
+}
