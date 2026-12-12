@@ -274,7 +274,8 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
         }
 
     monkeypatch.setattr(go_session, '_call', workerd(posts, admit=admit))
-    outcome = asyncio.run(go_native_record.route(store, pending_row(), conversation(), units(), reader(), now=NOW))
+    current = conversation(transcript_segments=[])
+    outcome = asyncio.run(go_native_record.route(store, pending_row(), current, units(), reader(), now=NOW))
 
     assert outcome is not None and outcome['outcome'] == 'go'
     assert len(posts) == 1
