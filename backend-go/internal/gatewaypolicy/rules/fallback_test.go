@@ -11,7 +11,7 @@ func TestFailureClassesListsEveryConstant(t *testing.T) {
 	if len(classes) != declared {
 		t.Fatalf("FailureClasses lists %d classes, the type declares %d", len(classes), declared)
 	}
-	seen := map[FailureClass]bool{}
+	seen := make(map[FailureClass]bool, len(classes))
 	for _, class := range classes {
 		if seen[class] {
 			t.Errorf("%s is listed twice", class)

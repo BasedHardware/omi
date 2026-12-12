@@ -34,7 +34,7 @@ const (
 	BasisImageCardMissing         = "image_rate_card_missing"
 	BasisImageAuto                = "per_image_generation_auto_estimate_excludes_prompt_input_tokens"
 	BasisImage                    = "per_image_generation_rate_excludes_prompt_input_tokens"
-	BasisNonTokenUnit             = "non_token_unit_rate_missing"
+	BasisUnitRateMissing          = "non_token_unit_rate_missing"
 	BasisCardMissing              = "rate_card_missing"
 	BasisCacheUsageMissing        = "cache_operation_usage_missing"
 	BasisStorageRateMissing       = "cache_storage_rate_missing"
@@ -180,7 +180,7 @@ func EstimateCost(cards []RateCard, images []ImageRateCard, in CostInput) Estima
 	case in.Usage.Unit == UnitImages:
 		return estimateImages(images, in)
 	case in.Usage.Unit != UnitTokens:
-		return unpriced(BasisNonTokenUnit, "")
+		return unpriced(BasisUnitRateMissing, "")
 	}
 	card, found := RateCardFor(cards, in.Provider, in.Model, in.At)
 	if !found {
