@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -147,6 +148,9 @@ func (x *exchange) run(request context.Context) {
 	x.connectionDeadline(ctx, writeGrace)
 
 	body, refusal := x.readBody(policy.MaxBodyBytes)
+	if refusal == nil && policy.JSONBody {
+		refusal = checkJSON(x.r.Header.Get("Content-Type"), body)
+	}
 	if refusal == nil {
 		refusal = x.admit(ctx, body)
 	}
@@ -387,4 +391,30 @@ func newRequestID() string {
 // unixSeconds is t as Python's time.time() reports it: whole seconds plus the fraction.
 func unixSeconds(t time.Time) float64 {
 	return float64(t.Unix()) + float64(t.Nanosecond())/float64(time.Second)
+}
+
+// FastAPI parses nonempty JSON before solve_dependencies. Missing bodies,
+// other media types and schema errors are validated after admission.
+func checkJSON(contentType string, body []byte) *reply {
+	if len(body) == 0 {
+		return nil
+	}
+	if contentType != "" {
+		media, _, _ := strings.Cut(contentType, ";")
+		main, sub, _ := strings.Cut(strings.ToLower(strings.TrimSpace(media)), "/")
+		if main != "application" || (sub != "json" && !strings.HasSuffix(sub, "+json")) {
+			return nil
+		}
+	}
+	if json.Valid(body) {
+		return nil
+	}
+	var syntax *json.SyntaxError
+	var raw json.RawMessage
+	var offset int64
+	if err := json.Unmarshal(body, &raw); errors.As(err, &syntax) {
+		offset = syntax.Offset
+	}
+	r := fromError(BadJSON(offset), nil)
+	return &r
 }
