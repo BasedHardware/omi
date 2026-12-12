@@ -84,6 +84,10 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	if err != nil {
 		return nil, err
 	}
+	shutdown, err := shutdownTimeout()
+	if err != nil {
+		return nil, err
+	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
@@ -103,7 +107,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		hook = func(context.Context, apix.Activity) { counter.Inc() }
 	}
 	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: salt, ShutdownTimeout: 10 * time.Second}, auth, b, b, b.metrics, clock.System{}, slog.Default())
+		LogSalt: salt, ShutdownTimeout: shutdown}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +223,11 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 	if project == "" || emulator != "" && (!demoProject.MatchString(project) || !loopback(emulator, false)) {
 		return errors.New("require FIRESTORE_PROJECT and a loopback demo project for emulation")
 	}
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: emulator})
+	primary, err := primaryFirestoreConfig(project, emulator)
+	if err != nil {
+		return err
+	}
+	docs, err := docstore.Open(ctx, primary)
 	if err != nil {
 		return errors.New("cannot open Firestore")
 	}

@@ -273,3 +273,39 @@ func TestMountAndAddReadinessAreRefusedOnceServing(t *testing.T) {
 		t.Error("a probe with no name or function was accepted")
 	}
 }
+
+func TestOpsShutdownSharesAPIGrace(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	probe := func(ctx context.Context) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	r := serve(t, unitOf(route("GET", "/v1/things/{id}", userPolicy(), echo)),
+		map[string]func(context.Context) error{"slow": probe},
+		withConfig(func(c *apix.Config) { c.ShutdownTimeout = 50 * time.Millisecond }))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Forced shutdown may close the request before a response is written.
+		if status, _, err := r.fetch(t.Context(), r.ops+"/readyz", nil); err == nil && status != http.StatusServiceUnavailable {
+			t.Errorf("draining probe returned %d", status)
+		}
+	}()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("request ended before hitting probe")
+	}
+	r.stop()
+	select {
+	case err := <-r.ended:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("forced ops shutdown returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ops took a separate two-second grace")
+	}
+	<-done
+}
