@@ -67,7 +67,7 @@ def create_referral_code(uid: str, *, secret: Optional[bytes] = None) -> str:
     return f'{signed_value}.{signature}'
 
 
-def referrer_uid_from_code(code: str, *, secret: Optional[bytes] = None) -> str:
+def referrer_uid_from_code(code: Optional[str], *, secret: Optional[bytes] = None) -> str:
     match = _CODE_PATTERN.fullmatch(code) if isinstance(code, str) else None
     if not match:
         raise ReferralCodeError('malformed_referral_code')
