@@ -183,6 +183,15 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
         assert lock.read_status(api).held is False, source
 
 
+@pytest.mark.parametrize('mode', ['listend-image-only', 'workerd-image-only'])
+def test_go_image_publish_of_main_takes_its_own_group_not_the_lock(mode):
+    """David 2026-12-12: immutable Go image publishes dedupe per artifact and commit, never on prod-train."""
+
+    title = f'Deploy Backend (prod {mode} service=all source={SOURCE} lock=build images=default eligibility=proof) by x'
+    api = FakeApi([_titled(13, title)], {'prod': [(130, '2026-10-19T06:01:00Z', 13)]})
+    assert lock.read_status(api).held is False
+
+
 @pytest.mark.parametrize(
     'title,branch',
     [
@@ -195,6 +204,21 @@ def test_build_only_run_of_main_takes_its_own_group_not_the_lock():
         (
             f'Deploy Backend (prod deploy service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
             'main',
+        ),
+        # a Go image publish started before the change took prod-train and still holds it
+        (
+            f'Deploy Backend (prod workerd-image-only service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # workerd-install mutates GKE and keeps prod-train
+        (
+            f'Deploy Backend (prod workerd-install service=all source={SOURCE} lock=prod-train images=default eligibility=proof) by x',
+            'main',
+        ),
+        # a branch copy of the workflow could title a deploying run image-only
+        (
+            f'Deploy Backend (prod workerd-image-only service=all source={SOURCE} lock=build images=default eligibility=proof) by x',
+            'feature',
         ),
         # a branch copy of the workflow could title a deploying run build-only
         (
