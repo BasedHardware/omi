@@ -44,7 +44,7 @@ run-name: >-
       inputs.mode || github.event_name,
       inputs.cloud_run_service || 'all',
       inputs.release_sha || '',
-      inputs.environment == 'prod' && inputs.mode == 'build-only' && 'build' ||
+      inputs.environment == 'prod' && (inputs.mode == 'build-only' || inputs.mode == 'listend-image-only' || inputs.mode == 'workerd-image-only') && 'build' ||
         github.event.inputs.break_glass_lock == 'true' && 'break-glass' || 'prod-train',
       inputs.service_images == '' && 'default' || 'override',
       github.event.inputs.skip_eligibility_proof == 'true' && 'bypass' || 'proof',
@@ -194,8 +194,12 @@ on:
 # no deploy lock: one group per source commit, which serializes only duplicate builds of
 # that commit (David, 2026-12-01 release delay audit: build-only runs held prod-train and
 # closed Listen slots). break_glass_lock therefore does not apply to prod build-only.
+# listend-image-only and workerd-image-only likewise only push immutable Go images
+# (<sha7>, plus workerd's content-addressed tree tag), so they dedupe per (artifact, source
+# commit) instead of queueing behind prod-train (David, 2026-12-12, ANX ev-54fa5edae12191f2857b).
+# workerd-install/rollback, which mutate GKE, keep prod-train.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
 
 env:
