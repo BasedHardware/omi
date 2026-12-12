@@ -112,8 +112,27 @@ renewal and settlement go through the family capability-scoped port.
 | `recheck` | Same request and reply as `authorize`. Before each enforced ASR microbatch and recovery dispatch, verify the existing grant against the same owner, chunk and unexpired reserved token. Re-evaluate deletion, privacy and funding eligibility. Never renew, grant, release or charge. Missing decisions and unavailable endpoints fail closed. |
 | `complete` | Identity plus `result`. If the unit requires compute admission, the sealed grant must match this token. Commit the receipt and enqueue its `batch_commit` successor atomically. |
 | `fail` | Identity plus optional `quarantine`, `padded_retry`, `worker_failure`, `measured_held_vad_speech_seconds` and `worker_vad_receipt`. Validate existing Python evidence shapes and preserve the highest credible acoustic observation. Select backoff, quarantine or dead letter in Go. |
-| `defer` | Identity plus optional `retry_after_s`, `held_reason` and `admission_refused`. Refund the attempt and make the durable policy hold or retry due using the server clock. |
+| `defer` | Identity plus optional `retry_after_s`, `held_reason` and `admission_refused`. For an authorized session GPU hold, refund the attempt and schedule retry on the server clock. Ungranted session releases keep the claim attempt. |
 | `release` | Identity only. Apply the lease-expiry retry disposition with the attempt charged. |
+
+Serve workerd with `recheck` and authorized GPU `defer` before updating Python
+workers. Roll back workers first. The worker retries only transient transport
+and 5xx recheck failures (up to twice while the lease allows). A denial, 404
+or exhausted retry budget stops ASR and sends a hold, never another grant request.
+
+Only a live, matching, authorized `route='gpu'` reservation can take the
+post-grant defer path. A funding hold can return it to `pending` with audio
+intact, the grant and reservation cleared, and `ready_at` delayed by
+`retry_after_s` (worker default 60 seconds for held dispatch). No paid call
+is recorded. Ordinary release cannot reopen any authorized route, including
+vendors. Session deletion and privacy refusal block both authorized defer
+and GPU retry. Neither is a retryable policy hold.
+
+A 409 on authorized defer triggers one same-token `fail` without quarantine
+or worker failure evidence for compatibility with older workerd. Only a
+`retry` receipt confirms requeue. This fallback uses the normal GPU failure
+backoff and attempt cap. A conflict or dead letter is surfaced as a settlement
+error. Abandoned grants still expire failed and meter platform-funded calls.
 
 A result carries `operation` (the lease's stable operation ID), `object`,
 `outcome` (`success\|silence\|no_recoverable_speech`), optional `speech_seconds`,
@@ -124,8 +143,8 @@ optional fields present on both sides must match on a completion replay.
 Settlement replies contain `{version, disposition, changed}`. Identical
 completion under the original token returns 200 with `replay_same` and
 `changed: false`, even if the claim expired after committing. Changed results
-and stale unsettled claims get 409. The remote scheduler maps those conflicts to
-`False`, and maps an exact completion replay to `True`. Telemetry counts the
+and stale unsettled claims get 409. Outside the authorized defer path, the remote scheduler maps
+those conflicts to `False`, and maps an exact completion replay to `True`. Telemetry counts the
 first committed transition. Provider STT runs outside this RPC, with a stable
 `queue.OperationID(job_key, "speech")`, durable reservation before submit,
 recovery by operation after uncertainty, and held custody when the vendor

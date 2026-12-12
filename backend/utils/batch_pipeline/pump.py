@@ -1064,7 +1064,7 @@ class Pump:
                 await self._run_blocking(
                     'publication',
                     db_executor,
-                    self.scheduler.defer,
+                    getattr(self.scheduler, 'defer_authorized', self.scheduler.defer),
                     segment,
                     lease.token,
                     time.time(),

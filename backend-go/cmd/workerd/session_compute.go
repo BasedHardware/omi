@@ -148,6 +148,9 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 
 func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, report batch.Settlement, receipt *batch.SettlementReceipt) error {
 	changed, err := s.store.Release(ctx, a, key, token, report.RetryAfter)
+	if err == nil && !changed && report.Action == rules.ComputeDefer {
+		changed, err = s.store.DeferAuthorizedGPU(ctx, a, key, token, report.RetryAfter)
+	}
 	if err != nil {
 		return err
 	}

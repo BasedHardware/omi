@@ -6,6 +6,7 @@ import time
 import wave
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from config.batch_pipeline_providers import ProviderConfig
@@ -13,6 +14,7 @@ from diarizer.batch_pipeline_models import ParakeetWords, StagedAudio
 from tests.unit.test_batch_pipeline_remote_scheduler import IDENTITY, claim, go_server
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from tests.unit.test_batch_pipeline_worker import setup_worker
+from utils.batch_pipeline.compute_client import InvalidReceipt
 from utils.batch_pipeline.contracts import PoolCapacity, ValidationFailureWork
 from utils.batch_pipeline.remote_scheduler import MixedSchedulerPump, RemoteScheduler
 from utils.batch_pipeline.scheduler import Scheduler
@@ -66,7 +68,7 @@ def test_only_bound_session_audio_uses_go_language(uri, expected):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['microbatches', 'recovery', 'revoked', 'old_server'])
+@pytest.mark.parametrize('case', ['microbatches', 'recovery', 'revoked', 'old_server', 'transient', 'exhausted'])
 async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch, case):
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
@@ -91,11 +93,19 @@ async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch,
             admission.append(action)
             if action == 'recheck' and case == 'old_server':
                 return 404, {}
-            allowed = len(admission) == 1 if action == 'authorize' else case != 'revoked'
-            return 200, {'allowed': [SEGMENT] if allowed else [], 'retry_after': {}, 'held_reason': {}}
+            if action == 'recheck':
+                if case == 'exhausted' or (case == 'transient' and admission.count('recheck') == 1):
+                    return 503, {}
+                if case == 'revoked':
+                    return 200, {'allowed': [], 'retry_after': {SEGMENT: 47}, 'held_reason': {}}
+            return 200, {'allowed': [SEGMENT], 'retry_after': {}, 'held_reason': {}}
+        if action == 'defer' and case != 'old_server':
+            return 200, {'disposition': 'deferred', 'changed': True}
+        if action == 'fail' and case == 'old_server':
+            return 200, {'disposition': 'retry', 'changed': True}
         if action == 'complete':
             return 200, {'disposition': 'result_ready', 'changed': True}
-        return 409, {'error': 'conflict'}  # A paid reservation cannot be reopened by defer.
+        return 409, {'error': 'conflict'}  # Older workerd cannot defer an authorized lease.
 
     source = audio()
     provider = ParakeetWords(Model())
@@ -113,11 +123,52 @@ async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch,
             Scheduler(MemoryStore()), worker, remote=remote, capacity=lambda: PoolCapacity(time.time(), 1)
         )
         assert await pump.run_once(maintain=False) == 1
-    denied = case in {'revoked', 'old_server'}
+    denied = case in {'revoked', 'old_server', 'exhausted'}
     assert not failures
-    assert admission == ['authorize', 'recheck'] + ([] if denied else ['recheck'])
-    assert dispatched == ([] if denied else [1, 1])
-    assert calls[-1][0] == ('defer' if denied else 'complete')
+    checks = {'microbatches': 2, 'recovery': 2, 'transient': 2, 'exhausted': 3}.get(case, 1)
+    assert admission == ['authorize'] + ['recheck'] * checks
+    assert dispatched == ([] if denied else [1, 1] if case in {'microbatches', 'recovery'} else [1])
+    settlements = [(action, body) for action, body, _ in calls if action in {'complete', 'defer', 'fail'}]
+    expected = ['defer', 'fail'] if case == 'old_server' else ['defer'] if denied else ['complete']
+    assert [action for action, _ in settlements] == expected
+    if denied:
+        assert settlements[0][1]['admission_refused'] is True
+        assert settlements[0][1]['retry_after_s'] == (47 if case == 'revoked' else 60)
+    if case == 'old_server':
+        assert settlements[-1][1] == {'version': 1, **{key: wire[key] for key in IDENTITY}}
     for action, body, _ in calls:
         if action in {'authorize', 'recheck'}:
             assert body['leases'] == [{key: wire[key] for key in IDENTITY}]
+
+
+@pytest.mark.parametrize('status', [409, 200])
+def test_authorized_defer_surfaces_conflict_or_exhausted_retry(status):
+    def respond(action, body):
+        if action == 'fail':
+            return status, {'disposition': 'dead_letter', 'changed': True}
+        return 409, {}
+
+    lease = RemoteScheduler._lease(session_claim())
+    with go_server(respond) as (remote, calls):
+        with pytest.raises(InvalidReceipt, match='could not be requeued'):
+            remote.defer_authorized(SEGMENT, lease.token, time.time(), 60, admission_refused=True)
+    assert [action for action, _, _ in calls] == ['defer', 'fail']
+
+
+def test_transport_retries_only_live_read_only_rechecks():
+    calls = []
+
+    def timeout(method, url, **kwargs):
+        calls.append(url.rsplit('/', 1)[-1])
+        raise httpx.ReadTimeout('unavailable')
+
+    remote = RemoteScheduler('https://go.invalid', 'synthetic-go', token_source=lambda: 'local-jwt', send=timeout)
+    lease = RemoteScheduler._lease(session_claim())
+    with pytest.raises(OSError):
+        remote.authorize([lease])
+    with pytest.raises(OSError):
+        remote.recheck([lease])
+    expired = RemoteScheduler._lease({**session_claim(), 'lease_until': '2000-01-01T00:00:00Z'})
+    with pytest.raises(OSError):
+        remote.recheck([expired])
+    assert calls == ['authorize', 'recheck', 'recheck', 'recheck', 'recheck']

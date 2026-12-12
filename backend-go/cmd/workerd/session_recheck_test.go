@@ -39,6 +39,19 @@ func TestBatchComputeRecheckNeverIssuesAGrant(t *testing.T) {
 	check("recheck", id, segment)
 	check("recheck", id, segment)
 	check("authorize", id)
+	body := computeJSON(t, batchDeferWire{batchHeartbeatWire: batchHeartbeatWire{batchWireVersion{1}, id}, RetryAfter: 30, Refused: true})
+	got := computeRequest(t, h, "defer", body, "token")
+	var result struct {
+		Disposition string `json:"disposition"`
+		Changed     bool   `json:"changed"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &result); err != nil || got.Code != http.StatusOK || !result.Changed || result.Disposition != "deferred" {
+		t.Fatalf("defer = %d %s", got.Code, got.Body)
+	}
+	check("recheck", id)
+	if got := computeRequest(t, h, "defer", body, "token"); got.Code != http.StatusConflict {
+		t.Fatalf("stale defer = %d %s", got.Code, got.Body)
+	}
 	id.Token += "0"
 	check("recheck", id)
 }
