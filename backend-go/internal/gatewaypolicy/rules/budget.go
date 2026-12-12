@@ -175,7 +175,7 @@ func BackgroundFlexApplies(sw Switches, pt PTPolicy, f FlexFacts) bool {
 		if !sw.BackgroundSummaryFlex {
 			return false
 		}
-	default:
+	case FlexGateNone, FlexGateFlexFirst:
 		if !FlexFirstLane(sw, f.Lane) {
 			return false
 		}
