@@ -35,13 +35,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 37s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-checks.yml/static-contracts": {
       "budget_p50_minutes": 3,
@@ -410,13 +410,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge-group runs/day from ~60 main merges/day; this job is scheduled for every group. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 48s on 7 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-hermetic-e2e.yml/sync-cloud-tasks-stack-gauntlet": {
       "budget_p50_minutes": 5,
@@ -542,13 +542,13 @@
         "backend-unit-guardrails"
       ],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. SCA-7043. All 60 expected groups report the gate at the existing 1-minute p50, including successful no-ops.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. SCA-7043. All 60 expected groups report the gate at the existing 1-minute p50, including successful no-ops. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 9s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "backend-unit-tests.yml/ci-tier": {
       "budget_p50_minutes": 2,
@@ -562,13 +562,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02: shard planning moved here with full-history checkout, Python setup and test selection; PR #27125's first CI-tier job took 69 seconds, so the per-run p50 budget is raised to 2 minutes until the weekly audit has a larger sample. SCA-7043. All 60 expected groups verify their exact head and scope at the existing 2-minute p50.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope. 2026-12-02 (release delay audit): the four Listen evidence scripts the Listen workflow pins join this trigger so a change to them runs the pin test before it lands; they change about weekly, so one extra daily run is budgeted conservatively. 2026-12-02: shard planning moved here with full-history checkout, Python setup and test selection; PR #27125's first CI-tier job took 69 seconds, so the per-run p50 budget is raised to 2 minutes until the weekly audit has a larger sample. SCA-7043. All 60 expected groups verify their exact head and scope at the existing 2-minute p50. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 64s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "ci-budget-audit.yml/audit": {
       "budget_p50_minutes": 15,
@@ -715,13 +715,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 36s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "desktop-swift-ci.yml/cancel-failed-desktop-swift-release-compile": {
       "budget_p50_minutes": 1,
@@ -773,13 +773,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 60 merge-group runs/day; the selector runs on every group and diffing merge_group.base_sha..head_sha fails closed. 2026-12-06 #27124: blob-filtered full-history checkout measured 1m07s (59s checkout) versus 1m33s unfiltered. Keep a 1.2 minute p50.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-03, SCA-6607): 60 merge-group runs/day; the selector runs on every group and diffing merge_group.base_sha..head_sha fails closed. 2026-12-06 #27124: blob-filtered full-history checkout measured 1m07s (59s checkout) versus 1m33s unfiltered. Keep a 1.2 minute p50. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 65s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "desktop-swift-ci.yml/desktop-siri-xcode27-advisory": {
       "budget_p50_minutes": 47,
@@ -3074,13 +3074,13 @@
         "windows-preflight-portability"
       ],
       "owner": "CI maintainers",
-      "rationale": "P18 daily orchestration only; called test workflows retain their own runner/time caps and account for one extra daily invocation. Source and report use standard Ubuntu. Report also waits on sdk-dart so the Dart device SDK suite is reported nightly, and on backend-go-checks so the Go backend foundation is reported nightly. Include the two backend slow timing shards in the existing report.",
+      "rationale": "P18 daily orchestration only; called test workflows retain their own runner/time caps and account for one extra daily invocation. Source and report use standard Ubuntu. Report also waits on sdk-dart so the Dart device SDK suite is reported nightly, and on backend-go-checks so the Go backend foundation is reported nightly. Include the two backend slow timing shards in the existing report. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 51s on 4 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "main_nightly_full.yml/role_images": {
       "budget_p50_minutes": 5,
@@ -4163,13 +4163,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "PR Metadata now owns body/label edits; Repo Checks runs on code PR actions and ready_for_review. SCA-7254 adds about 100 main push ranges/day based on 2,993 main merge commits in the prior 30 days; the 2-minute detector is budgeted for those additional push events.",
+      "rationale": "PR Metadata now owns body/label edits; Repo Checks runs on code PR actions and ready_for_review. SCA-7254 adds about 100 main push ranges/day based on 2,993 main merge commits in the prior 30 days; the 2-minute detector is budgeted for those additional push events. 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 34s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "repo-checks.yml/formatting": {
       "budget_p50_minutes": 2,
@@ -4536,13 +4536,13 @@
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively).",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-12: Route to ubuntu-slim to avoid the ubuntu-latest queue (p90 33s on 12 executions). Linux forecast unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
     },
     "web-checks.yml/frontend-lint": {
       "budget_p50_minutes": 2,
