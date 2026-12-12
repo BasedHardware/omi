@@ -361,8 +361,8 @@ class RemoteScheduler:
             raise InvalidReceipt('invalid Go spend admission receipt')
         return reply
 
-    def _settle(self, action, identity, *, require_retry=False, **fields):
-        reply = self._call(action, {**self._wire_identity(identity), **fields})
+    def _settle(self, action, identity, fields=None, *, require_retry=False):
+        reply = self._call(action, {**self._wire_identity(identity), **(fields or {})})
         if reply is None:
             return False
         if (
@@ -393,7 +393,7 @@ class RemoteScheduler:
             'worker_image_digest': result.worker_image_digest,
         }
         return self._settle(
-            'complete', identity, result={key: value for key, value in fields.items() if value is not None}
+            'complete', identity, {'result': {key: value for key, value in fields.items() if value is not None}}
         )
 
     def fail(
@@ -420,7 +420,7 @@ class RemoteScheduler:
         return self._settle(
             'fail',
             identity,
-            **{key: value for key, value in fields.items() if value is not None},
+            {key: value for key, value in fields.items() if value is not None},
         )
 
     def defer(self, segment_id, token, now, retry_after=None, *, held_reason=None, admission_refused=False):
@@ -432,7 +432,7 @@ class RemoteScheduler:
         return self._settle(
             'defer',
             self._identity(segment_id, token),
-            **{key: value for key, value in fields.items() if value is not None},
+            {key: value for key, value in fields.items() if value is not None},
         )
 
     def defer_authorized(self, segment_id, token, now, retry_after=None, **kwargs):
