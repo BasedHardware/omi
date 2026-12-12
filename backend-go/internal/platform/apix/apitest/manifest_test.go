@@ -313,3 +313,16 @@ func TestCheckDeclarations(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclarationsRejectActivityOnReadOnlyUnits(t *testing.T) {
+	t.Parallel()
+	u := manifestUnit(func(r *apix.Route) {
+		r.Policy.Effect = apix.EffectPureRead
+		r.Policy.AuthActivity = apix.AuthWithActivityHooks
+	})
+	failed := &recorder{TB: t}
+	CheckDeclarations(failed, []Declaration{{Unit: u, ReadOnly: true}}, u.Series())
+	if !strings.Contains(strings.Join(failed.errors, "\n"), "AuthActivity") {
+		t.Fatalf("missing activity error: %v", failed.errors)
+	}
+}

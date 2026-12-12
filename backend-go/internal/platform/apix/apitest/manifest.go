@@ -321,13 +321,22 @@ func CheckDeclarations(tb testing.TB, declarations []Declaration, budget int) {
 				tb.Errorf("duplicate route %s in %s and %s", key, owner, u.Name)
 			}
 			owners[key] = u.Name
-			effect := r.Policy.Effect
-			if !effect.Valid() || d.ReadOnly && !r.AllowsReadOnly(d.ApproveCache) {
-				tb.Errorf("%s: %s has invalid Effect %d (read-only=%t)", u.Name, key, effect, d.ReadOnly)
-			}
+			checkEffects(tb, u.Name, key, r, d)
 		}
 	}
 	if total > budget {
 		tb.Errorf("registry needs %d series, budget is %d", total, budget)
+	}
+}
+
+func checkEffects(tb testing.TB, unit, key string, r apix.Route, d Declaration) {
+	p, readOnly := r.Policy, d.ReadOnly
+	tb.Helper()
+	if mode := p.AuthActivity; mode != apix.AuthReadOnly && (readOnly || mode != apix.AuthWithActivityHooks) {
+		tb.Errorf("%s: %s has invalid AuthActivity %d (read-only=%t)", unit, key, mode, readOnly)
+	}
+	effect := p.Effect
+	if !effect.Valid() || (readOnly && !r.AllowsReadOnly(d.ApproveCache)) {
+		tb.Errorf("%s: %s has invalid Effect %d (read-only=%t)", unit, key, effect, readOnly)
 	}
 }

@@ -7,6 +7,8 @@ import "time"
 type Policy struct {
 	// Effect declares handler side effects. Required by MountReadOnly.
 	Effect Effect
+	// AuthActivity independently opts authenticated admission into activity writes.
+	AuthActivity AuthActivityMode
 	// Auth lists the accepted mechanisms, tried in order.
 	Auth []AuthClass
 	// OptionalFirebaseAudience lets a public route lazily look up a UID through Call.AudienceUID.
