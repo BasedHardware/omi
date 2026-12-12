@@ -75,6 +75,8 @@ jobs:
   # A concurrency group retains only one pending job. Yield routine polls
   # before entering the group so they cannot evict a waiting watch or train.
   cycle-check:
+    permissions:
+      actions: read
     if: ${{ github.event.schedule == '17,47 * * * *' && vars.IOS_SUBMIT_IMMEDIATELY != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -82,12 +84,12 @@ jobs:
       idle: ${{ steps.check.outputs.idle }}
     steps:
       - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Public workflow metadata. No Actions token scope is needed.
           for workflow in mobile_daily_train.yml mobile_rollout_watch.yml; do
-            busy=$(curl -fsSL --max-time 15 --retry 1 \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&per_page=20" | \
+            busy=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&per_page=20" | \
               jq -er --argjson self "$GITHUB_RUN_ID" '[.workflow_runs[] | select(.id != $self and .status != "completed")] | length')
             if [[ "$busy" != 0 ]]; then exit 0; fi
           done
@@ -243,7 +245,7 @@ jobs:
               print("Train log withheld because it contains key material.")
           else:
               print("```text")
-              for line in lines[-25:]:
+              for line in [line for line in lines[:-25] if line.startswith("TRAIN SUMMARY:")] + lines[-25:]:
                   cleaned = LOG_CREDENTIAL_RE.sub(r"\1<redacted>", line)
                   print(f"| {cleaned.replace('##[', '## [')[:2000]}")
               print("```")

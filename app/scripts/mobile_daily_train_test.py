@@ -718,6 +718,35 @@ class RunIOSTests(unittest.TestCase):
         ])
         self.assertEqual(writes[-1][2]["attributes"], {"submitted": True})
 
+    def test_cycle_resumes_editable_draft_without_pinned_replacement_check(self):
+        def versions(query):
+            if "filter[versionString]" in query:
+                return [version("draft", "1.0.554", "PREPARE_FOR_SUBMISSION")]
+            return live_responses()[("GET", VERSIONS_PATH)](query)
+
+        asc = FakeASC(live_responses(extra={
+            ("GET", VERSIONS_PATH): versions,
+            ("GET", "/v1/appStoreVersions/draft/build"): build("old", "1333"),
+            ("PATCH", "/v1/appStoreVersions/draft"): (200, {}),
+            ("GET", "/v1/appStoreVersions/draft/appStoreVersionLocalizations"): [],
+            ("POST", "/v1/appStoreVersionLocalizations"): (201, {}),
+            ("GET", f"/v1/apps/{train.APP_ID}/reviewSubmissions"): [],
+            ("POST", "/v1/reviewSubmissions"): (201, {"data": {"id": "submission"}}),
+            ("GET", "/v1/reviewSubmissions/submission/items"): [],
+            ("POST", "/v1/reviewSubmissionItems"): (201, {}),
+            ("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "draft"},
+            ("PATCH", "/v1/reviewSubmissions/submission"): (200, {}),
+            ("GET", "/v1/appStoreVersions/draft"): version("draft", "1.0.554", "WAITING_FOR_REVIEW"),
+        }))
+        with patch.dict(os.environ, {"TRAIN_MODE": "ios-cycle"}), patch.object(
+            train, "ios_phased_release", return_value=None
+        ), patch.object(train, "promote_ios_beta", return_value="already promoted"), patch.object(
+            train, "_testflight_request", side_effect=AssertionError("unexpected pinned replacement check")
+        ):
+            result = train.run_ios(dry_run=False, release_date="2026-10-06", asc=asc)
+        self.assertIn("WAITING_FOR_REVIEW (MANUAL)", result)
+        self.assertEqual(asc.mutations()[0][2]["data"]["relationships"]["build"]["data"]["id"], "b1334")
+
     def test_submission_updates_an_older_editable_draft(self):
         def find_version(query):
             if "filter[versionString]" in query:
@@ -2423,6 +2452,19 @@ class MainTests(unittest.TestCase):
 
 class CaptureHealthWiringTests(unittest.TestCase):
     """Verify store health decisions on exposure-expanding hops."""
+
+    def test_real_ios_gate_waits_at_six_hours_and_warns_at_twelve_when_key_is_missing(self):
+        phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}
+        _RELEASE_HEALTH_GREEN.stop()
+        self.addCleanup(_RELEASE_HEALTH_GREEN.start)
+        with patch.dict(os.environ, {}, clear=True), patch.object(train, "ios_phased_release", return_value=phased), redirect_stdout(io.StringIO()) as output:
+            for hour in (6, 11):
+                action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, hour, tzinfo=timezone.utc))
+                self.assertEqual(action, "hold")
+            self.assertNotIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
+            action, _ = train.ios_phased_release_action("live", now=datetime(2026, 1, 1, 12, tzinfo=timezone.utc))
+            self.assertEqual(action, "complete")
+            self.assertIn("CAPTURE HEALTH UNREADABLE", output.getvalue())
 
     def test_the_ios_jump_queries_unified_health_once_for_the_exact_build(self):
         phased = {"attributes": {"phasedReleaseState": "ACTIVE", "startDate": "2026-01-01T00:00:00Z"}}

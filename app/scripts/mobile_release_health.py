@@ -25,19 +25,17 @@ Three layers, evaluated deterministically with zero third-party dependencies:
 3. Capture & recording health (PostHog, shared with `mobile_capture_health.py`):
    - Reweights BOTH `Capture Wedge Detected` AND `Device Session Ended` by `100 / omi_sample_pct`
      for rate comparisons while enforcing all sample-size floors on raw observed user counts.
-   - Thin-sample rule (`stage="admit"`): allows initial production admission even with
-     <20 observed pendant users when no regression is present; enforces statistical
-     checks for diagnostics only on rollout hops (`stage="hop"`).
+   - Confirmed capture loss stops admission and expansion. A thin sample alone
+     does not stop a hop. PostHog errors hold until the train's shared deadline.
 
 Overrides:
-- `TRAIN_CAPTURE_HEALTH_OVERRIDE`: bypasses ONLY `capture_health` holds/halts; never
-  bypasses Play Vitals or Crashlytics crash/ANR halts.
-- `TRAIN_HEALTH_OVERRIDE`: explicit unified override for any check.
+- `TRAIN_CAPTURE_HEALTH_OVERRIDE` applies to capture admission only.
+- Neither override bypasses a hop capture breach or its unreadable-data wait.
 
 Verdict actions:
 - `proceed`: healthy (or admitted under the thin-sample rule).
 - `hold`:    required store metrics unreadable, Play sample waiting, or admission
-             telemetry unavailable. PostHog read errors are advisory on hops.
+             telemetry unavailable. Only explicitly bounded hop holds expire.
 - `halt`:    confirmed regression breach; block admission and auto-halt/pause live rollout.
 
 Also provides `sync_posthog_canary_builds()` to keep the `canaryBuilds` exemption
@@ -945,7 +943,7 @@ def judge_capture_health(
         details["warning"] = warning
 
     if row is None or weighted_pendant <= 0:
-        if observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS):
+        if stage == "admit" and observed_wedge >= int(CAPTURE_MIN_WEDGE_USERS):
             return CheckResult(
                 name="capture_health",
                 action="hold",
@@ -964,8 +962,8 @@ def judge_capture_health(
             )
         return CheckResult(
             name="capture_health",
-            action="hold",
-            reason=f"{os_name} {build}: no pendant sessions in last {hours}h; waiting before expanding rollout",
+            action="proceed",
+            reason=f"{os_name} {build}: no pendant sessions in last {hours}h; thin capture sample",
             details=details,
         )
 
@@ -1014,11 +1012,6 @@ def judge_capture_health(
         return CheckResult(name="capture_health", action="halt", reason="; ".join(parts), details=details)
 
     if observed < CAPTURE_MIN_PENDANT_USERS:
-        if stage == "hop":
-            parts.append(
-                f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); holding hop until sample meets floor"
-            )
-            return CheckResult(name="capture_health", action="hold", reason="; ".join(parts), details=details)
         parts.append(f"thin sample (obs {observed} < {CAPTURE_MIN_PENDANT_USERS}); no regression observed")
     return CheckResult(name="capture_health", action="proceed", reason="; ".join(parts), details=details)
 
@@ -1039,13 +1032,11 @@ def check_capture_health(
         if runner is None:
             key = (env.get(capture_health.KEY_ENV) or "").strip()
             if not key:
-                # If PostHog key isn't wired into this workflow yet:
-                # - Android still has Play Vitals; hold on hop unless overridden, admit only if Play Vitals passed?
-                # Fail closed as `hold` so missing config is never silently invisible.
                 return CheckResult(
                     name="capture_health",
                     action="hold",
                     reason=f"{capture_health.KEY_ENV} is not configured; capture health unreadable",
+                    details={"unreadable": True},
                 )
             runner = capture_health.posthog_runner(
                 key,
@@ -1059,6 +1050,7 @@ def check_capture_health(
             name="capture_health",
             action="hold",
             reason=f"capture health unreadable ({exc}); holding without halting live rollout",
+            details={"unreadable": True},
         )
 
 
@@ -1195,7 +1187,7 @@ def evaluate_build(
     posthog_runner: capture_health.QueryRunner | None = None,
     bq_query: Callable[[str, str], list[dict[str, Any]]] | None = None,
 ) -> HealthVerdict:
-    """Evaluate a single mobile build and return a deterministic HealthVerdict."""
+    """Take the worst store and capture result before applying any stage-age deadline."""
     env = os.environ if env is None else env
     platform_norm = platform.lower().strip()
     if platform_norm not in ("android", "ios"):
@@ -1217,7 +1209,7 @@ def evaluate_build(
     cap_result = check_capture_health(platform_norm, build_str, stage=stage, env=env, runner=posthog_runner)
     capture_override = (env.get(CAPTURE_OVERRIDE_ENV) or "").strip()
     capture_overridden = False
-    if cap_result.action != "proceed" and capture_override:
+    if stage == "admit" and cap_result.action != "proceed" and capture_override:
         capture_overridden = True
         cap_result = CheckResult(
             name=cap_result.name,
@@ -1227,13 +1219,10 @@ def evaluate_build(
         )
     checks.append(cap_result)
 
-    # Preserve capture telemetry for operators. Only crash/ANR checks
-    # govern exposure after admission.
-    store_result = checks[0]
-    worst = store_result.action if stage == "hop" else max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
+    worst = max((c.action for c in checks), key=lambda a: ACTION_ORDER[a])
     summary = " | ".join(f"[{c.name}:{c.action}] {c.reason}" for c in checks)
     unified_override = (env.get(UNIFIED_OVERRIDE_ENV) or "").strip()
-    if worst != "proceed" and unified_override:
+    if worst != "proceed" and unified_override and not (stage == "hop" and cap_result.action != "proceed"):
         override_tag = f"{UNIFIED_OVERRIDE_ENV}={unified_override!r}"
         return HealthVerdict(
             platform=platform_norm,

@@ -30,7 +30,7 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
 Repository variables apply to both Actions and Codemagic. Set
 `IOS_SUBMIT_IMMEDIATELY=false` to disable the extra cycles and require soak
 before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
-(previously 12). `ANDROID_THIN_LIMIT_HOURS` defaults to 12 per published stage.
+(previously 12). `ANDROID_THIN_LIMIT_HOURS` defaults to 12 per published stage and also bounds capture read failures on both platforms.
 Use positive whole hours. Removing overrides restores the defaults.
 
 ### Urgent iOS fix and optional must-have notice
@@ -420,9 +420,8 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   phase untouched for the operator.
 - **Healthy & observation window elapsed (`action="proceed"`):** Android can
   advance one ladder step and iOS can complete its active phase.
-- **Overrides:** `TRAIN_CAPTURE_HEALTH_OVERRIDE` bypasses only `capture_health`
-  holds (never Play Vitals or Crashlytics crash/ANR halts); `TRAIN_HEALTH_OVERRIDE`
-  is the explicit unified override.
+- **Overrides:** The capture override applies to admission only. Neither
+  override bypasses a capture breach or the capture read timeout on a hop.
 
 With `TRAIN_ANDROID_AUTO_SUBMIT=false` and the legacy
 `CHANGES_NOT_SENT_FOR_REVIEW` setting enabled, the Android train parks the
@@ -431,9 +430,13 @@ endpoint. The operator submits held changes and advances exposure in Play
 Console. For the default automatic mode, the train checks the release
 lifecycle before starting each observation window.
 
-PostHog capture health gates admission. On subsequent hops its result is
-diagnostic only, including breaches and unavailable reads. Check the
-`capture_health` entry in the log separately from the overall verdict.
+Confirmed capture loss pauses an active iOS phase or halts an Android rollout
+immediately. A thin capture sample alone never holds expansion. A missing
+PostHog key or failed query holds until `ANDROID_THIN_LIMIT_HOURS` (12 by
+default) from the iOS phase start or Android stage publication receipt.
+This clock runs alongside the six-hour iOS minimum. Once the deadline passes,
+the train can expand on store health alone and prints `CAPTURE HEALTH UNREADABLE`
+in the run summary. Store read failures and confirmed breaches do not expire.
 Without `CRASHLYTICS_BQ_PROJECT`, the iOS crash check reports disabled and
 cannot auto-pause a rollout.
 

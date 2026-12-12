@@ -162,7 +162,7 @@ def evaluate_rollout_health(
     - proceed: healthy (or admitted under the thin-sample rule on stage="admit").
     - hold:    required telemetry unreadable or a Play sample still waiting.
     - halt:    confirmed regression breach; block admission or auto-halt/pause.
-    Capture health is diagnostic after admission. Only crash/ANR checks govern hops.
+    Capture breaches halt hops. Unreadable capture data waits for the shared deadline.
     """
     env = None
     if not allow_override:
@@ -172,6 +172,28 @@ def evaluate_rollout_health(
     verdict = release_health.evaluate_build(platform, build, stage=stage, env=env)
     log(f"{platform} release health ({stage}): [{verdict.action.upper()}] {verdict.summary}")
     return verdict
+
+
+def hop_held(verdict: release_health.HealthVerdict, age_hours: float) -> bool:
+    """Expire only clean thin Play data and unreadable capture at the published stage deadline."""
+    if not verdict.should_hold:
+        return False
+    if verdict.stage != "hop" or verdict.should_halt or age_hours < ANDROID_THIN_LIMIT_HOURS:
+        return True
+    holds = [check for check in verdict.checks if check.action != "proceed"]
+    if not holds or any(
+        check.action != "hold" or not (
+            (check.name == "play_vitals" and check.details.get("thin_only"))
+            or (check.name == "capture_health" and check.details.get("unreadable"))
+        ) for check in holds
+    ):
+        return True
+    if any(check.name == "capture_health" for check in holds):
+        print(f"TRAIN SUMMARY: {verdict.platform} {verdict.build} CAPTURE HEALTH UNREADABLE — "
+              f"expanding on crash data only after {ANDROID_THIN_LIMIT_HOURS}h", flush=True)
+    if any(check.name == "play_vitals" for check in holds):
+        log(f"Android thin sample limit reached at {age_hours:.1f}h without a crash or ANR breach")
+    return False
 
 
 def _sync_canary_builds(
@@ -646,7 +668,7 @@ def ios_phased_release_action(
 ) -> tuple[str, str]:
     """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none.
 
-    A confirmed breach pauses immediately. A health HOLD at the jump window
+    Confirmed crashes or capture loss pause immediately. A health HOLD at the jump window
     leaves Apple's native phased rollout active. Resumption is operator-owned.
     """
     now = now or datetime.now(timezone.utc)
@@ -673,7 +695,7 @@ def ios_phased_release_action(
     age_hours = (now - started).total_seconds() / 3600
     if age_hours < IOS_PHASED_JUMP_HOURS:
         return "hold", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
-    if verdict.should_hold:
+    if hop_held(verdict, age_hours):
         return "hold", f"phased jump held at {age_hours:.1f}h: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
 
@@ -1665,6 +1687,9 @@ def run_ios(
     )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
+    # The self-gated cycle can resume its editable draft. submit_ios_candidate
+    # checks the editable state before attaching a build. Pinned replacements
+    # still need the operator's reason.
     if scoped_pin is not None:
         check_ios_replacement(candidate)
     if dry_run:
@@ -2299,11 +2324,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"newer candidate {candidate.version} ({candidate.version_code}) waits for staged "
                 f"{staged_version} to complete; continuing the ladder"
             )
-        if stage == "hop" and hop_verdict.should_hold and age_hours >= ANDROID_THIN_LIMIT_HOURS and any(
-            c.name == "play_vitals" and c.details.get("thin_only") for c in hop_verdict.checks
-        ):
-            log(f"Android thin sample limit reached at {age_hours:.1f}h without a crash or ANR breach")
-        elif hop_verdict.should_hold:
+        if hop_held(hop_verdict, age_hours):
             promote.discard_play_edit(client, edit_id)
             return f"android=staged {staged_version} {codes[0]} @{current:.0%} held on release health ({hop_verdict.summary})"
         if hop is None:

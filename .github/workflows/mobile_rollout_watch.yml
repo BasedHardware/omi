@@ -7,7 +7,7 @@ name: Mobile rollout watch
 # BQ hook + reweighted PostHog capture health):
 #   - Confirmed regression breach -> immediately AUTO-HALT (Play) or
 #     AUTO-PAUSE (App Store Connect) and fail loudly for escalation.
-#   - Transient read error -> HOLD automatic advancement (iOS continues the native phase).
+#   - Store read errors hold. Capture read failures expire at the shared deadline with a warning.
 #   - Healthy & observation window elapsed -> advance one step:
 #       iOS:     phased rollout jumps to 100% after its 6-hour window
 #                (never while PAUSED).
@@ -149,7 +149,7 @@ jobs:
               print("Train log withheld because it contains key material.")
           else:
               print("```text")
-              for line in lines[-25:]:
+              for line in [line for line in lines[:-25] if line.startswith("TRAIN SUMMARY:")] + lines[-25:]:
                   cleaned = LOG_CREDENTIAL_RE.sub(r"\1<redacted>", line)
                   print(f"| {cleaned.replace('##[', '## [')[:2000]}")
               print("```")
