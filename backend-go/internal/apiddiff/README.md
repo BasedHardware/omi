@@ -28,7 +28,7 @@ and concrete. Query and header values are strings. For example
 - Each worker requests Python then Go, with a separate timeout and an 8 MiB
   body limit per request. Concurrency ranges from 1 to 64. Transport errors
   count as failures even when both sides fail (`TestTimeoutAndRedirect`).
-- Status and media type must match. For JSON media types, comparison ignores object
+- Status, media type and Cache-Control must match. For JSON media types, comparison ignores object
   order and preserves array order, missing keys, nulls and numeric types. Other bodies
   compare byte for byte. Differences include up to 100 JSON pointer entries,
   Python first (`TestCompare`, `TestParity`). Both requests strip `Accept-Encoding`

@@ -46,3 +46,10 @@ func TestTextNumbersCompareAsBytes(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRetiredRouteRequiresNoStore(t *testing.T) {
+	python := Response{Status: 410, CacheControl: "no-store"}
+	if got := Compare(python, Response{Status: 410}); !slices.Equal(got, []string{"cache_control"}) {
+		t.Fatal(got)
+	}
+}
