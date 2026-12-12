@@ -443,7 +443,8 @@ def test_only_notes_and_transient_title_prompts_read_tail_and_transcript_never_r
     for folder in ('config', 'database', 'models', 'routers', 'utils'):
         for path in (BACKEND / folder).rglob('*.py'):
             # Whole name only: the listen replay has an unrelated ``_replay_live_tail``.
-            if re.search(r'(?<![A-Za-z_])(?:v3_)?live_tail(?![A-Za-z_])', path.read_text()):
+            source = path.read_text()
+            if 'live_tail' in source and re.search(r'(?<![A-Za-z_])(?:v3_)?live_tail(?![A-Za-z_])', source):
                 holders.add(path.relative_to(BACKEND).as_posix())
     assert holders == {
         'config/reliability_experiments.py',

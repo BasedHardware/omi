@@ -58,11 +58,17 @@ def _situate(
     used_seconds: int = 0,
     byok_enrolled: bool = False,
     byok_header: bool = False,
+    deepgram_serving: bool = False,
     reviewer: bool = False,
     usage_record: Any = None,
 ) -> None:
     monkeypatch.setenv('MARKETPLACE_APP_REVIEWERS', 'uid' if reviewer else 'someone-else')
 
+    monkeypatch.setattr(
+        sub,
+        'provider_is_enabled',
+        lambda provider, surface: deepgram_serving and provider == 'deepgram_cloud' and surface == 'streaming',
+    )
     monkeypatch.setattr(sub.users_db, 'is_byok_active', lambda uid: byok_enrolled, raising=False)
     monkeypatch.setattr(
         sub, 'get_byok_key', lambda provider: 'dg-user-key' if byok_header and provider == 'deepgram' else None
@@ -129,22 +135,29 @@ MATRIX = [
     ('operator', dict(plan=PlanType.operator, used_seconds=10_000_000), 'managed', None, 'plan_unlimited'),
     ('architect', dict(plan=PlanType.architect, used_seconds=10_000_000), 'managed', None, 'plan_unlimited'),
     (
+        'disabled Deepgram falls through to the exhausted plan even with a key',
+        dict(plan=PlanType.basic, used_seconds=BASIC_CAP, byok_enrolled=True, byok_header=True),
+        'on_device',
+        0,
+        'plan_allowance_exhausted',
+    ),
+    (
         'BYOK enrolled with deepgram header',
-        dict(plan=None, byok_enrolled=True, byok_header=True),
+        dict(plan=None, byok_enrolled=True, byok_header=True, deepgram_serving=True),
         'managed',
         None,
         'byok',
     ),
     (
         'BYOK enrolled, no header (rides Omi key)',
-        dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 1, byok_enrolled=True),
+        dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 1, byok_enrolled=True, deepgram_serving=True),
         'on_device',
         0,
         'plan_allowance_exhausted',
     ),
     (
         'header but not enrolled',
-        dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 1, byok_header=True),
+        dict(plan=PlanType.basic, used_seconds=BASIC_CAP + 1, byok_header=True, deepgram_serving=True),
         'on_device',
         0,
         'plan_allowance_exhausted',
@@ -152,7 +165,7 @@ MATRIX = [
     ('desktop free, no account-age block', dict(plan=PlanType.basic), 'managed', BASIC_CAP, 'plan_within_allowance'),
     (
         'desktop Deepgram BYOK pays Deepgram',
-        dict(plan=None, byok_enrolled=True, byok_header=True),
+        dict(plan=None, byok_enrolled=True, byok_header=True, deepgram_serving=True),
         'managed',
         None,
         'byok',
@@ -372,7 +385,15 @@ def test_explicit_future_launch_is_intentionally_unlaunched(sub, monkeypatch):
 
 
 def test_funded_request_cannot_use_deepgram_key_for_another_provider(sub, monkeypatch):
-    _situate(monkeypatch, sub, plan=PlanType.plus, used_seconds=PLUS_CAP, byok_enrolled=True, byok_header=True)
+    _situate(
+        monkeypatch,
+        sub,
+        plan=PlanType.plus,
+        used_seconds=PLUS_CAP,
+        byok_enrolled=True,
+        byok_header=True,
+        deepgram_serving=True,
+    )
     assert sub.resolve_transcription_allowance('uid').reason == 'byok'
     assert sub.resolve_transcription_allowance('uid', omi_funded=True).reason == 'plan_allowance_exhausted'
 
