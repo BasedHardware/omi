@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -18,7 +18,7 @@ func TestSessionSummaryEnqueuesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	outbox := SessionOutbox{Docs: db.Store}
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	now := time.Unix(900, 0).UTC()
 	for i := range 2 {
 		if err := outbox.EnqueueSession(ctx, a, row, now.Add(time.Duration(i)*time.Minute)); err != nil {

@@ -1,9 +1,10 @@
-// Command apid serves the local Candidate control proof.
+// Command apid serves selected API units or the local Candidate control proof.
 package main
 
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
 	"errors"
@@ -23,8 +24,10 @@ import (
 	"time"
 
 	jose "github.com/go-jose/go-jose/v4"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -109,8 +112,8 @@ func parseArgs(args []string) (options, error) {
 		}
 		return opt, nil
 	}
-	if opt.mode != 0 || len(opt.names) != 1 || opt.names[0] != candidateUnit {
-		return options{}, errors.New("expected --allowlist candidatescontrol [--listen loopback-IP:port]")
+	if opt.mode == 0 && (len(opt.names) != 1 || opt.names[0] != candidateUnit) {
+		return options{}, errors.New("specify --mode and --allowlist, or --allowlist candidatescontrol")
 	}
 	if opt.addr == "" {
 		opt.addr = "127.0.0.1:8080"
@@ -118,7 +121,7 @@ func parseArgs(args []string) (options, error) {
 	return opt, nil
 }
 
-func run(ctx context.Context, args []string, stdout io.Writer, reg registry) (err error) {
+func run(ctx context.Context, args []string, stdout io.Writer, reg registry) error {
 	opt, err := parseArgs(args)
 	if err != nil {
 		return err
@@ -126,6 +129,43 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) (er
 	if opt.dump {
 		return reg.dumpRoutes(stdout, opt.mode, opt.names)
 	}
+	if opt.mode == 0 {
+		return runCandidate(ctx, opt.addr, stdout)
+	}
+	server, err := newServer(ctx, reg, opt.mode, opt.names)
+	if err != nil {
+		return err
+	}
+	return listen(ctx, opt.addr, stdout, server, slog.With("units", opt.names))
+}
+
+// Registry units currently have no shared admission adapters. Never grant
+// access by treating an unavailable authority as an open gate or unlimited quota.
+type unavailableAdmission struct{}
+
+func (unavailableAdmission) Status(context.Context, string) (apix.Marker, error) {
+	return apix.Marker{}, errors.New("deletion gate unavailable")
+}
+
+func (unavailableAdmission) Take(context.Context, apix.RateLimit, string) (apix.Count, error) {
+	return apix.Count{}, errors.New("rate limiter unavailable")
+}
+
+func newServer(ctx context.Context, reg registry, mode SelectionMode, names []string) (*http.Server, error) {
+	salt := make([]byte, 32)
+	rand.Read(salt)
+	cfg := apix.Config{MaxSeries: registrySeriesBudget, LogSalt: salt, Timeouts: apix.DefaultTimeouts()}
+	api, err := apix.New(cfg, nil, unavailableAdmission{}, unavailableAdmission{}, prometheus.NewRegistry(), clock.System{}, slog.Default())
+	if err != nil {
+		return nil, err
+	}
+	if err := reg.mount(ctx, api, mode, names); err != nil {
+		return nil, err
+	}
+	return &http.Server{Handler: api.Handler(), DisableGeneralOptionsHandler: true, ReadHeaderTimeout: 3 * time.Second, IdleTimeout: 30 * time.Second}, nil
+}
+
+func runCandidate(ctx context.Context, addr string, stdout io.Writer) (err error) {
 	project, emulator, keys := os.Getenv("FIRESTORE_PROJECT"), os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("APID_FIREBASE_JWKS_FILE")
 	if !demoProject.MatchString(project) || !loopback(emulator, false) || keys == "" {
 		return errors.New("apid requires a demo FIRESTORE_PROJECT, FIRESTORE_EMULATOR_HOST and APID_FIREBASE_JWKS_FILE")
@@ -149,20 +189,23 @@ func run(ctx context.Context, args []string, stdout io.Writer, reg registry) (er
 	}
 	defer func() { err = errors.Join(err, docs.Close()) }()
 
-	server := newServer(docs, verifier)
+	return listen(ctx, addr, stdout, candidateServer(docs, verifier), slog.With("unit", candidateUnit))
+}
+
+func listen(ctx context.Context, addr string, stdout io.Writer, server *http.Server, log *slog.Logger) error {
 	var lc net.ListenConfig
-	listener, err := lc.Listen(ctx, "tcp", opt.addr)
+	listener, err := lc.Listen(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
 	if _, printErr := fmt.Fprintln(stdout, listener.Addr()); printErr != nil {
 		return errors.Join(printErr, listener.Close())
 	}
-	slog.Info("apid listening", "address", listener.Addr().String(), "unit", candidateUnit)
+	log.Info("apid listening", "address", listener.Addr().String())
 	return serve(ctx, server, listener)
 }
 
-func newServer(docs *docstore.Store, verifier *firebaseauth.Verifier) *http.Server {
+func candidateServer(docs *docstore.Store, verifier *firebaseauth.Verifier) *http.Server {
 	control := candidateControl(docs, verifier)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.EscapedPath()

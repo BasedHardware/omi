@@ -13,7 +13,8 @@ const (
 	EffectMutation      // includes activity tracking and other implicit writes
 )
 
-func (e Effect) valid() bool {
+// Valid reports whether a full mount accepts this effect.
+func (e Effect) Valid() bool {
 	switch e {
 	case EffectUnclassified, EffectPureRead, EffectReadWithCache, EffectMutation:
 		return true

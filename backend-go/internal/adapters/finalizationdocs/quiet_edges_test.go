@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type archiveResult bool
@@ -39,7 +40,7 @@ func TestF19EmptyCleanupRequiresClosedStorageProof(t *testing.T) {
 			row["private_cloud_sync_enabled"] = true
 			put(t, bench, "users/"+ref.Owner, document{"private_cloud_sync_enabled": true})
 			put(t, bench, conversationPath, row)
-			a := queue.AdmittingForTest(t, ref.Owner)
+			a := queuetest.Admitting(t, ref.Owner)
 			check, err := store.ArmQuiet(t.Context(), a, ref, 1, false)
 			if err != nil {
 				t.Fatal(err)
@@ -79,7 +80,7 @@ func TestF20OversizeHoldAndCutoffFence(t *testing.T) {
 			row := read(t, bench, conversationPath)
 			row["transcript_segments"] = []document{{"text": strings.Repeat("s", minOversizeBytes)}}
 			put(t, bench, conversationPath, row)
-			a := queue.AdmittingForTest(t, ref.Owner)
+			a := queuetest.Admitting(t, ref.Owner)
 			check, err := store.ArmQuiet(t.Context(), a, ref, 1, false)
 			if err != nil {
 				t.Fatal(err)

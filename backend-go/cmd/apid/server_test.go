@@ -94,7 +94,7 @@ func TestFixture(t *testing.T) {
 }
 
 func TestRouteBoundary(t *testing.T) {
-	server := newServer(nil, nil)
+	server := candidateServer(nil, nil)
 	if server.ReadHeaderTimeout != 3*time.Second || server.ReadTimeout != 5*time.Second || server.WriteTimeout != 10*time.Second || server.IdleTimeout != 30*time.Second || !server.DisableGeneralOptionsHandler {
 		t.Fatal("unexpected HTTP limits")
 	}
@@ -146,7 +146,7 @@ func TestReadinessWithoutEmulator(t *testing.T) {
 			t.Error(closeErr)
 		}
 	}()
-	server := newServer(docs, nil)
+	server := candidateServer(docs, nil)
 	for path, want := range map[string]int{"/healthz": 200, "/readyz": 503} {
 		w := httptest.NewRecorder()
 		server.Handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -164,7 +164,7 @@ func TestServeDrains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := newServer(nil, nil)
+	server := candidateServer(nil, nil)
 	draining := make(chan struct{})
 	server.RegisterOnShutdown(func() { close(draining) })
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

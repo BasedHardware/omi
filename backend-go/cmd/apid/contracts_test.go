@@ -6,8 +6,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 )
 
-const registrySeriesBudget = 10_000
-
 func TestRegisteredDeclarations(t *testing.T) {
 	checkRegistry(t, registeredUnits())
 }

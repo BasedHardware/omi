@@ -15,7 +15,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const recordOracle = "../../batchcompare/testdata/record/golden.json"
@@ -288,7 +288,7 @@ func TestReplaceRecordWritesOnceUnderTheFence(t *testing.T) {
 	}
 	ops := map[string]int{}
 	writer := testSessionWriter(t, db, ops)
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	binding := RecordBinding{TargetID: "record", SegmentIDs: []string{"unit"}, Native: true}
 	unit := RecordUnit{CaptureAt: float64(start.Unix()), Duration: 6}
 	request := RecordRequest{Obligation: []string{"batch_pipeline_v1_jobs", "unit"}, Plan: RecordPlanInput{

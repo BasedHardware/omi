@@ -1,4 +1,4 @@
-package testcall_test
+package apixtest_test
 
 import (
 	"context"
@@ -6,14 +6,14 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/testcall"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
 
 func TestSyntheticCallLifetime(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	call := apix.NewCallForTest(ctx, testcall.Spec[apix.Principal]{
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{
 		Principal: apix.Principal{Tenant: "owner"}, AudienceUID: "viewer",
 	})
 	if call.Err() != nil || call.Tenant() != "owner" || call.AudienceUID() != "viewer" {

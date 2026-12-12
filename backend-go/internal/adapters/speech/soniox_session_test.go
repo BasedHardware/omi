@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestReservedSonioxDoesNotResubmitAfterLostPaidReply(t *testing.T) {
@@ -36,7 +36,7 @@ func TestReservedSonioxDoesNotResubmitAfterLostPaidReply(t *testing.T) {
 	}))
 	defer server.Close()
 	transport := &ReservedSoniox{origin: server.URL, key: "synthetic", http: server.Client(), clock: clock.Fixed{}}
-	a := queue.AdmittingForTest(t, "owner")
+	a := queuetest.Admitting(t, "owner")
 	if _, err := transport.SendReserved(t.Context(), a, Request{Audio: []byte("fixture")}); err == nil {
 		t.Fatal("accepted an incomplete paid response")
 	}

@@ -13,7 +13,7 @@ import (
 	"context"
 	"slices"
 
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/testcall"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/callseal"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
@@ -166,9 +166,11 @@ func (u Unit) Series() int {
 	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
-// NewCallForTest is the sealed Call constructor for apitest. Archcheck
-// restricts ForTest functions to test code and the test kit.
-func NewCallForTest(ctx context.Context, spec testcall.Spec[Principal]) Call {
+// NewCallForTest is the internal bridge for apixtest.NewCall.
+func NewCallForTest(ctx context.Context, token callseal.Token, spec callseal.Spec[Principal]) Call {
+	if !token.Valid() {
+		return nil
+	}
 	c := newCall(ctx, nil, spec.Principal, routeIdentity{
 		unit: spec.Unit, method: spec.Method, pattern: spec.Pattern,
 	}, spec.IdempotencyKey, "test-request")

@@ -21,7 +21,7 @@ import (
 	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/testcall"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -85,7 +85,7 @@ func Bearer(uid string) string { return "Bearer " + TestAdminKey + uid }
 // CallForTest returns a live Call for tenant with optional validated provider names.
 func CallForTest(tb testing.TB, tenant string, keys ...string) apix.Call {
 	tb.Helper()
-	return apix.NewCallForTest(tb.Context(), testcall.Spec[apix.Principal]{
+	return apixtest.NewCall(tb.Context(), tb, apixtest.Spec{
 		Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: tenant, Keys: slices.Clone(keys)},
 		Unit:      "apitest", Method: http.MethodPost, Pattern: "/apitest",
 	})

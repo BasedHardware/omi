@@ -321,7 +321,7 @@ func CheckDeclarations(tb testing.TB, declarations []Declaration, budget int) {
 			}
 			owners[key] = u.Name
 			effect := r.Policy.Effect
-			if effect != apix.EffectPureRead && (d.ReadOnly || (effect != apix.EffectMutation && effect != apix.EffectReadWithCache)) {
+			if !effect.Valid() || (d.ReadOnly && effect != apix.EffectPureRead) {
 				tb.Errorf("%s: %s has invalid Effect %d (read-only=%t)", u.Name, key, effect, d.ReadOnly)
 			}
 		}

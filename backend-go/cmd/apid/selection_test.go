@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -111,5 +115,57 @@ func TestRejectDeclarationDrift(t *testing.T) {
 	d.Declaration.Routes[0].Pattern = "/different"
 	if err := (registry{d}).mount(t.Context(), selectionServer(t), ModeReadOnly, []string{"read"}); err == nil || builds != 1 {
 		t.Fatalf("drift: builds=%d err=%v", builds, err)
+	}
+}
+
+func TestRegistryStartup(t *testing.T) {
+	var reads, legacy, unused int
+	reg := registry{
+		sample("read", ModeReadOnly, apix.EffectPureRead, &reads),
+		sample("legacy", ModeFull, apix.EffectUnclassified, &legacy),
+		sample("unused", ModeReadOnly, apix.EffectPureRead, &unused),
+	}
+	checkRegistry(t, reg)
+	for _, tc := range []struct {
+		mode, names  string
+		legacyStatus int
+	}{
+		{"read-only", "read", http.StatusNotFound},
+		{"all", "read,legacy", http.StatusNoContent},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			reader, writer := io.Pipe()
+			done := make(chan error, 1)
+			go func() {
+				err := run(ctx, []string{"--mode=" + tc.mode, "--allowlist=" + tc.names, "--listen=127.0.0.1:0"}, writer, reg)
+				done <- errors.Join(err, writer.Close())
+			}()
+			defer func() {
+				cancel()
+				if err := errors.Join(reader.Close(), <-done); err != nil {
+					t.Error(err)
+				}
+			}()
+			scanner := bufio.NewScanner(reader)
+			if !scanner.Scan() {
+				t.Fatalf("no listener address: %v", scanner.Err())
+			}
+			base := "http://" + scanner.Text()
+			client := &http.Client{Timeout: 3 * time.Second}
+			defer client.CloseIdleConnections()
+			apidRequest(t, client, http.MethodGet, base+"/sample/read", "", http.StatusNoContent)
+			apidRequest(t, client, http.MethodGet, base+"/sample/legacy", "", tc.legacyStatus)
+			apidRequest(t, client, http.MethodGet, base+"/sample/unused", "", http.StatusNotFound)
+		})
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := run(ctx, []string{"--mode=read-only", "--allowlist=read,legacy", "--listen=127.0.0.1:0"}, io.Discard, reg); err == nil {
+		t.Error("read-only startup accepted legacy unit")
+	}
+	if reads != 2 || legacy != 1 || unused != 0 {
+		t.Fatalf("read=%d legacy=%d unused=%d", reads, legacy, unused)
 	}
 }

@@ -42,7 +42,8 @@ func (reg registry) dumpRoutes(out io.Writer, mode SelectionMode, names []string
 					row.Effect = "read_with_cache"
 				case apix.EffectMutation:
 					row.Effect = "mutation"
-				case apix.EffectUnclassified: // rejected by resolve
+				case apix.EffectUnclassified:
+					row.Effect = "unclassified"
 				}
 				rows = append(rows, row)
 			}

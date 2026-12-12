@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 type guardedRecipient func(context.Context, queue.Guarded, integrationfanout.Delivery) (integrationfanout.Result, error)
@@ -30,7 +31,7 @@ func TestF14DeliveryUsesActiveFinalizationGuardAndReceipt(t *testing.T) {
 		return integrationfanout.Result{Disposition: integrationfanout.Transient}, nil
 	})
 	port := integrationDelivery{service: integrationfanout.Service{Sender: sender, Receipts: integrations.Receipts{Store: bench.Store}}}
-	guard := queue.GuardedForTest(t, owner, "fixture")
+	guard := queuetest.Guarded(t, owner, "fixture")
 	event := finalization.IntegrationEvent{ConversationID: "fixture", Revision: 1, FanoutKey: "conversation:fixture:finalization:1"}
 	targets := []finalization.Target{{AppID: "app", Enabled: true, Created: true, URL: "https://synthetic.invalid"}}
 	if dropped, err := port.Deliver(t.Context(), guard, event, targets, finalization.DeliveryBudget{Attempt: 1, Epoch: 1}); dropped || err == nil {

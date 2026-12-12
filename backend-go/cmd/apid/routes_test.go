@@ -30,6 +30,7 @@ func TestDumpRoutes(t *testing.T) {
 		want string
 	}{
 		{nil, []string{"--dump-routes"}, ""},
+		{registry{sample("legacy", ModeFull, apix.EffectUnclassified, &builds)}, []string{"--dump-routes", "--mode=all"}, `{"unit":"legacy","method":"GET","path":"/sample/legacy","effect":"unclassified","mountable_in_mode":true}`},
 		{reg, []string{"--dump-routes"}, read + "," + blocked},
 		{reg, []string{"--mode=read-only", "--allowlist=read,write", "--dump-routes"}, read + "," + blocked},
 		{reg, []string{"--dump-routes", "--mode=all", "--allowlist=write"}, all},

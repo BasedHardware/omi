@@ -38,6 +38,8 @@ type UnitDescriptor struct {
 	Build       func(context.Context) (map[RouteKey]Binding, error)
 }
 
+const registrySeriesBudget = 10_000
+
 type registry []UnitDescriptor
 
 // registeredUnits is the single D4 inventory. The local Candidate proof uses
@@ -114,7 +116,7 @@ func (d UnitDescriptor) validate(mode SelectionMode, routes map[string]string) e
 		}
 		routes[key] = u.Name
 		e := r.Policy.Effect
-		if e != apix.EffectPureRead && (d.Mode != ModeFull || (e != apix.EffectMutation && e != apix.EffectReadWithCache)) {
+		if !e.Valid() || (d.Mode == ModeReadOnly && e != apix.EffectPureRead) {
 			return fmt.Errorf("%s: unsupported effect for %s", u.Name, key)
 		}
 	}
