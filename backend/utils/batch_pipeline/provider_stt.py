@@ -87,6 +87,10 @@ from utils.batch_pipeline.provider_stt_admission import (
     PENDING,
     SttRoute,
 )
+from utils.batch_pipeline.provider_attempt_evidence import document as attempt_evidence_document
+from utils.batch_pipeline.provider_attempt_evidence import document_key as attempt_evidence_key
+from utils.batch_pipeline.provider_attempt_evidence import conversation_key as attempt_evidence_conversation_key
+from utils.batch_pipeline.provider_attempt_evidence import linked_conversation_ids as attempt_evidence_conversation_ids
 from utils.batch_pipeline.vendor_route_contracts import (
     ATTEMPTS_FIELD,
     HOLD_FIELD,
@@ -271,9 +275,12 @@ def _record_held_vad(job: dict, speech_seconds: float | None) -> None:
 class ProviderSttStore:
     """Job-row intent fences. Privacy and content ownership use RecoveryStore's checks."""
 
-    def __init__(self, store: Any):
+    def __init__(self, store: Any, *, stage: str | None = None):
         self.store = store
         self.fence = RecoveryStore(store)
+        namespace = getattr(store, 'namespace', 'batch_pipeline_prod')
+        inferred_stage = 'test' if namespace.startswith('batch_pipeline_test_') else namespace.rsplit('_', 1)[-1]
+        self.stage = stage or (inferred_stage if inferred_stage in {'prod', 'dev', 'test'} else 'prod')
 
     def read(self, segment_id: str) -> dict:
         return self.store.run(lambda tx: self.fence.checked(tx, segment_id)[0])
@@ -371,6 +378,22 @@ class ProviderSttStore:
                 job['provider_intent']['vendor_skipped'] = True
             if legacy_usage_period is not None:
                 job[LEGACY_PERIOD_FIELD] = legacy_usage_period
+            owner_hash = owner_key(job['owner_id'])
+            tx.put(
+                'provider_attempt_evidence',
+                attempt_evidence_key(segment_id, token),
+                attempt_evidence_document(
+                    self.stage,
+                    owner_key=owner_hash,
+                    conversation_keys=[
+                        attempt_evidence_conversation_key(owner_hash, conversation_id)
+                        for conversation_id in attempt_evidence_conversation_ids(job)
+                    ],
+                    started_at=attempt.started_at,
+                    eligible_at=attempt.eligible_at,
+                    eligibility_source=attempt.eligibility_source,
+                ),
+            )
             tx.put('jobs', segment_id, job)
             return job
 
@@ -936,8 +959,9 @@ class ProviderSttStage:
         health: VendorHealth | None = None,
         failover_routes: Callable[[str | None], tuple[str, ...]] = _default_failover_routes,
         armed: Callable[[], bool] = _default_armed,
+        stage: str | None = None,
     ):
-        self.protocol = ProviderSttStore(store)
+        self.protocol = ProviderSttStore(store, stage=stage)
         self.artifacts, self.stt, self.allowed, self.inspect, self.clock = artifacts, stt, allowed, inspect, clock
         # An injected sync seam (tests, simulation) also serves the async driver.
         self.stt_async = stt_async if stt_async is not None else (transcribe_async if stt is transcribe else None)
@@ -1588,9 +1612,10 @@ def _service_stage() -> ProviderSttStage:
     from utils.batch_pipeline.route_selection import serving_health
     from utils.sync.stage import current_stage
 
-    store = shadow_from_env(FirestoreStore(f'batch_pipeline_{current_stage()}'))  # A2 seam: provider-STT writes
+    stage = current_stage()
+    store = shadow_from_env(FirestoreStore(f'batch_pipeline_{stage}'))  # A2 seam: provider-STT writes
     # The vendor health admission selection also uses: slice C reading the served table's caps.
-    return ProviderSttStage(store, artifacts_for(store), health=serving_health())
+    return ProviderSttStage(store, artifacts_for(store), health=serving_health(), stage=stage)
 
 
 class ProviderSttConsumer:

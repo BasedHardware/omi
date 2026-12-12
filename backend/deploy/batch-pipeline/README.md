@@ -21,6 +21,15 @@ conversation that sync intake reuses instead of probing again. Preview it with
 `scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/language-decision-retention.json`.
 Readers ignore an expired row, so the policy only reclaims storage.
 
+`provider-attempt-retention.json` separately declares the 30-day TTL on
+content-free provider attempt-evidence rows used by the eligibility-to-start
+sample. Preview it with
+`scripts/batch_pipeline_ttl.py --project PROJECT --policy deploy/batch-pipeline/provider-attempt-retention.json`.
+Release must apply and confirm the target stage's index and TTL before
+deploying the evidence writer; see
+[`provider-stt-eligibility-wait.md`](../../docs/runbooks/provider-stt-eligibility-wait.md)
+for rollout and rollback.
+
 Encrypted staged audio/result objects are erased 24 hours after successful
 projection. `expire_completed_segment` arms cleanup only once the projection is
 ready; the maintenance pump drains `cleanup_completed_artifacts`, which deletes

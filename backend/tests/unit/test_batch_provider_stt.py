@@ -215,6 +215,43 @@ def test_provider_unit_is_admitted_outside_the_gpu_ring(world, monkeypatch):
     assert store.get('content', f'{OWNER}/content-p')['dispatch_protocol'] == 'batch_v1'
 
 
+def test_provider_attempt_evidence_is_atomic_private_and_deduplicated(world, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from utils.batch_pipeline.provider_attempt_evidence import conversation_key, document_key
+    from utils.sync.capture import chunk_identity
+
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    protocol = provider_stt.ProviderSttStore(store)
+
+    running = protocol.start('p1', 'private-attempt-token', 200.0, 'modulate')
+
+    evidence_rows = [(key, value) for (table, key), value in store.rows.items() if table == 'provider_attempt_evidence']
+    assert len(evidence_rows) == 1
+    evidence_id, evidence = evidence_rows[0]
+    assert evidence_id == document_key('p1', 'private-attempt-token')
+    assert len(evidence_id) == 64 and 'private-attempt-token' not in evidence_id
+    assert evidence == {
+        'stage': 'dev',
+        'owner_key': owner_key(OWNER),
+        'conversation_keys': sorted(
+            conversation_key(owner_key(OWNER), conversation_id)
+            for conversation_id in ('conv-1', chunk_identity(OWNER, 'omi', None, False, 10))
+        ),
+        'started_at': 200.0,
+        'eligible_at': 100.0,
+        'eligibility_source': 'provider_admission',
+        'expires_at': datetime.fromtimestamp(200.0, timezone.utc) + timedelta(days=30),
+    }
+    assert 'conv-1' not in repr(evidence)
+    assert running['state'] == RUNNING
+    assert job(store, 'p1')['state'] == RUNNING
+
+    duplicate = protocol.start('p1', 'duplicate-wake-token', 201.0, 'modulate')
+    assert duplicate['provider_intent']['token'] == 'private-attempt-token'
+    assert len([key for key in store.rows if key[0] == 'provider_attempt_evidence']) == 1
+
+
 def test_provider_enqueue_is_idempotent_and_immutable(world):
     _, store = world
     work = item('p1', 10)

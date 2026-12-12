@@ -346,3 +346,159 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
         assert erased == 2 and remaining('synthetic-owner') == sorted((ns, 'c2') for ns in purge.NAMESPACES)
     # Another owner's decision for a same-named conversation is never touched.
     assert remaining('other-owner') == sorted((ns, 'c1') for ns in purge.NAMESPACES)
+
+
+@pytest.mark.parametrize('conversation', [None, 'c1'])
+def test_account_and_conversation_purge_erase_provider_attempt_evidence_before_jobs(monkeypatch, conversation):
+    from utils.batch_pipeline.provider_attempt_evidence import conversation_key
+
+    namespace = 'batch_pipeline_prod'
+    uid = 'synthetic-owner'
+    owner = privacy_owner_key(uid)
+    other_owner = privacy_owner_key('other-owner')
+    rows: dict[str, dict] = {}
+    client = _PathRef(rows, '')
+    linked_c1 = f'{namespace}_provider_attempt_evidence/old-c1'
+    linked_c2 = f'{namespace}_provider_attempt_evidence/old-c2'
+    linked_other = f'{namespace}_provider_attempt_evidence/other-c1'
+    rows[linked_c1] = {'owner_key': owner, 'conversation_keys': [conversation_key(owner, 'c1')]}
+    rows[linked_c2] = {'owner_key': owner, 'conversation_keys': [conversation_key(owner, 'c2')]}
+    rows[linked_other] = {
+        'owner_key': other_owner,
+        'conversation_keys': [conversation_key(other_owner, 'c1')],
+    }
+    rows[f'{namespace}_jobs/job-c1'] = {
+        'owner_id': uid,
+        'owner_key': owner,
+        'conversation_id': 'c1',
+    }
+    if conversation is not None:
+        rows[f'users/{uid}/deleted_conversations/{conversation}'] = {'conversation_id': conversation}
+
+    def owner_documents(_client, ns, table, key, *, after=None):
+        prefix = f'{ns}_{table}/'
+        matches = [
+            _PathRef(rows, path).get()
+            for path, data in sorted(rows.items())
+            if path.startswith(prefix) and data.get('owner_key') == key
+        ]
+        if after is not None:
+            matches = [snapshot for snapshot in matches if snapshot.id > after.id]
+        return matches[:100]
+
+    def delete_job(_client, _namespace, snapshot, **_kwargs):
+        if conversation is None:
+            assert linked_c1 not in rows and linked_c2 not in rows
+        else:
+            assert linked_c1 not in rows
+        snapshot.reference.delete()
+
+    monkeypatch.setattr(purge.queries, 'owner_documents', owner_documents)
+    monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
+    monkeypatch.setattr(purge, '_delete_job', delete_job)
+    monkeypatch.setattr(purge, 'advance_privacy_generation', lambda *a, **k: 1)
+    monkeypatch.setattr(purge, 'finish_privacy_purge', lambda *a, **k: None)
+    monkeypatch.setattr(purge, '_purge_owner_fairness', lambda *a, **k: None)
+    monkeypatch.setattr(purge, 'purge_jobstore_owner', lambda *a, **k: 0)
+    monkeypatch.setattr(purge, 'mirror_refresh', lambda *a, **k: None)
+
+    purge.purge_batch_owner(
+        uid,
+        firestore_client=client,
+        conversation_id=conversation,
+        namespaces=(namespace,),
+        delete_uri=lambda *_a: None,
+    )
+
+    assert linked_c1 not in rows
+    if conversation is None:
+        assert linked_c2 not in rows
+    else:
+        assert linked_c2 in rows
+    assert linked_other in rows
+
+
+def test_resumable_conversation_purge_erases_linked_attempt_evidence(monkeypatch):
+    from contextlib import contextmanager
+
+    from database import batch_pipeline_conversation_purge as conversation_purge
+    from utils.batch_pipeline.provider_attempt_evidence import conversation_key
+
+    uid, cid, namespace = 'synthetic-owner', 'c1', 'batch_pipeline_prod'
+    owner = privacy_owner_key(uid)
+    other_owner = privacy_owner_key('other-owner')
+    rows = {
+        f'{namespace}_provider_attempt_evidence/dropped-attempt': {
+            'owner_key': owner,
+            'conversation_keys': [conversation_key(owner, cid)],
+        },
+        f'{namespace}_provider_attempt_evidence/other-conversation': {
+            'owner_key': owner,
+            'conversation_keys': [conversation_key(owner, 'c2')],
+        },
+        f'{namespace}_provider_attempt_evidence/other-owner': {
+            'owner_key': other_owner,
+            'conversation_keys': [conversation_key(other_owner, cid)],
+        },
+        f'users/{uid}/deleted_conversations/{cid}': {'conversation_id': cid},
+    }
+    client = _PathRef(rows, '')
+
+    class Progress:
+        def __init__(self):
+            self.position, self.journal = {}, set()
+
+        def checkpoint(self, position, *, add_segments=None):
+            self.position = dict(position)
+            if add_segments:
+                _namespace, segment_ids = add_segments
+                self.journal.update(segment_ids)
+
+        def segments(self, _namespace):
+            return set(self.journal)
+
+        def pending_segments(self, _namespace, _limit):
+            return sorted(self.journal)
+
+        def segments_done(self, _namespace, segment_ids):
+            self.journal.difference_update(segment_ids)
+
+        @contextmanager
+        def unit(self):
+            yield SimpleNamespace(remote=lambda call, **_kwargs: call(), fence=lambda _transaction: None)
+
+        def settle_stuck(self, _resolve):
+            pass
+
+        def expired(self):
+            return False
+
+    def owner_documents(_client, ns, table, key, *, after=None):
+        prefix = f'{ns}_{table}/'
+        snapshots = [
+            _PathRef(rows, path).get()
+            for path, data in sorted(rows.items())
+            if path.startswith(prefix) and data.get('owner_key') == key
+        ]
+        if after is not None:
+            after_id = after if isinstance(after, str) else after.id
+            snapshots = [snapshot for snapshot in snapshots if snapshot.id > after_id]
+        return snapshots[:100]
+
+    monkeypatch.setattr(conversation_purge.rpc_deadline, 'bind_firestore_client', lambda _client: None)
+    monkeypatch.setattr(conversation_purge, 'purge_cursor', lambda _client, _ns, _table, after: after)
+    monkeypatch.setattr(conversation_purge.queries, 'owner_documents', owner_documents)
+    monkeypatch.setattr(conversation_purge.queries, 'artifacts_by_owner_id', lambda *a, **k: [])
+    monkeypatch.setattr(
+        conversation_purge,
+        '_fenced_delete',
+        lambda _client, reference, fence: (fence(None), reference.delete()),
+    )
+    monkeypatch.setattr(conversation_purge, 'mirror_refresh', lambda *a, **k: None)
+    monkeypatch.setattr(conversation_purge, 'purge_jobstore_owner', lambda *a, **k: 0)
+
+    conversation_purge.purge_conversation(uid, cid, Progress(), firestore_client=client, delete_uri=lambda *_a: None)
+
+    assert f'{namespace}_provider_attempt_evidence/dropped-attempt' not in rows
+    assert f'{namespace}_provider_attempt_evidence/other-conversation' in rows
+    assert f'{namespace}_provider_attempt_evidence/other-owner' in rows

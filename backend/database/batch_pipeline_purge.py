@@ -17,6 +17,7 @@ from database import batch_pipeline_privacy_queries as queries
 from database import record_wal_capacity
 from database.privacy_check_metrics import PURGE_COMPLETED, PURGE_ROWS
 from utils.batch_pipeline.record_wal_erasure import purge_record_wal_owner
+from utils.batch_pipeline.provider_attempt_evidence import conversation_key as attempt_evidence_conversation_key
 from database.batch_pipeline_privacy import (
     PRIVACY_COLLECTION,
     begin_privacy_purge,
@@ -431,6 +432,7 @@ def purge_batch_owner(
     for namespace in namespaces:
         segments = set()
         for table in (
+            'provider_attempt_evidence',
             'jobs',
             'results',
             'artifacts',
@@ -455,9 +457,14 @@ def purge_batch_owner(
                     if table == 'jobs':
                         result_ref = result_document(client, namespace, snapshot.id)
                         result = result_ref.get().to_dict() or {}
-                    matched = _belongs(
-                        {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
-                    )
+                    if table == 'provider_attempt_evidence':
+                        matched = conversation_id is None or attempt_evidence_conversation_key(
+                            key, conversation_id
+                        ) in (data.get('conversation_keys') or [])
+                    else:
+                        matched = _belongs(
+                            {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
+                        )
                     scope = intake_purge_scope(data, segments) if table == 'intakes' else None
                     if not matched and not (
                         (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
@@ -474,6 +481,10 @@ def purge_batch_owner(
                         segments.add(snapshot.id)
                     if table == 'artifacts':
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
+                        deleted += 1
+                        continue
+                    if table == 'provider_attempt_evidence':
+                        snapshot.reference.delete()
                         deleted += 1
                         continue
                     for uri in _references(data):
