@@ -209,6 +209,11 @@ checks:
     triggers: [".github/scripts/check_ui_evidence.py", ".github/scripts/check_ui_evidence_bloat.py", ".github/scripts/test_check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     reason: "Hermetic Git fixtures cover UI screenshot presence, tracked HEAD references, filename/manifest validation, deleted-only UI changes, and PR evidence scope and file limits"
+  - id: issue-pr-duplicates-tests
+    command: ["python3", ".github/scripts/test_check_issue_pr_duplicates.py"]
+    triggers: [".github/scripts/check_issue_pr_duplicates.py", ".github/scripts/test_check_issue_pr_duplicates.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-5294 (four open PRs since 2026-11-28) and SCA-8351 (29 PRs on 2026-12-11): a second open PR for one issue splits review and the ship stage refuses to merge; hermetic fixtures cover the key in the title or branch, the oldest PR winning, a replacement passing only once the old PR is closed, ISSUE_PR_SPLIT and the cutoff"
   - id: firestore-index-guard
     command: ["python3", "backend/scripts/run_firestore_index_guard.py"]
     triggers: ["@firestore-index-guard", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py", ".github/actions/release-eligibility/action.yml"]
@@ -289,6 +294,11 @@ checks:
     triggers: ["plugins/omi-github-app/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "all eight /tools/* chat-tool routes in omi-github-app read uid from request bodies and act on stored OAuth credentials; the shared-secret guard must fail closed when unconfigured, reject invalid tokens, and guard every tool route"
+  - id: plugin-credential-store-tests
+    command: ["bash", "scripts/run-plugin-credential-store-tests.sh"]
+    triggers: ["plugins/db.py", "plugins/test_db_credential_store.py", "plugins/scripts/backfill_plugin_credentials.py", "plugins/requirements.txt", "backend/utils/staging_fence.py", "scripts/run-plugin-credential-store-tests.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8460: Notion, Zapier and Multion credentials move from Redis-only to Firestore; the rev-stamped Lua mirror, adoption of Redis-only writes (old-revision drain, kill switch), failed-revoke and reversed-mirror repair, the Zapier compare-and-swap and the rollback gate must hold so no user is disconnected or re-authorized"
   - id: plugin-db-transcript-segments-tests
     command: ["python3", "plugins/test_db_transcript_segments.py"]
     triggers: ["plugins/db.py", "plugins/test_db_transcript_segments.py"]
@@ -1185,10 +1195,10 @@ checks:
     lanes: ["local", "ci"]
     reason: "the Backend unit suite check reports on every pull request and merge group so it can be required; PR scope uses the workflow's push paths, queue scope uses exact NUL-delimited paths, and unresolved diffs or queue labels fail closed"
   - id: backend-hermetic-scope-fixtures
-    command: ["backend/test.sh", "tests/unit/test_listen_pusher_stack_ci_wiring.py::test_targeted_scope_fetch_preserves_shallow_checkout_diff"]
-    triggers: [".github/actions/detect-changes/action.yml", "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py", ".github/checks-manifest.yaml"]
+    command: ["python3", ".github/scripts/test_detect_changes_scope_fetch.py"]
+    triggers: [".github/actions/detect-changes/action.yml", ".github/scripts/test_detect_changes_scope_fetch.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "the backend merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout"
+    reason: "the merge-group scope action must fetch history that preserves a base-to-merge diff from a depth-one checkout; the guard runs as a stdlib+pyyaml unittest because the main-push manifest job installs only pyyaml, so the backend pytest node it used to name failed `No module named pytest` on main a09850cd62d before asserting anything"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
@@ -1306,7 +1316,7 @@ checks:
     reason: "backend Python changed"
   - id: legacy-memory-surface-ratchet
     command: ["python3", "backend/scripts/legacy_memory_surface_inventory.py", "--check-ratchet", "--base-ref", "{base}"]
-    triggers: ["backend/scripts/legacy_memory_surface_inventory.py", "backend/scripts/legacy_memory_surface_baseline.json", "backend/tests/unit/test_legacy_memory_surface_inventory.py", "backend/utils/conversations/process_conversation.py", "backend/utils/conversations/merge_conversations.py", "backend/utils/sync/pipeline.py", "backend/utils/memory/*.py", "backend/jobs/short_term_lifecycle_worker.py", "backend/routers/conversations.py", "backend/routers/developer.py", "backend/routers/listen/conversations.py", "backend/routers/mcp.py", "backend/routers/mcp_sse.py", "backend/routers/memory_admin.py", "backend/routers/users.py", "backend/database/product_memory_items.py", "backend/database/users.py", "backend/runtime_images.json", "backend/utils/llm/ai_user_profile.py", "backend/deploy/runtime_env/*.yaml", "backend/scripts/memory-continuity-gauntlet.py", "desktop/macos/Desktop/Sources/ProactiveAssistants/**/*.swift", "desktop/macos/Desktop/Sources/Providers/ChatProvider.swift", "desktop/macos/Desktop/Sources/Rewind/Core/RewindDatabase.swift", "desktop/windows/src/main/assistants/**/*.ts", "desktop/windows/src/main/agentKernel/desktopChatPrompt.ts", "desktop/windows/src/main/ipc/mainChatPersonalization.ts", "desktop/windows/src/main/ipc/db.ts"]
+    triggers: ["backend/scripts/legacy_memory_surface_inventory.py", "backend/scripts/legacy_memory_surface_baseline.json", "backend/tests/unit/test_legacy_memory_surface_inventory.py", "backend/utils/conversations/process_conversation.py", "backend/utils/conversations/merge_conversations.py", "backend/utils/sync/legacy_segment_core.py", "backend/utils/memory/*.py", "backend/jobs/short_term_lifecycle_worker.py", "backend/routers/conversations.py", "backend/routers/developer.py", "backend/routers/listen/conversations.py", "backend/routers/mcp.py", "backend/routers/mcp_sse.py", "backend/routers/memory_admin.py", "backend/routers/users.py", "backend/database/product_memory_items.py", "backend/database/users.py", "backend/runtime_images.json", "backend/utils/llm/ai_user_profile.py", "backend/deploy/runtime_env/*.yaml", "backend/scripts/memory-continuity-gauntlet.py", "desktop/macos/Desktop/Sources/ProactiveAssistants/**/*.swift", "desktop/macos/Desktop/Sources/Providers/ChatProvider.swift", "desktop/macos/Desktop/Sources/Rewind/Core/RewindDatabase.swift", "desktop/windows/src/main/assistants/**/*.ts", "desktop/windows/src/main/agentKernel/desktopChatPrompt.ts", "desktop/windows/src/main/ipc/mainChatPersonalization.ts", "desktop/windows/src/main/ipc/db.ts"]
     lanes: ["local", "ci"]
     reason: "Gate F legacy memory surfaces may shrink during the JIT-processing migration but must not gain new source or deployment references"
   - id: backend-datetime-sort-sentinel-ratchet
@@ -1374,6 +1384,16 @@ checks:
     triggers: [".github/scripts/check_pipeline_change_notes_retention.py", ".github/scripts/test_check_pipeline_change_notes_retention.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "the change-note retention cap must keep counting only references outside changes/ and pruning oldest first"
+  - id: pipeline-docs
+    command: ["python3", ".github/scripts/check_pipeline_docs.py"]
+    triggers: ["backend/docs/listen_pusher_pipeline.mdx", "backend/docs/listen_pusher_pipeline/**", "config/feature-flags.yaml", "backend/AGENTS.md", "backend/docs/**/*.md", ".github/scripts/check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve"
+  - id: pipeline-docs-tests
+    command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
+    triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
@@ -1841,6 +1861,21 @@ checks:
     triggers: ["backend-go/deploy/batchshadowd/**", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Verifies batch shadow chart isolation, default disablement, read limits and migration identity"
+  - id: backend-go-fetch-retry-contract
+    command: ["python3", ".github/scripts/test_backend_go_fetch_retry.py"]
+    triggers: ["backend-go/Makefile", "backend-go/scripts/retry-download.sh", ".github/scripts/test_backend_go_fetch_retry.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Backend Go Checks run 48674672607 attempt 1 failed make check on a proxy stream reset while building the pinned golangci-lint and attempt 2 of the same commit passed; the go command downloads each missing module once without retrying, so the check's build inputs must be fetched through a bounded retry before the checks run and the checks themselves must stay un-retried"
+  - id: backend-go-gate-contract
+    command: ["python3", ".github/scripts/test_backend_go_gate.py"]
+    triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-deploy-lever-fixtures
+    command: ["python3", ".github/scripts/test_verify_backend_deploy_levers.py"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/scripts/verify_backend_deploy_levers.py", ".github/scripts/test_verify_backend_deploy_levers.py", "backend/deploy/runtime_env.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-8216 prevents a stale prod release from restarting a stopped Cloud Run lever"
   - id: backend-release-floor-fixtures
     command: ["python3", ".github/scripts/test_verify_backend_release_floor.py"]
     triggers: [".github/workflows/gcp_backend.yml", ".github/actions/deploy-backend-stack/**", ".github/scripts/verify_backend_release_floor.py", ".github/scripts/test_verify_backend_release_floor.py", "backend/deploy/release_floor.json", ".github/checks-manifest.yaml"]
@@ -2264,6 +2299,8 @@ checks:
 exempt:
   - path: ".github/scripts/check_ui_evidence_bloat.py"
     reason: "PR Hygiene enforces this guard only in CI so local draft pushes remain available; ui-evidence-tests covers the Git diff and limits"
+  - path: ".github/scripts/check_issue_pr_duplicates.py"
+    reason: "PR Hygiene runs it in CI only: it reads the open PR list from the GitHub API, which a diff-scoped local check cannot; issue-pr-duplicates-tests covers the rules"
   - path: "backend/scripts/check_cloud_run_env_drift.py"
     reason: "named only in the emulator proofs' path preset inside .github/actions/ci-tier/backend_unit_scope.py (a proof imports it, #26303); no workflow invokes it as a check"
   - path: ".github/scripts/check-desktop-beta-freshness.py"

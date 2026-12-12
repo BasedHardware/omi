@@ -83,7 +83,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Validate dashboard JSON
-        if: github.event_name != 'workflow_dispatch' || inputs.alert_scope != 'batch-idle-backlog'
         run: |
           set -euo pipefail
           fail=0

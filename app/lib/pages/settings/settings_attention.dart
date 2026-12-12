@@ -14,7 +14,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/pages/activity/on_this_phone_section.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -67,7 +66,8 @@ class SettingsAttentionBuilder extends StatelessWidget {
           for (final c in p?.conversations ?? const <ServerConversation>[])
             if (needsRetryInActivity(c)) c.id,
         ].join(','));
-    final onlyOnPhone = context.select<LocalRecordingsProvider?, bool>(OnThisPhoneSection.hasContent);
+    final onlyOnPhone = context
+        .select<LocalRecordingsProvider?, bool>((provider) => provider?.recordings.any((r) => !r.isBusy) == true);
     final firmware = context.select<DeviceProvider?, bool>((d) => d?.havingNewFirmware == true);
     return ListenableBuilder(
       listenable: Listenable.merge([pending, pending.failedConversationsSeen, update]),

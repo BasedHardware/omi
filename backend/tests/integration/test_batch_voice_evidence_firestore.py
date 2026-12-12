@@ -20,6 +20,15 @@ from utils.batch_pipeline.contracts import WorkItem, Priority
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+def fresh_cleanup_scan():
+    """Each test's cleanup starts from the head: these tests set their own clocks (SCA-8001 moving bound)."""
+    retention.CLEANUP.reset()
+    retention.CLEANUP.loaded = True
+    yield
+    retention.CLEANUP.reset()
+
+
 def prepare(state, monkeypatch):
     store, uid, user, _, _ = state
     item = WorkItem(
@@ -104,7 +113,7 @@ def test_completion_shortens_ttl_without_extending_capture_and_schedule_deletes_
 
     assert retention.cleanup_completed_artifacts(store, due, delete_uri=erase) == 1
     assert not objects.objects
-    assert 'uri' not in rows[0].reference.get().to_dict()
+    assert not rows[0].reference.get().exists  # SCA-8001: the receipt goes with its object.
     assert not user.collection('conversations').document('source').get().to_dict().get('audio_files')
 
 

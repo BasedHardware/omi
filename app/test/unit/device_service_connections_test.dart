@@ -40,8 +40,12 @@ class _FakeTransport implements DeviceTransport {
     physicallyConnected = true;
   }
 
+  Future<void>? disposeHold;
   @override
-  Future<void> dispose() async => disposed = true;
+  Future<void> dispose() async {
+    if (disposeHold != null) await disposeHold;
+    disposed = true;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -310,6 +314,42 @@ void main() {
       removeAccessory: (_) async => throw StateError('session gone'),
     );
     await failing.forgetDevice(glassId); // a failed removal never strands the forget
+  });
+
+  test('forgetDevice honors removeAccessory: false and bails out when cancelled mid-flight', () async {
+    final removed = <String>[];
+    final disposeGate = Completer<void>();
+    var cancelled = false;
+    final fencedService = DeviceService(
+      connectionBuilder: (device) {
+        final conn = _FakeConnection(device);
+        conn.transport.disposeHold = disposeGate.future;
+        return built[device.id] = conn;
+      },
+      removeAccessory: (id) async {
+        removed.add(id);
+        return true;
+      },
+    );
+    await fencedService.ensureConnection(audioId, force: true);
+    final inFlight = fencedService.forgetDevice(audioId, isCancelled: () => cancelled);
+    await Future<void>.delayed(Duration.zero);
+    cancelled = true;
+    disposeGate.complete();
+    await inFlight;
+    expect(removed, isEmpty, reason: 'cancelled forgetDevice must not remove a subsequently paired accessory');
+
+    final skipAccessoryService = DeviceService(
+      connectionBuilder: (device) => built[device.id] = _FakeConnection(device),
+      removeAccessory: (id) async {
+        removed.add(id);
+        return true;
+      },
+    );
+    await skipAccessoryService.ensureConnection(audioId, force: true);
+    await skipAccessoryService.forgetDevice(audioId, removeAccessory: false);
+    expect(removed, isEmpty);
+    expect(skipAccessoryService.connections, isEmpty);
   });
 
   test('stopping the service tears down every connection', () async {

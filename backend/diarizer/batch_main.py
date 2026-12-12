@@ -10,6 +10,7 @@ from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 from api_v2 import create_router
 from embedding import initialize_embeddings
 from final_pass import decode_audio, infer, pipeline
+from request_metrics import RequestMetricsMiddleware
 
 
 @asynccontextmanager
@@ -23,6 +24,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(RequestMetricsMiddleware)
 
 
 def run_v2(body, content_type, min_speakers, max_speakers):

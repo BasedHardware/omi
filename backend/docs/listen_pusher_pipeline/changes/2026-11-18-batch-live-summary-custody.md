@@ -1,6 +1,6 @@
 # Batch-live transcript projection arms first-summary debt
 
-The [summary custody contract](../../listen_pusher_pipeline.mdx#batch-projection-summary-custody)
+The [summary custody contract](../batch-pipeline.md#batch-projection-summary-custody)
 now covers a completed capture whose finalizer binding remains after successful
 handoff. Previously that binding made `stamp_projection_debt` refuse the row as
 `generation_owned`; a pending-only receipt clock independently prevented a

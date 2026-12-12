@@ -40,3 +40,38 @@ and includes SDK retries and ranges. Direct client requests using signed URLs
 and requests outside the shared client remain in the native bucket total.
 The `other` reader is part of the instrumented subtotal and includes such
 calls as the Pusher write path's chunk existence and collision checks.
+
+## Caller attribution (SCA-6215)
+
+`omi_private_sync_call_total{reader, caller, kind, storage_class}` counts the
+same GETs plus private-sync LISTs (`kind="list"`), labelled with the first
+first-party frame outside the storage plumbing (`module:function`). One reader can be reached
+from many call paths; for example, `playback_inventory` (`list_packs`) is
+reached from playback, merges, the record lane and the repair jobs. Price a
+read or LIST cut on the caller that makes the calls, not on the reader.
+Each process keeps at most 64 caller values; extra ones report `overflow`.
+Calls made from worker threads with no first-party frame report `unknown`.
+
+`storage_class` is the object's class as GCS returned it: the payload GET's
+`x-goog-storage-class` header, or the metadata GET's `storageClass` field
+(`standard`, `nearline`, `coldline`, `archive`, else `other`). LISTs, failed
+reads and streamed metadata reads report `none`; a LIST op is billed by the
+bucket, not by the classes of the items it returns. Only Coldline objects bill
+retrieval and Coldline Class B, so the Coldline reader is:
+
+```promql
+sum by (service_name, reader, caller, kind) (rate(omi_private_sync_call_total{storage_class="coldline"}[1h]))
+```
+
+Coverage (should be at least 90% of the native ReadObject + GetObjectMetadata +
+ListObjects rate from instrumented services):
+
+```promql
+sum(rate(omi_private_sync_call_total[1h]))
+```
+
+Top callers:
+
+```promql
+topk(15, sum by (caller, kind) (rate(omi_private_sync_call_total[1h])))
+```

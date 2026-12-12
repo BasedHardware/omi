@@ -21,7 +21,7 @@ nothing for that speech.
   hours ago (fixed `MAX_AGE_SECONDS`); record-origin parts without the `server_batch_only` marker (top level or
   `external_data`, as `config.server_batch.owned` reads it), because a live stream already delivered them.
 - Metric: `omi_batch_realtime_webhook_dispatch_total{outcome}`.
-- Contract: [Mobile local-preview lane](../../listen_pusher_pipeline.mdx#mobile-local-preview-lane-kill-switch-default-on).
+- Contract: [Mobile local-preview lane](../record-admission.md#mobile-local-preview-lane-kill-switch-default-on).
 
 ## 2. Unenrolled owners keep memories, action items and short tasks (ruling: R-20261026-02)
 

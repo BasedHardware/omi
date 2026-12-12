@@ -11,12 +11,14 @@ import urllib.request
 
 import numpy as np
 from prometheus_client import CollectorRegistry
+from prometheus_client.parser import text_string_to_metric_families
 import pytest
 
 from config.batch_pipeline_providers import provider_config
 from diarizer import batch_pipeline_runtime as runtime
 from diarizer.batch_pipeline import SAMPLE_RATE
 from diarizer.batch_pipeline_models import ParakeetWords, pin_parakeet_decoding
+from utils.other.private_sync_get_metrics import CALLS
 
 
 class FakeASR:
@@ -457,6 +459,10 @@ def test_process_composes_a_pump_with_fresh_dedicated_capacity(monkeypatch, capl
     asyncio.run(runtime.run_process(object(), object(), registry, state))
     assert not state.ready and captured['batch_size'] == 4
     assert captured['flights'] == 2
+    shadow = captured['metrics'].claimable
+    assert shadow.leader.role == runtime.CLAIMABLE_CENSUS
+    assert shadow.leader is not captured['leader']
+    assert shadow.leader.ttl_seconds == runtime.claimable_ready.INTERVAL
     assert ('Go batch compute disabled' in caplog.text) == bool(missing_go_setting)
     # Profiling defaults off outside the dev stage: no histogram is registered.
     assert 'omi_batch_pipeline_stage_seconds' not in [metric.name for metric in registry.collect()]
@@ -845,3 +851,31 @@ def test_pod_probes_need_every_child_and_metrics_carry_each_child_once(monkeypat
         pod.server_close()
         servers[0].shutdown()
         servers[0].server_close()
+
+
+def test_private_sync_caller_counter_is_scraped_through_the_worker_pod():
+    CALLS.labels('batch_source', 'utils.batch_pipeline.record_language:detect', 'payload', 'coldline').inc()
+    server = runtime.health_server(runtime.RuntimeState(), CollectorRegistry(), 0, '127.0.0.1')
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{server.server_port}/metrics', timeout=5) as response:
+            page = runtime.merge_metrics([(0, response.read())])
+    finally:
+        server.shutdown()
+        server.server_close()
+    samples = {
+        (sample.name, frozenset(sample.labels.items()))
+        for family in text_string_to_metric_families(page.decode())
+        for sample in family.samples
+    }
+    assert (
+        'omi_private_sync_call_total',
+        frozenset(
+            {
+                'reader': 'batch_source',
+                'caller': 'utils.batch_pipeline.record_language:detect',
+                'kind': 'payload',
+                'storage_class': 'coldline',
+                'worker_process': '0',
+            }.items()
+        ),
+    ) in samples

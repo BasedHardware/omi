@@ -67,6 +67,7 @@ _OPENROUTER_RATE_LIMIT_SOURCES = frozenset({'requester_rates', 'free-tier_rates'
 # to a plain 402, and the wording is the only classifier — no machine-readable
 # metadata like OpenRouter's ``limit_source``).
 _GEMINI_PREPAYMENT_DEPLETED_MARKER = 'prepayment credits are depleted'
+_GEMINI_FREE_TIER_UNAVAILABLE_MARKER = 'the gemini api free tier is not available for this project'
 _BYOK_ACCOUNT_STATE_FAILURE_CLASSES = frozenset(
     {BYOK_RATE_LIMIT_FAILURE_CLASS, BYOK_QUOTA_FAILURE_CLASS, BYOK_INVALID_KEY_FAILURE_CLASS}
 )
@@ -236,6 +237,12 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
             if _GEMINI_PREPAYMENT_DEPLETED_MARKER in _lowered_error_text(error):
                 return ByokProviderFailure(BYOK_QUOTA_FAILURE_CLASS, 'gemini')
             return None
+        if (
+            status_code == 403
+            and _byok_key_in_use('gemini')
+            and _GEMINI_FREE_TIER_UNAVAILABLE_MARKER in _lowered_error_text(error)
+        ):
+            return ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini')
         if status_code == 429:
             text = _lowered_error_text(error)
             if _byok_key_in_use('openai') and any(marker in text for marker in _OPENAI_QUOTA_EXHAUSTED_MARKERS):
@@ -258,6 +265,10 @@ def classify_byok_provider_failure(error: BaseException) -> ByokProviderFailure 
         return None
 
     return None
+
+
+def is_gemini_byok_invalid_key_error(error: BaseException) -> bool:
+    return classify_byok_provider_failure(error) == ByokProviderFailure(BYOK_INVALID_KEY_FAILURE_CLASS, 'gemini')
 
 
 def is_byok_quota_error(error: BaseException) -> bool:

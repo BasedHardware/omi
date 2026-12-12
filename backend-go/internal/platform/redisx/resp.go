@@ -47,8 +47,9 @@ type Value struct {
 	Items []Value
 }
 
-// decode reads one RESP2 reply. A Redis error reply is returned as *CallError with
-// KindRejected; the connection stays usable. Any other error means the stream is unusable.
+// decode reads one RESP2 reply. Server errors (KindRejected or KindTransient)
+// return a *CallError after consuming the complete reply. Other errors
+// leave alignment unknown. The pool only reuses rejected or successful replies.
 func decode(r *bufio.Reader, depth int) (Value, error) {
 	if depth > maxDepth {
 		return Value{}, errProtocol
@@ -107,14 +108,14 @@ func readArray(r *bufio.Reader, header string, depth int) (Value, error) {
 		return Value{Nil: true}, nil
 	}
 	items := make([]Value, 0, min(n, 1024))
-	var rejected error
+	var firstErr error
 	for range n {
 		item, err := decode(r, depth+1)
-		if callErr, ok := errors.AsType[*CallError](err); ok && callErr.Kind == KindRejected {
+		if _, ok := errors.AsType[*CallError](err); ok {
 			// An error inside an array (EXEC) is one element's failure; keep reading so the
 			// stream stays aligned, and report the first.
-			if rejected == nil {
-				rejected = err
+			if firstErr == nil {
+				firstErr = err
 			}
 			items = append(items, Value{Nil: true})
 			continue
@@ -124,8 +125,8 @@ func readArray(r *bufio.Reader, header string, depth int) (Value, error) {
 		}
 		items = append(items, item)
 	}
-	if rejected != nil {
-		return Value{}, rejected
+	if firstErr != nil {
+		return Value{}, firstErr
 	}
 	return Value{Items: items}, nil
 }
@@ -151,6 +152,10 @@ func replyError(body string) error {
 	code, _, _ := strings.Cut(body, " ")
 	if code == "" || len(code) > 32 {
 		code = "ERR"
+	}
+	switch code {
+	case "LOADING", "TRYAGAIN", "MASTERDOWN", "CLUSTERDOWN":
+		return &CallError{Kind: KindTransient, Code: code}
 	}
 	return &CallError{Kind: KindRejected, Code: code}
 }

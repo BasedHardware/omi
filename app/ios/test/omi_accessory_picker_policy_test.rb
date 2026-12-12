@@ -151,7 +151,39 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
     assert_includes finish, 'presented: presented'
     assert_includes finish, 'migrationPresented || reason == "picker_dismissed"'
     assert_match(/case \.pickerDidPresent:.*?if case \.migrating = operation \{ migrationPresented = true \}/m, plugin)
-    assert_equal 1, plugin.scan('setDeclines(').length - 1, 'declines are written only when a migration ends'
+    reset = plugin[/    static func reset\(\) \{.*?\n    }\n/m] or raise 'missing OmiAccessoryMigrationStore.reset'
+    assert_equal 1, plugin.sub(reset, '').scan('setDeclines(').length - 1,
+                 'declines are written only when a migration ends (or reset on account deletion)'
+  end
+
+  # Account deletion (never Sign Out) gives every accessory back and clears the native pairing memory
+  # a new account on this phone must not inherit.
+  def test_remove_all_wiring
+    plugin = File.read(PLUGIN_SOURCE)
+    manager = File.read(MANAGER_SOURCE)
+    assert_match(/case "removeAll":\s+session\.removeAll \{ result\(\$0\) \}/, plugin)
+    reset = plugin[/    static func reset\(\) \{.*?\n    }\n/m]
+    assert_includes reset, 'setKnown([])'
+    assert_includes reset, 'setDeclines(0)'
+    session_class = plugin[0...plugin.index('private final class OmiAccessorySessionCore')]
+    session = session_class[/    func removeAll\(completion: @escaping \(\[String: Any\]\) -> Void\) \{.*?\n    }\n/m]
+    refute_nil session, 'missing OmiAccessorySession.removeAll'
+    assert_includes session, 'OmiAccessoryMigrationStore.reset()'
+    assert_includes session, 'OmiBleManager.shared.clearAllSavedReconnects()'
+    # Synchronous store clears precede async accessory removal so a late callback cannot wipe a new account.
+    assert_operator session.index('OmiAccessoryMigrationStore.reset()'), :<, session.index('core.removeAll(completion: finish)')
+    assert_operator session.index('OmiBleManager.shared.clearAllSavedReconnects()'), :<, session.index('core.removeAll(completion: finish)')
+    # Stores clear on every iOS version, not only when AccessorySetupKit is there.
+    assert_includes session, 'finish(["found": 0, "removed": 0, "failed": 0])'
+    core = plugin[plugin.index('private final class OmiAccessorySessionCore')..]
+    removal = core[/    func removeAll\(completion:.*?\n    }\n/m]
+    assert_includes removal, 'session.removeAccessory(accessory)'
+    assert_includes removal, 'group.notify(queue: .main)'
+    clear = manager[/    func clearAllSavedReconnects\(\) -> Int \{.*?\n    }\n/m]
+    refute_nil clear, 'missing OmiBleManager.clearAllSavedReconnects'
+    assert_includes clear, 'configureSavedReconnect(uuid: uuid, enabled: false)'
+    assert_includes clear, 'disconnectPeripheral(uuid: uuid)'
+    assert_includes clear, 'reconnectIntent.clearAll()'
   end
 
   # The session's pick paths, run: production `pick`, `showPicker` and `finishOperation` against the

@@ -1856,7 +1856,10 @@ def test_production_cloud_run_only_boundary_smokes_serving_after_promotion():
     assert workflow.index('validate-production-boundary') < workflow.index('  firestore_readiness:')
     assert 'needs: validate-production-boundary' in workflow
     assert 'needs: [validate-production-boundary, firestore_readiness, record_break_glass]' in workflow
-    for forbidden in ('actions/checkout', 'google-github-actions/auth', 'docker build', 'docker push', 'gcloud run'):
+    assert boundary.count('actions/checkout') == 1
+    assert 'ref: ${{ github.workflow_sha }}' in boundary
+    assert 'sparse-checkout: /.github/scripts/verify_backend_deploy_levers.py' in boundary
+    for forbidden in ('google-github-actions/auth', 'docker build', 'docker push', 'gcloud run'):
         assert forbidden not in boundary
 
     snapshot = workflow.index('Capture Cloud Run pre-promotion traffic snapshot')

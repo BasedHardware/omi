@@ -69,6 +69,7 @@ def router():
     v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
 
     gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.BYOK_INVALID_KEY_ERROR_DETAIL = {"code": "byok_invalid_key"}
     gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
     gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
 

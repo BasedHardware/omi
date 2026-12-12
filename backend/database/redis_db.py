@@ -994,16 +994,15 @@ def set_auth_code(auth_code: str, firebase_token: str, ttl: int = 300) -> None:
 
 
 @try_catch_decorator
-def get_auth_code(auth_code: str) -> Optional[str]:
-    """Retrieve Firebase token by auth code"""
-    token = r.get(f'auth_code:{auth_code}')
+def consume_auth_code(auth_code: str) -> Optional[str]:
+    """Consume a single-use auth code, returning its data exactly once.
+
+    Redeeming must be one atomic operation: a separate GET then DELETE lets two
+    concurrent exchanges of the same code each read the value before either
+    delete runs. GETDEL removes it atomically, so a later exchange sees None.
+    """
+    token = r.getdel(f'auth_code:{auth_code}')
     return token.decode('utf-8') if token else None
-
-
-@try_catch_decorator
-def delete_auth_code(auth_code: str) -> None:
-    """Delete used auth code"""
-    r.delete(f'auth_code:{auth_code}')
 
 
 # ******************************************************

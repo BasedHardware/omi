@@ -1,0 +1,122 @@
+{
+ "generator": "backend-go/internal/adapters/opusdec/testdata/generate.py",
+ "libopus": "libopus 1.6.1",
+ "machine": "arm64",
+ "python": "3.11.15",
+ "opuslib": "3.0.1",
+ "cases": [
+  "pcm8_edges",
+  "silence_16k_20ms",
+  "speech_16k_10ms",
+  "speech_16k_fs320",
+  "music_16k_mixed_durations",
+  "speech_16k_packet_loss",
+  "corrupt_then_valid_16k",
+  "speech_8k_20ms",
+  "speech_48k_20ms"
+ ],
+ "codec_frames": [
+  {
+   "codec": "opus",
+   "decoder_codec": "opus",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "opus_fs320",
+   "decoder_codec": "opus",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "pcm8",
+   "decoder_codec": "pcm8",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "pcm16",
+   "decoder_codec": "pcm16",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "aac",
+   "decoder_codec": "aac",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "lc3",
+   "decoder_codec": "lc3",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "lc3_fs1030",
+   "decoder_codec": "lc3",
+   "lc3_chunk_size": 30,
+   "lc3_frame_duration_us": 10000
+  },
+  {
+   "codec": "",
+   "decoder_codec": "",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "OPUS",
+   "decoder_codec": "OPUS",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  },
+  {
+   "codec": "opus_fs160",
+   "decoder_codec": "opus_fs160",
+   "lc3_chunk_size": 0,
+   "lc3_frame_duration_us": 0
+  }
+ ],
+ "capacity": [
+  {
+   "sample_rate": 8000,
+   "samples": 960
+  },
+  {
+   "sample_rate": 11025,
+   "samples": 1320
+  },
+  {
+   "sample_rate": 12000,
+   "samples": 1440
+  },
+  {
+   "sample_rate": 16000,
+   "samples": 1920
+  },
+  {
+   "sample_rate": 22050,
+   "samples": 2640
+  },
+  {
+   "sample_rate": 24000,
+   "samples": 2880
+  },
+  {
+   "sample_rate": 32000,
+   "samples": 3840
+  },
+  {
+   "sample_rate": 44100,
+   "samples": 5280
+  },
+  {
+   "sample_rate": 48000,
+   "samples": 5760
+  },
+  {
+   "sample_rate": 999,
+   "samples": 0
+  }
+ ]
+}

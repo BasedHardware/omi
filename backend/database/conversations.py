@@ -4743,6 +4743,51 @@ def update_conversation_action_items(uid: str, conversation_id: str, action_item
     )
 
 
+@after_write('conversations')
+def set_task_completion_on_action_items(
+    uid: str, conversation_id: str, task_id: str, description: Any, completed: bool
+) -> bool:
+    """Set ``completed`` on the rows that are one standalone task's copy; True when a row changed.
+
+    The read and the write are one transaction, so two tasks of one conversation completed at
+    the same moment each change their own row of the latest list, never a stale copy of it.
+    Product conversations only: a recording row or a tombstone is never written.
+    """
+    conversation_ref = (
+        db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
+    )
+
+    @firestore.transactional
+    def _set(transaction) -> bool:
+        raw = conversation_ref.get(transaction=transaction).to_dict() or {}
+        if not raw or raw.get('recording') or is_soft_deleted(raw):
+            return False
+        stored = (raw.get('structured') or {}).get('action_items')
+        rows = copy.deepcopy(stored) if isinstance(stored, list) else []
+        changed = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            # A row linked to one task follows only that task; an unlinked row follows its wording.
+            linked = row.get('target_task_id')
+            same = linked == task_id if linked else row.get('description') == description
+            if same and bool(row.get('completed')) != completed:
+                row['completed'] = completed
+                row['completed_at'] = datetime.now(timezone.utc) if completed else None
+                changed = True
+        if changed:
+            transaction.update(
+                conversation_ref, {'structured.action_items': rows, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
+            )
+        return changed
+
+    changed = run_transactional(db, _set)
+    if changed:
+        invalidate_people_stats_cache(uid)
+        _sync_conversation_search_index(uid, conversation_id)
+    return changed
+
+
 def _page_eligible_action_item_count(conversation: dict, include_completed: bool) -> int:
     """How many of a conversation's action items the flattening below would keep."""
     kept = 0

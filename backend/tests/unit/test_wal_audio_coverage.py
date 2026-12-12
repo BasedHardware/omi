@@ -11,7 +11,7 @@ from utils.sync.audio_coverage import (
     plan_unreceived_frames,
     validated_live_ranges,
 )
-from utils.sync.wal_audio_coverage import apply_wal_audio_coverage, build_sync_source_frame_maps
+from utils.capture.frame_maps import apply_wal_audio_coverage, build_sync_source_frame_maps
 
 ROOT = '123e4567-e89b-12d3-a456-426614174000'
 EPOCH = 7

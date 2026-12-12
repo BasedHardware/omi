@@ -67,6 +67,18 @@ def test_the_next_capture_still_recording_keeps_the_stretch_open_and_moves_its_w
     assert group['settle_from'] + LOCK == at(104) + policy.TRANSCRIPT_WAIT
 
 
+def test_pending_capture_defers_the_wake_only_when_the_lock_is_due():
+    due = at(100) + LOCK
+    members = [spoken(), capture()]
+    before_due = last(members, (due - AT).total_seconds() - 1)
+    assert not before_due['locked']
+    assert before_due['settle_from'] + LOCK == due
+
+    at_due = last(members, (due - AT).total_seconds())
+    assert not at_due['locked']
+    assert at_due['settle_from'] + LOCK == at(104) + policy.TRANSCRIPT_WAIT
+
+
 def test_its_speech_joins_the_same_stretch_when_it_lands():
     landed = capture(
         status='completed',

@@ -253,9 +253,7 @@ def calls_in(path):
     return {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
 
 
-@pytest.mark.parametrize(
-    'path', ['main.py', 'pusher/main.py', 'diarizer/batch_pipeline_runtime.py', 'utils/sync/worker_job.py']
-)
+@pytest.mark.parametrize('path', ['main.py', 'pusher/main.py', 'diarizer/batch_pipeline_runtime.py'])
 def test_consumer_entrypoints_bind_runtime_exporter(path):
     assert 'configure_rollout_runtime' in calls_in(path)
     assert 'configure_runtime_percent' in calls_in('utils/rollout_cohorts.py')

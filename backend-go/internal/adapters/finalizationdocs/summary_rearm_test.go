@@ -7,13 +7,13 @@ import (
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestF28SyncContentAndSummaryRearmCommitTogether(t *testing.T) {
 	t.Parallel()
 	store, bench, req := setup(t)
-	a := queue.AdmittingForTest(t, req.Ref.Owner)
+	a := queuetest.Admitting(t, req.Ref.Owner)
 	put(t, bench, conversationPath, document{"status": "completed", "data_protection_level": "standard", "summary_blocked_reason": "empty_output_exhausted"})
 	for i := range int64(3) {
 		snapshot, err := bench.Raw.Doc(conversationPath).Get(t.Context())

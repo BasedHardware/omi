@@ -63,7 +63,7 @@ def test_all_five_partitions_seal_when_only_explicit_prepass_shard_exhausts(cron
     monkeypatch.setattr(cluster.config, 'server_flags', lambda: {})
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: object())
     proof = Mock()
-    monkeypatch.setattr(record_seal_sweeper, 'read_pusher_pod_proof', lambda: proof)
+    monkeypatch.setattr(record_seal_sweeper, 'read_producer_pod_proof', lambda: proof)
     custody_check = Mock()
     monkeypatch.setattr(record_seal_sweeper, 'require_fresh_proof', custody_check)
     monkeypatch.setattr(record_seal_run_lease, 'RepairRunLease', lambda *a: lease)

@@ -7,8 +7,7 @@ an in-cluster exporter rollback (FC-metric-dropped-by-scrape-allowlist).
 import ast
 import json
 import re
-import subprocess
-import sys
+import runpy
 from pathlib import Path
 
 import pytest
@@ -94,6 +93,16 @@ def test_guard_counters_are_declared_in_the_metric_inventory():
         assert name in declared, f'{name} is not declared in the metric inventory'
 
 
+@pytest.fixture(scope='module')
+def selector():
+    # Load the selector in-process: the import-graph parse is paid once and reused
+    # through ``cached_import_graph`` for every case below, instead of a fresh
+    # subprocess parse per case whose wall timeout tracked machine load.
+    loaded = runpy.run_path(str(BACKEND / 'scripts/select_backend_unit_tests.py'))
+    loaded['all_tests'] = loaded['discover_all_tests']()
+    return loaded
+
+
 @pytest.mark.parametrize(
     'source',
     [
@@ -102,16 +111,6 @@ def test_guard_counters_are_declared_in_the_metric_inventory():
         'backend/charts/monitoring/prometheus-stackdriver-exporter/prod_sync_omi_cloud_run_metrics_exporter.yaml',
     ],
 )
-def test_regression_surfaces_select_this_guard(tmp_path, source):
-    changed = tmp_path / 'changed.txt'
-    changed.write_text(source + '\n')
-    result = subprocess.run(
-        [sys.executable, str(BACKEND / 'scripts/select_backend_unit_tests.py'), '--changed-files', str(changed)],
-        cwd=BACKEND,
-        check=True,
-        capture_output=True,
-        text=True,
-        # Cold CI checkouts can slow selector discovery. Three calls get 225s of the 300s file budget.
-        timeout=75,
-    )
-    assert 'tests/unit/test_projection_finish_guard_metrics_are_scraped.py' in result.stdout.splitlines()
+def test_regression_surfaces_select_this_guard(selector, source):
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+    assert 'tests/unit/test_projection_finish_guard_metrics_are_scraped.py' in selected

@@ -137,6 +137,12 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             'database.account_deletion_marker',
             account_deletion_blocks_user_work=lambda _uid: False,
         ),
+        'database.pushd_app_integration_claims': _module(
+            'database.pushd_app_integration_claims',
+            guarded_incr=MagicMock(),
+            guarded_set=MagicMock(),
+            publish_proactive_message=MagicMock(),
+        ),
         'models': _package('models', BACKEND_DIR / 'models'),
         'langchain_core': _package('langchain_core', BACKEND_DIR),
         'langchain_core.callbacks': _module(
@@ -231,7 +237,7 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             postprocess_executor=object(),
             run_blocking=run_blocking,
         ),
-        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe),
+        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe, create_named_task=MagicMock()),
         'utils.dev_cache': _auto_module(
             'utils.dev_cache',
             get_cached_developer=MagicMock(return_value=None),

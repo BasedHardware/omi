@@ -6,8 +6,10 @@ Firestore reads are added to audio frames, provisional segments or pusher flush.
 """
 
 import asyncio
-from dataclasses import replace
 from collections.abc import Generator
+from contextvars import ContextVar
+from dataclasses import replace
+from enum import StrEnum
 from typing import Any
 import hashlib
 import json
@@ -57,7 +59,7 @@ from config.batch_pipeline import (
     RECORD_DEAD_LETTER_SECONDS,
 )
 from database.conversations import claim_record_lane_owner, is_soft_deleted
-from utils.batch_pipeline import live_receipt_overlap
+from utils.batch_pipeline import go_native_record, live_receipt_overlap
 from utils.batch_pipeline.record_provider import admit_record_units, native_finish_route
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -83,6 +85,7 @@ from config.record_seal_repair import fresh_enabled as fresh_seal_repair_enabled
 from utils.executors import db_executor, storage_executor, run_blocking, start_background_task
 from utils.other.local_storage import create_storage_client
 from utils.other.storage import list_audio_chunks, private_cloud_sync_bucket
+from utils.observability.reasons import ReasonFamily, reason_label
 from utils.sync.stage import current_stage
 from config.server_batch import owned as server_batch_owned, has_audio as server_batch_has_audio
 
@@ -124,6 +127,71 @@ _RETRY_REASONS = frozenset(
         'work identity must match projection binding',
     }
 )
+
+
+# Each async worker owns its current stage. No IDs, exception strings or task-local
+# state cross the claim boundary. Only the final, committed defer result counts.
+_admission_stage = ContextVar('record_admission_stage', default='start')
+
+
+class _AttemptOutcome(StrEnum):
+    ADVANCED = 'advanced'
+    DEFERRED = 'deferred'
+    RETRY = 'retry'
+    PRIVACY = 'privacy'
+    EXPIRED = 'expired'
+    CANCELLED = 'cancelled'
+    ERROR = 'error'
+    UNKNOWN = 'unknown'
+
+
+class _AttemptReason(StrEnum):
+    NONE = 'none'
+    BARRIER = 'barrier_open'
+    NO_CAPTURE = 'capture_not_durable'
+    NO_TAIL = 'tail_not_durable'
+    INVENTORY_LIMIT = 'inventory_limit'
+    REGISTRATION_TIMEOUT = 'registration_timeout'
+    UPLOAD_TIMEOUT = 'upload_timeout'
+    TIMEOUT = 'timeout'
+    PARTIAL = 'partial_wait'
+    PRIVACY = 'privacy_blocked'
+    OTHER = 'other'
+    UNKNOWN = 'unknown'
+
+
+def _attempt_reason(error):
+    # Do not format exception payloads just to label an attempt.
+    message: str = error.args[0] if len(error.args) == 1 and type(error.args[0]) is str else ''
+    if isinstance(error, TimeoutError):
+        return {
+            'speaker audio listing budget exhausted': 'inventory_limit',
+            'raw capture manifest index budget exhausted': 'inventory_limit',
+            'raw capture index budget exhausted': 'inventory_limit',
+            'regional raw-live index budget exhausted': 'inventory_limit',
+            'artifact registration too old to begin upload': 'registration_timeout',
+            'batch artifact upload deadline exceeded': 'upload_timeout',
+        }.get(message, 'timeout')
+    if isinstance(error, ValueError):
+        return {
+            BARRIER_NOT_CLOSED: 'barrier_open',
+            'retained capture not durable yet': 'capture_not_durable',
+            'retained capture tail not durable yet': 'tail_not_durable',
+        }.get(message, 'other')
+    return 'other'
+
+
+def _observe_attempt(metrics, outcome, reason):
+    if metrics is None:
+        return
+    try:
+        metrics.record_admission_attempts.labels(
+            stage=_admission_stage.get(),
+            outcome=reason_label(ReasonFamily.WORK_OUTCOME, outcome, _AttemptOutcome),
+            reason=reason_label(ReasonFamily.RETRY, reason, _AttemptReason),
+        ).inc()
+    except Exception:
+        pass  # Observation must never interrupt the drain or mask its exception.
 
 
 def _observe_barrier_refusal(counter, error) -> None:
@@ -626,6 +694,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             or {}
         )
 
+    _admission_stage.set('barrier')
     current = await run_blocking(db_executor, read_current)
     try:
         record_barrier = require_record_audio_barrier(current)
@@ -633,10 +702,24 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         phase_shadow.observe('batch_admission', current, False, now=now)
         raise
     phase_shadow.observe('batch_admission', current, True, now=now)
+    # Go Batch Phase 2a: a recording the Go session log owns settles there,
+    # before any listing or download. No I/O unless the row or owner is marked.
+    _admission_stage.set('resume')
+    go_outcome = await go_native_record.resume(store, pending, current, now=now)
+    # Only a fence resume() proved terminal may be replaced by route(); never one read later.
+    go_terminal = {}
+    if go_outcome is not None:
+        if go_outcome.get('outcome') != go_native_record.REROUTE:
+            return go_outcome
+        go_terminal = {
+            'verified_terminal_handle': go_outcome['verified_terminal_handle'],
+            'verified_terminal_token': go_outcome['verified_terminal_token'],
+        }
     client = await run_blocking(storage_executor, create_storage_client)
     bucket = os.getenv('BUCKET_BATCH_PIPELINE', '').strip()
     artifacts = create_artifact_store(store, client, bucket, os.getenv('ENCRYPTION_SECRET', '').encode())
     if current.get('record_audio_partial'):
+        _admission_stage.set('partial')
         return await drain_partial(
             store,
             pending,
@@ -649,6 +732,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         )
     # A failed raw-archive listing raises (drain retries in 60 s) rather than
     # admitting a recording whose later packs are silently missing.
+    _admission_stage.set('discovery')
     chunks = await run_blocking(
         storage_executor, list_audio_chunks, uid, conversation_id, max_count=4096, require_archive=True
     )
@@ -664,6 +748,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         conversation_id=conversation_id,
         privacy_generation=pending['privacy_generation'],
     )
+    _admission_stage.set('authorize')
     protection, untrusted_pin = await authorize_record_language(store, artifacts, seed, row.get('language'))
     # These read hints belong to the encrypted worker manifest. Keep the
     # walker output for operator plans and partial continuations stable.
@@ -671,6 +756,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
+    _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
         conversation_id,
@@ -692,8 +778,28 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         iterator.close()
     # Never claim a successful record whose final recognized speech is missing
     # from the durable upload. The pending obligation has no TTL.
+    _admission_stage.set('tail')
     validate_record_tail(units, row.get('finished_at'))
     validate_record_tail(units, current.get('finished_at'))
+    if go_native_record.native_record_cohort_contains(uid):
+        allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
+        owner_key_bytes = artifacts.key_for_owner(uid)
+        _admission_stage.set('native')
+        go_outcome = await go_native_record.route(
+            store,
+            pending,
+            current,
+            units,
+            lambda ref: read_reference(
+                client, ref, uid, conversation_id, allowed, owner_key_bytes, source_metadata=True
+            ),
+            # Whole-unit language proof (untrusted pin, server-batch-only) stays on Python.
+            untrusted_pin=bool(untrusted_pin or row.get('server_batch_only') is True),
+            now=now,
+            **go_terminal,
+        )
+        if go_outcome is not None:
+            return go_outcome
     from utils.batch_pipeline.language_receipt import auto_language_cohort
 
     receipt_enabled = untrusted_pin or auto_language_cohort(
@@ -717,6 +823,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         )
         for i, (start, duration, _) in enumerate(units)
     ]
+    _admission_stage.set('policy')
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])
     binding = ProjectionBinding(
         uid,
@@ -760,9 +867,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             'context': context,
         }
         if untrusted_pin or row.get('server_batch_only') is True:
+            _admission_stage.set('language')
             manifest = await prove_manifest(store, artifacts, item, manifest)
         if item.language_receipt_enabled:
             language_receipts[item.segment_id] = language_admission_receipt(manifest['context'])
+        _admission_stage.set('staging')
         uri = await run_blocking(
             storage_executor,
             artifacts.stage_audio,
@@ -772,12 +881,14 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             record_lane_owner=OWNER,
         )
         staged.append(replace(item, audio_uri=uri, timing_store=batch_timing_store(refs)))
+    _admission_stage.set('attestation')
     source_attestation = attest(private_cloud_sync_bucket, uid, conversation_id, current, record_barrier, units, staged)
     live_receipt_proof = None
     if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(current, binding):
         staged, live_receipt_proof = await run_blocking(
             storage_executor, live_receipt_overlap.prepare, store, artifacts, staged, binding, now, kind='live'
         )
+    _admission_stage.set('intake')
     admitted = await run_blocking(
         db_executor,
         admit_record_units,
@@ -861,7 +972,16 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
                 return
             if lease is None:
                 return
-            await admit_and_defer(segment, pending, lease)
+            token = _admission_stage.set('start')
+            outcome, reason = 'error', 'other'
+            try:
+                outcome, reason = await admit_and_defer(segment, pending, lease)
+            except asyncio.CancelledError:
+                outcome, reason = 'cancelled', 'none'
+                raise
+            finally:
+                _observe_attempt(metrics, outcome, reason)
+                _admission_stage.reset(token)
         finally:
             busy_owners.discard(owner)
 
@@ -911,7 +1031,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             privacy_blocked = True
             if pending.get('partial_coordinator'):
                 record_partial_failure(error, privacy=True, run=pending.get('partial_run'))
-            return
+            return 'privacy', 'privacy_blocked'
         except Exception as error:
             failed = True
             barrier_open = isinstance(error, ValueError) and str(error) == BARRIER_NOT_CLOSED
@@ -996,7 +1116,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
         # Progress means the row actually left record_pending; a normal return can be a
         # no-op (an unchanged partial inventory poll), which must not count. The
         # dead-letter verdict rides the same transaction but is not progress.
+        stage = _admission_stage.set('defer')
         progressed, expired = await run_blocking(db_executor, store.run, defer)
+        _admission_stage.reset(stage)
         if progressed:
             admitted += 1
         if expired and metrics is not None:
@@ -1005,6 +1127,13 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None)
             _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)
             if expired:
                 _observe_barrier_refusal(metrics.record_barrier_aged, barrier_error)
+        if expired:
+            return 'expired', 'barrier_open'
+        if failed:
+            return 'retry', _attempt_reason(barrier_error)
+        if progressed:
+            return 'advanced', 'none'
+        return 'deferred', 'partial_wait' if pending.get('partial_coordinator') else 'none'
 
     async def worker():
         # next() has no await: each selected row belongs to one local worker.

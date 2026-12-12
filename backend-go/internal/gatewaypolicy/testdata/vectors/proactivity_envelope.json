@@ -1,0 +1,13 @@
+{
+ "python":["llm_gateway.gateway.proactivity_budget.envelope_for"],
+ "rule":"proactivity_envelope",
+ "schema":"gateway-policy-vectors/v1",
+ "vectors":[
+  {"id":"luna_small","in":{"at":"2026-12-10","model":"gpt-6-luna","output_tokens":64,"provider":"openai","serialized_bytes":93},"out":{"rate_card_id":"openai.gpt-6-luna.2026-09-22","worst_case_micro_usd":563}},
+  {"id":"luna_max_output","in":{"at":"2026-12-10","model":"gpt-6-luna","output_tokens":512,"provider":"openai","serialized_bytes":94},"out":{"rate_card_id":"openai.gpt-6-luna.2026-09-22","worst_case_micro_usd":831}},
+  {"id":"luna_unicode","in":{"at":"2026-12-10","model":"gpt-6-luna","output_tokens":1,"provider":"openai","serialized_bytes":540},"out":{"rate_card_id":"openai.gpt-6-luna.2026-09-22","worst_case_micro_usd":581}},
+  {"id":"luna_large","in":{"at":"2026-12-10","model":"gpt-6-luna","output_tokens":256,"provider":"openai","serialized_bytes":30092},"out":{"rate_card_id":"openai.gpt-6-luna.2026-09-22","worst_case_micro_usd":4428}},
+  {"id":"jev_small","in":{"at":"2026-12-10","model":"typesafe/jev-1.13","output_tokens":0,"provider":"openrouter","serialized_bytes":103},"out":{"rate_card_id":"openrouter.typesafe-jev-1.13.2026-09","worst_case_micro_usd":177}},
+  {"id":"jev_large","in":{"at":"2026-12-10","model":"typesafe/jev-1.13","output_tokens":0,"provider":"openrouter","serialized_bytes":20093},"out":{"rate_card_id":"openrouter.typesafe-jev-1.13.2026-09","worst_case_micro_usd":1016}}
+ ]
+}

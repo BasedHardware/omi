@@ -11,6 +11,7 @@ import (
 )
 
 type fakePorts struct {
+	lockAfterDelivery, pendingUsage                                          bool
 	gatewayRecoveries                                                        int
 	fenced                                                                   bool
 	integrationTransient                                                     bool
@@ -146,6 +147,11 @@ func (p *fakePorts) Recover(_ context.Context, g queue.Guarded, step string) (st
 }
 
 func (p *fakePorts) Begin(_ context.Context, g queue.Guarded, _ Claim) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.lockAfterDelivery && p.deliveries > 0 {
+		return false, ErrStale
+	}
 	return true, g.Err()
 }
 
@@ -217,13 +223,24 @@ func (p *fakePorts) Resolve(_ context.Context, g queue.Guarded, _ Claim, _ Conve
 	return []Target{{Enabled: true, Created: true}}, g.Err()
 }
 
-func (p *fakePorts) Deliver(_ context.Context, g queue.Guarded, event IntegrationEvent, _ []Target, budget DeliveryBudget) (bool, error) {
+func (p *fakePorts) Deliver(_ context.Context, g queue.Guarded, event IntegrationEvent, targets []Target, budget DeliveryBudget) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if len(targets) == 0 {
+		if event.ConversationID != p.intent.Ref.ID || event.Revision != p.intent.Revision {
+			return false, ErrInvalid
+		}
+		p.pendingUsage = false
+		return false, g.Err()
+	}
 	if event.FanoutKey != "fixture-revision-fanout" {
 		return false, errors.New("incorrect fanout key")
 	}
 	p.deliveries++
+	if p.lockAfterDelivery {
+		p.pendingUsage = true
+		return false, queue.Classify(errors.New("bookkeeping interrupted"), queue.Retry(CauseStore, 0))
+	}
 	if p.integrationTransient && !budget.Final {
 		return false, queue.Classify(errors.New("fixture receiver timed out"), queue.Retry(causeTestReject, 0))
 	}

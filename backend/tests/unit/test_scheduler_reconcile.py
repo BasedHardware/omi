@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import base64
 import copy
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -45,11 +47,13 @@ class FakeSession:
         return Response({})
 
 
-def test_dream_sweep_targets_backfill_with_its_sync_oidc_audience():
+def test_dream_sweep_declares_the_deployed_backend_sync_target_with_its_sync_oidc_audience():
+    # SCA-7911: prod serves the sweep from backend-sync; the 2026-11-01 backfill move was never applied.
     jobs = reconcile.load_manifest()['environments']['prod']['jobs']
     dream = next(job for job in jobs if job['name'] == 'dream-agent-sweep-hourly')
     target = dream['target']
-    assert target['uri'].split('/')[2].startswith('backend-sync-backfill-')
+    assert target['uri'].split('/')[2].startswith('backend-sync-')
+    assert not target['uri'].split('/')[2].startswith('backend-sync-backfill-')
     assert target['uri'] == target['oidc']['audience'].removesuffix('/v2/sync-jobs/run') + '/v2/dream-agent/sweep'
     assert dream['schedule'] == '0,30 * * * *' and dream['attempt_deadline'] == '1740s'
     cap_hold = next(job for job in jobs if job['name'] == 'cap-hold-durable-redrive')
@@ -92,6 +96,30 @@ def test_http_failures_show_method_status_and_redacted_path_without_query_or_bod
         assert sensitive_value not in message
 
 
+# SCA-7911: prod declarations equal the jobs deployed in based-hardware (ro-prod, 2026-12-09T23:24Z).
+PROD_DEPLOYED_JOBS = {
+    "app-review-config-sweep-hourly",
+    "batch-stock-census",
+    "cap-hold-durable-redrive",
+    "candidate-integration-sweep",
+    "conversations-v3-legacy-users",
+    "conversations-v3-sweep",
+    "day3-reengagement-email-daily",
+    "dream-agent-canary-half-hourly",
+    "dream-agent-sweep-hourly",
+    "enrichment-maintenance",
+    "finops-unit-cost-daily",
+    "messaging-maintenance-hourly",
+    "notifications-job-scheduler-trigger",
+    "omi-admin-stats-precompute",
+    "omi-admin-wall-warm",
+    "omi-margin-hourly",
+    "play-billing-reconcile-hourly",
+    "sentry-feedback-poll",
+    "x-connector-sync-6h",
+}
+
+
 def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retired_agent_vm():
     manifest = reconcile.load_manifest()
     assert manifest["environments"]["dev"]["project"] == "based-hardware-dev"
@@ -106,43 +134,23 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "frame-request-retention-hourly",
         "summary-auto-retry-sweep",
     }
-    assert set(prod_jobs) == {
-        "batch-stock-census",
-        "batch-stock-census-ages",
-        "cap-hold-durable-redrive",
-        "app-review-config-sweep-hourly",
-        "candidate-integration-sweep",
-        "conversations-v3-legacy-users",
-        "conversations-v3-sweep",
-        "dream-agent-canary-half-hourly",
-        "dream-agent-sweep-hourly",
-        "day3-reengagement-email-daily",
-        "enrichment-maintenance",
-        "error-class-alerts-sweep",
-        "finops-unit-cost-daily",
-        "frame-request-retention-hourly",
-        "messaging-maintenance-hourly",
-        "new-owner-offer-last-call-hourly",
-        "notifications-job-scheduler-trigger",
-        "omi-admin-stats-precompute",
-        "omi-admin-wall-warm",
-        "omi-tv-rollup-daily",
-        "summary-auto-retry-sweep",
-    }
+    # SCA-7911 step 2: two internal sweeps are declared ahead of their release apply.
+    assert set(prod_jobs) == PROD_DEPLOYED_JOBS | {"summary-auto-retry-sweep", "batch-stock-census-ages"}
+    for name in ("summary-auto-retry-sweep", "batch-stock-census-ages"):
+        assert prod_jobs[name]["state"] == "ENABLED" and "lifecycle" not in prod_jobs[name]
+    assert {"error-class-alerts-sweep", "frame-request-retention-hourly"}.isdisjoint(prod_jobs)
     # C4: prod is active (Plan C prod activation; it also sweeps the provider-stt outbox); dev stays planned.
     assert dev_jobs["enrichment-maintenance"]["lifecycle"] == "planned"
     assert "lifecycle" not in prod_jobs["enrichment-maintenance"]
     assert prod_jobs["enrichment-maintenance"]["state"] == "ENABLED"
     assert "lifecycle" not in prod_jobs["app-review-config-sweep-hourly"]
-    assert prod_jobs["app-review-config-sweep-hourly"]["state"] == "ENABLED"
+    # Paused in prod pending their owners; the day3 deploy workflow re-applies this state.
+    assert prod_jobs["app-review-config-sweep-hourly"]["state"] == "PAUSED"
+    assert prod_jobs["day3-reengagement-email-daily"]["state"] == "PAUSED"
+    assert prod_jobs["sentry-feedback-poll"]["state"] == "PAUSED"
+    assert prod_jobs["play-billing-reconcile-hourly"]["retry"]["retry_count"] == 1
     assert dev_jobs["enrichment-maintenance"]["state"] == "PAUSED"  # dev shares prod Firestore
     assert dev_jobs["error-class-alerts-sweep"]["state"] == "PAUSED"  # logging.read not granted in dev
-    rollup = prod_jobs["omi-tv-rollup-daily"]
-    assert rollup["lifecycle"] == "planned"
-    assert rollup["state"] == "PAUSED"
-    assert rollup["target"]["oauth"]["service_account"] == (
-        "finops-unit-cost-scheduler@based-hardware.iam.gserviceaccount.com"
-    )
 
     warm = prod_jobs["omi-admin-wall-warm"]  # Omi TV legs fill off the viewing path
     assert warm["state"] == "ENABLED"
@@ -158,7 +166,7 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
     assert messaging["target"]["oauth"]["service_account"] == (
         "msg-maintenance-scheduler@based-hardware.iam.gserviceaccount.com"
     )
-    for env_jobs, project in ((dev_jobs, "based-hardware-dev"), (prod_jobs, "based-hardware")):
+    for env_jobs, project in ((dev_jobs, "based-hardware-dev"),):
         job = env_jobs["frame-request-retention-hourly"]
         assert job["lifecycle"] == "planned"
         assert job["schedule"] == "0 * * * *"
@@ -441,3 +449,86 @@ def test_operator_gcloud_auth_is_explicit_and_never_prints_tokens(monkeypatch, c
         == 0
     )
     assert seen == ["private-token"] and "private-token" not in capsys.readouterr().out
+
+
+def test_prod_declares_no_planned_jobs_so_the_drift_check_sees_every_missing_job():
+    # A planned job that is not deployed reports PLANNED, not a difference, so a
+    # planned prod declaration would hide a missing job from the daily drift check.
+    for job in reconcile.load_manifest()["environments"]["prod"]["jobs"]:
+        assert job.get("lifecycle") is None, job["name"]
+
+
+@pytest.mark.parametrize("retry_count", [True, -1, 6, "1", 1.0])
+def test_manifest_rejects_invalid_retry_count_before_io(tmp_path, retry_count):
+    manifest = copy.deepcopy(reconcile.load_manifest())
+    manifest["environments"]["prod"]["jobs"][0]["retry"]["retry_count"] = retry_count
+    path = tmp_path / "jobs.yaml"
+    path.write_text(yaml.safe_dump(manifest))
+    with pytest.raises(reconcile.ReconcileError, match="retry_count must be an integer from 0 to 5"):
+        reconcile.load_manifest(path)
+
+
+@pytest.mark.parametrize("retry_count, expected", [(None, None), (0, None), (1, 1), (5, 5)])
+def test_retry_count_is_sent_only_when_nonzero_to_match_the_live_resource(retry_count, expected):
+    prod = reconcile.load_manifest()["environments"]["prod"]
+    job = copy.deepcopy(next(item for item in prod["jobs"] if item["name"] == "messaging-maintenance-hourly"))
+    if retry_count is not None:
+        job["retry"]["retry_count"] = retry_count
+    retry = reconcile.desired_resource(FakeSession(), prod["project"], job)["retryConfig"]
+    assert retry.get("retryCount") == expected
+
+
+class InventorySession(FakeSession):
+    """A whole-project Scheduler inventory keyed by resource name."""
+
+    def get(self, url, **kwargs):
+        self.calls.append(("get", url, kwargs))
+        if ":access" in url:
+            return Response({"payload": {"data": base64.b64encode(b"never-print-me").decode()}})
+        if url.endswith("/locations"):
+            return Response({"locations": [{"locationId": "us-central1"}]})
+        if url.endswith("/jobs"):
+            return Response({"jobs": list(self.current.values())})
+        name = url.split("/v1/", 1)[1]
+        return Response(self.current.get(name), 200 if name in self.current else 404)
+
+
+def test_full_prod_check_matches_a_deployed_inventory_in_both_directions():
+    manifest = reconcile.load_manifest()
+    prod = manifest["environments"]["prod"]
+    session = InventorySession({})
+    for job in prod["jobs"]:
+        name = reconcile._job_resource(prod["project"], job)
+        session.current[name] = {
+            "name": name,
+            "state": job["state"],
+            **reconcile.desired_resource(session, prod["project"], job),
+        }
+    differences, messages = reconcile.reconcile(session, manifest, "prod", "based-hardware", apply=False)
+    assert differences == [] and all(message.startswith("MATCH ") for message in messages)
+
+    # A deployed job missing from the manifest and a declared job missing from prod both fail the check.
+    extra = "projects/based-hardware/locations/us-central1/jobs/undeclared-live-job"
+    session.current[extra] = {"name": extra, "state": "ENABLED"}
+    removed = reconcile._job_resource(prod["project"], prod["jobs"][0])
+    del session.current[removed]
+    differences, _ = reconcile.reconcile(session, manifest, "prod", "based-hardware", apply=False)
+    assert sorted(differences) == sorted([removed, "unlisted:us-central1/undeclared-live-job"])
+
+
+def test_scheduled_drift_check_is_read_only_and_cannot_reach_the_apply_job():
+    workflow = yaml.safe_load(
+        (Path(__file__).resolve().parents[3] / ".github/workflows/gcp_scheduler_reconcile.yml").read_text()
+    )
+    triggers = workflow[True]  # PyYAML parses the bare `on` key as boolean True.
+    assert [entry["cron"] for entry in triggers["schedule"]] == ["47 15 * * *"]
+    jobs = workflow["jobs"]
+    assert jobs["reconcile"]["if"] == "github.event_name == 'workflow_dispatch'"
+    drift = jobs["drift-check"]
+    assert drift["if"] == "github.event_name == 'schedule'"
+    assert drift["environment"] == "cron"
+    script = "\n".join(step.get("run", "") for step in drift["steps"])
+    assert "scheduler_reconcile.py" in script and "--check" in script
+    assert "--apply" not in script and "--jobs" not in script
+    assert "--environment prod --project based-hardware" in script
+    assert 'exit "$status"' in script

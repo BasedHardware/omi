@@ -15,4 +15,4 @@ Rollback is a revert; keep existing queues running so stored bindings can drain.
 Behavioral coverage is in `tests/unit/test_enrichment_route.py`: pending versus
 seen/disabled first summaries, bound and unbound sweep rows, leased bindings,
 backfill and effects. The owning contract is
-[fresh enrichment queue capacity](../../listen_pusher_pipeline.mdx#fresh-enrichment-queue-capacity).
+[fresh enrichment queue capacity](../conversation-lifecycle.md#fresh-enrichment-queue-capacity).

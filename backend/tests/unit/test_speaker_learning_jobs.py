@@ -39,7 +39,7 @@ def world(monkeypatch):
     monkeypatch.setattr(jobs, 'extract_speaker_samples', extract)
     claim = MagicMock(side_effect=lambda uid, cid: claimed.pop(0) if claimed else None)
     monkeypatch.setattr(jobs.learning_jobs_db, 'claim_next_job', claim)
-    finish = MagicMock(side_effect=lambda *args: finished.append(args))
+    finish = MagicMock(side_effect=lambda *args, **kwargs: finished.append(args))
     monkeypatch.setattr(jobs.learning_jobs_db, 'finish_job', finish)
     scheduled = []
     monkeypatch.setattr(
@@ -194,21 +194,6 @@ def test_schedule_failure_closes_the_coroutine(world, monkeypatch):
     jobs.schedule_person_voice_learning_retry(UID, CONV)
     assert not jobs._in_flight_retries
     assert captured and captured[0].cr_frame is None
-
-
-def test_sync_retry_schedules_only_unfenced_conversations(world):
-    response = {
-        'new_memories': {'a', 'b'},
-        'updated_memories': {'c'},
-        'fenced': {'b'},
-    }
-
-    async def run():
-        jobs.schedule_person_voice_learning_retries(UID, response, 'fenced')
-        await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})
-
-    asyncio.run(run())
-    assert len(world.scheduled) == 2
 
 
 def test_schedule_reprocessed_learning_sets_header_and_task():

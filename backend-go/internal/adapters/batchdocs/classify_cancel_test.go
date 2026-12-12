@@ -26,3 +26,9 @@ func TestClassifyCancelIsNotStoreRetry(t *testing.T) {
 		t.Fatalf("unavailable = %v", unavailable)
 	}
 }
+
+func TestStoreDeadlineRetriesUncertainWrite(t *testing.T) {
+	if got := queue.FromError(classify(context.DeadlineExceeded), CauseStoreRejected); got != queue.Retry(CauseStoreUnavailable, 0) {
+		t.Fatalf("deadline outcome = %v", got)
+	}
+}

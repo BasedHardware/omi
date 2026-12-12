@@ -1354,5 +1354,221 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-scrape-backend-integration",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Scrape health",
+    "title": "backend-integration GMP scrape has no live target while Cloud Run runs instances",
+    "condition": "F",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(absent_over_time(up{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}[5m]) or (max(up{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=\"backend-integration\"}) < bool 1))",
+          "instant": true,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "timeSeriesList",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "beuxmaq8oxhq8e",
+        "model": {
+          "aliasBy": "instances",
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "instant": false,
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "queryType": "timeSeriesList",
+          "range": true,
+          "refId": "B",
+          "timeSeriesList": {
+            "alignmentPeriod": "300s",
+            "crossSeriesReducer": "REDUCE_MAX",
+            "filters": [
+              "metric.type",
+              "=",
+              "run.googleapis.com/container/instance_count",
+              "AND",
+              "resource.label.service_name",
+              "=",
+              "backend-integration"
+            ],
+            "groupBys": [],
+            "perSeriesAligner": "ALIGN_MAX",
+            "preprocessor": "none",
+            "projectName": "based-hardware",
+            "view": "FULL"
+          }
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "C",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "B",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      },
+      {
+        "refId": "E",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$C > 0 && $D > 0",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "refId": "E",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "F",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "F"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "E",
+          "intervalMs": 60000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "F",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-12T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "__dashboardUid__": "omi-resilience-fallbacks",
+      "__panelId__": "6",
+      "summary": "backend-integration has had no live GMP scrape target for 5m while Cloud Run reported running instances; Integration telemetry is blind, which is not the same as stalled work",
+      "threshold": "max(absent_over_time(up{namespace=\"backend-integration\"}[5m]) or (max(up{namespace=\"backend-integration\"}) < bool 1)), AND Cloud Monitoring run.googleapis.com/container/instance_count{service_name=\"backend-integration\"} > 0, both sustained 5m. Detection is about 11 minutes after the last sample; with this rule's 1m group wait the first routed notification stays inside the 15-minute budget (SCA-8627 F1).",
+      "user_impact": "Integration scan, overflow-pump and enrichment alerts stop reading real data, and a stalled scan looks exactly like a healthy one. This is not confirmed user impact by itself.",
+      "scope": "gmp-cloud-run job omi-cloud-run-application-metrics, namespace backend-integration only. The expectation that the service should be scraped comes from Cloud Monitoring container instance_count for backend-integration, which Cloud Run reports independently of the sidecar scrape. Zero instances (scale to zero, a disabled or deleted service) leave the independent signal empty or zero and this rule quiet. The project-wide max(up) canary in datasource-health.json stays green on another service and cannot replace this.",
+      "verification": "Read up{namespace=\"backend-integration\"} on the gmp-cloud-run datasource and the Cloud Run service instance count and serving revision in the console. Another Cloud Run service keeping the project-wide max(up) at 1 is not evidence Integration is scraped; compare the namespace label and the revision. After provisioning, confirm the condition reads 0 (not NoData) while Integration is healthy: that proves the Cloud Monitoring gate and the GMP query join. Absence implies both the scrape sample and the SCA-7910 supervisor signals are gone, so the missing-pass rule cannot fire. GMP replay 2026-12-12 over 6h: 361 one-minute points, no absence and no down. Promtool replay: firing 11m after the last sample; the 1m rule group wait keeps the first notification within 15m.",
+      "safe_next_action": "Inspect the Integration sidecar, its RunMonitoring attachment and the latest revision rollout; a service at zero instances is not this alert and needs no action. Restore the scrape through the documented Cloud Run and GMP deployment path. Do not mute, and do not read silence as a stopped loop.",
+      "runbook": "backend/charts/monitoring/README.md"
+    },
+    "labels": {
+      "severity": "warning",
+      "instatus_component": "observability",
+      "alert_identity": "omi-scrape-backend-integration",
+      "component": "observability",
+      "impact": "infrastructure",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "two-lane-lead"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "1m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
   }
 ]

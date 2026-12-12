@@ -784,7 +784,7 @@ def test_code_defaults_are_on_and_aggressive(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # VAD policy stays at the prod values; only the no-frames trigger is new.
     assert idle_close_seconds() == 45
-    assert idle_config.idle_no_frames_seconds() == 20
+    assert idle_config.idle_no_frames_seconds() == 10
     assert idle_rearm_seconds() == 60
     assert idle_max_closes_per_hour() == 12
 
@@ -795,7 +795,7 @@ def test_hangover_mirror_matches_the_gate():
 
 @pytest.mark.parametrize(
     'value,expected',
-    [(None, 20), ('', 20), ('bad', 20), ('0', 0), ('off', 0), ('-5', 0), ('3', 10), ('60', 60)],
+    [(None, 10), ('', 10), ('bad', 10), ('20', 20), ('0', 0), ('off', 0), ('-5', 0), ('3', 10), ('60', 60)],
 )
 def test_no_frames_config(monkeypatch, value, expected):
     if value is None:
@@ -829,9 +829,13 @@ def _bytes(peer):
     return b''.join(data for data in peer.sent if isinstance(data, bytes))
 
 
-def test_no_frames_close_then_resume_delivers_every_byte_once(monkeypatch):
+@pytest.mark.parametrize('interval', [10, 20])
+def test_no_frames_close_then_resume_delivers_every_byte_once(monkeypatch, interval):
     """Client stops sending mid-session: close on wall time, reopen on the next frame."""
-    monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
+    if interval == 10:
+        monkeypatch.delenv('SONIOX_IDLE_NO_FRAMES_SECONDS', raising=False)
+    else:
+        monkeypatch.setenv('SONIOX_IDLE_NO_FRAMES_SECONDS', '20')
 
     async def run():
         socket, idle, gate, peers, seen, tick = build(monkeypatch, seconds=20)
@@ -842,7 +846,7 @@ def test_no_frames_close_then_resume_delivers_every_byte_once(monkeypatch):
         # Frames stop. VAD sees nothing, so only the wall-clock watchdog can act.
         # The last frame was speech, so the VAD hangover elapses first.
         before = REGISTRY.get_sample_value('omi_soniox_idle_closes_by_trigger_total', {'trigger': 'no_frames'}) or 0
-        tick[0] += 20
+        tick[0] += interval
         assert idle.check_no_frames() == pytest.approx(4)
         tick[0] += 3.999
         assert idle.check_no_frames() == pytest.approx(0.001)
@@ -911,6 +915,7 @@ def test_no_frames_watchdog_runs_without_any_caller(monkeypatch):
 def test_frames_without_speech_do_not_trigger_the_no_frames_close(monkeypatch):
     """Silent frames are VAD's job; the wall-clock close only covers absent frames."""
     monkeypatch.setenv('SONIOX_IDLE_CLOSE_SECONDS', '45')
+    monkeypatch.delenv('SONIOX_IDLE_NO_FRAMES_SECONDS', raising=False)
 
     async def run():
         socket, idle, _, _, _, tick = build(monkeypatch, seconds=45)
@@ -919,7 +924,7 @@ def test_frames_without_speech_do_not_trigger_the_no_frames_close(monkeypatch):
         for _ in range(40):
             tick[0] += 1
             socket.send(silence, wall_time=tick[0])
-            assert idle.check_no_frames() == pytest.approx(20)
+            assert idle.check_no_frames() == pytest.approx(10)
         assert idle._close_task is None
         await idle.drain_and_close()
 

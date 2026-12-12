@@ -4,8 +4,8 @@ import ast
 import json
 import os
 import io
+import runpy
 import subprocess
-import sys
 import tokenize
 from pathlib import Path
 import re
@@ -192,6 +192,17 @@ def test_freshness_annotations_match_executable_conditions(uid):
     assert combined[uid] == rule
 
 
+@pytest.fixture(scope='module')
+def selector():
+    # Load the selector in-process: the import-graph parse is paid once for every
+    # case below and reused through ``cached_import_graph``. A fresh subprocess
+    # per case reparsed ~6,200 modules under a loaded shard and overran its own
+    # 30s wall timeout (run 48800351096 attempt 1 passed unchanged on rerun).
+    loaded = runpy.run_path(str(BACKEND / 'scripts/select_backend_unit_tests.py'))
+    loaded['all_tests'] = loaded['discover_all_tests']()
+    return loaded
+
+
 @pytest.mark.parametrize(
     'source',
     [
@@ -203,23 +214,14 @@ def test_freshness_annotations_match_executable_conditions(uid):
         'backend/charts/monitoring/core-features/recording-rules.yaml',
     ],
 )
-def test_regression_surfaces_select_this_guard(tmp_path, source):
-    changed = tmp_path / 'changed.txt'
-    changed.write_text(source + '\n')
-    result = subprocess.run(
-        [sys.executable, str(BACKEND / 'scripts/select_backend_unit_tests.py'), '--changed-files', str(changed)],
-        cwd=BACKEND,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert 'tests/unit/test_timeliness_metrics_are_scraped.py' in result.stdout.splitlines()
+def test_regression_surfaces_select_this_guard(selector, source):
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'])
+    assert 'tests/unit/test_timeliness_metrics_are_scraped.py' in selected
     if source == 'backend/deploy/cloud_run_gmp_sync.yaml':
         # This unmapped deploy path retains its existing full-suite fallback.
-        assert 'tests/unit/test_attach_cloud_run_gmp_sidecar.py' in result.stdout.splitlines()
+        assert 'tests/unit/test_attach_cloud_run_gmp_sidecar.py' in selected
     if source.startswith('backend/utils/batch_pipeline/'):
-        assert 'tests/unit/test_lifecycle_invariants.py' in result.stdout.splitlines()
+        assert 'tests/unit/test_lifecycle_invariants.py' in selected
 
 
 def test_prometheus_replayed_handoffs_and_sustained_leadership(tmp_path):

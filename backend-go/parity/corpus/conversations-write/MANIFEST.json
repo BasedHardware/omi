@@ -1,0 +1,301 @@
+{
+  "cases": [
+    {
+      "id": "conversations-write-cw-d1-deleting-owner-events",
+      "sha256": "649792c7a670e350575fd18fa1eaeb0f035eb318bba16d7cbbed6cce84634b21"
+    },
+    {
+      "id": "conversations-write-cw-d1-deleting-owner-starred",
+      "sha256": "e8495a5802459490a43bd7b0ca940b5396f37ad28df26c079cf3eaafbb3e45eb"
+    },
+    {
+      "id": "conversations-write-cw-d1-deleting-owner-summary",
+      "sha256": "9de1e5f79f3e90a2d67554f18ce2721a53e1302e231453011443233ddfd18ff9"
+    },
+    {
+      "id": "conversations-write-cw-d1-deleting-owner-title",
+      "sha256": "3c2496bdcc431c1db389284ba6135fb26482bcacc8d7ca3797525a38a5f8bbb1"
+    },
+    {
+      "id": "conversations-write-cw-d1-deleting-owner-visibility",
+      "sha256": "7eeff9a158832976a54a3481187c761ebff69ce15435ecd978d70175f1a85092"
+    },
+    {
+      "id": "conversations-write-cw-discarded-events",
+      "sha256": "f9ea51bec6e44a8bab297c63ca6a4a19fc0548120430e92db3e821f1a3163cee"
+    },
+    {
+      "id": "conversations-write-cw-discarded-starred",
+      "sha256": "729188f671b26e621c8e4d03e7ec5aba9091c8c9f77fe964f832d0901dae35ef"
+    },
+    {
+      "id": "conversations-write-cw-discarded-summary",
+      "sha256": "7c57c99b25c3c9096c9c0110636cb480681c5e0fde7365f7a96c88aadd5510e9"
+    },
+    {
+      "id": "conversations-write-cw-discarded-title",
+      "sha256": "a1a1db4c0842350fe31cf59e5c8e26497433ef29824988d366a62e8a92b4aff6"
+    },
+    {
+      "id": "conversations-write-cw-discarded-visibility",
+      "sha256": "90247c8886a4c335db5991b884fcaf5bac177f8afa64627de0ac09a503df7a4a"
+    },
+    {
+      "id": "conversations-write-cw-events-coerced-missing",
+      "sha256": "02afe65cf15bfba8f9d6f52ea132de0e0d46b0bba044740a9c0fb5cd09d59d73"
+    },
+    {
+      "id": "conversations-write-cw-events-digit-separator",
+      "sha256": "94697566e873cc88c964d7b05d849f2448f628a8b7e1265c480d098460d2f20c"
+    },
+    {
+      "id": "conversations-write-cw-events-invalid",
+      "sha256": "49756932d8a38d43861c1948477b519d83000a102d94f5c068bb73e159c7a7d0"
+    },
+    {
+      "id": "conversations-write-cw-events-length-coerced",
+      "sha256": "76146b18fb5ef86030ce7f7ff19fae1af3b46c0ab98252213b344dd76f6b637f"
+    },
+    {
+      "id": "conversations-write-cw-events-length",
+      "sha256": "c836f10148b7d396169ffe784c60ba23e3ce38b65a396efd3cc5ba85299ed0ba"
+    },
+    {
+      "id": "conversations-write-cw-events-missing",
+      "sha256": "15e0b60b995d5ed6ab90dbcaaa362f69ff721e1e068fd297f85f33f25a5dee90"
+    },
+    {
+      "id": "conversations-write-cw-events-null-list",
+      "sha256": "0c8fcfbccf20f9a59df604a496abd696b9b620cd778621bc183927344076e81a"
+    },
+    {
+      "id": "conversations-write-cw-events-out-of-range",
+      "sha256": "df148ac7c0f90627284b6e5784aafd4726e019ccedcf80fbbb02929f2c910027"
+    },
+    {
+      "id": "conversations-write-cw-events-types",
+      "sha256": "6182a9d2e374c1b0455ba568d6f323ec3ea0475dc3307300437609fb4c63c08e"
+    },
+    {
+      "id": "conversations-write-cw-locked-processing-deferred-events",
+      "sha256": "50f68be78bb4bf02d56abcc89c70f1a6edb1695c85940c10d61af72909561588"
+    },
+    {
+      "id": "conversations-write-cw-locked-processing-deferred-starred",
+      "sha256": "c786d18eafcd203a2a15e285bc7008ae4cd891bff412e57062a85815ff476bda"
+    },
+    {
+      "id": "conversations-write-cw-locked-processing-deferred-summary",
+      "sha256": "7b8a7ce49cb1b5c3e2ab9d4642f42c509b73991059ee98e16efa72dc5756f5bb"
+    },
+    {
+      "id": "conversations-write-cw-locked-processing-deferred-title",
+      "sha256": "cb006e0adf4d8038515a9984de442833b51de3b4b13f0e26c3cfe2fe50cd8046"
+    },
+    {
+      "id": "conversations-write-cw-locked-processing-deferred-visibility",
+      "sha256": "669371f9a0f1ff35c925a3acffd88a167f859f234d5d6f0098669d2c7c69976e"
+    },
+    {
+      "id": "conversations-write-cw-missing-events",
+      "sha256": "c1991696d2202af2f8e781cc23ca3b577394257fad85e1b0c31bf9d1de66a8bb"
+    },
+    {
+      "id": "conversations-write-cw-missing-starred",
+      "sha256": "d8ee863330ee3b55ff9c0d94f603b0bb886b2d0108bd286593591af5fb2495df"
+    },
+    {
+      "id": "conversations-write-cw-missing-summary",
+      "sha256": "c204d5fc2e36e399f87e3cdd13e513fe98d6945f511b485f85069e7f2f542c5f"
+    },
+    {
+      "id": "conversations-write-cw-missing-title",
+      "sha256": "a30a362fdf3a2ea40749a0d4a55f0d4ebb99e9784cf4431b78af7868c2604ae5"
+    },
+    {
+      "id": "conversations-write-cw-missing-visibility",
+      "sha256": "73cf5ec99030f7aef759188c37b928fa05b49ae9779174fe2c20c414f9553f56"
+    },
+    {
+      "id": "conversations-write-cw-ok-events",
+      "sha256": "a6301cb553f93664ee90f2383b04e93e8d598aed3821fa49003188c8ab341568"
+    },
+    {
+      "id": "conversations-write-cw-ok-starred",
+      "sha256": "e3c131a0590cae45fdb8da7c71de0564ad3b038601ed38e0cf0ab66f7b6ca3fe"
+    },
+    {
+      "id": "conversations-write-cw-ok-summary",
+      "sha256": "05b302215465dcd4858fee252ad0153632819813da421d7ae3cb71170100f150"
+    },
+    {
+      "id": "conversations-write-cw-ok-title",
+      "sha256": "1762ee1a0c9484571700544fe5ae00a069f8d292ac7366217a7db9de43fe2c3c"
+    },
+    {
+      "id": "conversations-write-cw-ok-visibility",
+      "sha256": "12fb69fa860055a17f44e3d35c0e2298aec39e1b414a11b1fa708786992e1236"
+    },
+    {
+      "id": "conversations-write-cw-recording-events",
+      "sha256": "5af492a1fee02bc4233fb5445a7745a87a16cc9bebe3caf3e4ab6c94af47f259"
+    },
+    {
+      "id": "conversations-write-cw-recording-starred",
+      "sha256": "48cbd9f8e5fcea91cf8b376de997674531ab04047dd8addedc83ab888ce6f431"
+    },
+    {
+      "id": "conversations-write-cw-recording-summary",
+      "sha256": "dc07e5737fe5b11f705c4da565ab65964f1fc015860f5c60d7d8e4d63529b443"
+    },
+    {
+      "id": "conversations-write-cw-recording-title",
+      "sha256": "67303465ae5810b9678169f5ec0e55492adc87fc58504f1f56792a96178da01a"
+    },
+    {
+      "id": "conversations-write-cw-recording-visibility",
+      "sha256": "b3ef63ae1cb6f7e62dc199473fda2c4bc528406a38138b22435ba54281f42d65"
+    },
+    {
+      "id": "conversations-write-cw-soft-deleted-events",
+      "sha256": "11f3ee8140e3507c0f6f204b64696a6eec5a3a16b6b7a7cbc9bc4636ded1d02e"
+    },
+    {
+      "id": "conversations-write-cw-soft-deleted-starred",
+      "sha256": "054ca24198ab1277f4a7c7cbf030c7199b3d90793bd200ed6bfdb8d004c9d637"
+    },
+    {
+      "id": "conversations-write-cw-soft-deleted-summary",
+      "sha256": "303715c861f13904c2b87139c48658c5e74cf02b1eec9e159b214ba3352cb551"
+    },
+    {
+      "id": "conversations-write-cw-soft-deleted-title",
+      "sha256": "d35462d3de15f918c95dda377515eac2eab755f0947e91479cb2ec39e4cd6dfb"
+    },
+    {
+      "id": "conversations-write-cw-soft-deleted-visibility",
+      "sha256": "5515a8537decf80dd514c6a1a4cc2e9f7bce761a05f61cdbead3806ad81f4ae0"
+    },
+    {
+      "id": "conversations-write-cw-starred-clear-short-false",
+      "sha256": "66d7b20dc094a38e4712edc7a79bb5f3aa749681f821b5a06c68342c048ea9ee"
+    },
+    {
+      "id": "conversations-write-cw-starred-invalid",
+      "sha256": "5183826176cfce8d59cff2150d585c645a1c1a89248b83f28acd0a2199f41f11"
+    },
+    {
+      "id": "conversations-write-cw-starred-stored-timing",
+      "sha256": "93d23820b395472089870c6b107c274b472d6760626527e593574ec3748f07f0"
+    },
+    {
+      "id": "conversations-write-cw-starred-structured",
+      "sha256": "f0c5de20d27ca692827c2656a6b7305ccc3d6a826acce3325bcaa2fab1999f8e"
+    },
+    {
+      "id": "conversations-write-cw-summary-app-ambiguous",
+      "sha256": "c60078cd8ad9f67854796d5a8c020ffa1cd82c683797440594338bace0e498c7"
+    },
+    {
+      "id": "conversations-write-cw-summary-app-missing",
+      "sha256": "7d46c6fc3b6b4ffa2c71e60dfcb55db0e42c16cd3a31daa5512bb4ff939fe86c"
+    },
+    {
+      "id": "conversations-write-cw-summary-app-no-intent",
+      "sha256": "57f108a483fca8868d0aab5deafd8f5edf560a40aad530231e6b047d01483ff9"
+    },
+    {
+      "id": "conversations-write-cw-summary-app-type",
+      "sha256": "872a38139919c5db47b9d0ab4759c4ea6d0af3d0a612221b1a9a2bcbd56c520f"
+    },
+    {
+      "id": "conversations-write-cw-summary-clear-native",
+      "sha256": "1348d8bc8367f3cae243a2c7fa53da5323eefe4451e5caf654bbd81adad384ed"
+    },
+    {
+      "id": "conversations-write-cw-summary-empty",
+      "sha256": "67e14d8f8bc66fd82ba44e1fd67fbe283c807c7de0a5fa5e1ec939d07e97571c"
+    },
+    {
+      "id": "conversations-write-cw-summary-field-case",
+      "sha256": "bfb333eab9022409d1f6d8cf610ed01bfe0dfe1643dc4ecbc82c77f00254f893"
+    },
+    {
+      "id": "conversations-write-cw-summary-legacy-flags",
+      "sha256": "048b59eb87fd936df81f2ff4350305a642f67e5b150f63ca2d829b82f18dfca4"
+    },
+    {
+      "id": "conversations-write-cw-summary-model-type",
+      "sha256": "71d845fa867a071b9b026e22419b050175cac509b97f303d9d70d5da75eb29ec"
+    },
+    {
+      "id": "conversations-write-cw-summary-null-body",
+      "sha256": "2c316d6e58516945673694c0ffe2299e3950fb2b47dcd535c9a4d0037920dd10"
+    },
+    {
+      "id": "conversations-write-cw-summary-null",
+      "sha256": "59683db62d88ac3ff93ab8da08f6cd2a8a494a0ca84fe09f16650e162fce1dbd"
+    },
+    {
+      "id": "conversations-write-cw-summary-too-long",
+      "sha256": "0583e94c70011d27083d11e3ac840ec0d90bc8f9b0eb41c42cc97f855101c8e9"
+    },
+    {
+      "id": "conversations-write-cw-title-empty",
+      "sha256": "2ebc0d41e88a826bc4b28eb7c24090320c1eec0c1604c92c974516c50508754c"
+    },
+    {
+      "id": "conversations-write-cw-title-index-intent",
+      "sha256": "d181e0936ae183ae1d577191864b9cefbdbdb068e36a56a5e0bf82f286713f87"
+    },
+    {
+      "id": "conversations-write-cw-title-required",
+      "sha256": "d1cdd9fd4285c94ee6d6ec444f7a27736c0dd8c32b455b349aeaad430e242ccc"
+    },
+    {
+      "id": "conversations-write-cw-tombstoned-events",
+      "sha256": "d0a14aba029c39d05002d0409b2da56dbc4943c9a1679e83d5fa7b8b754e021a"
+    },
+    {
+      "id": "conversations-write-cw-tombstoned-starred",
+      "sha256": "bcbfef29d74cbf898371bf2ee61a1021648268b31d5784d1081d897a362deda4"
+    },
+    {
+      "id": "conversations-write-cw-tombstoned-summary",
+      "sha256": "789e27d2d981e10203c7d23b18b0080de7ca8c118664300d38be3ba3697860ee"
+    },
+    {
+      "id": "conversations-write-cw-tombstoned-title",
+      "sha256": "0c57604824a59c9976b70bc33b5e747b7fd136a5713593ce3e52be2e89f4310a"
+    },
+    {
+      "id": "conversations-write-cw-tombstoned-visibility",
+      "sha256": "ec4163732cc9079fc098b32b1dd14d8e5c8b692d5f0ab5f40d11d9845bbfd995"
+    },
+    {
+      "id": "conversations-write-cw-visibility-invalid",
+      "sha256": "ff6389f86249c548db0964d4744d38707baf2966c027e1a06fd2c0ddf5b1f283"
+    },
+    {
+      "id": "conversations-write-cw-visibility-private",
+      "sha256": "6a544d41ac36bac849478005c1ae7da301eabfb37a4f5184061e45e9c400c850"
+    }
+  ],
+  "python": {
+    "commit": "02637f6a4fbacc33597a29a1c79ba411db2ab759",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/conversation_epoch.py": "a26b2ffbe6c12e632de179046ac7c0cd81fbcfb409123de284f7f19a72ec78bd",
+    "backend/database/conversation_mutations.py": "392bd6318ad883936f1e110f6c69fddd8fbc7d229813d2a1038e4ba1cf90351d",
+    "backend/database/conversation_revisions.py": "d9c65b7b1673ec0e2413c03ec4892bba3ba25a16b263a3cfc08590f980193842",
+    "backend/database/conversation_tombstones.py": "97b7dbb135ad71d66cbdb0f072bec8c5fe2a899df790adc1f30b08267b600d2a",
+    "backend/database/conversations.py": "432f4f3a80f1c5d7585794786f5877058759fad22aaf44d0b3f99d6318989649",
+    "backend/routers/conversation_mutations.py": "e0ec77d772badecf7be01cb5562302e761d1eab19900692008a6260fc55228ee",
+    "backend/routers/conversation_tasks.py": "bef32b021cacd9c98c9fee6f41fc7dfb240a77d39cc22defe63da768dd9f8826",
+    "backend/routers/conversations.py": "180c6aa4dd2767ac1cc8105a102840a009c0b7a4a1d0b553f7e90a4e1e9e3ada",
+    "backend/routers/recording_speakers.py": "d819a8e945da4630e6b7b3e1ace644e64b5914ab6a1b041917d4a903405e922c"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "conversations-write"
+}

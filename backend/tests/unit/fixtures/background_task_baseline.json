@@ -15,34 +15,6 @@
       "why": "End lock priority (2026-12-03): removes the two-second Redis key that says an End is waiting for an account's builder lock, right after the wait took that lock. Not awaited on purpose: nothing may suspend or fail between the claim and the pass's release guard, or the lock would stay held for its 240 s life. Losing it at SIGKILL is safe: the key expires by itself within two seconds, and a leftover marker can consume the remaining yield allowance (up to four passes in the fixed 60-second window opened by the first yield)."
     },
     {
-      "path": "utils/sync/worker_runtime.py",
-      "function": "Runtime.execute",
-      "kind": "start_background_task",
-      "count": 1,
-      "why": "Joined child-process exit observer, not detached pipeline work. The supervisor awaits it and kills its owned process group in finally, even if the root child already exited. SIGKILL of the entire pod leaves the durable owner and unchanged Redis silence fence for the existing Cloud Tasks redrive. test_sync_worker_execution.py proves lease loss and root crash stop the descendant before handoff."
-    },
-    {
-      "path": "utils/sync/worker_job.py",
-      "function": "execute",
-      "kind": "start_background_task",
-      "count": 1,
-      "why": "Redis token renewal is scoped to one awaited pipeline and stopped/joined in finally. Renewal rejection cancels execution, retains the lock, and exits the isolated job process; the parent reaps every process-group member. Existing 1800s TTL and token-fenced pipeline writes prevent overlap with fallback. The cancelled-worker lock/custody and process-group death proofs are in test_sync_worker_execution.py."
-    },
-    {
-      "path": "utils/sync/worker_runtime.py",
-      "function": "create_app.lifespan",
-      "kind": "start_background_task",
-      "count": 1,
-      "why": "Dedicated pull-process lifecycle, not post-response pipeline work. The poll loop is stopped and joined during lifespan shutdown. At S2 it executes no audio; an unexpected accepted lease is handed back. Losing the process at SIGKILL retains the durable sequencer reservation and named Cloud Tasks fallback, recovered through the unchanged 1800s owner lease. Empty authenticated pulls and interruptible shutdown are exercised by test_sync_worker_runtime.py."
-    },
-    {
-      "path": "routers/sync.py",
-      "function": "sync_local_files_v2",
-      "kind": "start_background_task",
-      "count": 1,
-      "why": "pre-existing; unreviewed; LIVE RISK: inline fallback (BYOK, dispatch disabled, enqueue failure) runs the full sync pipeline (STT + conversation writes) after the 202; a revision replacement kills it and recovery depends on lease expiry/retry claim"
-    },
-    {
       "path": "services/users/account_deletion.py",
       "function": "enqueue_deletion_wipe",
       "kind": "submit_with_context",
@@ -351,18 +323,11 @@
       "why": "reviewed safe: fleet snapshot is telemetry only and owns no hold, lease, reservation, or provider work; SIGKILL can lose one gauge refresh, and a later sweep or process restart schedules a fresh sample"
     },
     {
-      "path": "utils/sync/pipeline.py",
+      "path": "utils/sync/legacy_segment_core.py",
       "function": "_reprocess_conversation_after_update",
       "kind": "submit_with_context",
       "count": 1,
       "why": "pre-existing; unreviewed"
-    },
-    {
-      "path": "utils/sync/pipeline.py",
-      "function": "run_full_pipeline_background_async",
-      "kind": "start_background_task",
-      "count": 2,
-      "why": "pre-existing; unreviewed; one site is the inline lease heartbeat (awaited in finally, safe); the other is the fair-use soft-cap classifier (advisory LLM)"
     },
     {
       "path": "utils/sync/playback.py",
@@ -440,6 +405,13 @@
       "kind": "threading.Thread",
       "count": 1,
       "why": "Single lazily started daemon event loop for best-effort external realtime webhook/app delivery after a batch part has already committed to Firestore (SCA-3363). Capped at MAX_IN_FLIGHT=64 with atexit shutdown and per-part Redis SET NX dedupe. Losing an in-flight external webhook at SIGKILL never affects Firestore transcript durability, conversation state, billing, or projection watermarks."
+    },
+    {
+      "path": "utils/batch_pipeline/metrics.py",
+      "function": "_ClaimableMetrics.refresh",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Shadow-only, read-only Firestore census sampler on GKE batch-pipeline-worker (leader-leased, 300s cadence, 25s timeout). Writes no durable state and has no live HPA or custody authority; losing a pass at SIGKILL only leaves the shadow gauge stale (automatically excluded by the adapter's 60s freshness window) until the next leader pass completes."
     }
   ]
 }

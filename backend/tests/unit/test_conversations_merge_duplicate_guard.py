@@ -117,6 +117,7 @@ def conv():
         "utils.conversations.calendar_utils": AutoMockModule("utils.conversations.calendar_utils"),
         "utils.conversations.location": AutoMockModule("utils.conversations.location"),
         "utils.conversations.analytics": AutoMockModule("utils.conversations.analytics"),
+        "utils.conversations.v3.service": AutoMockModule("utils.conversations.v3.service"),
         "utils.llm.conversation_processing": AutoMockModule("utils.llm.conversation_processing"),
         "utils.speaker_identification": AutoMockModule("utils.speaker_identification"),
         "utils.app_integrations": AutoMockModule("utils.app_integrations"),

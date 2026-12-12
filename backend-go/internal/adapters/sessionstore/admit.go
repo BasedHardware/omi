@@ -85,7 +85,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	kind, known := details.Kind.Normalize()
 	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
-		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !validRecord(kind, details, chunks) {
+		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !details.ValidManifest() || !validRecord(kind, details, chunks) {
 		return nil, false, session.ErrInvalid
 	}
 	details.Kind = kind
@@ -310,7 +310,8 @@ func admitChunk(ctx context.Context, tx pgx.Tx, handle string, c session.Chunk, 
 	err = tx.QueryRow(ctx, `INSERT INTO session_chunks AS c
 		(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,route,object_uri,object_generation,metadata,upload_ids,upload_details,allowance_deadline,kind)
 		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($8,''),NULLIF($9::bigint,0),$10,ARRAY[$11::text],jsonb_build_object($11::text,jsonb_build_array($12::int,$13::text)),
- CASE WHEN $6='pending' AND $7='gpu' AND (SELECT entitlement_check_at IS NOT NULL FROM queue_tenants WHERE uid=$1)
+ CASE WHEN $6='pending' AND $7='gpu' AND NOT COALESCE($10::jsonb->>'funding'='byok',false)
+ AND (SELECT entitlement_check_at IS NOT NULL FROM queue_tenants WHERE uid=$1)
  THEN statement_timestamp()+interval '7 days' END,$14)
 		RETURNING `+chunkColumns, c.UID, c.Key, c.SessionID, c.CaptureStart, c.CaptureEnd,
 		c.State, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, handle, details.Files, details.Lane, details.Kind).Scan(chunkFields(&out)...)

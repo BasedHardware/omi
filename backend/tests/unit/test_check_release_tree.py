@@ -134,7 +134,7 @@ def test_diarizer_workflow_promotes_worker_digests_through_the_tree_check():
     steps = {step.get('name'): step for step in workflow['jobs']['deploy']['steps']}
     assert steps['Build and Push Docker image']['if'] == (
         "inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' "
-        "&& inputs.worker_dry_run != true"
+        "&& needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true"
     )
     assert 'omi.release.tree=' in steps['Build and Push Docker image']['run']
     promote = steps['Verify promoted worker digest']

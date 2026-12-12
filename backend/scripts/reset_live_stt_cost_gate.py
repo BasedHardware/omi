@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from redis.asyncio import Redis
 
+from database.redis_connection import redis_username_kwargs
 from utils.stt.live_cost_reset import reset_cost_target
 
 
@@ -24,6 +25,7 @@ async def run(args):
         host=os.getenv('REDIS_DB_HOST') or 'localhost',
         port=int(os.getenv('REDIS_DB_PORT', '6379')),
         password=os.getenv('REDIS_DB_PASSWORD'),
+        **redis_username_kwargs(),
         socket_connect_timeout=2,
         socket_timeout=2,
         retry_on_timeout=False,

@@ -94,8 +94,8 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 		}
 	}()
 	var sessionLog *sessionRuntime
-	if key := os.Getenv("GO_BATCH_SESSION_EDGE_KEY"); key != "" {
-		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, os.LookupEnv, key, logger)
+	if cfg.session.edgeKey != "" {
+		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, logger)
 		if err != nil {
 			endStartup()
 			store.Close()

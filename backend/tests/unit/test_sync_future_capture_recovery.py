@@ -21,7 +21,7 @@ from tests.unit.test_sync_cross_job_assignment import chunk, conversations, inta
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import capture_decode
 from utils.batch_pipeline.contracts import WorkItem, Priority
-from utils.sync import capture_clock, lanes, pipeline
+from utils.sync import capture_clock, lanes, upload_staging as pipeline
 from utils.sync.live_overlap import compatible_capture
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.sync.files import get_timestamp_from_path

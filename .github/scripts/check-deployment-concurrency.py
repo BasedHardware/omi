@@ -865,9 +865,9 @@ BUILD_ONLY_LANES = {
 }
 # Every other mode the workflow declares; each must keep prod-train.
 BUILD_ONLY_OTHER_MODES = {
-    "gcp_backend.yml": ("deploy", "workerd-image-only", "workerd-install", "workerd-rollback",
+    "gcp_backend.yml": ("deploy", "listend-image-only", "workerd-image-only", "workerd-install", "workerd-rollback",
                         "workerd-install-batchshadow", "workerd-rollback-batchshadow",
-                        "repair-traffic-only", "operator-qualify-publish", "recover-pump-cap",
+                        "repair-traffic-only", "operator-qualify-publish",
                         "recover-split", "probe-app-icon"),
 }
 

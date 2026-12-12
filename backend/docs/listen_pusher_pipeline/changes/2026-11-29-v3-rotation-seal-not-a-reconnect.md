@@ -6,7 +6,7 @@
 `v3_rotation_cap_seconds`, read through `_rotation_cap`) as a seal that cut live speech. Rotation's own hold
 (`policy.awaiting_transcript`) alone decides such a recording, under either `CONVERSATIONS_V3_CAPTURE_CONTINUITY`
 setting. The other recordings in the same load are still checked for reconnect cuts. Contract:
-[Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+[Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3).
 This follows [the reconnect hold](2026-11-29-v3-reconnect-successor-hold.md).
 
 ## Why

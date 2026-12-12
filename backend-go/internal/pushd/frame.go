@@ -14,6 +14,9 @@ import (
 	"unicode/utf8"
 )
 
+const maxTranscriptSegments = 256
+const maxTranscriptFrameBytes = 4 << 20
+
 // Opcode is the little-endian uint32 that starts every frame. The inbound set is closed.
 type Opcode uint32
 
@@ -31,6 +34,7 @@ const (
 const (
 	OpFinalizationResult Opcode = 201
 	OpAudioTimelineAck   Opcode = 202
+	OpAudioCustodyAck    Opcode = 203
 	OpRecordCloseResult  Opcode = 206
 )
 
@@ -109,7 +113,7 @@ func ParseFrame(data []byte) (Frame, error) {
 	case OpSpeakerSample:
 		s, err := parseSpeakerSample(body)
 		return Frame{Op: op, SpeakerSample: s}, err
-	case OpFinalizationResult, OpAudioTimelineAck, OpRecordCloseResult:
+	case OpFinalizationResult, OpAudioTimelineAck, OpAudioCustodyAck, OpRecordCloseResult:
 		// Outbound opcodes are never valid from listen.
 	}
 	return Frame{}, protocolError("unknown frame type")
@@ -133,6 +137,9 @@ func object(body []byte) (map[string]json.RawMessage, error) {
 }
 
 func parseTranscript(body []byte) (Transcript, error) {
+	if len(body)+4 > maxTranscriptFrameBytes {
+		return Transcript{}, protocolError("transcript frame is too large")
+	}
 	fields, err := object(body)
 	if err != nil {
 		return Transcript{}, err
@@ -140,6 +147,9 @@ func parseTranscript(body []byte) (Transcript, error) {
 	var segments []json.RawMessage
 	if !isArray(fields["segments"]) || json.Unmarshal(fields["segments"], &segments) != nil {
 		return Transcript{}, protocolError("segments must be a list of objects")
+	}
+	if len(segments) > maxTranscriptSegments {
+		return Transcript{}, protocolError("too many transcript segments")
 	}
 	for _, segment := range segments {
 		if !isObject(segment) {

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -38,6 +38,21 @@ def _probe(check: Callable[[], bool]) -> bool:
         return bool(check())
     except OSError:
         return False
+
+
+def _check_datetime_range(started_at: Optional[datetime], finished_at: Optional[datetime]) -> None:
+    # The server starts a conversation now when --started-at is omitted, so a past
+    # --finished-at alone is always a 422 that still spends an hourly write.
+    start = as_utc(started_at) if started_at is not None else datetime.now(timezone.utc)
+    if finished_at is not None and start > as_utc(finished_at):
+        raise UsageError(
+            message="Invalid datetime range",
+            detail=(
+                "--started-at cannot be after --finished-at."
+                if started_at is not None
+                else "--finished-at cannot be in the past without --started-at, which defaults to now."
+            ),
+        )
 
 
 _LIST_COLUMNS = ["id", "title", "category", "started_at", "source"]
@@ -192,11 +207,7 @@ def create_conversation(
     }
     if text_source_spec is not None:
         body["text_source_spec"] = text_source_spec
-    if started_at is not None and finished_at is not None and as_utc(started_at) > as_utc(finished_at):
-        raise UsageError(
-            message="Invalid datetime range",
-            detail="--started-at cannot be after --finished-at.",
-        )
+    _check_datetime_range(started_at, finished_at)
     if started_at is not None:
         body["started_at"] = started_at.isoformat()
     if finished_at is not None:
@@ -272,11 +283,7 @@ def from_segments(
     body: dict[str, object] = {"transcript_segments": segments, "language": cleaned_lang}
     if source is not None:
         body["source"] = source
-    if started_at is not None and finished_at is not None and as_utc(started_at) > as_utc(finished_at):
-        raise UsageError(
-            message="Invalid datetime range",
-            detail="--started-at cannot be after --finished-at.",
-        )
+    _check_datetime_range(started_at, finished_at)
     # Unlike POST /conversations, which reads an offset-free timestamp as UTC,
     # from-segments rejects it with a 422. Send naive input (including date-only
     # values) on that same UTC axis so both create commands accept it alike.

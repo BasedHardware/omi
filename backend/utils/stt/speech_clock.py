@@ -15,7 +15,7 @@ import logging
 import math
 import time
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 
@@ -42,7 +42,19 @@ class SpeechClock:
         self._ratecv: Any = None
         self._run = 0
 
-    def accept(self, pcm16: bytes, at: float) -> None:
+    def _accept_probability(self, prob: float, at: float) -> None:
+        self._run = self._run + 1 if prob > SPEECH_THRESHOLD else 0
+        if self._run >= MIN_SPEECH_WINDOWS:
+            self.last_speech_at = at
+
+    def accept_windows(self, probabilities: tuple[float, ...], at: float) -> None:
+        """Apply edge probabilities for windows completed by this receipt."""
+        if self.started_at is None:
+            self.started_at = at
+        for prob in probabilities:
+            self._accept_probability(prob, at)
+
+    def accept(self, pcm16: bytes, at: float, *, observe: Optional[Callable[[float], None]] = None) -> None:
         """Score decoded mono PCM16 received at wall time `at`. Never raises."""
         if self.failed or not pcm16:
             return
@@ -64,9 +76,9 @@ class SpeechClock:
                 )
                 if not math.isfinite(prob):
                     raise ValueError('non-finite VAD probability')
-                self._run = self._run + 1 if prob > SPEECH_THRESHOLD else 0
-                if self._run >= MIN_SPEECH_WINDOWS:
-                    self.last_speech_at = at
+                self._accept_probability(prob, at)
+                if observe is not None:
+                    observe(prob)
                 offset += VAD_WINDOW_SAMPLES
                 windows += 1
             self._samples = samples[offset:].copy()

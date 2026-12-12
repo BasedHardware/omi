@@ -120,9 +120,10 @@ func serve(ctx context.Context, cfg config) (err error) {
 		return err
 	}
 	defer meter.close(ctx)
-	handler := (&protocol{fixtures: cfg.fixtures, sha: cfg.sha, replay: store, meter: meter}).routes()
+	p := &protocol{fixtures: cfg.fixtures, sha: cfg.sha, replay: store, meter: meter}
 	server := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 30 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		Handler:     p.routes(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 5 * time.Second,
 	}
 	if encodeErr := json.NewEncoder(os.Stdout).Encode(map[string]int{"port": addr.Port}); encodeErr != nil {
@@ -144,7 +145,7 @@ func serve(ctx context.Context, cfg config) (err error) {
 		<-shutdownDone
 	}
 	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+		return p.result()
 	}
 	return err
 }

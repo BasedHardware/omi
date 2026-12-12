@@ -3,8 +3,12 @@
 
 Reads only service metadata: Cloud Run services and the revisions receiving traffic (``status.traffic``,
 never the service spec), GKE Deployment selectors and their running pods' specs and image digests,
-Cloud Tasks queues and Cloud Scheduler jobs. It never reads Secrets, user data or request logs, and never writes.
+referenced ConfigMaps and their managed fields, Cloud Tasks queues and Cloud Scheduler jobs.
+It never reads Secrets, user data or request logs, and never writes.
 Only the env keys the manifest names are recorded; a Secret-backed key is recorded as its reference.
+ConfigMap-backed values require a running container that started at least five minutes after the
+latest ConfigMap creation or Update timestamp. Unreadable maps, unproven timestamps or data
+ownership, and unresolved keys leave the values unknown.
 
 Source identity is the image, not ``OMI_BACKEND_RELEASE_SHA``: env merges never remove a value, so that
 variable can name a release the revision does not serve (recorded only as ``release_env``). A serving
@@ -51,6 +55,7 @@ SHA = re.compile(r'[0-9a-f]{40}')
 HEX_TAG = re.compile(r'[0-9a-f]{7,40}')
 DIGEST = re.compile(r'sha256:[0-9a-f]{64}')
 REVISION_LABEL = 'org.opencontainers.image.revision'
+STARTUP_ENV_MIN_AGE_S = 300
 LANE_PREFIX = 'omi:auto:'
 INDEX_TYPES = ('application/vnd.oci.image.index.v1+json', 'application/vnd.docker.distribution.manifest.list.v2+json')
 ACCEPT = ', '.join(
@@ -102,18 +107,72 @@ def cloud_run_env(container: dict[str, Any], wanted: set[str]) -> dict[str, Any]
     return out
 
 
-def gke_env(container: dict[str, Any], wanted: set[str]) -> dict[str, Any]:
-    """Record evidence from the pod spec. Kubernetes resolves external env values at container startup."""
+def kube_timestamp(value: Any) -> dt.datetime | None:
+    if not isinstance(value, str):
+        return None
+    value = re.sub(r'(\.\d{6})\d+', r'\1', value)
+    if value.endswith('Z'):
+        value = value[:-1] + '+00:00'
+    try:
+        stamp = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return stamp.astimezone(dt.timezone.utc) if stamp.tzinfo is not None else None
+
+
+def configmap_data_changed_at(configmap: dict[str, Any]) -> dt.datetime | None:
+    metadata = configmap.get('metadata') or {}
+    entries = metadata.get('managedFields') or []
+    owners = [entry for entry in entries if 'f:data' in (entry.get('fieldsV1') or {})]
+    if not owners or any(entry.get('operation') != 'Update' for entry in owners):
+        return None
+    changed_at = kube_timestamp(metadata.get('creationTimestamp'))
+    if changed_at is None:
+        return None
+    # Include annotation-only Updates as a conservative bound on writes.
+    for entry in entries:
+        if entry.get('operation') == 'Update':
+            stamp = kube_timestamp(entry.get('time'))
+            if stamp is None:
+                return None
+            changed_at = max(changed_at, stamp)
+    return changed_at
+
+
+def configmap_names(container: dict[str, Any]) -> set[str]:
+    refs = [(source.get('configMapRef') or {}) for source in container.get('envFrom') or []]
+    refs += [(entry.get('valueFrom') or {}).get('configMapKeyRef') or {} for entry in container.get('env') or []]
+    return {ref['name'] for ref in refs if ref.get('name')}
+
+
+def gke_env(
+    container: dict[str, Any],
+    wanted: set[str],
+    configmaps: dict[str, dict[str, str]] | None = None,
+    configmap_sources: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Record startup env evidence and, when requested, the map behind each resolved key."""
+    configmaps = configmaps or {}
+    sources = configmap_sources if configmap_sources is not None else {}
     out: dict[str, Any] = {}
     for source in container.get('envFrom', []) or []:
         prefix = source.get('prefix', '')
+        map_name = (source.get('configMapRef') or {}).get('name', '')
+        data = configmaps.get(map_name, {}) if 'secretRef' not in source else {}
         for key in wanted:
             if key.startswith(prefix):
-                out[key] = {'unknown': 'envFrom value at container startup is unavailable'}
+                value = data.get(key[len(prefix) :])
+                if isinstance(value, str):
+                    out[key] = {'value': value}
+                    sources[key] = map_name
+                else:
+                    out[key] = {'unknown': 'envFrom value at container startup is unavailable'}
+                    sources.pop(key, None)
     for entry in container.get('env', []) or []:
         name = entry.get('name')
         if name not in wanted:
             continue
+        sources.pop(name, None)
         value_from = entry.get('valueFrom') or {}
         value = entry.get('value', '')
         if 'secretKeyRef' in value_from:
@@ -123,7 +182,14 @@ def gke_env(container: dict[str, Any], wanted: set[str]) -> dict[str, Any]:
             else:
                 out[name] = {'secret_ref': f"{ref.get('name', '')}:{ref.get('key', '')}"}
         elif 'configMapKeyRef' in value_from:
-            out[name] = {'unknown': 'ConfigMap value at container startup is unavailable'}
+            ref = value_from['configMapKeyRef']
+            map_name = ref.get('name', '')
+            resolved = configmaps.get(map_name, {}).get(ref.get('key', ''))
+            if len(value_from) == 1 and isinstance(resolved, str):
+                out[name] = {'value': resolved}
+                sources[name] = map_name
+            else:
+                out[name] = {'unknown': 'ConfigMap value at container startup is unavailable'}
         elif value_from or '$(' in value or '$$' in value:
             out[name] = {'unknown': 'value depends on container startup'}
         else:
@@ -345,36 +411,75 @@ class Collector:
                     continue
             raise ReadError(f'{error}; promoted_from unreadable' if promoted_from else str(error)) from error
 
+    def gke_configmap(self, kubectl: list[str], name: str) -> tuple[dt.datetime, dict[str, str]] | None:
+        try:
+            configmap = json.loads(
+                self.run([*kubectl, 'get', 'configmap', name, '-o', 'json', '--show-managed-fields'])
+            )
+        except (ReadError, ValueError):
+            return None
+        if not isinstance(configmap, dict):
+            return None
+        changed_at = configmap_data_changed_at(configmap)
+        data = configmap.get('data')
+        if changed_at is None or not isinstance(data, dict):
+            return None
+        return changed_at, data
+
     def gke(
         self, namespace: str, deployment: str, wanted: set[str], promoted_from: list[str] = (), container: str = ''
     ) -> dict[str, Any]:
         if not self.kubectl:
             raise ReadError('credentials for the manifest GKE cluster are unavailable')
-        deploy = json.loads(self.run([*self.kubectl, '-n', namespace, 'get', 'deployment', deployment, '-o', 'json']))
+        kubectl = [*self.kubectl, '-n', namespace]
+        deploy = json.loads(self.run([*kubectl, 'get', 'deployment', deployment, '-o', 'json']))
         selector = ((deploy.get('spec') or {}).get('selector') or {}).get('matchLabels') or {}
         if not selector:
             raise ReadError('deployment selector unreadable')
         labels = ','.join(f'{k}={v}' for k, v in sorted(selector.items()))
-        pods = json.loads(self.run([*self.kubectl, '-n', namespace, 'get', 'pods', '-l', labels, '-o', 'json']))
+        pods = json.loads(self.run([*kubectl, 'get', 'pods', '-l', labels, '-o', 'json']))
         groups: dict[tuple[str, str, str], int] = {}
+        evidence: dict[tuple[str, str, str], dict[str, Any]] = {}
+        configmaps: dict[str, tuple[dt.datetime, dict[str, str]] | None] = {}
+        min_age = dt.timedelta(seconds=STARTUP_ENV_MIN_AGE_S)
         for pod in pods.get('items', []):
             status = pod.get('status') or {}
             if status.get('phase') != 'Running':
                 continue
             app = app_container((pod.get('spec') or {}).get('containers') or [], container)
             repository = split_image(app.get('image', ''))[0]
-            image_id = next(
-                (
-                    item.get('imageID', '').rpartition('@')[2]
-                    for item in status.get('containerStatuses') or []
-                    if item.get('name') == app['name']
-                ),
-                '',
+            app_status = next(
+                (item for item in status.get('containerStatuses') or [] if item.get('name') == app['name']), {}
             )
+            image_id = app_status.get('imageID', '').rpartition('@')[2]
             digest = image_id if DIGEST.fullmatch(image_id) else ''
+            started_at = kube_timestamp(((app_status.get('state') or {}).get('running') or {}).get('startedAt'))
+            startup_maps = {}
+            for name in sorted(configmap_names(app)):
+                if name not in configmaps:
+                    configmaps[name] = self.gke_configmap(kubectl, name)
+                snapshot = configmaps[name]
+                if snapshot and started_at is not None and started_at - snapshot[0] >= min_age:
+                    startup_maps[name] = snapshot
+            env_sources: dict[str, str] = {}
+            env = gke_env(app, wanted, {name: data for name, (_, data) in startup_maps.items()}, env_sources)
             # An env-only rollout can serve several configurations of the same image.
-            key = (repository, digest, json.dumps(gke_env(app, wanted), sort_keys=True))
+            key = (repository, digest, json.dumps(env, sort_keys=True))
             groups[key] = groups.get(key, 0) + 1
+            if started_at is None:
+                continue
+            start = started_at.isoformat()
+            for name in sorted(set(env_sources.values())):
+                record = evidence.setdefault(key, {}).setdefault(
+                    name,
+                    {
+                        'data_changed_at': startup_maps[name][0].isoformat(),
+                        'earliest_container_start': start,
+                        'pods': 0,
+                    },
+                )
+                record['earliest_container_start'] = min(record['earliest_container_start'], start)
+                record['pods'] += 1
         total = sum(groups.values())
         if not total:
             raise ReadError('no running pods')
@@ -387,6 +492,8 @@ class Collector:
                 'pods': count,
                 'env': json.loads(env_json),
             }
+            if (repository, digest, env_json) in evidence:
+                unit['configmap_evidence'] = evidence[repository, digest, env_json]
             image = (repository, digest)
             if image not in sources:
                 try:

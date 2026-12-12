@@ -225,3 +225,11 @@ The fake Kubernetes API exercises real JSON Patch preconditions, preservation,
 consumer refusal and exact reverse-image behavior. Workflow tests exercise input
 scope validation and assert success-only ordering/control bindings. They do not
 simulate GitHub environment approvals, external holds or paid runtime behavior.
+
+### T4 integration with producer-proof admission
+
+The T4 mode uses the same immutable deploy-input validator as ordinary image releases.
+It skips image build and provenance-publication jobs and admits the exact requested digest
+through the current producer-proof contract before either rehearsal or apply. A failed
+proof prevents the T4 writer; the shared production lock and default `plan` operation
+remain in force. Main's independent Helm/preserve-live/depth/env modes stay separate.

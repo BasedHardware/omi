@@ -10,6 +10,7 @@ from google.cloud.firestore_v1.transforms import DELETE_FIELD
 from database import processing_attention as store
 from database import summary_auto_retry as queue
 from database import summary_auto_retry_arm as arm
+from database.guarded_scan import LEGACY_ENV, GuardedScan
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.conversations import summary_auto_retry as sweep
 from utils.llm import usage_tracker
@@ -30,6 +31,21 @@ ROW = {
     'structured': {'title': 'Minimum title', 'overview': ''},
 }
 PRODUCT = {**ROW, 'id': 'c1', 'transcript_segments': [{'text': 'hello there', 'start': 0.0, 'end': 1.0}]}
+
+
+@pytest.fixture(autouse=True)
+def fresh_scan(monkeypatch):
+    # The claim scan keeps a process-local resume cursor; each test starts at the head.
+    monkeypatch.delenv(LEGACY_ENV, raising=False)
+    sweep.CLAIM_SCAN.reset()
+    yield
+    sweep.CLAIM_SCAN.reset()
+
+
+def queue_snapshot(cid, *, uid=UID, due=NOW):
+    path = f'users/{uid}/{arm.QUEUE}/{cid}'
+    reference = SimpleNamespace(path=path, parent=SimpleNamespace(parent=SimpleNamespace(id=uid)))
+    return SimpleNamespace(id=cid, reference=reference, to_dict=lambda: {arm.DUE: due})
 
 
 @pytest.fixture
@@ -273,10 +289,8 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     now = datetime.now(timezone.utc)  # The pass claims on the wall clock.
     dead_letter(database, now=now - timedelta(hours=1))
     database.rows[QUEUE_PATH]['due_at'] = now - timedelta(minutes=1)
-    snapshot = SimpleNamespace(
-        id='c1', reference=SimpleNamespace(parent=SimpleNamespace(parent=SimpleNamespace(id=UID)))
-    )
-    monkeypatch.setattr(queue, 'due_page', lambda now, limit: [snapshot])
+    snapshot = queue_snapshot('c1', due=now - timedelta(minutes=1))
+    monkeypatch.setattr(queue, 'due_page', lambda now, limit, after=None: [snapshot])
     monkeypatch.setattr(sweep, 'read_product', lambda reader, uid, cid: dict(PRODUCT))
     monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda uid, fresh: False)
     calls = []
@@ -309,11 +323,8 @@ def test_a_deletion_marker_after_the_claim_stops_the_paid_retry(database, monkey
 
 
 def test_pass_stops_at_the_per_pass_cap_and_on_the_global_cap(monkeypatch):
-    snapshots = [
-        SimpleNamespace(id=f'c{i}', reference=SimpleNamespace(parent=SimpleNamespace(parent=SimpleNamespace(id=UID))))
-        for i in range(10)
-    ]
-    monkeypatch.setattr(queue, 'due_page', lambda now, limit: snapshots)
+    snapshots = [queue_snapshot(f'c{i}') for i in range(10)]
+    monkeypatch.setattr(queue, 'due_page', lambda now, limit, after=None: snapshots)
     outcomes = iter(['claimed'] * 10)
     monkeypatch.setattr(sweep, '_claim_one', lambda uid, cid: (next(outcomes), {'operation_id': cid}, None))
     ran = []
@@ -329,6 +340,46 @@ def test_pass_stops_at_the_per_pass_cap_and_on_the_global_cap(monkeypatch):
     ran.clear()
     summary = asyncio.run(sweep.run_pass(lambda *a, **k: None, now=NOW))
     assert summary['claimed'] == 1 and summary['capped_global'] == 1 and len(ran) == 1
+
+
+def test_rows_that_raise_at_the_head_never_stop_the_rows_behind_them(monkeypatch):
+    """SCA-7909: one bad row plus a full page of rows that stay due at the head; the row behind is claimed."""
+    monkeypatch.setattr(sweep, 'CLAIM_SCAN', GuardedScan('summary_auto_retry', page_size=3, max_pages=4))
+    head = queue_snapshot('a0', due=NOW - timedelta(hours=2))
+    head.reference.parent = None  # A malformed path: the uid lookup itself raises.
+    stuck = [queue_snapshot(f'b{i}', due=NOW - timedelta(hours=1)) for i in range(3)]  # A full page.
+    behind = queue_snapshot('c0', due=NOW - timedelta(minutes=1))
+    rows = [head, *stuck, behind]
+    reads = []
+
+    def due_page(now, limit, after=None):
+        reads.append(after)
+        keys = [sweep._scan_key(row) for row in rows]
+        return [row for key, row in zip(keys, rows) if after is None or key > after][:limit]
+
+    def claim_one(uid, cid):
+        if cid.startswith('b'):
+            raise ValueError('PRIVATE undecryptable conversation')
+        return 'claimed', {'operation_id': cid}, None
+
+    ran = []
+
+    async def no_tasks():
+        return None
+
+    monkeypatch.setattr(queue, 'due_page', due_page)
+    monkeypatch.setattr(sweep, '_claim_one', claim_one)
+    monkeypatch.setattr(sweep, '_run_one', lambda uid, item_id, op, runner: (ran.append(op) or 'failed', no_tasks, []))
+    summary = asyncio.run(sweep.run_pass(lambda *a, **k: None, now=NOW))
+    assert summary['error'] == 4 and summary['claimed'] == 1 and summary['candidates'] == 5
+    assert ran == [{'operation_id': 'c0'}] and len(reads) == 2
+
+    # Kill switch: one page from the head, no cursor; the per-row guard stays.
+    monkeypatch.setenv(LEGACY_ENV, 'summary_auto_retry')
+    reads.clear()
+    ran.clear()
+    summary = asyncio.run(sweep.run_pass(lambda *a, **k: None, now=NOW))
+    assert summary['error'] == 3 and 'claimed' not in summary and reads == [None] and ran == []
 
 
 def test_meter_tokens_scopes_records():
