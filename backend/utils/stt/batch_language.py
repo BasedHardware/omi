@@ -27,6 +27,7 @@ from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
+from utils.stt import long_finish_metrics
 from utils.stt.vendor_guard import (
     ENDPOINT_LID,
     breaker_allows,
@@ -154,6 +155,7 @@ def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None,
 
 def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
     outcome, seconds, sent = 'error', 0.0, False
+    response = None
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:
         try:
@@ -178,6 +180,7 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
                 LID_URL, headers={'X-API-Key': key}, files={'upload_file': ('language.wav', body, 'audio/wav')}
             )
         response.raise_for_status()
+        long_finish_metrics.observe('modulate', seconds, 'billable')
         record_breaker_success(ENDPOINT_LID)
         outcome = 'accepted'
         data = response.json()
@@ -212,6 +215,8 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         except Exception:
             pass
         if seconds and sent:
+            if response is None or response.status_code >= 500:
+                long_finish_metrics.observe('modulate', seconds, 'unknown')
             try:
                 PROBE_SECONDS.labels(outcome).inc(seconds)
             except Exception:

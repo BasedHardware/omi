@@ -18,6 +18,7 @@ from config.batch_language_recovery import MAX_AUDIO_SECONDS, allowed
 from config.batch_pipeline import second_multilingual_enabled
 from config.prerecorded_stt import SONIOX_HELD_RECOVERY_MODEL, require_provider_environment
 from utils.http_client import get_stt_client, get_stt_semaphore
+from utils.stt import long_finish_metrics
 
 from config.stt_provider_policy import (
     normalized_stt_language,
@@ -31,6 +32,7 @@ BASE_URL = 'https://api.soniox.com/v1'
 MODEL = SONIOX_HELD_RECOVERY_MODEL
 DEADLINE_SECONDS = 120
 MAX_HTTP_ATTEMPTS = 3
+MAX_BOUNDED_UNIT_SECONDS = 7200
 # A refused transcription DELETE (429, or still processing at the deadline) is
 # retried by later calls. Ids are never persisted, so a leaked transcription is
 # an orphan that counts toward Soniox's 2,000 stored-transcription cap; at the
@@ -166,7 +168,7 @@ def transcription_body(file_id, language, *, diarize=True):
 
 
 def _bounded_unit(duration):
-    return type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 7200
+    return type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= MAX_BOUNDED_UNIT_SECONDS
 
 
 def takeover_admitted(duration, max_seconds):
@@ -270,6 +272,7 @@ def transcribe(
         takeover_max_seconds=takeover_max_seconds,
     )
     file_id, transcription_id, submitted = None, None, False
+    billing_resolved = False
     deadline = clock() + DEADLINE_SECONDS
     if until is not None:
         deadline = min(deadline, until)
@@ -317,8 +320,17 @@ def transcribe(
             for _ in range(60):
                 status = state['status']
                 if status == 'completed':
+                    reported_ms = state.get('audio_duration_ms')
+                    seconds = (
+                        reported_ms / 1000
+                        if type(reported_ms) is int and 0 < reported_ms <= MAX_BOUNDED_UNIT_SECONDS * 1000
+                        else duration
+                    )
+                    long_finish_metrics.observe('soniox', seconds, 'billable')
+                    billing_resolved = True
                     return transcript_words(request('GET', f'/transcriptions/{transcription_id}/transcript'), duration)
                 if status not in {'queued', 'processing'}:
+                    billing_resolved = status in {'error', 'failed'}
                     raise SonioxBatchError('error_5xx' if status == 'error' else 'invalid_response')
                 remaining = deadline - clock()
                 if remaining <= 0:
@@ -327,6 +339,8 @@ def transcribe(
                 state = request('GET', f'/transcriptions/{transcription_id}')
             raise SonioxBatchError('timeout')
         except Exception as error:
+            if submitted and not billing_resolved:
+                long_finish_metrics.observe('soniox', duration, 'unknown')
             # Provider bodies, audio and tokens never become exception messages.
             raise final_failure(error, submitted) from None
         finally:
