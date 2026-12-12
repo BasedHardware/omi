@@ -75,3 +75,7 @@ test-transcript-parity:
 .PHONY: test-listend-native
 test-listend-native:
 	CGO_ENABLED=1 $(GO) test -race -count=1 -tags libopus,silero ./cmd/listend ./internal/stream/listen/... ./internal/adapters/opusdec ./internal/adapters/silero
+
+.PHONY: verify-rollout-contracts
+verify-rollout-contracts:
+	$(GO) run ./tools/rolloutcheck

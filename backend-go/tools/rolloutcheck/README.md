@@ -1,0 +1,36 @@
+# rolloutcheck
+
+Run from `backend-go` on Linux amd64 or arm64 with Go and util-linux
+`setpriv` supporting `--seccomp-filter`.
+
+```sh
+make verify-rollout-contracts
+go run ./tools/rolloutcheck --bins workerd,listend,maintd --json
+go test -race -count=1 ./tools/rolloutcheck/...
+```
+
+The executable exits 1 for any FAIL, 2 for usage or discovery errors, and
+0 otherwise. Go run and Make can translate nonzero statuses. JSON stdout
+is an array of binary rows with status and optional warnings and failures
+per column. A filtered run reports only the selected commands.
+
+* **Build** discovers main packages under cmd except the offline batchcompare
+  utility. It builds with CGO disabled and checks direct importers of testing
+  across the dependency graph. Remove entries from the queue baseline as they
+  clear. The portable listend build cannot verify native Opus and Silero.
+* **Image** checks pinned stages, final user, COPY and ADD paths, and explicit
+  per-command grants in deny-all contexts. Paths starting with backend-go/
+  or backend/ use repository-root context. Broad or dynamic local copies
+  require review. Secret detection uses filenames and cannot identify
+  credentials embedded in arbitrary content. Missing images warn.
+* **Startup** runs config and help separately in a temporary directory with
+  PATH only, a four-second deadline per invocation and socket creation
+  blocked by seccomp. Isolation failures fail the check. Add subcommands
+  and one-shot jobs in the policy table. Missing config must exit 1,
+  help 1 or 2, and maintd usage 2. Crashes always fail.
+* **Logs, probes and metrics** combine startup output with static evidence in
+  compiled module files. Text logging, missing standard probe registrations
+  and unresolved metric names warn. Known non-omi_ names fail. One-shot jobs
+  need no HTTP or scrape endpoints. Static matches cannot prove a handler is
+  mounted at runtime. Check live readiness, drain timing, native images and
+  log ingestion separately before cutover.
