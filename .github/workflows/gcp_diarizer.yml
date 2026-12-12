@@ -42,7 +42,7 @@ on:
         default: false
         type: boolean
       worker_live_baseline:
-        description: 'Preserve-live only: admitted JSON from worker_image_only.py inventory (target identity/spec hash and all shared-image consumer bindings)'
+        description: 'Preserve-live or T4 repin: admitted JSON from worker_image_only.py inventory (target identity/spec hash and all shared-image consumer bindings)'
         required: false
         default: ''
       worker_rollback_receipt:
@@ -55,18 +55,19 @@ on:
         default: false
         type: boolean
       worker_dry_run:
-        description: 'Preserve-live only, under the shared lock; never writes, builds or pushes. Without a rollback receipt: forward admission plus a no-op prior-image admission (inverse not verified). With worker_rollback_receipt: server dry-run of the real inverse CAS'
+        description: 'Preserve-live or T4 repin: rehearse server admission under the shared lock with no writes, builds or pushes. Preserve-live alone supports the receipt-bound inverse rehearsal'
         required: false
         default: false
         type: boolean
       mode:
-        description: 'Production batch worker: publish an image, run a depth or primary env CAS, or rehearse the canonical env or fixture inverse'
+        description: 'Production batch worker: publish, depth or primary env CAS, env rehearsal, or dormant T4 repin'
         type: choice
         default: standard
         options:
           - standard
           - worker-depth-only
           - worker-env-primary
+          - worker-t4-repin
           - worker-env-only
           - worker-env-fixture-inverse
           - publish-only
@@ -75,6 +76,13 @@ on:
         type: string
       depth_operation:
         description: 'Worker depth or env primary mode only: server rehearsal (plan), or rehearse and roll (apply)'
+        type: choice
+        default: plan
+        options:
+          - plan
+          - apply
+      t4_operation:
+        description: 'Dormant T4 repin only: server rehearsal (plan), or rehearse and repin (apply)'
         type: choice
         default: plan
         options:
@@ -230,7 +238,7 @@ jobs:
     if: >-
       github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker'
       && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
-      && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
+      && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin'
       && github.event.inputs.image_digest == '' && inputs.worker_dry_run != true
     environment: prod
     permissions:
@@ -307,6 +315,7 @@ jobs:
           BREAK_GLASS_LOCK: ${{ inputs.break_glass_lock }}
           DRY_RUN: ${{ inputs.worker_dry_run }}
           DEPTH_OPERATION: ${{ inputs.depth_operation || 'plan' }}
+          T4_OPERATION: ${{ inputs.t4_operation || 'plan' }}
           TARGET_DEPTH: ${{ inputs.target_depth }}
           EXPECTED_CURRENT_DEPTH: ${{ inputs.expected_current_depth }}
           EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
@@ -425,6 +434,7 @@ jobs:
           DRY_RUN: ${{ inputs.worker_dry_run }}
           MODE: ${{ inputs.mode || 'standard' }}
           DEPTH_OPERATION: ${{ inputs.depth_operation || 'plan' }}
+          T4_OPERATION: ${{ inputs.t4_operation || 'plan' }}
           TARGET_DEPTH: ${{ inputs.target_depth }}
           EXPECTED_CURRENT_DEPTH: ${{ inputs.expected_current_depth }}
           EXPECTED_WORKER_DIGEST: ${{ inputs.expected_worker_digest }}
@@ -480,6 +490,10 @@ jobs:
               # Apply the same immutable source floor to forward and reverse image moves.
               git merge-base --is-ancestor f3902ec5435809d95ac7c15f6be7e9f056564d3d "$source_sha"
             fi
+            if [[ "$MODE" == worker-t4-repin ]]; then
+              # The dormant fallback must be capable of enforcing the v2 provider release gate.
+              git merge-base --is-ancestor a132bc69a99ed9c6ec7121b2f6f0cb50c54ff06a "$source_sha"
+            fi
             git checkout --detach "$source_sha"
           fi
           echo "short_sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
@@ -499,7 +513,7 @@ jobs:
             backend/deploy
 
       - name: Checkout immutable worker image-only control
-        if: inputs.mode != 'publish-only' && inputs.preserve_live_worker == true
+        if: inputs.mode == 'worker-t4-repin' || (inputs.mode != 'publish-only' && inputs.preserve_live_worker == true)
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -623,7 +637,7 @@ jobs:
       # attestations write token is scoped. Every other service and development run builds here.
       - name: Build and Push Docker image
         id: build
-        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && github.event.inputs.image_digest == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
+        if: inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && github.event.inputs.image_digest == '' && needs.batch-worker-provenance.result == 'skipped' && inputs.worker_dry_run != true
         env:
           IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
           DOCKERFILE: ${{ steps.target.outputs.dockerfile }}
@@ -708,6 +722,7 @@ jobs:
           DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
           PRESERVE_LIVE: ${{ inputs.preserve_live_worker }}
+          MODE: ${{ inputs.mode }}
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
           TARGET_CHART: ${{ steps.target.outputs.chart }}
           TARGET_VALUES: ${{ steps.target.outputs.values_file }}
@@ -726,7 +741,7 @@ jobs:
           fi
           proof=.github/proof-workflow
           target=()
-          if [[ "$PRESERVE_LIVE" == true ]]; then
+          if [[ "$PRESERVE_LIVE" == true || "$MODE" == worker-t4-repin ]]; then
             target=(--image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}")
           else
             # The trusted script renders with exactly the Helm deploy's arguments (a local template,
@@ -815,7 +830,7 @@ jobs:
         run: timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
 
       - name: Deploy Diarizer to GKE cluster using Helm
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.preserve_live_worker != true && steps.proof.outcome == 'success' && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && inputs.preserve_live_worker != true && steps.proof.outcome == 'success' && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -920,7 +935,7 @@ jobs:
       # covers a serial roll plus slow drains. A lost runner (run 39456573983,
       # 2026-10-20) still ends with no conclusion: re-run the job.
       - name: Verify rollout
-        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.worker_dry_run != true
+        if: inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && inputs.mode != 'worker-t4-repin' && inputs.worker_dry_run != true
         timeout-minutes: 95
         env:
           DEPLOY_NAMESPACE: ${{ vars.ENV }}-omi-backend
@@ -988,23 +1003,62 @@ jobs:
           python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify \
             --receipt "$RUNNER_TEMP/worker-image-receipt.json"
 
+      - name: Dry-run the dormant T4 image repin
+        if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply' && steps.proof.outcome == 'success'
+        env:
+          DEPLOY_ENV: ${{ vars.ENV }}
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
+          WORKER_IMAGE_ONLY_DRY_RUN: "1"
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_ENV" == prod ]]
+          umask 077
+          printf '%s\n' "$LIVE_BASELINE" > "$RUNNER_TEMP/worker-live-baseline.json"
+          python3 .github/worker-workflow/.github/scripts/worker_image_only.py dry-run-t4 \
+            --baseline "$RUNNER_TEMP/worker-live-baseline.json" \
+            --image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
+            --receipt "$RUNNER_TEMP/worker-t4-repin-receipt.json"
+
+      - name: Repin only the dormant T4 worker
+        if: inputs.mode == 'worker-t4-repin' && inputs.t4_operation == 'apply' && steps.proof.outcome == 'success' && inputs.worker_dry_run != true
+        env:
+          DEPLOY_ENV: ${{ vars.ENV }}
+          LIVE_BASELINE: ${{ inputs.worker_live_baseline }}
+          IMAGE_REPOSITORY: ${{ steps.target.outputs.image_repository }}
+          IMAGE_DIGEST: ${{ steps.promote.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_ENV" == prod ]]
+          umask 077
+          printf '%s\n' "$LIVE_BASELINE" > "$RUNNER_TEMP/worker-live-baseline.json"
+          python3 .github/worker-workflow/.github/scripts/worker_image_only.py repin-t4 \
+            --baseline "$RUNNER_TEMP/worker-live-baseline.json" \
+            --image "${IMAGE_REPOSITORY}@${IMAGE_DIGEST}" \
+            --receipt "$RUNNER_TEMP/worker-t4-repin-receipt.json"
+          kubectl -n prod-omi-backend rollout status deploy/prod-omi-batch-pipeline-worker-t4 --timeout=120s
+          python3 .github/worker-workflow/.github/scripts/worker_image_only.py verify-t4 \
+            --receipt "$RUNNER_TEMP/worker-t4-repin-receipt.json"
+          timeout 120 python3 backend/scripts/deploy_status_report.py --env prod --include-gke --gke-service batch-pipeline-worker
+
       - name: Generate deployment summary
         if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
         uses: BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
           environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ inputs.worker_dry_run == true && 'DRY-RUN (no write)' || github.event.inputs.release_version }}
+          release_version: ${{ (inputs.worker_dry_run == true || (inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')) && 'DRY-RUN (no write)' || (inputs.mode == 'worker-t4-repin' && 'T4 image-only') || github.event.inputs.release_version }}
           status: ${{ job.status }}
           service: ${{ env.SERVICE }}
 
       - name: Notify deployment status on Telegram
-        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
+        if: always() && github.event.inputs.environment == 'prod' && inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary' && !(inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')
         uses: BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc
         with:
           deployment_tag: ${{ steps.vars.outputs.short_sha || 'unadmitted' }}
           environment: ${{ github.event.inputs.environment }}
-          release_version: ${{ inputs.worker_dry_run == true && 'DRY-RUN (no write)' || github.event.inputs.release_version }}
+          release_version: ${{ (inputs.worker_dry_run == true || (inputs.mode == 'worker-t4-repin' && inputs.t4_operation != 'apply')) && 'DRY-RUN (no write)' || (inputs.mode == 'worker-t4-repin' && 'T4 image-only') || github.event.inputs.release_version }}
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}

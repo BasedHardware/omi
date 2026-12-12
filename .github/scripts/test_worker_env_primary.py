@@ -639,6 +639,7 @@ class WorkflowTest(unittest.TestCase):
             {"ENV_CHANGE": ""},
             {"EXPECTED_WORKER_RESOURCE_VERSION": ""},
             {"DEPTH_OPERATION": "invalid"},
+            {"T4_OPERATION": "apply"},
             {"ENV_BASELINE": "{}"},
         ):
             with self.subTest(changes=changes):
@@ -658,6 +659,7 @@ class WorkflowTest(unittest.TestCase):
         for mode, extra in (
             ("standard", {}),
             ("publish-only", {}),
+            ("worker-t4-repin", {"CANDIDATE_DIGEST": DIGEST, "LIVE_BASELINE": "{}"}),
             ("worker-depth-only", {"TARGET_DEPTH": "4", "EXPECTED_CURRENT_DEPTH": "3", **depth}),
         ):
             with self.subTest(mode=mode):
