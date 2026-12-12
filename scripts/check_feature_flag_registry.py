@@ -92,7 +92,14 @@ def git(root: Path, *args: str) -> str:
     # Hooks can export a different repository selection to child Git commands.
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     return subprocess.run(
-        ["git", *args], cwd=root, env=env, capture_output=True, text=True, check=True, timeout=30
+        ["git", *args],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+        timeout=30,
     ).stdout
 
 
