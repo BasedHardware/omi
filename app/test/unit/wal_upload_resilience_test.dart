@@ -62,9 +62,6 @@ class _UploadGateSpy implements SyncUploadGate {
   bool isRecordingWaiting({String? recordingGroup, String? filePath}) => false;
 
   @override
-  bool refusalBackoffHolds(String? filePath) => false;
-
-  @override
   dynamic noSuchMethod(Invocation invocation) {
     if (invocation.memberName == #upload) {
       calls++;

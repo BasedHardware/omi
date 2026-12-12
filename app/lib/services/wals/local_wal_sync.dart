@@ -633,25 +633,6 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     return groupWaits[group] ??= _uploadGate.isRecordingWaiting(recordingGroup: group, filePath: wal.filePath);
   }
 
-  /// The long record wait and the unrecognised-refusal backoff keep a recording out of the automatic
-  /// drain only. A deliberate single-recording upload and the daily coverage recovery still go through.
-  bool _recordWaitHolds(Wal wal, int nowSeconds) =>
-      (wal.recordWaitHolds(nowSeconds) || _uploadGate.refusalBackoffHolds(wal.filePath)) &&
-      !syncWalCoverageRecoveryDue(wal.filePath);
-
-  /// Keeps each recording's record-wait streak in step with the answer its upload just got.
-  /// The gate's own pre-dispatch wait is not an answer and changes nothing.
-  void _noteUploadAnswer(Iterable<Wal> wals, SyncUploadHttpException e) {
-    if (e is SyncRecordingWaitException) return;
-    final recordWait = isRecordingScopedSyncWaitReasonCode(e.reasonCode);
-    final longest = (e.recordingWaitSeconds ?? 0) >= RecordingWaitDeferrals.maxServerWaitSeconds;
-    final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
-    for (final wal in wals) {
-      if (wal.status != WalStatus.miss) continue;
-      recordWait ? wal.noteRecordWait(nowSeconds: nowSeconds, longestServerHint: longest) : wal.clearRecordWait();
-    }
-  }
-
   Future<void> _sleep(Duration duration) => (_sleepOverride ?? Future<void>.delayed)(duration);
 
   Timer Function(Duration, void Function(Timer)) get _periodic => _periodicOverride ?? Timer.periodic;
@@ -3889,7 +3870,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               withinAge(wal, initialNowSeconds),
         )
         .toList();
-    final wals = eligibleWals.where((wal) => !(batchHold?.isHeld(wal) ?? false)).toList();
+    final wals = eligibleWals
+        .where((wal) => !(batchHold?.isHeld(wal) ?? false) && !_refusalWaitHolds(wal, initialNowSeconds))
+        .toList();
     if (wals.isEmpty) {
       final heldOnly = eligibleWals.isNotEmpty;
       if (heldOnly) {
@@ -4067,9 +4050,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       // A held sibling is absent from candidates but its bytes still belong
       // to this conversation. Do not claim an immutable partial manifest.
       final hasHeldSibling = batchConversationId != null &&
-          batchHold != null &&
           _wals.any(
-            (wal) => wal.conversationId == batchConversationId && batchHold.isHeld(wal),
+            (wal) =>
+                wal.conversationId == batchConversationId &&
+                ((batchHold?.isHeld(wal) ?? false) || _recordWaitHolds(wal, batchNowSeconds)),
           );
       final claimLiveCapture = !hasHeldSibling &&
           !unclaimableConversationIds.contains(batchConversationId) &&
@@ -4264,7 +4248,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         );
 
         for (final wal in batchWals) {
-          wal.clearRecordWait();
+          wal.clearUploadWaits();
         }
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
@@ -4319,6 +4303,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         serverUnavailableStreak = 0;
         reportUploadProgress();
       } on SyncRateLimitedException {
+        UploadTrace.instance.noteGate('rate_limited');
         UploadTrace.instance.noteGate('rate_limited');
         // The cooldown is account-global, so every remaining batch would hit it too.
         DebugLogManager.logEvent('local_upload_rate_limited', {
@@ -4378,7 +4363,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         final definitive = isDefinitiveUploadRefusal(e);
         // A request-level 400/413 proves nothing about every member. Try each
         // retained file once through the same gate before retiring that file.
-        if (definitive && batchWals.length > 1) {
+        if (isUnattributedBatchRefusal(e, batchWals)) {
           await isolateBatchAfterRefusal(
             batchWals,
             generation,
@@ -4674,7 +4659,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         telemetrySource: _uploadTelemetrySource([walToSync]),
         heldForUser: walToSync.holdForUser,
       );
-      walToSync.clearRecordWait();
+      walToSync.clearUploadWaits();
       // The server took it: a later retry of this file starts a fresh trace.
       UploadTrace.instance.accepted(walToSync.id);
       UploadHealth.instance.recordAccepted();

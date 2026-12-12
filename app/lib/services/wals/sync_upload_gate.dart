@@ -14,7 +14,6 @@ import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limit_reconciliation.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
-import 'package:omi/services/wals/upload_refusal_backoff.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/mutex.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -57,7 +56,6 @@ class SyncUploadGate {
     UploadClock? clock,
     ClientTelemetry? clientTelemetry,
     RecordingWaitDeferrals? recordingWaits,
-    UploadRefusalBackoff? refusalBackoff,
   })  : _limiter = limiter,
         _uploader = uploader,
         _fairUseStatusLoader = fairUseStatusLoader,
@@ -65,8 +63,7 @@ class SyncUploadGate {
         _attemptIdFactory = attemptIdFactory ?? _defaultAttemptId,
         _clock = clock ?? DateTime.now,
         _clientTelemetry = clientTelemetry,
-        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now),
-        _refusalBackoff = refusalBackoff ?? UploadRefusalBackoff(clock ?? DateTime.now);
+        _recordingWaits = recordingWaits ?? RecordingWaitDeferrals(clock ?? DateTime.now);
 
   static final SyncUploadGate instance = SyncUploadGate(
     limiter: SyncRateLimiter.instance,
@@ -74,7 +71,6 @@ class SyncUploadGate {
     fairUseStatusLoader: getFairUseStatus,
     telemetryEmitter: _emitProductionTelemetry,
     recordingWaits: RecordingWaitDeferrals(DateTime.now, persist: true),
-    refusalBackoff: UploadRefusalBackoff(DateTime.now, persist: true),
   );
 
   static const int _statusRetryCooldownSeconds = 60;
@@ -87,7 +83,6 @@ class SyncUploadGate {
   final UploadClock _clock;
   final ClientTelemetry? _clientTelemetry;
   final RecordingWaitDeferrals _recordingWaits;
-  final UploadRefusalBackoff _refusalBackoff;
   final Mutex _uploadMutex = Mutex();
   Future<bool>? _reconciliation;
 
@@ -97,11 +92,6 @@ class SyncUploadGate {
     if (!_recordingWaits.hasActiveWaits) return false;
     return _recordingWaits.isWaiting(RecordingWaitDeferrals.key(recordingGroup: recordingGroup, filePath: filePath));
   }
-
-  /// Whether the automatic drain leaves this file out because the server refused it with a 4xx
-  /// this build has no handling for. [upload] itself never blocks on it, so a deliberate
-  /// single-recording upload still goes through, and its acceptance ends the wait.
-  bool refusalBackoffHolds(String? filePath) => _refusalBackoff.holds(filePath);
 
   static String _defaultAttemptId() => const Uuid().v4();
 
@@ -271,10 +261,7 @@ class SyncUploadGate {
           geolocation: geolocation,
         );
         SyncJobPoller.instance.validateOwner(result);
-        if (owner == SharedPreferencesUtil().uid) {
-          await _recordingWaits.clear(attemptWaitKeys);
-          await _refusalBackoff.clear(files.map((file) => file.path));
-        }
+        if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(attemptWaitKeys);
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
           // A status GET can establish a new account cooldown during this POST.
           if (!_limiter.isLimited) _limiter.clear();
@@ -358,13 +345,6 @@ class SyncUploadGate {
             retryAfterSeconds: error.retryAfterSeconds,
             reason: RateLimitReason.backendBusy,
           );
-        }
-        if (error is SyncUploadHttpException &&
-            isUnrecognisedUploadRefusal(error) &&
-            owner == SharedPreferencesUtil().uid) {
-          // The same bytes get the same answer: slow this file's automatic re-posts, under the
-          // mutex that admits the next upload. The audio stays queued and other files are untouched.
-          await _refusalBackoff.defer(files.map((file) => file.path), retryAfterSeconds: error.retryAfterSeconds);
         }
         if (error is SyncUploadHttpException && isRecordingScopedSyncWaitReasonCode(error.reasonCode)) {
           if (owner == SharedPreferencesUtil().uid) {
@@ -575,11 +555,9 @@ class RecordingUploadTelemetry {
         ),
         'duration_seconds': durationSeconds < 0 ? 0.0 : durationSeconds,
         'failure_class': _failureClasses.contains(failureClass) ? failureClass : 'unknown',
-        // The server's body code on a 4xx refusal: a short machine token, never its detail text.
-        if (serverCode != null && _serverCodePattern.hasMatch(serverCode)) 'server_code': serverCode,
+        // The server's body code on a 4xx refusal, and only a code from the closed list.
+        if (syncUploadServerCodes.contains(serverCode)) 'server_code': serverCode,
       };
-
-  static final _serverCodePattern = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
 
   static const Set<String> _failureClasses = {
     'rate_limited',
@@ -600,6 +578,7 @@ class RecordingUploadTelemetry {
     if (isTransientNetworkError(error)) return 'network';
     if (error is SyncUploadHttpException) {
       if (error.statusCode == 401 || error.statusCode == 403) return 'authentication';
+      if (error.statusCode == 429) return 'rate_limited';
       if (error.statusCode >= 500) return 'server';
       // The server answered and said no (400 `audio_decode_failed`, 409 `sync_batch_privacy_blocked`).
       if (error.statusCode >= 400 && error.statusCode != 408) return 'refused';

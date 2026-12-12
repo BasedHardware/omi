@@ -12,9 +12,9 @@ class SyncUploadRefusalBody {
   bool get invalidCaptureTime =>
       code == 'invalid_capture_time' || detail == 'Invalid sync file format: invalid timestamp';
 
-  /// The server's own body code when it is a short machine token, else null. Diagnostic only:
-  /// it reaches analytics as `server_code` and never decides custody. Never the detail text.
-  String? get serverCode => code != null && _serverCode.hasMatch(code!) ? code : null;
+  /// The server's own body code when it is one of [syncUploadServerCodes], else null. It reaches
+  /// analytics as `server_code` and selects [isPacedUploadRefusal]; it never decides custody.
+  String? get serverCode => syncUploadServerCodes.contains(code) ? code : null;
 
   /// Only closed tokens can reach the WAL ledger or analytics.
   String get reasonCode {
@@ -114,7 +114,38 @@ int? syncRetryAfterSeconds(http.Response response) {
   return int.tryParse(raw.trim());
 }
 
-/// The server's body code on a refusal, as a bounded machine token, else null.
+/// Every body code the upload routes answer with: `BODY_CODES` in
+/// `backend/utils/sync/upload_response_attribution.py` (a test keeps this inside that list).
+/// A code outside it is dropped, so no server-written text can reach analytics as `server_code`.
+const syncUploadServerCodes = {
+  'audio_decode_failed',
+  'backfill_capacity',
+  'backfill_lookback_exceeded',
+  'capture_clock_identity_required',
+  'capture_manifest_mismatch',
+  'dispatch_hold',
+  'end_checkpoint_owner_mismatch',
+  'fair_use_restricted',
+  'invalid_capture_time',
+  'invalid_file',
+  'malformed_multipart',
+  'record_capture_byok_conflict',
+  'record_capture_pending',
+  'record_capture_privacy_blocked',
+  'sync_batch_privacy_blocked',
+  'sync_batch_unavailable',
+  'sync_content_in_progress',
+  'sync_content_retry_later',
+  'sync_dispatch_unavailable',
+  'sync_job_cancel_disabled',
+  'sync_ledger_fence_cutover',
+  'sync_repair_bundle_changed',
+  'sync_v1_retired',
+  'too_large',
+  'too_many_parts',
+};
+
+/// The server's body code on a refusal when it is one of [syncUploadServerCodes], else null.
 String? syncUploadRefusalServerCode(http.Response response) => switch (decodeSyncUploadRefusal(response)) {
       ApiSuccess(:final data) => data.serverCode,
       ApiFailure() => null,
@@ -132,14 +163,14 @@ class SyncUploadHttpException implements Exception {
   /// dispatch and ledger-fence 5xx refusals carry one so the client pauses
   /// instead of failing every remaining batch on the same gate; null when the
   /// server gave no pacing guidance (e.g. platform-generated 503s). On an
-  /// unrecognised 4xx it is the first wait of that file's backoff.
+  /// [isPacedUploadRefusal] it is the first wait before that file is posted again.
   final int? retryAfterSeconds;
 
   /// Body pacing for one recording's wait; never an account cooldown.
   final int? recordingWaitSeconds;
 
-  /// The body code of a 4xx refusal as the server wrote it ([SyncUploadRefusalBody.serverCode]).
-  /// Analytics only; [reasonCode] stays the closed token the ledger and the cooldown read.
+  /// The body code of a 4xx refusal ([SyncUploadRefusalBody.serverCode]), for analytics and
+  /// [isPacedUploadRefusal]; [reasonCode] stays the closed token the ledger and the cooldown read.
   final String? serverCode;
 
   const SyncUploadHttpException(this.statusCode, this.message,
@@ -153,8 +184,8 @@ class SyncUploadHttpException implements Exception {
         recordingWaitSeconds: syncUploadServerWaitSeconds(response),
       );
 
-  /// An answer the upload path has no branch for. A 4xx among them is an
-  /// [isUnrecognisedUploadRefusal]: the audio stays queued and its re-posts back off.
+  /// An answer the upload path has no branch for. The audio stays queued; only an
+  /// [isPacedUploadRefusal] changes how soon it is posted again.
   factory SyncUploadHttpException.unhandled(http.Response response) => SyncUploadHttpException(
         response.statusCode,
         'Upload failed unexpectedly',
@@ -166,13 +197,10 @@ class SyncUploadHttpException implements Exception {
   String toString() => 'SyncUploadHttpException(status=$statusCode): $message';
 }
 
-const _handledUploadRefusalStatusCodes = {400, 401, 403, 408, 413, 429};
+/// Refusals the server is known to repeat for the same bytes, so the automatic drain posts the
+/// file again on a growing wait instead of every pass. A closed list: every other answer keeps
+/// its existing retry behaviour. Add a code only once telemetry shows it repeating.
+const _pacedUploadRefusals = {(409, 'sync_batch_privacy_blocked')};
 
-/// A 4xx this build has no handling for (for example 409 `sync_batch_privacy_blocked`): the server
-/// said no and repeating the same bytes a few seconds later gets the same answer. Not the definitive
-/// 400/413, not authentication, not a request timeout and not a rate limit, which keep their own paths.
-bool isUnrecognisedUploadRefusal(Object error) =>
-    error is SyncUploadHttpException &&
-    error.statusCode >= 400 &&
-    error.statusCode < 500 &&
-    !_handledUploadRefusalStatusCodes.contains(error.statusCode);
+bool isPacedUploadRefusal(Object error) =>
+    error is SyncUploadHttpException && _pacedUploadRefusals.contains((error.statusCode, error.serverCode));

@@ -73,6 +73,8 @@ Wal _fullyPopulated() => Wal(
       recordWaitCopy: true,
       recordWaitLongAnswers: 4,
       recordWaitUntil: 6,
+      refusalWaitUntil: 7,
+      refusalWaitSeconds: 900,
       clockRecoveryValidBatches: 11,
       uploadRejectionReason: WalUploadRejection.serverRefused,
     );
@@ -133,6 +135,9 @@ final _mutations = <String, void Function(Wal)>{
   'record_wait_long_answers': (w) => w.noteRecordWait(nowSeconds: 1, longestServerHint: false),
   // The count is already at its cap, so another long answer moves only the deadline.
   'record_wait_until': (w) => w.noteRecordWait(nowSeconds: 100, longestServerHint: true),
+  'refusal_wait_until': (w) => w.clearRefusalWait(),
+  // The stored deadline has passed, so another refusal doubles the wait.
+  'refusal_wait_seconds': (w) => w.noteRefusalWait(nowSeconds: 100, latestRetrySeconds: 100000),
 };
 
 Wal _diskWal(int timerStart) => Wal(
