@@ -21,7 +21,8 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 	}
 	now := s.Clock.Now().UTC()
 	var result doc
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	owner := c.Tenant()
+	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		var row, marker doc
 		found, e := tx.Get(ref, &row)
 		if e != nil {
@@ -44,7 +45,7 @@ func (s *Store) conversation(ctx context.Context, c apix.Call, w devtail.Change)
 			}
 			return tx.Delete(ref)
 		}
-		result, e = patchConversation(tx, c.Tenant(), ref, row, w, now)
+		result, e = patchConversation(tx, owner, ref, row, w, now)
 		return e
 	})
 	if err != nil {

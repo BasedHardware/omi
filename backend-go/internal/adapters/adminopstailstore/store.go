@@ -21,14 +21,13 @@ type Store struct {
 }
 
 // target binds authenticated service calls to the single explicitly authorized owner.
-// The liveness function is checked by docstore again before commit.
+// The request lifetime is checked by docstore again before commit.
 type target struct {
 	owner string
-	check func() error
+	docstore.Live
 }
 
 func (t target) Tenant() string { return t.owner }
-func (t target) Err() error     { return t.check() }
 
 func (s Store) fence(ctx context.Context, c apix.Call, uid string, destructive bool, write func(*docstore.Tx) error) error {
 	if uid == "" || !allowed(c, uid) {
@@ -38,7 +37,7 @@ func (s Store) fence(ctx context.Context, c apix.Call, uid string, destructive b
 	if write == nil {
 		run = s.DB.FencedRead
 	}
-	err := run(ctx, target{uid, c.Err}, uid, func(tx *docstore.Tx) error {
+	err := run(ctx, target{uid, c}, uid, func(tx *docstore.Tx) error {
 		if destructive {
 			if err := checkHold(tx, uid); err != nil {
 				return err
@@ -119,8 +118,9 @@ func (s Store) Channel(ctx context.Context, c apix.Call, channel string, build *
 	if c.Principal().Class != apix.AuthFirebaseUser {
 		return docstore.ErrOwnerMismatch
 	}
-	return s.fence(ctx, c, c.Tenant(), true, func(tx *docstore.Tx) error {
-		ref, err := docstore.Doc("users", c.Tenant())
+	owner := c.Tenant()
+	return s.fence(ctx, c, owner, true, func(tx *docstore.Tx) error {
+		ref, err := docstore.Doc("users", owner)
 		if err != nil {
 			return err
 		}
@@ -134,8 +134,9 @@ func (s Store) Chunk(ctx context.Context, c apix.Call, observed int64, payload [
 		return docstore.ErrOwnerMismatch
 	}
 	id := fmt.Sprintf("%d_%x", observed/43200000, sha256.Sum256(payload))
-	return s.fence(ctx, c, c.Tenant(), true, func(tx *docstore.Tx) error {
-		ref, err := docstore.Doc("users", c.Tenant(), "mobile_chunk_diagnostics", id)
+	owner := c.Tenant()
+	return s.fence(ctx, c, owner, true, func(tx *docstore.Tx) error {
+		ref, err := docstore.Doc("users", owner, "mobile_chunk_diagnostics", id)
 		if err != nil {
 			return err
 		}

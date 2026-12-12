@@ -38,11 +38,12 @@ func (s *Store) issue(ctx context.Context, c apix.Call, fields doc) (doc, error)
 		"created_at":   s.Clock.Now().UTC(),
 		"last_used_at": nil,
 		"scopes":       scopes}
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	owner := c.Tenant()
+	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		if e := tx.Create(key, data); e != nil {
 			return e
 		}
-		return seed(tx, c.Tenant(), id, scopes)
+		return seed(tx, owner, id, scopes)
 	})
 	if err != nil {
 		return nil, err
@@ -91,13 +92,13 @@ func grantKeys(d doc) doc {
 	return nested(d, "grants", "developer_api", "apps", "developer_api", "keys")
 }
 
-func authorize(tx *docstore.Tx, c apix.Call, write bool) error {
-	id, ok := strings.CutPrefix(c.Principal().RateKey, "dev:"+c.Tenant()+":developer_api:")
+func authorize(tx *docstore.Tx, principal apix.Principal, write bool) error {
+	id, ok := strings.CutPrefix(principal.RateKey, "dev:"+principal.Tenant+":developer_api:")
 	denied := devtail.Refuse(403, "This credential is not permitted to access memories.")
 	if !ok || id == "" {
 		return denied
 	}
-	ref, err := grantRef(c.Tenant())
+	ref, err := grantRef(principal.Tenant)
 	if err != nil {
 		return err
 	}
@@ -126,16 +127,17 @@ func (s *Store) revoke(ctx context.Context, c apix.Call, id string) (doc, error)
 	if err != nil {
 		return nil, err
 	}
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	owner := c.Tenant()
+	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		var data, grants doc
 		found, e := tx.Get(key, &data)
-		if e != nil || !found || data["user_id"] != c.Tenant() {
+		if e != nil || !found || data["user_id"] != owner {
 			return e
 		}
 		if _, e = tx.Get(ref, &grants); e != nil {
 			return e
 		}
-		if e = s.deny(ctx, c, text(data["hashed_key"])); e != nil {
+		if e = s.deny(ctx, text(data["hashed_key"])); e != nil {
 			return e
 		}
 		keys := grantKeys(grants)
@@ -151,13 +153,13 @@ func (s *Store) revoke(ctx context.Context, c apix.Call, id string) (doc, error)
 }
 
 // Denial survives transaction retries and a failed cache purge.
-func (s *Store) deny(ctx context.Context, c apix.Call, hash string) error {
+func (s *Store) deny(ctx context.Context, hash string) error {
 	unavailable := devtail.Refuse(503, "API key revocation temporarily unavailable")
 	decoded, err := hex.DecodeString(hash)
 	if err != nil || len(decoded) != sha256.Size || hash != strings.ToLower(hash) || s.Redis == nil {
 		return unavailable
 	}
-	if e := c.Err(); e != nil {
+	if e := ctx.Err(); e != nil {
 		return e
 	}
 	v, err := s.Redis.Do(ctx, "SET", "api_key:revoked:dev:"+hash, "1")

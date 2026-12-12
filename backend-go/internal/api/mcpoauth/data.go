@@ -47,12 +47,11 @@ func (r *routes) data(p Ports) {
 		}
 		const prefix = "/v2/integrations/{app_id}/"
 		auth := []apix.AuthClass{apix.AuthDevAPIKey}
-		r.add("GET", prefix+resource, auth, apix.SurfaceDeveloperAPI, domain, read, p.integration(resource, false))
-		r.add("POST", prefix+"user/"+resource, auth, apix.SurfaceDeveloperAPI, domain, write, p.integration(resource, true))
+		r.add("POST", prefix+"user/"+resource, auth, apix.SurfaceDeveloperAPI, domain, write, p.integration(resource))
 		(*r)[len(*r)-1].Policy.RateLimit = apix.RateLimit{Name: "integration:" + resource, Subject: apix.SubjectAppKey, Max: maxRequests, Window: time.Hour, Outage: apix.OutageRefuse}
 	}
 }
-func (p Ports) integration(resource string, create bool) handler {
+func (p Ports) integration(resource string) handler {
 	return func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
 		app, uid := in.Path("app_id"), last(in.Query("uid"))
 		if uid == "" {
@@ -61,21 +60,16 @@ func (p Ports) integration(resource string, create bool) handler {
 		if c.Tenant() != uid || app == "" || c.Principal().RateKey != app+":"+uid {
 			return output{}, problem(403, "Invalid integrationAPI key")
 		}
-		name := "read_" + resource
-		args := params(in)
-		if create {
-			name = "create_" + resource
-			d, e := body(in)
-			if e != nil {
-				return output{}, e
-			}
-			args = d
-			if resource == "memories" && strings.TrimSpace(str(d, "text")) == "" && len(valueOrZero[[]any](d["memories"])) == 0 {
-				return output{}, problem(422, "Either text or explicit memories(facts) are required and cannot be empty")
-			}
-			if resource == "conversations" {
-				conversationDefaults(args, app)
-			}
+		name := "create_" + resource
+		args, e := body(in)
+		if e != nil {
+			return output{}, e
+		}
+		if resource == "memories" && strings.TrimSpace(str(args, "text")) == "" && len(valueOrZero[[]any](args["memories"])) == 0 {
+			return output{}, problem(422, "Either text or explicit memories(facts) are required and cannot be empty")
+		}
+		if resource == "conversations" {
+			conversationDefaults(args, app)
 		}
 		if !slices.Contains(c.Principal().Scopes, name) {
 			return output{}, problem(403, "App does not have the capability to "+strings.ReplaceAll(name, "_", " "))
@@ -154,11 +148,6 @@ func restArgs(name string, in apix.Input) (object, *apix.Error) {
 }
 
 func (p Ports) integrationResult(ctx context.Context, c apix.Call, op Operation) (output, error) {
-	if strings.HasPrefix(op.Name, "read_") {
-		if bad := integrationBounds(op.Arguments); bad != nil {
-			return output{}, bad
-		}
-	}
 	o, err := p.execute(ctx, c, op)
 	if err != nil {
 		return output{}, err

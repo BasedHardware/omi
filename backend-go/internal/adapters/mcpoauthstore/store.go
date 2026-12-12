@@ -40,7 +40,6 @@ type Store struct {
 	Take    func(key string) (string, bool, error)
 	Del     func(...string) error
 	Members func(string) ([]string, error)
-	Health  func(string, map[string]string, time.Duration) error
 }
 
 func valid(id string) bool { return id != "" && id != "." && id != ".." && !strings.Contains(id, "/") }
@@ -157,31 +156,6 @@ func (s Store) Consume(provider, state string, pkce bool) (string, string, error
 		}
 	}
 	return d["uid"], verifier, nil
-}
-
-// Webhook reads or writes one URL or status field.
-func (s Store) Webhook(kind string, status bool, value *string) (string, bool, error) {
-	if !valid(s.UID) || strings.ContainsAny(kind, ":/") {
-		return "", false, errors.New("invalid webhook")
-	}
-	field := "webhook"
-	if status {
-		field += "_status"
-	}
-	key := "users:" + s.UID + ":developer:" + field + ":" + kind
-	if value == nil {
-		return s.Get(key)
-	}
-	if err := s.Set(key, *value, 0); err != nil {
-		return "", false, err
-	}
-	if status && *value == "true" && s.Health != nil {
-		fields := map[string]string{"failure_count": "0", "last_failure_at": "", "last_success_at": fmt.Sprint(s.Now.Unix()), "last_status": "200", "last_error": "", "disabled": "0"}
-		if err := s.Health("dev_webhook_health:"+s.UID+":"+kind, fields, 7*24*time.Hour); err != nil {
-			return *value, true, err
-		}
-	}
-	return *value, true, nil
 }
 
 // CreateKey returns the raw key once and persists only its digest and preview.

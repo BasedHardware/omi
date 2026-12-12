@@ -4,7 +4,7 @@ package storetest
 import (
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/store/mcpoauthstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpoauthstore"
 )
 
 // Tx exposes the store transaction boundary to test fixtures.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"html"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -20,25 +19,6 @@ func source(k string) string {
 		return google
 	}
 	return k
-}
-func (p Ports) status(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-	key := in.Path("app_key")
-	d, err := p.Store(ctx, c, c.Tenant()).Integration(source(key), nil, false)
-	if err != nil {
-		return output{}, err
-	}
-	out := object{"connected": d["connected"] == true, "app_key": key}
-	if key == google {
-		out["read_selection_configured"] = d["read_selection_configured"] == true
-	}
-	if key == "gmail" {
-		scopes := valueOrZero[[]string](d["granted_scopes"])
-		if d["connected"] != true || !slices.Contains(scopes, "https://www.googleapis.com/auth/gmail.readonly") {
-			out["connected"] = false
-			out["available"] = false
-		}
-	}
-	return output{Body: out}, nil
 }
 func (p Ports) connect(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
 	d, bad := body(in)
@@ -140,70 +120,4 @@ func (p Ports) callback(ctx context.Context, c apix.Call, in apix.Input) (output
 		return callbackPage(google, "server_error")
 	}
 	return callbackPage(google, "")
-}
-func kinds() []string {
-	return []string{"audio_bytes", "memory_created", "realtime_transcript", "day_summary", "button_event"}
-}
-func target(kind, raw string) string {
-	if kind == "audio_bytes" {
-		raw, _, _ = strings.Cut(raw, ",")
-	}
-	return strings.TrimSpace(raw)
-}
-func (p Ports) webhook(action string) handler {
-	return func(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-		k := in.Path("wtype")
-		if k != "audio_bytes_websocket" && !slices.Contains(kinds(), k) {
-			return output{}, apix.Invalid(apix.Issue{Type: "enum", Loc: []any{"path", "wtype"}, Input: k, Msg: "Invalid webhook type"})
-		}
-		db := p.Store(ctx, c, c.Tenant())
-		if action == "get" {
-			v, _, err := db.Webhook(k, false, nil)
-			return output{Body: object{"url": v}}, err
-		}
-		enabled := action == "enable"
-		if action == "set" {
-			d, bad := body(in)
-			if bad != nil {
-				return output{}, bad
-			}
-			raw, ok := d["url"].(string)
-			if !ok {
-				return output{}, missing("body", "url")
-			}
-			addr := target(k, raw)
-			enabled = addr != ""
-			if enabled && !p.Webhooks.PublicTarget(ctx, c, addr) {
-				return output{}, problem(400, "Webhook URL must be a valid public http(s) address")
-			}
-			if _, _, err := db.Webhook(k, false, &raw); err != nil {
-				return output{}, err
-			}
-		}
-		v := strconv.FormatBool(enabled)
-		_, _, err := db.Webhook(k, true, &v)
-		return output{Body: object{"status": "ok"}}, err
-	}
-}
-func (p Ports) webhookStatus(ctx context.Context, c apix.Call, _ apix.Input) (output, error) {
-	db := p.Store(ctx, c, c.Tenant())
-	out := object{}
-	for _, k := range kinds() {
-		value, ok, err := db.Webhook(k, true, nil)
-		if err != nil {
-			return output{}, err
-		}
-		if !ok {
-			raw, _, e := db.Webhook(k, false, nil)
-			if e != nil {
-				return output{}, e
-			}
-			value = strconv.FormatBool(target(k, raw) != "")
-			if _, _, e = db.Webhook(k, true, &value); e != nil {
-				return output{}, e
-			}
-		}
-		out[k] = value == "true"
-	}
-	return output{Body: out}, nil
 }

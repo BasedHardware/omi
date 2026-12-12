@@ -18,7 +18,6 @@ type output = apix.Output
 // owner when the public route has no principal.
 type Credentials interface {
 	CreateKey(string, []string, bool) (object, error)
-	Keys() ([]object, error)
 	DeleteKey(string) error
 	Grants() ([]object, error)
 	Revoke(string) (bool, error)
@@ -28,7 +27,6 @@ type Credentials interface {
 // Connections handles tenant settings and one-use exchanges.
 type Connections interface {
 	Integration(string, object, bool) (object, error)
-	Webhook(string, bool, *string) (string, bool, error)
 	State(string, bool) (string, string, error)
 	Consume(string, string, bool) (string, string, error)
 	Consent(string, string, string, string, []string) (string, error)
@@ -215,23 +213,14 @@ func (r *routes) management(p Ports) {
 	add := func(method, path string, e apix.Effect, h handler) {
 		r.add(method, path, user(), apix.SurfaceFirstPartyApp, apix.DomainCredentials, e, h)
 	}
-	add("GET", "/v1/mcp/keys", read, p.keys)
 	add("POST", "/v1/mcp/keys", write, p.createKey)
-	add("GET", "/v1/mcp/keys/scopes", read, constant(output{Body: connector("mcp_api_key")}))
 	add("DELETE", "/v1/mcp/keys/{key_id}", write, p.deleteKey)
 	add("GET", "/v1/mcp/oauth/grants", read, p.grants)
 	add("DELETE", "/v1/mcp/oauth/grants/{grant_id}", write, p.revoke)
 	const base = "/v1/integrations/{app_key}"
-	add("GET", base, read, p.status)
 	add("PUT", base, write, p.connect)
 	add("DELETE", base, write, p.disconnect)
 	add("GET", base+"/oauth-url", write, p.oauthURL)
-	const hook = "/v1/users/developer/webhook/{wtype}"
-	add("GET", hook, read, p.webhook("get"))
-	add("POST", hook, write, p.webhook("set"))
-	add("POST", hook+"/enable", write, p.webhook("enable"))
-	add("POST", hook+"/disable", write, p.webhook("disable"))
-	add("GET", "/v1/users/developer/webhooks/status", write, p.webhookStatus)
 }
 func constant(o output) handler {
 	return func(context.Context, apix.Call, apix.Input) (output, error) { return o, nil }

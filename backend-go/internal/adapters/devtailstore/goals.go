@@ -24,8 +24,9 @@ func (s *Store) goal(ctx context.Context, c apix.Call, w devtail.Change) (doc, e
 		return nil, err
 	}
 	var result doc
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
-		g, e := loadGoal(tx, c.Tenant(), ref, w, now)
+	owner := c.Tenant()
+	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
+		g, e := loadGoal(tx, owner, ref, w, now)
 		if e != nil {
 			return e
 		}
@@ -38,7 +39,7 @@ func (s *Store) goal(ctx context.Context, c apix.Call, w devtail.Change) (doc, e
 			}
 		}
 		if w.Progress {
-			if e = progress(tx, c.Tenant(), w.ID, g, now); e != nil {
+			if e = progress(tx, owner, w.ID, g, now); e != nil {
 				return e
 			}
 		}

@@ -21,11 +21,12 @@ func rowRef(uid, resource, id string) (docstore.Ref, error) {
 }
 
 func (s *Store) check(ctx context.Context, c apix.Call, memory, write bool) error {
-	return s.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	principal := c.Principal()
+	return s.Docs.FencedRead(ctx, c, principal.Tenant, func(tx *docstore.Tx) error {
 		if memory {
-			return authorize(tx, c, write)
+			return authorize(tx, principal, write)
 		}
-		return c.Err()
+		return nil
 	})
 }
 
@@ -40,13 +41,14 @@ func (s *Store) createRows(ctx context.Context, c apix.Call, w devtail.Change) (
 	if err != nil {
 		return nil, err
 	}
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	principal := c.Principal()
+	err = s.Docs.Fenced(ctx, c, principal.Tenant, func(tx *docstore.Tx) error {
 		if memory {
-			if e := authorize(tx, c, true); e != nil {
+			if e := authorize(tx, principal, true); e != nil {
 				return e
 			}
 		}
-		return insert(tx, c.Tenant(), w.Resource, rows)
+		return insert(tx, principal.Tenant, w.Resource, rows)
 	})
 	if err != nil {
 		return nil, err
@@ -167,9 +169,10 @@ func (s *Store) edit(ctx context.Context, c apix.Call, w devtail.Change) (doc, e
 	memory := w.Resource == "memories"
 	var result doc
 	now := s.Clock.Now().UTC()
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	principal := c.Principal()
+	err = s.Docs.Fenced(ctx, c, principal.Tenant, func(tx *docstore.Tx) error {
 		if memory {
-			if e := authorize(tx, c, true); e != nil {
+			if e := authorize(tx, principal, true); e != nil {
 				return e
 			}
 		}

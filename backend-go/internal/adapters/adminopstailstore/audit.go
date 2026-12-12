@@ -35,8 +35,11 @@ func (a Audit) Start(ctx context.Context, c apix.Call, op adminopstail.Action) (
 	fields := map[string]any{"schema_version": "support_action.v1", "ticket": op.Ticket, "actor": op.Actor, "agent": op.Agent, "principal": op.Principal,
 		"reason": op.Reason, "command": op.Command, "apply": op.Apply, "started_at": now, "outcome": "started", "args_digest": op.Digest,
 		"attributes": map[string]any{"caller": op.Principal, "service": "omi-support-api", "approval_id": op.Approval, "approval_note_id": op.Note, "customer_consent": op.Consent, "conversation_id": op.Conversation}}
+	if err := c.Err(); err != nil {
+		return "", err
+	}
 	return id, a.DB.Global(ctx, func(tx *docstore.GlobalTx) error {
-		if err := c.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		return tx.Create(ref, fields)
@@ -53,8 +56,12 @@ func (a Audit) Finish(ctx context.Context, c apix.Call, id string, success bool)
 	if success {
 		outcome = "succeeded"
 	}
+	principal := c.Principal()
+	if err := c.Err(); err != nil {
+		return err
+	}
 	return a.DB.Global(ctx, func(tx *docstore.GlobalTx) error {
-		if err := c.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var fields map[string]any
@@ -62,7 +69,7 @@ func (a Audit) Finish(ctx context.Context, c apix.Call, id string, success bool)
 		if err != nil {
 			return err
 		}
-		if !ok || c.Principal().Class != apix.AuthSupportCaller || fields["principal"] != c.Principal().RateKey || fields["outcome"] != "started" {
+		if !ok || principal.Class != apix.AuthSupportCaller || fields["principal"] != principal.RateKey || fields["outcome"] != "started" {
 			return docstore.ErrOwnerMismatch
 		}
 		return tx.Update(ref, map[string]any{"outcome": outcome, "finished_at": a.Clock.Now().UTC()})

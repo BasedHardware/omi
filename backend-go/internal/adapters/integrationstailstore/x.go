@@ -73,12 +73,11 @@ func (s Store) scopes() string {
 
 // callbackOwner binds the public request lifetime to the owner recovered from Redis.
 type callbackOwner struct {
-	canceled func() error
-	uid      string
+	docstore.Live
+	uid string
 }
 
 func (l callbackOwner) Tenant() string { return l.uid }
-func (l callbackOwner) Err() error     { return l.canceled() }
 
 // Consume burns the nonce before exchange, including on account deletion.
 func (s Store) Consume(ctx context.Context, c apix.Call, state string) (tail.Grant, error) {
@@ -98,7 +97,7 @@ func (s Store) Consume(ctx context.Context, c apix.Call, state string) (tail.Gra
 	if validDest(fields[2]) {
 		g.Redirect = fields[2]
 	}
-	err = s.Docs.FencedRead(ctx, callbackOwner{c.Err, g.Owner}, g.Owner, func(*docstore.Tx) error { return nil })
+	err = s.Docs.FencedRead(ctx, callbackOwner{c, g.Owner}, g.Owner, func(*docstore.Tx) error { return nil })
 	return g, err
 }
 
@@ -119,7 +118,7 @@ func (s Store) Connect(ctx context.Context, c apix.Call, g tail.Grant, t tail.To
 			data[k] = v
 		}
 	}
-	return s.integration(ctx, callbackOwner{c.Err, g.Owner}, "x", data, now)
+	return s.integration(ctx, callbackOwner{c, g.Owner}, "x", data, now)
 }
 
 // Disconnect clears credentials and removes the sync registry entry atomically.

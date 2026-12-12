@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpoauthstore/storetest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
-	"github.com/BasedHardware/omi/backend-go/internal/store/mcpoauthstore/storetest"
 )
 
 // The emulator client belongs to docstoretest. Adapt its transaction and
@@ -130,17 +130,6 @@ func live(t *testing.T) *fixture {
 	f.db = func(ctx context.Context, owner string) storetest.Store {
 		db := storetest.New(owner, time.Now().UTC())
 		db.Members = func(key string) ([]string, error) { return redis.SMembers(ctx, key) }
-		db.Health = func(key string, fields map[string]string, ttl time.Duration) error {
-			args := []string{"HSET", key}
-			for k, v := range fields {
-				args = append(args, k, v)
-			}
-			if _, err := redis.Do(ctx, args...); err != nil {
-				return err
-			}
-			_, err := redis.Expire(ctx, key, ttl)
-			return err
-		}
 		db.Fenced = fence(ctx, bench.Raw.Doc, bench.Raw.RunTransaction)
 		db.List = func(collection, field, value string) ([]object, error) {
 			var filter any = value

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestCodeRaceAndReplay(t *testing.T) {
@@ -132,9 +131,5 @@ func TestFailedCallback(t *testing.T) {
 	contains(t, f.request(t, "GET", cb+s, "", "", 200), "invalid_state")
 	if f.b.Exists(t, "users/"+f.uid+"/integrations/google_calendar") {
 		t.Fatal("failure persisted")
-	}
-	f.request(t, "POST", "/v1/users/developer/webhook/day_summary/enable", "owner", "", 200)
-	if ttl := f.ttl("dev_webhook_health:" + f.uid + ":day_summary"); ttl < 7*24*time.Hour-time.Minute || ttl > 7*24*time.Hour {
-		t.Fatal(ttl)
 	}
 }

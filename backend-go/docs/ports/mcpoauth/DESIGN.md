@@ -9,12 +9,12 @@ router. Key management and webhook settings have separate owners.
 
 Each verb is a separate registration. R means EffectPureRead and W means
 EffectMutation. Effects describe the handler, excluding shell admission.
-The 56 method/path pairs below have no cmd registration.
+The 46 method/path pairs below have no cmd registration.
+The developer unit owns the two MCP key reads. The integrations unit owns status and app data reads. The usercontent unit owns developer webhook settings.
 
 | Method and effect | Path | D5 boundary | Python source |
 |---|---|---|---|
-| GET R, POST W | /v1/mcp/keys | user | api_key_management.py:27-75 |
-| GET R | /v1/mcp/keys/scopes | user | api_key_management.py:40-49 |
+| POST W | /v1/mcp/keys | user | api_key_management.py:27-75 |
 | DELETE W | /v1/mcp/keys/{key_id} | user | api_key_management.py:78-92 |
 | GET R | /v1/mcp/oauth/grants | user | mcp.py:235-240 |
 | DELETE W | /v1/mcp/oauth/grants/{grant_id} | user | mcp.py:243-255 |
@@ -36,17 +36,11 @@ The 56 method/path pairs below have no cmd registration.
 | GET R | /.well-known/openai-apps-challenge | public | mcp_sse.py:188-190 |
 | GET R, POST W | /authorize | registered redirect, Firebase consent | mcp_sse.py:193-241 |
 | POST W | /token | client and PKCE or refresh | mcp_sse.py:244-247 |
-| GET R, PUT W, DELETE W | /v1/integrations/{app_key} | user | integrations.py:297-369 |
+| PUT W, DELETE W | /v1/integrations/{app_key} | user | integrations.py:297-369 |
 | GET W | /v1/integrations/{app_key}/oauth-url | user | integrations.py:463-528 |
 | GET W | /v2/integrations/{app_key}/callback | one-use state | integrations.py:546-696 |
-| GET R | /v2/integrations/{app_id}/memories | app | integration.py:209-265 |
-| GET R | /v2/integrations/{app_id}/conversations | app | integration.py:267-390 |
 | POST W | /v2/integrations/{app_id}/user/memories | app | integration.py:151-206 |
 | POST W | /v2/integrations/{app_id}/user/conversations | app | integration.py:75-148 |
-| GET R, POST W | /v1/users/developer/webhook/{wtype} | user | users.py:568-595 |
-| POST W | /v1/users/developer/webhook/{wtype}/enable | user | users.py:604-608 |
-| POST W | /v1/users/developer/webhook/{wtype}/disable | user | users.py:598-601 |
-| GET W | /v1/users/developer/webhooks/status | user | users.py:633-657 |
 | GET R | /v1/oauth/authorize | app lookup | oauth.py:55-151 |
 | POST W | /v1/oauth/token | CSRF and Firebase | oauth.py:166-284 |
 
@@ -94,10 +88,7 @@ The 56 method/path pairs below have no cmd registration.
   backend/database/users.py:3064-3122 and google_calendar_preferences.py:10-22.
 * Redis oauth_state:{state} and optional oauth_code_verifier:{state} last
   600 seconds (integrations.py:39,112-141,489-525). The current Google
-  registry uses no verifier. Developer settings use users:{uid}:developer:
-  followed by webhook:{type} or webhook_status:{type}. Reading status fills
-  absent flags. Audio settings split before the comma (backend/models/users.py:11-33,
-  backend/database/redis_db.py:673-696, backend/utils/webhooks.py:674-683).
+  registry uses no verifier.
 * Firestore roots are mcp_api_keys, mcp_oauth_grants,
   mcp_oauth_authorization_codes, mcp_oauth_access_tokens and
   mcp_oauth_refresh_tokens. Code, access and refresh lifetimes default to
@@ -122,7 +113,6 @@ The 56 method/path pairs below have no cmd registration.
 | Concurrent code redemption | Transaction retries recheck consumed_at and expiry. Only one token pair commits. |
 | Grant or key revoke | Redis marker precedes deletion or revocation. A failed marker prevents a success response. A committed marker can block use even if Firestore fails. |
 | Refresh outside grace | Mark replay and invalidate the grant. Token validation always checks grant status. |
-| Webhook configuration between URL and flag writes | Separate Redis operations can leave the old flag. Reapply the setting. |
 | External calls | Provider failure returns an HTML error page. The app setup check must complete before enablement. |
 
 ## Parity traps and remaining adapter work

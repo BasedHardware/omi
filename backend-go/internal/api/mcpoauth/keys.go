@@ -26,10 +26,6 @@ func connector(name string) object {
 	}
 	return object{"client_ids": ids, "required_scopes": required, "default_scopes": defaults}
 }
-func (p Ports) keys(ctx context.Context, c apix.Call, _ apix.Input) (output, error) {
-	keys, err := p.Store(ctx, c, c.Tenant()).Keys()
-	return output{Body: keys}, err
-}
 func (p Ports) createKey(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
 	d, bad := body(in)
 	if bad != nil {

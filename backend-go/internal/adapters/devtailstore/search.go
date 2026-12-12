@@ -22,9 +22,10 @@ func (s *Store) Search(ctx context.Context, c apix.Call, q devtail.Search) (devt
 	}
 	rows := []doc{}
 	now := s.Clock.Now().UTC()
-	err = s.Docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	principal := c.Principal()
+	err = s.Docs.FencedRead(ctx, c, principal.Tenant, func(tx *docstore.Tx) error {
 		if !q.Conversations {
-			if e := authorize(tx, c, false); e != nil {
+			if e := authorize(tx, principal, false); e != nil {
 				return e
 			}
 		}
@@ -35,7 +36,7 @@ func (s *Store) Search(ctx context.Context, c apix.Call, q devtail.Search) (devt
 				continue
 			}
 			seen[hit.ID] = true
-			d, e := loadHit(tx, c.Tenant(), hit, q, now)
+			d, e := loadHit(tx, principal.Tenant, hit, q, now)
 			if e != nil {
 				return e
 			}

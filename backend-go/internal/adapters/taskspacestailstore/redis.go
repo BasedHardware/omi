@@ -45,14 +45,13 @@ type grant struct {
 }
 type callbackLive struct {
 	owner string
-	check func() error
+	docstore.Live
 }
 
 func (l callbackLive) Tenant() string { return l.owner }
-func (l callbackLive) Err() error     { return l.check() }
 func (g grant) Owner() string         { return g.owner }
 func (g grant) Persist(ctx context.Context, c apix.Call, v api.Integration) error {
-	return g.store.save(ctx, callbackLive{g.owner, c.Err}, g.app, v)
+	return g.store.save(ctx, callbackLive{g.owner, c}, g.app, v)
 }
 
 // Consume atomically redeems one state and checks its owner's deletion marker.
@@ -71,7 +70,7 @@ func (s Store) Consume(ctx context.Context, c apix.Call, app, token string) (api
 	if !ok || json.Unmarshal([]byte(raw), &data) != nil || data.App != app || data.Owner == "" {
 		return nil, api.InvalidStateError{}
 	}
-	live := callbackLive{data.Owner, c.Err}
+	live := callbackLive{data.Owner, c}
 	if err = s.Docs.FencedRead(ctx, live, data.Owner, func(*docstore.Tx) error { return nil }); err != nil {
 		return nil, err
 	}

@@ -33,10 +33,28 @@ func contains(t *testing.T, w *httptest.ResponseRecorder, s string) {
 }
 func TestRoutes(t *testing.T) {
 	u := Unit(Ports{})
-	if len(u.Routes) != 56 {
+	if len(u.Routes) != 46 {
 		t.Fatalf("routes %d", len(u.Routes))
 	}
+	// These routes are already declared by other units on the same API.
+	owners := map[string]string{
+		"GET /v1/mcp/keys":                                 "developer",
+		"GET /v1/mcp/keys/scopes":                          "developer",
+		"GET /v1/integrations/{app_key}":                   "integrations",
+		"GET /v2/integrations/{app_id}/memories":           "integrations",
+		"GET /v2/integrations/{app_id}/conversations":      "integrations",
+		"GET /v1/users/developer/webhook/{wtype}":          "usercontent",
+		"POST /v1/users/developer/webhook/{wtype}":         "usercontent",
+		"POST /v1/users/developer/webhook/{wtype}/enable":  "usercontent",
+		"POST /v1/users/developer/webhook/{wtype}/disable": "usercontent",
+		"GET /v1/users/developer/webhooks/status":          "usercontent",
+	}
 	for _, r := range u.Routes {
+		key := r.Method + " " + r.Pattern
+		if owner, exists := owners[key]; exists {
+			t.Errorf("%s already registered by %s", key, owner)
+		}
+		owners[key] = u.Name
 		if r.Policy.Effect == apix.EffectUnclassified {
 			t.Fatal(r.Pattern)
 		}
@@ -45,8 +63,7 @@ func TestRoutes(t *testing.T) {
 func TestKeys(t *testing.T) {
 	f := live(t)
 	const path = "/v1/mcp/keys"
-	f.request(t, "GET", path, "", "", 401)
-	contains(t, f.request(t, "GET", path+"/scopes", "owner", "", 200), "default_scopes")
+	f.request(t, "POST", path, "", "", 401)
 	f.request(t, "POST", path, "owner", `{"name":" "}`, 422)
 	f.request(t, "POST", path, "owner", `{"name":"x","scopes":[]}`, 400)
 	key := decode(t, f.request(t, "POST", path, "owner", `{"name":" test ","scopes":["memories.read","memories.read"]}`, 200))
@@ -72,9 +89,15 @@ func TestKeys(t *testing.T) {
 	if allowed, e := db.MemoryAccess(who.Key, false, false); e != nil || !allowed {
 		t.Fatal("grant not seeded", e)
 	}
-	list := f.request(t, "GET", path, "owner", "", 200)
-	contains(t, list, id)
-	if strings.Contains(list.Body.String(), raw) || strings.Contains(list.Body.String(), hash) {
+	keys, err := db.Keys()
+	if err != nil || len(keys) != 1 || keys[0]["id"] != id {
+		t.Fatal("key metadata", err)
+	}
+	list, err := json.Marshal(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(list), raw) || strings.Contains(string(list), hash) {
 		t.Fatal("secret in list")
 	}
 	f.request(t, "DELETE", path+"/"+id, strings.TrimPrefix(apitest.Bearer("other"), "Bearer "), "", 204)
@@ -82,16 +105,19 @@ func TestKeys(t *testing.T) {
 		t.Fatal("cross-owner delete")
 	}
 	f.request(t, "DELETE", path+"/"+id, "owner", "", 204)
-	contains(t, f.request(t, "GET", path, "owner", "", 200), "[]")
+	if keys, err := db.Keys(); err != nil || len(keys) != 0 {
+		t.Fatal("deleted key visible", err)
+	}
 	f.request(t, "GET", "/v1/mcp/memories", raw, "", 401)
 }
 func TestIntegration(t *testing.T) {
 	f := live(t)
 	const root = "/v1/integrations/"
 	f.request(t, "PUT", root+"google-calendar", "owner", `{"access_token":"inject"}`, 409)
-	f.request(t, "PUT", root+"custom", "owner", `{"connected":true,"access_token":"secret"}`, 200)
-	w := f.request(t, "GET", root+"custom", "owner", "", 200)
-	contains(t, w, `"connected":true`)
+	w := f.request(t, "PUT", root+"custom", "owner", `{"connected":true,"access_token":"secret"}`, 200)
+	if !f.b.Exists(t, "users/"+f.uid+"/integrations/custom") {
+		t.Fatal("missing custom integration")
+	}
 	if strings.Contains(w.Body.String(), "secret") {
 		t.Fatal("secret exposed")
 	}
@@ -113,8 +139,9 @@ func TestIntegration(t *testing.T) {
 	path := cb + "?code=ok&state=" + state
 	contains(t, f.request(t, "GET", path, "", "", 200), "success=true")
 	contains(t, f.request(t, "GET", path, "", "", 200), "invalid_state")
-	contains(t, f.request(t, "GET", root+google, "owner", "", 200), "read_selection_configured")
-	contains(t, f.request(t, "GET", root+"gmail", "owner", "", 200), `"available":false`)
+	if !f.b.Exists(t, "users/"+f.uid+"/integrations/google_calendar") {
+		t.Fatal("missing integration")
+	}
 	f.request(t, "DELETE", root+"gmail", "owner", "", 204)
 }
 func TestStateRace(t *testing.T) {
@@ -150,19 +177,6 @@ func TestStateRace(t *testing.T) {
 	if winners.Load() != 1 {
 		t.Fatal(winners.Load())
 	}
-}
-func TestHooks(t *testing.T) {
-	f := live(t)
-	const path = "/v1/users/developer/webhook/audio_bytes"
-	f.request(t, "POST", path, "owner", `{"url":"http://127.0.0.1"}`, 400)
-	f.request(t, "POST", path, "owner", `{"url":"https://safe.example/hook,5"}`, 200)
-	contains(t, f.request(t, "GET", path, "owner", "", 200), "hook,5")
-	f.request(t, "POST", path+"/disable", "owner", "", 200)
-	f.request(t, "POST", path+"/enable", "owner", "", 200)
-	const all = "/v1/users/developer/webhooks/status"
-	contains(t, f.request(t, "GET", all, "owner", "", 200), `"audio_bytes":true`)
-	f.request(t, "POST", path, "owner", `{"url":",5"}`, 200)
-	contains(t, f.request(t, "GET", all, "owner", "", 200), `"audio_bytes":false`)
 }
 func TestApp(t *testing.T) {
 	f := live(t)
@@ -279,8 +293,7 @@ func TestProductRoutes(t *testing.T) {
 	contains(t, f.request(t, "GET", conv+"/one", "limited", "", 200), "one")
 	for _, k := range []string{"memories", "conversations"} {
 		const root = "/v2/integrations/app/"
-		f.request(t, "GET", root+k+"?uid=other", "integration", "", 403)
-		f.request(t, "GET", root+k+"?uid="+f.uid, "integration", "", 200)
+		f.request(t, "POST", root+"user/"+k+"?uid=other", "integration", `{"text":"x"}`, 403)
 		f.request(t, "POST", root+"user/"+k+"?uid="+f.uid, "integration", `{"text":"x"}`, 200)
 	}
 }

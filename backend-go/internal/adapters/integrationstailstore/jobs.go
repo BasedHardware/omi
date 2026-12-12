@@ -19,7 +19,8 @@ func (s Store) Change(ctx context.Context, c apix.Call, id string, remove bool) 
 	if err != nil {
 		return job, err
 	}
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	owner := c.Tenant()
+	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		job = tail.Job{}
 		ok, e := tx.Get(ref, &job)
 		if e != nil {
@@ -28,7 +29,7 @@ func (s Store) Change(ctx context.Context, c apix.Call, id string, remove bool) 
 		if !ok {
 			return refusal(404, "Import job not found")
 		}
-		if job.Owner != c.Tenant() {
+		if job.Owner != owner {
 			return refusal(403, "Not authorized to modify this import job")
 		}
 		active := job.Status == "pending" || job.Status == "processing"
@@ -75,7 +76,8 @@ func (s Store) Patch(ctx context.Context, c apix.Call, id string, patch map[stri
 	if len(data) == 0 {
 		return refusal(400, "Invalid link settings")
 	}
-	return s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	owner := c.Tenant()
+	return s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		var link, record fields
 		found, e := tx.Get(identity, &link)
 		if e != nil {
@@ -85,7 +87,7 @@ func (s Store) Patch(ctx context.Context, c apix.Call, id string, patch map[stri
 		if e != nil {
 			return e
 		}
-		if !found || !ok || link["uid"] != c.Tenant() {
+		if !found || !ok || link["uid"] != owner {
 			return refusal(404, "Link not found")
 		}
 		if e = tx.Update(identity, data); e != nil {

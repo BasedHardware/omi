@@ -24,6 +24,9 @@ type Ports struct {
 
 const failed apix.Reason = "integration_rejected"
 
+// Reasons lists the unit's refusals beyond those provided by the shell.
+func Reasons() []apix.Reason { return []apix.Reason{failed} }
+
 func reject(status int, detail any) *apix.Error {
 	return &apix.Error{Status: status, Reason: failed, Detail: detail}
 }
@@ -55,5 +58,5 @@ func Unit(p Ports) apix.Unit {
 	routes = append(routes, p.importRoutes()...)
 	routes = append(routes, p.messageRoutes()...)
 	routes = append(routes, p.xRoutes()...)
-	return apix.Unit{Name: "integrationstail", Reasons: []apix.Reason{failed}, Routes: routes}
+	return apix.Unit{Name: "integrationstail", Reasons: Reasons(), Routes: routes}
 }

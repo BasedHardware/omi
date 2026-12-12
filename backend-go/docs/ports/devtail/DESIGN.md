@@ -42,8 +42,8 @@ Compared the Python AST decorators against git show of developer/unit.go and dev
 | GET | `/v1/dev/user/people` | developer_read.py:145 | gp-34 |
 | GET | `/v1/dev/user/profile` | developer_read.py:159 | gp-34 |
 | GET | `/v1/dev/user/screen-activity` | developer_read.py:172 | gp-34 |
-| GET | `/v1/mcp/keys` | api_key_management.py:34 | both |
-| GET | `/v1/mcp/keys/scopes` | api_key_management.py:47 | both |
+| GET | `/v1/mcp/keys` | api_key_management.py:34 | gp-34-developer-api |
+| GET | `/v1/mcp/keys/scopes` | api_key_management.py:47 | gp-34-developer-api |
 | POST | `/v1/mcp/keys` | api_key_management.py:59 | gp-mcp-oauth |
 | DELETE | `/v1/mcp/keys/{key_id}` | api_key_management.py:85 | gp-mcp-oauth |
 | GET | `/v1/dev/keys` | api_key_management.py:101 | gp-34 |

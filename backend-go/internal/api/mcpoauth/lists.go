@@ -2,36 +2,12 @@ package mcpoauth
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-func integrationBounds(args object) *apix.Error {
-	for _, spec := range []struct {
-		name               string
-		fallback, min, max int
-	}{{"limit", 100, 1, 1000}, {"offset", 0, 0, 1<<31 - 1}, {"max_transcript_segments", 100, -1, 1000}} {
-		n := spec.fallback
-		if raw, ok := args[spec.name].(string); ok {
-			value, err := strconv.Atoi(raw)
-			if err != nil {
-				return badNumber(spec.name, raw, "int_parsing")
-			}
-			n = value
-		}
-		if n < spec.min {
-			return badNumber(spec.name, args[spec.name], "greater_than_equal")
-		}
-		if n > spec.max {
-			return badNumber(spec.name, args[spec.name], "less_than_equal")
-		}
-		args[spec.name] = n
-	}
-	return nil
-}
 func badNumber(k string, v any, kind string) *apix.Error {
 	return apix.Invalid(apix.Issue{Type: kind, Loc: []any{"query", k}, Input: v, Msg: "Invalid integer"})
 }

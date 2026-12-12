@@ -88,13 +88,14 @@ func (s Store) Upsert(ctx context.Context, c apix.Call, m tail.Meeting, now time
 		return "", err
 	}
 	var id string
-	err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+	owner := c.Tenant()
+	err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		rows, e := tx.ScanChildren(root, docstore.GroupScan{Collection: "meetings", Fields: []string{"calendar_source"}, Limit: 1, Filters: []docstore.Filter{
 			{Field: "calendar_source", Operator: "==", Value: m.Source}, {Field: "calendar_event_id", Operator: "==", Value: m.ID}}})
 		if e != nil {
 			return e
 		}
-		id = meetingID(c.Tenant(), m)
+		id = meetingID(owner, m)
 		data := fields{"calendar_source": m.Source, "calendar_event_id": m.ID, "title": m.Title, "platform": m.Platform, "meeting_link": m.Link,
 			"start_time": m.Start.Time, "end_time": m.End.Time, "duration_minutes": int(m.End.Sub(m.Start.Time) / time.Minute), "notes": m.Notes,
 			"participants": m.Participants, "participant_sources": nil, "synced_at": now, "removed_at": nil}
@@ -103,7 +104,7 @@ func (s Store) Upsert(ctx context.Context, c apix.Call, m tail.Meeting, now time
 		} else {
 			data["created_at"] = now
 		}
-		ref, e := docstore.Doc("users", c.Tenant(), "meetings", id)
+		ref, e := docstore.Doc("users", owner, "meetings", id)
 		if e != nil {
 			return e
 		}
@@ -161,13 +162,14 @@ func (s Store) Reconcile(ctx context.Context, c apix.Call, r tail.Snapshot, now 
 	for {
 		var rows []docstore.ScanRow
 		var n int
-		err = s.Docs.Fenced(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+		owner := c.Tenant()
+		err = s.Docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 			var e error
 			rows, e = tx.ScanChildren(root, scan)
 			if e != nil {
 				return e
 			}
-			n, e = tombstone(tx, c.Tenant(), r.Source, rows, live, now)
+			n, e = tombstone(tx, owner, r.Source, rows, live, now)
 			return e
 		})
 		if err != nil {
