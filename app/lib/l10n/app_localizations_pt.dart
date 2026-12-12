@@ -10190,6 +10190,17 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Você tem $count tarefas pendentes',
+      one: 'Você tem 1 tarefa pendente',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

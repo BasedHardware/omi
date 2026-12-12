@@ -10595,6 +10595,7 @@
     "noPeopleYet": "Пакуль няма людзей",
     "deleteTasksTitle": "{count, plural, =1{Выдаліць 1 задачу?} other{Выдаліць задачы: {count}?}}",
     "tasksCountLabel": "{count, plural, =1{1 задача} other{Задач: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{У вас 1 нявыкананае заданне} other{Нявыкананыя заданні: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Дададзена 1 задача ў ваш спіс} other{Дададзена задач у ваш спіс: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Дадаць 1 задачу} other{Дадаць задачы: {count}}}",
     "sharedTasksTitle": "{name} падзяліўся(-лася) {count, plural, =1{1 задачай} other{задачамі: {count}}}",

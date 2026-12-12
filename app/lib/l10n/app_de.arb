@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Noch keine Personen",
     "deleteTasksTitle": "{count, plural, =1{1 Aufgabe löschen?} other{{count} Aufgaben löschen?}}",
     "tasksCountLabel": "{count, plural, =1{1 Aufgabe} other{{count} Aufgaben}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Du hast 1 offene Aufgabe} other{Du hast {count} offene Aufgaben}}",
     "sharedTasksAdded": "{count, plural, =1{1 Aufgabe zu deiner Liste hinzugefügt} other{{count} Aufgaben zu deiner Liste hinzugefügt}}",
     "sharedTasksAddButton": "{count, plural, =1{1 Aufgabe hinzufügen} other{{count} Aufgaben hinzufügen}}",
     "sharedTasksTitle": "{name} hat {count, plural, =1{1 Aufgabe geteilt} other{{count} Aufgaben geteilt}}",

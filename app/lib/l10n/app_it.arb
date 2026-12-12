@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Ancora nessuna persona",
     "deleteTasksTitle": "{count, plural, =1{Eliminare 1 attività?} other{Eliminare {count} attività?}}",
     "tasksCountLabel": "{count, plural, =1{1 attività} other{{count} attività}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Hai 1 attività in sospeso} other{Hai {count} attività in sospeso}}",
     "sharedTasksAdded": "{count, plural, =1{1 attività aggiunta al tuo elenco} other{{count} attività aggiunte al tuo elenco}}",
     "sharedTasksAddButton": "{count, plural, =1{Aggiungi 1 attività} other{Aggiungi {count} attività}}",
     "sharedTasksTitle": "{name} ha condiviso {count, plural, =1{1 attività} other{{count} attività}}",

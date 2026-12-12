@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Vēl nav personu",
     "deleteTasksTitle": "{count, plural, =1{Dzēst 1 uzdevumu?} other{Dzēst uzdevumus ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 uzdevums} other{Uzdevumi: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Jums ir 1 nepabeigts uzdevums} other{Nepabeigtie uzdevumi: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Jūsu sarakstam pievienots 1 uzdevums} other{Jūsu sarakstam pievienoti uzdevumi: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Pievienot 1 uzdevumu} other{Pievienot uzdevumus ({count})}}",
     "sharedTasksTitle": "{name} kopīgoja {count, plural, =1{1 uzdevumu} other{uzdevumus ({count})}}",

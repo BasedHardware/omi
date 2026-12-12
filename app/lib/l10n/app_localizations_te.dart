@@ -10226,6 +10226,17 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'మీకు పూర్తి చేయని పనులు $count ఉన్నాయి',
+      one: 'మీకు పూర్తి చేయని పని 1 ఉంది',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

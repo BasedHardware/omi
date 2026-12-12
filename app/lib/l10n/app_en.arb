@@ -12090,6 +12090,15 @@
             }
         }
     },
+    "homeUnresolvedTasks": "{count, plural, =1{You have 1 unresolved task} other{You have {count} unresolved tasks}}",
+    "@homeUnresolvedTasks": {
+        "description": "Home prompt showing the total count of open tasks",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
     "sharedTasksAdded": "{count, plural, =1{Added 1 task to your list} other{Added {count} tasks to your list}}",
     "@sharedTasksAdded": {
         "description": "Toast after accepting shared tasks",

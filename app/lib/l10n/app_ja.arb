@@ -3249,6 +3249,7 @@
     "noPeopleYet": "まだ人がいません",
     "deleteTasksTitle": "{count, plural, =1{1件のタスクを削除しますか？} other{{count}件のタスクを削除しますか？}}",
     "tasksCountLabel": "{count, plural, =1{1件のタスク} other{{count}件のタスク}}",
+    "homeUnresolvedTasks": "{count, plural, =1{未完了のタスクが1件あります} other{未完了のタスクが{count}件あります}}",
     "sharedTasksAdded": "{count, plural, =1{1件のタスクをリストに追加しました} other{{count}件のタスクをリストに追加しました}}",
     "sharedTasksAddButton": "{count, plural, =1{1件のタスクを追加} other{{count}件のタスクを追加}}",
     "sharedTasksTitle": "{name}さんが{count, plural, =1{1件のタスクを共有しました} other{{count}件のタスクを共有しました}}",

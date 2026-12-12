@@ -225,6 +225,11 @@ class ActionItemsProvider extends ChangeNotifier {
   // Group action items by completion status
   List<ActionItemWithMetadata> get incompleteItems => _actionItems.where((item) => item.completed == false).toList();
 
+  int? get unresolvedTaskCount {
+    if (!_loadedPageSetComplete || _hasMore || hasActiveFilter || _isLoading || _isFetching) return null;
+    return _actionItems.where((item) => !item.completed).length;
+  }
+
   List<ActionItemWithMetadata> get completedItems => _actionItems.where((item) => item.completed == true).toList();
 
   // New categorization with 3-day cutoff for tabs

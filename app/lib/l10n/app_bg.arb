@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Все още няма хора",
     "deleteTasksTitle": "{count, plural, =1{Изтриване на 1 задача?} other{Изтриване на {count} задачи?}}",
     "tasksCountLabel": "{count, plural, =1{1 задача} other{{count} задачи}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Имате 1 незавършена задача} other{Имате {count} незавършени задачи}}",
     "sharedTasksAdded": "{count, plural, =1{1 задача е добавена към списъка ви} other{{count} задачи са добавени към списъка ви}}",
     "sharedTasksAddButton": "{count, plural, =1{Добави 1 задача} other{Добави {count} задачи}}",
     "sharedTasksTitle": "{name} сподели {count, plural, =1{1 задача} other{{count} задачи}}",

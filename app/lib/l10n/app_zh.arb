@@ -3249,6 +3249,7 @@
     "noPeopleYet": "还没有人员",
     "deleteTasksTitle": "{count, plural, =1{删除 1 个任务？} other{删除 {count} 个任务？}}",
     "tasksCountLabel": "{count, plural, =1{1 个任务} other{{count} 个任务}}",
+    "homeUnresolvedTasks": "{count, plural, =1{你有 1 项未完成的任务} other{你有 {count} 项未完成的任务}}",
     "sharedTasksAdded": "{count, plural, =1{已将 1 个任务添加到你的列表} other{已将 {count} 个任务添加到你的列表}}",
     "sharedTasksAddButton": "{count, plural, =1{添加 1 个任务} other{添加 {count} 个任务}}",
     "sharedTasksTitle": "{name} 分享了{count, plural, =1{1 个任务} other{{count} 个任务}}",

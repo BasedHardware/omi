@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Nog geen personen",
     "deleteTasksTitle": "{count, plural, =1{1 taak verwijderen?} other{{count} taken verwijderen?}}",
     "tasksCountLabel": "{count, plural, =1{1 taak} other{{count} taken}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Je hebt 1 openstaande taak} other{Je hebt {count} openstaande taken}}",
     "sharedTasksAdded": "{count, plural, =1{1 taak aan je lijst toegevoegd} other{{count} taken aan je lijst toegevoegd}}",
     "sharedTasksAddButton": "{count, plural, =1{1 taak toevoegen} other{{count} taken toevoegen}}",
     "sharedTasksTitle": "{name} heeft {count, plural, =1{1 taak gedeeld} other{{count} taken gedeeld}}",

@@ -10185,6 +10185,17 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'तुमची $count कामे अपूर्ण आहेत',
+      one: 'तुमचे १ काम अपूर्ण आहे',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String sharedTasksAdded(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,

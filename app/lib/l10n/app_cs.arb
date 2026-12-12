@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Zatím žádné osoby",
     "deleteTasksTitle": "{count, plural, =1{Smazat 1 úkol?} other{Smazat úkoly ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 úkol} other{Úkolů: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Máte 1 nedokončený úkol} other{Nedokončené úkoly: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Do seznamu přibyl 1 úkol} other{Do seznamu přibyly úkoly: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Přidat 1 úkol} other{Přidat úkoly ({count})}}",
     "sharedTasksTitle": "{name} sdílí {count, plural, =1{1 úkol} other{úkoly ({count})}}",

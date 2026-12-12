@@ -3249,6 +3249,7 @@
     "noPeopleYet": "Ei vielä henkilöitä",
     "deleteTasksTitle": "{count, plural, =1{Poistetaanko 1 tehtävä?} other{Poistetaanko {count} tehtävää?}}",
     "tasksCountLabel": "{count, plural, =1{1 tehtävä} other{{count} tehtävää}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Sinulla on 1 keskeneräinen tehtävä} other{Sinulla on {count} keskeneräistä tehtävää}}",
     "sharedTasksAdded": "{count, plural, =1{Luetteloosi lisättiin 1 tehtävä} other{Luetteloosi lisättiin {count} tehtävää}}",
     "sharedTasksAddButton": "{count, plural, =1{Lisää 1 tehtävä} other{Lisää {count} tehtävää}}",
     "sharedTasksTitle": "{name} jakoi {count, plural, =1{1 tehtävän} other{{count} tehtävää}}",

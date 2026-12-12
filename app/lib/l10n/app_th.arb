@@ -3249,6 +3249,7 @@
     "noPeopleYet": "ยังไม่มีบุคคล",
     "deleteTasksTitle": "{count, plural, =1{ลบงาน 1 รายการ?} other{ลบงาน {count} รายการ?}}",
     "tasksCountLabel": "{count, plural, =1{งาน 1 รายการ} other{งาน {count} รายการ}}",
+    "homeUnresolvedTasks": "{count, plural, =1{คุณมีงานที่ยังไม่เสร็จ 1 งาน} other{คุณมีงานที่ยังไม่เสร็จ {count} งาน}}",
     "sharedTasksAdded": "{count, plural, =1{เพิ่มงาน 1 รายการในรายการของคุณแล้ว} other{เพิ่มงาน {count} รายการในรายการของคุณแล้ว}}",
     "sharedTasksAddButton": "{count, plural, =1{เพิ่มงาน 1 รายการ} other{เพิ่มงาน {count} รายการ}}",
     "sharedTasksTitle": "{name} แชร์{count, plural, =1{งาน 1 รายการ} other{งาน {count} รายการ}}",

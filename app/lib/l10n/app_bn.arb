@@ -10595,6 +10595,7 @@
     "noPeopleYet": "এখনও কোনো ব্যক্তি নেই",
     "deleteTasksTitle": "{count, plural, =1{১টি কাজ মুছবেন?} other{{count}টি কাজ মুছবেন?}}",
     "tasksCountLabel": "{count, plural, =1{১টি কাজ} other{{count}টি কাজ}}",
+    "homeUnresolvedTasks": "{count, plural, =1{আপনার ১টি অসমাপ্ত কাজ আছে} other{আপনার {count}টি অসমাপ্ত কাজ আছে}}",
     "sharedTasksAdded": "{count, plural, =1{আপনার তালিকায় ১টি কাজ যোগ হয়েছে} other{আপনার তালিকায় {count}টি কাজ যোগ হয়েছে}}",
     "sharedTasksAddButton": "{count, plural, =1{১টি কাজ যোগ করুন} other{{count}টি কাজ যোগ করুন}}",
     "sharedTasksTitle": "{name} {count, plural, =1{১টি কাজ শেয়ার করেছেন} other{{count}টি কাজ শেয়ার করেছেন}}",

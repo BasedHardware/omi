@@ -453,6 +453,7 @@ class DeviceHealthTelemetry {
       'day':
           '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}',
       'connected_time_fraction': (connectedMs / (end - start)).clamp(0, 1),
+      'connected_hours': connectedMs.clamp(0, end - start) / Duration.millisecondsPerHour,
       'disconnects_by_reason': reasons,
       'reconnect_latency_buckets': reconnectBuckets,
       'rssi_at_disconnect_buckets': rssiBuckets,

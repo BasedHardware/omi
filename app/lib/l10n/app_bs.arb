@@ -10595,6 +10595,7 @@
     "noPeopleYet": "Još nema osoba",
     "deleteTasksTitle": "{count, plural, =1{Izbrisati 1 zadatak?} other{Izbrisati zadatke ({count})?}}",
     "tasksCountLabel": "{count, plural, =1{1 zadatak} other{Zadataka: {count}}}",
+    "homeUnresolvedTasks": "{count, plural, =1{Imate 1 nezavršen zadatak} other{Nezavršeni zadaci: {count}}}",
     "sharedTasksAdded": "{count, plural, =1{Dodan je 1 zadatak na vašu listu} other{Dodano zadataka na vašu listu: {count}}}",
     "sharedTasksAddButton": "{count, plural, =1{Dodaj 1 zadatak} other{Dodaj zadatke ({count})}}",
     "sharedTasksTitle": "{name} je podijelio/la {count, plural, =1{1 zadatak} other{zadatke ({count})}}",

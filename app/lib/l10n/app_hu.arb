@@ -3345,6 +3345,7 @@
     "noPeopleYet": "Még nincsenek személyek",
     "deleteTasksTitle": "{count, plural, =1{Törölsz 1 feladatot?} other{Törölsz {count} feladatot?}}",
     "tasksCountLabel": "{count, plural, =1{1 feladat} other{{count} feladat}}",
+    "homeUnresolvedTasks": "{count, plural, =1{1 elintézetlen feladatod van} other{{count} elintézetlen feladatod van}}",
     "sharedTasksAdded": "{count, plural, =1{1 feladat hozzáadva a listádhoz} other{{count} feladat hozzáadva a listádhoz}}",
     "sharedTasksAddButton": "{count, plural, =1{1 feladat hozzáadása} other{{count} feladat hozzáadása}}",
     "sharedTasksTitle": "{name} megosztott {count, plural, =1{1 feladatot} other{{count} feladatot}}",
