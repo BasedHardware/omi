@@ -66,6 +66,7 @@ func SliceBUnit(deletes ContentDeleter, webhooks DeveloperWebhooks) apix.Unit {
 	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
 	body := developer
 	body.MaxBodyBytes = 512 << 10
+	body.JSONBody = true
 
 	const root = "/v1/users"
 	const webhook = root + "/developer/webhook/{wtype}"

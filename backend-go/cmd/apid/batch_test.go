@@ -300,6 +300,7 @@ func TestCombinedHTTP(t *testing.T) {
 			}
 			apidRequest(t, client, "GET", base+"/v1/calendar/onboarding/status", admin+uid, readStatus)
 			if mode == "all" {
+				checkActionItemAdmission(t, client, base)
 				metrics := apidRequest(t, client, "GET", "http://"+ops.String()+"/metrics", "", 200)
 				if !bytes.Contains(metrics, []byte("apid_emulator_activity_total 1\n")) {
 					t.Fatal("expected one activity admission")
@@ -307,5 +308,24 @@ func TestCombinedHTTP(t *testing.T) {
 			}
 			apidRequest(t, client, "POST", base+"/v1/candidates/example/reject", "", want)
 		})
+	}
+}
+
+func checkActionItemAdmission(t *testing.T, client *http.Client, base string) {
+	t.Helper()
+	for body, want := range map[string]int{"{": 422, "{}": 401} {
+		req, err := http.NewRequestWithContext(t.Context(), "POST", base+"/v1/action-items", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("unauthenticated create with %q: got %d, want %d", body, resp.StatusCode, want)
+		}
 	}
 }

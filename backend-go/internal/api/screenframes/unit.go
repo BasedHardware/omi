@@ -37,6 +37,7 @@ func Unit(ports Ports) apix.Unit {
 		route(apix.EffectMutation, "DELETE", "/v1/conversations/{conversation_id}/screenshots", apix.BodyNone, "", 0, apix.DomainConversations, apix.Typed(decodeDelete, s.deleteFrames, body)),
 		route(apix.EffectMutation, "PATCH", "/v1/conversations/{conversation_id}/screenshot-sharing", 1024, "", 0, apix.DomainConversations, apix.Typed(decodeSharing, s.share, body)),
 	}
+	routes[7].Policy.JSONBody = false // Multipart upload.
 	routes[7].Policy.Headers = []string{"Content-Type"}
 	// Python refreshes the derived owner hint after Firestore discovery.
 	shared := route(apix.EffectReadWithCache, "GET", "/v1/conversations/{conversation_id}/shared/screenshots", apix.BodyNone, "", 0, apix.DomainConversations,
@@ -55,7 +56,7 @@ func Reasons() []apix.Reason {
 func route(effect apix.Effect, method, path string, size int64, rate string, maxRequests int, domain apix.DataDomain, handle apix.HandlerFunc) apix.Route {
 	policy := apix.Policy{Effect: effect,
 		Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
-		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: size,
+		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: size, JSONBody: size != apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: domain,
 	}
 	if rate != "" {

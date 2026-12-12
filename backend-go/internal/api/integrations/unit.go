@@ -59,7 +59,7 @@ func appPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
 		Effect:   apix.EffectPureRead,
 		Auth:     []apix.AuthClass{apix.AuthDevAPIKey},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Surface: apix.SurfaceDeveloperAPI, DataDomain: domain,
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceDeveloperAPI, DataDomain: domain,
 	}
 }
 

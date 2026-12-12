@@ -86,7 +86,7 @@ func user(maxBody int64, headers ...string) apix.Policy {
 	return apix.Policy{Effect: apix.EffectMutation,
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems,
 		Headers: headers,
 	}
 }

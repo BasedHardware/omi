@@ -105,6 +105,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 	people.Effect = apix.EffectReadWithCache
 	body := query
 	body.MaxBodyBytes = 512 << 10
+	body.JSONBody = true
 	usage := body
 	usage.RateLimit = apix.RateLimit{Name: "users:desktop_usage_daily", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageAllow}
 	chat := query

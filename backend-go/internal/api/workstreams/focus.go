@@ -129,7 +129,7 @@ func readPolicy() apix.Policy {
 
 func focusPolicy(bytes int64) apix.Policy {
 	return apix.Policy{Effect: apix.EffectMutation, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
-		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: bytes, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile}
+		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: bytes, JSONBody: bytes != apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile}
 }
 
 func jsonResponse[T any](body T) apix.Output { return apix.Output{Body: body} }
