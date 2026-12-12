@@ -233,7 +233,7 @@ func (s *Server) facts(r Route) rules.RouteFacts {
 func routeProblems(route Route, facts rules.RouteFacts) []string {
 	prefix := route.Method + " " + route.Pattern + ": "
 	var problems []string
-	if !route.Policy.Effect.valid() {
+	if !route.Policy.Effect.Valid() {
 		problems = append(problems, prefix+"invalid Policy.Effect")
 	}
 	if route.Policy.BYOK != BYOKValidate && route.Policy.BYOK != BYOKRecovery {

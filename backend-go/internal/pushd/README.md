@@ -22,22 +22,31 @@ functions, so these tests compare against Python's own output.
 | Rule | Test |
 | --- | --- |
 | Only opcodes 100–105 parse. Audio needs 12 bytes. JSON payloads must be UTF-8 objects. Field types follow the Python checks, including `None` handling and list element types. | `TestParseFrameRejectsWhatPythonRejects`, `TestParseFrameDecodesEveryInboundOpcode` |
-| Opcode 104 validates every field before it looks at `conversation_id`. Falsy `byok_keys` means no keys. Integers refuse booleans and floats. A close control needs a 1–64 rune request id, a known phase and a watermark in `[0, 2^63)`. | `TestProcessFrameValidatesLikePython` |
+| Opcode 104 validates control and job field types before ignoring an empty conversation ID. Only the presence of BYOK keys is counted. A close control needs a 1–64 rune request id, a known phase and a watermark in `[0, 2^63)`. | `TestProcessFrameValidatesLikePython` |
 | Outbound frames are byte-identical to Python's `json.dumps` output (`, `/`: ` separators, ASCII escapes). | `TestOutboundFramesMatchPythonBytes` |
 | A missing `uid` or a non-integer parameter is refused before the upgrade. After accept, the checks run in Python's order: sample rate, custody version, timeline version (then the `202` ack), then drain (`1001`). | `TestParamsAndAdmissionFollowFastAPIAndPythonOrder` |
 | A transcript routes by its own `memory_id`, falling back to the session's conversation, and never rebinds the session (#6952). The transcript queue keeps 50 items and drops the oldest. | `TestTranscriptsRouteByOwnMemoryIDWithoutRebindingAndDropOldest` |
 | Optional audio batches at `optional_flush_bytes`: 4 s for apps, and the webhook interval capped at 2 MiB. Apps queue before the webhook. The 8 MiB budget and the 20-item queue evict the oldest item and never block or close capture. | `TestOptionalAudioBatchesAtPythonThresholdsAndNeverBlocksCapture`, `TestOptionalAudioDropsNewBytesOnlyWhenNothingIsQueued` |
 | A user with no audio app and no audio webhook buffers nothing. Private-cloud audio returns `ActCustody`, which marks the unported capability. | `TestUsersWithoutAudioConsumersBufferNothing` |
 | Audio-timeline v2 ignores an exact replay, trims an overlap to its new tail at an even byte offset, and resets continuity at each conversation boundary. | `TestTimelineV2IgnoresReplaysAndTrimsOverlapToTheNewTail` |
-| Opcode 104 with a conversation id starts a process-scoped finalization. A close control is answered `unsupported` at watermark 0, as Python does with no close protocol. | `TestProcessStartsFinalizationOrAnswersCloseControlUnsupported` |
+| Opcode 104 signals close for external and legacy requests. External notices are silent. A legacy request gets a Python-formatted 201, and a close control still answers `unsupported` at watermark 0. | `TestProcessSignalsCloseOrAnswersCloseControlUnsupported`, `TestLegacyFinalizationReplyMatchesPython` |
 | Speaker-sample requests wait 120 s, except at shutdown, when all of them run. | `TestSpeakerSamplesWaitTheMinimumAgeUnlessShuttingDown` |
 | A session's outcome is `success` for 1000/1001, `failure` for 1011 or an application failure, and otherwise `cancelled`. | `TestSessionOutcomeClassifiesCloseCodes` |
 | The `203` custody ACK is byte-identical to `audio_custody_ack_frame`, including `None` fields, non-ASCII escapes and `repr` floats; NaN is refused like `allow_nan=False`. | `TestAudioCustodyAckIsByteIdenticalToPython` |
 | Floats print as Python's `repr`, and the hour bucket uses CPython's float floor division. | `TestFloatReprAndFloorDivisionMatchPython` |
 | A window's name (`{conversation or unlinked}/{start // 3600}/0/{root}/{first sequence}`), capture metadata, provenance metadata and sorted compact manifest match `commit_pcm_window` and `provenance`. pushd keeps PCM16 and never transcodes to FLAC, which Python also skips whenever its optional encoder is off or busy. | `TestCustodyNameCaptureManifestAndProvenanceMatchPython` |
 | An empty, odd-length or frameless window, an odd PCM run, and a conversation id or root that could leave its object prefix are refused before any write. | `TestCustodyWindowRefusesWhatPythonRefusesAndPathEscapes` |
+| A custody window flushes after the run that reaches 60 s of audio (`sample_rate * 2 * 60` bytes), and before a run that changes the conversation or carries a discontinuity. The run that reaches the threshold stays in the closed window, as the pusher's unframed flush does. | `TestWindowBufferPythonBoundaries` |
+| The frame table caps a window at 4096 checkpoints: the run after the cap starts a new window with sequence preserved. | `TestWindowBufferBoundsTinyRuns` |
+| The open window plus the run being appended is bounded by 20 MiB. A run that would cross the bound, a NaN/Inf start, or an odd PCM run is refused and leaves the open window untouched. | `TestWindowBufferTransferAndValidation` |
 
 Known differences from Python, all at the edges of the contract: JSON `NaN`/`Infinity` and
 integers outside `int64` are rejected (Python accepts them), and the overlap of a v2 replay
 is trimmed without the custody-buffer conflict check, which needs custody state pushd does
 not hold. That check only adds a metric and a log line.
+
+The 60 s cut runs after the whole run, matching the pusher's unframed flush
+(`pusher.py:2050`). The framed v2 path pre-flushes a run that would cross the threshold
+(`pusher.py:2013-2024`), so a custody window can differ from framed Python by one run and
+exceed 60 s by that run's audio. C3 must decide which path it follows and C5 must compare
+like for like; see the change note `2026-12-11-custody-window-buffer`.

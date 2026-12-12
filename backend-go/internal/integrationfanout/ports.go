@@ -97,10 +97,10 @@ type Sender interface {
 	Send(ctx context.Context, g queue.Guarded, d Delivery) (Result, error)
 }
 
-// Receipts stores terminal dispositions. Read checks the authoritative owner
-// deletion marker, including when ids is empty.
+// Receipts stores terminal dispositions. Read includes all pending receipts for the
+// revision, even with no eligible ids. A zero event checks only the owner fence.
 type Receipts interface {
-	Read(ctx context.Context, g queue.Guarded, ids []Receipt) (map[Receipt]Settlement, error)
+	Read(ctx context.Context, g queue.Guarded, event Event, ids []Receipt) (map[Receipt]Settlement, error)
 	Record(ctx context.Context, g queue.Guarded, attempt Attempt) error
 	// Bookkeep consumes one fresh or recovered attempt idempotently.
 	Bookkeep(ctx context.Context, g queue.Guarded, attempt Attempt) error

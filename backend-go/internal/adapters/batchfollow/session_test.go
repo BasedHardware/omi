@@ -12,7 +12,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -25,7 +25,7 @@ func TestSessionSummaryEnqueuesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	outbox := SessionOutbox{Docs: db.Store}
-	a := queue.AdmittingForTest(t, owner)
+	a := queuetest.Admitting(t, owner)
 	now := time.Unix(900, 0).UTC()
 	for i := range 2 {
 		if got, err := outbox.EnqueueSession(ctx, a, row, now.Add(time.Duration(i)*time.Minute)); err != nil || got != session.SummaryUnconfigured {
@@ -46,7 +46,7 @@ func TestSummaryDispatchRequiresConfirmedWake(t *testing.T) {
 	db := docstoretest.Open(t)
 	ctx := t.Context()
 	row := session.Session{UID: "dispatch", ID: "sid", ConversationID: "cid"}
-	a := queue.AdmittingForTest(t, row.UID)
+	a := queuetest.Admitting(t, row.UID)
 	if _, err := db.Raw.Doc("users/dispatch/conversations/cid").Set(ctx, document{"language": "en"}); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestReopenedSummaryClearsExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	outbox := SessionOutbox{Docs: db.Store}
-	if got, err := outbox.EnqueueSession(ctx, queue.AdmittingForTest(t, row.UID), row, now); err != nil || got != session.SummaryUnconfigured {
+	if got, err := outbox.EnqueueSession(ctx, queuetest.Admitting(t, row.UID), row, now); err != nil || got != session.SummaryUnconfigured {
 		t.Fatalf("unconfigured: %v %v", got, err)
 	}
 	snap, err := ref.Get(ctx)
@@ -160,7 +160,7 @@ func TestSummaryReopensPythonSettlement(t *testing.T) {
 	const handler = "https://example.org/v2/sync-jobs/run"
 	out := SessionOutbox{Docs: db.Store, Tasks: &NamedTasks{Client: client, Project: "test", Location: "region"}}
 	out.Policy.Default = Dispatch{Queue: "queue", Handler: handler, Audience: handler, InvokerSA: "tasks@example.org"}
-	got, err := out.EnqueueSession(ctx, queue.AdmittingForTest(t, row.UID), row, now)
+	got, err := out.EnqueueSession(ctx, queuetest.Admitting(t, row.UID), row, now)
 	if err != nil || got != session.SummaryAccepted || calls.Load() != 1 {
 		t.Fatalf("dispatch: %v calls=%d err=%v", got, calls.Load(), err)
 	}

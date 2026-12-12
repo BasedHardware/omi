@@ -9,7 +9,7 @@ A Go server for the listen→pusher WebSocket, meant to replace Python `prod-omi
 port uses its `shadow` adapter, which returns fixed settings and accepts every dispatch
 without egress, unless its production adapter is selected (`adapters.go`). `PUSHD_MODE=serve`
 refuses to start while any port has no production adapter, naming each one, the same way
-Python's `_validate_static_capabilities` refuses a revision that cannot finalize.
+Python's `_validate_static_capabilities` checks the capabilities of a serving revision.
 
 | Port | Production adapter | Selected by |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Python's `_validate_static_capabilities` refuses a revision that cannot finalize
 | `transcriptSink` `transcript_webhook`, `audioSink` `audio_webhook` | [`devwebhook`](../../internal/adapters/devwebhook/README.md): the developer realtime transcript and audio-bytes webhooks, with Python's retries, breaker, Redis health, auto-disable and dead letters. | `PUSHD_DEV_WEBHOOKS=live`, accepted only with `PUSHD_MODE=serve` and live settings: in shadow mode it would deliver twice beside Python |
 | `devwebhook.Notifier` | [`pushdfcm`](../../internal/adapters/pushdfcm/README.md): Python's `send_notification`, with firebase_admin's message, retries and token cleanup. Under `PUSHD_FCM=shadow` notifications are counted and not sent. | `PUSHD_FCM=live`, accepted only with live developer webhooks (its only caller); FCM project is `FIRESTORE_PROJECT` |
 | `custodian` (opcode `203` windows) | [`pushdcustody`](../../internal/adapters/pushdcustody/README.md): the GCS window writer, behind the [`pushdowner`](../../internal/adapters/pushdowner/README.md) account-deletion and legal-hold fence. The settings read then goes through `pushdowner` first, so a deleting owner is closed 1008, and takes `private_cloud_sync_enabled` and `data_protection_level` from that fenced read. The session does not drive the writer yet (item 6 below), so custody stays in the serve refusal. | `PUSHD_CUSTODY=live` with `BUCKET_PRIVATE_CLOUD_SYNC` and a 32-byte `ENCRYPTION_SECRET`, accepted only with `PUSHD_MODE=serve` and live settings: a shadow pod never writes audio |
-| `transcriptSink` `realtime_integrations`, `audioSink` `audio_app`, `finalizer`, `speakerLearner` | none yet: shadow only | |
+| `transcriptSink` `realtime_integrations`, `audioSink` `audio_app`, `speakerLearner` | none yet: shadow only | |
 
 ## What runs today
 
@@ -25,10 +25,10 @@ Python's `_validate_static_capabilities` refuses a revision that cannot finalize
 | --- | --- | --- |
 | Admission | A bad query gets 403 before the upgrade. A bad sample rate, custody version or timeline version gets 1008 after accept. v2 gets the `202` ack first. A draining pod acks, then closes 1001. Over `PUSHD_MAX_SESSIONS` closes 1013. A settings read failure closes 1011. | `TestListenRefusesBadQueryBeforeUpgradeAndClosesAfterAcceptLikePython`, `TestListenRefusesOverCapacityWith1013`, `TestSettingsFailureClosesWith1011` |
 | Dispatch | Transcripts flush every 1 s, in order, to realtime integrations and the transcript webhook concurrently. Optional audio wakes its consumer at once. Speaker samples age 120 s. After the peer closes, the queues keep draining. | `TestFramesReachEverySinkAndQueuesDrainAfterPeerClose` |
-| Replies | A close control answers `206 unsupported`. A finalization runs at process scope and may answer `201`. | `TestCloseControlAnswersAndFinalizationRepliesWith201` |
+| Replies | A close control answers `206 unsupported`. An external close notice sends no reply. A legacy finalization request answers `201`. | `TestDelayedPlatform104RepliesJobQueuedAndTouchesNothing` |
 | Failure closes | An invalid frame or a text frame closes 1003. A frame over `PUSHD_MAX_FRAME_BYTES` closes 1009. No frame for `PUSHD_RECEIVE_TIMEOUT` (300 s) closes 1011. | `TestInvalidFrameClosesWith1003`, `TestOversizedFrameClosesWith1009`, `TestSilentUpstreamClosesWith1011AfterReceiveTimeout` |
 | Backpressure | A stuck audio consumer evicts the oldest optional audio. Capture keeps reading, and the drain is bounded by `PUSHD_DRAIN_TIMEOUT` plus 5 s. | `TestSlowAudioConsumerNeverStallsCaptureAndDrainIsBounded` |
-| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, drains their queues and waits up to `PUSHD_FINALIZE_TIMEOUT` for finalizations. | `TestShutdownRefusesNewSocketsClosesOpenOnes1012AndWaitsForFinalization`, `TestShutdownReportsAStuckFinalization`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains` |
+| Drain | `/ready` turns 503 on drain. `/__internal/drain` accepts only loopback peers; `pushd drain` (the preStop hook) calls it. SIGTERM closes open sockets 1012 (uvicorn's restart code) after `PUSHD_SHUTDOWN_GRACE`, and drains their queues. | `TestShutdownClosesOpenSocketsWith1012`, `TestHealthReadyAndLoopbackOnlyDrain`, `TestRunServesUntilSignalThenDrains` |
 | Memory | 300 live sockets with audio flowing stay under 256 KiB of heap each, measured with the server and client in one process. | `TestHundredsOfSessionsFitTheMemoryBudget` |
 | Config | Defaults to shadow mode with fixed settings. Bad values fail at startup. Live settings need Redis and a Firestore project, and refuse a production database outside `based-hardware`. | `TestConfigDefaultsToShadowAndRefusesServeWithoutAdapters`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase` |
 | Serve gate | `PUSHD_MODE=serve` needs live settings, live developer webhooks, live FCM and live custody, and is refused while any port lacks a production adapter; the refusal names each. Live webhooks and live custody are refused in shadow mode; live custody needs its bucket and key. | `TestServeIsRefusedUntilEveryPortHasAProductionAdapter`, `TestLiveSettingsNeedTheirStoresAndRefuseAStrayProductionDatabase`, `TestLiveCustodyNeedsServeLiveSettingsABucketAndAKey` |
@@ -43,13 +43,26 @@ Metrics are served at `/metrics`. Python's names are in parentheses:
 `omi_pushd_queue_drops_total` and `omi_pushd_queue_dropped_bytes_total` (same `queue`
 labels), `omi_pushd_sessions_total{outcome,reason}`, `omi_pushd_frames_total{opcode}`,
 `omi_pushd_dispatch_total{sink,result}`, `omi_pushd_unported_sessions_total{capability}` and
-`omi_pushd_finalizations_inflight`. Logs are JSON with closed causes. They never carry uids,
+`omi_pushd_finalization_requests_total{route,byok}`. Logs are JSON with closed causes. They never carry uids,
 conversation ids or remote text.
 
 Deliberate differences from Python: a protocol error closes the socket at once, where
 Python leaves it open until the 30 s drain ends. A text frame closes 1003, where Python
 closes 1011. permessage-deflate is declined, and listen's `websockets` client falls back to
 uncompressed frames.
+
+## Replay the HTTP routes
+
+From `backend-go/`, run `../backend/.venv/bin/python -B tools/replay/pusher.py`
+after backend setup and with the Go modules cached. Add `--python-only` to inspect
+the reference trace. Both runs include a deliberate retry-state mismatch to
+check that the comparison detects it.
+
+The [ordered requests](testdata/routes.json) exercise readiness, rejected and
+repeated drains, and liveness. The runner compares HTTP status, JSON body and
+drain state after each request. It loads just the Python route definitions
+with an isolated readiness gate, and calls Go's router with `httptest`.
+This covers neither service startup and middleware nor WebSocket delivery.
 
 ## Before `serve` can exist
 
@@ -74,13 +87,11 @@ delivery adapters below.
    graduated warn/disable actions, `record_app_usage`, `add_app_message` and the
    `proactive_message:listen` publish, and proactive notifications, which call an LLM,
    embeddings and the vector index. This is the second-largest piece after custody.
-4. **Finalization** (`finalizer`): not started. Python's `process_conversation_task` is not
-   an enqueue: it claims the Firestore finalization job (`claim_finalization_job`, keyed by
-   `finalization_job_id`/`dispatch_generation`), runs `finalize_persisted_conversation`
-   inline (LLM processing, BYOK keys), then marks the job completed, retryable or
-   dead-lettered and answers `201`. pushd should hand the claimed job to the Go finalization
-   owner (`internal/finalization`, run by `cmd/workerd`) rather than port the pipeline; that
-   handoff, its result protocol and a DESIGN note for the job-state writes come first.
+4. **Finalization** (opcode `104`): Python retains the live-capture job. pushd
+   counts external close notices. Unexpected legacy requests get Python's
+   `job_queued` response (or `durable_job_required` when coordinates are missing).
+   Custody owns applying the recording-close action once private-cloud sessions
+   are admitted. See the [rollout and rollback order](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-11-pushd-external-finalization.md).
 5. **Speaker learning** (`speakerLearner`): not started. `run_authorized_person_learning`
    reads conversation audio and calls the speaker-embedding service; it belongs with the
    same owner as finalization.
@@ -102,7 +113,7 @@ delivery adapters below.
 7. **Deploy**: done for the shadow steps. The workerd image carries `/pushd`; the chart is
    [`deploy/pushd`](../../deploy/pushd/README.md) (off by default; enabled, zero replicas, no
    Service, shadow mode, PodMonitoring on `/metrics`, preStop `/pushd drain`). Not done: the
-   release workflow entry that installs it, and the listen-side mirror and route.
+   release workflow entry that installs it, and the listen-side mirror and activation of the gated route.
 
 ## DESIGN: developer webhook delivery (`devwebhook`)
 

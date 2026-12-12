@@ -27,6 +27,23 @@ no-data semantics lives in [`expected-targets.prod.yaml`](./expected-targets.pro
   (Parakeet main/LID and the two Cloud Run exporters), a silently deleted release
   is not detected while another release remains healthy. Whole-job absence takes
   roughly 35m to fire, including Prometheus staleness and the 30m pending period.
+- `omi-scrape-backend-integration` (SCA-8627) covers the opposite gap for Cloud
+  Run: the project-wide `max(up)` canary in
+  [`alerts/datasource-health.json`](./alerts/datasource-health.json) stays green
+  while another service is still scraped, so a total Integration namespace outage
+  in the GMP job `omi-cloud-run-application-metrics` is invisible to it. The rule
+  is scoped to `namespace="backend-integration"` and asks Cloud Monitoring for
+  `run.googleapis.com/container/instance_count{service_name="backend-integration"}`
+  as its expectation, so it fires only while Integration is expected to run. It is
+  deliberately faster than the 30m job rules: a 5m absence window plus a 5m pending
+  period fires about 11m after the last sample, and its rule-specific 1m group wait
+  (instead of the 5m warning default) keeps the first routed notification inside the
+  15-minute budget. No instances (scale to zero, a
+  disabled or deleted service) leave that independent query empty or zero and read
+  as NoData, so the rule stays quiet. See
+  [`alerts/scrape-health.json`](./alerts/scrape-health.json) and its replay in
+  `backend/tests/unit/test_gmp_integration_scrape_absence.py`. Roll back by
+  reverting the one rule in both exports and reprovisioning.
 - Managed GKE control-plane exclusions (`kubeProxy` / `kubeScheduler` /
   `kubeControllerManager`) are documented here and owned by #9138 / PR #11093 —
   do not page `TargetDown` for those endpoints.

@@ -1,0 +1,53 @@
+package main
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+)
+
+func TestDumpRoutes(t *testing.T) {
+	for _, key := range []string{"FIRESTORE_PROJECT", "FIRESTORE_EMULATOR_HOST", "APID_FIREBASE_JWKS_FILE"} {
+		t.Setenv(key, "")
+	}
+	var builds int
+	full := sample("write", ModeFull, apix.EffectMutation, &builds)
+	cached := full.Declaration.Routes[0]
+	cached.Pattern = "/cache"
+	cached.Policy.Effect = apix.EffectReadWithCache
+	pure := cached
+	pure.Method = "POST"
+	pure.Policy.Effect = apix.EffectPureRead
+	full.Declaration.Routes = append(full.Declaration.Routes, pure, cached)
+	reg := registry{full, sample("read", ModeReadOnly, apix.EffectPureRead, &builds)}
+	const read = `{"unit":"read","method":"GET","path":"/sample/read","effect":"pure_read","mountable_in_mode":true}`
+	const blocked = `{"unit":"write","method":"GET","path":"/cache","effect":"read_with_cache","mountable_in_mode":false},{"unit":"write","method":"GET","path":"/sample/write","effect":"mutation","mountable_in_mode":false},{"unit":"write","method":"POST","path":"/cache","effect":"pure_read","mountable_in_mode":false}`
+	const all = `{"unit":"write","method":"GET","path":"/cache","effect":"read_with_cache","mountable_in_mode":true},{"unit":"write","method":"GET","path":"/sample/write","effect":"mutation","mountable_in_mode":true},{"unit":"write","method":"POST","path":"/cache","effect":"pure_read","mountable_in_mode":true}`
+	for _, tc := range []struct {
+		reg  registry
+		args []string
+		want string
+	}{
+		{nil, []string{"--dump-routes"}, ""},
+		{registry{sample("legacy", ModeFull, apix.EffectUnclassified, &builds)}, []string{"--dump-routes", "--mode=all"}, `{"unit":"legacy","method":"GET","path":"/sample/legacy","effect":"unclassified","mountable_in_mode":true}`},
+		{reg, []string{"--dump-routes"}, read + "," + blocked},
+		{reg, []string{"--mode=read-only", "--allowlist=read,write", "--dump-routes"}, read + "," + blocked},
+		{reg, []string{"--dump-routes", "--mode=all", "--allowlist=write"}, all},
+		{reg, []string{"--dump-routes", "--allowlist=read"}, read},
+	} {
+		var out bytes.Buffer
+		if err := run(t.Context(), tc.args, &out, tc.reg); err != nil || out.String() != "["+tc.want+"]\n" {
+			t.Errorf("%v: %v output %q", tc.args, err, out.String())
+		}
+	}
+	for _, arg := range []string{"--allowlist=read,read", "--allowlist=*", "--allowlist=unknown", "--allowlist=", "--listen=127.0.0.1:0", "--mode=other", "--dump-routes"} {
+		var out bytes.Buffer
+		if err := run(t.Context(), []string{"--dump-routes", arg}, &out, reg); err == nil || out.Len() != 0 {
+			t.Errorf("accepted %s", arg)
+		}
+	}
+	if builds != 0 {
+		t.Fatalf("dump constructed %d units", builds)
+	}
+}

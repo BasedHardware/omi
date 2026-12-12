@@ -329,7 +329,8 @@ type DeliveryBudget struct {
 }
 
 // Integrations sends each eligible target under the current guard using the
-// revision key. On the final attempt a transient delivery is reported as dropped.
+// revision key. Empty targets recover pending bookkeeping without sending.
+// On the final attempt a transient delivery is reported as dropped.
 type Integrations interface {
 	Deliver(ctx context.Context, g queue.Guarded, event IntegrationEvent, targets []Target, budget DeliveryBudget) (bool, error)
 }

@@ -62,7 +62,9 @@ The missing branch requires both of these signals from Integration.
 Each missing loop contributes 1801 to the existing >1800 threshold, preserving its `loop` label
 and five-minute pending period. This value flags absence and does not measure elapsed time.
 Check the revision, scrape and `event=scan_loop_pass` logs before restarting a driver. A loss of
-the entire supervisor or scrape, including the independent signals, needs platform monitoring.
+the entire supervisor or scrape, including the independent signals, is covered by
+`omi-scrape-backend-integration` (SCA-8627): a whole-namespace scrape outage is separate from a
+missing pass, and this rule cannot see it.
 Do not infer a schedule from imports or from past activity. The overflow pump can skip a scan
 when disabled or out of slots, and optional workers and Scheduler jobs have separate controls.
 The pump page still requires waiting work and spare capacity. Remove a loop from the query

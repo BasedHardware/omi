@@ -10,6 +10,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -607,6 +608,107 @@ def _assert_batch_reconnect_contention(client: Any, uid: str) -> None:
     print('PASS: mobile batch competing claims, reconnect ABA and late producer bounds are fenced')
 
 
+def _new_pushd_finalization_job(client: Any, uid: str, *, byok: bool = False):
+    cid = f'pushd-finalization-{uuid.uuid4().hex}'
+    _seed_empty_live_conversation(client, uid, cid)
+    assert conversations_db.store_conversation_photos(
+        uid,
+        cid,
+        [ConversationPhoto(id='photo', base64='aGVsbG8=', description='synthetic finalization fixture')],
+        firestore_client=client,
+    )
+    with patch.dict(os.environ, {'LISTEN_FINALIZATION_DISPATCH_MODE': 'inline'}):
+        intent = lifecycle_service.request_finalization(
+            uid, cid, has_byok_keys=byok, listen_local_byok=byok, firestore_client=client
+        )
+    assert intent['route'] == ('listen_local' if byok else 'pusher'), intent
+    ref = client.collection(finalization_jobs_db.FINALIZATION_JOBS_COLLECTION).document(intent['job_id'])
+    return cid, ref, intent['dispatch_generation']
+
+
+def _assert_pushd_legacy_104_claims_and_replay(client: Any, uid: str) -> None:
+    jobs = finalization_jobs_db
+    cid, ref, generation = _new_pushd_finalization_job(client, uid)
+    ready = threading.Barrier(2)
+
+    def claim_and_finish(*, inline: bool) -> tuple[str, bool]:
+        # Pre-P0 Python ignores the route discriminator and supplies the same
+        # job coordinates as backend-sync. Exercise their real transaction race.
+        ready.wait(timeout=10)
+        claim = jobs.claim_finalization_job(
+            ref.id,
+            generation,
+            expected_uid=uid if inline else None,
+            expected_conversation_id=cid if inline else None,
+            count_worker_claim=not inline,
+            firestore_client=client,
+        )
+        if claim['status'] != 'claimed':
+            return claim['status'], False
+        epoch = claim['lease_epoch']
+        assert epoch is not None
+        # Simulate a successful integration delivery on the winning job.
+        assert jobs.mark_finalization_fanout_completed(ref.id, generation, epoch, firestore_client=client)
+        terminal = jobs.mark_finalization_completed(ref.id, generation, epoch, firestore_client=client)
+        return 'claimed', terminal
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        contenders = [pool.submit(claim_and_finish, inline=inline) for inline in (True, False)]
+        results = [contender.result(timeout=15) for contender in contenders]
+    assert results.count(('claimed', True)) == 1 and any(
+        status in {'leased', 'completed'} for status, _ in results
+    ), results
+    assert ref.get().to_dict()['status'] == 'completed'
+
+    _, ref, generation = _new_pushd_finalization_job(client, uid)
+    # The Go wire test shows the legacy 201 leaves the row untouched. Age
+    # that queued row past the recovery threshold without waiting in real time.
+    now = datetime.now(timezone.utc)
+    with patch.object(jobs, '_now', return_value=now + timedelta(seconds=301)):
+        replay = jobs.claim_finalization_replay(ref.id, stale_after=timedelta(seconds=300), firestore_client=client)
+    assert replay['status'] == 'queued' and replay['dispatch_generation'] == generation + 1 and replay['created']
+    assert jobs.claim_finalization_job(ref.id, generation, firestore_client=client)['status'] == 'stale_generation'
+    assert jobs.claim_finalization_job(ref.id, generation + 1, firestore_client=client)['status'] == 'claimed'
+    print('PASS: pre-P0 and Cloud Tasks claims have one terminal winner; delayed platform work replays')
+
+
+def _assert_pushd_listen_local_byok_recovers_after_lease_expiry(client: Any, uid: str) -> None:
+    jobs = finalization_jobs_db
+    cid, ref, generation = _new_pushd_finalization_job(client, uid, byok=True)
+    assert jobs.claim_finalization_job(ref.id, generation, firestore_client=client)['status'] == 'blocked_byok'
+    claim = jobs.claim_finalization_job(
+        ref.id, generation, allow_byok=True, expected_uid=uid, expected_conversation_id=cid, firestore_client=client
+    )
+    assert claim['status'] == 'claimed'
+    epoch = claim['lease_epoch']
+    assert epoch is not None
+    expires = ref.get().to_dict()['lease_expires_at']
+    # Model process loss by leaving the live lease untouched.
+    with patch.object(jobs, '_now', return_value=expires + timedelta(seconds=1)):
+        recovery = jobs.recover_stranded_byok_jobs(firestore_client=client)
+        assert recovery['blocked'] == 1, recovery
+        assert ref.get().to_dict()['status'] == 'blocked_byok'
+        assert not jobs.mark_finalization_completed(ref.id, generation, epoch, firestore_client=client)
+        assert jobs.claim_finalization_job(ref.id, generation, firestore_client=client)['status'] == 'blocked_byok'
+        resumed = lifecycle_service.request_finalization(
+            uid, cid, has_byok_keys=True, listen_local_byok=True, firestore_client=client
+        )
+        assert resumed['route'] == 'listen_local' and resumed['job_id'] == ref.id
+        replacement = jobs.claim_finalization_job(
+            ref.id, resumed['dispatch_generation'], allow_byok=True, firestore_client=client
+        )
+        assert replacement['status'] == 'claimed'
+        replacement_epoch = replacement['lease_epoch']
+        assert replacement_epoch is not None and replacement_epoch > epoch
+        assert jobs.mark_finalization_fanout_completed(
+            ref.id, resumed['dispatch_generation'], replacement_epoch, firestore_client=client
+        )
+        assert jobs.mark_finalization_completed(
+            ref.id, resumed['dispatch_generation'], replacement_epoch, firestore_client=client
+        )
+    print('PASS: expired listen-local BYOK lease is fenced, blocked for Cloud Tasks, and resumed by a keyed session')
+
+
 def main() -> int:
     if not os.environ.get('FIRESTORE_EMULATOR_HOST'):
         raise RuntimeError('FIRESTORE_EMULATOR_HOST is required; run through Firebase emulators:exec')
@@ -620,6 +722,8 @@ def main() -> int:
     _assert_photo_only_finalization_is_admitted(client, uid)
     _assert_legacy_photo_only_finalization_is_admitted(client, uid)
     _assert_restore_fences_fanout_until_record_registration(client, uid)
+    _assert_pushd_legacy_104_claims_and_replay(client, uid)
+    _assert_pushd_listen_local_byok_recovers_after_lease_expiry(client, uid)
     print('PASS: Firestore emulator fenced cleanup races and preserved listen content through fresh-generation replay')
     return 0
 
