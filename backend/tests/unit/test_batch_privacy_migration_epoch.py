@@ -789,3 +789,10 @@ def test_origin_for_uses_history_lost_origin_only_for_approved_intents(monkeypat
     assert type(redrive.origin_for(source, event, EPOCH, report)) is redrive.HistoryLostOrigin
     event = SimpleNamespace(id='other', to_dict=lambda: dict(data))
     assert type(redrive.origin_for(source, event, EPOCH, report)) is late_sweeps.MigrationOrigin
+
+
+def test_only_the_history_lost_origin_erases_an_unproven_lane():
+    from scripts import redrive_batch_privacy_migration_epoch as redrive
+
+    assert late_sweeps.MigrationOrigin.erase_unproven_lane is False
+    assert redrive.HistoryLostOrigin.erase_unproven_lane is True

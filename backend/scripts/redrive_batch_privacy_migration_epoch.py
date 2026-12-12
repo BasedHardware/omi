@@ -138,7 +138,12 @@ def history_lost_approved(intent_id: str, data: dict) -> bool:
 
 
 class HistoryLostOrigin(sweeps.MigrationOrigin):
-    """An approved intent whose receipt history at the epoch is gone (HISTORY_LOST_ERASE)."""
+    """An approved intent whose receipt history at the epoch is gone (HISTORY_LOST_ERASE).
+
+    The ruling erases every uncertain candidate, including a receipt whose recording lane is unproven.
+    """
+
+    erase_unproven_lane = True
 
     def receipt_create_times(self, page: list) -> dict[str, datetime]:
         try:
