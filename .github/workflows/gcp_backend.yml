@@ -22,6 +22,8 @@
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
+#   go-batch-step0-handoff / go-batch-step0-handback
+#                       Run the protected owner custody operation in the serving Sync image.
 
 name: Deploy Backend to Cloud RUN
 
@@ -95,6 +97,8 @@ on:
           - operator-qualify-publish
           - recover-split
           - probe-app-icon
+          - go-batch-step0-handoff
+          - go-batch-step0-handback
       deploy_targets:
         description: 'Deploy all backend surfaces or Cloud Run only'
         required: true
@@ -1836,6 +1840,43 @@ jobs:
             "$probe_dir/token" "$CANDIDATE_REVISION" "$CANDIDATE_SOURCE")"
           printf '%s\n' "$receipt" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$receipt" = "http_status=424 outcome=icon_generation_disabled"
+
+  go-batch-step0:
+    name: Move protected Go Batch Step 0 custody
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'BasedHardware/omi' &&
+      inputs.environment == 'prod' &&
+      (inputs.mode == 'go-batch-step0-handoff' || inputs.mode == 'go-batch-step0-handback') &&
+      !inputs.break_glass_lock &&
+      !inputs.skip_eligibility_proof
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the original attempt
+        run: test "$GITHUB_RUN_ATTEMPT" = 1
+      - name: Checkout immutable workflow controls
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Authenticate existing production workflow identity
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Set up existing gcloud client
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Execute protected owner operation using the serving Sync revision
+        env:
+          STEP0_MODE: ${{ inputs.mode }}
+          STEP0_PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: bash .github/scripts/run_go_batch_step0.sh "${STEP0_MODE#go-batch-step0-}" "$STEP0_PROJECT" "$REGION"
 
   # SOURCE-ONLY PROPOSAL: contract remains closed until approved ingress IDs
   # and existing repository authorization evidence are reviewed and committed.
