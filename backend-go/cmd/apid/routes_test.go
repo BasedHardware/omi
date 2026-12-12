@@ -2,10 +2,36 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
+
+func TestDumpRoutesWithActivity(t *testing.T) {
+	var builds int
+	d := sample("owner", ModeReadOnly, apix.EffectPureRead, &builds)
+	p := &d.Declaration.Routes[0].Policy
+	p.Auth, p.Deletion = []apix.AuthClass{apix.AuthFirebaseUser}, apix.GateEnforced
+	p.AuthActivity = apix.AuthWithActivityHooks
+	reg := registry{d}
+	var out bytes.Buffer
+	if err := reg.dumpRoutes(&out, ModeReadOnly, nil); err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"unit":"owner","method":"GET","path":"/sample/owner","effect":"pure_read","auth_activity":"with_activity_hooks","mountable_in_mode":false}]`
+	if out.String() != want+"\n" {
+		t.Fatalf("dump = %s", out.String())
+	}
+	if _, err := reg.resolve(ModeReadOnly, []string{"owner"}); err == nil {
+		t.Fatal("read-only selection admitted activity")
+	}
+	p.AuthActivity = apix.AuthActivityMode(99)
+	if _, err := reg.resolve(ModeFull, []string{"owner"}); err == nil {
+		t.Fatal("accepted unknown auth activity")
+	}
+}
 
 func TestDumpRoutes(t *testing.T) {
 	for _, key := range []string{"FIRESTORE_PROJECT", "FIRESTORE_EMULATOR_HOST", "APID_FIREBASE_JWKS_FILE"} {
@@ -21,16 +47,16 @@ func TestDumpRoutes(t *testing.T) {
 	pure.Policy.Effect = apix.EffectPureRead
 	full.Declaration.Routes = append(full.Declaration.Routes, pure, cached)
 	reg := registry{full, sample("read", ModeReadOnly, apix.EffectPureRead, &builds)}
-	const read = `{"unit":"read","method":"GET","path":"/sample/read","effect":"pure_read","mountable_in_mode":true}`
-	const blocked = `{"unit":"write","method":"GET","path":"/cache","effect":"read_with_cache","mountable_in_mode":false},{"unit":"write","method":"GET","path":"/sample/write","effect":"mutation","mountable_in_mode":false},{"unit":"write","method":"POST","path":"/cache","effect":"pure_read","mountable_in_mode":false}`
-	const all = `{"unit":"write","method":"GET","path":"/cache","effect":"read_with_cache","mountable_in_mode":true},{"unit":"write","method":"GET","path":"/sample/write","effect":"mutation","mountable_in_mode":true},{"unit":"write","method":"POST","path":"/cache","effect":"pure_read","mountable_in_mode":true}`
+	const read = `{"unit":"read","method":"GET","path":"/sample/read","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}`
+	const blocked = `{"unit":"write","method":"GET","path":"/cache","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":false},{"unit":"write","method":"GET","path":"/sample/write","effect":"mutation","auth_activity":"read_only","mountable_in_mode":false},{"unit":"write","method":"POST","path":"/cache","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":false}`
+	const all = `{"unit":"write","method":"GET","path":"/cache","effect":"read_with_cache","auth_activity":"read_only","mountable_in_mode":true},{"unit":"write","method":"GET","path":"/sample/write","effect":"mutation","auth_activity":"read_only","mountable_in_mode":true},{"unit":"write","method":"POST","path":"/cache","effect":"pure_read","auth_activity":"read_only","mountable_in_mode":true}`
 	for _, tc := range []struct {
 		reg  registry
 		args []string
 		want string
 	}{
 		{nil, []string{"--dump-routes"}, ""},
-		{registry{sample("legacy", ModeFull, apix.EffectUnclassified, &builds)}, []string{"--dump-routes", "--mode=all"}, `{"unit":"legacy","method":"GET","path":"/sample/legacy","effect":"unclassified","mountable_in_mode":true}`},
+		{registry{sample("legacy", ModeFull, apix.EffectUnclassified, &builds)}, []string{"--dump-routes", "--mode=all"}, `{"unit":"legacy","method":"GET","path":"/sample/legacy","effect":"unclassified","auth_activity":"read_only","mountable_in_mode":true}`},
 		{reg, []string{"--dump-routes"}, read + "," + blocked},
 		{reg, []string{"--mode=read-only", "--allowlist=read,write", "--dump-routes"}, read + "," + blocked},
 		{reg, []string{"--dump-routes", "--mode=all", "--allowlist=write"}, all},
@@ -49,5 +75,58 @@ func TestDumpRoutes(t *testing.T) {
 	}
 	if builds != 0 {
 		t.Fatalf("dump constructed %d units", builds)
+	}
+}
+
+func TestCombinedInventory(t *testing.T) {
+	reg := registeredUnits()
+	var names []string
+	effects := make(map[apix.Effect]int)
+	for _, d := range reg {
+		names = append(names, d.Declaration.Name)
+		for _, r := range d.Declaration.Routes {
+			effects[r.Policy.Effect]++
+			if d.readOnly(r) != (r.Policy.AuthActivity == apix.AuthReadOnly && r.Policy.Effect != apix.EffectMutation) {
+				t.Errorf("%s %s: unexpected read-only selection", r.Method, r.Pattern)
+			}
+		}
+	}
+	if len(names) != 24 || len(effects) != 3 || effects[apix.EffectPureRead] != 116 || effects[apix.EffectReadWithCache] != 27 || effects[apix.EffectMutation] != 124 {
+		t.Fatalf("units %v effects %v", names, effects)
+	}
+	for _, mode := range []SelectionMode{ModeFull, ModeReadOnly} {
+		var a, b bytes.Buffer
+		if err := reg.dumpRoutes(&a, mode, nil); err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(names)
+		if err := reg.dumpRoutes(&b, mode, names); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(a.Bytes(), b.Bytes()) {
+			t.Fatal("selection order changed inventory")
+		}
+		var rows []manifestRoute
+		if err := json.Unmarshal(a.Bytes(), &rows); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[RouteKey]bool{}
+		prev := ""
+		count := 0
+		for _, row := range rows {
+			key := RouteKey{row.Method, row.Path}
+			order := row.Unit + " " + row.Method + " " + row.Path
+			if seen[key] || order <= prev || row.Mountable != (mode == ModeFull || row.Effect != "mutation" && row.AuthActivity == "read_only") {
+				t.Fatalf("invalid row: %+v", row)
+			}
+			seen[key] = true
+			prev = order
+			if row.Mountable {
+				count++
+			}
+		}
+		if len(rows) != 267 || mode == ModeReadOnly && count != 110 {
+			t.Fatalf("%d routes, %d mountable", len(rows), count)
+		}
 	}
 }

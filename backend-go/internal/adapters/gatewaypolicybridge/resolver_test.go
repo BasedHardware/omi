@@ -8,6 +8,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway"
 	"github.com/BasedHardware/omi/backend-go/internal/api/gateway/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy"
+	policy "github.com/BasedHardware/omi/backend-go/internal/gatewaypolicy/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
@@ -15,7 +16,7 @@ func TestInvalidOrUnpinnedExportRefusesAllRequests(t *testing.T) {
 	t.Parallel()
 	// Appending whitespace keeps the policy valid but changes the reviewed digest.
 	for _, document := range [][]byte{nil, []byte("{}"), append(gatewaypolicy.Compiled(), ' ')} {
-		r, err := load(document, nil, clock.System{}, true)
+		r, err := load(document, nil, clock.System{}, nil)
 		if err == nil || r.Ready().MissingCredential == "" {
 			t.Fatal("accepted invalid export")
 		}
@@ -30,7 +31,7 @@ func TestInvalidOrUnpinnedExportRefusesAllRequests(t *testing.T) {
 
 func compiledResolver(t *testing.T) gateway.Resolver {
 	t.Helper()
-	r, err := Load(nil, clock.Fixed{T: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}, true)
+	r, err := Load(nil, clock.Fixed{T: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}, map[string]bool{"openai": true, "gemini": true, "openrouter": true, "perplexity": true, "anthropic": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,5 +136,38 @@ func TestLunaRequestUsesLaneDefaultsAndStripsUnsupportedParameters(t *testing.T)
 	}
 	if role, _ := messages.Arr[0].Get("role"); role.Str != "system" {
 		t.Fatal("missing system prefix")
+	}
+}
+
+func TestReadinessWiredProviders(t *testing.T) {
+	t.Parallel()
+	for _, keyed := range []bool{true, false} {
+		r, err := Load(nil, clock.System{}, map[string]bool{"openai": keyed, "gemini": false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := r.Ready()
+		want := "llm gateway active provider is not configured"
+		if !keyed {
+			want = "llm gateway managed chat provider is not configured"
+		}
+		if state.MissingCredential != want || state.ChatProvider != "openai" || state.WebSearchProvider != "" || state.MessagesProvider != "" {
+			t.Fatalf("keyed=%v: %+v", keyed, state)
+		}
+	}
+	for _, stage := range []policy.RolloutStage{policy.StageActive, policy.StageShadow, policy.StageCanary, policy.StageDisabled} {
+		if systemOneActive(policy.OpenRouterSystemOne, "openrouter", stage) != (stage == policy.StageActive) {
+			t.Errorf("stage %s", stage)
+		}
+	}
+}
+
+func TestActiveWebSearchRequiresWiring(t *testing.T) {
+	r, err := Load(nil, clock.System{}, map[string]bool{"openai": true, "gemini": true, "anthropic": true, "openrouter": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ready().MissingCredential == "" {
+		t.Fatal("active web search has no perplexity endpoint")
 	}
 }

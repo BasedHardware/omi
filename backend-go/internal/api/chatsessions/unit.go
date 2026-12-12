@@ -162,6 +162,7 @@ func route[Req, Resp any](effect apix.Effect, method, path string, body bool, de
 	}
 	if body {
 		p.MaxBodyBytes = 32 << 10
+		p.JSONBody = true
 	}
 	return apix.Route{Method: method, Pattern: path, Policy: p,
 		Handle: apix.Typed(decode, handle, func(out Resp) apix.Output { return apix.Output{Body: out} })}

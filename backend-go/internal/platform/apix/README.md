@@ -14,6 +14,13 @@ Every request runs the same steps, in this order, and a route cannot rearrange t
 2. Route and method match: Starlette's 404 and 405.
 3. Clock-skew refusal (408), then the deadline is armed from `Policy.Timeout`.
 4. The body is read, at most `Policy.MaxBodyBytes` (413 beyond).
+   Set `Policy.JSONBody` for FastAPI body models. A nonempty body with absent
+   Content-Type, application/json or application/*+json gets a syntax check here.
+   FastAPI 0.121.0 (`routing.get_request_handler`) catches JSONDecodeError before
+   `solve_dependencies`. Malformed JSON returns 422 without running user code.
+   Dependency resolution calls `get_current_user_uid` and its deletion check
+   before `request_body_to_args`, so missing bodies and schema errors stay in
+   the handler. Raw and signed body routes retain their declared admission order.
 5. Authentication tries `Policy.Auth` in order and accepts the first success. Only
    `Route.Verify` for `AuthSignedToken` receives the bounded body bytes.
 6. The account-deletion gate, for a request with a tenant on a `GateEnforced` route.

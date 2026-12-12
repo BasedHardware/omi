@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -104,18 +105,22 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	if err != nil {
 		return apix.Unit{}, err
 	}
+	credentials := make(map[string]bool, len(cfg.providers.Endpoints))
+	for name, endpoint := range cfg.providers.Endpoints {
+		credentials[name] = strings.TrimSpace(endpoint.APIKey) != ""
+	}
 	resolver, err := gatewaypolicybridge.Load(func(key string) (string, bool) {
 		if cfg.policyLookup == nil {
 			return "", false
 		}
 		return cfg.policyLookup(key)
-	}, clk, cfg.providers.Endpoints["openai"].APIKey != "")
+	}, clk, credentials)
 	if err != nil {
 		return apix.Unit{}, err
 	}
 	return gateway.New(cfg.unit, gateway.Ports{
 		Resolver:  resolver,
-		Providers: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
+		Providers: providers, Streams: providers, Operations: store, Ledger: store, Entropy: entropy{}, Observer: observer, Clock: clk,
 	}), nil
 }
 

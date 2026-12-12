@@ -1036,6 +1036,7 @@ and an explicit empty literal renders as `''`.
 | `PARAKEET_USE_V2` | Select Parakeet prerecorded v2 pipeline | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `PREPAID_CODE_REDEEM` | off (default: nobody, no read), cohort (members of the prepaid-code-redeem rollout cohort) or on (everyone): redeem a fully prepaid single-use Omi Pro code with no card | backend | env | closed | — | {value: 'off', category: rollout} | {value: 'cohort', category: rollout} | — | keep | keep | — | billing |
 | `PUBLIC_SHARED_CONVERSATION_CHAT_MODE` | Enable chat on public shared conversations | backend | env | closed | declared (gke/backend-listen); gateway (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill) | gateway (backend-listen (chart), cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen) | gateway (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill); off (backend-listen (chart), gke/backend-listen) | — | keep | keep | — | auditfix |
+| `PUSHD_APP_INTEGRATIONS_ENABLED` | Default off; admits authenticated Go pushd realtime app integration requests to the bounded Python-owned worker | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED` | Default off; extend the Pusher inventory manifest cache lifetime from 120 to 900 seconds | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `PUSHER_MAX_ABANDON_RECORD_DRAINS` | Per-pod abandon coordinators; default and prod4, clamped0..16 | backend | env | closed | — | — | 4 (pusher (chart)); {value: '4', category: rollout} (gke/pusher) | — | keep | keep | — | two-lane lead |
 | `PUSHER_MAX_CLOSED_RECORD_DRAINS` | Per-process retained closed-record drain count; default32, clamped8..128, prod64 | backend | env | closed | — | — | 64 (pusher (chart)); {value: '64', category: rollout} (gke/pusher) | — | keep | keep | — | two-lane lead |
@@ -1072,6 +1073,7 @@ and an explicit empty literal renders as `''`.
 | `SPEAKER_EVIDENCE_MODE_SERVE_UID_SHA256S` | Default empty; SHA256 digests for the explicit speaker evidence serve cohort | backend | env | closed | — | — | — | — | keep | keep | — | lead2 |
 | `SPEAKER_EVIDENCE_MODE_SHADOW_PERCENT` | Speaker evidence database writes sampled in shadow; default 5 percent, serve cohort always writes | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_GROUPING_CROSS_SCOPE_THRESHOLD` | G2 cross-scope cosine-distance threshold; default 0.60; invalid configuration uses 0.60 | backend | env | closed | — | — | — | — | pending | keep | — | auditfix |
+| `SPEAKER_LEARNING_TASKS_ENABLED` | Default off. Accept dedicated speaker-learning Cloud Tasks on backend-sync. | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Margin |
 | `SPEAKER_PER_WINDOW_ENABLED` | Default on; a manifest dispute abstains speaker windows instead of the recording, for batch-authoritative conversations and beta clients | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `SPEAKER_SYNC_STORE_ENABLED` | Default on; a sync-scoped speaker window refused only because the live store overlaps it is proven and cut on the sync store alone, inside the per-window cohort | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
 | `STOREFRONT_LOCAL_CURRENCY` | android in prod (default since 2026-12-01, David) or off (kill switch) or all: new buyers whose Android Play billing country (other platforms: locale region) is in STOREFRONT_LOCAL_CURRENCY_TABLE see and pay that currency through Stripe currency_options; anything missing or mismatched falls back to USD | backend | env | closed | — | — | {value: android, category: rollout} | — | keep | keep | — | billing |
@@ -1722,6 +1724,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `PROJECTION_DRAIN_LIVE_TARGET_BACKOFF` — Default on; only off disables zero-progress awaiting-live-target owner drain backoff capped at 300 seconds (fail: open)
 - `PROJECTION_DRAIN_PRIVACY_BACKOFF` — Default on; defer zero-progress privacy-blocked owner drains until TTL expiry or a head result row change (fail: open)
 - `PROJECTION_PRIVACY_REFUSAL_RESUME` — Default on; retry a projection after its hinted privacy refusal no longer applies, using fenced replay for stored refusals (fail: open)
+- `PUSHD_APP_INTEGRATIONS_ENABLED` — Default off; admits authenticated Go pushd realtime app integration requests to the bounded Python-owned worker (fail: closed)
 - `PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED` — Default on; refresh the live pusher audio_files projection from exact uploaded-object metadata between full prefix rebuilds; 0 restores per-flush listing (fail: open)
 - `PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED` — Default off; extend the Pusher inventory manifest cache lifetime from 120 to 900 seconds (fail: closed)
 - `PUSHER_PROJECTION_DEBT_DURABLE_ENABLED` — Default on; persist playback recovery debt at original archive commit and exhausted pusher projection handoff (fail: open)
@@ -1779,6 +1782,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `SPEAKER_EVIDENCE_MODE_SHADOW_PERCENT` — Speaker evidence database writes sampled in shadow; default 5 percent, serve cohort always writes (fail: closed)
 - `SPEAKER_GROUPING_CROSS_SCOPE_THRESHOLD` — G2 cross-scope cosine-distance threshold; default 0.60; invalid configuration uses 0.60 (fail: closed)
 - `SPEAKER_IDENTITY_REPAIR_ENABLED` — Default on; repair unsupported notes participant bindings while preserving People-spelled prose mentions and owner names (fail: open)
+- `SPEAKER_LEARNING_TASKS_ENABLED` — Default off. Accept dedicated speaker-learning Cloud Tasks on backend-sync. (fail: closed)
 - `SPEAKER_PER_WINDOW_ENABLED` — Default on; a manifest dispute abstains speaker windows instead of the recording, for batch-authoritative conversations and beta clients (fail: closed)
 - `SPEAKER_RECURRING_PERCENT` — Default 100; recurring voice UID cohort using the final-pass hash (fail: closed)
 - `SPEAKER_RECURRING_VOICES_ENABLED` — Default on; private recurring voices learned only after the batch final pass revalidates (fail: open)

@@ -1151,7 +1151,12 @@ _add(
         'database.chat.add_app_message',
         base={'text': 'shape-text', 'app_id': 'app-1', 'uid': UID},
         domains={'conversation_id': [None, 'conv-1']},
-        neutrals={'proactivity_item_id': (None, 'internal message mapping only; does not change query shape')},
+        neutrals={
+            'proactivity_item_id': (None, 'internal message mapping only; does not change query shape'),
+            'request_id': (None, 'ownership fencing only; does not change query shape'),
+            'owner_token': (None, 'ownership fencing only; does not change query shape'),
+            'owner_epoch': (None, 'durable ownership fence only; does not change chat-session query shape'),
+        },
     )
 )
 _add(

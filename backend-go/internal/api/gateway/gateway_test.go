@@ -95,7 +95,10 @@ type recorder struct {
 	step     time.Duration
 }
 
-func (r *recorder) Record(_ context.Context, _ apix.Call, _ string, entries []LedgerEntry) Delivery {
+func (r *recorder) Record(ctx context.Context, call apix.Call, _ string, entries []LedgerEntry) Delivery {
+	if ctx.Err() != nil || call.Err() != nil {
+		return DeliveryFailed
+	}
 	r.written = append(r.written, entries)
 	return DeliveryWritten
 }
@@ -229,7 +232,7 @@ func TestServiceAuthenticationNamesTheAssertedUserAsTenant(t *testing.T) {
 			t.Errorf("%s: %+v", tc.name, refused)
 		}
 	}
-	unset := New(Config{}, Ports{}).Routes[1].Verify
+	unset := New(Config{}, Ports{Entropy: &recorder{now: testNow}}).Routes[1].Verify
 	if _, refused := unset(input(nil, ""), testNow); refused == nil || refused.Status != 503 {
 		t.Errorf("a gateway with no token configured must refuse every caller: %+v", refused)
 	}
@@ -266,7 +269,7 @@ func TestAManaged429IsRetriedAfterItsBackoffAndEveryAttemptIsPriced(t *testing.T
 		outcome{fault: &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}},
 	)
 	out, err := f.post(t, RouteChat, input(nil, `{"model":"lane"}`))
-	if err != nil || out.Status != 200 || !strings.Contains(text(t, out), `"model":"lane"`) {
+	if err != nil || out.Reason != apix.ReasonOK || out.Status != 200 || !strings.Contains(text(t, out), `"model":"lane"`) {
 		t.Fatalf("chat: %+v %v", out, err)
 	}
 	if len(f.rec.waits) != 1 || f.rec.waits[0] != 7*time.Second {
@@ -288,7 +291,7 @@ func TestARequestPastItsDeadlineCallsNoProvider(t *testing.T) {
 	f := build(plan, outcome{fault: &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}}, outcome{fault: &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}})
 	f.rec.step = time.Second
 	out, err := f.post(t, RouteChat, input(nil, `{"model":"lane"}`))
-	if err != nil || out.Status != 502 || !strings.Contains(text(t, out), "provider request deadline exhausted") {
+	if err != nil || out.Reason != ReasonProviderFailed || out.Status != 502 || !strings.Contains(text(t, out), "provider request deadline exhausted") {
 		t.Fatalf("chat: %+v %v", out, err)
 	}
 	if len(f.provider.steps) >= 5 {
@@ -469,5 +472,28 @@ func TestCancellationInterruptsManagedBackoff(t *testing.T) {
 	u := unit{ports: Ports{Clock: cancelClock{rec, cancel}, Entropy: rec}}
 	if u.pause(ctx, apixtest.NewCall(t.Context(), t, apixtest.Spec{}), rules.ProviderFault{Class: rules.Provider429OmiPaid}, 1, 2, testNow.Add(time.Minute)) {
 		t.Fatal("retry after cancellation")
+	}
+}
+
+type disconnectStream struct{ cancel context.CancelFunc }
+
+func (s disconnectStream) Next() (string, error)       { return "{}", nil }
+func (s disconnectStream) Close()                      {}
+func (s disconnectStream) Write(p []byte) (int, error) { return len(p), nil }
+func (s disconnectStream) Flush() error                { s.cancel(); return context.Canceled }
+
+func TestDisconnectStillRecordsStreamAttempt(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	call := apixtest.NewCall(ctx, t, apixtest.Spec{})
+	rec := &recorder{}
+	u := &unit{cfg: Config{AccountingEnabled: true}, ports: Ports{Resolver: table{}, Ledger: rec, Observer: rec}}
+	conn := disconnectStream{cancel}
+	s := chatStream{unit: u, owner: "test-owner", trace: &trace{}, events: conn}
+	if err := s.write(ctx, call, conn); !errors.Is(err, context.Canceled) || call.Err() == nil {
+		t.Fatal("expected disconnect")
+	}
+	if len(rec.written) != 1 || len(rec.written[0]) != 1 || rec.written[0][0].Attempt.Outcome != rules.OutcomeCancelled {
+		t.Fatalf("ledger: %+v", rec.written)
 	}
 }

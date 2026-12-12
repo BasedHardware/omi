@@ -100,34 +100,13 @@ func (c *Client) Embed(ctx context.Context, call apix.Call, step gateway.Step, c
 }
 
 func (c *Client) post(ctx context.Context, call apix.Call, path string, step gateway.Step, cred gateway.Credentials, timeout time.Duration) (rules.Value, *rules.ProviderFault) {
-	endpoint, ok := c.endpoints[step.Ref.Provider]
-	if !ok {
-		return rules.Value{}, &rules.ProviderFault{Class: rules.InvalidConfig}
-	}
-	byok := cred.Mode == gateway.BYOK
-	key, fault := apiKey(endpoint, step.Ref.Provider, cred)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	response, fault := c.dispatch(ctx, call, path, step, cred)
 	if fault != nil {
 		return rules.Value{}, fault
 	}
-	payload, err := rules.Encode(step.Request, rules.Format{})
-	if err != nil || call.Err() != nil {
-		return rules.Value{}, &rules.ProviderFault{Class: rules.InvalidConfig}
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.BaseURL+path, bytes.NewReader(payload))
-	if err != nil {
-		return rules.Value{}, &rules.ProviderFault{Class: rules.InvalidConfig}
-	}
-	request.Header.Set("Authorization", "Bearer "+key)
-	request.Header.Set("Content-Type", "application/json")
-	for name, value := range endpoint.Headers {
-		request.Header.Set(name, value)
-	}
-	response, err := c.http.Do(request)
-	if err != nil {
-		return rules.Value{}, transportFault(ctx, err)
-	}
+	byok := cred.Mode == gateway.BYOK
 	// A fully read completion may already be billed. Cleanup must never
 	// convert it into a retryable provider failure.
 	defer func() {
@@ -194,8 +173,39 @@ func apiKey(endpoint Endpoint, provider string, cred gateway.Credentials) (strin
 func transportFault(ctx context.Context, err error) *rules.ProviderFault {
 	// A dial, TLS or HTTP-client timeout may precede the attempt deadline.
 	var timeout interface{ Timeout() bool }
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
+	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
 		return &rules.ProviderFault{Class: rules.TimeoutBeforeOutput}
 	}
 	return &rules.ProviderFault{Class: rules.Provider5xxOmiPaid}
+}
+
+func (c *Client) dispatch(ctx context.Context, call apix.Call, path string, step gateway.Step, cred gateway.Credentials) (*http.Response, *rules.ProviderFault) {
+	endpoint, ok := c.endpoints[step.Ref.Provider]
+	if !ok {
+		return nil, &rules.ProviderFault{Class: rules.InvalidConfig}
+	}
+
+	key, fault := apiKey(endpoint, step.Ref.Provider, cred)
+	if fault != nil {
+		return nil, fault
+	}
+	payload, err := rules.Encode(step.Request, rules.Format{})
+	if err != nil || call.Err() != nil {
+		return nil, &rules.ProviderFault{Class: rules.InvalidConfig}
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.BaseURL+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, &rules.ProviderFault{Class: rules.InvalidConfig}
+	}
+	request.Header.Set("Authorization", "Bearer "+key)
+	request.Header.Set("Content-Type", "application/json")
+	for name, value := range endpoint.Headers {
+		request.Header.Set(name, value)
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, transportFault(ctx, err)
+	}
+	return response, nil
 }

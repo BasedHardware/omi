@@ -97,11 +97,11 @@ func queryBool(in apix.Input, name string) (*bool, *apix.Error) {
 	}
 }
 
-func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Error) {
+func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Issue) {
 	raw, exists := queryValue(in, name)
 	if !exists {
 		if required {
-			return nil, apix.Invalid(apix.Issue{Loc: []any{"query", name}, Type: "missing", Msg: "Field required"})
+			return nil, &apix.Issue{Loc: []any{"query", name}, Type: "missing", Msg: "Field required"}
 		}
 		return nil, nil
 	}
@@ -110,7 +110,22 @@ func queryDate(in apix.Input, name string, required bool) (*time.Time, *apix.Err
 			return new(stamp.UTC()), nil
 		}
 	}
-	return nil, queryError(name, "datetime_from_date_parsing", "Input should be a valid datetime or date", raw)
+	return nil, &apix.Issue{Loc: []any{"query", name}, Type: "datetime_from_date_parsing", Msg: "Input should be a valid datetime or date", Input: raw}
+}
+
+func queryDates(in apix.Input, required bool) (*time.Time, *time.Time, *apix.Error) {
+	start, first := queryDate(in, "start_date", required)
+	end, last := queryDate(in, "end_date", required)
+	var issues []apix.Issue
+	for _, issue := range []*apix.Issue{first, last} {
+		if issue != nil {
+			issues = append(issues, *issue)
+		}
+	}
+	if len(issues) > 0 {
+		return nil, nil, apix.Invalid(issues...)
+	}
+	return start, end, nil
 }
 
 func queryInt(in apix.Input, name string, def, minValue, maxValue int) (int, *apix.Error) {
@@ -157,10 +172,7 @@ func decodeFilter(list bool) func(apix.Input) (Filter, *apix.Error) {
 		if f.Starred, issue = queryBool(in, "starred"); issue != nil {
 			return f, issue
 		}
-		if f.Start, issue = queryDate(in, "start_date", false); issue != nil {
-			return f, issue
-		}
-		if f.End, issue = queryDate(in, "end_date", false); issue != nil {
+		if f.Start, f.End, issue = queryDates(in, false); issue != nil {
 			return f, issue
 		}
 		f.Folder, _ = queryValue(in, "folder_id")
@@ -216,11 +228,7 @@ func validateFilter(f Filter, list bool) *apix.Error {
 
 func decodeNoise(in apix.Input) (NoiseQuery, *apix.Error) {
 	var q NoiseQuery
-	start, issue := queryDate(in, "start_date", true)
-	if issue != nil {
-		return q, issue
-	}
-	end, issue := queryDate(in, "end_date", true)
+	start, end, issue := queryDates(in, true)
 	if issue != nil {
 		return q, issue
 	}

@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
+	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
@@ -21,6 +21,7 @@ import (
 )
 
 type config struct {
+	requireCoverage                      bool
 	python, goBase, manifest, cases, out string
 	workers                              int
 	timeout                              time.Duration
@@ -37,6 +38,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	f.StringVar(&c.manifest, "manifest", "-", "apid read-only route dump (- for stdin)")
 	f.StringVar(&c.cases, "cases", "", "JSON array or JSONL file")
 	f.StringVar(&c.out, "json-out", "", "optional report file")
+	f.BoolVar(&c.requireCoverage, "require-coverage", false, "fail if any eligible route has no cases")
 	f.IntVar(&c.workers, "concurrency", 4, "concurrent requests (1-64)")
 	f.DurationVar(&c.timeout, "timeout", 5*time.Second, "per-request timeout")
 	if err := f.Parse(args); err != nil {
@@ -59,7 +61,7 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		}
 		return 2
 	}
-	if report.Failed != 0 {
+	if report.Failed != 0 || c.requireCoverage && report.Uncovered > 0 {
 		return 1
 	}
 	return 0
@@ -95,7 +97,7 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 		return empty, err
 	}
 
-	client := &http.Client{Timeout: c.timeout, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Timeout: c.timeout, Transport: &http.Transport{DisableCompression: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
 	results := make([]apiddiff.Result, len(cases))
 	jobs := make(chan int)
@@ -108,7 +110,7 @@ func execute(ctx context.Context, c config, in io.Reader) (apiddiff.Report, erro
 				b := fetch(ctx, client, g, item)
 				diffs := apiddiff.Compare(a, b)
 				a.Body, b.Body = nil, nil
-				results[i] = apiddiff.Result{Case: i + 1, RouteIndex: item.route, Tags: item.Tags, Python: a, Go: b, Differences: diffs}
+				results[i] = apiddiff.Result{Case: i + 1, RouteIndex: item.route, Python: a, Go: b, Differences: diffs}
 			}
 		})
 	}
@@ -133,6 +135,8 @@ func fetch(ctx context.Context, client *http.Client, base string, c requestCase)
 	for k, v := range c.Headers {
 		req.Header.Set(k, v)
 	}
+	// Compare uncompressed representations on both servers.
+	req.Header.Del("Accept-Encoding")
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -143,6 +147,7 @@ func fetch(ctx context.Context, client *http.Client, base string, c requestCase)
 	elapsed := time.Since(start).Microseconds()
 	err = errors.Join(err, resp.Body.Close())
 	r := apiddiff.Response{Status: resp.StatusCode, Micros: elapsed, Body: body}
+	r.CacheControl = strings.Join(resp.Header.Values("Cache-Control"), ", ")
 	if err != nil {
 		r.Error = failure(err)
 		return r
@@ -155,14 +160,6 @@ func fetch(ctx context.Context, client *http.Client, base string, c requestCase)
 		r.Media, _, err = mime.ParseMediaType(ct)
 		if err != nil {
 			r.Error = "invalid_media_type"
-		}
-	}
-	for _, key := range []string{"X-Firestore-Reads", "X-Firestore-Read-Count"} {
-		if n, e := strconv.ParseInt(resp.Header.Get(key), 10, 64); e == nil {
-			if r.Counters == nil {
-				r.Counters = map[string]int64{}
-			}
-			r.Counters[key] = n
 		}
 	}
 	return r

@@ -66,6 +66,7 @@ func Unit(metadata Metadata, profile ProfileStatus, emit ProductEvent, clk clock
 	mutation.Effect = apix.EffectMutation
 	shown := mutation
 	shown.MaxBodyBytes = 64 << 10
+	shown.JSONBody = true
 
 	return apix.Unit{Name: "speakers", Reasons: []apix.Reason{"person_missing", "profile_unavailable"}, Routes: []apix.Route{
 		{Method: "GET", Pattern: "/v3/speech-profile/status", Policy: status, Handle: profileStatus(profile)},

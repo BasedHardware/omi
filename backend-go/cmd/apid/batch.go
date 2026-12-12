@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,21 +16,30 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 const registrySeriesBudget = 10_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	jobs           *queue.Store
+	mode           SelectionMode
+	secret         string
+	cursorKey      string
+	unsubscribe    []byte
 	docs, flagDocs *docstore.Store
 	redis          *redisx.Client
+	redisRequired  bool
 	metrics        *prometheus.Registry
 	flags          *edgestore.Flags
 	github         *githubreleases.Client
@@ -38,6 +48,9 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	if b.jobs != nil {
+		b.jobs.Close()
+	}
 	if b.github != nil {
 		b.github.Close()
 	}
@@ -64,35 +77,32 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 }
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
-	if _, err := reg.resolve(opt.mode, opt.names); err != nil {
+	if os.Getenv("APID_FIREBASE_JWKS_FILE") != "" && (!demoProject.MatchString(os.Getenv("FIRESTORE_PROJECT")) || !loopback(os.Getenv("FIRESTORE_EMULATOR_HOST"), false)) {
+		return nil, errors.New("APID_FIREBASE_JWKS_FILE requires a loopback demo emulator")
+	}
+	selected, err := reg.resolve(opt.mode, opt.names)
+	if err != nil {
 		return nil, err
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth := make(apix.Authenticators)
-	var err error
-	needsDocs := slices.Contains(opt.names, "edge") || slices.Contains(opt.names, "updates") || slices.Contains(opt.names, "appscatalog")
-	if needsDocs || slices.Contains(opt.names, "desktop") {
-		host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
-		if host == "" || port == "" {
-			return nil, errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
-		}
-		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
-		if err != nil {
-			return nil, err
-		}
-	}
-	if needsDocs {
-		if err = b.openDocs(startup, auth, opt.names); err != nil {
-			return nil, err
-		}
+	if err = b.openSelected(startup, opt, selected, auth); err != nil {
+		return nil, err
 	}
 	b.metrics = prometheus.NewRegistry()
 	salt := make([]byte, 32)
 	if _, err = rand.Read(salt); err != nil {
 		return nil, err
 	}
-	server, err := apix.New(apix.Config{Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
+	// In the local full-mode proof, count admissions without persisting user hints.
+	var hook apix.ActivityHook
+	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
+		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
+		b.metrics.MustRegister(counter)
+		hook = func(context.Context, apix.Activity) { counter.Inc() }
+	}
+	server, err := apix.New(apix.Config{ActivityHook: hook, Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
 		LogSalt: salt, ShutdownTimeout: 10 * time.Second}, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -106,8 +116,83 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	return server, nil
 }
 
+func (b *batch) configure(opts options) error {
+	for _, name := range opts.names {
+		switch name {
+		case "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+			b.secret = os.Getenv("ENCRYPTION_SECRET")
+			if err := crypt.Check(b.secret); err != nil {
+				return err
+			}
+		case "insights":
+			b.cursorKey = rand.Text()
+		case "telemetry":
+			if opts.mode == ModeFull {
+				b.unsubscribe = []byte(os.Getenv("LIFECYCLE_EMAIL_SIGNING_SECRET"))
+			}
+		}
+	}
+	return nil
+}
+
+func usesRateLimiter(d UnitDescriptor) bool {
+	return slices.ContainsFunc(d.Declaration.Routes, func(r apix.Route) bool { return r.Policy.RateLimit.Subject != apix.SubjectNone })
+}
+
+func (b *batch) openSelected(startup context.Context, opt options, selected registry, auth apix.Authenticators) error {
+	var err error
+	b.mode = opt.mode
+	needsDocs := slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsDocs })
+	if err = b.configure(opt); err != nil {
+		return err
+	}
+	if needsDocs && opt.mode == ModeFull && slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.Mode == ModeFull }) && os.Getenv("FIRESTORE_EMULATOR_HOST") == "" {
+		return errors.New("full write units require the loopback Firestore emulator")
+	}
+	b.redisRequired = slices.ContainsFunc(selected, func(d UnitDescriptor) bool { return d.needsRedis })
+	host, port := os.Getenv("REDIS_DB_HOST"), os.Getenv("REDIS_DB_PORT")
+	if b.redisRequired || (host != "" && port != "" && slices.ContainsFunc(selected, usesRateLimiter)) {
+		if host == "" || port == "" {
+			return errors.New("REDIS_DB_HOST and REDIS_DB_PORT required")
+		}
+		b.redis, err = redisx.New(redisx.Config{Addr: net.JoinHostPort(host, port), Password: os.Getenv("REDIS_DB_PASSWORD")})
+		if err != nil {
+			return err
+		}
+	}
+	if needsDocs {
+		if err = b.openDocs(startup, auth, opt.names); err != nil {
+			return err
+		}
+	}
+	if opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
+		return b.openQueue(startup)
+	}
+	return nil
+}
+
+func (b *batch) openQueue(startup context.Context) error {
+	var err error
+	url := os.Getenv("APID_DATABASE_URL")
+	if url == "" {
+		return errors.New("APID_DATABASE_URL required for full action-items")
+	}
+	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
+		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
+	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
+	if err != nil {
+		return fmt.Errorf("cannot open action-item queue: %w", err)
+	}
+	return nil
+}
+
 func (b *batch) readiness(server *apix.Server) error {
-	if b.redis != nil {
+	if b.jobs != nil {
+		if err := server.AddReadiness("postgres", b.jobs.Ping); err != nil {
+			return err
+		}
+	}
+	if b.redisRequired {
 		if err := server.AddReadiness("redis", func(ctx context.Context) error {
 			v, e := b.redis.Do(ctx, "PING")
 			if e != nil || v.Str != "PONG" {
@@ -153,7 +238,23 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: &http.Client{Timeout: 3 * time.Second}})
+	return b.configureAuth(auth, project, emulator)
+}
+
+func (b *batch) configureAuth(auth apix.Authenticators, project, emulator string) error {
+	var err error
+	client := &http.Client{Timeout: 3 * time.Second}
+	if keys := os.Getenv("APID_FIREBASE_JWKS_FILE"); keys != "" {
+		if !demoProject.MatchString(project) || !loopback(emulator, false) {
+			return errors.New("fixture JWKS requires a loopback demo emulator")
+		}
+		b.githubConfig.Base = "http://127.0.0.1:1"
+		client.Transport, err = loadFixture(keys)
+		if err != nil {
+			return err
+		}
+	}
+	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
 	if err != nil {
 		return err
 	}
@@ -165,8 +266,18 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = admin, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
 	return nil
+}
+
+// The desktop release endpoint declares secret-key as a required FastAPI header.
+type registryAdmin struct{ apix.Authenticator }
+
+func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
+		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
+	}
+	return a.Authenticator.Authenticate(ctx, class, in)
 }
 
 type denyAdmin struct{}
@@ -178,7 +289,11 @@ func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix
 type firebaseVerifier struct{ v *firebaseauth.Verifier }
 
 func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	scheme, token, ok := strings.Cut(in.Header("Authorization"), " ")
+	authorization := in.Header("Authorization")
+	if authorization == "" {
+		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
+	}
+	scheme, token, ok := strings.Cut(authorization, " ")
 	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
 		uid, err := f.v.Verify(ctx, token)
 		if err == nil {

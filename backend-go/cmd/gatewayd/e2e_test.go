@@ -146,7 +146,7 @@ func TestRequestsTheGatewayRefusesNeverReachAProvider(t *testing.T) {
 		{"an unknown model", "/v1/chat/completions", `{"model":"omi:none"}`, nil, 404, `"code":"model_not_found"`},
 		{"an idempotency key on the ordinary route", "/v1/chat/completions", chatBody(t, "hi"), []string{"Idempotency-Key", keyA}, 400, `"code":"idempotency_operations_route_required"`},
 		{"a streaming request, which is not ported", "/v1/chat/completions", `{"model":"` + testLane + `","stream":true}`, nil, 400, `"code":"capability_not_supported"`},
-		{"a proactivity envelope, which is not ported", "/v1/chat/completions", chatBody(t, "hi"), []string{"X-Omi-Proactivity-Item", "item-test"}, 400, `"code":"capability_not_supported"`},
+		{"an incomplete proactivity envelope", "/v1/chat/completions", chatBody(t, "hi"), []string{"X-Omi-Proactivity-Item", "item-test"}, 400, `"code":"invalid_request"`},
 		{"a keyed request with no key", "/v1/chat/completions/operations", chatBody(t, "hi"), nil, 400, `{"error":{"code":"idempotency_invalid_key","message":"idempotency_invalid_key"}}`},
 		{"a keyed streaming request", "/v1/chat/completions/operations", `{"stream":true}`, []string{"Idempotency-Key", keyA}, 400, `"code":"idempotency_nonstreaming_object_required"`},
 		{"a keyed request with no owner", "/v1/chat/completions/operations", chatBody(t, "hi"), []string{"Idempotency-Key", keyA, "X-Omi-User-Uid", ""}, 400, `"code":"idempotency_owner_required"`},
