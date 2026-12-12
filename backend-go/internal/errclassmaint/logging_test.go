@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestLoggingBudget(t *testing.T) {
@@ -50,7 +51,7 @@ func TestLoggingBudget(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, readErr := r.Read(t.Context(), queue.GuardedForTest(t, Tenant, Kind),
+			got, readErr := r.Read(t.Context(), queuetest.Guarded(t, Tenant, Kind),
 				Query{Pass: MainPass, Limit: 2, Examine: tc.examine, Pages: len(tc.pages)})
 			if readErr != nil {
 				t.Fatal(readErr)

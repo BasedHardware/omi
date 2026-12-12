@@ -124,7 +124,7 @@ func (s Store) deleteInboxRow(ctx context.Context, path string, row docstore.Ref
 			Status string `firestore:"status"`
 			DoneAt any    `firestore:"done_at"`
 		}
-		found, err := s.Docs.ReadGlobal(ctx, row, &fields)
+		found, err := tree.GetDescendant(row, &fields)
 		if err != nil {
 			return err
 		}

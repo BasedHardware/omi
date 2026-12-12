@@ -152,7 +152,7 @@ func TestAcknowledgedCompletionSurvivesCloseFailure(t *testing.T) {
 		h.Set(idempotencyAck, r.Header.Get(idempotencyHeader))
 		return &http.Response{StatusCode: http.StatusOK, Header: h, Body: body}, nil
 	})
-	text, err := c.Complete(t.Context(), queue.GuardedForTest(t, "owner", "job"), prompt())
+	text, err := c.Complete(t.Context(), queuetest.Guarded(t, "owner", "job"), prompt())
 	if err != nil || text != "{\"title\":\"Example\"}" || !body.closed {
 		t.Fatalf("completion %q closed=%v err=%v", text, body.closed, err)
 	}
