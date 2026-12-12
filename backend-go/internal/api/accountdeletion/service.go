@@ -22,6 +22,8 @@ const (
 	ErrCompleted RefusalError = "wipe already completed"
 	ErrBusy      RefusalError = "wipe lease unavailable"
 	ErrHeld      RefusalError = "legal hold or invalid authority"
+	// ErrDeadLettered is terminal for this unit: the job used every attempt.
+	ErrDeadLettered RefusalError = "wipe attempts exhausted"
 )
 
 // Admission combines route flags with the configured grace window.
