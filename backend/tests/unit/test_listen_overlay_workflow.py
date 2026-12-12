@@ -321,6 +321,7 @@ def test_dispatch_validation_is_early_and_literal(tmp_path, updates, typed, ref,
             'DISPATCH_MODE': typed or inputs['mode'],
             'DISPATCH_ENVIRONMENT': inputs['environment'],
             'GITHUB_EVENT_PATH': str(event),
+            'GITHUB_ENV': str(tmp_path / 'github-env'),
             'GITHUB_REF': ref,
             'GITHUB_RUN_ATTEMPT': attempt,
         },
@@ -415,12 +416,18 @@ def _assert_image_reference_dispatch(tmp_path, mode, environment, updates, accep
             'DISPATCH_ENVIRONMENT': environment,
             'DISPATCH_IMAGE_REFERENCE': inputs['image_reference'],
             'GITHUB_EVENT_PATH': str(event),
+            'GITHUB_ENV': str(tmp_path / 'github-env'),
             'GITHUB_REF': 'refs/heads/main',
             'GITHUB_RUN_ATTEMPT': '1',
         },
         timeout=5,
     )
     assert (result.returncode == 0) == accepted
+    github_env = tmp_path / 'github-env'
+    if accepted and environment == 'prod' and mode in {'deploy', 'rollback'}:
+        assert re.fullmatch(r'LISTEN_JOB_DEADLINE=\d+\.\d+\n', github_env.read_text())
+    else:
+        assert not github_env.exists()
     assert not (tmp_path / 'injected').exists()
     assert result.stdout == result.stderr == b''
 

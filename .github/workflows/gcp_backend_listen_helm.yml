@@ -277,6 +277,10 @@ jobs:
               *) exit 1 ;;
             esac
           fi
+          if [[ "$DISPATCH_ENVIRONMENT" == prod && "$DISPATCH_MODE" =~ ^(deploy|weighted|rollback)$ ]]; then
+            # Match the 360-minute job timeout and leave a minute for the receipt.
+            python3 -c 'import time; print(f"LISTEN_JOB_DEADLINE={time.monotonic() + 359 * 60}")' >> "$GITHUB_ENV"
+          fi
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:

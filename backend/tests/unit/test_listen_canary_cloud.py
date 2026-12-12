@@ -1,6 +1,8 @@
 """Verify the production adapter only restores its route and drains its candidate."""
 
+from contextlib import ExitStack
 import json
+import os
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -110,6 +112,7 @@ class TestListenCanaryCloud(TestCase):
         image = f'gcr.io/based-hardware/backend@{candidate_digest}'
         cloud = Cloud(image, '42', 'test-token', [])
         journal = {
+            'run_id': '42',
             'incumbent': INCUMBENT,
             'candidate': SECOND_SLOT,
             'revision': '55',
@@ -132,16 +135,16 @@ class TestListenCanaryCloud(TestCase):
             patch('scripts.listen_canary_cloud.compute', return_value=live),
             patch('scripts.listen_canary_cloud.kube') as kube,
             patch('scripts.listen_canary_cloud.sleep'),
-            patch('scripts.listen_canary_cloud.monotonic', return_value=300),
         ):
-            cloud.rollback(journal)
+            cloud.rollback(journal, 2_000)
         history.assert_called_once_with(INCUMBENT)
         pods.assert_called_once_with(INCUMBENT)
         read_deployment.assert_called_once_with(SECOND_SLOT, optional=True)
         shift.assert_called_once_with(10, 0)
         verify.assert_called_once_with(0)
-        drain.assert_called_once_with(SECOND_SLOT, 900)
-        kube.assert_called_once_with('delete', 'configmap', JOURNAL, '--ignore-not-found')
+        drain.assert_called_once_with(SECOND_SLOT, 2_000, batch=True)
+        self.assertEqual(kube.call_args_list[0].args[:3], ('patch', 'configmap', JOURNAL))
+        self.assertEqual(kube.call_args_list[1].args, ('delete', 'configmap', JOURNAL, '--ignore-not-found'))
 
     def test_dispatch_refuses_a_stale_helm_target_without_writing_a_journal(self):
         image = 'gcr.io/based-hardware/backend@sha256:' + 'b' * 64
@@ -153,6 +156,108 @@ class TestListenCanaryCloud(TestCase):
         ):
             cloud.record_dispatch()
         kube.assert_not_called()
+
+    def test_candidate_rollback_drains_in_one_batch_or_next_dispatch_resumes(self):
+        incumbent_digest = 'sha256:' + 'a' * 64
+        candidate_digest = 'sha256:' + 'b' * 64
+        image = f'gcr.io/based-hardware/backend@{candidate_digest}'
+        journal = {
+            'run_id': '42',
+            'incumbent': INCUMBENT,
+            'candidate': SECOND_SLOT,
+            'revision': '55',
+            'pod_revision': 'old-replicaset',
+            'digest': incumbent_digest,
+            'candidate_digest': candidate_digest,
+        }
+        for share, replicas, stalls in ((10, 4, False), (25, 10, False), (50, 20, False), (50, 20, True)):
+            with self.subTest(share=share, stalls=stalls), ExitStack() as stack:
+                cloud = Cloud(image, '42', 'test-token', [])
+                live = snapshot()
+                previous = 0
+                for stage in (10, 25, 50):
+                    live.update(plan(live, INCUMBENT, previous, stage))
+                    if stage == share:
+                        break
+                    previous = stage
+                entry = {'data': {'dispatch': json.dumps(journal)}}
+                deployment = {'spec': {'replicas': replicas, 'template': {'spec': {'containers': [{'image': image}]}}}}
+                clock = 0
+                active_sockets = int(stalls)
+                scales = []
+
+                def wait(seconds):
+                    nonlocal clock
+                    clock += seconds
+
+                def shift(before, after):
+                    live.update(plan(live, INCUMBENT, before, after))
+
+                def pods(backend):
+                    if backend == INCUMBENT:
+                        return [{'metadata': {'name': 'incumbent-pod'}}] * 40
+                    return [{'metadata': {'name': f'candidate-{i}'}} for i in range(deployment['spec']['replicas'])]
+
+                def sockets(_query, _at):
+                    return [
+                        {'metric': {'pod': pod['metadata']['name']}, 'value': [0, str(active_sockets if i == 0 else 0)]}
+                        for i, pod in enumerate(pods(SECOND_SLOT))
+                    ]
+
+                def kube(verb, resource, *args):
+                    if verb == 'get':
+                        return json.dumps(entry)
+                    if verb == 'patch':
+                        entry['data'].update(json.loads(args[-1])['data'])
+                    elif verb == 'scale':
+                        self.assertIn('rolled_back', entry['data'])
+                        scales.append((resource, *args))
+                        deployment['spec']['replicas'] = int(args[-1].split('=')[1])
+                    elif (verb, resource) == ('delete', 'configmap'):
+                        entry.clear()
+                    else:
+                        self.assertEqual((verb, resource), ('delete', f'hpa/{RELEASES[SECOND_SLOT]}'))
+
+                stack.enter_context(patch('scripts.listen_canary_cloud.compute', return_value=live))
+                stack.enter_context(patch('scripts.listen_canary_cloud.kube', side_effect=kube))
+                stack.enter_context(patch('scripts.listen_canary_cloud.monotonic', side_effect=lambda: clock))
+                stack.enter_context(patch('scripts.listen_canary_cloud.sleep', side_effect=wait))
+                stack.enter_context(patch.object(cloud, 'helm_revision', return_value='55'))
+                stack.enter_context(patch.object(cloud, 'pods', side_effect=pods))
+                stack.enter_context(patch.object(cloud, 'healthy', return_value=True))
+                stack.enter_context(
+                    patch.object(cloud, 'pod_identity', return_value=('old-replicaset', incumbent_digest))
+                )
+                stack.enter_context(patch.object(cloud, 'deployment', return_value=deployment))
+                stack.enter_context(patch.object(cloud, 'shift', side_effect=shift))
+                stack.enter_context(patch.object(cloud, '_metric', side_effect=sockets))
+
+                if stalls:
+                    with self.assertRaisesRegex(RuntimeError, 'b drain incomplete'):
+                        cloud.rollback(journal, 155)
+                    cloud.verify_route(0)
+                    self.assertEqual(scales, [])
+                    self.assertEqual(
+                        json.loads(entry['data']['rolled_back']),
+                        {'run_id': '42', 'candidate_digest': candidate_digest},
+                    )
+                    active_sockets = 0
+                    stack.enter_context(patch('scripts.listen_canary_cloud.Cloud', return_value=cloud))
+                    stack.enter_context(patch.dict(os.environ, {'LISTEN_JOB_DEADLINE': '500'}))
+                    stack.enter_context(patch('sys.argv', ['listen_canary_cloud', 'select', '--mode', 'deploy']))
+                    with patch('builtins.print') as output:
+                        main()
+                    output.assert_called_once_with(RELEASES[INCUMBENT])
+                else:
+                    cloud.rollback(journal, 300)
+                    self.assertLess(clock, 300)
+
+                cloud.verify_route(0)
+                self.assertEqual(
+                    scales, [(f'deployment/{RELEASES[SECOND_SLOT]}', f'--current-replicas={replicas}', '--replicas=0')]
+                )
+                self.assertEqual(entry, {})
+                self.assertEqual(cloud.terminal_receipt[0], 'rolled_back')
 
     def test_rollback_recovery_takes_precedence_over_a_single_backend_route(self):
         with (
@@ -180,7 +285,7 @@ class TestListenCanaryCloud(TestCase):
             patch.object(Cloud, 'drain_incumbent') as drain,
             patch.object(Cloud, 'rollback') as rollback,
         ):
-            recover(entry, 'test-token')
+            recover(entry, 'test-token', 2_000)
         drain.assert_called_once_with(journal, 900)
         rollback.assert_not_called()
 

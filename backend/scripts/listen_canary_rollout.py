@@ -26,7 +26,7 @@ def active_backend(snapshot):
     return backend
 
 
-def run(ops, admission, *, deadline, clock=monotonic, wall_clock=None, wait=sleep):
+def run(ops, admission, *, deadline, rollback_deadline, clock=monotonic, wall_clock=None, wait=sleep):
     """All route writes are adjacent to an admission or a rollback decision.
 
     The adapter owns the durable journal, route fingerprint and release identity.
@@ -56,11 +56,13 @@ def run(ops, admission, *, deadline, clock=monotonic, wall_clock=None, wait=slee
         pause(PROPAGATION_SECONDS)
         ops.verify_route(following)
 
+    check_time()
     journal = ops.record_dispatch()
     previous = 0
     try:
         for stage in STAGES:
             # Leave just-prepared pods out of the bake until route propagation has settled.
+            check_time()
             ops.prepare(stage.share)
             shift(previous, stage.share)
             previous = stage.share
@@ -79,6 +81,7 @@ def run(ops, admission, *, deadline, clock=monotonic, wall_clock=None, wait=slee
                     break
                 pause(POLL_SECONDS)
 
+        check_time()
         ops.prepare(100)
         shift(previous, 100)
         start = wall_clock()
@@ -90,7 +93,7 @@ def run(ops, admission, *, deadline, clock=monotonic, wall_clock=None, wait=slee
         check_time()
         admission.check_withdrawal()
     except Exception:
-        ops.rollback(journal)
+        ops.rollback(journal, rollback_deadline)
         raise
 
     try:
@@ -98,6 +101,6 @@ def run(ops, admission, *, deadline, clock=monotonic, wall_clock=None, wait=slee
     except Exception:
         # A lost client response can follow a successful ConfigMap patch.
         if not ops.promotion_committed(journal):
-            ops.rollback(journal)
+            ops.rollback(journal, rollback_deadline)
             raise
     ops.drain_incumbent(journal, deadline)

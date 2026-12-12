@@ -446,7 +446,7 @@ class Cloud:
         if not active.stt.total or active.stt.rate > reference.stt.rate + min(0.10, (1 - reference.stt.rate) / 2):
             raise RolloutError('final Listen STT watch failed')
 
-    def _drain(self, backend, deadline):
+    def _drain(self, backend, deadline, *, batch=False):
         # Scale only after all remaining pods have zero observed sockets. The
         # Deployment remains at its prior capacity if the drain cannot settle.
         deployment = self.deployment(backend, optional=True)
@@ -469,11 +469,11 @@ class Cloud:
                         'scale',
                         f'deployment/{RELEASES[backend]}',
                         f'--current-replicas={desired}',
-                        f'--replicas={desired - 1}',
+                        f'--replicas={0 if batch else desired - 1}',
                     )
-            sleep(30)
+            sleep(max(0, min(30, deadline - monotonic())))
 
-    def rollback(self, journal):
+    def rollback(self, journal, deadline):
         self.journal = journal
         incumbent = journal['incumbent']
         if self.helm_revision(incumbent) != journal['revision']:
@@ -489,12 +489,14 @@ class Cloud:
             self.shift(share, 0)
             sleep(120)
         self.verify_route(0)
+        state = {'rolled_back': json.dumps(self._rollback_marker(journal))}
+        kube('patch', 'configmap', JOURNAL, '--type=merge', '-p', json.dumps({'data': state}))
         deployment = self.deployment(journal['candidate'], optional=True)
         if deployment and deployment['spec']['replicas']:
             images = {row['image'] for row in deployment['spec']['template']['spec']['containers']}
             if not any(image.endswith('@' + journal['candidate_digest']) for image in images):
                 raise RolloutError('candidate no longer belongs to the recorded rollout')
-        self._drain(journal['candidate'], monotonic() + 600)
+        self._drain(journal['candidate'], deadline, batch=True)
         kube('delete', 'configmap', JOURNAL, '--ignore-not-found')
         self.terminal_receipt = (
             'rolled_back',
@@ -505,6 +507,10 @@ class Cloud:
                 'trip_reason': self.trip_reason,
             },
         )
+
+    @staticmethod
+    def _rollback_marker(journal):
+        return {'run_id': journal['run_id'], 'candidate_digest': journal['candidate_digest']}
 
     def _promotion_marker(self, journal):
         return {
@@ -543,7 +549,7 @@ class Cloud:
         self.terminal_receipt = ('promoted', receipt)
 
 
-def recover(entry, metrics_token):
+def recover(entry, metrics_token, deadline):
     journal = json.loads(entry['data']['dispatch'])
     backend = journal['candidate']
     if backend not in RELEASES or journal['incumbent'] not in RELEASES or journal['incumbent'] == backend:
@@ -553,9 +559,14 @@ def recover(entry, metrics_token):
     if 'promoted' in entry['data']:
         if active_backend(compute(MAP)) != backend:
             raise RolloutError('live route does not match the committed Listen slot')
-        cloud.drain_incumbent(journal, monotonic() + 600)
+        cloud.drain_incumbent(journal, min(deadline, monotonic() + 600))
     else:
-        cloud.rollback(journal)
+        if 'rolled_back' in entry['data']:
+            if json.loads(entry['data']['rolled_back']) != cloud._rollback_marker(journal):
+                raise RolloutError('rollback marker does not match this rollout')
+            if active_backend(compute(MAP)) != journal['incumbent']:
+                raise RolloutError('live route does not match the restored Listen slot')
+        cloud.rollback(journal, deadline)
 
 
 def main():
@@ -566,22 +577,29 @@ def main():
     )
     parser.add_argument('--argv-file', type=Path)
     args = parser.parse_args()
+    metrics_token = os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN')
 
     if args.operation == 'select':
         journal = kube('get', 'configmap', JOURNAL, '--ignore-not-found', '-o', 'json')
         if journal.strip():
-            raise RolloutError('unfinished weighted Listen rollout requires recovery')
+            entry = json.loads(journal)
+            if args.mode not in ('deploy', 'weighted') or 'rolled_back' not in entry['data']:
+                raise RolloutError('unfinished weighted Listen rollout requires recovery')
+            recover(entry, metrics_token, float(os.environ['LISTEN_JOB_DEADLINE']))
         print(select_release(args.mode, os.environ.get('LISTEN_CANARY_ENABLED'), compute(MAP)))
     elif args.operation == 'recover':
         entry = json.loads(kube('get', 'configmap', JOURNAL, '-o', 'json'))
-        recover(entry, os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN'))
+        recover(entry, metrics_token, float(os.environ['LISTEN_JOB_DEADLINE']))
     else:
         if os.environ.get('LISTEN_CANARY_ENABLED') != 'true':
             raise RolloutError('weighted Listen mode is disabled')
         argv = args.argv_file.read_text().splitlines()
         image = os.environ['LISTEN_WEIGHTED_IMAGE']
         run_id = os.environ['GITHUB_RUN_ID']
-        cloud = Cloud(image, run_id, os.environ.get('MONITOR_GRAFANA_VIEWER_TOKEN'), argv)
+        cloud = Cloud(image, run_id, metrics_token, argv)
+        rollback_deadline = float(os.environ['LISTEN_JOB_DEADLINE'])
+        # Leave time to restore the route if the forward budget runs out.
+        deadline = min(monotonic() + 300 * 60, rollback_deadline - 5 * 60)
         admission = Admission(
             os.environ['GITHUB_SHA'],
             run_id,
@@ -590,7 +608,7 @@ def main():
             cloud.consume_admission,
         )
         try:
-            run(cloud, admission, deadline=monotonic() + 300 * 60)
+            run(cloud, admission, deadline=deadline, rollback_deadline=rollback_deadline)
         finally:
             outcome, details = cloud.terminal_receipt or ('unverified', {})
             admission.receipt(Path(os.environ['RUNNER_TEMP']) / 'listen-canary-receipt.json', outcome, details)

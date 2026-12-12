@@ -30,6 +30,7 @@ class TestListenCanaryRollout(TestCase):
                 self.ops,
                 self.admission,
                 deadline=deadline,
+                rollback_deadline=21_000,
                 clock=lambda: self.clock,
                 wait=self.wait,
                 wall_clock=lambda: datetime(2026, 12, 4, tzinfo=timezone.utc) + timedelta(seconds=self.clock),
@@ -40,21 +41,21 @@ class TestListenCanaryRollout(TestCase):
             self.execute('TRIP')
         self.admission.request.assert_called_once_with(0, 10, 10_000)
         self.ops.shift.assert_called_once_with(0, 10)
-        self.ops.rollback.assert_called_once_with(self.journal)
+        self.ops.rollback.assert_called_once_with(self.journal, 21_000)
         self.ops.commit.assert_not_called()
 
     def test_hold_waits_at_same_share_until_deadline(self):
         with self.assertRaisesRegex(RolloutError, 'budget exhausted'):
             self.execute('HOLD', deadline=2_191)
         self.ops.shift.assert_called_once_with(0, 10)
-        self.ops.rollback.assert_called_once_with(self.journal)
+        self.ops.rollback.assert_called_once_with(self.journal, 21_000)
 
     def test_pass_advances_one_stage_then_guard_runs_again(self):
         with self.assertRaisesRegex(RolloutError, 'TRIP'):
             self.execute('PASS', 'TRIP')
         self.assertEqual([entry.args for entry in self.ops.shift.call_args_list], [(0, 10), (10, 25)])
         self.assertEqual([entry.args[0].share for entry in self.ops.evidence.call_args_list], [10, 25])
-        self.ops.rollback.assert_called_once_with(self.journal)
+        self.ops.rollback.assert_called_once_with(self.journal, 21_000)
 
     def test_admission_failure_does_not_shift(self):
         for reason in ('denied', 'unreadable', 'mismatched', 'late'):
@@ -65,7 +66,7 @@ class TestListenCanaryRollout(TestCase):
                 with self.assertRaisesRegex(AdmissionError, reason):
                     self.execute()
                 self.ops.shift.assert_not_called()
-                self.ops.rollback.assert_called_once_with(self.journal)
+                self.ops.rollback.assert_called_once_with(self.journal, 21_000)
 
     def test_withdrawal_during_bake_rolls_back_without_another_request(self):
         def withdraw():
@@ -77,7 +78,7 @@ class TestListenCanaryRollout(TestCase):
             self.execute()
         self.ops.shift.assert_called_once_with(0, 10)
         self.admission.request.assert_called_once_with(0, 10, 10_000)
-        self.ops.rollback.assert_called_once_with(self.journal)
+        self.ops.rollback.assert_called_once_with(self.journal, 21_000)
 
     def test_commit_reply_lost_after_patch_keeps_the_candidate_route_for_drain(self):
         self.journal.update(candidate=SECOND_SLOT, candidate_digest='sha256:' + 'b' * 64, run_id='42')
@@ -112,5 +113,5 @@ class TestListenCanaryRollout(TestCase):
         self.ops.promotion_committed.return_value = False
         with self.assertRaises(TimeoutExpired):
             self.execute(*(['PASS'] * len(STAGES)), deadline=20_000)
-        self.ops.rollback.assert_called_once_with(self.journal)
+        self.ops.rollback.assert_called_once_with(self.journal, 21_000)
         self.ops.drain_incumbent.assert_not_called()
