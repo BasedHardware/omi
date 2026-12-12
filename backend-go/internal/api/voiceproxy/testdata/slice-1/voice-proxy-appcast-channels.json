@@ -1,0 +1,148 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "voice-proxy",
+  "id": "voice-proxy-appcast-channels",
+  "rules": [
+    "vp-appcast"
+  ],
+  "given": {
+    "clock": "2026-01-02T03:04:05.125Z",
+    "id_seed": 1,
+    "firestore": {
+      "desktop_releases/stage": {
+        "fields": {
+          "version": {
+            "stringValue": "1.54"
+          },
+          "build_number": {
+            "integerValue": "54"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/54/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "staging"
+          }
+        }
+      },
+      "desktop_releases/beta": {
+        "fields": {
+          "version": {
+            "stringValue": "1.53"
+          },
+          "build_number": {
+            "integerValue": "53"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/53/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "beta"
+          }
+        }
+      },
+      "desktop_releases/stable": {
+        "fields": {
+          "version": {
+            "stringValue": "1.52"
+          },
+          "build_number": {
+            "integerValue": "52"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/52/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "stable"
+          }
+        }
+      },
+      "desktop_releases/old": {
+        "fields": {
+          "version": {
+            "stringValue": "1.51"
+          },
+          "build_number": {
+            "integerValue": "51"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/51/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": true
+          },
+          "channel": {
+            "stringValue": "stable"
+          }
+        }
+      },
+      "desktop_releases/draft": {
+        "fields": {
+          "version": {
+            "stringValue": "1.55"
+          },
+          "build_number": {
+            "integerValue": "55"
+          },
+          "download_url": {
+            "stringValue": "https://downloads.example.test/55/Omi.zip"
+          },
+          "ed_signature": {
+            "stringValue": "fixture-sig"
+          },
+          "published_at": {
+            "stringValue": "2026-01-01T00:00:00Z"
+          },
+          "is_live": {
+            "booleanValue": false
+          },
+          "channel": {
+            "stringValue": "stable"
+          }
+        }
+      }
+    },
+    "redis": {},
+    "providers": []
+  },
+  "when": {
+    "method": "GET",
+    "path": "/appcast.xml",
+    "headers": []
+  },
+  "normalize": [],
+  "then": null
+}
