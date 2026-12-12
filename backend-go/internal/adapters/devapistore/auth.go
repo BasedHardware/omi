@@ -1,0 +1,209 @@
+// Package devapistore adapts Firestore and Redis for Developer API reads.
+package devapistore
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/developer/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+const (
+	appID         = "developer_api"
+	devCollection = "dev_api_keys"
+	cacheVersion  = 1
+	prefix        = "omi_dev_"
+)
+
+// TouchKey updates the existing credential by document ID. An absent document returns
+// docstore.ErrMissing. The scopes argument preserves null versus an empty array.
+type TouchKey func(ctx context.Context, id string, at time.Time, scopes []string) error
+
+// Authenticator verifies Developer API bearer credentials before apix's deletion gate.
+type Authenticator struct {
+	scan  func(context.Context, docstore.GroupScan) ([]docstore.ScanRow, error)
+	cache Cache
+	now   clock.Clock
+	touch TouchKey
+}
+
+// NewAuthenticator requires an update capability for the credential collection.
+func NewAuthenticator(keys *docstore.Store, cache Cache, now clock.Clock, touch TouchKey) (*Authenticator, error) {
+	if keys == nil || cache.client == nil || now == nil || touch == nil {
+		return nil, errors.New("developer credential store requires Firestore, Redis, clock and key update")
+	}
+	return &Authenticator{scan: keys.ScanGlobal, cache: cache, now: now, touch: touch}, nil
+}
+
+type credential struct {
+	UserID  string   `json:"user_id"`
+	Scopes  []string `json:"scopes"`
+	KeyID   string   `json:"key_id"`
+	AppID   string   `json:"app_id"`
+	Version int      `json:"auth_context_version"`
+}
+
+// Authenticate identifies the owner and retains the normalized grant in the principal.
+func (a *Authenticator) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	hash, refusal := bearerHash(in.Header("Authorization"))
+	if refusal != nil {
+		return apix.Principal{}, refusal
+	}
+	key, refusal := a.lookup(ctx, hash)
+	if refusal != nil {
+		return apix.Principal{}, refusal
+	}
+	return apix.Principal{
+		Class: apix.AuthDevAPIKey, Tenant: key.UserID, Scopes: key.Scopes,
+		RateKey: "dev:" + key.UserID + ":" + appID + ":" + key.KeyID,
+	}, nil
+}
+
+func bearerHash(header string) (string, *apix.Error) {
+	secret, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok {
+		return "", unauthenticated("Missing or invalid Authorization header. Must be 'Bearer API_KEY'")
+	}
+	if strings.HasPrefix(secret, "omi_mcp_") {
+		return "", unauthenticated("MCP API keys (omi_mcp_...) only authenticate the MCP endpoints under /v1/mcp/ " +
+			"(for example GET /v1/mcp/memories, GET /v1/mcp/conversations) and the MCP server at /v1/mcp/sse. " +
+			"This endpoint requires a Developer API key (Settings -> Developer -> Create Key).")
+	}
+	secret, ok = strings.CutPrefix(secret, prefix)
+	if !ok || !lowerHex(secret, 32) {
+		return "", unauthenticated("Malformed Developer API key. Expected omi_dev_ followed by 32 hexadecimal characters; " +
+			"copy the full secret, not the displayed key prefix.")
+	}
+	digest := sha256.Sum256([]byte(secret))
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func lowerHex(value string, size int) bool {
+	return len(value) == size && strings.IndexFunc(value, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f')
+	}) < 0
+}
+
+func (a *Authenticator) lookup(ctx context.Context, hash string) (credential, *apix.Error) {
+	entry := a.cache.marker(ctx, hash)
+	if entry == revoked {
+		return credential{}, unknownKey()
+	}
+	useCache := entry == active
+	if useCache {
+		key, state, hit := a.cache.read(ctx, hash)
+		if state == revoked {
+			return credential{}, unknownKey()
+		}
+		useCache = state == active
+		if hit {
+			return a.finishLookup(ctx, hash, key)
+		}
+	}
+	return a.lookupDocument(ctx, hash, useCache)
+}
+
+func (a *Authenticator) lookupDocument(ctx context.Context, hash string, useCache bool) (credential, *apix.Error) {
+	rows, err := a.scan(ctx, docstore.GroupScan{
+		Collection: devCollection, Fields: []string{"user_id", "scopes"}, Limit: 1,
+		Filters: []docstore.Filter{{Field: "hashed_key", Operator: "==", Value: hash}},
+	})
+	if err != nil {
+		return credential{}, unavailable()
+	}
+	if len(rows) == 0 {
+		return credential{}, unknownKey()
+	}
+	checkpoint := a.cache.marker(ctx, hash)
+	if checkpoint == revoked {
+		return credential{}, unknownKey()
+	}
+	row := rows[0]
+	key, _ := decodeCredential(row.Fields, rowID(row.Path))
+	if !validIdentity(key) {
+		return credential{}, unknownKey()
+	}
+	switch err := a.touch(ctx, key.KeyID, a.now.Now(), key.Scopes); {
+	case errors.Is(err, docstore.ErrMissing):
+		return credential{}, unknownKey()
+	case err != nil:
+		return credential{}, unavailable()
+	}
+	// Never publish a positive entry for a credential that disappeared during lookup.
+	if useCache && checkpoint == active && a.cache.fill(ctx, hash, key) == revoked {
+		// An empty marker is unreadable. Never admit a key refused at the atomic fence.
+		if a.cache.marker(ctx, hash) == unknown {
+			return credential{}, unavailable()
+		}
+		return credential{}, unknownKey()
+	}
+	return a.finishLookup(ctx, hash, key)
+}
+
+func (a *Authenticator) finishLookup(ctx context.Context, hash string, key credential) (credential, *apix.Error) {
+	switch a.cache.marker(ctx, hash) {
+	case active:
+		return key, nil
+	case revoked:
+		return credential{}, unknownKey()
+	case unknown:
+		return credential{}, unavailable()
+	}
+	return credential{}, unavailable()
+}
+
+func decodeCredential(fields map[string]any, id string) (credential, bool) {
+	uid := textField(fields, "user_id")
+	scopes, reusable := rules.Scopes(fields["scopes"])
+	return credential{UserID: uid, KeyID: id, AppID: appID, Scopes: scopes, Version: cacheVersion}, reusable
+}
+
+func decodeCache(raw string) (credential, bool) {
+	var data map[string]any
+	if json.Unmarshal([]byte(raw), &data) != nil || data["auth_context_version"] != float64(cacheVersion) || data["app_id"] != appID {
+		return credential{}, false
+	}
+	id := textField(data, "key_id")
+	key, validScopes := decodeCredential(data, id)
+	return key, validIdentity(key) && validScopes
+}
+
+func validIdentity(key credential) bool {
+	_, err := docstore.Doc("users", key.UserID)
+	_, keyErr := docstore.Doc(devCollection, key.KeyID)
+	return err == nil && keyErr == nil && strings.TrimSpace(key.UserID) == key.UserID && !containsSecret(key.UserID)
+}
+
+func containsSecret(value string) bool {
+	for i := range len(value) {
+		if (strings.HasPrefix(value[i:], prefix) || strings.HasPrefix(value[i:], "omi_mcp_")) &&
+			len(value)-i >= len(prefix)+32 && lowerHex(value[i+len(prefix):i+len(prefix)+32], 32) {
+			return true
+		}
+	}
+	return false
+}
+
+func rowID(path string) string {
+	return path[strings.LastIndexByte(path, '/')+1:]
+}
+
+func unauthenticated(detail string) *apix.Error {
+	return &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: detail}
+}
+
+func unknownKey() *apix.Error {
+	return unauthenticated("Unknown or revoked Developer API key. Check the full secret or create a new key.")
+}
+
+func unavailable() *apix.Error {
+	return &apix.Error{Status: 503, Reason: apix.ReasonAuthUnavailable, Detail: "Authentication temporarily unavailable"}
+}
