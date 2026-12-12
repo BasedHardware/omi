@@ -17332,4 +17332,85 @@ class AppLocalizationsKo extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“$name(이)라고 불러 줘.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => '거의 다 됐어요.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return '거의 다 됐어요, $name님.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return '편집: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => '답변에서';
+
+  @override
+  String get guidedFirstMemoryGotIt => '알겠어요.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return '알겠어요, $name님.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi가 도와줄 일: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi가 말씀은 들었지만 추억을 불러오지 못했어요.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => '연결을 확인하고 다시 시도해 주세요. 말씀하신 내용은 안전해요.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => '괜찮아요.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return '괜찮아요, $name님.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => '이제부터 Omi가 말씀하시는 내용을 기억할게요. Omi를 착용하기만 하세요.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => '설정이 거의 끝났어요';
+
+  @override
+  String get guidedFirstMemorySavedBody => '제가 기억할 내용이에요. 세부 내용이 틀릴 수 있으니, 맞지 않는 것은 “편집”을 눌러 고치거나 삭제하세요.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return '저장된 추억: $count개';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => '답변에서 저장됨';
+
+  @override
+  String get guidedFirstMemorySavingBody => '몇 초 정도 걸려요.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => '계속 진행하셔도 돼요. Omi가 백그라운드에서 계속 저장해요.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => '말씀하신 내용을 저장하는 중…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi가 아직 추억을 쓰고 있어요. 1분 정도 걸릴 수 있어요.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => '답변에서 저장하는 중';
+
+  @override
+  String get guidedFirstMemoryStillNote => '계속 진행하셔도 돼요. 준비되면 추억은 “추억”에 있어요. 지금 도착하면 여기에 표시돼요.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => '말씀하신 내용';
 }

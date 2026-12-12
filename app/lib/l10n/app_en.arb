@@ -21915,5 +21915,127 @@
                 "type": "String"
             }
         }
+    },
+    "guidedFirstMemoryAlmost": "Almost there.",
+    "@guidedFirstMemoryAlmost": {
+        "description": "Still-writing state title when there is no name"
+    },
+    "guidedFirstMemoryAlmostName": "Almost there, {name}.",
+    "@guidedFirstMemoryAlmostName": {
+        "description": "Still-writing state title, by first name; calm, not an error",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryEditMemory": "Edit: {memory}",
+    "@guidedFirstMemoryEditMemory": {
+        "description": "Screen-reader label of the Edit button next to one saved memory; {memory} is that memory's text",
+        "placeholders": {
+            "memory": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryFromYourAnswer": "From your answer",
+    "@guidedFirstMemoryFromYourAnswer": {
+        "description": "Caption under one saved memory: it came from what the person just said"
+    },
+    "guidedFirstMemoryGotIt": "Got it.",
+    "@guidedFirstMemoryGotIt": {
+        "description": "What Omi saved: title when there is no name"
+    },
+    "guidedFirstMemoryGotItName": "Got it, {name}.",
+    "@guidedFirstMemoryGotItName": {
+        "description": "What Omi saved: title; Omi speaking to the person by first name",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryHelpWith": "Omi will help with: {items}",
+    "@guidedFirstMemoryHelpWith": {
+        "description": "Line under the saved memories listing the topics picked on question 2; {items} is a comma-separated list such as Tasks, Plans",
+        "placeholders": {
+            "items": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryLoadFailed": "Omi heard you, but couldn’t load your memories.",
+    "@guidedFirstMemoryLoadFailed": {
+        "description": "Load-failed state body: the talk was received but the memories could not be loaded"
+    },
+    "guidedFirstMemoryLoadFailedNote": "Check your connection and try again. What you said is safe.",
+    "@guidedFirstMemoryLoadFailedNote": {
+        "description": "Load-failed state note: check the connection; nothing said is lost"
+    },
+    "guidedFirstMemoryNoProblem": "No problem.",
+    "@guidedFirstMemoryNoProblem": {
+        "description": "Title when the person skipped everything and there is no name"
+    },
+    "guidedFirstMemoryNoProblemName": "No problem, {name}.",
+    "@guidedFirstMemoryNoProblemName": {
+        "description": "Title when the person skipped everything, by first name; warm, no blame",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "guidedFirstMemoryNothingBody": "Omi will remember what you say from now on. Just wear your Omi.",
+    "@guidedFirstMemoryNothingBody": {
+        "description": "Body when the person skipped everything: Omi will remember from now on if they wear the pendant"
+    },
+    "guidedFirstMemoryNothingEyebrow": "Setup almost done",
+    "@guidedFirstMemoryNothingEyebrow": {
+        "description": "Small label above the title when the person skipped everything"
+    },
+    "guidedFirstMemorySavedBody": "Here’s what I’ll remember. I can get details wrong, so tap Edit to fix or delete anything that isn’t right.",
+    "@guidedFirstMemorySavedBody": {
+        "description": "What Omi saved: body; Omi admits it can be wrong and points to the Edit button on each memory (same word as the Edit button)"
+    },
+    "guidedFirstMemorySavedCount": "Memories saved: {count}",
+    "@guidedFirstMemorySavedCount": {
+        "description": "Screen-reader announcement when the saved memories appear; {count} is a number",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "guidedFirstMemorySavedEyebrow": "Saved from your answers",
+    "@guidedFirstMemorySavedEyebrow": {
+        "description": "Small label above the title of the What Omi saved screen"
+    },
+    "guidedFirstMemorySavingBody": "This takes a few seconds.",
+    "@guidedFirstMemorySavingBody": {
+        "description": "Saving screen: reassurance that it is quick"
+    },
+    "guidedFirstMemorySavingContinueHint": "You can keep going. Omi keeps saving in the background.",
+    "@guidedFirstMemorySavingContinueHint": {
+        "description": "Saving screen: shown with the Continue button after a while; leaving does not stop saving"
+    },
+    "guidedFirstMemorySavingTitle": "Saving what you said…",
+    "@guidedFirstMemorySavingTitle": {
+        "description": "Saving screen title while Omi turns the answers into memories; ends with a one-character ellipsis"
+    },
+    "guidedFirstMemoryStillBody": "Omi is still writing your memories. This can take a minute.",
+    "@guidedFirstMemoryStillBody": {
+        "description": "Still-writing state body: memories are taking longer than usual"
+    },
+    "guidedFirstMemoryStillEyebrow": "Saving from your answers",
+    "@guidedFirstMemoryStillEyebrow": {
+        "description": "Small label above the title while memories are still being written"
+    },
+    "guidedFirstMemoryStillNote": "You can keep going. Your memories will be in Memories when they’re ready. If they arrive now, they’ll show up here.",
+    "@guidedFirstMemoryStillNote": {
+        "description": "Still-writing state note: the person can continue; Memories is the name of the app's Memories tab"
+    },
+    "guidedFirstMemoryYouSaid": "You said",
+    "@guidedFirstMemoryYouSaid": {
+        "description": "Small label above the words the person said, on the Saving screen"
     }
 }

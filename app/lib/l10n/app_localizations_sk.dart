@@ -17579,4 +17579,88 @@ class AppLocalizationsSk extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '„Môžeš ma volať $name.“';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Takmer hotovo.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Takmer hotovo, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Upraviť: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Z tvojej odpovede';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Rozumiem.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Rozumiem, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi ti pomôže s: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi ťa počul, ale nepodarilo sa načítať tvoje spomienky.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Skontroluj pripojenie a skús to znova. Čo si povedal(a), je v bezpečí.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nevadí.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nevadí, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Omi si odteraz bude pamätať, čo hovoríš. Stačí nosiť svoj Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Nastavenie je takmer hotové';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Toto si zapamätám. V detailoch sa môžem pomýliť, takže ťukni na „Upraviť“ a oprav alebo vymaž, čo nesedí.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Uložené spomienky: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Uložené z tvojich odpovedí';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Potrvá to pár sekúnd.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Môžeš pokračovať. Omi ďalej ukladá na pozadí.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Ukladám, čo si povedal(a)…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi ešte zapisuje tvoje spomienky. Môže to trvať minútu.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Ukladám z tvojich odpovedí';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Môžeš pokračovať. Keď budú spomienky hotové, nájdeš ich v sekcii „Spomienky“. Ak prídu teraz, zobrazia sa tu.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Povedal(a) si';
 }

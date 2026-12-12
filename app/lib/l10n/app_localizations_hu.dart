@@ -17645,4 +17645,88 @@ class AppLocalizationsHu extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '„Szólíts $name néven.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Mindjárt kész.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Mindjárt kész, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Szerkesztés: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'A válaszodból';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Rendben.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Rendben, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Az Omi ezekben segít: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Az Omi hallott téged, de nem tudta betölteni az emlékeidet.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Ellenőrizd a kapcsolatot, és próbáld újra. Amit mondtál, biztonságban van.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Semmi gond.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Semmi gond, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Mostantól az Omi megjegyzi, amit mondasz. Csak viseld az Omit.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'A beállítás majdnem kész';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Ezt fogom megjegyezni. A részletekben tévedhetek, ezért koppints a „Szerkesztés” gombra, hogy kijavítsd vagy töröld, ami nem stimmel.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Mentett emlékek: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'A válaszaidból mentve';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Ez néhány másodpercig tart.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Nyugodtan folytathatod. Az Omi a háttérben tovább ment.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Mentem, amit mondtál…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Az Omi még írja az emlékeidet. Ez egy percig is eltarthat.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Mentés a válaszaidból';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Nyugodtan folytathatod. Az emlékeidet a(z) „Emlékek” részben találod, amint elkészülnek. Ha most érkeznek, itt jelennek meg.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Ezt mondtad';
 }

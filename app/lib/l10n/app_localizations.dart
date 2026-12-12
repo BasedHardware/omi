@@ -30692,6 +30692,144 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'“You can call me {name}.”'**
   String guidedFirstMemoryNameExample(String name);
+
+  /// Still-writing state title when there is no name
+  ///
+  /// In en, this message translates to:
+  /// **'Almost there.'**
+  String get guidedFirstMemoryAlmost;
+
+  /// Still-writing state title, by first name; calm, not an error
+  ///
+  /// In en, this message translates to:
+  /// **'Almost there, {name}.'**
+  String guidedFirstMemoryAlmostName(String name);
+
+  /// Screen-reader label of the Edit button next to one saved memory; {memory} is that memory's text
+  ///
+  /// In en, this message translates to:
+  /// **'Edit: {memory}'**
+  String guidedFirstMemoryEditMemory(String memory);
+
+  /// Caption under one saved memory: it came from what the person just said
+  ///
+  /// In en, this message translates to:
+  /// **'From your answer'**
+  String get guidedFirstMemoryFromYourAnswer;
+
+  /// What Omi saved: title when there is no name
+  ///
+  /// In en, this message translates to:
+  /// **'Got it.'**
+  String get guidedFirstMemoryGotIt;
+
+  /// What Omi saved: title; Omi speaking to the person by first name
+  ///
+  /// In en, this message translates to:
+  /// **'Got it, {name}.'**
+  String guidedFirstMemoryGotItName(String name);
+
+  /// Line under the saved memories listing the topics picked on question 2; {items} is a comma-separated list such as Tasks, Plans
+  ///
+  /// In en, this message translates to:
+  /// **'Omi will help with: {items}'**
+  String guidedFirstMemoryHelpWith(String items);
+
+  /// Load-failed state body: the talk was received but the memories could not be loaded
+  ///
+  /// In en, this message translates to:
+  /// **'Omi heard you, but couldn’t load your memories.'**
+  String get guidedFirstMemoryLoadFailed;
+
+  /// Load-failed state note: check the connection; nothing said is lost
+  ///
+  /// In en, this message translates to:
+  /// **'Check your connection and try again. What you said is safe.'**
+  String get guidedFirstMemoryLoadFailedNote;
+
+  /// Title when the person skipped everything and there is no name
+  ///
+  /// In en, this message translates to:
+  /// **'No problem.'**
+  String get guidedFirstMemoryNoProblem;
+
+  /// Title when the person skipped everything, by first name; warm, no blame
+  ///
+  /// In en, this message translates to:
+  /// **'No problem, {name}.'**
+  String guidedFirstMemoryNoProblemName(String name);
+
+  /// Body when the person skipped everything: Omi will remember from now on if they wear the pendant
+  ///
+  /// In en, this message translates to:
+  /// **'Omi will remember what you say from now on. Just wear your Omi.'**
+  String get guidedFirstMemoryNothingBody;
+
+  /// Small label above the title when the person skipped everything
+  ///
+  /// In en, this message translates to:
+  /// **'Setup almost done'**
+  String get guidedFirstMemoryNothingEyebrow;
+
+  /// What Omi saved: body; Omi admits it can be wrong and points to the Edit button on each memory (same word as the Edit button)
+  ///
+  /// In en, this message translates to:
+  /// **'Here’s what I’ll remember. I can get details wrong, so tap Edit to fix or delete anything that isn’t right.'**
+  String get guidedFirstMemorySavedBody;
+
+  /// Screen-reader announcement when the saved memories appear; {count} is a number
+  ///
+  /// In en, this message translates to:
+  /// **'Memories saved: {count}'**
+  String guidedFirstMemorySavedCount(int count);
+
+  /// Small label above the title of the What Omi saved screen
+  ///
+  /// In en, this message translates to:
+  /// **'Saved from your answers'**
+  String get guidedFirstMemorySavedEyebrow;
+
+  /// Saving screen: reassurance that it is quick
+  ///
+  /// In en, this message translates to:
+  /// **'This takes a few seconds.'**
+  String get guidedFirstMemorySavingBody;
+
+  /// Saving screen: shown with the Continue button after a while; leaving does not stop saving
+  ///
+  /// In en, this message translates to:
+  /// **'You can keep going. Omi keeps saving in the background.'**
+  String get guidedFirstMemorySavingContinueHint;
+
+  /// Saving screen title while Omi turns the answers into memories; ends with a one-character ellipsis
+  ///
+  /// In en, this message translates to:
+  /// **'Saving what you said…'**
+  String get guidedFirstMemorySavingTitle;
+
+  /// Still-writing state body: memories are taking longer than usual
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still writing your memories. This can take a minute.'**
+  String get guidedFirstMemoryStillBody;
+
+  /// Small label above the title while memories are still being written
+  ///
+  /// In en, this message translates to:
+  /// **'Saving from your answers'**
+  String get guidedFirstMemoryStillEyebrow;
+
+  /// Still-writing state note: the person can continue; Memories is the name of the app's Memories tab
+  ///
+  /// In en, this message translates to:
+  /// **'You can keep going. Your memories will be in Memories when they’re ready. If they arrive now, they’ll show up here.'**
+  String get guidedFirstMemoryStillNote;
+
+  /// Small label above the words the person said, on the Saving screen
+  ///
+  /// In en, this message translates to:
+  /// **'You said'**
+  String get guidedFirstMemoryYouSaid;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

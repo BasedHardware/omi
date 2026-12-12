@@ -1,20 +1,29 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/memory.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
+import 'package:omi/pages/memories/widgets/memory_edit_sheet.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
 import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
+import 'package:omi/providers/memories_provider.dart';
 import 'package:omi/ui/components/omi_button.dart';
 import 'package:omi/ui/components/omi_filter_chip.dart';
 
 class _Capture implements ActivationCapture {
-  _Capture({this.result = ActivationStart.listening});
+  _Capture({this.result = ActivationStart.listening, this.conversationId, this.discarded = false});
 
   final ActivationStart result;
+  final String? conversationId;
+  final bool discarded;
   final ValueNotifier<String> live = ValueNotifier('');
   final ValueNotifier<double> audio = ValueNotifier(0);
   int starts = 0;
@@ -38,7 +47,7 @@ class _Capture implements ActivationCapture {
   @override
   Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async {
     finishes++;
-    return ActivationResult(transcript: live.value);
+    return ActivationResult(transcript: live.value, conversationId: conversationId, discarded: discarded);
   }
 
   @override
@@ -47,17 +56,87 @@ class _Capture implements ActivationCapture {
   }
 }
 
-Widget _app(Widget child) => MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: const [Locale('en')],
-      home: Scaffold(body: child),
+/// Answers each ask with the next scripted lookup; the last one repeats.
+class _Source implements GuidedMemorySource {
+  _Source(this.script);
+
+  final List<GuidedMemoryLookup Function()> script;
+  int asks = 0;
+
+  @override
+  Future<GuidedMemoryLookup> memoriesFor(String conversationId) async {
+    final next = script[asks < script.length ? asks : script.length - 1];
+    asks++;
+    return next();
+  }
+}
+
+GuidedMemoryLookup _none() => const GuidedMemoryLookup(ok: true);
+GuidedMemoryLookup _fail() => const GuidedMemoryLookup(ok: false);
+
+Memory _memory(String id, String content, {int second = 0}) => Memory(
+      id: id,
+      uid: 'reader',
+      content: content,
+      category: MemoryCategory.interesting,
+      createdAt: DateTime.utc(2026, 12, 12, 9, 0, second),
+      updatedAt: DateTime.utc(2026, 12, 12, 9, 0, second),
+      conversationId: 'conv-1',
+      visibility: MemoryVisibility.private,
     );
+
+final _saved = [_memory('m1', 'You like to be called Sam'), _memory('m2', 'You need to call the plumber', second: 1)];
+GuidedMemoryLookup _found() => GuidedMemoryLookup(ok: true, memories: _saved);
+
+MemoriesProvider? _memories;
+
+Widget _app(Widget child) => ChangeNotifierProvider<MemoriesProvider>.value(
+      value: _memories!,
+      child: MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: const [Locale('en')],
+        home: Scaffold(body: child),
+      ),
+    );
+
+/// Answers Q1 and Q3 out loud (tasks chip) and taps Done: the step moves to saving.
+Future<void> _answerAll(WidgetTester tester, _Capture capture, {bool pickChip = true}) async {
+  final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+  await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
+  await tester.pump();
+  capture.live.value = 'You can call me Sam.';
+  await tester.pump();
+  await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+  await tester.pump();
+  if (pickChip) {
+    await tester.tap(find.byKey(const Key('guided_first_memory_help_tasks')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+  } else {
+    await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
+  }
+  await tester.pump();
+  capture.live.value = 'You can call me Sam. I need to call the plumber.';
+  await tester.pump();
+  await tester.tap(find.byKey(const Key('guided_first_memory_next')));
+  await tester.pump();
+}
+
+/// Leaves the step so every timer it started stops.
+Future<void> _leave(WidgetTester tester) async {
+  await tester.pumpWidget(_app(const SizedBox()));
+  await tester.pump();
+}
 
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+    SharedPreferencesUtil().uid = 'reader';
+    _memories = MemoriesProvider(deleteMemoryRequest: (_) async => true);
   });
+
+  tearDown(() => _memories?.dispose());
 
   testWidgets('Not Now leaves without starting capture', (tester) async {
     final capture = _Capture();
@@ -119,14 +198,16 @@ void main() {
     expect(capture.starts, 1);
   });
 
-  testWidgets('skip on Q3 shows food backup once; answers are reported and recording stays open', (tester) async {
-    final capture = _Capture();
-    GuidedAnswers? answers;
+  testWidgets('skip on Q3 shows food backup once; the answers are kept and the recording finishes once',
+      (tester) async {
+    final capture = _Capture(conversationId: 'conv-1');
+    final key = GlobalKey<GuidedFirstMemoryStepState>();
     await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      key: key,
       deviceConnected: true,
       capture: capture,
       onDone: ({required bool made}) {},
-      onAnswered: (value) => answers = value,
+      memorySource: _Source([_none]),
     )));
     var l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
     await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
@@ -149,14 +230,17 @@ void main() {
     await tester.pump();
     await tester.tap(find.text(l10n.done));
     await tester.pump();
+    final answers = key.currentState!.answers;
     expect(answers, isNotNull);
     expect(answers!.help, [GuidedHelp.tasks]);
-    expect(answers!.answered, containsAll([GuidedQuestion.name, GuidedQuestion.help, GuidedQuestion.food]));
-    expect(answers!.skipped, contains(GuidedQuestion.oneThing));
-    expect(answers!.heardAnything, isTrue);
-    expect(capture.finishes, 0);
+    expect(answers.answered, containsAll([GuidedQuestion.name, GuidedQuestion.help, GuidedQuestion.food]));
+    expect(answers.skipped, contains(GuidedQuestion.oneThing));
+    expect(answers.heardAnything, isTrue);
+    expect(capture.finishes, 1);
     expect(capture.cancels, 0);
     expect(capture.starts, 1);
+    expect(find.text(l10n.guidedFirstMemorySavingTitle), findsOneWidget);
+    await _leave(tester);
   });
 
   testWidgets('non-listening start falls back to FirstMemoryStep with the same capture', (tester) async {
@@ -189,13 +273,14 @@ void main() {
     expect(capture.cancels, 1);
   });
 
-  testWidgets('default completion finishes when any words were heard and cancels when none were heard', (tester) async {
-    final capture = _Capture();
+  testWidgets('words heard: the recording finishes once, and Continue shows on Saving only after 15 s', (tester) async {
+    final capture = _Capture(conversationId: 'conv-1');
     bool? outcome;
     await tester.pumpWidget(_app(GuidedFirstMemoryStep(
       deviceConnected: true,
       capture: capture,
       onDone: ({required bool made}) => outcome = made,
+      memorySource: _Source([_none]),
     )));
     final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
     await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
@@ -212,15 +297,27 @@ void main() {
     expect(tester.widget<OmiButton>(find.widgetWithText(OmiButton, l10n.done)).onPressed, isNull);
     await tester.tap(find.text(l10n.skip));
     await tester.pump();
-    expect(outcome, isTrue);
+    expect(find.text(l10n.guidedFirstMemorySavingTitle), findsOneWidget);
     expect(capture.finishes, 1);
     expect(capture.cancels, 0);
+    expect(find.byKey(const Key('guided_first_memory_primary')), findsNothing);
+    await tester.pump(const Duration(seconds: 14));
+    expect(find.byKey(const Key('guided_first_memory_primary')), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text(l10n.guidedFirstMemorySavingContinueHint), findsOneWidget);
+    await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+    await tester.pump();
+    expect(outcome, isTrue);
+    expect(find.byKey(const ValueKey('guided_first_memory_saving')), findsOneWidget); // saving goes on behind
+    await _leave(tester);
   });
 
-  testWidgets('skipping everything with no words heard cancels and reports nothing made', (tester) async {
+  testWidgets('skipping everything with no words heard cancels and says no problem', (tester) async {
     final capture = _Capture();
+    final key = GlobalKey<GuidedFirstMemoryStepState>();
     bool? outcome;
     await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+      key: key,
       deviceConnected: true,
       capture: capture,
       onDone: ({required bool made}) => outcome = made,
@@ -232,9 +329,15 @@ void main() {
       await tester.tap(find.text(l10n.skip));
       await tester.pump();
     }
-    expect(outcome, isFalse);
+    expect(outcome, isNull);
     expect(capture.cancels, 1);
     expect(capture.finishes, 0);
+    expect(find.text(l10n.guidedFirstMemoryNoProblem), findsOneWidget); // no blame, never "nothing saved"
+    expect(find.text(l10n.guidedFirstMemoryNothingBody), findsOneWidget);
+    expect(key.currentState!.goBack(), isFalse);
+    await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+    await tester.pump();
+    expect(outcome, isFalse);
   });
 
   testWidgets('no chip picked asks about this week, with two examples', (tester) async {
@@ -286,12 +389,13 @@ void main() {
   });
 
   testWidgets('no live words: 1 s of voice turns Next on and keeps the recording', (tester) async {
-    final capture = _Capture();
+    final capture = _Capture(conversationId: 'conv-1');
     bool? outcome;
     await tester.pumpWidget(_app(GuidedFirstMemoryStep(
       deviceConnected: true,
       capture: capture,
       onDone: ({required bool made}) => outcome = made,
+      memorySource: _Source([_none]),
     )));
     final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
     OmiButton next() => tester.widget<OmiButton>(find.byKey(const Key('guided_first_memory_next')));
@@ -314,9 +418,12 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
     await tester.pump();
-    expect(outcome, isTrue, reason: 'voice was heard, so the recording is finished, not thrown away');
+    expect(find.text(l10n.guidedFirstMemorySavingTitle), findsOneWidget,
+        reason: 'voice was heard, so the recording is saved, not thrown away');
+    expect(outcome, isNull);
     expect(capture.finishes, 1);
     expect(capture.cancels, 0);
+    await _leave(tester);
   });
 
   testWidgets('room noise below speaking level never counts as an answer', (tester) async {
@@ -339,13 +446,12 @@ void main() {
   testWidgets('skip, go back, then answer: only the latest choice counts', (tester) async {
     final capture = _Capture();
     final key = GlobalKey<GuidedFirstMemoryStepState>();
-    GuidedAnswers? answers;
     await tester.pumpWidget(_app(GuidedFirstMemoryStep(
       key: key,
       deviceConnected: true,
       capture: capture,
       onDone: ({required bool made}) {},
-      onAnswered: (value) => answers = value,
+      memorySource: _Source([_none]),
     )));
     final l10n = AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
     await tester.tap(find.text(l10n.guidedFirstMemoryLetsGo));
@@ -362,8 +468,10 @@ void main() {
       await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
       await tester.pump();
     }
-    expect(answers!.answered, contains(GuidedQuestion.name));
-    expect(answers!.skipped, isNot(contains(GuidedQuestion.name)));
+    final answers = key.currentState!.answers!;
+    expect(answers.answered, contains(GuidedQuestion.name));
+    expect(answers.skipped, isNot(contains(GuidedQuestion.name)));
+    await _leave(tester);
   });
 
   testWidgets('Q1 shows a sentence to say: the account name, or a blank', (tester) async {
@@ -400,5 +508,153 @@ void main() {
     await tester.tap(find.byKey(const Key('guided_first_memory_skip')));
     await tester.pump();
     expect(find.text(l10n.guidedFirstMemoryWeekQuestion), findsOneWidget);
+  });
+
+  group('after the questions', () {
+    Future<_Source> pumpStep(WidgetTester tester, List<GuidedMemoryLookup Function()> script,
+        {_Capture? capture, GlobalKey<GuidedFirstMemoryStepState>? key, void Function(bool)? done}) async {
+      final source = _Source(script);
+      final c = capture ?? _Capture(conversationId: 'conv-1');
+      SharedPreferencesUtil().givenName = 'Sam';
+      await tester.pumpWidget(_app(GuidedFirstMemoryStep(
+        key: key,
+        deviceConnected: true,
+        capture: c,
+        onDone: ({required bool made}) => done?.call(made),
+        memorySource: source,
+      )));
+      await _answerAll(tester, c);
+      return source;
+    }
+
+    AppLocalizations l10nOf(WidgetTester tester) =>
+        AppLocalizations.of(tester.element(find.byType(GuidedFirstMemoryStep)));
+
+    testWidgets('memories arrive: What Omi saved lists them with Edit and the chips picked', (tester) async {
+      bool? outcome;
+      final key = GlobalKey<GuidedFirstMemoryStepState>();
+      final source = await pumpStep(tester, [_none, _found], key: key, done: (made) => outcome = made);
+      final l10n = l10nOf(tester);
+      expect(find.text(l10n.guidedFirstMemorySavingTitle), findsOneWidget);
+      expect(key.currentState!.goBack(), isFalse); // the answers are handed over
+      await tester.pump(GuidedFirstMemoryStep.continueAfter ~/ 5); // second ask, 3 s in
+      expect(source.asks, 2);
+      expect(find.text(l10n.guidedFirstMemoryGotItName('Sam')), findsOneWidget);
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      expect(find.text('You need to call the plumber'), findsOneWidget);
+      expect(find.text(l10n.guidedFirstMemoryFromYourAnswer), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('guided_first_memory_edit_m1')), findsOneWidget);
+      expect(find.text(l10n.guidedFirstMemoryHelpWith(l10n.tasks)), findsOneWidget);
+      expect(find.bySemanticsLabel(l10n.guidedFirstMemoryEditMemory('You like to be called Sam')), findsOneWidget);
+      await tester.pump(const Duration(minutes: 3));
+      expect(source.asks, 2); // found: no more asks
+      await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+      await tester.pump();
+      expect(outcome, isTrue);
+      await _leave(tester);
+    });
+
+    testWidgets('none by 45 s: still writing, asked quietly, and memories that arrive later still show',
+        (tester) async {
+      var ready = false;
+      final source = await pumpStep(tester, [() => ready ? _found() : _none()]);
+      final l10n = l10nOf(tester);
+      await tester.pump(GuidedFirstMemoryStep.saveWindow);
+      expect(find.text(l10n.guidedFirstMemoryAlmostName('Sam')), findsOneWidget);
+      expect(find.text(l10n.guidedFirstMemoryStillNote), findsOneWidget);
+      final asksAtWindow = source.asks;
+      await tester.pump(const Duration(seconds: 10));
+      expect(source.asks, lessThanOrEqualTo(asksAtWindow + 2)); // every 10 s now, not every 3 s
+      ready = true;
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('Omi could not tell which talk it was: almost there at once, without a false promise', (tester) async {
+      final source = await pumpStep(tester, [_found], capture: _Capture());
+      await tester.pump();
+      final l10n = l10nOf(tester);
+      expect(find.text(l10n.guidedFirstMemoryAlmostName('Sam')), findsOneWidget);
+      expect(find.text(l10n.guidedFirstMemoryStillNote), findsNothing);
+      expect(find.byKey(const Key('guided_first_memory_primary')), findsOneWidget);
+      expect(source.asks, 0);
+      await _leave(tester);
+    });
+
+    testWidgets('asks stop after 2 minutes', (tester) async {
+      final source = await pumpStep(tester, [_none]);
+      await tester.pump(const Duration(minutes: 2));
+      final asks = source.asks;
+      await tester.pump(const Duration(minutes: 2));
+      expect(source.asks, asks);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryAlmostName('Sam')), findsOneWidget);
+      expect(find.text(l10nOf(tester).guidedFirstMemoryStillNote), findsNothing); // no longer checking
+      await _leave(tester);
+    });
+
+    testWidgets('loading fails: couldn’t load (never an empty list), Try Again then finds them', (tester) async {
+      var online = false;
+      final source = await pumpStep(tester, [() => online ? _found() : _fail()]);
+      final l10n = l10nOf(tester);
+      await tester.pump(GuidedFirstMemoryStep.saveWindow);
+      expect(find.text(l10n.guidedFirstMemoryLoadFailed), findsOneWidget);
+      expect(find.text(l10n.guidedFirstMemoryNothingBody), findsNothing);
+      final asks = source.asks;
+      await tester.pump(const Duration(seconds: 30));
+      expect(source.asks, asks); // waits for the reader
+      online = true;
+      await tester.tap(find.text(l10n.tryAgain));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('one failed ask in the middle is retried, not shown', (tester) async {
+      await pumpStep(tester, [_fail, _none, _found]);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      await _leave(tester);
+    });
+
+    testWidgets('Omi kept nothing from the talk: no problem, and no asks', (tester) async {
+      bool? outcome;
+      final source = await pumpStep(tester, [_found],
+          capture: _Capture(conversationId: 'conv-1', discarded: true), done: (made) => outcome = made);
+      await tester.pump();
+      expect(find.text(l10nOf(tester).guidedFirstMemoryNoProblemName('Sam')), findsOneWidget);
+      expect(source.asks, 0);
+      await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
+      await tester.pump();
+      expect(outcome, isTrue); // the talk did become a conversation
+      await _leave(tester);
+    });
+
+    testWidgets('Edit opens Omi’s own edit sheet for that memory', (tester) async {
+      await pumpStep(tester, [_found]);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('guided_first_memory_edit_m2')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(MemoryEditSheet), findsOneWidget);
+      expect(tester.widget<MemoryEditSheet>(find.byType(MemoryEditSheet)).memory.id, 'm2');
+      await _leave(tester);
+    });
+
+    testWidgets('a delete waiting on Undo hides the row; Undo brings it back', (tester) async {
+      await pumpStep(tester, [_found]);
+      await tester.pump();
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      unawaited(_memories!.deleteMemory(_saved.first));
+      await tester.pump();
+      expect(find.text('You like to be called Sam'), findsNothing);
+      expect(find.text('You need to call the plumber'), findsOneWidget);
+      await _memories!.restoreLastDeletedMemory(id: 'm1');
+      await tester.pump();
+      expect(find.text('You like to be called Sam'), findsOneWidget);
+      await _leave(tester);
+    });
   });
 }

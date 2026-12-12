@@ -4,7 +4,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/first_memory_results.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/guided_save_views.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/live_transcript_box.dart';
@@ -19,7 +22,7 @@ enum GuidedHelp { tasks, plans, remember, goals }
 /// The questions of the guided first memory.
 enum GuidedQuestion { name, help, oneThing, food }
 
-/// How the reader went through the questions, for the screens after them.
+/// How the reader went through the questions.
 @immutable
 class GuidedAnswers {
   const GuidedAnswers({required this.help, required this.answered, required this.skipped, required this.heardAnything});
@@ -34,7 +37,8 @@ class GuidedAnswers {
 }
 
 /// Onboarding's first-memory step as a guided first recording: a welcome, then three short questions
-/// (two spoken, one tapped) over ONE recording, the same [ActivationCapture] [FirstMemoryStep] uses.
+/// (two spoken, one tapped) over ONE recording, the same [ActivationCapture] [FirstMemoryStep] uses,
+/// then what Omi saved from it, with Edit ([GuidedSaveCard]).
 /// Pendant only; the flow decides when to show it ([GuidedFirstMemoryGate]).
 class GuidedFirstMemoryStep extends StatefulWidget {
   const GuidedFirstMemoryStep({
@@ -42,7 +46,7 @@ class GuidedFirstMemoryStep extends StatefulWidget {
     required this.deviceConnected,
     required this.onDone,
     this.capture,
-    this.onAnswered,
+    this.memorySource,
   });
 
   /// An Omi is paired and should be streaming.
@@ -54,9 +58,9 @@ class GuidedFirstMemoryStep extends StatefulWidget {
   /// Tests and the visual audit pass a fake; otherwise the app's capture pipeline.
   final ActivationCapture? capture;
 
-  /// The questions are done and the recording is still running: the caller owns it from here.
-  /// Without it the step closes the recording itself, as [FirstMemoryStep] does.
-  final ValueChanged<GuidedAnswers>? onAnswered;
+  /// Where the saved memories are read from; tests pass a fake. Defaults to Omi's server (or the
+  /// demo's samples).
+  final GuidedMemorySource? memorySource;
 
   /// Steady voice on a spoken question that counts as an answer when no live words come back.
   static const voiceToGo = Duration(seconds: 1);
@@ -67,11 +71,17 @@ class GuidedFirstMemoryStep extends StatefulWidget {
   /// Meter level (0–1) that counts as speaking rather than room noise.
   static const speechLevel = 0.15;
 
+  /// How long Saving waits for memories before it says "still writing" (or "couldn't load").
+  static const saveWindow = Duration(seconds: 45);
+
+  /// When Saving also offers Continue, so nobody is stuck watching it.
+  static const continueAfter = Duration(seconds: 15);
+
   @override
   State<GuidedFirstMemoryStep> createState() => GuidedFirstMemoryStepState();
 }
 
-enum _Screen { welcome, name, help, oneThing }
+enum _Screen { welcome, name, help, oneThing, save }
 
 class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   late final ActivationCapture _capture = widget.capture ?? TeachVoiceView.createDefaultCapture(context);
@@ -106,6 +116,17 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
 
   late final String _accountName = _readAccountName();
 
+  GuidedAnswers? _answers;
+
+  /// How the questions went, once they are done (for the step's events).
+  GuidedAnswers? get answers => _answers;
+
+  /// Null on the save screen when nothing was heard: nothing to save.
+  GuidedSaveWatcher? _saveWatcher;
+  Timer? _continueTimer;
+  bool _showContinue = false;
+  bool _done = false;
+
   @override
   void initState() {
     super.initState();
@@ -116,6 +137,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
   void dispose() {
     _capture.liveText.removeListener(_onWords);
     _voiceTimer?.cancel();
+    _continueTimer?.cancel();
+    _saveWatcher?.dispose();
     _questionWords.dispose();
     _questionVoice.dispose();
     // System back or a relaunch mid-step: never leave a recording behind.
@@ -186,6 +209,8 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         _openQuestion(_Screen.name);
       case _Screen.name:
       case _Screen.welcome:
+      // Saving has begun: the answers are handed over.
+      case _Screen.save:
         return false;
     }
     return true;
@@ -240,42 +265,65 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
       case _Screen.help:
         _openQuestion(_Screen.oneThing);
       case _Screen.oneThing:
-        unawaited(_complete());
+        _complete();
       case _Screen.welcome:
+      case _Screen.save:
         break;
     }
   }
 
-  Future<void> _complete() async {
+  void _complete() {
     if (_left) return;
     _left = true;
     _voiceTimer?.cancel();
     final heard =
         _heardVoice || _capture.heardText.value.trim().isNotEmpty || _capture.liveText.value.trim().isNotEmpty;
-    final onAnswered = widget.onAnswered;
-    if (onAnswered != null) {
-      onAnswered(GuidedAnswers(
-        help: List.unmodifiable(_help),
-        answered: Set.unmodifiable(_answered),
-        skipped: Set.unmodifiable(_skipped),
-        heardAnything: heard,
-      ));
-      return;
-    }
-    if (!heard) {
+    _answers = GuidedAnswers(
+      help: List.unmodifiable(_help),
+      answered: Set.unmodifiable(_answered),
+      skipped: Set.unmodifiable(_skipped),
+      heardAnything: heard,
+    );
+    if (heard) {
+      final watcher = GuidedSaveWatcher(
+        source: widget.memorySource ?? defaultGuidedMemorySource(),
+        window: GuidedFirstMemoryStep.saveWindow,
+      );
+      // Closes the recording now so it is summarized, as today's step does; the watcher then asks for
+      // its memories.
+      watcher.start(_capture.finish(timeout: GuidedFirstMemoryStep.saveWindow));
+      _saveWatcher = watcher;
+      _continueTimer = Timer(GuidedFirstMemoryStep.continueAfter, () {
+        if (mounted) setState(() => _showContinue = true);
+      });
+    } else {
       unawaited(_capture.cancel());
-      widget.onDone(made: false);
-      return;
     }
-    // Closes the recording so it is summarized now, in the background, as today's step does.
-    unawaited(_capture.finish(timeout: const Duration(seconds: 60)));
-    widget.onDone(made: true);
+    setState(() => _screen = _Screen.save);
+  }
+
+  void _finish({required bool made}) {
+    if (_done) return;
+    _done = true;
+    _continueTimer?.cancel();
+    OmiHaptics.selection();
+    widget.onDone(made: made);
   }
 
   @override
   Widget build(BuildContext context) {
     if (_fallBack) {
       return FirstMemoryStep(deviceConnected: widget.deviceConnected, onDone: widget.onDone, capture: _capture);
+    }
+    if (_screen == _Screen.save) {
+      return GuidedSaveCard(
+        watcher: _saveWatcher,
+        accountName: _accountName,
+        heard: _capture.heardText.value.trim(),
+        helpLabels: [for (final help in _answers?.help ?? const <GuidedHelp>[]) _helpLabel(context.l10n, help)],
+        showContinue: _showContinue,
+        onDone: _finish,
+      );
     }
     final (content, footer) = switch (_screen) {
       _Screen.welcome => _welcome(context),
@@ -298,6 +346,7 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         ),
       _Screen.help => _helpChips(context),
       _Screen.oneThing => _oneThing(context),
+      _Screen.save => throw StateError('the save screen is built above'),
     };
     return OnboardingStep(
       card: OnboardingCard(
@@ -347,9 +396,9 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
 
   (List<Widget>, List<Widget>) _helpChips(BuildContext context) {
     final l10n = context.l10n;
-    Widget chip(GuidedHelp help, String label) => OmiFilterChip(
+    Widget chip(GuidedHelp help) => OmiFilterChip(
           key: Key('guided_first_memory_help_${help.name}'),
-          label: label,
+          label: _helpLabel(l10n, help),
           selected: _help.contains(help),
           multiSelect: true,
           onSelected: () => setState(() => _help.contains(help) ? _help.remove(help) : _help.add(help)),
@@ -362,12 +411,12 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         _hint(l10n.guidedFirstMemoryPickHint),
         const SizedBox(height: OmiSpacing.md),
         Wrap(spacing: OmiSpacing.sm, children: [
-          chip(GuidedHelp.tasks, l10n.tasks),
-          chip(GuidedHelp.plans, l10n.guidedFirstMemoryChipPlans),
+          chip(GuidedHelp.tasks),
+          chip(GuidedHelp.plans),
         ]),
         Wrap(spacing: OmiSpacing.sm, children: [
-          chip(GuidedHelp.remember, l10n.guidedFirstMemoryChipRemember),
-          chip(GuidedHelp.goals, l10n.goals),
+          chip(GuidedHelp.remember),
+          chip(GuidedHelp.goals),
         ]),
       ],
       _buttons(context, primary: l10n.nextButton, canGo: _help.isNotEmpty),
@@ -466,6 +515,13 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
           style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
         ),
       );
+
+  static String _helpLabel(AppLocalizations l10n, GuidedHelp help) => switch (help) {
+        GuidedHelp.tasks => l10n.tasks,
+        GuidedHelp.plans => l10n.guidedFirstMemoryChipPlans,
+        GuidedHelp.remember => l10n.guidedFirstMemoryChipRemember,
+        GuidedHelp.goals => l10n.goals,
+      };
 
   static Widget _hint(String text) =>
       Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45));

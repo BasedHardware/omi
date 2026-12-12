@@ -17636,4 +17636,88 @@ class AppLocalizationsPl extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '„Możesz mówić do mnie $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Prawie gotowe.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Prawie gotowe, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Edytuj: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Z twojej odpowiedzi';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Jasne.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Jasne, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi pomoże z: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi cię usłyszał, ale nie udało się wczytać twoich wspomnień.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Sprawdź połączenie i spróbuj ponownie. To, co powiedziałeś(-aś), jest bezpieczne.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nie szkodzi.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nie szkodzi, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Od teraz Omi będzie pamiętać, co mówisz. Po prostu noś swojego Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Konfiguracja prawie gotowa';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Oto, co zapamiętam. Mogę pomylić szczegóły, więc dotknij „Edytuj”, aby poprawić lub usunąć to, co się nie zgadza.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Zapisane wspomnienia: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Zapisano z twoich odpowiedzi';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'To potrwa kilka sekund.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Możesz iść dalej. Omi zapisuje dalej w tle.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Zapisuję, co powiedziałeś(-aś)…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi wciąż zapisuje twoje wspomnienia. Może to potrwać minutę.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Zapisuję z twoich odpowiedzi';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Możesz iść dalej. Gdy wspomnienia będą gotowe, znajdziesz je w „Wspomnienia”. Jeśli dotrą teraz, pojawią się tutaj.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Powiedziałeś(-aś)';
 }

@@ -140,6 +140,11 @@ class MemoriesProvider extends ChangeNotifier {
   }
 
   List<Memory> get memories => _memories;
+
+  /// False while [id] is deleted or waiting out its Undo, for screens that show memories this
+  /// provider has not loaded.
+  bool isMemoryVisible(String id) => !_hiddenMemoryIds.contains(id);
+
   bool get loading => _loading;
 
   /// True while an offline pending-memory sync is in flight. A stuck-true

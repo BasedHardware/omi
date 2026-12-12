@@ -17582,4 +17582,87 @@ class AppLocalizationsNo extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '«Du kan kalle meg $name.»';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Nesten ferdig.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Nesten ferdig, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Rediger: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Fra svaret ditt';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Skjønner.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Skjønner, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi hjelper med: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi hørte deg, men klarte ikke å laste inn minnene dine.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Sjekk tilkoblingen og prøv igjen. Det du sa, er trygt.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Ikke noe problem.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Ikke noe problem, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Fra nå av husker Omi det du sier. Bare bruk Omi-en din.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Oppsettet er nesten ferdig';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Dette husker jeg. Jeg kan ta feil i detaljer, så trykk på «Rediger» for å rette eller slette det som ikke stemmer.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Lagrede minner: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Lagret fra svarene dine';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Dette tar noen sekunder.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Du kan gå videre. Omi fortsetter å lagre i bakgrunnen.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Lagrer det du sa…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi skriver fortsatt minnene dine. Dette kan ta et minutt.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Lagrer fra svarene dine';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Du kan gå videre. Minnene dine ligger i «Minner» når de er klare. Kommer de nå, vises de her.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Du sa';
 }

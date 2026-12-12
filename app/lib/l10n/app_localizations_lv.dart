@@ -17617,4 +17617,87 @@ class AppLocalizationsLv extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“Vari mani saukt par $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Gandrīz gatavs.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Gandrīz gatavs, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Rediģēt: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'No tavas atbildes';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Skaidrs.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Skaidrs, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi palīdzēs ar: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi tevi dzirdēja, bet nevarēja ielādēt tavas atmiņas.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Pārbaudi savienojumu un mēģini vēlreiz. Tas, ko teici, ir drošībā.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nekas.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nekas, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'No šī brīža Omi atcerēsies, ko tu saki. Vienkārši nēsā savu Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Iestatīšana gandrīz pabeigta';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Lūk, ko es atcerēšos. Detaļās varu kļūdīties, tāpēc pieskaries “Rediģēt”, lai izlabotu vai izdzēstu to, kas nav pareizi.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Saglabātas atmiņas: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Saglabāts no tavām atbildēm';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Tas aizņem dažas sekundes.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Vari turpināt. Omi turpina saglabāt fonā.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Saglabāju to, ko teici…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi vēl raksta tavas atmiņas. Tas var aizņemt minūti.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Saglabāju no tavām atbildēm';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Vari turpināt. Kad atmiņas būs gatavas, tās būs sadaļā “Atmiņas”. Ja tās pienāks tagad, tās parādīsies šeit.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Tu teici';
 }

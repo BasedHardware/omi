@@ -17678,4 +17678,88 @@ class AppLocalizationsCa extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '«Em pots dir $name.»';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Gairebé llest.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Gairebé llest, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Edita: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'De la teva resposta';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Entesos.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Entesos, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi t’ajudarà amb: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi t’ha sentit, però no ha pogut carregar els teus records.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Comprova la connexió i torna-ho a provar. El que has dit està segur.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Cap problema.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Cap problema, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody =>
+      'A partir d’ara, Omi recordarà el que diguis. Només cal que portis el teu Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Configuració gairebé enllestida';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Això és el que recordaré. Puc equivocar-me en algun detall, així que toca «Edita» per corregir o esborrar el que no sigui correcte.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Records desats: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Desat de les teves respostes';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Triga uns segons.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Pots continuar. Omi segueix desant en segon pla.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Desant el que has dit…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi encara està escrivint els teus records. Pot trigar un minut.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Desant de les teves respostes';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Pots continuar. Els teus records seran a «Records» quan estiguin llestos. Si arriben ara, apareixeran aquí.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Has dit';
 }

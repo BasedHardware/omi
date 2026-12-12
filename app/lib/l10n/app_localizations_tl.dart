@@ -17734,4 +17734,89 @@ class AppLocalizationsTl extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“Puwede mo akong tawaging $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Malapit na.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Malapit na, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'I-edit: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Mula sa sagot mo';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Sige.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Sige, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Tutulong si Omi sa: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Narinig ka ni Omi, pero hindi nito ma-load ang mga alaala mo.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Tingnan ang koneksyon mo at subukan ulit. Ligtas ang sinabi mo.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Walang problema.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Walang problema, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Mula ngayon, tatandaan ni Omi ang sinasabi mo. Isuot lang ang Omi mo.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Halos tapos na ang setup';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Ito ang tatandaan ko. Puwede akong magkamali sa detalye, kaya i-tap ang “I-edit” para ayusin o burahin ang hindi tama.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Mga na-save na alaala: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Na-save mula sa mga sagot mo';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Ilang segundo lang ito.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint =>
+      'Puwede ka nang magpatuloy. Patuloy na magse-save si Omi sa background.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Sine-save ang sinabi mo…';
+
+  @override
+  String get guidedFirstMemoryStillBody =>
+      'Isinusulat pa ni Omi ang mga alaala mo. Puwedeng umabot ito ng isang minuto.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Sine-save mula sa mga sagot mo';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Puwede ka nang magpatuloy. Nasa “Alaala” ang mga alaala mo kapag handa na. Kung dumating ngayon, lalabas sila rito.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Sinabi mo';
 }

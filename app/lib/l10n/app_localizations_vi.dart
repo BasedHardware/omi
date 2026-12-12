@@ -17583,4 +17583,87 @@ class AppLocalizationsVi extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“Cứ gọi mình là $name nhé.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Sắp xong rồi.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Sắp xong rồi, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Chỉnh sửa: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Từ câu trả lời của bạn';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Đã hiểu.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Đã hiểu, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi sẽ giúp về: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi đã nghe bạn, nhưng không tải được kỷ niệm của bạn.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Hãy kiểm tra kết nối và thử lại. Những gì bạn nói vẫn an toàn.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Không sao đâu.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Không sao đâu, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Từ giờ Omi sẽ nhớ những gì bạn nói. Chỉ cần đeo Omi của bạn.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Sắp thiết lập xong';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Đây là những gì mình sẽ nhớ. Mình có thể nhầm chi tiết, nên hãy chạm “Chỉnh sửa” để sửa hoặc xóa điều chưa đúng.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Kỷ niệm đã lưu: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Đã lưu từ câu trả lời của bạn';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Việc này mất vài giây.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Bạn có thể tiếp tục. Omi vẫn tiếp tục lưu ở chế độ nền.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Đang lưu điều bạn nói…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi vẫn đang viết kỷ niệm của bạn. Việc này có thể mất một phút.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Đang lưu từ câu trả lời của bạn';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Bạn có thể tiếp tục. Kỷ niệm của bạn sẽ có trong “Kỷ niệm” khi sẵn sàng. Nếu đến ngay bây giờ, chúng sẽ hiện ở đây.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Bạn đã nói';
 }

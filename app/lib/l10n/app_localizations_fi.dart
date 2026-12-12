@@ -17597,4 +17597,87 @@ class AppLocalizationsFi extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '”Voit kutsua minua nimellä $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Melkein valmista.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Melkein valmista, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Muokkaa: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Vastauksestasi';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Selvä.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Selvä, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi auttaa: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi kuuli sinut, mutta muistojasi ei voitu ladata.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Tarkista yhteys ja yritä uudelleen. Sanomasi on tallessa.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Ei haittaa.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Ei haittaa, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Omi muistaa tästä lähtien, mitä sanot. Pidä vain Omi päälläsi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Käyttöönotto on melkein valmis';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Tämän muistan. Voin erehtyä yksityiskohdissa, joten napauta ”Muokkaa” korjataksesi tai poistaaksesi sen, mikä ei pidä paikkaansa.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Tallennettuja muistoja: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Tallennettu vastauksistasi';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Tämä vie muutaman sekunnin.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Voit jatkaa. Omi jatkaa tallentamista taustalla.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Tallennetaan sanomaasi…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi kirjoittaa vielä muistojasi. Tämä voi kestää minuutin.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Tallennetaan vastauksistasi';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Voit jatkaa. Muistosi löytyvät kohdasta ”Muistot”, kun ne ovat valmiita. Jos ne saapuvat nyt, ne näkyvät tässä.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Sanoit';
 }

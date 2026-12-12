@@ -17590,4 +17590,87 @@ class AppLocalizationsSr extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '„Можеш да ме зовеш $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Скоро готово.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Скоро готово, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Уреди: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Из твог одговора';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Разумем.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Разумем, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi ће помагати са: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi те је чуо, али није могао да учита твоје успомене.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Провери везу и покушај поново. Оно што си рекао/ла је безбедно.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Нема проблема.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Нема проблема, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Omi ће од сада памтити оно што кажеш. Само носи свој Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Подешавање је скоро готово';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Ево шта ћу запамтити. Могу погрешити у детаљима, зато додирни „Уреди” да исправиш или обришеш оно што није тачно.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Сачуване успомене: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Сачувано из твојих одговора';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Ово траје неколико секунди.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Можеш да наставиш. Omi наставља да чува у позадини.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Чувамо оно што си рекао/ла…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi још пише твоје успомене. Ово може потрајати минут.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Чувамо из твојих одговора';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Можеш да наставиш. Твоје успомене биће у „Успомене” када буду спремне. Ако стигну сада, појавиће се овде.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Рекао/ла си';
 }

@@ -17566,4 +17566,87 @@ class AppLocalizationsHi extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“आप मुझे $name बुला सकते हैं।”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'बस हो गया।';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'बस हो गया, $name।';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'संपादित करें: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'आपके जवाब से';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'समझ गया।';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'समझ गया, $name।';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi इनमें मदद करेगा: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi ने आपको सुना, लेकिन आपकी यादें लोड नहीं कर सका।';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'अपना कनेक्शन जाँचें और फिर से कोशिश करें। आपने जो कहा वह सुरक्षित है।';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'कोई बात नहीं।';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'कोई बात नहीं, $name।';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'अब से Omi आपकी कही बातें याद रखेगा। बस अपना Omi पहनें।';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'सेटअप लगभग पूरा';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'यह रहा जो मैं याद रखूँगा। मुझसे कुछ बातें गलत हो सकती हैं, इसलिए जो सही नहीं है उसे ठीक करने या हटाने के लिए “संपादित करें” पर टैप करें।';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'सेव की गई यादें: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'आपके जवाबों से सेव किया गया';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'इसमें कुछ सेकंड लगते हैं।';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'आप आगे बढ़ सकते हैं। Omi बैकग्राउंड में सेव करता रहेगा।';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'आपने जो कहा, वह सेव हो रहा है…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi अभी भी आपकी यादें लिख रहा है। इसमें एक मिनट लग सकता है।';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'आपके जवाबों से सेव हो रहा है';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'आप आगे बढ़ सकते हैं। तैयार होने पर आपकी यादें “यादें” में होंगी। अगर वे अभी आ गईं, तो यहीं दिखेंगी।';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'आपने कहा';
 }

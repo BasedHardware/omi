@@ -43,6 +43,7 @@ class ActivationResult {
     this.tasks = const [],
     this.notesPending = false,
     this.conversationId,
+    this.discarded = false,
   });
 
   final String transcript;
@@ -56,6 +57,9 @@ class ActivationResult {
 
   /// The conversation matched by the capture, when it arrived before [finish] timed out.
   final String? conversationId;
+
+  /// Omi judged the talk not worth keeping, so no memories will come from it.
+  final bool discarded;
 
   /// Omi wrote notes from it; otherwise only [transcript] is shown.
   bool get hasNotes => title.isNotEmpty || overview.isNotEmpty;
@@ -615,7 +619,9 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       _handBack();
       final conversation = await created.future.timeout(timeout);
       final structured = conversation.structured;
-      if (conversation.discarded) return ActivationResult(transcript: transcript, conversationId: conversation.id);
+      if (conversation.discarded) {
+        return ActivationResult(transcript: transcript, conversationId: conversation.id, discarded: true);
+      }
       return ActivationResult(
         transcript: transcript,
         emoji: '${structured.getEmoji()}',
@@ -672,6 +678,9 @@ class DemoActivationCapture implements ActivationCapture, VoiceSampleProgress {
   /// Review the device owner's path without a device.
   static bool get pretendsDevice => kDebugMode && _flag == 'device';
 
+  /// The conversation the demo reports, so its sample memories can be found.
+  static const conversationId = 'demo-first-memory';
+
   final String script;
   final ActivationResult result;
   final ValueNotifier<String> _live = ValueNotifier('');
@@ -723,7 +732,7 @@ class DemoActivationCapture implements ActivationCapture, VoiceSampleProgress {
       title: result.title,
       overview: result.overview,
       tasks: result.tasks,
-      conversationId: 'demo-first-memory',
+      conversationId: DemoActivationCapture.conversationId,
     );
   }
 

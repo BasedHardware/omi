@@ -17577,4 +17577,88 @@ class AppLocalizationsFa extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '«می‌تونی منو $name صدا کنی.»';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'تقریباً تمام است.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'تقریباً تمام است، $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'ویرایش: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'از پاسخ شما';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'متوجه شدم.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'متوجه شدم، $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi در این موارد کمک می‌کند: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi صدای شما را شنید، اما نتوانست یادداشت‌هایتان را بارگیری کند.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'اتصال خود را بررسی کنید و دوباره امتحان کنید. گفته‌های شما امن است.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'مشکلی نیست.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'مشکلی نیست، $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody =>
+      'از این به بعد Omi آنچه می‌گویید را به یاد می‌سپارد. فقط Omi خود را همراه داشته باشید.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'راه‌اندازی تقریباً تمام شد';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'این چیزی است که به یاد می‌سپارم. ممکن است در جزئیات اشتباه کنم، پس روی «ویرایش» بزنید تا هر چیزی را که درست نیست اصلاح یا حذف کنید.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'یادداشت‌های ذخیره‌شده: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'ذخیره‌شده از پاسخ‌های شما';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'این چند ثانیه طول می‌کشد.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'می‌توانید ادامه دهید. Omi در پس‌زمینه به ذخیره ادامه می‌دهد.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'در حال ذخیرهٔ گفته‌های شما…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi هنوز در حال نوشتن یادداشت‌های شماست. ممکن است یک دقیقه طول بکشد.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'در حال ذخیره از پاسخ‌های شما';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'می‌توانید ادامه دهید. وقتی آماده شوند، یادداشت‌هایتان در «یادداشت‌ها» خواهند بود. اگر همین حالا برسند، اینجا نمایش داده می‌شوند.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'شما گفتید';
 }

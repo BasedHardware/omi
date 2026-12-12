@@ -17635,4 +17635,88 @@ class AppLocalizationsNl extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“Je mag me $name noemen.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Bijna klaar.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Bijna klaar, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Bewerken: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Uit je antwoord';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Begrepen.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Begrepen, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi helpt je met: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi heeft je gehoord, maar kon je herinneringen niet laden.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Controleer je verbinding en probeer het opnieuw. Wat je zei is veilig.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Geen probleem.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Geen probleem, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Vanaf nu onthoudt Omi wat je zegt. Draag gewoon je Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Instellen bijna klaar';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Dit ga ik onthouden. Ik kan details verkeerd hebben, dus tik op ‘Bewerken’ om te verbeteren of te verwijderen wat niet klopt.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Opgeslagen herinneringen: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Opgeslagen uit je antwoorden';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Dit duurt een paar seconden.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Je kunt verder. Omi blijft op de achtergrond opslaan.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Opslaan wat je zei…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi schrijft je herinneringen nog. Dit kan een minuut duren.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Opslaan uit je antwoorden';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Je kunt verder. Je herinneringen staan in ‘Herinneringen’ zodra ze klaar zijn. Komen ze nu binnen, dan verschijnen ze hier.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Je zei';
 }

@@ -17659,4 +17659,88 @@ class AppLocalizationsRo extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '„Poți să-mi spui $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Aproape gata.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Aproape gata, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Editează: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Din răspunsul tău';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Am înțeles.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Am înțeles, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi te va ajuta cu: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi te-a auzit, dar nu ți-a putut încărca amintirile.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Verifică-ți conexiunea și încearcă din nou. Ce ai spus este în siguranță.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nicio problemă.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nicio problemă, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'De acum, Omi va ține minte ce spui. Doar poartă-ți Omi-ul.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Configurare aproape gata';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Iată ce voi ține minte. Pot greși la detalii, așa că atinge „Editează” ca să corectezi sau să ștergi ce nu e corect.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Amintiri salvate: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Salvat din răspunsurile tale';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Durează câteva secunde.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Poți continua. Omi continuă să salveze în fundal.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Salvez ce ai spus…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi încă îți scrie amintirile. Poate dura un minut.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Salvez din răspunsurile tale';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Poți continua. Amintirile tale vor fi în „Amintiri” când sunt gata. Dacă sosesc acum, vor apărea aici.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Ai spus';
 }

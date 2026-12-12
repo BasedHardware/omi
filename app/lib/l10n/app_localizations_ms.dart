@@ -17631,4 +17631,88 @@ class AppLocalizationsMs extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“Panggil saya $name.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Hampir siap.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Hampir siap, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Sunting: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Daripada jawapan anda';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Baiklah.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Baiklah, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi akan membantu dengan: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi mendengar anda, tetapi tidak dapat memuatkan kenangan anda.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Semak sambungan anda dan cuba lagi. Apa yang anda katakan selamat.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Tiada masalah.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Tiada masalah, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody =>
+      'Mulai sekarang Omi akan mengingati apa yang anda katakan. Pakai sahaja Omi anda.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Persediaan hampir selesai';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Inilah yang akan saya ingat. Saya mungkin tersilap butiran, jadi ketik “Sunting” untuk membetulkan atau memadam apa-apa yang tidak betul.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Kenangan disimpan: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Disimpan daripada jawapan anda';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Ini mengambil masa beberapa saat.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Anda boleh teruskan. Omi terus menyimpan di latar belakang.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Menyimpan apa yang anda katakan…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi masih menulis kenangan anda. Ini mungkin mengambil masa seminit.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Menyimpan daripada jawapan anda';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Anda boleh teruskan. Kenangan anda akan berada dalam “Kenangan” apabila sedia. Jika ia tiba sekarang, ia akan muncul di sini.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Anda berkata';
 }

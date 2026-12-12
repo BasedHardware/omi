@@ -17498,4 +17498,87 @@ class AppLocalizationsTh extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“เรียกฉันว่า $name ได้เลย”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'ใกล้เสร็จแล้ว';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'ใกล้เสร็จแล้ว $name';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'แก้ไข: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'จากคำตอบของคุณ';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'เข้าใจแล้ว';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'เข้าใจแล้ว $name';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi จะช่วยเรื่อง: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi ได้ยินคุณแล้ว แต่โหลดความทรงจำของคุณไม่ได้';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง สิ่งที่คุณพูดปลอดภัยดี';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'ไม่เป็นไร';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'ไม่เป็นไร $name';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'ต่อจากนี้ Omi จะจำสิ่งที่คุณพูด แค่สวม Omi ไว้';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'การตั้งค่าใกล้เสร็จแล้ว';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'นี่คือสิ่งที่ฉันจะจำไว้ ฉันอาจเข้าใจรายละเอียดผิด ดังนั้นแตะ “แก้ไข” เพื่อแก้ไขหรือลบสิ่งที่ไม่ถูกต้อง';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'ความทรงจำที่บันทึก: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'บันทึกจากคำตอบของคุณ';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'ใช้เวลาไม่กี่วินาที';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'คุณไปต่อได้เลย Omi จะบันทึกต่อในเบื้องหลัง';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'กำลังบันทึกสิ่งที่คุณพูด…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi ยังเขียนความทรงจำของคุณอยู่ อาจใช้เวลาหนึ่งนาที';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'กำลังบันทึกจากคำตอบของคุณ';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'คุณไปต่อได้เลย ความทรงจำของคุณจะอยู่ใน “ความทรงจำ” เมื่อพร้อม ถ้ามาถึงตอนนี้ จะแสดงที่นี่';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'คุณพูดว่า';
 }

@@ -17600,4 +17600,87 @@ class AppLocalizationsTr extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“Bana $name diyebilirsin.”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Neredeyse bitti.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Neredeyse bitti, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Düzenle: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Cevabından';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Anladım.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Anladım, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi şunlarda yardım edecek: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi seni duydu ama anılarını yükleyemedi.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => 'Bağlantını kontrol et ve tekrar dene. Söylediklerin güvende.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Sorun değil.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Sorun değil, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Omi bundan sonra söylediklerini hatırlayacak. Sadece Omi’ni tak.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Kurulum neredeyse bitti';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'İşte hatırlayacaklarım. Ayrıntılarda yanılabilirim, bu yüzden doğru olmayanı düzeltmek ya da silmek için “Düzenle”e dokun.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Kaydedilen anılar: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Cevaplarından kaydedildi';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Bu birkaç saniye sürer.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Devam edebilirsin. Omi arka planda kaydetmeye devam eder.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Söylediklerin kaydediliyor…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi hâlâ anılarını yazıyor. Bu bir dakika sürebilir.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Cevaplarından kaydediliyor';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Devam edebilirsin. Anıların hazır olduğunda “Anılar” bölümünde olacak. Şimdi gelirlerse burada görünecekler.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Şunu söyledin';
 }

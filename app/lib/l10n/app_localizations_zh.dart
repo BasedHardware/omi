@@ -17295,4 +17295,85 @@ class AppLocalizationsZh extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '“你可以叫我$name。”';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => '快好了。';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return '快好了，$name。';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return '编辑: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => '来自你的回答';
+
+  @override
+  String get guidedFirstMemoryGotIt => '好的。';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return '好的，$name。';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi 将帮你处理：$items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi 听到了你，但无法加载你的回忆。';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote => '请检查网络连接后重试。你说的内容是安全的。';
+
+  @override
+  String get guidedFirstMemoryNoProblem => '没关系。';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return '没关系，$name。';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => '从现在起，Omi 会记住你说的话。只要戴着你的 Omi 就好。';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => '设置即将完成';
+
+  @override
+  String get guidedFirstMemorySavedBody => '这是我会记住的内容。细节可能有误，请点按“编辑”修正或删除不对的地方。';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return '已保存的回忆：$count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => '已从你的回答中保存';
+
+  @override
+  String get guidedFirstMemorySavingBody => '只需几秒钟。';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => '你可以继续。Omi 会在后台继续保存。';
+
+  @override
+  String get guidedFirstMemorySavingTitle => '正在保存你说的话…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi 还在写你的回忆，可能需要一分钟。';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => '正在从你的回答中保存';
+
+  @override
+  String get guidedFirstMemoryStillNote => '你可以继续。回忆准备好后会出现在“回忆”中。如果现在就到，会显示在这里。';
+
+  @override
+  String get guidedFirstMemoryYouSaid => '你说的';
 }

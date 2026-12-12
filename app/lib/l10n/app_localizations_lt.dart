@@ -17609,4 +17609,88 @@ class AppLocalizationsLt extends AppLocalizations {
   String guidedFirstMemoryNameExample(String name) {
     return '„Gali mane vadinti $name.“';
   }
+
+  @override
+  String get guidedFirstMemoryAlmost => 'Beveik baigta.';
+
+  @override
+  String guidedFirstMemoryAlmostName(String name) {
+    return 'Beveik baigta, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryEditMemory(String memory) {
+    return 'Redaguoti: $memory';
+  }
+
+  @override
+  String get guidedFirstMemoryFromYourAnswer => 'Iš jūsų atsakymo';
+
+  @override
+  String get guidedFirstMemoryGotIt => 'Supratau.';
+
+  @override
+  String guidedFirstMemoryGotItName(String name) {
+    return 'Supratau, $name.';
+  }
+
+  @override
+  String guidedFirstMemoryHelpWith(String items) {
+    return 'Omi padės: $items';
+  }
+
+  @override
+  String get guidedFirstMemoryLoadFailed => 'Omi jus išgirdo, bet nepavyko įkelti jūsų prisiminimų.';
+
+  @override
+  String get guidedFirstMemoryLoadFailedNote =>
+      'Patikrinkite ryšį ir bandykite dar kartą. Tai, ką pasakėte, yra saugu.';
+
+  @override
+  String get guidedFirstMemoryNoProblem => 'Nieko tokio.';
+
+  @override
+  String guidedFirstMemoryNoProblemName(String name) {
+    return 'Nieko tokio, $name.';
+  }
+
+  @override
+  String get guidedFirstMemoryNothingBody => 'Nuo šiol Omi prisimins, ką sakote. Tiesiog nešiokite savo Omi.';
+
+  @override
+  String get guidedFirstMemoryNothingEyebrow => 'Sąranka beveik baigta';
+
+  @override
+  String get guidedFirstMemorySavedBody =>
+      'Štai ką prisiminsiu. Galiu suklysti dėl detalių, todėl bakstelėkite „Redaguoti“, kad pataisytumėte ar ištrintumėte tai, kas netiesa.';
+
+  @override
+  String guidedFirstMemorySavedCount(int count) {
+    return 'Išsaugota prisiminimų: $count';
+  }
+
+  @override
+  String get guidedFirstMemorySavedEyebrow => 'Išsaugota iš jūsų atsakymų';
+
+  @override
+  String get guidedFirstMemorySavingBody => 'Tai užtruks kelias sekundes.';
+
+  @override
+  String get guidedFirstMemorySavingContinueHint => 'Galite tęsti. Omi toliau saugo fone.';
+
+  @override
+  String get guidedFirstMemorySavingTitle => 'Išsaugoma, ką pasakėte…';
+
+  @override
+  String get guidedFirstMemoryStillBody => 'Omi dar rašo jūsų prisiminimus. Tai gali užtrukti minutę.';
+
+  @override
+  String get guidedFirstMemoryStillEyebrow => 'Išsaugoma iš jūsų atsakymų';
+
+  @override
+  String get guidedFirstMemoryStillNote =>
+      'Galite tęsti. Kai prisiminimai bus paruošti, juos rasite skiltyje „Prisiminimai“. Jei jie ateis dabar, pasirodys čia.';
+
+  @override
+  String get guidedFirstMemoryYouSaid => 'Jūs pasakėte';
 }
