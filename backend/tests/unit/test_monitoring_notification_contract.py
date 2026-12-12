@@ -29,6 +29,11 @@ DAILY_BACKLOG_PAGES = {
     'omi-pipeline-projection-drain-stall',
     'omi-pipeline-held-row-age',
 }
+# A rule whose stated detection budget includes the notification wait may shorten
+# its own group wait, so the first routed notification still meets that budget.
+# SCA-8627: firing is ~11m after the last sample; the 5m default wait put the first
+# notification at ~16m against the rule's 15m budget. 1m keeps it at ~12m.
+SHORT_GROUP_WAIT = {'omi-scrape-backend-integration': '1m'}
 
 
 def test_severity_timing_and_actionable_annotations():
@@ -40,6 +45,7 @@ def test_severity_timing_and_actionable_annotations():
             severity = labels['severity']
             assert severity in {'critical', 'warning', 'ticket'}, rule['uid']
             wait, interval, repeat = ('30s', '5m', '4h') if severity == 'critical' else ('5m', '1h', '24h')
+            wait = SHORT_GROUP_WAIT.get(uid, wait)
             if rule['uid'] in DAILY_BACKLOG_PAGES:
                 assert rule['labels']['tier'] == 'page' and rule['labels']['owner'], rule['uid']
                 assert 'SCA-2116' in rule['annotations']['page_disposition'], rule['uid']

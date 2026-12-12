@@ -36,7 +36,9 @@ no-data semantics lives in [`expected-targets.prod.yaml`](./expected-targets.pro
   `run.googleapis.com/container/instance_count{service_name="backend-integration"}`
   as its expectation, so it fires only while Integration is expected to run. It is
   deliberately faster than the 30m job rules: a 5m absence window plus a 5m pending
-  period fires about 11m after the last sample. No instances (scale to zero, a
+  period fires about 11m after the last sample, and its rule-specific 1m group wait
+  (instead of the 5m warning default) keeps the first routed notification inside the
+  15-minute budget. No instances (scale to zero, a
   disabled or deleted service) leave that independent query empty or zero and read
   as NoData, so the rule stays quiet. See
   [`alerts/scrape-health.json`](./alerts/scrape-health.json) and its replay in

@@ -116,6 +116,20 @@ def test_detection_budget_stays_within_fifteen_minutes():
     assert 300 + 60 + seconds(rule['for']) <= 15 * 60
 
 
+def test_first_routed_notification_meets_the_fifteen_minute_budget():
+    rule = _rule()
+    # SCA-8627 F1: the detection budget includes the notification wait, so the rule
+    # keeps a 1m group wait instead of the warning default. 11m detection (promtool
+    # replay, last sample to firing) + one evaluation interval of scheduling margin
+    # + the group wait must stay inside 15m.
+    detection = 5 * 60 + 60 + seconds(rule['for'])
+    assert detection == 11 * 60
+    evaluation_margin = 60
+    wait = seconds(rule['notification_settings']['group_wait'])
+    assert rule['notification_settings']['group_wait'] == '1m'
+    assert detection + evaluation_margin + wait <= 15 * 60
+
+
 # --- replay of the absence branch -------------------------------------------------
 
 
