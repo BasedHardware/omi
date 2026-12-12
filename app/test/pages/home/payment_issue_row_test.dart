@@ -794,7 +794,7 @@ void main() {
     // Read after the app loaded its date symbols.
     String noticeLine() => 'Your yearly payment of US\$269.91 did not go through. On or after '
         '${shortLocalDate(moveAt, 'en')} we will move you to the monthly plan at US\$29.99 a month. '
-        'Update your card to stay yearly, or cancel in Settings > Plan & Usage.';
+        'Update your card to stay yearly, or cancel in Update > Manage Payment Method.';
 
     PaymentIssue trial({PaymentIssueAutoMonthly? test, MonthlySwitchOffer? monthly = offer}) => PaymentIssue(
           status: 'past_due',

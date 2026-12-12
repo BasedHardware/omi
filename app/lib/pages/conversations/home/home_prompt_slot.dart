@@ -203,8 +203,9 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ));
     final uid = SharedPreferencesUtil().uid;
     if (_setup?.uid != uid) _setup = uid.isEmpty ? null : HomeSetupReminder(uid);
+    // Never on a build that sells through Google Play: the confirmation names a price.
     final moved = context.select<UsageProvider?, MonthlyMove?>(
-        (u) => u?.showSubscriptionUI == true ? u?.subscription?.monthlyMove : null);
+        (u) => u?.showSubscriptionUI == true && u?.buysThroughPlay != true ? u?.subscription?.monthlyMove : null);
     final setup = _setup;
     final voice = context.select<HomeProvider?, bool?>((h) {
       if (!deviceReady || h == null || h.isLoading || !h.speakerProfileKnown) return null;

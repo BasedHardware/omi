@@ -19,8 +19,9 @@ charge, a renewal or the first charge after a free trial:
 
 Enrollment is the Omi flag store rule ``KEY``: absent, inactive or 0% enrolls nobody. Its payload must
 be ``{"after_attempt": N}`` with N from 2 to 11, optionally with ``"notice_after_attempt": M`` (1 to
-N-1, default N-1); there is no default for N, so a rule without it enrolls nobody. The arm is a separate hash of the uid and is stored on the account the first time an eligible
-declined charge is seen (``users/{uid}.paywall_tests.yearly_decline``), so it never moves.
+N-1, default N-1); there is no default for N, so a rule without it enrolls nobody. The arm is a
+separate hash of the uid and is stored on the account the first time an eligible declined charge is
+seen (``users/{uid}.paywall_tests.yearly_decline``), so it never moves.
 Eligibility runs before the arm, so both arms hold the same accounts. Out of the test, by what the
 account actually did and not by another rule's rollout: a stored non-control arm of test 1
 (``paywall_tests.trial_terms``), a yearly switch made under a non-control arm of test 4, or a cancel
@@ -29,12 +30,17 @@ offer taken in test 5.
 The trigger is Stripe's ``invoice.payment_failed`` event: the move runs right after one of Stripe's
 own failed attempts, never on a timer, so it cannot overlap a Stripe retry and the decline it reads is
 the latest one. Nothing moves earlier than attempt ``after_attempt``, without an accepted notice,
-after a hard decline, after the card changed, or more than once per invoice. Stripe's attempts plus
-this one never exceed ``MAX_ATTEMPTS_PER_INVOICE``.
+after a hard decline, after the card changed, while collection of the invoice is paused, when Stripe's
+next attempt is less than ``NEXT_ATTEMPT_MARGIN_SECONDS`` away (a late event), or more than once per
+invoice. Stripe's attempts plus this one never exceed ``MAX_ATTEMPTS_PER_INVOICE``.
 
-Safety stop: before each move, refunds and disputes among the paid moves are counted
-(``safety_refusal``); above 3% with at least two, the test stops enrolling and the rule is set
-inactive.
+An attempt is closed only on a known outcome with collection of the yearly invoice back in place. A
+charge whose answer never came, a lock lost before the charge, or a failed resume leaves it open, and
+``reconcile`` finishes it later from what Stripe holds, whatever the rule says by then.
+
+Safety stop: before a move, refunds and disputes among the paid automatic moves are counted
+(``safety_refusal``, at most once an hour); above 3% with at least two, the test stops enrolling and
+the rule is set inactive.
 """
 
 from __future__ import annotations
@@ -53,13 +59,13 @@ import database.omi_flags as flag_store
 import database.users as users_db
 from config.plan_catalog import PLAN_DISPLAY_NAMES, PlanType
 from models.users import MonthlyMove, PaymentIssue, PaymentIssueAutoMonthly
-from utils import monthly_switch, offer_redemption, omi_flags, yearly_switch_price_test
+from utils import auto_monthly_rule, monthly_switch, offer_redemption, omi_flags, yearly_switch_price_test
 from utils.auto_monthly_push import NOTICE_LEAD_SECONDS
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
-KEY = 'yearly-decline-step-down'
+KEY = auto_monthly_rule.TEST_FLAG_KEY
 # Salt for the arm hash, distinct from the rollout hash (``omi_flags`` buckets on ``KEY``).
 ARM_SALT = 'yearly-decline-step-down-arm'
 CONTROL = 'control'
@@ -74,10 +80,10 @@ MIN_AFTER_ATTEMPT, MAX_AFTER_ATTEMPT = 2, 11
 MAX_ATTEMPTS_PER_INVOICE = 12
 
 # Subscription metadata: the move was made by the server, not by a tap.
-AUTO_KEY = 'omi_monthly_switch_auto'
+AUTO_KEY = auto_monthly_rule.MOVED_KEY
 # Invoice metadata: when the invoice's one automatic monthly charge was started. Written with the
-# pause, so it outlives Redis.
-ATTEMPT_KEY = 'omi_auto_monthly_attempt'
+# pause, so it outlives Redis; the one-tap switch refuses while it is fresh on a paused invoice.
+ATTEMPT_KEY = monthly_switch.AUTO_ATTEMPT_KEY
 
 FUNDS, LIMIT, BANK, HARD = 'funds', 'limit', 'bank', 'hard'
 SOFT = frozenset({FUNDS, LIMIT, BANK})
@@ -91,12 +97,20 @@ _SOFT_DECLINE_CODES = {
 }
 
 PAID, DECLINED, SKIPPED, UNCONFIRMED = 'paid', 'declined', 'skipped', 'unconfirmed'
+# Reconciliation's own outcomes.
+INTERRUPTED, TAPPED = 'interrupted', 'superseded_by_tap'
 
 SAFETY_MAX_SHARE = 0.03
 SAFETY_MIN_INCIDENTS = 2
 SAFETY_WINDOW = 200
-# An attempt with no outcome after this long was interrupted (a crash between pause and charge).
+# A count that passed is trusted this long, so each move does not read up to 200 invoices.
+SAFETY_CACHE_SECONDS = 60 * 60
+# An attempt still open after this long is finished by reconciliation: a crash between pause and charge,
+# a charge whose answer never came, or a resume that failed.
 INTERRUPTED_AFTER_SECONDS = 600
+# The move runs only while Stripe's own next attempt is at least this far away. Stripe retries a day or
+# more apart, so an event that arrives this close to the next attempt is a late or repeated one.
+NEXT_ATTEMPT_MARGIN_SECONDS = 6 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -353,6 +367,11 @@ def move_refusal(
         return 'too_early'
     if attempts + 1 > MAX_ATTEMPTS_PER_INVOICE:
         return 'attempt_budget'
+    if _get(invoice, 'auto_advance') is False:
+        return 'collection_paused'  # a one-tap switch in flight, or Stripe stopped collecting
+    next_attempt = _get(invoice, 'next_payment_attempt')
+    if not next_attempt or int(next_attempt) - now < NEXT_ATTEMPT_MARGIN_SECONDS:
+        return 'retry_too_close'
     decline = latest_decline(invoice)
     if decline not in SOFT:
         return 'hard_decline' if decline == HARD else 'decline_unknown'
@@ -361,18 +380,27 @@ def move_refusal(
     return None
 
 
-def _landed(subscription_id: str, invoice_id: str) -> Optional[dict]:
-    """After an unclear failure: the subscription when Stripe applied the move, else None."""
-    try:
-        sub = stripe.Subscription.retrieve(subscription_id).to_dict()
-    except Exception:  # noqa: BLE001 - unreadable counts as not landed; the invoice.paid webhook voids if it did
-        return None
-    landed = (
+def _switched(sub: Any, invoice_id: str) -> bool:
+    """Stripe holds this subscription active on a monthly price in place of ``invoice_id``."""
+    return (
         _get(_get(sub, 'metadata') or {}, monthly_switch.SUPERSEDED_INVOICE_KEY) == invoice_id
         and _get(sub, 'status') == 'active'
         and monthly_switch._is_target_monthly(monthly_switch._price_id(sub))
     )
-    return sub if landed else None
+
+
+def _landed(subscription_id: str, invoice_id: str) -> Optional[dict]:
+    """After an unclear failure: the subscription when Stripe is seen to have applied the move.
+
+    None is not "it did not land": the request may still be running at Stripe, or this read failed.
+    The caller leaves the attempt open and ``reconcile`` reads again later.
+    """
+    try:
+        sub = stripe.Subscription.retrieve(subscription_id).to_dict()
+    except Exception as error:  # noqa: BLE001 - unknown stays unknown
+        logger.warning('auto monthly could not read the outcome error_type=%s', type(error).__name__)
+        return None
+    return sub if _switched(sub, invoice_id) else None
 
 
 def _void(updated: dict) -> None:
@@ -419,31 +447,14 @@ def in_arm(uid: str, sub: Any, invoice: Any, issue: Optional[PaymentIssue]) -> b
         return False
 
 
-def record_tap_move(uid: str, updated: Any, now: Optional[int] = None) -> None:
-    """A one-tap switch by an account in the arm: its charge counts toward the safety stop.
-
-    Nothing is read unless the rule enrolls the uid. Never raises.
-    """
-    try:
-        if not enrolled(uid) or stored_arm(users_db.get_onboarding_paywall_test_arms(uid)) != AUTO_MONTHLY:
-            return
-        store.record_moved(
-            uid,
-            _get(updated, 'id'),
-            _id(_get(updated, 'latest_invoice')) or '',
-            int(now if now is not None else time.time()),
-        )
-    except Exception as error:  # noqa: BLE001 - the switch already happened
-        logger.warning('auto monthly could not record a tap move error_type=%s', type(error).__name__)
-
-
 def monthly_move(uid: str) -> Optional[MonthlyMove]:
     """The account's automatic move of the last 30 days, for the app's one confirmation; None otherwise.
 
-    Reads Redis only for a uid the rule enrolls. Never raises.
+    A customer who was charged is told whatever happened to the rule since: Redis is read while the
+    store holds the rule at all, active or not, at any percentage. Never raises.
     """
     try:
-        if not enrolled(uid):
+        if not auto_monthly_rule.exists():
             return None
         moved = store.moved(uid)
         if not moved:
@@ -461,16 +472,23 @@ def move(
     record: Mapping[str, str],
     rule_settings: Settings,
     *,
+    lock_token: str,
     now: Optional[int] = None,
 ) -> Outcome:
     """Charge the plan's monthly price once and replace the unpaid yearly invoice.
 
-    The caller holds the user's switch lock and has, under it, re-read ``sub`` and ``invoice`` (with
-    its payment intent), found the account still eligible and in the arm, and passed the safety stop.
+    The caller holds the user's switch lock under ``lock_token`` and has, under it, re-read ``sub`` and
+    ``invoice`` (with its payment intent), found the account still eligible and in the arm, and passed
+    the safety stop.
 
     Order of Stripe calls: read the customer's default card, read the monthly price, preview the
     change, pause the yearly invoice (stamping it as attempted), modify the subscription (the charge),
-    void the yearly invoice. A decline or an unclear failure that did not land restores collection.
+    void the yearly invoice. The pause, the charge and the resume use ``monthly_switch.bounded_stripe``;
+    the lock is renewed and checked right before the charge.
+
+    The attempt is closed only on a known outcome with collection back in place: paid, or declined and
+    resumed. Left open for ``reconcile``: an answer that never came (nothing is resumed on a guess), a
+    lock lost before the charge (another switch owns the invoice), and a resume that failed.
     """
     now = int(now if now is not None else time.time())
     subscription_id, invoice_id = _get(sub, 'id'), _id(invoice)
@@ -486,92 +504,113 @@ def move(
         return Outcome(SKIPPED, 'price_changed')
     if monthly_switch.preview_amount(sub, target.price_id) != amount:
         return Outcome(SKIPPED, 'preview_changed')
-    # Collection is put back exactly as it was: an invoice Stripe had stopped collecting stays stopped.
-    collecting = _get(invoice, 'auto_advance') is not False
-    store.note(uid, invoice_id, collecting='1' if collecting else '0')
     if not store.start_attempt(uid, subscription_id, invoice_id, now):
         return Outcome(SKIPPED, 'already_attempted')
+    client = monthly_switch.bounded_stripe()
+
+    def label(outcome: Outcome) -> str:
+        return outcome.status if outcome.status == PAID else f'{outcome.status}:{outcome.reason}'
 
     def finish(outcome: Outcome) -> Outcome:
-        label = outcome.status if outcome.status == PAID else f'{outcome.status}:{outcome.reason}'
-        store.finish_attempt(uid, subscription_id, invoice_id, label, int(time.time()))
+        store.finish_attempt(uid, subscription_id, invoice_id, label(outcome), int(time.time()))
         return outcome
 
-    def restore() -> None:
-        if collecting:
-            monthly_switch._restore_collection(invoice_id)
+    def leave_open(outcome: Outcome, **fields: str) -> Outcome:
+        store.note(uid, invoice_id, outcome=label(outcome), **fields)
+        return outcome
+
+    def resume_then_finish(outcome: Outcome) -> Outcome:
+        resumed = monthly_switch._restore_collection(
+            invoice_id, lambda: client.invoices.update(invoice_id, params={'auto_advance': True})
+        )
+        # A resume that failed keeps the attempt open: reconciliation resumes the invoice later.
+        return finish(outcome) if resumed else leave_open(outcome, restore_pending='1')
 
     # No Stripe retry may collect the yearly invoice while (or after) the monthly charge runs.
     try:
-        paused = stripe.Invoice.modify(invoice_id, auto_advance=False, metadata={ATTEMPT_KEY: str(now)})
+        paused = client.invoices.update(invoice_id, params={'auto_advance': False, 'metadata': {ATTEMPT_KEY: str(now)}})
     except Exception:
-        restore()  # a timed-out pause may still have landed
-        return finish(Outcome(SKIPPED, 'pause_failed'))
+        return resume_then_finish(Outcome(SKIPPED, 'pause_failed'))  # a timed-out pause may still have landed
     if _get(paused, 'status') != 'open':
         # Paid or closed between the read and the pause: there is nothing left to replace or resume.
         return finish(Outcome(SKIPPED, 'invoice_closed'))
+    if not monthly_switch.hold_lock(uid, lock_token):
+        # Stripe was slow enough for the lock to pass to another switch, which owns the invoice now.
+        return leave_open(Outcome(UNCONFIRMED, 'lock_lost'))
     try:
-        updated = stripe.Subscription.modify(
+        updated = client.subscriptions.update(
             subscription_id,
-            items=[{'id': _get(monthly_switch._item(sub), 'id'), 'price': target.price_id}],
-            proration_behavior='none',
-            billing_cycle_anchor='now',
-            payment_behavior='error_if_incomplete',
-            metadata={
-                'uid': uid,
-                'sub_type': target.plan_id,
-                monthly_switch.SUPERSEDED_INVOICE_KEY: invoice_id,
-                AUTO_KEY: '1',
+            params={
+                'items': [{'id': _get(monthly_switch._item(sub), 'id'), 'price': target.price_id}],
+                'proration_behavior': 'none',
+                'billing_cycle_anchor': 'now',
+                'payment_behavior': 'error_if_incomplete',
+                'metadata': {
+                    'uid': uid,
+                    'sub_type': target.plan_id,
+                    monthly_switch.SUPERSEDED_INVOICE_KEY: invoice_id,
+                    AUTO_KEY: '1',
+                },
             },
-            idempotency_key=f'omi-auto-monthly-{subscription_id}-{invoice_id}',
+            options={'idempotency_key': f'omi-auto-monthly-{subscription_id}-{invoice_id}'},
         ).to_dict()
         if _get(updated, 'status') != 'active' or _get(updated, 'pending_update'):
             raise monthly_switch.Incomplete(str(_get(updated, 'status')))
     except stripe.CardError as error:
-        restore()  # declined: Stripe changed nothing
-        return finish(Outcome(DECLINED, card_error_class(error)))
+        return resume_then_finish(Outcome(DECLINED, card_error_class(error)))  # declined: Stripe changed nothing
     except Exception as error:
         logger.error('auto monthly charge unconfirmed uid=%s error_type=%s', uid, type(error).__name__)
         updated = _landed(subscription_id, invoice_id)
         if updated is None:
-            restore()
-            return finish(Outcome(UNCONFIRMED, 'not_landed'))
+            return leave_open(Outcome(UNCONFIRMED, 'unknown'))
     _void(updated)
     _record_paid(uid, updated, record, invoice_id, now)
     return finish(Outcome(PAID, amount=amount, subscription=updated))
 
 
-def reconcile(attempt: store.Started, now: Optional[int] = None) -> str:
-    """Finish an attempt that started and never recorded an outcome (a crash mid-move).
+def reconcile(attempt: store.Started, now: Optional[int] = None) -> tuple[str, Optional[dict]]:
+    """Finish an attempt that is still open, from what Stripe holds now. The caller holds the user's lock.
 
-    Landed: void the yearly invoice and record the paid move. Not landed: resume collection of the
-    yearly invoice, which the attempt left paused. Raises on a Stripe read failure so a later call retries.
+    Returns the outcome and, for a paid move, the subscription.
+
+    - Moved by this attempt: void the yearly invoice, record the paid move, ``paid``.
+    - Moved by a one-tap switch meanwhile: that path owns the rest, ``superseded_by_tap``.
+    - Not moved: resume collection of the yearly invoice if this attempt's pause still holds it, then
+      close with the outcome the attempt already knew (a decline whose resume failed) or ``interrupted``.
+
+    Raises, leaving the attempt open for a later call, when Stripe cannot be read or the resume fails.
     """
     now = int(now if now is not None else time.time())
     sub = stripe.Subscription.retrieve(attempt.subscription_id).to_dict()
-    landed = (
-        _get(_get(sub, 'metadata') or {}, monthly_switch.SUPERSEDED_INVOICE_KEY) == attempt.invoice_id
-        and _get(sub, 'status') == 'active'
-        and monthly_switch._is_target_monthly(monthly_switch._price_id(sub))
-    )
     record = store.record(attempt.uid, attempt.invoice_id)
-    if landed:
+    if _switched(sub, attempt.invoice_id):
+        if _get(_get(sub, 'metadata') or {}, AUTO_KEY) != '1':
+            store.finish_attempt(attempt.uid, attempt.subscription_id, attempt.invoice_id, TAPPED, now)
+            return TAPPED, None
         _void(sub)
-        _record_paid(attempt.uid, sub, record, attempt.invoice_id, now)
+        _record_paid(attempt.uid, sub, record, attempt.invoice_id, int(record.get('started') or now))
         store.finish_attempt(attempt.uid, attempt.subscription_id, attempt.invoice_id, PAID, now)
-        return PAID
+        return PAID, sub
     invoice = stripe.Invoice.retrieve(attempt.invoice_id)
-    if _get(invoice, 'status') == 'open' and _get(invoice, 'auto_advance') is False and record.get('collecting') != '0':
-        monthly_switch._restore_collection(attempt.invoice_id)
-    record_fallback(
-        component='other',
-        from_mode='stripe_auto_monthly_attempt',
-        to_mode='interrupted',
-        reason='other',
-        outcome='degraded',
-    )
-    store.finish_attempt(attempt.uid, attempt.subscription_id, attempt.invoice_id, 'interrupted', now)
-    return 'interrupted'
+    ours = bool(_get(_get(invoice, 'metadata') or {}, ATTEMPT_KEY))
+    if _get(invoice, 'status') == 'open' and _get(invoice, 'auto_advance') is False and ours:
+        client = monthly_switch.bounded_stripe()
+        if not monthly_switch._restore_collection(
+            attempt.invoice_id, lambda: client.invoices.update(attempt.invoice_id, params={'auto_advance': True})
+        ):
+            raise RuntimeError('collection not resumed')
+    known = record.get('outcome') if record.get('restore_pending') else None
+    if known is None:
+        record_fallback(
+            component='other',
+            from_mode='stripe_auto_monthly_attempt',
+            to_mode='interrupted',
+            reason='other',
+            outcome='degraded',
+        )
+    outcome = known or INTERRUPTED
+    store.finish_attempt(attempt.uid, attempt.subscription_id, attempt.invoice_id, outcome, now)
+    return outcome, None
 
 
 def safety_counts(invoice_ids: list[str]) -> tuple[int, int]:
@@ -609,15 +648,20 @@ def _deactivate_rule(reason: str) -> None:
 def safety_refusal(now: Optional[int] = None) -> Optional[str]:
     """Stop the test when its paid moves are refunded or disputed too often; None when it may go on.
 
-    Runs before every automatic move, over the newest ``SAFETY_WINDOW`` paid moves (automatic and
-    one-tap, both arms' accounts only reach here through the arm). On a trip: the stop marker (nobody
-    is enrolled from then on), the store rule set inactive, and one fallback record.
+    Asked before every automatic move, over the newest ``SAFETY_WINDOW`` paid automatic moves (those
+    finished by reconciliation included; one-tap switches are in neither number). A count that passed
+    is trusted for ``SAFETY_CACHE_SECONDS``. Fails closed: a Stripe or Redis error propagates and the
+    caller does not charge. On a trip: the stop marker (nobody is enrolled from then on), the store
+    rule set inactive, and one fallback record.
     """
     now = int(now if now is not None else time.time())
     if store.stopped():
         return 'stopped'
+    if store.safety_passed():
+        return None
     paid, incidents = safety_counts(store.moved_charges(SAFETY_WINDOW))
     if not safety_tripped(paid, incidents):
+        store.note_safety_passed(now, SAFETY_CACHE_SECONDS)
         return None
     reason = f'refunds_disputes {incidents}/{paid}'
     store.stop(reason, now)

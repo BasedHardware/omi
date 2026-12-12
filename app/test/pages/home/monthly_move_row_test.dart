@@ -13,13 +13,21 @@ import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/monthly_move_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/billing/play_billing.dart';
 import 'package:omi/ui/ui.dart';
+
+import '../../support/fake_play_billing.dart';
 
 // Noon UTC on Dec 13, 2026: the same local day in every time zone a test machine runs in.
 const _movedAt = 1797163200;
 const _move = MonthlyMove(amount: 2999, currency: 'usd', movedAt: _movedAt);
 
-UserSubscriptionResponse _response({MonthlyMove? move, PaymentIssue? issue, bool showSubscriptionUi = true}) =>
+UserSubscriptionResponse _response({
+  MonthlyMove? move,
+  PaymentIssue? issue,
+  bool showSubscriptionUi = true,
+  PlayBillingConfig? play,
+}) =>
     UserSubscriptionResponse(
       subscription: Subscription(plan: PlanType.unlimitedV2, status: SubscriptionStatus.active),
       transcriptionSecondsUsed: 0,
@@ -31,6 +39,7 @@ UserSubscriptionResponse _response({MonthlyMove? move, PaymentIssue? issue, bool
       showSubscriptionUi: showSubscriptionUi,
       paymentIssue: issue,
       monthlyMove: move,
+      playBilling: play,
     );
 
 class _Backend {
@@ -39,7 +48,7 @@ class _Backend {
 }
 
 class _FakeUsage extends UsageProvider {
-  _FakeUsage(this.backend) : super(subscriptionRequest: () async => backend.current);
+  _FakeUsage(this.backend, {super.playBilling}) : super(subscriptionRequest: () async => backend.current);
   final _Backend backend;
 }
 
@@ -52,7 +61,10 @@ Future<_FakeUsage> _mount(
 }) async {
   SharedPreferences.setMockInitialValues({'uid': uid, ...stored});
   await SharedPreferencesUtil.init();
-  final usage = _FakeUsage(_Backend(response));
+  final platform = FakePlayPlatform();
+  final billing = PlayBilling(platform: () => platform, verify: FakePlayServer().call, store: MemoryTokenStore());
+  addTearDown(billing.dispose);
+  final usage = _FakeUsage(_Backend(response), playBilling: billing);
   addTearDown(usage.dispose);
   await usage.fetchSubscription();
   await tester.pumpWidget(
@@ -132,6 +144,15 @@ void main() {
     expect(row, findsNothing);
     expect(find.byType(PaymentIssueRow), findsOneWidget);
   });
+
+  testWidgets('a build that sells through Google Play never shows it: the row names a price', (tester) async {
+    final usage = await _mount(tester, _response(move: _move, play: playConfig));
+
+    expect(usage.buysThroughPlay, isTrue);
+    expect(row, findsNothing);
+    expect(find.textContaining('29.99'), findsNothing);
+    expect(monthlyMoveDue(_move, 'owner'), isTrue); // not retired: it shows on a build that may name the price
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('largest text wraps the whole message and keeps Close reachable', (tester) async {
     tester.view.physicalSize = const Size(402, 874);

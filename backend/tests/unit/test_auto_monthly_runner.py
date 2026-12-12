@@ -29,7 +29,7 @@ import utils.auto_monthly_push as push  # noqa: E402
 import utils.auto_monthly_runner as runner  # noqa: E402
 import utils.monthly_switch as ms  # noqa: E402
 import utils.other.auto_monthly_pushes as job  # noqa: E402
-from utils import notification_dispatch  # noqa: E402
+from utils import notification_dispatch, omi_flags  # noqa: E402
 from tests.unit.fixtures.auto_monthly_world import (  # noqa: E402
     DAY,
     HOUR,
@@ -46,8 +46,8 @@ NOTICE = {
     'title': 'Your yearly payment did not go through',
     'body': (
         'Your yearly payment of US$269.91 did not go through. On or after Dec 12 we will move you to the '
-        'monthly plan at US$29.99 a month so you keep Omi Pro. Update your card to stay yearly, or cancel in '
-        'Settings > Plan & Usage.'
+        'monthly plan at US$29.99 a month so you keep Omi Pro. To update your card and stay yearly, or to '
+        'cancel, open Omi and tap Update, or write to help@omi.me.'
     ),
 }
 MOVED = {
@@ -73,7 +73,7 @@ def world(monkeypatch):
 
 
 def _fail(world, attempts, at, **kwargs):
-    return runner.handle_payment_failed(world.fail_attempt(attempts, **kwargs), now=at)
+    return runner.handle_payment_failed(world.fail_attempt(attempts, at=at, **kwargs), now=at)
 
 
 def _sent(world):
@@ -106,7 +106,7 @@ def test_without_an_active_rule_nothing_is_read_or_written(world, rule):
 
 
 def test_a_rule_that_does_not_enroll_this_account_changes_nothing(world):
-    world.rule = runner.omi_flags.Resolved(False)  # 0 %, or this uid outside the rollout
+    world.rule = omi_flags.Resolved(False)  # 0 %, or this uid outside the rollout
     for attempts in range(1, 9):
         assert _fail(world, attempts, NOW + attempts * DAY) == 'not_enrolled'
     assert world.writes() == [] and world.pushes == [] and world.redis.dbsize() == 0
@@ -348,7 +348,6 @@ def test_an_interrupted_attempt_is_finished_by_a_later_event(world):
     world.fail_attempt(5)
     # The process died between the pause and the charge.
     assert store.start_attempt(UID, 'sub_1', 'in_yearly', NOW + 3 * DAY)
-    store.note(UID, 'in_yearly', collecting='1')
     world._modify_invoice('in_yearly', auto_advance=False, metadata={am.ATTEMPT_KEY: '1'})
     world.calls.clear()
 
@@ -360,6 +359,162 @@ def test_an_interrupted_attempt_is_finished_by_a_later_event(world):
     assert world.writes() == ['resume']
     assert world.invoices['in_yearly']['auto_advance'] is True
     assert world.record()['outcome'] == 'interrupted'
+
+
+# --- open attempts are finished whatever the rule says ------------------------------------------
+
+
+def _died_mid_move(world, landed=False, started=NOW + 3 * DAY):
+    """Attempt 5 failed, the move paused the yearly invoice, and the process died before an outcome."""
+    _noticed(world)
+    world.fail_attempt(5, at=started)
+    store.note(UID, 'in_yearly', seen_attempts='5')
+    assert store.start_attempt(UID, 'sub_1', 'in_yearly', started)
+    world._modify_invoice('in_yearly', auto_advance=False, metadata={am.ATTEMPT_KEY: str(started)})
+    if landed:
+        world._land({'metadata': {ms.SUPERSEDED_INVOICE_KEY: 'in_yearly', am.AUTO_KEY: '1'}})
+    world.calls.clear()
+    world.pushes.clear()
+    world.events.clear()
+
+
+@pytest.mark.parametrize('switched_off', ['inactive', 'absent', 'safety_stop'])
+def test_a_paused_invoice_is_resumed_after_the_test_is_switched_off(world, switched_off):
+    _died_mid_move(world)
+    if switched_off == 'inactive':
+        world.rule_active = False
+    elif switched_off == 'absent':
+        world.rule = None
+    else:
+        store.stop('refunds_disputes 2/40', NOW)
+
+    # No Stripe event arrives for this account again: only the backend's timer runs.
+    assert runner.reconcile_interrupted(NOW + 3 * DAY + 60) == {}  # younger than ten minutes
+    assert runner.reconcile_interrupted(NOW + 3 * DAY + 700) == {am.INTERRUPTED: 1}
+
+    assert world.writes() == ['resume']
+    assert world.invoices['in_yearly']['auto_advance'] is True
+    assert store.unfinished_attempts(NOW + 30 * DAY) == []
+    assert not world.redis.exists(ms.lock_key(UID))
+
+
+def test_a_move_that_landed_before_the_crash_is_finished_and_announced_once(world):
+    _died_mid_move(world, landed=True)
+    world.rule_active = False
+
+    assert runner.reconcile_interrupted(NOW + 3 * DAY + 700) == {am.PAID: 1}
+
+    assert world.writes() == ['void'] and world.invoices['in_yearly']['status'] == 'void'
+    assert world.stored_plans == [(UID, PRO_MONTHLY, 'active')]
+    assert store.moved_charges(10) == ['in_monthly']
+    assert _sent(world) == [MOVED]
+    assert world.events == [{'event': push.MOVE_PAID_EVENT, 'experiment': am.KEY, 'attempt': 5}]
+    assert am.monthly_move(UID).amount == 2999  # the app's confirmation, rule off or not
+    # A second pass, or the handler seeing the same move, tells nobody twice.
+    assert runner.reconcile_interrupted(NOW + 3 * DAY + 1400) == {}
+    runner._after_paid(UID, 'in_yearly', world.sub, NOW + 3 * DAY + 1400)
+    assert len(world.pushes) == 1 and len(world.events) == 1
+
+
+def test_a_move_finished_at_night_is_confirmed_at_ten(world):
+    _died_mid_move(world, landed=True, started=NIGHT + 3 * DAY - 700)
+    assert runner.reconcile_interrupted(NIGHT + 3 * DAY) == {am.PAID: 1}
+    assert world.pushes == []
+    assert _run_job(world, NIGHT + 3 * DAY + 10 * HOUR)['moved_sent'] == 1
+
+
+def test_one_account_that_cannot_be_reconciled_does_not_stop_the_others(world):
+    _died_mid_move(world)
+    store.plan_notice('user-2', 'in_two', {'created': str(NOW), 'plan': 'Omi Pro'})
+    assert store.start_attempt('user-2', 'sub_2', 'in_two', NOW + 3 * DAY + 1)
+    seen = []
+
+    def reconcile(attempt, now):
+        seen.append(attempt.uid)
+        if attempt.uid == UID:
+            raise stripe.error.APIConnectionError('down')
+        return am.INTERRUPTED, None
+
+    world.monkeypatch.setattr(am, 'reconcile', reconcile)
+    assert runner.reconcile_interrupted(NOW + 4 * DAY) == {'error': 1, am.INTERRUPTED: 1}
+    assert seen == [UID, 'user-2']
+    assert [a.uid for a in store.unfinished_attempts(NOW + 30 * DAY)] == [UID, 'user-2']  # the fake closed neither
+
+
+def test_reconciliation_waits_for_a_switch_that_holds_the_users_lock(world):
+    _died_mid_move(world)
+    assert ms.try_acquire_lock(UID, 'the-tap')
+    assert runner.reconcile_interrupted(NOW + 4 * DAY) == {'busy': 1}
+    assert world.writes() == [] and world.calls == []
+    ms.release_lock(UID, 'the-tap')
+    assert runner.reconcile_interrupted(NOW + 4 * DAY) == {am.INTERRUPTED: 1}
+
+
+def test_the_backend_timer_runs_reconciliation_without_a_rule_or_an_event(world):
+    _died_mid_move(world, started=1_000)  # long ago by the wall clock the timer uses
+    world.rule = None
+    ran = []
+
+    async def run_blocking(_executor, fn, *args):
+        ran.append(fn(*args))
+        raise asyncio.CancelledError  # one tick is enough
+
+    world.monkeypatch.setattr(runner, 'run_blocking', run_blocking)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(runner.reconcile_forever(0))
+    assert ran == [{am.INTERRUPTED: 1}]
+    assert world.invoices['in_yearly']['auto_advance'] is True
+
+
+def test_the_backend_starts_the_timer():
+    backend = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(os.path.join(backend, 'main.py')) as source:
+        assert "start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')" in (
+            source.read()
+        )
+
+
+def test_an_answer_that_never_came_is_neither_a_skip_nor_a_decline(world):
+    _noticed(world)
+    world.modify_error = stripe.error.APIConnectionError('timeout')
+    assert _fail(world, 5, NOW + 3 * DAY) == 'unconfirmed:unknown'
+    assert world.events == [{'event': push.NOTICE_SENT_EVENT, 'experiment': am.KEY, 'deferred': False}]
+    assert world.invoices['in_yearly']['auto_advance'] is False
+    # Ten minutes later Stripe still shows no move: collection goes back and the attempt is closed.
+    world.modify_error = None
+    assert runner.reconcile_interrupted(NOW + 3 * DAY + 700) == {am.INTERRUPTED: 1}
+    assert world.invoices['in_yearly']['auto_advance'] is True
+
+
+def test_the_plan_is_stored_right_after_the_automatic_charge(world):
+    _noticed(world)
+    assert _fail(world, 5, NOW + 3 * DAY) == am.PAID
+    assert world.stored_plans == [(UID, PRO_MONTHLY, 'active')]
+
+
+def test_a_plan_record_that_cannot_be_written_is_left_to_the_webhook(world):
+    _noticed(world)
+    world.store_error = ConnectionError('firestore down')
+    assert _fail(world, 5, NOW + 3 * DAY) == am.PAID
+    assert _sent(world)[-1] == MOVED  # the owner is still told
+
+
+def test_a_tap_in_flight_holds_the_invoice_and_the_move_waits_for_the_next_attempt(world):
+    _noticed(world)
+    world.invoices['in_yearly']['auto_advance'] = False  # the one-tap switch paused it for its charge
+    assert _fail(world, 5, NOW + 3 * DAY) == 'collection_paused'
+    assert world.writes() == [] and 'started' not in world.record()
+    world.invoices['in_yearly']['auto_advance'] = True  # the tap was declined and put collection back
+    assert _fail(world, 6, NOW + 5 * DAY) == am.PAID
+
+
+def test_a_late_event_close_to_stripes_next_attempt_moves_nothing(world):
+    _noticed(world)
+    event = world.fail_attempt(5, at=NOW + 3 * DAY)
+    # Delivered 44 hours late: Stripe's own next attempt is four hours away.
+    assert runner.handle_payment_failed(event, now=NOW + 3 * DAY + 44 * HOUR) == 'retry_too_close'
+    assert world.writes() == [] and 'started' not in world.record()
+    assert _fail(world, 6, NOW + 5 * DAY) == am.PAID
 
 
 # --- night: the pushes wait for 10:00 -----------------------------------------------------------
@@ -406,6 +561,31 @@ def test_a_deferred_notice_is_dropped_when_it_no_longer_applies(world, change, r
     assert 'notice_at' not in world.record() and world.record().get('notice_failed')
     assert _fail(world, 5, NIGHT + 3 * DAY) in ('no_notice', 'no_payment_issue')
     assert world.writes() == []
+
+
+@pytest.mark.parametrize('switched_off', ['inactive', 'absent', 'safety_stop'])
+def test_a_notice_held_for_the_night_is_dropped_once_the_test_is_off(world, switched_off):
+    assert _fail(world, 4, NIGHT) == 'notice_deferred'
+    if switched_off == 'inactive':
+        world.rule_active = False
+    elif switched_off == 'absent':
+        world.rule = None
+    else:
+        store.stop('refunds_disputes 2/40', NIGHT + HOUR)
+
+    assert _run_job(world, NIGHT + 10 * HOUR) == {'test_off': 1}
+
+    assert world.pushes == [] and not store.pushes_exist()
+    assert 'notice_at' not in world.record() and world.record()['notice_failed'] == 'test_off'
+
+
+def test_a_charge_already_made_is_still_confirmed_once_the_test_is_off(world):
+    _noticed(world)
+    moved_at = NIGHT + 3 * DAY
+    assert _fail(world, 5, moved_at) == am.PAID
+    world.rule_active = False
+    assert _run_job(world, moved_at + 10 * HOUR)['moved_sent'] == 1
+    assert _sent(world)[1] == MOVED
 
 
 def test_a_notice_that_waited_past_twenty_hours_is_dropped(world):

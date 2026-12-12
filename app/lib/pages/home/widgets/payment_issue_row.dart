@@ -22,8 +22,13 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// Reports the `yearly-decline-step-down` arm when the row shows; tests swap in a fake.
 void Function(String key, String arm) paymentIssueRecordExposure = AnalyticsManager().recordFeatureFlagExposure;
 
-/// Where a plan is cancelled, as the copy names it: "Settings > Plan & Usage".
+/// Where a paid plan is cancelled, as the copy names it: "Settings > Plan & Usage".
 String planSettingsPath(AppLocalizations l10n) => '${l10n.settings} > ${l10n.planAndUsage}';
+
+/// Where a plan whose charge was declined is cancelled: "Update > Manage Payment Method". Plan & Usage
+/// has no Cancel for it (the stored plan is Basic); the row's Update opens the Stripe page of that
+/// title, which has it.
+String declinedPlanCancelPath(AppLocalizations l10n) => '${l10n.update} > ${l10n.managePaymentMethod}';
 
 /// A Unix-seconds moment as the reader's short local date, e.g. "Dec 12".
 String shortLocalDate(int seconds, String locale) =>
@@ -112,7 +117,7 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
         formatBillingPrice(test.yearlyAmount!, test.currency!),
         shortLocalDate(test.moveNotBefore!, l10n.localeName),
         formatBillingPrice(test.monthlyAmount!, test.currency!),
-        planSettingsPath(l10n),
+        declinedPlanCancelPath(l10n),
       );
     } else if (offer != null) {
       message = l10n.paymentDeclinedMonthlyMessage(planName, formatBillingPrice(offer.amount, offer.currency));

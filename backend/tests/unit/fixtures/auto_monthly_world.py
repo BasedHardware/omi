@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 import fakeredis
@@ -20,6 +21,7 @@ import database.users as users_db
 import utils.auto_monthly as am
 import utils.auto_monthly_push as push
 import utils.monthly_switch as ms
+import utils.monthly_switch_plan as plan
 from models.users import PlanType, Subscription
 from utils import notification_dispatch, omi_flags
 
@@ -222,6 +224,24 @@ class World:
         monkeypatch.setattr(stripe.Invoice, 'void_invoice', self._void)
         monkeypatch.setattr(stripe.Price, 'retrieve', self._price)
         monkeypatch.setattr(stripe.Customer, 'retrieve', self._customer)
+        # The move's pause, charge and resume go through monthly_switch.bounded_stripe(): the same fakes.
+        bounded = SimpleNamespace(
+            invoices=SimpleNamespace(update=lambda invoice_id, params: self._modify_invoice(invoice_id, **params)),
+            subscriptions=SimpleNamespace(
+                update=lambda sub_id, params, options=None: self._modify_sub(sub_id, **params, **(options or {}))
+            ),
+        )
+        monkeypatch.setattr(ms, 'bounded_stripe', lambda: bounded)
+        # The plan record written after a paid move (utils/monthly_switch_plan.py).
+        self.stored_plans: List[tuple] = []
+        self.store_error: Optional[Exception] = None
+
+        def store_plan(uid, price_id, previous, updated):
+            if self.store_error:
+                raise self.store_error
+            self.stored_plans.append((uid, price_id, updated.get('status')))
+
+        monkeypatch.setattr(plan, 'store', store_plan)
 
     # --- Stripe fakes ---
 
@@ -304,13 +324,20 @@ class World:
         """Names of the Stripe calls that change something, in order."""
         return [call[0] for call in self.calls if call[0] in ('pause', 'resume', 'charge_monthly', 'void')]
 
-    def fail_attempt(self, attempts: int, error: Optional[Dict[str, Any]] = SOFT_ERROR) -> Dict[str, Any]:
-        """Stripe's automatic attempt number ``attempts`` just failed; returns the event's invoice."""
+    def fail_attempt(
+        self, attempts: int, error: Optional[Dict[str, Any]] = SOFT_ERROR, at: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Stripe's automatic attempt number ``attempts`` just failed; returns the event's invoice.
+
+        With ``at``, the time of the failure, Stripe's next attempt is planned two days later.
+        """
         self.invoices['in_yearly'] = dict(
             self.invoices['in_yearly'],
             attempt_count=attempts,
             payment_intent={'id': 'pi_1', 'last_payment_error': error},
         )
+        if at is not None:
+            self.invoices['in_yearly']['next_payment_attempt'] = at + 2 * DAY
         return dict(self.invoices['in_yearly'])
 
     def record(self) -> Dict[str, str]:

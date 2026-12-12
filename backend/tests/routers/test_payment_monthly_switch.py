@@ -21,6 +21,7 @@ from models.users import PlanType, Subscription, SubscriptionStatus  # noqa: E40
 from routers import monthly_switch as route  # noqa: E402
 from routers import payment  # noqa: E402
 from utils import monthly_switch  # noqa: E402
+from utils import monthly_switch_plan as plan  # noqa: E402
 
 UID = 'fixture-user'
 NEO_MONTHLY = 'price_1RtJPm1F8wnoWYvwhVJ38kLb'
@@ -48,11 +49,11 @@ class _Env:
         monkeypatch.setattr(route.users_db, 'get_user_subscription', lambda uid: stored.model_copy())
         monkeypatch.setattr(route.users_db, 'update_user_subscription', lambda uid, data: self.stored.append(data))
         monkeypatch.setattr(route.redis_db, 'set_credits_invalidation_signal', lambda uid: None)
-        monkeypatch.setattr(route.conversations_db, 'unlock_all_conversations', lambda uid: self.unlocked.append(uid))
-        monkeypatch.setattr(route.memories_db, 'unlock_all_memories', lambda uid: None)
-        monkeypatch.setattr(route.action_items_db, 'unlock_all_action_items', lambda uid: None)
-        monkeypatch.setattr(route, 'clear_fair_use_on_upgrade', lambda uid: None)
-        monkeypatch.setattr(route, 'funded_processing_enabled', lambda uid: False)
+        monkeypatch.setattr(plan.conversations_db, 'unlock_all_conversations', lambda uid: self.unlocked.append(uid))
+        monkeypatch.setattr(plan.memories_db, 'unlock_all_memories', lambda uid: None)
+        monkeypatch.setattr(plan.action_items_db, 'unlock_all_action_items', lambda uid: None)
+        monkeypatch.setattr(plan, 'clear_fair_use_on_upgrade', lambda uid: None)
+        monkeypatch.setattr(plan, 'funded_processing_enabled', lambda uid: False)
         monkeypatch.setattr(route, 'try_acquire_lock', self.acquire)
         monkeypatch.setattr(route, 'release_lock', self.release)
         monkeypatch.setattr(route.monthly_switch, 'switch', self.run_switch)
@@ -191,8 +192,8 @@ def test_outside_the_yearly_decline_test_the_switch_runs_exactly_as_before(monke
     assert env.trial_hooks == [None]  # a declined first charge after a trial stays refused
 
 
-@pytest.mark.parametrize('arm, recorded', [('auto_monthly', 1), ('control', 0)])
-def test_an_enrolled_account_may_switch_a_trial_decline_only_in_the_arm(monkeypatch, arm, recorded):
+@pytest.mark.parametrize('arm', ['auto_monthly', 'control'])
+def test_an_enrolled_account_may_switch_a_trial_decline_only_in_the_arm(monkeypatch, arm):
     env = _Env(monkeypatch)
     moved, decided = [], []
     monkeypatch.setattr(
@@ -213,5 +214,5 @@ def test_an_enrolled_account_may_switch_a_trial_decline_only_in_the_arm(monkeypa
     (hook,) = env.trial_hooks
     assert hook('sub', 'invoice', 'issue') is (arm == 'auto_monthly')
     assert decided == [UID]
-    # Its charge counts toward the safety stop only in the arm.
-    assert len(moved) == recorded
+    # A one-tap switch is never in the safety stop's numbers: those are the automatic moves only.
+    assert moved == []

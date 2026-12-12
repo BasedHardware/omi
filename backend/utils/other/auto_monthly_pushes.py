@@ -3,14 +3,17 @@
 The webhook (utils/auto_monthly_runner.py) sends the advance notice and the "you are now on monthly"
 push itself, unless it is 22:00 to 08:00 in the owner's stored time zone or the zone is unknown. Then
 it leaves a marker (database/auto_monthly.py) and this pass, run by the notifications job after the
-deferred trial decline pass, sends it in the owner's 10:00 hour. Nothing runs, and Redis is read
-once, while no marker waits; with no ``yearly-decline-step-down`` rule there never is one.
+deferred trial decline pass, sends it in the owner's 10:00 hour. Each pass reads Redis once (one
+EXISTS) and does nothing else while no marker waits; with no ``yearly-decline-step-down`` rule there
+never is one.
 
 The job has no Stripe secret and imports no Stripe code. An advance notice is sent only while the
-stored plan is still unpaid and the owner's newest recorded Stripe subscription state, when there is
-one newer than the marker, is still past_due on the same invoice with no cancel scheduled. The 48
-hours before the move count from this send. A marker older than 20 hours, or whose owner has no
-usable time zone, is dropped unsent: no notice, so no automatic move for that invoice.
+test is on (an active rule and no safety stop: a notice held for the night is dropped unsent once the
+test is switched off), the stored plan is still unpaid and the owner's newest recorded Stripe
+subscription state, when there is one newer than the marker, is still past_due on the same invoice
+with no cancel scheduled. The 48 hours before the move count from this send. A marker older than 20
+hours, or whose owner has no usable time zone, is dropped unsent: no notice, so no automatic move for
+that invoice. The confirmation of a charge that already happened is sent whatever the rule says.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import database.notifications as notification_db
 import database.trial_decline_deferred_push as owner_states
 from config.plan_catalog import PAID_PLAN_IDS
 from utils import auto_monthly_push as push
+from utils import auto_monthly_rule
 from utils import payment_recovery_push as quiet
 from utils.executors import db_executor, run_blocking
 
@@ -71,6 +75,8 @@ def _drop(pending: store.PendingPush, reason: str) -> str:
 
 def consider(pending: store.PendingPush, now: datetime) -> str:
     """Decide and act for one waiting push. Returns the outcome; a sent or dropped marker is removed."""
+    if pending.kind == store.BEFORE and (not auto_monthly_rule.active() or store.stopped()):
+        return _drop(pending, 'test_off')  # no notice after a kill switch or the safety stop
     if now.timestamp() - pending.created > MAX_PUSH_AGE_SECONDS:
         return _drop(pending, 'expired')
     user = notification_db.get_silent_device_user(pending.uid)

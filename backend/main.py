@@ -54,7 +54,7 @@ from routers import messaging  # also used directly for the adapter runtime belo
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
 
-from utils import mcp_daily_rollup
+from utils import auto_monthly_runner, mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -346,6 +346,8 @@ def _start_maintenance() -> None:
         name='startup_byok_abandonment_reconcile',
     )
     start_background_task(_periodic_listen_finalization_reconcile(), name='periodic_listen_finalization_reconcile')
+    # Automatic moves to monthly left open (a crash mid-move): finished whatever the test's rule says.
+    start_background_task(auto_monthly_runner.reconcile_forever(), name='auto_monthly_reconcile')
     # Sole dispatcher of conversation batch-purge obligations (deletes only arm them).
     start_background_task(
         run_blocking(erasure_executor, _drain_conversation_batch_purges),

@@ -12,16 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import database.users as users_db
-from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
-from database import action_items as action_items_db, conversations as conversations_db, memories as memories_db
 from database import redis_db
 from database.fsr_read_cache import fresh_reader
 from routers.payment import PaymentStatusMessageResponse, play_client_refusal
-from utils import auto_monthly, monthly_switch
-from utils.fair_use import clear_fair_use_on_upgrade
+from utils import auto_monthly, monthly_switch, monthly_switch_plan
 from utils.other import endpoints as auth
-from utils.subscription import get_plan_limits, get_plan_type_from_price_id, is_paid_plan
-from utils.subscription_state_machine import project_subscription
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,26 +45,6 @@ def release_lock(uid: str, token: str) -> None:
         redis_db.release_token_lock(_lock_key(uid), token)
     except Exception:
         pass  # The TTL releases it; never delete a successor's lock.
-
-
-def _store(uid: str, price_id: str, previous, updated: dict) -> None:
-    """Store the switched plan now and restore paid access, as the upgrade path does; the webhook converges later."""
-    # switch() returns only an active subscription on the plan's monthly price.
-    plan = get_plan_type_from_price_id(updated['items']['data'][0]['price']['id'])
-    new_subscription = project_subscription(updated, plan, get_plan_limits(plan))
-    if not new_subscription:
-        return
-    users_db.update_user_subscription(uid, new_subscription.model_dump())
-    redis_db.set_credits_invalidation_signal(uid)
-    if is_paid_plan(new_subscription.plan):
-        conversations_db.unlock_all_conversations(uid)
-        memories_db.unlock_all_memories(uid)
-        action_items_db.unlock_all_action_items(uid)
-        clear_fair_use_on_upgrade(uid)
-        if funded_processing_enabled(uid):
-            from utils.processing_backlog_worker import plan_changed
-
-            plan_changed(uid, price_id, previous, new_subscription, updated.get('status'))
 
 
 @router.post('/v1/payments/payment-issue/monthly-switch', response_model=PaymentStatusMessageResponse)
@@ -110,8 +85,7 @@ def payment_issue_monthly_switch_endpoint(
             # Test yearly-decline-step-down: its auto_monthly arm may switch a declined first charge too.
             functools.partial(auto_monthly.in_arm, uid) if auto_monthly.enrolled(uid) else None,
         )
-        _store(uid, request.price_id, stored, updated)
-        auto_monthly.record_tap_move(uid, updated)
+        monthly_switch_plan.store(uid, request.price_id, stored, updated)
     except monthly_switch.Refused as refused:
         logger.info(f"Monthly switch refused for user {uid}: {refused.reason}")
         raise HTTPException(status_code=409, detail=UNAVAILABLE)

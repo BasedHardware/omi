@@ -6,11 +6,17 @@
       created                                                  when the notice was planned
       notice_at, devices, not_before                           set once a device accepted the notice
       started, outcome, finished                               the one automatic attempt
+      restore_pending                                          the attempt ended but the yearly invoice may
+                                                               still be paused; reconciliation resumes it
+      told                                                     the paid move was announced (event and push)
   auto_monthly:pushes                  sorted set of pushes waiting for 10:00 local,
                                        ``{uid}|{invoice}|{before|after}`` scored by creation; TTL 72 h
   auto_monthly:started                 sorted set ``{uid}|{subscription}|{invoice}`` of attempts in flight,
                                        scored by start; an old member is an attempt that never finished
-  auto_monthly:moved                   sorted set ``{subscription}|{monthly invoice}`` of paid moves, by time
+                                       (no outcome known, or collection not yet restored)
+  auto_monthly:moved                   sorted set ``{subscription}|{monthly invoice}`` of paid automatic moves,
+                                       by time
+  auto_monthly:safety_ok               set for an hour after the safety stop counted and passed
   users:{uid}:auto_monthly:moved       hash of the last automatic paid move (amount, currency, at, invoice);
                                        TTL 30 days
   auto_monthly:stopped                 set by the safety stop; while present nobody is enrolled
@@ -32,6 +38,7 @@ _PUSHES_KEY = 'auto_monthly:pushes'
 _STARTED_KEY = 'auto_monthly:started'
 _MOVED_KEY = 'auto_monthly:moved'
 _STOPPED_KEY = 'auto_monthly:stopped'
+_SAFETY_OK_KEY = 'auto_monthly:safety_ok'
 
 BEFORE, AFTER = 'before', 'after'
 
@@ -127,6 +134,11 @@ def finish_attempt(uid: str, subscription_id: str, invoice_id: str, outcome: str
     pipe.execute()
 
 
+def claim(uid: str, invoice_id: str, field: str, at: int) -> bool:
+    """Set ``field`` on the invoice's record once. True only for the first caller."""
+    return bool(redis_db.r.hsetnx(record_key(uid, invoice_id), field, int(at)))
+
+
 def unfinished_attempts(started_before: int, limit: int = 20) -> List[Started]:
     """Attempts started before ``started_before`` that never recorded an outcome."""
     rows = redis_db.r.zrangebyscore(_STARTED_KEY, '-inf', f'({int(started_before)}', 0, limit, withscores=True)
@@ -168,7 +180,7 @@ def drop_push(push: PendingPush) -> bool:
 def record_moved(
     uid: str, subscription_id: str, monthly_invoice_id: str, at: int, confirmation: Optional[Dict[str, str]] = None
 ) -> None:
-    """A paid move: the charge the safety stop watches and, for an automatic one, what the app confirms."""
+    """A paid automatic move: the charge the safety stop watches and what the app confirms."""
     pipe = redis_db.r.pipeline()
     if confirmation:
         key = _moved_key(uid)
@@ -193,6 +205,15 @@ def moved_charges(limit: int) -> List[str]:
         if len(parts) == 2 and parts[1]:
             ids.append(parts[1])
     return ids
+
+
+def safety_passed() -> bool:
+    """The safety stop counted and passed within the last hour."""
+    return bool(redis_db.r.exists(_SAFETY_OK_KEY))
+
+
+def note_safety_passed(at: int, ttl: int) -> None:
+    redis_db.r.set(_SAFETY_OK_KEY, int(at), ex=int(ttl))
 
 
 def stop(reason: str, at: int) -> None:

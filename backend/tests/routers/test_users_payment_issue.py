@@ -380,10 +380,17 @@ def test_an_ineligible_decline_carries_no_arm_even_when_the_rule_enrolls_the_acc
     assert body['payment_issue'] == {'status': 'past_due', 'plan': 'unlimited_v2'}
 
 
-def test_the_confirmation_of_an_automatic_move_rides_the_subscription_body(monkeypatch):
+@pytest.mark.parametrize('active', [True, False])
+def test_the_confirmation_of_an_automatic_move_rides_the_subscription_body(monkeypatch, active):
+    """Served while the store holds the rule, switched off or not: the account was charged."""
     from database import auto_monthly as store
+    from utils import auto_monthly, omi_flags
 
     _enrolled(monkeypatch, 'auto_monthly')
+    # The rule no longer enrolls this account (0%, or inactive after a kill switch or the safety stop).
+    monkeypatch.setattr(omi_flags, 'resolve', lambda key, uid: omi_flags.Resolved(False))
+    rule = omi_flags.FlagRule(key=auto_monthly.KEY, active=active)
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={auto_monthly.KEY: rule}))
     store.record_moved(
         'fixture-user', 'sub_1', 'in_m', NOW, {'amount': '2999', 'currency': 'usd', 'at': str(NOW), 'invoice': 'in_1'}
     )

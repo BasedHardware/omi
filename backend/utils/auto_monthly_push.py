@@ -44,7 +44,12 @@ def move_day(not_before: int, time_zone: Any) -> Optional[str]:
 
 
 def notice_body(record: Mapping[str, str], not_before: int, time_zone: Any) -> Optional[str]:
-    """The advance notice, or None when an amount or the day cannot be stated."""
+    """The advance notice, or None when an amount or the day cannot be stated.
+
+    It names Home's Update (Stripe's page, where the card is changed and the plan cancelled) and not
+    Plan & Usage: a plan whose charge was declined is stored as Basic and has no Cancel there. The
+    address is for a build that sells through Google Play, whose row has no Update.
+    """
     day = move_day(not_before, time_zone)
     try:
         yearly = format_money(int(record['yearly_amount']), record['currency'])
@@ -56,8 +61,8 @@ def notice_body(record: Mapping[str, str], not_before: int, time_zone: Any) -> O
         return None
     return (
         f'Your yearly payment of {yearly} did not go through. On or after {day} we will move you to the '
-        f'monthly plan at {monthly} a month so you keep {plan}. Update your card to stay yearly, or cancel in '
-        'Settings > Plan & Usage.'
+        f'monthly plan at {monthly} a month so you keep {plan}. To update your card and stay yearly, or to '
+        f'cancel, open Omi and tap Update, or write to {SUPPORT_EMAIL}.'
     )
 
 
