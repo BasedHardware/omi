@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} / {limit} சொற்கள் இந்த மாதம் பயன்படுத்தப்பட்டுள்ளன",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} / {limit} அंतर्दृष्टि இந்த மாதம் பெறப்பட்டுள்ளன",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "দৃশ்যমानতা",
     "visibilitySubtitle": "உங்கள் பட்டியலில் எந்த உரையாடல்கள் தோன்றுகிறது என்பதைக் கட்டுப்படுத்தவும்",
     "showShortConversations": "குறு உரையாடல்களைக் காட்டவும்",

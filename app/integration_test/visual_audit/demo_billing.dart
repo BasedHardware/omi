@@ -73,9 +73,7 @@ final demoFreeSubscription = UserSubscriptionResponse(
   transcriptionSecondsUsed: 2400,
   transcriptionSecondsLimit: 7200,
   wordsTranscribedUsed: 900,
-  wordsTranscribedLimit: 0,
   insightsGainedUsed: 4,
-  insightsGainedLimit: 0,
   showSubscriptionUi: true,
   // A trial-eligible reader can be sent to the trial page instead of the plans sheet.
   trialEligible: false,

@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "اس ماہ {used} کے {limit} الفاظ استعمال کیے گئے",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "اس ماہ {used} کے {limit} اندرونی خیالات حاصل کیے گئے",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "نمائش",
     "visibilitySubtitle": "کنٹرول کریں کہ کون سی بات چیتیں آپ کی فہرست میں نظر آتی ہیں",
     "showShortConversations": "مختصر بات چیتیں دکھائیں",

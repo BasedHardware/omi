@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} از {limit} کلمه این ماه استفاده‌شده است",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} از {limit} بینش این ماه کسب‌شده است",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "دید",
     "visibilitySubtitle": "کنترل کنید کدام گفتگوها در لیست شما نمایش داده شوند",
     "showShortConversations": "نمایش گفتگوهای کوتاه",

@@ -949,16 +949,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '今月 $limit語中$used語使用済み';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '今月 $limit個中$used個のインサイト取得済み';
-  }
-
-  @override
   String get visibility => '表示設定';
 
   @override

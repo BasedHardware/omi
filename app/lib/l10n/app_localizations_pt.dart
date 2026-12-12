@@ -958,16 +958,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used de $limit palavras usadas este mês';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used de $limit insights este mês';
-  }
-
-  @override
   String get visibility => 'Visibilidade';
 
   @override

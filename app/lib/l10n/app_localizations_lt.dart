@@ -959,16 +959,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Šį mėnesį panaudota $used iš $limit žodžių';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Šį mėnesį gauta $used iš $limit įžvalgų';
-  }
-
-  @override
   String get visibility => 'Matomumas';
 
   @override

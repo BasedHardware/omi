@@ -1098,28 +1098,6 @@
             }
         }
     },
-    "wordsUsedThisMonth": "{used} od {limit} besed porabljenega ta mesec",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} od {limit} uvidov pridobljenih ta mesec",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
     "visibility": "Vidljivost",
     "visibilitySubtitle": "Nadzor, kateri pogovori se pojavljajo na vaši seznamu",
     "showShortConversations": "Prikaži kratke pogovore",

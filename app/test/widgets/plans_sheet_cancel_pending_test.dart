@@ -50,9 +50,7 @@ class _Usage extends UsageProvider {
         transcriptionSecondsUsed: current.transcriptionSecondsUsed,
         transcriptionSecondsLimit: current.transcriptionSecondsLimit,
         wordsTranscribedUsed: current.wordsTranscribedUsed,
-        wordsTranscribedLimit: current.wordsTranscribedLimit,
         insightsGainedUsed: current.insightsGainedUsed,
-        insightsGainedLimit: current.insightsGainedLimit,
         availablePlans: current.availablePlans,
       ),
     );
@@ -143,9 +141,7 @@ Future<_Usage> _pump(
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ),
   );
   usage.debugSetAvailablePlans({

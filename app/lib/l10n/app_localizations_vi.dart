@@ -961,16 +961,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Đã sử dụng $used trong số $limit từ trong tháng này';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Đã thu được $used trong số $limit thông tin chi tiết trong tháng này';
-  }
-
-  @override
   String get visibility => 'Hiển thị';
 
   @override

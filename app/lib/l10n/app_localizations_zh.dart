@@ -947,16 +947,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '本月已用 $used/$limit 单词';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '本月获得 $used/$limit 条见解';
-  }
-
-  @override
   String get visibility => '可见性';
 
   @override

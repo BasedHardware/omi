@@ -960,16 +960,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used van $limit woorden gebruikt deze maand';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used van $limit inzichten verkregen deze maand';
-  }
-
-  @override
   String get visibility => 'Zichtbaarheid';
 
   @override

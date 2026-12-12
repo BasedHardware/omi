@@ -3,13 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Regression guard for the free-tier listening-minute copy.
-///
-/// Prod entitlement is `BASIC_TIER_MINUTES_LIMIT_PER_MONTH = 300`
-/// (see backend env / `get_plan_features`). User-facing l10n strings that
-/// state the free/premium monthly minute allowance must say **300**, never the
-/// legacy 1200/600 figures. The backend env remains the source of truth; these
-/// strings are the only hardcoded fallbacks and are kept in sync here.
+/// Free listening copy follows the plan catalog's 300 monthly minutes.
 void main() {
   const keys = ['basicPlanDescription', 'premiumMinutesInfo', 'premiumMinutesMonth'];
 

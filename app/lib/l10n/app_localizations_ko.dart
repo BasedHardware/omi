@@ -948,16 +948,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit단어 중 $used단어 사용';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '이번 달 $limit개 중 $used개의 인사이트 획득';
-  }
-
-  @override
   String get visibility => '공개 설정';
 
   @override

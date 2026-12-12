@@ -962,16 +962,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used din $limit cuvinte utilizate luna aceasta';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used din $limit perspective obținute luna aceasta';
-  }
-
-  @override
   String get visibility => 'Vizibilitate';
 
   @override

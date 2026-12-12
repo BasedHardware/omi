@@ -83,9 +83,7 @@ _Usage _usage({bool jpy = false}) {
     transcriptionSecondsUsed: 0,
     transcriptionSecondsLimit: 18000,
     wordsTranscribedUsed: 0,
-    wordsTranscribedLimit: 0,
     insightsGainedUsed: 0,
-    insightsGainedLimit: 0,
   ));
   usage.debugSetAvailablePlans({
     'plans': [_row(_offer.yearly!), _row(_offer.monthly!)]
@@ -219,9 +217,7 @@ void main() {
           transcriptionSecondsUsed: 0,
           transcriptionSecondsLimit: 0,
           wordsTranscribedUsed: 0,
-          wordsTranscribedLimit: 0,
           insightsGainedUsed: 0,
-          insightsGainedLimit: 0,
           chatQuotaUnit: 'cost_usd',
           chatQuotaUsed: 18.25,
         ));

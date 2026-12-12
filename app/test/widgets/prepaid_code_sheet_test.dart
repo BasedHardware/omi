@@ -23,9 +23,7 @@ UserSubscriptionResponse _response({required bool switchOn, PlanType plan = Plan
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       prepaidCodeRedeem: switchOn,
     );
 

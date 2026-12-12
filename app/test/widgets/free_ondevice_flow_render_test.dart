@@ -80,9 +80,7 @@ UsageProvider _freeUsage({required TranscriptionAllowanceSnapshot allowance, int
         transcriptionSecondsUsed: usedSeconds,
         transcriptionSecondsLimit: 18000,
         wordsTranscribedUsed: 0,
-        wordsTranscribedLimit: 0,
         insightsGainedUsed: 0,
-        insightsGainedLimit: 0,
         transcriptionAllowance: allowance));
 }
 

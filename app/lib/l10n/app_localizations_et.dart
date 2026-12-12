@@ -958,16 +958,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used/$limit sõna kasutatud sel kuul';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used/$limit ülevaadet saadud sel kuul';
-  }
-
-  @override
   String get visibility => 'Nähtavus';
 
   @override

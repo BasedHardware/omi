@@ -962,16 +962,6 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used от $limit думи използвани този месец';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used от $limit прозрения получени този месец';
-  }
-
-  @override
   String get visibility => 'Видимост';
 
   @override
