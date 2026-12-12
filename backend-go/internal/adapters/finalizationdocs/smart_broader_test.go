@@ -36,6 +36,12 @@ func TestF22EnhancedAbsorbFlattensLineageAndContinuesSurvivor(t *testing.T) {
 		t.Fatalf("foreign ancestry accepted: %v", err)
 	}
 	hop["sync_merged_into"] = donor.ID
+	hop["is_deleted"] = true
+	put(t, bench, path, hop)
+	if _, err := store.Absorb(t.Context(), g, claim, plan); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("repointed deleted ancestor: %v", err)
+	}
+	delete(hop, "is_deleted")
 	put(t, bench, path, hop)
 	first, err := store.Absorb(t.Context(), g, claim, plan)
 	if err != nil || first.Revision != 1 || first.AlreadyApplied {
