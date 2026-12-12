@@ -958,16 +958,6 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Tento měsíc pochopeno $used z $limit slov';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Tento měsíc získáno $used z $limit přehledů';
-  }
-
-  @override
   String get visibility => 'Viditelnost';
 
   @override
