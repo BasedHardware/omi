@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,5 +65,22 @@ func TestPythonLeaseCancellation(t *testing.T) {
 	reply, retire, err := g.clients[0].Infer(ctx, 2, make([]byte, 16000), 0)
 	if retire || err != nil || string(reply.Result) != `{"samples": 8000}` {
 		t.Fatalf("reuse after drain: retire=%v err=%v", retire, err)
+	}
+}
+
+func TestWorkerEnvironment(t *testing.T) {
+	t.Setenv("ENCRYPTION_SECRET", "private")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", "private")
+	t.Setenv("CUDA_MPS_PIPE_DIRECTORY", "mps")
+	var offline, mps bool
+	for _, value := range workerEnv() {
+		if strings.Contains(value, "private") {
+			t.Fatal("service configuration escaped")
+		}
+		offline = offline || value == "HF_HUB_OFFLINE=1"
+		mps = mps || value == "CUDA_MPS_PIPE_DIRECTORY=mps"
+	}
+	if !offline || !mps {
+		t.Fatal("missing worker settings")
 	}
 }

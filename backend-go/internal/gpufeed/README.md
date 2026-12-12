@@ -24,10 +24,10 @@ accounting. The simulator always charges a fixed kernel time per unit.
 The age and per-consumer depth are prototype choices. The window is a finite
 list of references, not preclaimed work. The adapter claims one lease per
 eligible reference. No ahead-of-time grant may outlive its lease or be reused
-for a different attempt. The current replay only simulates fetch and admission.
-A future queue adapter must preserve durable owner ordering across retries,
-guard fetch/decrypt, bind current privacy and funding authority to each attempt,
-and publish atomically under that authority. See [IPC](../adapters/gpuipc/README.md).
+for a different attempt. The simulator uses synthetic fetch and admission delays.
+The [dev workerd adapter](../adapters/workerdclient/README.md) consumes
+authorization at dispatch and checks again across the [IPC](../adapters/gpuipc/README.md)
+boundary. Workerd owns the final lease and publication fence.
 
 ## Measurement
 
@@ -50,3 +50,24 @@ trip means busy and empty need not sum to 100%. Throughput is audio seconds
 divided by wall seconds. No CUDA kernel, device contention, VRAM limit,
 network capacity or transcript quality is modeled. L4 density requires a
 separate paired hardware replay.
+
+## Dev L4 qualification
+
+Start at the repository root in a pre-provisioned joint GPU environment with
+Go 1.27, the model Python interpreter at `backend/.venv/bin/python`, one visible
+L4, NVIDIA MPS, pinned models already cached, and approved English canonical
+WAVs under `/corpus`. The existing MPS supervisor owns daemon shutdown.
+Run with two clients, then change both counts to three for the capped arm.
+
+```sh
+cd backend && export BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT=7G BATCH_PIPELINE_MODEL_BATCH_SIZE=8 && .venv/bin/python - <<'PY'
+import glob, os, subprocess
+from diarizer.batch_pipeline_mps import mps_daemon
+with mps_daemon(2) as env: subprocess.run(['go','run','./cmd/gpufeed','--mode','real','--workers','2','--language','en',*sorted(glob.glob('/corpus/*.wav'))],cwd='../backend-go',env={**os.environ,**env,'CUDA_MPS_PIPE_DIRECTORY':env['CUDA_MPS_PIPE_DIRECTORY']},check=True)
+PY
+```
+
+No simulator delays or cloud calls run on this path. Worker startup is excluded,
+first inference is included, and failed, held or retired units invalidate the
+run. Measure audio hours per wall hour and busy/empty slot time. Compare only
+identical corpora and settings. The simulator's multiplier is unrelated.

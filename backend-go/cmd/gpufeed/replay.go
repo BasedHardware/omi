@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -12,8 +13,9 @@ import (
 )
 
 type replay struct {
-	units []gpufeed.Unit
-	paths []string
+	language string
+	units    []gpufeed.Unit
+	paths    []string
 }
 
 func inputs(n int, paths []string) (replay, error) {
@@ -72,16 +74,21 @@ func (r replay) Claim(ctx context.Context, u gpufeed.Unit) (context.Context, gpu
 }
 
 func (t trial) FetchDecrypt(ctx context.Context) ([]byte, bool, error) {
-	select {
-	case <-ctx.Done():
-		return nil, false, ctx.Err()
-	case <-time.After(time.Duration(jitter(t.u.ID)) * time.Millisecond):
+	if t.r.language == "" {
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(time.Duration(jitter(t.u.ID)) * time.Millisecond):
+		}
 	}
 	pcm, err := t.r.pcm(t.u)
 	return pcm, false, err
 }
 
-func (trial) Authorize(ctx context.Context) error {
+func (t trial) Authorize(ctx context.Context) error {
+	if t.r.language != "" {
+		return ctx.Err()
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -90,5 +97,15 @@ func (trial) Authorize(ctx context.Context) error {
 	}
 }
 
-func (trial) Publish(ctx context.Context, _ gpuipc.Reply) error { return ctx.Err() }
-func (trial) Release()                                          {}
+func (t trial) Publish(ctx context.Context, reply gpuipc.Reply) error {
+	if t.r.language != "" {
+		var r struct {
+			Outcome string `json:"outcome"`
+		}
+		if json.Unmarshal(reply.Result, &r) != nil || (r.Outcome != "success" && r.Outcome != "silence") {
+			return errors.New("non-successful replay")
+		}
+	}
+	return ctx.Err()
+}
+func (trial) Release() {}

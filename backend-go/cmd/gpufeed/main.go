@@ -1,5 +1,4 @@
-// Command gpufeed replays synthetic or local WAV inputs through isolated
-// simulator processes. It has no production queue or storage wiring.
+// Command gpufeed runs a finite simulator or an explicit offline-model qualification.
 package main
 
 import (
@@ -20,16 +19,35 @@ func main() {
 	bench := flag.Bool("bench", false, "compare the serial Python pump and two/three Go-fed consumers")
 	n := flag.Int("units", 36, "synthetic unit count (positional WAV files override this)")
 	workers := flag.Int("workers", 2, "independent consumer processes for a single replay")
+	mode := flag.String("mode", "sim", "sim or real (requires cached joint GPU image)")
+	language := flag.String("language", "", "declared language of approved local WAVs")
+	remote := flag.Bool("workerd", false, "one bounded dev workerd window instead of local WAVs")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 15*time.Minute)
 
-	r, err := inputs(*n, flag.Args())
-	if err == nil {
-		counts := []int{*workers}
-		if *bench {
-			counts = []int{2, 2, 3}
+	var err error
+	switch {
+	case *mode != "sim" && *mode != "real", *mode == "real" && (*bench || *workers < 1 || *workers > 3), *mode == "sim" && (*remote || *language != ""):
+		err = errors.New("invalid mode or worker count")
+	case *remote:
+		if *language != "" || flag.NArg() != 0 {
+			err = errors.New("leased work cannot use local inputs")
+		} else {
+			err = devWindow(ctx, *workers)
 		}
-		err = r.compare(ctx, counts, *bench)
+	case *mode == "real" && (flag.NArg() == 0 || *language == ""):
+		err = errors.New("real replay requires WAV files and --language")
+	default:
+		var r replay
+		r, err = inputs(*n, flag.Args())
+		r.language = *language
+		if err == nil {
+			counts := []int{*workers}
+			if *bench {
+				counts = []int{2, 2, 3}
+			}
+			err = r.compare(ctx, counts, *bench)
+		}
 	}
 	stop()
 	if err != nil {
@@ -71,7 +89,7 @@ func (r replay) measure(ctx context.Context, n int, baseline bool) (out gpuipc.S
 	if n < 1 || n > 32 {
 		return gpuipc.Stats{}, errors.New("workers must be in [1,32]")
 	}
-	workers := &group{}
+	workers := &group{real: r.language != "", language: r.language}
 	defer func() { retErr = errors.Join(retErr, workers.close()) }()
 	if err := workers.start(ctx, n, baseline); err != nil {
 		return gpuipc.Stats{}, err

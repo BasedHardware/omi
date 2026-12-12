@@ -14,8 +14,10 @@ import (
 )
 
 type group struct {
-	clients []gpuipc.Client
-	procs   []*exec.Cmd
+	real     bool
+	language string
+	clients  []gpuipc.Client
+	exits    []<-chan error
 }
 
 func (g *group) start(ctx context.Context, n int, baseline bool) (retErr error) {
@@ -30,23 +32,43 @@ func (g *group) start(ctx context.Context, n int, baseline bool) (retErr error) 
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, listener.Close()) }()
-	if err = listener.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+	timeout := 30 * time.Second
+	if g.real {
+		timeout = 5 * time.Minute
+	}
+	if err = listener.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return err
 	}
 	for range n {
-		// Fixed interpreter and script. Only this private listener's generated
-		// path and the closed baseline switch vary across children.
+		// Keep both interpreter and module fixed. Do not inherit service credentials.
 		p := exec.CommandContext(ctx, "../backend/.venv/bin/python", "-I", "../backend/diarizer/inference_worker.py", "--sim")
+		p.Env = []string{"OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
+		if g.real {
+			p = exec.CommandContext(ctx, "./.venv/bin/python", "-m", "diarizer.inference_worker", "--mode", "real")
+			p.Dir = "../backend"
+			p.Env = workerEnv()
+			if g.language != "" {
+				p.Args = append(p.Args, "--language", g.language)
+			}
+		}
 		p.Args = append(p.Args, "--socket", path)
 		if baseline {
 			p.Args = append(p.Args, "--baseline")
 		}
-		p.Env = []string{"OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1"}
 		p.Stderr = os.Stderr
 		if err = p.Start(); err != nil {
 			return err
 		}
-		g.procs = append(g.procs, p)
+		exit := make(chan error, 1)
+		g.exits = append(g.exits, exit)
+		go func() {
+			waitErr := p.Wait()
+			// Fail startup promptly when an image or cache is incomplete.
+			if wakeErr := listener.SetDeadline(time.Now()); wakeErr != nil && !errors.Is(wakeErr, net.ErrClosed) {
+				waitErr = errors.Join(waitErr, wakeErr)
+			}
+			exit <- waitErr
+		}()
 	}
 	for range n {
 		conn, acceptErr := listener.AcceptUnix()
@@ -63,8 +85,8 @@ func (g *group) close() error {
 	for _, c := range g.clients {
 		err = errors.Join(err, c.Conn.Close())
 	}
-	for _, p := range g.procs {
-		err = errors.Join(err, p.Wait())
+	for _, exit := range g.exits {
+		err = errors.Join(err, <-exit)
 	}
 	return err
 }

@@ -10,20 +10,25 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
-// Source binds a candidate to an attempt. Claim returns a child of ctx that
-// is canceled on lease loss. Production adapters must guard each operation,
-// bound fetches before allocation, and fence Publish atomically with ownership.
-type Source interface {
-	Claim(context.Context, gpufeed.Unit) (context.Context, Lease, error)
+// Source binds a candidate to a single attempt, canceled on lease loss.
+type Source[L Lease] interface {
+	Claim(context.Context, gpufeed.Unit) (context.Context, L, error)
 }
 
-// Lease is private to one attempt. Authorize must stay valid until context
-// cancellation or MaxAge. It cannot replace per-model funding checks.
+// Lease owns all external I/O. Release ends the attempt, including on cancellation.
 type Lease interface {
-	FetchDecrypt(context.Context) (body []byte, wav bool, err error)
+	FetchDecrypt(context.Context) ([]byte, bool, error)
 	Authorize(context.Context) error
 	Publish(context.Context, Reply) error
 	Release()
+}
+
+// CheckedLease spends its one-shot grant only when a slot is available.
+// Every subsequent model dispatch must obtain a fresh non-consuming check.
+type CheckedLease interface {
+	Lease
+	Dispatch() gpufeed.Dispatch
+	RecheckGPU(context.Context) error
 }
 
 // Stats measures aggregate slot time across the whole finite replay.
@@ -35,6 +40,17 @@ type Stats struct {
 type ticket struct {
 	client Client
 	pcm    []byte
+}
+
+func (t ticket) dispatch(ctx context.Context, id uint64, lease Lease) (Reply, bool, error) {
+	checked, ok := lease.(CheckedLease)
+	if !ok {
+		return t.client.Infer(ctx, id, t.pcm, 0)
+	}
+	if err := checked.Authorize(ctx); err != nil {
+		return Reply{}, false, err
+	}
+	return t.client.infer(ctx, id, t.pcm, 0, checked)
 }
 
 type event struct {
@@ -62,16 +78,20 @@ func prepare(ctx context.Context, lease Lease, u gpufeed.Unit) ([]byte, error) {
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
+	if _, checked := lease.(CheckedLease); checked {
+		return pcm, ctx.Err()
+	}
 	if err = lease.Authorize(ctx); err != nil {
 		return nil, err
 	}
 	return pcm, ctx.Err()
 }
 
-func attempt(ctx context.Context, src Source, u gpufeed.Unit, c clock.Clock, events chan<- event) {
+func attempt[L Lease](ctx context.Context, src Source[L], u gpufeed.Unit, c clock.Clock, events chan<- event) {
 	end := event{id: u.ID}
 	defer func() { events <- end }()
-	leaseCtx, lease, err := src.Claim(ctx, u)
+	leaseCtx, claimed, err := src.Claim(ctx, u)
+	var lease Lease = claimed
 	if err != nil {
 		end.err = err
 		return
@@ -94,8 +114,13 @@ func attempt(ctx context.Context, src Source, u gpufeed.Unit, c clock.Clock, eve
 		}
 		end.client = &t.client
 		start := c.Now()
-		end.reply, end.retire, end.err = t.client.Infer(leaseCtx, u.ID, t.pcm, 0)
+		end.reply, end.retire, end.err = t.dispatch(leaseCtx, u.ID, lease)
 		end.elapsed = c.Now().Sub(start)
+		if errors.Is(end.err, ErrInference) && leaseCtx.Err() == nil {
+			if reporter, ok := lease.(interface{ Fail(context.Context) error }); ok {
+				end.err = errors.Join(end.err, reporter.Fail(leaseCtx))
+			}
+		}
 		if end.err == nil {
 			end.err = leaseCtx.Err()
 		}
@@ -162,7 +187,7 @@ func (p *pool) dispatch(now time.Time) time.Duration {
 
 // Run prepares claims concurrently and gives the next eligible unit to any
 // free consumer. A lost lease never frees a running slot before drain.
-func Run(ctx context.Context, src Source, units []gpufeed.Unit, clients []Client, limits gpufeed.Limits, c clock.Clock) (Stats, error) {
+func Run[L Lease](ctx context.Context, src Source[L], units []gpufeed.Unit, clients []Client, limits gpufeed.Limits, c clock.Clock) (Stats, error) {
 	feed, err := gpufeed.New(units, len(clients), limits)
 	if err != nil {
 		return Stats{}, err
