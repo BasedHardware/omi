@@ -1,0 +1,15 @@
+replicaCount: 0
+trafficEnabled: false
+image:
+  repository: apid
+  tag: local
+  digest: ""
+resources:
+  requests:
+    cpu: "1"
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+# A dedicated disposable Redis instance for the desktop readiness check.
+redisHost: redis-dark

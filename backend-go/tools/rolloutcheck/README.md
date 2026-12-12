@@ -1,7 +1,7 @@
 # rolloutcheck
 
-Run from `backend-go` on Linux amd64 or arm64 with Go and util-linux
-`setpriv` supporting `--seccomp-filter`.
+Run from `backend-go` with Go on Linux amd64 or arm64, or on macOS with
+`/usr/bin/sandbox-exec`. `make check` includes this gate.
 
 ```sh
 make verify-rollout-contracts
@@ -25,10 +25,10 @@ per column. A filtered run reports only the selected commands.
   require review. Secret detection uses filenames and cannot identify
   credentials embedded in arbitrary content. Missing images warn.
 * **Startup** runs config and help separately in a temporary directory with
-  PATH only, a four-second deadline per invocation and socket creation
-  blocked by seccomp. Isolation failures fail the check. Add subcommands
+  PATH only, a four-second deadline per invocation and network access
+  denied by a native seccomp filter (Linux) or sandbox profile (macOS). Isolation failures fail the check. Add subcommands
   and one-shot jobs in the policy table. Missing config must exit 1 (2 for
-  batchreplayd), help may exit 0, 1 or 2, and maintd usage must exit 2.
+  apiddiff and batchreplayd), help may exit 0, 1 or 2, and maintd usage must exit 2.
   Crashes always fail. The pushd startup check warns and skips both calls
   because even `--help` starts its default shadow server. Its `drain`
   subcommand also needs a socket. Build and static checks still run.

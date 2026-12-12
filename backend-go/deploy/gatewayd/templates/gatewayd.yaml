@@ -1,0 +1,92 @@
+{{- if or (not (kindIs "bool" .Values.trafficEnabled)) .Values.trafficEnabled }}
+{{- fail "this chart has no traffic admission" }}
+{{- end }}
+{{- $labels := dict "app.kubernetes.io/name" "gatewayd" "app.kubernetes.io/instance" .Release.Name }}
+{{- $repo := required "image.repository is required" .Values.image.repository }}
+{{- $image := "" }}
+{{- if .Values.image.digest }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" .Values.image.digest) }}
+{{- fail "image.digest must be a sha256 digest" }}
+{{- end }}
+{{- $image = printf "%s@%s" $repo .Values.image.digest }}
+{{- else }}
+{{- if gt (int .Values.replicaCount) 0 }}
+{{- fail "positive replicas require image.digest" }}
+{{- end }}
+{{- $image = printf "%s:%s" $repo (required "image.tag is required" .Values.image.tag) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ toYaml $labels | nindent 8 }}
+        service_name: gatewayd
+        omi_image_revision: {{ .Values.image.digest | trimPrefix "sha256:" | trunc 40 | quote }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 65
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gatewayd
+          image: {{ $image | quote }}
+          env:
+            - {name: GATEWAYD_LISTEN_ADDR, value: "127.0.0.1:8081"}
+            - {name: GATEWAYD_OPS_ADDR, value: "127.0.0.1:9091"}
+            - {name: FIRESTORE_EMULATOR_HOST, value: "127.0.0.1:8085"}
+            - {name: OPENAI_BASE_URL, value: "http://127.0.0.1:18089/v1"}
+            - {name: LLM_GATEWAY_IDEMPOTENCY_CUSTOMER_PROJECT, value: "demo-gatewayd"}
+            - {name: LLM_GATEWAY_IDEMPOTENCY_ENVIRONMENT, value: "local"}
+            - {name: LLM_GATEWAY_ACCOUNTING_ENABLED, value: "false"}
+            - {name: LLM_GATEWAY_IDEMPOTENCY_ENABLED, value: "false"}
+            {{- range $key := list "GATEWAYD_LOG_SALT" "OMI_LLM_GATEWAY_SERVICE_TOKEN" "ENCRYPTION_SECRET" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef: {name: {{ $.Release.Name }}-dark, key: {{ $key }}}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8081}
+            - {name: ops, containerPort: 9091}
+          readinessProbe:
+            exec:
+              command: ["/gatewayd", "--probe", "/readyz"]
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/gatewayd", "--probe", "/healthz"]
+            timeoutSeconds: 5
+            initialDelaySeconds: 30
+          resources: {{ toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  # Reserve the private name without publishing any pod endpoints.
+  ports:
+    - {name: http, port: 8081, targetPort: 8081}
+{{- if gt (int .Values.replicaCount) 0 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{ toYaml $labels | nindent 6 }}
+{{- end }}
