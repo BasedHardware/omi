@@ -658,18 +658,21 @@ def run_batch_final_pass(uid, conversation, receipt, *, load_prints, apply, requ
     try:
         started = time.monotonic()
         with leaf_timings.capture_downloads() as downloads:
-            return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+            try:
+                return _run(uid, conversation, receipt, load_prints, apply, failure_context)
+            except ArtifactReadLimit as error:
+                if error.args == ('artifact read deadline',):
+                    logger.info(
+                        'event=batch_final_pass_artifact_deadline candidate_units=%d download_ms=%.3f '
+                        'download_metadata_ms=%.3f elapsed_ms=%.3f phase=%s',
+                        failure_context.candidate_units,
+                        downloads['download'] * 1000,
+                        downloads['download_metadata'] * 1000,
+                        (time.monotonic() - started) * 1000,
+                        failure_context.phase,
+                    )
+                raise
     except Exception as error:
-        if isinstance(error, ArtifactReadLimit) and error.args == ('artifact read deadline',):
-            logger.info(
-                'event=batch_final_pass_artifact_deadline candidate_units=%d download_ms=%.3f '
-                'download_metadata_ms=%.3f elapsed_ms=%.3f phase=%s',
-                failure_context.candidate_units,
-                downloads['download'] * 1000,
-                downloads['download_metadata'] * 1000,
-                (time.monotonic() - started) * 1000,
-                failure_context.phase,
-            )
         if transient_cause(error) is not None:
             final_pass_availability('dependency_unavailable')
         transient = transient_cause(error)

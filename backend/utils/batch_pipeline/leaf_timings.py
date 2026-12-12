@@ -54,8 +54,8 @@ def measure(stage: str):
     timings = _ACTIVE.get()
     histogram = timings.duration if timings is not None else None
     totals = _DOWNLOAD_TOTALS.get()
-    capture = totals is not None and stage in totals
-    if histogram is None and not capture:
+    download_totals = totals if totals is not None and stage in totals else None
+    if histogram is None and download_totals is None:
         yield
         return
     try:
@@ -68,8 +68,8 @@ def measure(stage: str):
     finally:
         try:
             seconds = max(0.0, time.perf_counter() - started)
-            if capture:
-                totals[stage] += seconds
+            if download_totals is not None:
+                download_totals[stage] += seconds
             if histogram is not None:
                 histogram.labels(stage).observe(seconds)
         except Exception:
