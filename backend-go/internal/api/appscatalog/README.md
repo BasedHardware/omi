@@ -3,7 +3,7 @@
 Unit `apps-catalog`. Fifteen `GET` routes of `backend/routers/apps.py`: the catalog lists,
 the grouped catalog, search, app detail, reviews, the tester check and the static option
 lists. Design, cost and the crash and race table:
-[`docs/ports/apps-catalog/DESIGN.md`](../../../docs/ports/apps-catalog/DESIGN.md).
+[`docs/ports/appscatalog/DESIGN.md`](../../../docs/ports/appscatalog/DESIGN.md).
 
 The unit does no I/O. `ports.go` declares four ports (`Catalog`, `Viewer`, `Signals`,
 `Creators`); `internal/adapters/appsstore` implements them. Visibility is decided in one

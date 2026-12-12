@@ -77,6 +77,9 @@ func (b *batch) serve(ctx context.Context, opt options, reg registry, ready func
 }
 
 func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Server, error) {
+	if os.Getenv("APID_FIREBASE_JWKS_FILE") != "" && (!demoProject.MatchString(os.Getenv("FIRESTORE_PROJECT")) || !loopback(os.Getenv("FIRESTORE_EMULATOR_HOST"), false)) {
+		return nil, errors.New("APID_FIREBASE_JWKS_FILE requires a loopback demo emulator")
+	}
 	selected, err := reg.resolve(opt.mode, opt.names)
 	if err != nil {
 		return nil, err
@@ -235,7 +238,23 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: &http.Client{Timeout: 3 * time.Second}})
+	return b.configureAuth(auth, project, emulator)
+}
+
+func (b *batch) configureAuth(auth apix.Authenticators, project, emulator string) error {
+	var err error
+	client := &http.Client{Timeout: 3 * time.Second}
+	if keys := os.Getenv("APID_FIREBASE_JWKS_FILE"); keys != "" {
+		if !demoProject.MatchString(project) || !loopback(emulator, false) {
+			return errors.New("fixture JWKS requires a loopback demo emulator")
+		}
+		b.githubConfig.Base = "http://127.0.0.1:1"
+		client.Transport, err = loadFixture(keys)
+		if err != nil {
+			return err
+		}
+	}
+	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
 	if err != nil {
 		return err
 	}
@@ -247,8 +266,18 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = admin, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
 	return nil
+}
+
+// The desktop release endpoint declares secret-key as a required FastAPI header.
+type registryAdmin struct{ apix.Authenticator }
+
+func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
+		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
+	}
+	return a.Authenticator.Authenticate(ctx, class, in)
 }
 
 type denyAdmin struct{}
@@ -260,7 +289,11 @@ func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix
 type firebaseVerifier struct{ v *firebaseauth.Verifier }
 
 func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	scheme, token, ok := strings.Cut(in.Header("Authorization"), " ")
+	authorization := in.Header("Authorization")
+	if authorization == "" {
+		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
+	}
+	scheme, token, ok := strings.Cut(authorization, " ")
 	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
 		uid, err := f.v.Verify(ctx, token)
 		if err == nil {

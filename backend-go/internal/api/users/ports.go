@@ -12,6 +12,8 @@ import (
 
 // Profile contains the fields exposed by the profile response.
 type Profile struct {
+	Language                                                                           *string
+	StoreRecordingPermission                                                           *bool
 	UID, Email, Name, TimeZone, Motivation, UseCase, Job, Company, DataProtectionLevel *string
 	CreatedAt                                                                          *time.Time
 	MigrationStatus, Onboarding                                                        map[string]any
