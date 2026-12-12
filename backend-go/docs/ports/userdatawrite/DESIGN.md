@@ -29,8 +29,7 @@ Compared method and full template, including constructed goal paths, against
   (all nine). Advice at 283 and 296 is GET. Line 331 invokes generation.
 * W6 actionitems/unit.go:111-146 owns routers/action_items.py:209,259,376,762,845,898,
   921,1028,1103,1151. Lines 135-138 register conversation GETs only.
-* W6 pilot/unit.go:44 reserves routers/memories.py:480 as a fixture. SingleCreate
-  implements persistence for handoff without claiming the route. Line 441 is
+* W6 pilot/unit.go:44 reserves routers/memories.py:480 as a fixture. Line 441 is
   return-only extraction. W5 memories/unit.go:32 owns GET review detail.
   There are 41 POST/PATCH/DELETE decorators, 26 reserved, two generation endpoints
   and 13 distinct registrations.

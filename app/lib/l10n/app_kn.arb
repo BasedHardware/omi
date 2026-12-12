@@ -563,10 +563,7 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "ಅಭಿಪ್ರಾಯ / ದೋಷ",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
-    },
+    "suggestFeature": "ವೈಶಿಷ್ಟ್ಯವನ್ನು ಸೂಚಿಸಿ",
     "helpCenter": "ಸಹಾಯ ಕೇಂದ್ರ",
     "@helpCenter": {
         "description": "Help center menu item"

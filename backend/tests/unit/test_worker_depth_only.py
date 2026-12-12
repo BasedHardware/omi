@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import unittest
@@ -326,7 +327,11 @@ class WorkflowValidationTest(unittest.TestCase):
             workflow["concurrency"]["group"],
         )
         self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
-        first = workflow["jobs"]["deploy"]["steps"][0]
+        first = next(
+            step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == "Validate Environment Input"
+        )
+        self.assertIn("validate_deploy_inputs.sh", first["run"])
+        script = "bash " + shlex.quote(str(TOOLS / "validate_deploy_inputs.sh"))
         fields = {
             "DEPTH_OPERATION": "plan",
             "TARGET_DEPTH": "4",
@@ -341,9 +346,11 @@ class WorkflowValidationTest(unittest.TestCase):
         }
 
         def invoke(environment="prod", **changes):
-            script = first["run"].replace("${{ github.event.inputs.environment }}", environment)
-            script = script.replace("${{ inputs.environment }}", environment)
-            return subprocess.run(["bash", "-e", "-c", script], env={**fields, **changes}, capture_output=True)
+            return subprocess.run(
+                ["bash", "-e", "-c", script],
+                env={**fields, "DEPLOY_ENVIRONMENT": environment, **changes},
+                capture_output=True,
+            )
 
         self.assertEqual(invoke().returncode, 0)
         self.assertEqual(invoke(DEPTH_OPERATION="apply").returncode, 0)

@@ -479,7 +479,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get integrations => 'Integracions';
 
   @override
-  String get feedbackBug => 'Comentaris / Error';
+  String get suggestFeature => 'Suggereix una funció';
 
   @override
   String get helpCenter => 'Centre d\'ajuda';

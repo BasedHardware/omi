@@ -28,6 +28,7 @@ grep -qE '^kind: PodMonitoring$' <<<"$shadow"
 grep -qE '^  replicas: 0$' <<<"$shadow"
 grep -qF '{name: PUSHD_MODE, value: "shadow"}' <<<"$shadow"
 grep -qF '{name: PUSHD_SETTINGS, value: "fixed"}' <<<"$shadow"
+grep -qF '{name: PUSHD_APP_INTEGRATIONS, value: "off"}' <<<"$shadow"
 grep -qF "gcr.io/based-hardware/workerd@$digest" <<<"$shadow"
 grep -qF 'command: ["/pushd"]' <<<"$shadow"
 grep -qF 'command: ["/pushd", "drain"]' <<<"$shadow"
@@ -35,7 +36,7 @@ grep -qF 'httpGet: {path: /ready, port: http}' <<<"$shadow"
 grep -qF 'httpGet: {path: /health, port: http}' <<<"$shadow"
 grep -qF '{port: http, path: /metrics, interval: 15s}' <<<"$shadow"
 grep -qE 'terminationGracePeriodSeconds: 60$' <<<"$shadow"
-if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS' <<<"$shadow"; then
+if grep -qE '^kind: (Service|Ingress)$|secretKeyRef|iam[.]gke[.]io|FIRESTORE_|REDIS_|PUSHD_DEV_WEBHOOKS|PUSHD_APP_INTEGRATIONS_URL|PUSHD_APP_INTEGRATIONS_AUDIENCE' <<<"$shadow"; then
   echo "a shadow render must expose no Service and carry no credential or store setting" >&2
   exit 1
 fi
@@ -58,6 +59,11 @@ grep -qE 'terminationGracePeriodSeconds: 35$' <<<"$(render --set enabled=true --
 
 fails "live settings need redisSecret" --set enabled=true --set-string "image.digest=$digest" --set settings=live
 fails "mode must be shadow or serve" --set enabled=true --set-string "image.digest=$digest" --set mode=other
+fails "appIntegrations.mode must be off or live" --set enabled=true --set-string "image.digest=$digest" --set appIntegrations.mode=on
+fails "live app integrations need URL and OIDC audience" --set enabled=true --set-string "image.digest=$digest" --set appIntegrations.mode=live
+fails "live app integrations need authorization approval" --set enabled=true --set-string "image.digest=$digest" \
+  --set appIntegrations.mode=live --set appIntegrations.url=https://backend-sync.example/internal/pushd/realtime-integrations \
+  --set appIntegrations.audience=https://backend-sync.example
 fails "image.digest must pin" --set enabled=true
 fails "replicas must not be negative" --set enabled=true --set-string "image.digest=$digest" --set replicas=-1
 if out="$(helm template dev-omi-pushd "$chart" --namespace dev-omi-backend --set enabled=true \

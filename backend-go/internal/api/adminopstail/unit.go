@@ -172,5 +172,5 @@ func (e endpoint) policy() apix.Policy {
 }
 
 func uploadLimit(name string, maxRequests int) apix.RateLimit {
-	return apix.RateLimit{Name: name, Subject: apix.SubjectUID, Max: maxRequests, Window: time.Hour, Outage: apix.OutageRefuse}
+	return apix.RateLimit{Name: name, Subject: apix.SubjectUID, Max: maxRequests, Window: time.Hour, Outage: apix.OutageAllow}
 }

@@ -25,7 +25,7 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 	const uid = "uid-test-language"
 	ref := bench.Raw.Doc("users/" + uid)
 	if _, err := ref.Set(t.Context(), map[string]any{
-		"name": "Sample Name", "byok": map[string]any{"fingerprint": "sample"},
+		"name": "Sample Name", "store_recording_permission": false, "byok": map[string]any{"fingerprint": "sample"},
 		"onboarding":                map[string]any{"completed": true},
 		"transcription_preferences": map[string]any{"vocabulary": []string{"sample"}},
 	}); err != nil {
@@ -37,6 +37,8 @@ func TestLanguageAndProfileReadThroughShell(t *testing.T) {
 		{"PATCH", "language", `{"language":"Japanese"}`, `"status":"ok"`},
 		{"GET", "transcription-preferences", "", `"vocabulary":["sample"]`},
 		{"GET", "profile", "", `"onboarding":{"completed":true}`},
+		{"GET", "profile", "", `"language":"ja"`},
+		{"GET", "profile", "", `"store_recording_permission":false`},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), check.method, "/v1/users/"+check.path, strings.NewReader(check.body))
 		req.Header.Set("Authorization", apitest.Bearer(uid))

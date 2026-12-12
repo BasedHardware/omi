@@ -2,8 +2,8 @@ package paymentstore
 
 import (
 	"context"
+	"crypto"
 	"crypto/hmac"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -131,8 +131,9 @@ func exclusiveRules(payload string) ([]string, bool) {
 
 func flagBucket(key, uid string) float64 {
 	// PostHog buckets use the first 15 hex digits of SHA-1 for stable allocation.
-	hash := sha1.Sum([]byte(key + "." + uid))
-	return float64(binary.BigEndian.Uint64(hash[:])>>4) / float64(0xFFFFFFFFFFFFFFF)
+	hash := crypto.SHA1.New()
+	_, _ = hash.Write([]byte(key + "." + uid))
+	return float64(binary.BigEndian.Uint64(hash.Sum(nil))>>4) / float64(0xFFFFFFFFFFFFFFF)
 }
 
 // CheckBYOK verifies keys against active enrollment, without a heartbeat or cache write.

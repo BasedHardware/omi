@@ -139,7 +139,8 @@ Future<void> openSettingsDestination(BuildContext context, SettingsDestination d
     case SettingsDestination.contactSupport:
       await openSupportMessenger(context);
     case SettingsDestination.feedback:
-      final url = Uri.parse('https://feedback.omi.me/');
+      // Featurebase takes ideas only; bugs and help go through Contact Support.
+      final url = Uri.parse('https://feedback.omi.me/?b=679aa47e45a6e9cef929a9bf');
       if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.inAppBrowserView);
     case SettingsDestination.helpCenter:
       await _openHelpCenter(context);

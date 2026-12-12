@@ -476,7 +476,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get integrations => 'ইন্টিগ্রেশনগুলি';
 
   @override
-  String get feedbackBug => 'প্রতিক্রিয়া / বাগ';
+  String get suggestFeature => 'একটি ফিচার প্রস্তাব করুন';
 
   @override
   String get helpCenter => 'সহায়তা কেন্দ্র';

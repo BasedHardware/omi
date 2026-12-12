@@ -18,9 +18,10 @@ func decodeWebhookType(in apix.Input) (WebhookType, *apix.Error) {
 	case AudioBytes, AudioBytesWebsocket, RealtimeTranscript, MemoryCreated, DaySummary, ButtonEventWebhook:
 		return kind, nil
 	default:
+		const expected = "'audio_bytes', 'audio_bytes_websocket', 'realtime_transcript', 'memory_created', 'day_summary' or 'button_event'"
 		return "", apix.Invalid(apix.Issue{
 			Type: "enum", Loc: []any{"path", "wtype"}, Input: kind,
-			Msg: "Input should be 'audio_bytes', 'audio_bytes_websocket', 'realtime_transcript', 'memory_created', 'day_summary' or 'button_event'",
+			Msg: "Input should be " + expected, Context: map[string]string{"expected": expected},
 		})
 	}
 }

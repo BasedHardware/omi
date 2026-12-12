@@ -371,7 +371,7 @@ void main() {
     TranscriptionPendingConversations.reset();
   });
 
-  testWidgets('legacy, cached detail copy: Generate Summary gives way to the notice after the 409', (tester) async {
+  testWidgets('legacy, detail copy marked overdue: the notice from the start, no Generate Summary', (tester) async {
     SummaryGenerationV2Gate.debugOverride = false;
     if (_evidence.isNotEmpty) {
       await tester.runAsync(_loadEvidenceFonts);
@@ -384,7 +384,28 @@ void main() {
       addTearDown(() => OmiColors.active = previousPalette);
     }
     final (detail, l10n) = await _pumpPage(tester, heldDetail());
-    // Before any answer the server copy alone offers Generate Summary under its stand-in title.
+    expect(TranscriptionPendingConversations.contains(heldConversationId), isFalse);
+    await expectNoticeOnly(tester, l10n);
+    await _captureEvidence(tester, '001-mobile-ios-legacy-detail-overdue-before-tap');
+    debugDefaultTargetPlatformOverride = null;
+    await _drain(tester);
+  });
+
+  testWidgets('legacy, older server\'s cached detail copy: Generate Summary gives way to the notice after the 409',
+      (tester) async {
+    SummaryGenerationV2Gate.debugOverride = false;
+    if (_evidence.isNotEmpty) {
+      await tester.runAsync(_loadEvidenceFonts);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      final previousPalette = OmiColors.active;
+      OmiColors.active = OmiPalette.dark;
+      addTearDown(() => OmiColors.active = previousPalette);
+    }
+    final (detail, l10n) = await _pumpPage(tester, heldDetailOlderServer());
+    // Without `transcription_wait` the copy alone offers Generate Summary under its stand-in title.
     expect(find.text(l10n.generateSummary), findsOneWidget);
     expect(_shownTitle(TranscriptionPendingConversations.serverHoldTitle), findsOneWidget);
     await tester.tap(find.text(l10n.generateSummary));

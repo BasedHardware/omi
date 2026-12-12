@@ -81,6 +81,10 @@ func (u *unit) verify(in apix.Input, _ time.Time) (apix.Principal, *apix.Error) 
 	matches := ok && subtle.ConstantTimeCompare([]byte(token), []byte(u.cfg.ServiceToken)) == 1
 	caller, denial := u.caller(in, matches)
 	if refused := denied(denial); refused != nil {
+		if refused.Header == nil {
+			refused.Header = make(map[string]string)
+		}
+		refused.Header[headerRequestID] = u.requestID(in)
 		return apix.Principal{}, refused
 	}
 	if u.cfg.RejectForwardedKeys && u.hasForwardedKey(in) {

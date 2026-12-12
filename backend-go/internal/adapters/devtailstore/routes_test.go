@@ -147,3 +147,78 @@ func render(d doc) string {
 	}
 	return string(b)
 }
+
+func TestConversationCleanupRetry(t *testing.T) {
+	f := openFixture(t)
+	f.seed(t, "conversations/retry", doc{"created_at": f.s.Clock.Now()})
+	path := conversations + "/retry"
+	f.effectErr = errors.New("index unavailable")
+	f.request(t, remove, path, "", 500)
+	f.effectErr = nil
+	f.request(t, remove, path, "", 200)
+	if len(f.cleaned) != 5 || f.cleaned[0] != f.cleaned[2] || f.cleaned[1] != f.cleaned[3] || !strings.HasPrefix(f.cleaned[4], "chunks") {
+		t.Fatal(f.cleaned)
+	}
+	f.request(t, remove, path, "", 404)
+}
+
+func TestCreateReplay(t *testing.T) {
+	f := openFixture(t)
+	f.memoryKey(t)
+	f.key = "stable"
+	f.effectErr = errors.New("capture unavailable")
+	const body = `{"content":"remember"}`
+	f.request(t, create, memories, body, 500)
+	f.effectErr = nil
+	for range 2 {
+		if id := f.request(t, create, memories, body, 200)["id"]; id != f.capturedIDs[0] {
+			t.Fatal(id)
+		}
+	}
+	if len(f.capturedIDs) != 2 || f.operations[0] != f.operations[1] {
+		t.Fatal(f.capturedIDs)
+	}
+	f.request(t, create, memories, `{"content":"other"}`, 409)
+}
+
+func TestActionBatchRetryWithoutKey(t *testing.T) {
+	f := openFixture(t)
+	const batch = `{"action_items":[{"description":"one","due_at":"` + due + `"},{"description":"two"}]}`
+	f.effectErr = errors.New("schedule unavailable")
+	f.request(t, create, actions+"/batch", batch, 500)
+	f.effectErr = nil
+	f.request(t, create, actions+"/batch", batch, 200)
+	docs, err := f.b.Raw.Collection("users/" + owner + "/action_items").Documents(t.Context()).GetAll()
+	if err != nil || len(docs) != 2 || len(f.reminders) != 2 || f.reminders[0].ID != f.reminders[1].ID || f.operations[0] != f.operations[1] {
+		t.Fatal(err, len(docs), f.reminders)
+	}
+	f.request(t, create, actions+"/batch", batch, 200)
+	if f.reminders[2].ID == f.reminders[0].ID {
+		t.Fatal("completed unkeyed request suppressed a new create")
+	}
+}
+
+func TestCancelDespiteCacheFailure(t *testing.T) {
+	f := openFixture(t)
+	f.seed(t, "action_items/retry", doc{"due_at": f.s.Clock.Now()})
+	path := actions + "/retry"
+	key := "ail:ver:" + owner
+	if _, err := f.s.Redis.Do(t.Context(), "SET", key, "invalid", "EX", "60"); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, remove, path, "", 500)
+	if len(f.reminders) != 1 || !f.reminders[0].Deleted {
+		t.Fatal(f.reminders)
+	}
+	if _, err := f.s.Redis.Del(t.Context(), key); err != nil {
+		t.Fatal(err)
+	}
+	f.effectErr = errors.New("cancel unavailable")
+	f.request(t, remove, path, "", 500)
+	f.effectErr = nil
+	f.request(t, remove, path, "", 200)
+	if len(f.operations) != 3 || f.operations[0] != f.operations[2] {
+		t.Fatal(f.operations)
+	}
+	f.request(t, remove, path, "", 404)
+}

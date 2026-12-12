@@ -567,7 +567,7 @@ def test_purge_enumerates_noncurrent_generations(monkeypatch):
         assert kwargs['versions'] is True
         return [Generation(value) for value in generations]
 
-    monkeypatch.setattr(storage, '_uses_real_gcs_bucket', lambda bucket: True)
+    monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda bucket: True)
     assert storage._delete_owner_bucket_prefix(SimpleNamespace(list_blobs=list_blobs), 'raw-live/owner/') == 2
     assert not generations
     assert len(listing) == 2

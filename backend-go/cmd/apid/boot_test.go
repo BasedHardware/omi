@@ -30,7 +30,7 @@ func TestApidBinaryCandidateControl(t *testing.T) {
 	project := strings.Split(ref.Path, "/")[1]
 	keys, token := firebaseFixture(t, project, uid)
 	binary := filepath.Join(t.TempDir(), "apid")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-race", "-o", binary, ".").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-race", "-tags", "apidfixture", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build apid: %v\n%s", err, out)
 	}
 

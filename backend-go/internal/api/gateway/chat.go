@@ -53,6 +53,7 @@ type completion struct {
 	reason  apix.Reason
 	body    rules.Value
 	entries []LedgerEntry
+	stream  *chatStream
 }
 
 func failed(failure rules.Failure, entries []LedgerEntry) completion {
@@ -77,14 +78,19 @@ func (u *unit) chat(ctx context.Context, call apix.Call, in apix.Input) (apix.Ou
 	}
 	envelope := proactivityPresent(in)
 	if len(envelope) > 0 || strings.HasPrefix(caller.UsageFeature, "proactivity_v2_") {
-		if len(envelope) != len(proactivityHeaders()) {
-			return u.refuse(RouteChat, rules.InvalidRequest("invalid proactivity identity", ""), headers)
+		// backend/config/proactivity_v2_producers.json currently enables no producers.
+		if detail := proactivityError(in, caller, u.credentials(in).Payer(), requestID, nil); detail != "" {
+			return u.refuse(RouteChat, rules.InvalidRequest(detail, ""), headers)
 		}
 		// The proactivity budget is not ported; dispatching without it would spend
 		// outside the budget, so the request is refused.
 		return u.refuse(RouteChat, notPorted("proactivity budget"), headers)
 	}
 	done := u.complete(ctx, call, in, caller, body, run{requestID: requestID, invocation: u.ports.Entropy.UUID()})
+	if done.stream != nil {
+		headers["Content-Type"] = "text/event-stream; charset=utf-8"
+		return apix.Output{Status: 200, Header: headers, StreamWithCall: done.stream.write}, nil
+	}
 	u.record(ctx, call, caller.UserUID, done.entries)
 	return u.reply(RouteChat, done.reason, done.status, done.body, headers)
 }
@@ -109,7 +115,7 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 	if r.keyed && (len(plan.Serving.Steps) == 0 || !slices.Contains(keyedProviders(), plan.Serving.Steps[0].Ref.Provider)) {
 		return failed(rules.InvalidRequest("idempotency requires a single-dispatch chat route", ""), nil)
 	}
-	if plan.Stream {
+	if plan.Stream && (r.keyed || u.ports.Streams == nil) {
 		return failed(notPorted("streaming"), nil)
 	}
 	j := job{
@@ -123,6 +129,9 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 			return rules.ChatReceipt(response, rules.CacheRequested(step.Request)), rules.ChatCacheMode(step.Request), true
 		},
 	}
+	if plan.Stream {
+		j.stream = &chatStream{unit: u, inv: inv, owner: caller.UserUID, trace: j.trace}
+	}
 	if r.keyed {
 		j.budget = 1
 	}
@@ -131,6 +140,9 @@ func (u *unit) complete(ctx context.Context, call apix.Call, in apix.Input, call
 		plan.HasLKG && plan.Serving.ArtifactID != plan.LastKnownGood.ArtifactID && slices.Contains(plan.LKGOn, failure.Class) {
 		// The last-known-good route answers a failure of the serving route once.
 		response, failure = u.runRoute(ctx, call, j, plan.LastKnownGood, failure.Class)
+	}
+	if failure == nil && j.stream != nil {
+		return completion{stream: j.stream}
 	}
 	entries := u.entries(inv, j.trace)
 	if failure != nil {
@@ -194,4 +206,29 @@ func proactivityPresent(in apix.Input) []string {
 		}
 	}
 	return present
+}
+
+func proactivityError(in apix.Input, caller rules.Caller, payer rules.Payer, requestID string, enabled []string) string {
+	const identity = "invalid proactivity identity"
+	item := header(in, "x-omi-proactivity-item").Value
+	producer := header(in, "x-omi-proactivity-producer").Value
+	call := header(in, "x-omi-proactivity-call").Value
+	step := header(in, "x-omi-proactivity-step").Value
+	if item == "" || producer == "" || call == "" || step == "" || caller.Name != "backend" || caller.UserUID == "" || payer != rules.PayerOmi {
+		return identity
+	}
+	if len(item) != 32 || strings.Trim(item, "0123456789abcdef") != "" {
+		return "invalid proactivity item"
+	}
+	if !slices.Contains(enabled, producer) || !rules.CanonicalUUID(call) {
+		return identity
+	}
+	steps := []string{"gate", "generate", "critic", "prefilter", "dedupe", "usefulness", "phrase"}
+	if !slices.Contains(steps, step) || requestID != call || caller.UsageFeature != "proactivity_v2_"+producer {
+		return "invalid proactivity attribution"
+	}
+	if producer == "commitment_followup" && step != "phrase" {
+		return "invalid proactivity step"
+	}
+	return ""
 }
