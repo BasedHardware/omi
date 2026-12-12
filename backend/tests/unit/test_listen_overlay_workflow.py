@@ -328,8 +328,15 @@ def test_dispatch_validation_is_early_and_literal(tmp_path, updates, typed, ref,
         assert result.stdout == b''
     elif ref != 'refs/heads/main' or attempt != '1':
         assert result.stdout == b'::error::Listen evidence requires refs/heads/main and run attempt 1.\n'
-    elif set(updates) & {'expected_sha', 'control_sha', 'evidence_request', 'branch',
-                         'break_glass_lock', 'helm_revision', 'listen_edge_image_digest'}:
+    elif set(updates) & {
+        'expected_sha',
+        'control_sha',
+        'evidence_request',
+        'branch',
+        'break_glass_lock',
+        'helm_revision',
+        'listen_edge_image_digest',
+    }:
         field = next(iter(updates))
         assert result.stdout.decode() == f'::error::Invalid Listen evidence dispatch input: {field}.\n'
     else:
