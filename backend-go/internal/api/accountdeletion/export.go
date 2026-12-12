@@ -150,14 +150,18 @@ func optional(ctx context.Context, c apix.Call, src Source, key string, rows []R
 	}
 }
 
-// visible drops soft-deleted rows from the sections whose Python export readers
-// drop them: iter_all_conversations (is_soft_deleted) and iter_all_action_items.
-// Every other section, including dismissed people, is exported whole.
+// visible drops the rows Python's export readers drop: soft-deleted rows from
+// iter_all_conversations (is_soft_deleted) and iter_all_action_items, and failed
+// conversations (is_visible_conversation). Every other section, including
+// dismissed people, is exported whole.
 func visible(key string, rows []Record) []Record {
 	filter := key == "conversations" || key == "action_items"
 	out := make([]Record, 0, len(rows))
 	for _, row := range rows {
 		if filter && truthy(row["deleted"]) {
+			continue
+		}
+		if key == "conversations" && row["status"] == "failed" {
 			continue
 		}
 		out = append(out, row)

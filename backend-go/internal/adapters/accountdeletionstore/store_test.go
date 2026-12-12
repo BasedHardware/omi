@@ -386,3 +386,52 @@ func TestDeadLetter(t *testing.T) {
 		t.Fatalf("dead-lettered owner unfenced: %v", err)
 	}
 }
+
+func TestDeadLetterAfterCrashedFinalAttempt(t *testing.T) {
+	b, s, c, now, f := setup(t)
+	ctx := t.Context()
+	put(t, b, "users/owner", api.Record{"name": "n"})
+	a, err := s.Request(ctx, c, api.Admission{Grace: true, WindowDays: 30})
+	check(t, err)
+	now.T = a.Due
+	// Every attempt, including the last, dies before Finish.
+	for range maxAttempts {
+		_, err = s.Claim(ctx, c, a.Job)
+		check(t, err)
+		// A live final worker is never closed under it.
+		if err = s.Wipe(ctx, c, a.Job); !errors.Is(err, api.ErrBusy) {
+			t.Fatalf("live lease: %v", err)
+		}
+		now.T = now.T.Add(lease)
+	}
+	if err = s.Wipe(ctx, c, a.Job); !errors.Is(err, api.ErrDeadLettered) || len(f.calls) != 0 {
+		t.Fatalf("exhausted job: %v %v", err, f.calls)
+	}
+	marker := func() map[string]any {
+		snap, getErr := b.Raw.Collection(docstore.MarkerCollection).Doc("owner").Get(ctx)
+		check(t, getErr)
+		return snap.Data()
+	}
+	m := marker()
+	// The stuck run is now a failed job Python's reconciler retries with backoff.
+	if m["wipe_status"] != "failed" || m["wipe_attempts"] != int64(1) || m["go_lease"] != nil ||
+		m["go_dead_lettered_at"] == nil || m["wipe_failed_at"] == nil {
+		t.Fatalf("dead-letter marker: %v", m)
+	}
+	gate, err := b.Raw.Doc("legal_hold_deletion_gates/owner").Get(ctx)
+	check(t, err)
+	if gate.Data()["state"] != "failed" {
+		t.Fatalf("gate still claims the run: %v", gate.Data())
+	}
+	stamped := m["go_dead_lettered_at"]
+	now.T = now.T.Add(time.Hour)
+	if err = s.Wipe(ctx, c, a.Job); !errors.Is(err, api.ErrDeadLettered) {
+		t.Fatalf("second refusal: %v", err)
+	}
+	if got := marker()["go_dead_lettered_at"]; got != stamped {
+		t.Fatalf("refusal rewrote the dead-letter: %v != %v", got, stamped)
+	}
+	if !b.Exists(t, "users/owner") {
+		t.Fatal("refused job erased data")
+	}
+}

@@ -149,10 +149,18 @@ func (s Store) Claim(ctx context.Context, c apix.Call, job string) (api.Claim, e
 	if err := s.Mirror.Acquire(ctx, uid, a.Token); err != nil {
 		return api.Claim{}, err
 	}
+	var deadLettered bool
 	err := s.DB.ChangeDeletion(ctx, deletionLive{c, uid}, func(d docstore.DeletionState) (map[string]any, map[string]any, error) {
 		now := s.Clock.Now()
+		deadLettered = false
 		if err := eligible(d, uid, job, now); err != nil {
-			return nil, nil, err
+			if !errors.Is(err, api.ErrDeadLettered) || d.Marker["go_dead_lettered_at"] != nil {
+				return nil, nil, err
+			}
+			// The last attempt died before Finish: record it as failed here, so
+			// the job reaches the state Python's failed-lane reconciler retries.
+			deadLettered = true
+			return deadLetter(d, now)
 		}
 		m := d.Marker
 		m["go_wipe_attempts"] = field[int64](m["go_wipe_attempts"]) + 1
@@ -161,10 +169,33 @@ func (s Store) Claim(ctx context.Context, c apix.Call, job string) (api.Claim, e
 		m["wipe_updated_at"] = now
 		return m, map[string]any{"schema_version": "legal_hold_deletion_gate.v1", "kind": "account_deletion", "uid": uid, "state": "running", "token": a.Token, "started_at": now, "expires_at": now.Add(lease)}, nil
 	})
+	if err == nil && deadLettered {
+		err = api.ErrDeadLettered
+	}
 	if err != nil {
 		return api.Claim{}, errors.Join(err, s.Mirror.Release(ctx, uid, a.Token))
 	}
 	return a, nil
+}
+
+// deadLetter closes an expired final attempt as failed: the marker carries the
+// fields Python's reconciler backs off on and the gate stops claiming the run.
+func deadLetter(d docstore.DeletionState, now time.Time) (map[string]any, map[string]any, error) {
+	m, g := d.Marker, d.Gate
+	if m["wipe_status"] == "running" {
+		m["wipe_attempts"] = field[int64](m["wipe_attempts"]) + 1
+		m["wipe_failed_at"] = now
+		m["wipe_status"] = "failed"
+		delete(m, "go_lease")
+		if g != nil {
+			g["state"] = "failed"
+			g["finished_at"] = now
+			g["expires_at"] = now
+		}
+	}
+	m["wipe_updated_at"] = now
+	m["go_dead_lettered_at"] = now
+	return m, g, nil
 }
 
 func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
@@ -174,9 +205,6 @@ func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
 	}
 	if m["wipe_status"] == "completed" {
 		return api.ErrCompleted
-	}
-	if field[int64](m["go_wipe_attempts"]) >= maxAttempts {
-		return api.ErrDeadLettered
 	}
 	switch m["wipe_status"] {
 	case pending, "failed":
@@ -190,6 +218,10 @@ func eligible(d docstore.DeletionState, uid, job string, now time.Time) error {
 		}
 	default:
 		return api.ErrInactive
+	}
+	// After the busy checks, so a live final attempt is never closed under its worker.
+	if field[int64](m["go_wipe_attempts"]) >= maxAttempts {
+		return api.ErrDeadLettered
 	}
 	due := field[time.Time](m["wipe_due_at"])
 	if now.Before(due) {

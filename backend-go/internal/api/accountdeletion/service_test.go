@@ -63,7 +63,7 @@ func TestExportDropsSoftDeleted(t *testing.T) {
 	ctx := t.Context()
 	c := apixtest.NewCall(ctx, t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
 	src := source{Snapshot{Rows: map[string][]Record{
-		"conversations": {{"id": "kept", "discarded": true}, {"id": "gone", "deleted": true}, {"id": "false", "deleted": false}},
+		"conversations": {{"id": "kept", "discarded": true}, {"id": "gone", "deleted": true}, {"id": "false", "deleted": false}, {"id": "failed", "status": "failed"}, {"id": "done", "status": "completed"}},
 		"action_items":  {{"id": "kept"}, {"id": "gone", "deleted": true}, {"id": "empty", "deleted": ""}},
 		"people":        {{"id": "dismissed", "deleted": true, "is_dismissed": true}},
 	}}}
@@ -87,9 +87,9 @@ func TestExportDropsSoftDeleted(t *testing.T) {
 		}
 		return out
 	}
-	// Python drops soft-deleted conversations and action items only; discarded
-	// conversations and every other section stay portable.
-	if got := strings.Join(ids(doc.Conversations), ","); got != "kept,false" {
+	// Python drops soft-deleted conversations and action items and failed
+	// conversations only; discarded conversations and other sections stay portable.
+	if got := strings.Join(ids(doc.Conversations), ","); got != "kept,false,done" {
 		t.Errorf("conversations = %s", got)
 	}
 	if got := strings.Join(ids(doc.ActionItems), ","); got != "kept,empty" {
