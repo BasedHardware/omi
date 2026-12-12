@@ -290,6 +290,7 @@ SYNC_LEGACY_RATCHET_TESTS = ('tests/unit/test_sync_legacy_import_ratchet.py',)
 # inventory's directory exclusions into a second set of workflow path globs.
 FIRESTORE_INDEX_GUARD_CONTROL_PATHS = frozenset(
     {
+        '.gitattributes',
         'backend/scripts/select_backend_unit_tests.py',
         'backend/scripts/run_firestore_index_guard.py',
         'backend/scripts/generate_firestore_indexes.py',
@@ -302,6 +303,7 @@ FIRESTORE_INDEX_GUARD_CONTROL_PATHS = frozenset(
         'backend/tests/unit/conftest.py',
         'backend/tests/unit/memory_import_isolation.py',
         'backend/testing/hermetic_network.py',
+        'backend/testing/shell.py',
         'backend/config/batch_census_selectors.py',
         'backend/tests/support/batch_census_selector_guard.py',
     }

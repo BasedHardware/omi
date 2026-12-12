@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import base64
 import google_crc32c
-import fcntl
 import uuid
 from dataclasses import dataclass
 import logging
@@ -23,6 +22,28 @@ from google.cloud import storage
 from google.cloud.exceptions import NotFound
 from google.api_core.exceptions import PreconditionFailed
 from google.oauth2 import service_account
+
+if os.name == 'nt':
+    import errno
+    import msvcrt
+
+    def _lock_file(file) -> None:
+        file.seek(0)
+        while True:
+            try:
+                msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)
+                return
+            except OSError as exc:
+                # Only LK_LOCK's exhausted retry window should keep waiting like flock.
+                if exc.errno != errno.EDEADLK:
+                    raise
+
+else:
+    import fcntl
+
+    def _lock_file(file) -> None:
+        fcntl.flock(file, fcntl.LOCK_EX)
+
 
 LOCAL_STORAGE_ROOT_ENV = 'OMI_LOCAL_STORAGE_ROOT'
 LOCAL_STORAGE_BASE_URL_ENV = 'OMI_LOCAL_STORAGE_BASE_URL'
@@ -318,7 +339,7 @@ class _LocalSessionHTTP:
             return _LocalSessionResponse(404)
         properties = None
         with file:
-            fcntl.flock(file, fcntl.LOCK_EX)
+            _lock_file(file)
             state = json.load(file)
             status = state['http_status']
             if method == 'DELETE':

@@ -205,6 +205,8 @@ class ManifestContractTests(unittest.TestCase):
                 'backend/new_package/new_query.py',
                 'backend/routers/conversations.py',
                 'backend/tests/support/firestore_new_driver.py',
+                'backend/testing/shell.py',
+                '.gitattributes',
             }
         )
         for path in paths:
@@ -247,20 +249,32 @@ class ManifestContractTests(unittest.TestCase):
                         self.assertEqual(runner.main(), 2)
                     self.assertIn('environment setup failed', output.getvalue())
                     self.assertIn(runner.GUIDE, output.getvalue())
+                state = Path(tmp) / '.agent-brief/firestore-index-guard'
+                python = state / 'venv-3.11.15' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+                test_list = state / 'tests.txt'
                 for status in (0, 1):
-                    with patch.object(
-                        runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], status)
-                    ) as run:
+                    with (
+                        patch.object(runner, 'bash_command', return_value=['git-bash.exe', 'test.sh']) as command,
+                        patch.object(runner, 'bash_path', side_effect=lambda p, **_: f'/shell/{p.name}') as shell_path,
+                        patch.object(
+                            runner.subprocess, 'run', return_value=subprocess.CompletedProcess([], status)
+                        ) as run,
+                    ):
                         output = StringIO()
                         with redirect_stderr(output), redirect_stdout(output):
                             self.assertEqual(runner.main(), status)
                         args, kwargs = run.call_args
-                        self.assertEqual(args[0], ['bash', 'test.sh'])
+                        command.assert_called_once_with('test.sh', cwd=backend)
+                        shell_path.assert_any_call(python, cwd=backend)
+                        shell_path.assert_any_call(test_list, cwd=backend)
+                        self.assertEqual(args[0], ['git-bash.exe', 'test.sh'])
                         self.assertEqual(kwargs['cwd'], backend)
                         env = kwargs['env']
+                        self.assertEqual(env['PYTHON'], f'/shell/{python.name}')
+                        self.assertEqual(env['BACKEND_UNIT_TEST_FILE_LIST'], '/shell/tests.txt')
                         self.assertEqual(
-                            Path(env['BACKEND_UNIT_TEST_FILE_LIST']).read_text().splitlines(),
-                            list(runner.FIRESTORE_INDEX_GUARD_TESTS),
+                            test_list.read_bytes(),
+                            ('\n'.join(runner.FIRESTORE_INDEX_GUARD_TESTS) + '\n').encode('utf-8'),
                         )
                         self.assertEqual(env['PYTEST_DISABLE_PLUGIN_AUTOLOAD'], '1')
                         self.assertEqual(env['BACKEND_PYTEST_MARK_EXPR'], 'not integration')
