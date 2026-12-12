@@ -17278,4 +17278,39 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Mida Omi Pro sulle annab.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Teie heli on salvestatud selles telefonis. Omi püüab seda jätkuvalt automaatselt üles laadida.';
+
+  @override
+  String get syncBackupChecking => 'Omi kontrollib, kas server sai kõik otse salvestatud helid kätte.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'See kustutab selle salvestise kõik $count helifaili.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration selles telefonis ilma kinnitatud transkriptsioonita';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Vaata salvestisi üle';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Kas saata $duration salvestisi sellest telefonist Omile transkripteerimiseks? See kasutab pilveminuteid.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Saada pilve';
+
+  @override
+  String get syncKeepOnPhone => 'Hoia telefonis';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
 }

@@ -17297,4 +17297,39 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Tämän saat Omi Prolla.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Äänesi on tallennettu tähän puhelimeen. Omi yrittää edelleen ladata sen automaattisesti.';
+
+  @override
+  String get syncBackupChecking => 'Omi tarkistaa, onko palvelin vastaanottanut kaikki livenä tallennetut äänet.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tämä poistaa tämän tallenteen kaikki $count äänitiedostoa.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration tällä puhelimella ilman vahvistettua transkriptiota';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Käy nauhoitukset läpi';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Lähetetäänkö $duration nauhoituksia tältä puhelimelta Omiin transkriboitavaksi? Tämä käyttää pilviminuutteja.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Lähetä pilveen';
+
+  @override
+  String get syncKeepOnPhone => 'Säilytä puhelimessa';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Nämä nauhoitukset eivät ole tällä hetkellä saatavilla pilvitranskriptiota varten. Yritä myöhemmin uudelleen.';
 }

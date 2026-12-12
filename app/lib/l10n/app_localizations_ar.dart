@@ -17178,4 +17178,38 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'إليك ما تحصل عليه مع Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry => 'تم حفظ الصوت الخاص بك على هذا الهاتف. سيستمر Omi في محاولة رفعه تلقائيًا.';
+
+  @override
+  String get syncBackupChecking => 'يتحقق Omi مما إذا كان الخادم قد استلم كل الصوت الذي تم تسجيله مباشرةً.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'سيؤدي هذا إلى حذف جميع ملفات الصوت البالغ عددها $count في هذا التسجيل.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration على هذا الهاتف بدون تفريغ نصي مؤكد';
+  }
+
+  @override
+  String get syncReviewRecordings => 'مراجعة التسجيلات';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'هل تريد إرسال $duration من التسجيلات من هذا الهاتف إلى Omi للتفريغ النصي؟ سيؤدي ذلك إلى استهلاك دقائق السحابة.';
+  }
+
+  @override
+  String get syncSendToCloud => 'إرسال إلى السحابة';
+
+  @override
+  String get syncKeepOnPhone => 'الإبقاء على الهاتف';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'هذه التسجيلات غير متوفرة للتفريغ النصي السحابي حاليًا. يرجى المحاولة مرة أخرى لاحقاً.';
 }

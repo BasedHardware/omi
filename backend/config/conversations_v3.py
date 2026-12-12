@@ -358,9 +358,11 @@ OUTLINE_POLICIES = ('off', 'key', 'key_np')
 def outline_policy() -> str:
     """``OMI_V3_OUTLINE_POLICY``: how the v3 builder stores and finds a stretch's outline.
 
-    ``key`` (default, and any unknown value): by what was said alone. ``key_np``: ``key``, with the preceding
-    conversation left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key over
-    the whole prompt.
+    ``key`` (default, and any unknown value): the stretch's own messages, including its pinned language rule,
+    and the preceding conversation's title and line. The account background (profile, bound people, the day's
+    earlier titles) is out of the key and is read only for a model call. ``key_np``: ``key``, with the preceding
+    conversation also left out of the key (it stays in the prompt). ``off``: the kill switch, the earlier key
+    over the whole prompt.
     """
     value = os.getenv('OMI_V3_OUTLINE_POLICY', 'key').strip().lower()
     return value if value in OUTLINE_POLICIES else 'key'

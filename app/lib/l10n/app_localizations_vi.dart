@@ -17284,4 +17284,39 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Đây là những gì bạn nhận được với Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Âm thanh của bạn đã được lưu trên điện thoại này. Omi sẽ tiếp tục cố gắng tải lên tự động.';
+
+  @override
+  String get syncBackupChecking => 'Omi đang kiểm tra xem máy chủ đã nhận tất cả âm thanh được ghi trực tiếp hay chưa.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Thao tác này sẽ xóa tất cả $count tệp âm thanh trong bản ghi này.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration trên điện thoại này chưa được xác nhận chép lời';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Xem lại bản ghi âm';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Gửi $duration bản ghi âm từ điện thoại này đến Omi để chép lời? Thao tác này sẽ dùng số phút đám mây.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Gửi lên đám mây';
+
+  @override
+  String get syncKeepOnPhone => 'Lưu trên điện thoại';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Hiện chưa thể chép lời trên đám mây cho các bản ghi âm này. Vui lòng thử lại sau.';
 }

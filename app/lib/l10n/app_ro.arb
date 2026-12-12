@@ -5172,5 +5172,14 @@
     "deviceCalendarSynced": "Calendar sincronizat",
     "paywallTrialMonthlyNoTrial": "Fără perioadă de probă gratuită",
     "paywallTrialChargedToday": "{price}, se încasează azi",
-    "paywallPlanHeadline": "Iată ce primești cu Omi Pro."
+    "paywallPlanHeadline": "Iată ce primești cu Omi Pro.",
+    "syncWaitingAutoRetry": "Audio-ul tău este salvat pe acest telefon. Omi va continua să încerce să îl încarce automat.",
+    "syncBackupChecking": "Omi verifică dacă serverul a primit tot audio-ul înregistrat live.",
+    "syncDeleteWholeRecording": "Aceasta șterge toate cele {count} fișiere audio din această înregistrare.",
+    "syncPhonePending": "{duration} pe acest telefon fără transcriere confirmată",
+    "syncReviewRecordings": "Revizuiește înregistrările",
+    "syncPhoneReviewBody": "Trimite {duration} de înregistrări de pe acest telefon către Omi pentru transcriere? Aceasta folosește minute de cloud.",
+    "syncSendToCloud": "Trimite în cloud",
+    "syncKeepOnPhone": "Păstrează pe telefon",
+    "syncPhoneReviewFailed": "Aceste înregistrări nu sunt disponibile momentan pentru transcriere în cloud. Te rugăm să încerci din nou mai târziu."
 }

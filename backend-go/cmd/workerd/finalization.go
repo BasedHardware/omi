@@ -141,6 +141,10 @@ func (f finalizationDocuments) ApplyEmptyDiscard(ctx context.Context, g queue.Gu
 	return f.commitFanout(ctx, g, claim, revision, patch, inline, true)
 }
 
+var _ finalization.AtomicFanoutDocuments = finalizationDocuments{}
+
+func (f finalizationDocuments) SupportsInlineFanout() bool { return f.syncOnly }
+
 func (f finalizationDocuments) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, before finalization.Conversation, notes *finalization.Notes, inputHash, outputHash string) (finalization.Fanout, error) {
 	revision, ok := before.Comparison.(conversations.Revision)
 	if !f.syncOnly || !ok {

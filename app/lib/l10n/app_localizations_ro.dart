@@ -17359,4 +17359,39 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Iată ce primești cu Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio-ul tău este salvat pe acest telefon. Omi va continua să încerce să îl încarce automat.';
+
+  @override
+  String get syncBackupChecking => 'Omi verifică dacă serverul a primit tot audio-ul înregistrat live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Aceasta șterge toate cele $count fișiere audio din această înregistrare.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration pe acest telefon fără transcriere confirmată';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revizuiește înregistrările';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Trimite $duration de înregistrări de pe acest telefon către Omi pentru transcriere? Aceasta folosește minute de cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Trimite în cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Păstrează pe telefon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aceste înregistrări nu sunt disponibile momentan pentru transcriere în cloud. Te rugăm să încerci din nou mai târziu.';
 }

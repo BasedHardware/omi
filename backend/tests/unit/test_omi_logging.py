@@ -38,6 +38,27 @@ def isolated_logging(monkeypatch):
         logger.propagate, logger.disabled = propagate, disabled
 
 
+@pytest.mark.parametrize('service', ['backend', 'pusher'])
+@pytest.mark.parametrize('mode', ['json', 'text'])
+def test_only_routine_websocket_info_is_quiet_on_gke(monkeypatch, service, mode):
+    monkeypatch.setenv('KUBERNETES_SERVICE_HOST', 'synthetic')
+    output = io.StringIO()
+    logs.configure_logging(service, default_format=mode, stdout=output, stderr=output)
+    logger = logging.getLogger('uvicorn.error')
+    logger.info('connection open')
+    logger.info('connection closed')
+    logger.info('%s - "WebSocket %s" [accepted]', 'client', '/listen')
+    assert output.getvalue() == ''
+    logger.info('%s - "WebSocket %s" 403', 'client', '/listen')
+    logger.info('connection closed unexpectedly')
+    logger.warning('connection open')
+    logger.error('connection closed')
+    assert len(output.getvalue().splitlines()) == 4
+    logs.configure_logging('diarizer', stdout=output)
+    logger.info('connection open')
+    assert len(output.getvalue().splitlines()) == 5
+
+
 def test_one_line_severity_exception_and_idempotence(monkeypatch):
     monkeypatch.setenv('OMI_LOG_FORMAT', 'json')
     output = io.StringIO()

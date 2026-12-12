@@ -17035,4 +17035,37 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Omi Pro로 누리는 혜택입니다.';
+
+  @override
+  String get syncWaitingAutoRetry => '오디오는 이 휴대전화에 저장되어 있습니다. Omi가 자동으로 업로드를 계속 시도합니다.';
+
+  @override
+  String get syncBackupChecking => 'Omi가 서버가 라이브로 녹음된 모든 오디오를 수신했는지 확인하고 있습니다.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return '이 녹음의 오디오 파일 $count개가 모두 삭제됩니다.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration 동안 이 휴대전화에서 확정된 텍스트 변환 없음';
+  }
+
+  @override
+  String get syncReviewRecordings => '녹음 검토';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return '이 휴대전화의 $duration 녹음을 Omi로 보내 텍스트 변환할까요? 클라우드 시간이 사용됩니다.';
+  }
+
+  @override
+  String get syncSendToCloud => '클라우드로 보내기';
+
+  @override
+  String get syncKeepOnPhone => '휴대전화에 보관';
+
+  @override
+  String get syncPhoneReviewFailed => '현재 이 녹음은 클라우드 텍스트 변환에 사용할 수 없습니다. 나중에 다시 시도해 주세요.';
 }

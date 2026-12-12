@@ -17150,4 +17150,37 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'זה מה שמקבלים עם Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry => 'האודיו שלך נשמר בטלפון הזה. Omi ימשיך לנסות להעלות אותו באופן אוטומטי.';
+
+  @override
+  String get syncBackupChecking => 'Omi בודק אם השרת קיבל את כל האודיו שהוקלט בשידור חי.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'פעולה זו תמחק את כל $count קובצי האודיו בהקלטה הזו.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration בטלפון הזה ללא תמלול מאושר';
+  }
+
+  @override
+  String get syncReviewRecordings => 'סקירת הקלטות';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'לשלוח $duration של הקלטות מהטלפון הזה אל Omi לתמלול? פעולה זו תצרוך דקות ענן.';
+  }
+
+  @override
+  String get syncSendToCloud => 'שלח לענן';
+
+  @override
+  String get syncKeepOnPhone => 'השאר בטלפון';
+
+  @override
+  String get syncPhoneReviewFailed => 'ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר.';
 }

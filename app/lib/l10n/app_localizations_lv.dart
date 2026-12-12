@@ -17318,4 +17318,39 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Lūk, ko jūs iegūstat ar Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Jūsu audio ir saglabāts šajā tālrunī. Omi turpinās mēģināt to augšupielādēt automātiski.';
+
+  @override
+  String get syncBackupChecking => 'Omi pārbauda, vai serveris ir saņēmis visu tiešraidē ierakstīto audio.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Tas izdzēsīs visus $count šī ieraksta audio failus.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration šajā telefonā bez apstiprinātas transkripcijas';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Pārskatīt ierakstus';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Vai nosūtīt $duration ierakstus no šī telefona uz Omi transkribēšanai? Tiks izmantotas mākoņa minūtes.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Nosūtīt uz mākoni';
+
+  @override
+  String get syncKeepOnPhone => 'Paturēt telefonā';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk.';
 }

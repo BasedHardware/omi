@@ -5172,5 +5172,14 @@
     "deviceCalendarSynced": "Kalenteri synkronoitu",
     "paywallTrialMonthlyNoTrial": "Ei ilmaista kokeilua",
     "paywallTrialChargedToday": "{price}, veloitetaan tänään",
-    "paywallPlanHeadline": "Tämän saat Omi Prolla."
+    "paywallPlanHeadline": "Tämän saat Omi Prolla.",
+    "syncWaitingAutoRetry": "Äänesi on tallennettu tähän puhelimeen. Omi yrittää edelleen ladata sen automaattisesti.",
+    "syncBackupChecking": "Omi tarkistaa, onko palvelin vastaanottanut kaikki livenä tallennetut äänet.",
+    "syncDeleteWholeRecording": "Tämä poistaa tämän tallenteen kaikki {count} äänitiedostoa.",
+    "syncPhonePending": "{duration} tällä puhelimella ilman vahvistettua transkriptiota",
+    "syncReviewRecordings": "Käy nauhoitukset läpi",
+    "syncPhoneReviewBody": "Lähetetäänkö {duration} nauhoituksia tältä puhelimelta Omiin transkriboitavaksi? Tämä käyttää pilviminuutteja.",
+    "syncSendToCloud": "Lähetä pilveen",
+    "syncKeepOnPhone": "Säilytä puhelimessa",
+    "syncPhoneReviewFailed": "Nämä nauhoitukset eivät ole tällä hetkellä saatavilla pilvitranskriptiota varten. Yritä myöhemmin uudelleen."
 }

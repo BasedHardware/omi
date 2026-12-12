@@ -245,6 +245,7 @@ install_loop_lease_sigterm_handler()
 
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
+from utils.listen_finalization_local import drain_local_byok_finalizations
 
 install_drain_signal_marker()
 
@@ -638,6 +639,7 @@ async def shutdown_event():
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
     await drain_on_shutdown(drain_mutations)
+    await drain_local_byok_finalizations()
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
 

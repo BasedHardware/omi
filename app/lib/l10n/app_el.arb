@@ -5172,5 +5172,14 @@
     "deviceCalendarSynced": "Το ημερολόγιο συγχρονίστηκε",
     "paywallTrialMonthlyNoTrial": "Χωρίς δωρεάν δοκιμή",
     "paywallTrialChargedToday": "{price}, χρέωση σήμερα",
-    "paywallPlanHeadline": "Δείτε τι παίρνετε με το Omi Pro."
+    "paywallPlanHeadline": "Δείτε τι παίρνετε με το Omi Pro.",
+    "syncWaitingAutoRetry": "Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο. Το Omi θα συνεχίσει να προσπαθεί να τον ανεβάσει αυτόματα.",
+    "syncBackupChecking": "Το Omi ελέγχει αν ο διακομιστής έλαβε όλο τον ήχο που ηχογραφήθηκε ζωντανά.",
+    "syncDeleteWholeRecording": "Αυτό θα διαγράψει όλα τα {count} αρχεία ήχου αυτής της εγγραφής.",
+    "syncPhonePending": "{duration} σε αυτό το τηλέφωνο χωρίς επιβεβαιωμένη μεταγραφή",
+    "syncReviewRecordings": "Επισκόπηση ηχογραφήσεων",
+    "syncPhoneReviewBody": "Αποστολή {duration} ηχογραφήσεων από αυτό το τηλέφωνο στο Omi για μεταγραφή; Αυτό χρησιμοποιεί λεπτά cloud.",
+    "syncSendToCloud": "Αποστολή στο cloud",
+    "syncKeepOnPhone": "Διατήρηση στο τηλέφωνο",
+    "syncPhoneReviewFailed": "Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα."
 }

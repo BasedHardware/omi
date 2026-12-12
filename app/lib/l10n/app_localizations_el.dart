@@ -17413,4 +17413,39 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Δείτε τι παίρνετε με το Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Ο ήχος σας είναι αποθηκευμένος σε αυτό το τηλέφωνο. Το Omi θα συνεχίσει να προσπαθεί να τον ανεβάσει αυτόματα.';
+
+  @override
+  String get syncBackupChecking => 'Το Omi ελέγχει αν ο διακομιστής έλαβε όλο τον ήχο που ηχογραφήθηκε ζωντανά.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Αυτό θα διαγράψει όλα τα $count αρχεία ήχου αυτής της εγγραφής.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration σε αυτό το τηλέφωνο χωρίς επιβεβαιωμένη μεταγραφή';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Επισκόπηση ηχογραφήσεων';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Αποστολή $duration ηχογραφήσεων από αυτό το τηλέφωνο στο Omi για μεταγραφή; Αυτό χρησιμοποιεί λεπτά cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Αποστολή στο cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Διατήρηση στο τηλέφωνο';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Αυτές οι ηχογραφήσεις δεν είναι διαθέσιμες προς το παρόν για μεταγραφή στο cloud. Παρακαλώ δοκιμάστε ξανά αργότερα.';
 }

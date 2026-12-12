@@ -851,3 +851,49 @@ async def test_failed_record_upload_does_not_block_another_durable_record(env, m
         )
     )
     assert sealed == ['durable-record']
+
+
+@pytest.mark.parametrize('external', [True, False])
+async def test_opcode_104_commits_tail_then_marks_close_before_socket_eof(env, monkeypatch, external):
+    """The external opcode uses the same flush and close bookkeeping as inline processing."""
+    monkeypatch.setattr(pusher, 'PRIVATE_CLOUD_SYNC_PROCESS_INTERVAL', 0.02)
+    _observe_record_owner(monkeypatch)
+    sealed = []
+    finalizations = []
+    tail = b'\x01\x00' * (RATE // 2)
+
+    def seal(uid, conversation):
+        assert [chunk['data'] for cid, chunk in env if cid == conversation] == [tail]
+        sealed.append(conversation)
+
+    async def finalize(uid, conversation, language, socket, **kwargs):
+        assert kwargs['byok_keys'] == {'google': 'synthetic-key'}
+        assert kwargs['finalization_job_id'] == 'job'
+        finalizations.append(conversation)
+        await socket.send_bytes(struct.pack('<I', 201) + b'{}')
+
+    monkeypatch.setattr(record_audio_db, 'seal_record_audio', seal)
+    monkeypatch.setattr(pusher, 'process_conversation_task', finalize)
+    payload = {'conversation_id': 'record', 'finalization_job_id': 'job', 'dispatch_generation': 1}
+    if external:
+        payload['finalization_route'] = 'external'
+    else:
+        payload['byok_keys'] = {'google': 'synthetic-key'}
+
+    release = asyncio.Event()
+    ws = HeldOpenWebSocket(
+        [_conversation('record'), _audio(100.0, tail), struct.pack('<I', 104) + json.dumps(payload).encode()],
+        release,
+    )
+    task = asyncio.create_task(_run(ws, audio_timeline=None))
+    try:
+        async with asyncio.timeout(5):
+            while not sealed:
+                await asyncio.sleep(0.01)
+        assert not task.done(), 'the seal must not wait for EOF'
+        assert sealed == ['record']
+        assert finalizations == ([] if external else ['record'])
+        assert ws.sent_bytes == ([] if external else [struct.pack('<I', 201) + b'{}'])
+    finally:
+        release.set()
+        await task

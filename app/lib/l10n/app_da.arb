@@ -5214,5 +5214,14 @@
     "deviceCalendarSynced": "Kalenderen er synkroniseret",
     "paywallTrialMonthlyNoTrial": "Ingen gratis prøveperiode",
     "paywallTrialChargedToday": "{price}, trækkes i dag",
-    "paywallPlanHeadline": "Det får du med Omi Pro."
+    "paywallPlanHeadline": "Det får du med Omi Pro.",
+    "syncWaitingAutoRetry": "Din lyd er gemt på denne telefon. Omi fortsætter med at forsøge at uploade den automatisk.",
+    "syncBackupChecking": "Omi tjekker, om serveren har modtaget al den lyd, der blev optaget live.",
+    "syncDeleteWholeRecording": "Dette sletter alle {count} lydfiler i denne optagelse.",
+    "syncPhonePending": "{duration} på denne telefon uden bekræftet transskription",
+    "syncReviewRecordings": "Gennemgå optagelser",
+    "syncPhoneReviewBody": "Send {duration} af optagelserne fra denne telefon til Omi til transskription? Dette bruger minutter i skyen.",
+    "syncSendToCloud": "Send til skyen",
+    "syncKeepOnPhone": "Behold på telefonen",
+    "syncPhoneReviewFailed": "Disse optagelser er ikke tilgængelige til transskription i skyen lige nu. Prøv venligst igen senere."
 }

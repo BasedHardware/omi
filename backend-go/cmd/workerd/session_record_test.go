@@ -35,13 +35,13 @@ func TestNativeRecordGateIsClosedValuedInConfigAndPreflight(t *testing.T) {
 		}
 	}
 	cfg, err := readConfig(envLookup(fixtureEnv()), false)
-	if err != nil || cfg.nativeRecord {
-		t.Fatalf("default must be off: %v %v", cfg.nativeRecord, err)
+	if err != nil || cfg.session.nativeRecord {
+		t.Fatalf("default must be off: %v %v", cfg.session.nativeRecord, err)
 	}
 	env := fixtureEnv()
 	env[nativeRecordEnv] = "on"
-	if cfg, err = readConfig(envLookup(env), false); err != nil || !cfg.nativeRecord {
-		t.Fatalf("on: %v %v", cfg.nativeRecord, err)
+	if cfg, err = readConfig(envLookup(env), false); err != nil || !cfg.session.nativeRecord {
+		t.Fatalf("on: %v %v", cfg.session.nativeRecord, err)
 	}
 	env[nativeRecordEnv] = "enabled-SECRET"
 	if _, err = readConfig(envLookup(env), false); err == nil || !strings.Contains(err.Error(), nativeRecordEnv) ||

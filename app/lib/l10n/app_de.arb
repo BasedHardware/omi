@@ -5172,5 +5172,14 @@
     "deviceCalendarSynced": "Kalender synchronisiert",
     "paywallTrialMonthlyNoTrial": "Keine kostenlose Testphase",
     "paywallTrialChargedToday": "{price}, wird heute abgebucht",
-    "paywallPlanHeadline": "Das bekommst du mit Omi Pro."
+    "paywallPlanHeadline": "Das bekommst du mit Omi Pro.",
+    "syncWaitingAutoRetry": "Ihre Audiodaten sind auf diesem Telefon gespeichert. Omi versucht weiterhin, sie automatisch hochzuladen.",
+    "syncBackupChecking": "Omi prüft, ob der Server alle live aufgenommenen Audiodaten erhalten hat.",
+    "syncDeleteWholeRecording": "Dadurch werden alle {count} Audiodateien dieser Aufnahme gelöscht.",
+    "syncPhonePending": "{duration} auf diesem Telefon ohne bestätigte Transkription",
+    "syncReviewRecordings": "Aufnahmen überprüfen",
+    "syncPhoneReviewBody": "{duration} der Aufnahmen von diesem Telefon zur Transkription an Omi senden? Dadurch werden Cloud-Minuten verbraucht.",
+    "syncSendToCloud": "In die Cloud senden",
+    "syncKeepOnPhone": "Auf dem Telefon behalten",
+    "syncPhoneReviewFailed": "Diese Aufnahmen sind derzeit nicht für die Cloud-Transkription verfügbar. Bitte versuchen Sie es später erneut."
 }

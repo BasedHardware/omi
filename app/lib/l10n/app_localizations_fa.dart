@@ -17277,4 +17277,40 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'این چیزی است که با Omi Pro به دست می‌آورید.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'صدای شما روی این گوشی ذخیره شده است. Omi تلاش برای بارگذاری خودکار آن را ادامه می‌دهد.';
+
+  @override
+  String get syncBackupChecking =>
+      'Omi در حال بررسی این است که آیا سرور تمام صداهای ضبط‌شده به‌صورت زنده را دریافت کرده است.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'این عمل تمام $count فایل صوتی این ضبط را حذف می‌کند.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration روی این تلفن بدون رونویسی تأییدشده';
+  }
+
+  @override
+  String get syncReviewRecordings => 'بازبینی ضبط‌ها';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'آیا $duration از ضبط‌های این تلفن برای رونویسی به Omi ارسال شود؟ این کار از دقایق ابری استفاده می‌کند.';
+  }
+
+  @override
+  String get syncSendToCloud => 'ارسال به ابر';
+
+  @override
+  String get syncKeepOnPhone => 'نگه‌داشتن روی تلفن';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید.';
 }

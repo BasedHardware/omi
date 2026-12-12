@@ -6,5 +6,9 @@
 !cmd/workerd/*.go
 !cmd/batchshadowd/
 !cmd/batchshadowd/*.go
+!cmd/pushd/
+!cmd/pushd/*.go
+!cmd/maintd/
+!cmd/maintd/*.go
 !internal/
 !internal/**

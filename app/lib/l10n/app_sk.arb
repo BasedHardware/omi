@@ -5172,5 +5172,14 @@
     "deviceCalendarSynced": "Kalendár bol synchronizovaný",
     "paywallTrialMonthlyNoTrial": "Bez skúšobnej verzie zadarmo",
     "paywallTrialChargedToday": "{price}, účtované dnes",
-    "paywallPlanHeadline": "Toto získate s Omi Pro."
+    "paywallPlanHeadline": "Toto získate s Omi Pro.",
+    "syncWaitingAutoRetry": "Vaše audio je uložené v tomto telefóne. Omi ho bude naďalej skúšať nahrať automaticky.",
+    "syncBackupChecking": "Omi kontroluje, či server prijal všetko audio nahrané naživo.",
+    "syncDeleteWholeRecording": "Tým sa vymažú všetky zvukové súbory v tejto nahrávke ({count}).",
+    "syncPhonePending": "{duration} v tomto telefóne bez potvrdenej transkripcie",
+    "syncReviewRecordings": "Prezrieť nahrávky",
+    "syncPhoneReviewBody": "Odoslať {duration} nahrávok z tohto telefónu do Omi na transkripciu? Tím sa využijú minúty v cloude.",
+    "syncSendToCloud": "Odoslať do cloudu",
+    "syncKeepOnPhone": "Ponechať v telefóne",
+    "syncPhoneReviewFailed": "Tieto nahrávky momentálne nie sú dostupné na transkripciu v cloude. Skúste to prosím neskôr."
 }

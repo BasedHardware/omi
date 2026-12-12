@@ -17345,4 +17345,39 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Ezt kapod az Omi Próval.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'A hanganyagod el van mentve ezen a telefonon. Az Omi továbbra is megpróbálja automatikusan feltölteni.';
+
+  @override
+  String get syncBackupChecking => 'Az Omi ellenőrzi, hogy a szerver megkapta-e az élőben rögzített összes hangot.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ez törli a felvétel összes $count hangfájlját.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ezen a telefonon megerősített átirat nélkül';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Felvételek áttekintése';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Elküldöd ${duration}nyi felvételt erről a telefonról az Ominak átirat készítéséhez? Ez felhőperceket használ fel.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Küldés a felhőbe';
+
+  @override
+  String get syncKeepOnPhone => 'Megtartás a telefonon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Ezek a felvételek jelenleg nem érhetők el felhőbeli átirathoz. Kérlek, próbáld újra később.';
 }

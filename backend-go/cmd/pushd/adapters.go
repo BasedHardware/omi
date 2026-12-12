@@ -29,7 +29,6 @@ const (
 func unported() []string {
 	return []string{
 		"audio-bytes apps (trigger_realtime_audio_bytes)",
-		"finalization (process_conversation_task)",
 		"speaker learning (run_authorized_person_learning)",
 		"private-cloud custody windows (opcodes 203/204: the session does not yet drive the GCS writer)",
 	}

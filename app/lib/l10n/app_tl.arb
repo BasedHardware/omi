@@ -12678,5 +12678,14 @@
     "deviceCalendarSynced": "Na-sync na ang calendar",
     "paywallTrialMonthlyNoTrial": "Walang libreng trial",
     "paywallTrialChargedToday": "{price}, sisingilin ngayon",
-    "paywallPlanHeadline": "Ito ang makukuha mo sa Omi Pro."
+    "paywallPlanHeadline": "Ito ang makukuha mo sa Omi Pro.",
+    "syncWaitingAutoRetry": "Naka-save ang iyong audio sa teleponong ito. Patuloy na susubukan ng Omi na i-upload ito nang awtomatiko.",
+    "syncBackupChecking": "Sinusuri ng Omi kung natanggap ng server ang lahat ng audio na na-record nang live.",
+    "syncDeleteWholeRecording": "Tatanggalin nito ang lahat ng {count} audio file sa recording na ito.",
+    "syncPhonePending": "{duration} sa teleponong ito na walang nakumpirmang transcription",
+    "syncReviewRecordings": "Suriin ang mga recording",
+    "syncPhoneReviewBody": "Ipadala ang {duration} ng mga recording mula sa teleponong ito sa Omi para sa transcription? Gumagamit ito ng cloud minutes.",
+    "syncSendToCloud": "Ipadala sa cloud",
+    "syncKeepOnPhone": "Iwanan sa telepono",
+    "syncPhoneReviewFailed": "Hindi magagamit ang mga recording na ito para sa cloud transcription sa ngayon. Subukan ulit mamaya."
 }

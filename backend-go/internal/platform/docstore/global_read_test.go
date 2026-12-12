@@ -107,7 +107,7 @@ func TestScanGlobalPagesOneRootCollectionWithAProjection(t *testing.T) {
 	if err != nil || len(second) != 1 || second[0].Path != "catalog/d" {
 		t.Fatalf("second page: %+v %v", second, err)
 	}
-	empty, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: "nothing-here", Fields: []string{"name"}, Limit: 1})
+	empty, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: "announcements", Fields: []string{"name"}, Limit: 1})
 	if err != nil || len(empty) != 0 {
 		t.Fatalf("an empty collection: %+v %v", empty, err)
 	}
@@ -242,7 +242,7 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 		"one type":            {parent, "usage_history", []docstore.Filter{chat}, 2},
 		"a type nobody has":   {parent, "usage_history", []docstore.Filter{{Field: "type", Operator: "==", Value: "none"}}, 0},
 		"an absent parent":    {ref(t, "plugins", "app-9"), "usage_history", nil, 0},
-		"an empty collection": {parent, "nothing-here", nil, 0},
+		"an empty collection": {parent, "announcements", nil, 0},
 	} {
 		got, err := b.Store.CountGlobalChildren(t.Context(), tc.parent, tc.collection, tc.filters...)
 		if err != nil || got != tc.want {
@@ -264,6 +264,39 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 		got, err := b.Store.CountGlobalChildren(t.Context(), tc.parent, tc.collection)
 		if !errors.Is(err, docstore.ErrPath) || got != 0 {
 			t.Errorf("%s: counted %d err=%v, want ErrPath and nothing counted", name, got, err)
+		}
+	}
+}
+
+func TestGlobalRootDeniedBeforeIO(t *testing.T) {
+	t.Parallel()
+	var store docstore.Store
+	for _, root := range []string{"batch_pipeline_privacy", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
+		parent := ref(t, root, "id")
+		found, readErr := store.ReadGlobal(t.Context(), parent, &catalogEntry{})
+		rows, scanErr := store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1})
+		children, childErr := store.ScanGlobalChildren(t.Context(), parent, docstore.GroupScan{Collection: "topics", Fields: []string{"name"}, Limit: 1})
+		count, countErr := store.CountGlobalChildren(t.Context(), parent, "topics")
+		if found || rows != nil || children != nil || count != 0 {
+			t.Errorf("%s returned data", root)
+		}
+		for op, err := range map[string]error{"read": readErr, "scan": scanErr, "children": childErr, "count": countErr} {
+			if _, ok := errors.AsType[*docstore.GlobalPathError](err); !ok || !errors.Is(err, docstore.ErrPath) {
+				t.Errorf("%s %s: %v", root, op, err)
+			}
+		}
+	}
+}
+
+func TestGlobalReadableRoots(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for _, root := range []string{"catalog", "announcements", "plugins", "plugins_data", "trends", "omi_flags", "omi_flags_meta", "desktop_update_channels", "desktop_release_manifests", "desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy"} {
+		if found, err := b.Store.ReadGlobal(t.Context(), ref(t, root, "missing"), &catalogEntry{}); err != nil || found {
+			t.Errorf("%s: found=%v err=%v", root, found, err)
+		}
+		if rows, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1}); err != nil || len(rows) != 0 {
+			t.Errorf("%s: rows=%v err=%v", root, rows, err)
 		}
 	}
 }
