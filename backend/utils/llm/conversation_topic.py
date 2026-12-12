@@ -68,10 +68,11 @@ def generate_conversation_topic(
     conversation_language: str | None = None,
     segments: Sequence[Mapping[str, Any]] | None = None,
 ) -> Optional[ConversationTopic]:
-    """Return-only emoji + short title through get_llm('conv_structure') (OpenRouter Luna).
+    """Generate a provisional emoji and short title through ``get_llm('conv_structure')``.
 
-    Returns an empty topic for an empty transcript and ``None`` when the model call or
-    parse fails, so callers can leave the conversation untitled rather than show noise.
+    Returns an empty topic for an empty transcript. Raises
+    ``ConversationTopicByokInvalidKeyError`` for a classified Gemini BYOK key rejection.
+    Returns ``None`` for other model-call failures or when parsing fails.
     """
     if serving_for('NOTES_PACKET_V2_MODE', uid) and segments is not None:
         transcript = ' '.join(str(segment.get('text') or '') for segment in in_profile_segments(segments))
