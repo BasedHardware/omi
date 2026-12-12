@@ -25,6 +25,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 from .cache import get_memory_cache
 from .firestore_index_registry import DAILY_SUMMARY_RECIPIENTS_QUERY
 from .firestore_transaction_retry import run_with_transaction_contention_retry
+from database.id_sanitizer import clean_id
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union, cast
@@ -46,13 +47,19 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
     Also maintains time_zone in main user document for backward compatibility
     Migrates legacy fcm_token to subcollection. Returns False for a superseded write.
     """
-    device_key = data.get('device_key', 'unknown_default')
+    safe_uid = clean_id(uid, "uid")
+    # An explicit JSON null device_key must not become the document id 'None'.
+    raw_device_key = data.get('device_key', 'unknown_default')
+    if raw_device_key is None:
+        raw_device_key = 'unknown_default'
+    safe_device_key = clean_id(raw_device_key, "device_key")
+
     token = data.get('fcm_token')
     time_zone = data.get('time_zone')
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    user_ref = client.collection('users').document(uid)
-    token_ref = user_ref.collection('fcm_tokens').document(device_key)
+    user_ref = client.collection('users').document(safe_uid)
+    token_ref = user_ref.collection('fcm_tokens').document(safe_device_key)
     token_patch = {'token': token, 'time_zone': time_zone, 'created_at': firestore.SERVER_TIMESTAMP}
     schedule_patch = {'time_zone': time_zone} if is_schedulable_time_zone(time_zone) else {}
     registration_order = data.get('registration_order')
@@ -96,7 +103,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
                 t for t in (_typed_doc(d).get('token') for d in user_ref.collection('fcm_tokens').stream())
             ]
 
-            if legacy_token not in existing_tokens and (registration_order is None or device_key != 'unknown_default'):
+            if legacy_token not in existing_tokens and (registration_order is None or safe_device_key != 'unknown_default'):
                 # Migrate to unknown_default
                 user_ref.collection('fcm_tokens').document('unknown_default').set(
                     {
@@ -111,7 +118,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
             user_ref.update({'fcm_token': DELETE_FIELD})
 
     # Step 2: If new token has proper device_key, replace unknown_default
-    if device_key != 'unknown_default':
+    if safe_device_key != 'unknown_default':
         unknown_ref = user_ref.collection('fcm_tokens').document('unknown_default')
         unknown_doc = unknown_ref.get()
         if getattr(unknown_doc, "exists", False):
@@ -124,7 +131,7 @@ def save_token(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) 
         # Released clients still use the unversioned request. Read schedule
         # defaults transactionally so migration cannot undo a concurrent opt-out.
         token_ref.set(token_patch, merge=True)
-        _update_summary_schedule(uid, schedule_patch, firestore_client=client)
+        _update_summary_schedule(safe_uid, schedule_patch, firestore_client=client)
     return True
 
 
@@ -393,16 +400,25 @@ def set_mentor_notification_frequency(uid: str, frequency: int) -> bool:
     return True
 
 
-def get_all_tokens(uid: str, *, legacy_token: Optional[str] = None, user_document_loaded: bool = False) -> list[str]:
+def get_all_tokens(
+    uid: str,
+    *,
+    legacy_token: Optional[str] = None,
+    user_document_loaded: bool = False,
+    firestore_client: Any = None,
+) -> list[str]:
     """Get device and legacy tokens; reuse a selected owner document when supplied.
 
     ``user_document_loaded`` distinguishes an absent legacy field from an unread
     owner, so even tokenless selected owners avoid another parent-document read.
+    Token reads go through the injected client when one is supplied.
     """
+    safe_uid = clean_id(uid, "uid")
     tokens: List[str] = []
+    client = firestore_client if firestore_client is not None else get_firestore_client()
 
     # Get tokens from new subcollection
-    token_docs = db.collection('users').document(uid).collection('fcm_tokens').stream()
+    token_docs = client.collection('users').document(safe_uid).collection('fcm_tokens').stream()
     for doc in token_docs:
         token_data = _typed_doc(doc)
         token_value = token_data.get('token')
@@ -411,7 +427,7 @@ def get_all_tokens(uid: str, *, legacy_token: Optional[str] = None, user_documen
 
     # Get legacy token from main user document (backward compatibility)
     if not user_document_loaded:
-        user_ref = db.collection('users').document(uid).get()
+        user_ref = client.collection('users').document(safe_uid).get()
         if getattr(user_ref, "exists", False):
             user_data = _typed_doc(user_ref)
             legacy_value = user_data.get('fcm_token')

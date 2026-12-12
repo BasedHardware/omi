@@ -1,0 +1,134 @@
+import pytest
+from unittest.mock import MagicMock, call
+
+from database.id_sanitizer import clean_id
+from database.notifications import save_token, get_all_tokens
+
+
+def _mock_client_no_user():
+    """A mocked Firestore client whose user document does not exist."""
+    mock_client = MagicMock()
+    mock_user_doc = MagicMock()
+    mock_user_doc.exists = False
+    mock_user_doc.to_dict.return_value = {}
+    mock_user_ref = MagicMock()
+    mock_user_ref.get.return_value = mock_user_doc
+    mock_client.collection.return_value.document.return_value = mock_user_ref
+    return mock_client, mock_user_ref
+
+
+def test_clean_id_in_notifications():
+    with pytest.raises(ValueError, match="uid cannot be empty"):
+        save_token("", {"fcm_token": "tok123"})
+
+    with pytest.raises(ValueError, match="uid contains prohibited path-traversal"):
+        save_token("../bad_uid", {"fcm_token": "tok123"})
+
+    with pytest.raises(ValueError, match="device_key contains prohibited path-traversal"):
+        save_token("valid_uid", {"device_key": "../bad_key", "fcm_token": "tok123"})
+
+    with pytest.raises(ValueError, match="uid cannot be empty"):
+        get_all_tokens("")
+
+
+def test_clean_id_branches_direct():
+    # Firestore ids are not filesystem paths: '..' inside a value is legal.
+    assert clean_id("a..b") == "a..b"
+    assert clean_id("  user_1  ") == "user_1"
+    with pytest.raises(ValueError, match="exceeds maximum allowable length"):
+        clean_id("x" * 257)
+    with pytest.raises(ValueError, match="prohibited"):
+        clean_id("a/b")
+    with pytest.raises(ValueError, match="prohibited"):
+        clean_id("a\\b")
+    with pytest.raises(ValueError, match="prohibited"):
+        clean_id("a\x00b")
+
+
+def test_get_all_tokens_success_and_fallback():
+    mock_client = MagicMock()
+    mock_user_ref = MagicMock()
+    mock_user_doc = MagicMock()
+    mock_user_doc.exists = True
+    mock_user_doc.to_dict.return_value = {"fcm_token": "legacy_token_123"}
+    mock_user_ref.get.return_value = mock_user_doc
+
+    mock_token_doc = MagicMock()
+    mock_token_doc.to_dict.return_value = {"token": "subcoll_token_456"}
+    mock_user_ref.collection.return_value.stream.return_value = [mock_token_doc]
+
+    mock_client.collection.return_value.document.return_value = mock_user_ref
+
+    # Padded uid: the stripped uid is what must reach Firestore.
+    tokens = get_all_tokens("  user_123  ", firestore_client=mock_client)
+    assert "subcoll_token_456" in tokens
+    assert "legacy_token_123" in tokens
+    users_collection = mock_client.collection.return_value
+    assert users_collection.document.call_args_list == [
+        call("user_123"),
+        call("user_123"),
+    ]
+
+
+def test_save_token_happy_path_sanitizes_ids():
+    mock_client, mock_user_ref = _mock_client_no_user()
+    result = save_token(
+        "  user_123  ",
+        {"device_key": "  dev_1  ", "fcm_token": "tok1", "time_zone": "America/New_York"},
+        firestore_client=mock_client,
+    )
+    assert result is True
+    # Stripped ids reach Firestore: user doc 'user_123', token doc 'dev_1'.
+    users_collection = mock_client.collection.return_value
+    assert users_collection.document.call_args_list == [
+        call("user_123"),
+        call("user_123"),
+    ]
+    tokens_collection = mock_user_ref.collection.return_value
+    assert tokens_collection.document.call_args_list == [
+        call("dev_1"),
+        call("unknown_default"),
+    ]
+    token_ref = tokens_collection.document.return_value
+    token_ref.set.assert_called_once()
+    assert token_ref.set.call_args.args[0]["token"] == "tok1"
+
+
+def test_save_token_null_device_key_writes_unknown_default():
+    mock_client, mock_user_ref = _mock_client_no_user()
+    result = save_token("user_1", {"device_key": None, "fcm_token": "tok1"}, firestore_client=mock_client)
+    assert result is True
+    # An explicit JSON null must never become a document named 'None'.
+    tokens_collection = mock_user_ref.collection.return_value
+    assert tokens_collection.document.call_args_list == [call("unknown_default")]
+    token_ref = tokens_collection.document.return_value
+    token_ref.set.assert_called_once()
+    assert token_ref.set.call_args.args[0]["token"] == "tok1"
+
+
+def test_save_token_rejects_overlong_ids():
+    with pytest.raises(ValueError, match="exceeds maximum allowable length"):
+        save_token("u" * 257, {"fcm_token": "tok1"})
+    with pytest.raises(ValueError, match="exceeds maximum allowable length"):
+        save_token("user_1", {"device_key": "d" * 257, "fcm_token": "tok1"})
+
+
+def test_save_token_registration_order_uses_transaction():
+    mock_client, mock_user_ref = _mock_client_no_user()
+    result = save_token(
+        "user_1",
+        {"device_key": "dev_1", "fcm_token": "tok1", "registration_order": 1},
+        firestore_client=mock_client,
+    )
+    assert result is True
+    assert mock_client.transaction.called
+    transaction = mock_client.transaction.return_value
+    transaction.set.assert_called()
+    # save_ordered writes the token doc first, then the user schedule doc.
+    ordered = [c for c in transaction.set.call_args_list if "registration_order" in c.args[1]]
+    assert len(ordered) == 1
+    assert ordered[0].args[1]["registration_order"] == 1
+    assert ordered[0].args[1]["token"] == "tok1"
+    # The ordered path must not also take the unversioned write.
+    token_ref = mock_user_ref.collection.return_value.document.return_value
+    token_ref.set.assert_not_called()
