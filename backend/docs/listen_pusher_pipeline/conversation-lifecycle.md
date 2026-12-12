@@ -1034,10 +1034,12 @@ lookup makes no writes and grants no admission.
 
 The conversation list and detail use `transcription_wait: overdue` for an
 expired wait without a failure receipt. When
-`CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED` is on, projected captures
-with an upload failure or dead-letter receipt carry `transcription_wait: failed`.
-The app can then suppress the summary retry before a tap. A retry still returns
-HTTP 409 `transcription_pending` for those captures.
+`CONVERSATION_PENDING_TRANSCRIPTION_RETRY_ENABLED` is on, batch captures covered
+by the pending-transcription retry guard carry `transcription_wait: failed` if
+they have an upload failure, a dead-letter receipt, or a stored failed status.
+This includes captures with a user title, which keep their title. The app can
+suppress the summary retry before a tap. A retry still returns HTTP 409
+`transcription_pending` for those captures.
 
 `HOME_TRANSCRIPTION_SEAL_WAIT_ENABLED` defaults on. With the queue hold on,
 the effective anchor is the later of that original pending clock and
