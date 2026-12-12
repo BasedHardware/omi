@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
+import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
 import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
 import 'package:omi/backend/schema/schema.dart' show ActionItemWithMetadata;
@@ -103,24 +104,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('an unsaved task can name a new project without a write until Save', (tester) async {
+  testWidgets('draft projects wait for Save and a failed project never asks to submit the task twice', (tester) async {
     final fixture = TaskDeliveryFixture();
-    final provider = createProductionActionItemsProvider(send: (request) async {
-      expect(request.method, 'GET');
-      return fixture.response({'entities': []});
+    var tasksCreated = 0;
+    var projectsAttempted = 0;
+    final provider = ActionItemsProvider(projectsApi: TaskProjectsApi(send: (request) async {
+      final path = Uri.parse(request.url).path;
+      if (path == '/v1/entities') return fixture.response({'entities': []});
+      if (path == '/v1/work-intents') {
+        projectsAttempted++;
+        expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
+        return http.Response('{}', 409);
+      }
+      return fixture.send(request);
+    }), createActionItemRequest: (
+        {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
+      tasksCreated++;
+      expect(workstreamId, isNull);
+      return ActionItemWithMetadata(id: 'synthetic-task', description: description, completed: false);
     });
     addTearDown(provider.dispose);
-    ProjectChoice? picked;
     await pump(
         tester,
         provider,
         Builder(
-            builder: (context) => TextButton(
-                onPressed: () async {
-                  picked = await showTaskProjects(context, tasks: []);
-                },
-                child: const Text('Pick'))));
-    await tester.tap(find.text('Pick'));
+            builder: (context) =>
+                TextButton(onPressed: () => showActionItemFormSheet(context), child: const Text('Create'))));
+    await tester.tap(find.text('Create'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Write notes');
+    await tester.pump();
+    await tester.tap(find.text('No project'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('New Project'));
     await tester.pumpAndSettle();
@@ -128,8 +142,16 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(picked?.draftName, 'Orchid');
-    expect(provider.actionItems, isEmpty);
+    expect(find.text('Orchid'), findsOneWidget);
+    expect(tasksCreated, 0);
+    expect(projectsAttempted, 0);
+    await tester.tap(find.byKey(const Key('task_save_button')));
+    await tester.pumpAndSettle();
+    expect(tasksCreated, 1);
+    expect(projectsAttempted, 1);
+    expect(provider.actionItems.single.description, 'Write notes');
+    expect(find.byType(ActionItemFormSheet), findsNothing);
+    expect(find.textContaining('Task created. Couldn’t create a new project'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
