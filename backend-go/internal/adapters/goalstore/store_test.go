@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -193,5 +194,19 @@ func TestDeletionRefusesFencedReadAndWrite(t *testing.T) {
 	_, err := s.Write(t.Context(), call, goals.Write{Operation: goals.Delete, ID: "g1"})
 	if !errors.Is(err, docstore.ErrOwnerDeleting) {
 		t.Fatalf("deletion error = %v", err)
+	}
+}
+
+func TestMalformedGoalUsesMicrosecondClock(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
+	s := New(b.Store, clock.Fixed{T: now}, func() string { return "unused" }, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: "owner"}})
+	seed(t, b, "/goals/legacy", goals.Document{"created_at": "invalid"})
+	value := read(t, s, call, goals.Read{Operation: goals.Get, ID: "legacy"})
+	row, ok := value.(goals.Document)
+	if !ok || row["created_at"] != now.Truncate(time.Microsecond) || row["updated_at"] != row["created_at"] {
+		t.Fatalf("fallback dates = %v", value)
 	}
 }

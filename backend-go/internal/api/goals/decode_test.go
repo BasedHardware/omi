@@ -108,3 +108,14 @@ func TestReadLimitWire(t *testing.T) {
 		t.Fatalf("detail: %s %v", body, err)
 	}
 }
+
+func TestReadMeasurementTypes(t *testing.T) {
+	t.Parallel()
+	got, err := json.Marshal(readWire([]Document{{
+		"current_value": 2.0, "metric": Document{"target": 5.0}, "score": 0.0,
+		"total_tasks": 2, "value": 1.25,
+	}}))
+	if err != nil || string(got) != `[{"current_value":2.0,"metric":{"target":5.0},"score":0.0,"total_tasks":2,"value":1.25}]` {
+		t.Fatalf("goal read = %s, %v", got, err)
+	}
+}

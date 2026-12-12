@@ -36,7 +36,9 @@ func (s *Store) ReadProfile(ctx context.Context, call apix.Call) (*users.Profile
 		}
 	}
 	return &users.Profile{
-		UID: storedValue[string](fields, "uid"), Email: storedValue[string](fields, "email"),
+		Language:                 storedValue[string](fields, "language"),
+		StoreRecordingPermission: storedValue[bool](fields, "store_recording_permission"),
+		UID:                      storedValue[string](fields, "uid"), Email: storedValue[string](fields, "email"),
 		Name: storedValue[string](fields, "name"), TimeZone: storedValue[string](fields, "time_zone"),
 		Motivation: storedValue[string](fields, "motivation"), UseCase: storedValue[string](fields, "use_case"),
 		Job: storedValue[string](fields, "job"), Company: storedValue[string](fields, "company"),

@@ -15,7 +15,7 @@ func Unit(store Store) (apix.Unit, error) {
 					if value == nil {
 						value = (*struct{})(nil)
 					}
-					return apix.Output{Body: value}
+					return apix.Output{Body: readWire(value)}
 				})}
 	}
 	write := func(method, path string, op Command, body, canonical bool) apix.Route {
@@ -50,4 +50,26 @@ func policy(effect apix.Effect, body, canonical bool) apix.Policy {
 		p.Headers = []string{"Idempotency-Key", "X-Account-Generation"}
 	}
 	return p
+}
+
+// Convert measurements only at the HTTP boundary. Stored counters remain integers.
+func readWire(value any) any {
+	switch v := value.(type) {
+	case float64:
+		return apix.Float(v)
+	case Document:
+		out := make(Document, len(v))
+		for k, field := range v {
+			out[k] = readWire(field)
+		}
+		return out
+	case []Document:
+		out := make([]any, len(v))
+		for i, row := range v {
+			out[i] = readWire(row)
+		}
+		return out
+	default:
+		return value
+	}
 }
