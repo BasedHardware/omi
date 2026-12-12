@@ -959,16 +959,6 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'اس ماہ $used کے $limit الفاظ استعمال کیے گئے';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'اس ماہ $used کے $limit اندرونی خیالات حاصل کیے گئے';
-  }
-
-  @override
   String get visibility => 'نمائش';
 
   @override

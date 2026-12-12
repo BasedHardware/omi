@@ -963,16 +963,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used / $limit szó felhasználva ebben a hónapban';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used / $limit betekintés nyerve ebben a hónapban';
-  }
-
-  @override
   String get visibility => 'Láthatóság';
 
   @override

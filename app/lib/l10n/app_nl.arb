@@ -294,8 +294,6 @@
     "insights": "Inzichten",
     "memories": "Herinneringen",
     "minsUsedThisMonth": "{used} van {limit} min gebruikt deze maand",
-    "wordsUsedThisMonth": "{used} van {limit} woorden gebruikt deze maand",
-    "insightsUsedThisMonth": "{used} van {limit} inzichten verkregen deze maand",
     "visibility": "Zichtbaarheid",
     "visibilitySubtitle": "Bepaal welke gesprekken in je lijst verschijnen",
     "showShortConversations": "Korte gesprekken tonen",

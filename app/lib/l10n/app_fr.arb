@@ -294,8 +294,6 @@
     "insights": "Informations",
     "memories": "Souvenirs",
     "minsUsedThisMonth": "{used} sur {limit} min utilisées ce mois-ci",
-    "wordsUsedThisMonth": "{used} sur {limit} mots utilisés ce mois-ci",
-    "insightsUsedThisMonth": "{used} sur {limit} aperçus obtenus ce mois-ci",
     "visibility": "Visibilité",
     "visibilitySubtitle": "Contrôlez quelles conversations apparaissent dans votre liste",
     "showShortConversations": "Afficher les conversations courtes",

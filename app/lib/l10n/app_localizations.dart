@@ -2013,18 +2013,6 @@ abstract class AppLocalizations {
   /// **'{used} of {limit} min used this month'**
   String minsUsedThisMonth(String used, int limit);
 
-  /// No description provided for @wordsUsedThisMonth.
-  ///
-  /// In en, this message translates to:
-  /// **'{used} of {limit} words used this month'**
-  String wordsUsedThisMonth(String used, String limit);
-
-  /// No description provided for @insightsUsedThisMonth.
-  ///
-  /// In en, this message translates to:
-  /// **'{used} of {limit} insights gained this month'**
-  String insightsUsedThisMonth(String used, String limit);
-
   /// Label for memory visibility selection section
   ///
   /// In en, this message translates to:

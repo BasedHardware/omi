@@ -963,16 +963,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used ng $limit salita na ginamit sa buwan na ito';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used ng $limit insights na nakuha sa buwan na ito';
-  }
-
-  @override
   String get visibility => 'Visibility';
 
   @override

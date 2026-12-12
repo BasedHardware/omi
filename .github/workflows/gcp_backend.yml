@@ -985,6 +985,7 @@ jobs:
           project_id: ${{ vars.GCP_PROJECT_ID }}
 
       - name: Publish admitted listend image
+        id: publish-listend-digest
         env:
           ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
         run: |
@@ -1005,10 +1006,24 @@ jobs:
             digest="$(gcloud container images describe "$image" --format='value(image_summary.digest)')"
           fi
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          [[ "$(docker buildx imagetools inspect "$repository@$digest" --format '{{ .Image.Os }}/{{ .Image.Architecture }}')" == linux/amd64 ]]
-          [[ "$(docker buildx imagetools inspect "$repository@$digest" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}')" == "$ADMITTED_SHA" ]]
-          printf '### Listend image (linux/amd64)\n- Admitted SHA: %s\n- Image: %s@%s\n' \
-            "$ADMITTED_SHA" "$repository" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'image=%s@%s\n' "$repository" "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout pinned image verifier
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .github/listend-control
+          persist-credentials: false
+
+      - name: Verify published listend manifest
+        env:
+          ADMITTED_SHA: ${{ needs.firestore_readiness.outputs.admitted_sha }}
+          IMAGE: ${{ steps.publish-listend-digest.outputs.image }}
+        run: |
+          set -euo pipefail
+          verified=$(bash .github/listend-control/.github/scripts/verify-listend-image.sh "$IMAGE" "$ADMITTED_SHA")
+          printf '### Listend image (linux/amd64)\n- Admitted SHA: %s\n- Image: %s\n- %s\n' \
+            "$ADMITTED_SHA" "$IMAGE" "$verified" >> "$GITHUB_STEP_SUMMARY"
 
   publish-workerd:
     name: Build and publish workerd production image

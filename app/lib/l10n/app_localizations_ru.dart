@@ -960,16 +960,6 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return 'Использовано $used из $limit слов в этом месяце';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return 'Получено $used из $limit инсайтов в этом месяце';
-  }
-
-  @override
   String get visibility => 'Видимость';
 
   @override
