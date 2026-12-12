@@ -45,6 +45,10 @@ func (s *Store) PutShare(ctx context.Context, call apix.Call, displayName string
 // Redis could not answer: the caller reports all three as "expired or not found", as the
 // Python route does.
 func (s *Store) GetShare(ctx context.Context, _ apix.Call, token string) (share Share, found bool) {
+	return s.loadShare(ctx, token)
+}
+
+func (s *Store) loadShare(ctx context.Context, token string) (Share, bool) {
 	raw, ok, err := s.redis.Get(ctx, shareKey(token))
 	if err != nil || !ok {
 		return Share{}, false
@@ -85,9 +89,9 @@ func (s *Store) UndoAcceptShare(ctx context.Context, call apix.Call, token strin
 
 // ReadGranted rechecks the token so the metadata used for attribution and
 // the rows read under the owner's deletion fence refer to the same grant.
-func (s *Store) ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
+func (s *Store) ReadGranted(ctx context.Context, _ apix.Call, token string, share Share) ([]rules.Fields, error) {
 	rows, err := s.docs.ReadGrantedActionItems(ctx, token, func(ctx context.Context, token string) (docstore.ActionItemGrant, error) {
-		stored, ok := s.GetShare(ctx, call, token)
+		stored, ok := s.loadShare(ctx, token)
 		if !ok || stored.UID != share.UID || stored.DisplayName != share.DisplayName || !slices.Equal(stored.TaskIDs, share.TaskIDs) {
 			return docstore.ActionItemGrant{}, ErrGrantReadUnavailable
 		}

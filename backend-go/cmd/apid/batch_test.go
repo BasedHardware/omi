@@ -315,7 +315,7 @@ func TestCombinedHTTP(t *testing.T) {
 func checkActionItemAdmission(t *testing.T, client *http.Client, base string) {
 	t.Helper()
 	for body, want := range map[string]int{"{": 422, "{}": 401} {
-		req, err := http.NewRequestWithContext(t.Context(), "POST", base+"/v1/action-items", strings.NewReader(body))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+"/v1/action-items", strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +324,9 @@ func checkActionItemAdmission(t *testing.T, client *http.Client, base string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
 		if resp.StatusCode != want {
 			t.Errorf("unauthenticated create with %q: got %d, want %d", body, resp.StatusCode, want)
 		}
@@ -349,6 +351,10 @@ func TestFirestoreOnlyReadinessWithoutRedis(t *testing.T) {
 			t.Setenv("REDIS_DB_PORT", port)
 			b := &batch{}
 			_, ops := startSelected(t, b, "read-only", "--allowlist=memories,review,entitlements")
+			// Establish the emulator connection outside the probe's two-second budget.
+			if _, err := b.docs.ReadDeletionMarker(t.Context(), "apid-readiness-probe"); err != nil {
+				t.Fatal(err)
+			}
 			client := &http.Client{Timeout: 5 * time.Second}
 			defer client.CloseIdleConnections()
 			apidRequest(t, client, "GET", "http://"+ops.String()+"/readyz", "", 200)

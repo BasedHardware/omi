@@ -345,9 +345,9 @@ func TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce(t *testing.T) {
 		t.Errorf("after an undone accept the caller must be first again: %v %v", first, err)
 	}
 	b.seed(t, "t2", map[string]any{"description": "second"})
-	rows, err := b.store.ReadGranted(t.Context(), b.call, token, share)
-	if err != nil || len(rows) != 2 || rows[0] != nil || rows[1]["description"] != "second" {
-		t.Fatalf("grant rows %v, err %v", rows, err)
+	rows, readErr := b.store.ReadGranted(t.Context(), b.call, token, share)
+	if readErr != nil || len(rows) != 2 || rows[0] != nil || rows[1]["description"] != "second" {
+		t.Fatalf("grant rows %v, err %v", rows, readErr)
 	}
 	forged := share
 	forged.TaskIDs = []string{"other"}
