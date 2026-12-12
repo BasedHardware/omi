@@ -61,7 +61,7 @@ def claim():
 
 
 @contextmanager
-def go_server(respond):
+def go_server(respond, *, advertise_recheck: bool = True):
     calls = []
 
     class GoHandler(BaseHTTPRequestHandler):
@@ -73,6 +73,8 @@ def go_server(respond):
             data = json.dumps({'version': 1, **result}).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')
+            if advertise_recheck:
+                self.send_header('X-Omi-Batch-Recheck', '1')
             self.send_header('Content-Length', str(len(data)))
             self.end_headers()
             self.wfile.write(data)
