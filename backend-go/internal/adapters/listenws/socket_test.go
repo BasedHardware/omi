@@ -124,3 +124,60 @@ func TestCloseWriteErrors(t *testing.T) {
 		t.Fatal("missed an acknowledgment timeout")
 	}
 }
+
+func TestMissedPongAfterPeerClosePreservesAck(t *testing.T) {
+	t.Parallel()
+	ack := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := websocket.Upgrader{}
+		conn, err := u.Upgrade(w, r, nil)
+		if err == nil {
+			defer func() {
+				if closeErr := conn.Close(); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}()
+			if err = conn.WriteMessage(websocket.CloseMessage, nil); err == nil {
+				_, _, err = conn.ReadMessage()
+			}
+		}
+		ack <- err
+	}))
+	defer server.Close()
+	conn, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if resp != nil {
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	wall := heartbeatClock{ticks: make(chan time.Time, 1)}
+	socket := New(conn, wall, func() { t.Error("close failed") })
+	session := listen.Session{}
+	defer socket.Abort(session)
+	if err := conn.SetReadDeadline(wall.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	socket.pending.Store(1)
+	if _, peer := socket.Receive(session); peer == nil || peer.Ending != rules.EndedEmpty {
+		t.Fatalf("expected empty close, got %v", peer)
+	}
+	// The pong deadline expires while the relay flushes before acknowledging.
+	wall.ticks <- wall.Now()
+	select {
+	case <-socket.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("heartbeat still running after close")
+	}
+	socket.End(session, rules.Side{Act: rules.ActCloseEmpty})
+	select {
+	case err := <-ack:
+		if !websocket.IsCloseError(err, websocket.CloseNoStatusReceived) {
+			t.Fatalf("expected empty acknowledgment, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("missing acknowledgment")
+	}
+}

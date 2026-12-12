@@ -62,6 +62,11 @@ func (s *Socket) heartbeat() {
 			return
 		case <-s.wall.After(20 * time.Second):
 		}
+		// After a close the reader exits. Leave the socket open for the relay's
+		// acknowledgment, even if a pong was outstanding during the final flush.
+		if s.peerClosed.Load() {
+			return
+		}
 		if !s.pending.CompareAndSwap(0, id) {
 			s.drop()
 			return
