@@ -637,13 +637,23 @@ def test_migrate_mode_installs_before_the_secret_and_never_rolls():
 
 def test_guard_runs_after_the_secret_sync_and_before_the_listen_upgrade():
     names = [step.get("name") for step in _workflow_steps()]
+    weighted = "Run the protected weighted Listen rollout"
+    upgrade = "Upgrade backend-listen Helm chart"
     assert (
         names.index("Upgrade backend-secrets Helm chart")
         < names.index(GUARD)
-        < names.index("Upgrade backend-listen Helm chart")
+        < min(names.index(weighted), names.index(upgrade))
     )
     guard = _step(GUARD)
-    assert guard["if"] == _step("Upgrade backend-listen Helm chart")["if"]
+    assert (
+        _step(upgrade)["if"]
+        == "${{ inputs.mode != 'evidence' && ((github.event.inputs.mode || 'deploy') == 'deploy') }}"
+    )
+    assert _step(weighted)["if"] == "${{ inputs.mode != 'evidence' && inputs.mode == 'weighted' }}"
+    assert guard["if"] == (
+        "${{ inputs.mode != 'evidence' && "
+        "((github.event.inputs.mode || 'deploy') == 'deploy' || inputs.mode == 'weighted') }}"
+    )
     assert "listen_private_env.py guard" in guard["run"]
 
 

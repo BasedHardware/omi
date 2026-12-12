@@ -12,6 +12,8 @@ from scripts.listen_canary_routes import (
     active_backend,
     plan,
 )
+from scripts.listen_canary_cloud import RELEASES, select_release
+from scripts.listen_canary_rollout import RolloutError
 
 
 def snapshot() -> dict:
@@ -44,6 +46,24 @@ class TestListenCanaryRoutes(unittest.TestCase):
         paths = patch['pathMatchers'][0]['pathRules'][0]['paths']
         self.assertEqual(frozenset(paths), RULE_PATHS)
 
+    def test_kill_switch_targets_the_active_release_without_changing_the_route(self):
+        for active, inactive in ((INCUMBENT, SECOND_SLOT), (SECOND_SLOT, INCUMBENT)):
+            live = snapshot()
+            live['pathMatchers'][0]['pathRules'][0]['service'] = active
+            original = deepcopy(live)
+            self.assertEqual(select_release('deploy', '', live), RELEASES[active])
+            self.assertEqual(select_release('rollback', '', live), RELEASES[active])
+            self.assertEqual(select_release('weighted', 'true', live), RELEASES[inactive])
+            self.assertEqual(live, original)
+            with self.assertRaisesRegex(RolloutError, 'disabled'):
+                select_release('weighted', '', live)
+
+    def test_full_roll_refuses_a_split_route(self):
+        live = snapshot()
+        live.update(plan(live, INCUMBENT, 0, 10))
+        with self.assertRaisesRegex(RolloutError, 'split'):
+            select_release('deploy', '', live)
+
     def test_plan_preserves_unrelated_paths_and_fences_write_with_fingerprint(self):
         before = snapshot()
         original = deepcopy(before)
@@ -70,19 +90,14 @@ class TestListenCanaryRoutes(unittest.TestCase):
         live.update(plan(live, SECOND_SLOT, 10, 0))
         self.assertEqual(live['pathMatchers'][0]['pathRules'][0]['service'], SECOND_SLOT)
 
-    def test_plan_leaves_a_separate_display_rule_on_the_incumbent(self):
+    def test_plan_refuses_a_separate_display_rule_without_changing_the_snapshot(self):
         live = snapshot()
-        capture = {'paths': sorted(PATHS), 'service': INCUMBENT}
-        live['pathMatchers'][0]['pathRules'] = [
-            capture,
-            {'paths': sorted(DISPLAY_PATHS), 'service': INCUMBENT},
-            {'paths': ['/other'], 'service': 'other'},
-        ]
-        self.assertEqual(active_backend(live), INCUMBENT)
-        patch = plan(live, INCUMBENT, 0, 10)
-        self.assertEqual(patch['pathMatchers'][0]['pathRules'][1], live['pathMatchers'][0]['pathRules'][1])
-        list_rule = patch['pathMatchers'][0]['pathRules'][0]
-        self.assertEqual(frozenset(list_rule['paths']), PATHS)
+        live['pathMatchers'][0]['pathRules'][0]['paths'] = sorted(PATHS)
+        live['pathMatchers'][0]['pathRules'].append({'paths': sorted(DISPLAY_PATHS), 'service': INCUMBENT})
+        original = deepcopy(live)
+        with self.assertRaisesRegex(ValueError, 'separate Listen display route'):
+            plan(live, INCUMBENT, 0, 10)
+        self.assertEqual(live, original)
 
     def test_plan_refuses_drift_and_skipped_stages(self):
         live = snapshot()

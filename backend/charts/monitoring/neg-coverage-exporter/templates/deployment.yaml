@@ -1,23 +1,26 @@
+{{- $root := . }}
+{{- range $slot, $settings := .Values.slots }}
+{{- $suffix := ternary "" "-slot-b" (eq $slot "a") }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: neg-coverage-exporter
+  name: neg-coverage-exporter{{ $suffix }}
   labels:
     app.kubernetes.io/name: neg-coverage-exporter
-    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
 spec:
   replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: neg-coverage-exporter
-      app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+      app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
   template:
     metadata:
       labels:
         app.kubernetes.io/name: neg-coverage-exporter
-        app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+        app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
     spec:
-      serviceAccountName: {{ .Values.serviceAccount.name }}
+      serviceAccountName: {{ $root.Values.serviceAccount.name }}
       automountServiceAccountToken: true
       terminationGracePeriodSeconds: 10
       securityContext:
@@ -27,29 +30,31 @@ spec:
           type: RuntimeDefault
       containers:
         - name: exporter
-          image: "{{ required "image.repository is required" .Values.image.repository }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ else }}:{{ required "image.tag is required" .Values.image.tag }}{{ end }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          command: [python, -B, -u, scripts/neg_coverage_exporter.py]
+          image: "{{ required "image.repository is required" $root.Values.image.repository }}{{ if $root.Values.image.digest }}@{{ $root.Values.image.digest }}{{ else }}:{{ required "image.tag is required" $root.Values.image.tag }}{{ end }}"
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          command: [python, -B, -u, -m, scripts.neg_coverage_exporter]
           env:
             - name: PORT
-              value: {{ .Values.port | quote }}
+              value: {{ $root.Values.port | quote }}
             - name: NEG_COVERAGE_PROJECT
-              value: {{ .Values.project | quote }}
+              value: {{ $root.Values.project | quote }}
             - name: NEG_COVERAGE_BACKEND_SERVICE
-              value: {{ .Values.backendService | quote }}
+              value: {{ $settings.backendService | quote }}
             - name: NEG_COVERAGE_NEG_NAME
-              value: {{ .Values.negName | quote }}
+              value: {{ $settings.negName | quote }}
             - name: NEG_COVERAGE_K8S_NAMESPACE
-              value: {{ .Values.backendNamespace | quote }}
+              value: {{ $root.Values.backendNamespace | quote }}
             - name: NEG_COVERAGE_POD_SELECTOR
-              value: {{ .Values.podSelector | quote }}
+              value: {{ $settings.podSelector | quote }}
+            - name: NEG_COVERAGE_ROUTE_AWARE
+              value: "true"
             - name: NEG_COVERAGE_ZONES
-              value: {{ .Values.zones | quote }}
+              value: {{ $root.Values.zones | quote }}
             - name: NEG_COVERAGE_INTERVAL_SECONDS
-              value: {{ .Values.intervalSeconds | quote }}
+              value: {{ $root.Values.intervalSeconds | quote }}
           ports:
             - name: metrics
-              containerPort: {{ .Values.port }}
+              containerPort: {{ $root.Values.port }}
               protocol: TCP
           readinessProbe:
             httpGet:
@@ -64,7 +69,7 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 3
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- toYaml $root.Values.resources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -74,17 +79,20 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: neg-coverage-exporter
+  name: neg-coverage-exporter{{ $suffix }}
   labels:
     app.kubernetes.io/name: neg-coverage-exporter
     app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+    listen_slot: {{ $slot | quote }}
 spec:
   type: ClusterIP
   selector:
     app.kubernetes.io/name: neg-coverage-exporter
-    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter
+    app.kubernetes.io/instance: prod-omi-neg-coverage-exporter{{ $suffix }}
   ports:
     - name: metrics
-      port: {{ .Values.port }}
+      port: {{ $root.Values.port }}
       targetPort: metrics
       protocol: TCP
+---
+{{- end }}

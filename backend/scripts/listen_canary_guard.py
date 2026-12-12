@@ -20,16 +20,28 @@ from typing import Literal
 STT_ALPHA = 0.01
 STT_MAX_GAP = 0.10
 Z_99 = NormalDist().inv_cdf(1 - STT_ALPHA)
-MIN_PROMOTION_OBSERVATIONS = 1_000
 CLOSE_SECONDS = 5 * 60
 MIN_CLOSES = 25
 CLOSE_RATE_MULTIPLIER = 3
 
 
 @dataclass(frozen=True)
+class PromotionPolicy:
+    minimum_per_arm: int
+    margin: float
+
+
+# Provisional until Release calibrates each stage from SCA-6630 evidence.
+STREAM_ERRORS = PromotionPolicy(1_000, 0.005)
+RECONNECTS = PromotionPolicy(1_000, 0.01)
+
+
+@dataclass(frozen=True)
 class Stage:
     share: int
     bake_seconds: int
+    stream_errors: PromotionPolicy = STREAM_ERRORS
+    reconnects: PromotionPolicy = RECONNECTS
 
 
 STAGES = (
@@ -241,32 +253,28 @@ def close_report(candidate: SocketCloses, incumbent: SocketCloses) -> dict | Non
     }
 
 
-def promotion_report(candidate: Arm, incumbent: Arm, stt: dict) -> dict:
+def promotion_report(stage: Stage, candidate: Arm, incumbent: Arm) -> dict:
     signals = (
-        ('stream_errors', candidate.stream_errors, incumbent.stream_errors, 0.005),
-        ('reconnects', candidate.reconnects, incumbent.reconnects, 0.01),
-        ('stt', candidate.stt, incumbent.stt, 0.005),
+        ('stream_errors', candidate.stream_errors, incumbent.stream_errors, stage.stream_errors),
+        ('reconnects', candidate.reconnects, incumbent.reconnects, stage.reconnects),
     )
     report = {}
-    for name, candidate_counts, incumbent_counts, margin in signals:
+    for name, candidate_counts, incumbent_counts, policy in signals:
         upper = None
         if (
             candidate_counts is not None
             and incumbent_counts is not None
-            and min(candidate_counts.total, incumbent_counts.total) >= MIN_PROMOTION_OBSERVATIONS
+            and min(candidate_counts.total, incumbent_counts.total) >= policy.minimum_per_arm
         ):
-            if name == 'stt':
-                upper = stt['upper_99']
-            else:
-                _, upper = difference_bounds(
-                    candidate_counts.rate, candidate_counts.total, incumbent_counts.rate, incumbent_counts.total
-                )
+            _, upper = difference_bounds(
+                candidate_counts.rate, candidate_counts.total, incumbent_counts.rate, incumbent_counts.total
+            )
         report[name] = {
             'candidate': asdict(candidate_counts) if candidate_counts is not None else None,
             'incumbent': asdict(incumbent_counts) if incumbent_counts is not None else None,
-            'minimum_per_arm': MIN_PROMOTION_OBSERVATIONS,
+            'minimum_per_arm': policy.minimum_per_arm,
             'upper_99': upper,
-            'margin': margin,
+            'margin': policy.margin,
         }
     return report
 
@@ -291,11 +299,11 @@ def evaluate(evidence: Evidence) -> Verdict:
         return Verdict('TRIP', 'gross STT regression', stt, closes)
     if close_ready and candidate.closes.per_socket_hour > CLOSE_RATE_MULTIPLIER * incumbent.closes.per_socket_hour:
         return Verdict('TRIP', 'socket-close ceiling exceeded', stt, closes)
-    if stt is None or floor is None or not close_ready:
+    if not stt_trip_ready or not close_ready:
         return Verdict('HOLD', 'insufficient eligible observations', stt, closes)
     if evidence.stt_window.seconds < stage.bake_seconds:
         return Verdict('HOLD', 'minimum bake has not elapsed', stt, closes)
-    promotion = promotion_report(candidate, incumbent, stt)
+    promotion = promotion_report(stage, candidate, incumbent)
     if any(signal['upper_99'] is None for signal in promotion.values()):
         return Verdict('HOLD', 'insufficient eligible observations for promotion', stt, closes, promotion)
     if any(signal['upper_99'] > signal['margin'] for signal in promotion.values()):

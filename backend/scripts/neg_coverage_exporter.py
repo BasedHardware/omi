@@ -22,6 +22,7 @@ POD_SELECTOR = "app.kubernetes.io/instance=prod-omi-backend-listen"
 KUBE_SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 COMPUTE_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 STAGES = (
+    "route",
     "backend_service",
     "zone_config",
     "attached_endpoints",
@@ -139,6 +140,9 @@ class ComputeRestReader:
         return self._json(
             "GET", f"/projects/{quote(self._project, safe='')}/global/backendServices/{quote(name, safe='')}"
         )
+
+    def get_listen_route(self) -> Mapping[str, Any]:
+        return self._json("GET", f"/projects/{quote(self._project, safe='')}/global/urlMaps/custom-domains-49a4")
 
     def get_zonal_neg(self, zone: str, name: str) -> Mapping[str, Any]:
         return self._json(
@@ -340,6 +344,9 @@ class CoverageCollector:
 class CoverageMetrics:
     def __init__(self) -> None:
         self.registry = CollectorRegistry()
+        self.routed = Gauge(
+            "omi_listen_lb_routed", "Whether this Listen slot receives new traffic", registry=self.registry
+        )
         self.ready_pods = Gauge(
             "omi_listen_lb_ready_pods", "Ready backend-listen pods by zone", ("zone",), registry=self.registry
         )
@@ -394,8 +401,10 @@ def run_exporter() -> None:
     interval = max(5, int(os.environ.get("NEG_COVERAGE_INTERVAL_SECONDS", "60")))
     port = int(os.environ.get("PORT", "8080"))
 
+    route_aware = os.environ.get("NEG_COVERAGE_ROUTE_AWARE") == "true"
+    compute = ComputeRestReader(project)
     collector = CoverageCollector(
-        ComputeRestReader(project),
+        compute,
         KubernetesRestReader(namespace, selector),
         project,
         zones,
@@ -409,7 +418,9 @@ def run_exporter() -> None:
     while True:
         next_run += interval
         try:
-            values = collector.collect()
+            active = not route_aware or routed_backend(compute.get_listen_route(), backend_name)
+            metrics.routed.set(active)
+            values = collector.collect() if active else {zone: ZoneCoverage(0, 0, 0, 0) for zone in zones}
             metrics.update(values, time.time())
         except CollectionError as exc:
             metrics.errors.labels(stage=exc.stage).inc()
@@ -418,6 +429,33 @@ def run_exporter() -> None:
             metrics.errors.labels(stage="unexpected").inc()
             LOG.warning("coverage collection failed at stage=unexpected error_type=%s", type(exc).__name__)
         time.sleep(max(0, next_run - time.monotonic()))
+
+
+def routed_backend(snapshot, backend_name):
+    from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, listen_rule
+
+    try:
+        rule = listen_rule(snapshot, snapshot["pathMatchers"])
+        weighted = rule.get("routeAction", {}).get("weightedBackendServices")
+        if weighted is None:
+            weights = {rule["service"]: 100}
+        else:
+            if "service" in rule or len(weighted) != 2:
+                raise ValueError("unexpected weighted Listen route")
+            weights = {row["backendService"]: row["weight"] for row in weighted}
+            if set(weights) != {INCUMBENT, SECOND_SLOT}:
+                raise ValueError("unexpected weighted Listen slots")
+        if (
+            any(
+                key not in (INCUMBENT, SECOND_SLOT) or type(value) is not int or value < 0
+                for key, value in weights.items()
+            )
+            or sum(weights.values()) != 100
+        ):
+            raise ValueError("unexpected Listen route weights")
+        return any(url.rsplit("/", 1)[1] == backend_name and share > 0 for url, share in weights.items())
+    except (KeyError, TypeError, ValueError):
+        raise CollectionError("route") from None
 
 
 if __name__ == "__main__":

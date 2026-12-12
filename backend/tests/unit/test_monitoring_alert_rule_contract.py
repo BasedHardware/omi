@@ -461,22 +461,21 @@ def test_backend_listen_neg_zone_coverage_and_socket_skew_alerts():
 
     missing_zone = split["omi-listen-neg-zone-no-traffic"]
     missing_expr = missing_zone["data"][0]["model"]["expr"]
-    assert "kube_pod_status_ready" in missing_expr
-    assert 'condition="true"' in missing_expr
-    assert "kube_pod_info" in missing_expr
-    assert 'kube_node_info{job="kube-state-metrics"}' in missing_expr
-    assert '"provider_id"' in missing_expr
+    assert "sum by (zone, listen_slot) (omi_listen_lb_ready_pods)" in missing_expr
     assert 'backend_scope' in missing_expr
     assert 'backend_name="prod-backend-listen-neg"' in missing_expr
+    assert 'backend_name="prod-backend-listen-slot-b-neg"' in missing_expr
     assert 'avg_over_time(avg without (instance)' in missing_expr
     assert 'rate(stackdriver_' not in missing_expr
-    assert "unless on (zone)" in missing_expr
+    assert "unless on (zone, listen_slot)" in missing_expr
+    assert "and on (listen_slot) (omi_listen_lb_routed == 1)" in missing_expr
     assert missing_zone["noDataState"] == "Alerting"
     assert missing_zone["labels"]["severity"] == "critical"
 
     skew = split["omi-listen-websocket-zone-skew"]
     skew_expr = skew["data"][0]["model"]["expr"]
     assert "backend_listen_active_ws_connections" in skew_expr
+    assert 'pod=~"prod-omi-backend-listen(-slot-b)?-[a-f0-9]+-[a-z0-9]+"' in skew_expr
     assert "< bool on () group_left()" in skew_expr
     assert "0.5" in skew_expr
     assert "> 100" in skew_expr
@@ -525,9 +524,11 @@ def test_backend_listen_neg_endpoint_coverage_exporter_alerts():
     stale_expr = stale["data"][0]["model"]["expr"]
     assert stale["for"] == "10m"
     assert stale["labels"]["severity"] == "warning"
-    assert "omi_listen_lb_exporter_last_success_timestamp_seconds" in stale_expr
-    assert "> bool 300" in stale_expr
-    assert "absent(" in stale_expr
+    metric = "omi_listen_lb_exporter_last_success_timestamp_seconds"
+    assert f"time() - min({metric}) > 300" in stale_expr
+    assert f"count({metric}) < 2" in stale_expr
+    assert f"absent({metric})" in stale_expr
+    assert "or on () vector(0)" in stale_expr
     assert stale["noDataState"] == "Alerting"
 
 
@@ -1323,6 +1324,7 @@ EXTERNAL_ALERT_METRICS = {
     "up": "Prometheus builtin target health",
     "scrape_samples_scraped": "Prometheus builtin per-scrape sample count",
     # kube-state-metrics
+    "kube_deployment_spec_replicas": "kube-state-metrics",
     "kube_deployment_status_replicas": "kube-state-metrics",
     "kube_deployment_status_replicas_ready": "kube-state-metrics",
     "kube_endpoint_address": "kube-state-metrics",

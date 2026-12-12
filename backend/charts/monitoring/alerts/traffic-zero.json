@@ -149,7 +149,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(kube_deployment_status_replicas_ready{deployment=\"prod-omi-backend-listen\", namespace=\"prod-omi-backend\"}) or vector(0)",
+          "expr": "((max by (deployment) (kube_deployment_status_replicas_ready{deployment=~\"prod-omi-backend-listen(-slot-b)?\", namespace=\"prod-omi-backend\"}) or (0 * max by (deployment) (kube_deployment_spec_replicas{deployment=~\"prod-omi-backend-listen(-slot-b)?\", namespace=\"prod-omi-backend\"}))) < bool 1) * (max by (deployment) (kube_deployment_spec_replicas{deployment=~\"prod-omi-backend-listen(-slot-b)?\", namespace=\"prod-omi-backend\"}) > bool 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -190,9 +190,9 @@
             {
               "evaluator": {
                 "params": [
-                  1
+                  0
                 ],
-                "type": "lt"
+                "type": "gt"
               },
               "operator": {
                 "type": "and"
@@ -228,8 +228,8 @@
     "annotations": {
       "__dashboardUid__": "6d3d0897-c5a8-4f7b-b034-a3718c52a63b",
       "__panelId__": "21",
-      "summary": "Backend-listen has zero ready pods — all replicas are down or failing health checks",
-      "threshold": "< 1 ready pod",
+      "summary": "A Backend-listen deployment has desired replicas but no ready pods",
+      "threshold": "Desired replicas > 0 and ready replicas < 1 per deployment",
       "user_impact": "Users may be unable to complete this Omi interaction or may experience degraded results.",
       "scope": "The Omi live transcription production service path.",
       "verification": "Verify the condition in the linked Grafana panel and correlate it with production traffic before intervention.",

@@ -24,6 +24,14 @@ import yaml
 
 NS = 'prod-omi-backend'
 TARGET = 'prod-omi-backend-listen'
+SLOT_A = TARGET
+SLOT_B = TARGET + '-slot-b'
+SLOT_B_OVERLAY = 'backend/deploy/listen-canary-slot-b.values.yaml'
+BACKEND_PREFIX = 'https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/'
+ROUTE_TARGETS = {
+    BACKEND_PREFIX + 'custom-domains-api-omi-me-backend-listen-49a4-be': SLOT_A,
+    BACKEND_PREFIX + 'custom-domains-api-omi-me-backend-listen-slot-b-49a4-be': SLOT_B,
+}
 WORKFLOW = '.github/workflows/gcp_backend_listen_helm.yml'
 SHA = re.compile(r'[0-9a-f]{40}')
 HASH = re.compile(r'[0-9a-f]{64}')
@@ -104,7 +112,14 @@ def documents(data):
     return indexed
 
 
-def helm_args(chart, values, image, project, runtime_project, overrides, environment='prod'):
+def slot_values(root, target):
+    if target == SLOT_B:
+        return ['-f', str(Path(root) / SLOT_B_OVERLAY),
+                '--set', 'autoscaling.enabled=true']
+    return []
+
+
+def helm_args(chart, values, image, project, runtime_project, overrides, environment='prod', target=None):
     """The deploy and evidence paths MUST consume this identical ordered argv."""
     require(environment in {'prod', 'dev'} and all(re.fullmatch('[a-z][a-z0-9-]+', v)
                                                   for v in (project, runtime_project)), 'project_binding')
@@ -113,11 +128,16 @@ def helm_args(chart, values, image, project, runtime_project, overrides, environ
     # Overrides are produced by the existing named env/privateEnv validator.
     require(len(overrides) % 2 == 0 and all(overrides[i] in {'--set-string', '-f'}
                                         for i in range(0, len(overrides), 2)), 'argv_invalid')
-    namespace, target = f'{environment}-omi-backend', f'{environment}-omi-backend-listen'
+    namespace = f'{environment}-omi-backend'
+    target = target or f'{environment}-omi-backend-listen'
+    require(target == f'{environment}-omi-backend-listen' or (environment == 'prod' and target == SLOT_B),
+            'overlay_target')
     pin = f'image.digest={image}' if image.startswith('sha256:') else f'image.tag={image}'
+    slot_args = slot_values(Path(chart).parents[2], target) if target == SLOT_B else []
     return ['helm', '-n', namespace, 'upgrade', '--install', target, str(chart), '-f', str(values),
             '--set', f'image.repository=gcr.io/{project}/backend', '--set', f'gcpProjectId={project}',
-            '--set', f'runtimeGcpProjectId={runtime_project}', '--set-string', pin, *overrides]
+            '--set', f'runtimeGcpProjectId={runtime_project}', '--set-string', pin,
+            *slot_args, *overrides]
 
 
 def image_pin(reference, project):
@@ -137,7 +157,7 @@ class Reader:
 
     def run(self, args):
         self.calls += 1
-        require(self.calls <= 32 and self.clock() < self.deadline, 'read_bound')
+        require(self.calls <= 34 and self.clock() < self.deadline, 'read_bound')
         # Private files, not PIPE/communicate: a producer cannot fill memory or log output.
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             p = subprocess.Popen(args, stdout=out, stderr=err, start_new_session=True)
@@ -202,6 +222,29 @@ class Reader:
                 result[key] = doc
         require(result.keys() == set(keys), 'reference_live_document_missing')
         return result
+
+
+def active_target(reader):
+    journal = reader.run(
+        ['kubectl', '-n', NS, 'get', 'configmap', 'listen-weighted-rollout', '--ignore-not-found', '-o', 'name'])
+    require(not journal.strip(), 'unfinished_weighted_rollout')
+    snapshot = json_read(reader.run(['gcloud', 'compute', 'url-maps', 'describe', 'custom-domains-49a4',
+                                     '--global', '--project=based-hardware', '--format=json']))
+    require(snapshot.get('name') == 'custom-domains-49a4' and snapshot.get('fingerprint'), 'listen_route')
+    hosts = [row for row in snapshot['hostRules'] if 'api.omi.me' in row['hosts']]
+    require(len(hosts) == 1 and hosts[0]['hosts'] == ['api.omi.me'], 'listen_route')
+    matchers = [row for row in snapshot['pathMatchers'] if row['name'] == hosts[0]['pathMatcher']]
+    require(len(matchers) == 1 and not matchers[0].get('routeRules'), 'listen_route')
+    paths = {'/v3/listen', '/v4/listen', '/v4/web/listen'}
+    rules = [row for row in matchers[0]['pathRules'] if paths.intersection(row['paths'])]
+    # Keep these in sync with PATHS and RULE_PATHS in backend/scripts/listen_canary_routes.py.
+    reviewed_paths = paths | {'/v4/live-words'}
+    require(len(rules) == 1 and paths <= set(rules[0]['paths']) <= reviewed_paths
+            and len(rules[0]['paths']) == len(set(rules[0]['paths']))
+            and not rules[0].get('urlRedirect')
+            and 'weightedBackendServices' not in rules[0].get('routeAction', {})
+            and rules[0].get('service') in ROUTE_TARGETS, 'listen_route')
+    return ROUTE_TARGETS[rules[0]['service']]
 
 
 def version(doc):
@@ -518,7 +561,8 @@ ORDINARY_PROOF = {'path', 'before', 'after', 'before_manifest_sha256', 'after_ma
 
 def image_only_intent(environ):
     intent = json_read(environ['IMAGE_ONLY_PROOF'].encode())
-    require(isinstance(intent, dict) and set(intent) in (ATTESTED_INTENT, ORDINARY_INTENT)
+    require(isinstance(intent, dict) and set(intent) - {'target'} in (ATTESTED_INTENT, ORDINARY_INTENT)
+            and intent.get('target', SLOT_A) == TARGET
             and type(intent['revision']) is int and intent['revision'] > 0
             and intent['control_sha'] == environ['GITHUB_SHA']
             and intent['operation'] in {'deploy', 'rollback'}, 'image_only_proof')
@@ -697,7 +741,8 @@ def reference_scope(request):
 
 
 # The caller cannot read Helm release state, so it binds the current revision, not a number.
-OBSERVED_HELM_ARGS = ['helm', '-n', NS, 'get', 'manifest', TARGET]
+def observed_helm_args():
+    return ['helm', '-n', NS, 'get', 'manifest', TARGET]
 
 
 def baseline_helm_args(root, reference):
@@ -707,7 +752,7 @@ def baseline_helm_args(root, reference):
     return ['helm', 'template', TARGET, str(chart), '-n', NS,
             '-f', str(chart / 'prod_omi_backend_listen_values.yaml'),
             '--set', f'image.repository={repository}', '--set', 'gcpProjectId=based-hardware',
-            '--set', 'runtimeGcpProjectId=based-hardware', '--set-string', f'{pin}={image}']
+            '--set', 'runtimeGcpProjectId=based-hardware', '--set-string', f'{pin}={image}', *slot_values(root, TARGET)]
 
 
 def quantity(value):
@@ -977,9 +1022,12 @@ def bindings(root, reader):
     raw = (scripts / 'listen_runtime_manifest.json').read_bytes()
     observed = listen_runtime.running(raw, runtime_root)
     require(Path(helm).resolve() == runtime_root / 'helm/linux-amd64/helm', 'runtime_helm_path')
+    values = (root / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml').read_bytes()
+    if TARGET == SLOT_B:
+        values += b'\0' + (root / SLOT_B_OVERLAY).read_bytes()
     return {
         'chart_tree': reader.run(['git', '-C', str(root), 'rev-parse', 'HEAD:backend/charts/backend-listen']).decode().strip(),
-        'values_sha256': sha((root / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml').read_bytes()),
+        'values_sha256': sha(values),
         'producer_sha256': sha(Path(__file__).read_bytes()),
         'env_helper_sha256': sha((scripts / 'listen_helm_env_overrides.py').read_bytes()),
         'workflow_sha256': sha((scripts.parent / 'workflows/gcp_backend_listen_helm.yml').read_bytes()),
@@ -1080,8 +1128,8 @@ def produce(request, reader, environ, root, private_file, overrides, now):
         require(request['image'] == 'gcr.io/based-hardware/backend@' + image_digest, 'image_digest_mismatch')
     overlay = {'state': request['overlay_state'], 'updatedAt': request['overlay_updated_at'], 'sha256': sha(raw)}
     if 'image_only_from' in request or attestation is not None:
-        reference_args = (OBSERVED_HELM_ARGS if observed_revision(request) else
-                          [*OBSERVED_HELM_ARGS, '--revision', str(reference_revision)])
+        reference_args = (observed_helm_args() if observed_revision(request) else
+                          [*observed_helm_args(), '--revision', str(reference_revision)])
         require(request['helm_args'] == reference_args and not overrides, 'request_argv_mismatch')
         if observed_revision(request):
             reference_revision = release_revision(reader)
@@ -1120,7 +1168,7 @@ def produce(request, reader, environ, root, private_file, overrides, now):
         return receipt
     args = helm_args(root / 'backend/charts/backend-listen',
                      root / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml',
-                     request['image_tag'], 'based-hardware', 'based-hardware', overrides)
+                     request['image_tag'], 'based-hardware', 'based-hardware', overrides, target=TARGET)
     canonical_args = [str(x).replace(str(private_file), '<private-overlay>').replace(str(root), '<candidate>')
                       for x in args]
     require(canonical_args == request['helm_args'], 'request_argv_mismatch')
@@ -1183,6 +1231,7 @@ def produce(request, reader, environ, root, private_file, overrides, now):
 
 
 def main():
+    global TARGET
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('mode', choices=['argv', 'produce', 'job', 'apply-image-only', 'verify-image-only'])
     p.add_argument('--root', type=Path, default=Path('.'))
@@ -1195,6 +1244,7 @@ def main():
     p.add_argument('--project', default='based-hardware')
     p.add_argument('--runtime-project', default='based-hardware')
     p.add_argument('--environment', default='prod')
+    p.add_argument('--release')
     a = p.parse_args()
     def interrupted(_signum, _frame):
         raise Refused('interrupted')
@@ -1204,11 +1254,15 @@ def main():
     if a.mode != 'argv':
         signal.alarm(120)
     try:
+        reader = None
+        if a.mode != 'argv':
+            reader = Reader()
+            TARGET = active_target(reader)
         if a.mode == 'apply-image-only':
-            print(canonical(apply_image_only(Reader(), os.environ)).decode())
+            print(canonical(apply_image_only(reader, os.environ)).decode())
             return 0
         if a.mode == 'verify-image-only':
-            print(canonical(verify_image_only(Reader(), os.environ)).decode())
+            print(canonical(verify_image_only(reader, os.environ)).decode())
             return 0
         require(a.output is not None, 'output_required')
         if a.image_reference is not None:
@@ -1244,14 +1298,14 @@ def main():
                     overrides = resolve_env_override_argv(values, named)
                 if private_file.stat().st_size:
                     overrides += ['-f', str(private_file)]
-                result = produce(request, Reader(), os.environ, a.root.resolve(), private_file, overrides, int(time.time()))
+                result = produce(request, reader, os.environ, a.root.resolve(), private_file, overrides, int(time.time()))
             data = canonical(result).decode() + '\n'
         elif a.mode == 'argv':
             data = '\n'.join(helm_args(a.root / 'backend/charts/backend-listen',
                                       a.root / f'backend/charts/backend-listen/{a.environment}_omi_backend_listen_values.yaml',
-                                      a.image_tag, a.project, a.runtime_project, overrides, a.environment)) + '\n'
+                                      a.image_tag, a.project, a.runtime_project, overrides, a.environment, a.release)) + '\n'
         else:
-            result = produce(json_read(a.request.read_bytes()), Reader(), os.environ, a.root.resolve(),
+            result = produce(json_read(a.request.read_bytes()), reader, os.environ, a.root.resolve(),
                              a.private_file, overrides, int(time.time()))
             data = canonical(result).decode() + '\n'
         fd = os.open(a.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

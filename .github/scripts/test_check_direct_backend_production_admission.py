@@ -332,6 +332,7 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
             (step, step.replace("        shell: bash", "        continue-on-error: true\n        shell: bash")),
             (step, step.replace(' || "$CONTROL_SHA" != "$(git rev-parse HEAD)"', "")),
             (step, step.replace('"$CONTROL_SHA" != "$GITHUB_SHA" || ', "")),
+            (step, step.replace('"$DEPLOY_MODE" != weighted', '"$DEPLOY_MODE" != rollback')),
             (step, "name: Authenticate before guard\n        run: true\n      - " + step),
         )
         for old, new in mutations:

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import subprocess
 
 import pytest
@@ -18,6 +18,46 @@ sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location('listen_overlay_evidence', SCRIPTS / 'listen_overlay_evidence.py')
 evidence = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence)
+
+
+def test_evidence_resolves_the_live_slot_and_refuses_an_unfinished_rollout():
+    service = next(url for url, target in evidence.ROUTE_TARGETS.items() if target == evidence.SLOT_B)
+    from scripts.listen_canary_routes import RULE_PATHS
+
+    rule = {'paths': sorted(RULE_PATHS), 'service': service}
+    route = {
+        'name': 'custom-domains-49a4',
+        'fingerprint': 'test',
+        'hostRules': [{'hosts': ['api.omi.me'], 'pathMatcher': 'api'}],
+        'pathMatchers': [{'name': 'api', 'pathRules': [rule]}],
+    }
+    reader = Mock()
+    reader.run.side_effect = [b'', json.dumps(route).encode()]
+    assert evidence.active_target(reader) == evidence.SLOT_B
+    rule['routeAction'] = {'weightedBackendServices': []}
+    reader.run.side_effect = [b'', json.dumps(route).encode()]
+    with pytest.raises(evidence.Refused, match='listen_route'):
+        evidence.active_target(reader)
+    reader.run.side_effect = [b'configmap/listen-weighted-rollout']
+    with pytest.raises(evidence.Refused, match='unfinished_weighted_rollout'):
+        evidence.active_target(reader)
+
+
+def test_slot_b_deploy_argv_uses_the_slot_overlay_before_private_overrides():
+    chart = ROOT / 'backend/charts/backend-listen'
+    values = chart / 'prod_omi_backend_listen_values.yaml'
+    args = evidence.helm_args(
+        chart, values, 'a' * 7, 'based-hardware', 'based-hardware', ['-f', '<private>'], target=evidence.SLOT_B
+    )
+    assert args[5] == evidence.SLOT_B
+    assert args[-6:] == [
+        '-f',
+        str(ROOT / 'backend/deploy/listen-canary-slot-b.values.yaml'),
+        '--set',
+        'autoscaling.enabled=true',
+        '-f',
+        '<private>',
+    ]
 
 
 def deployment(secret='kept-private', *, resource_version='10'):
@@ -1018,7 +1058,7 @@ def test_ordinary_image_only_request_needs_no_pinned_revision():
         'dispatch_inputs': dict(evidence.DISPATCH_DEFAULTS, expected_sha='b' * 40, image_tag='b' * 7),
         'image': 'gcr.io/based-hardware/backend@sha256:' + 'e' * 64,
         'image_tag': 'b' * 7,
-        'helm_args': list(evidence.OBSERVED_HELM_ARGS),
+        'helm_args': evidence.observed_helm_args(),
         'overlay_updated_at': '',
         'overlay_state': 'references',
         'release_actor': 'release-owner',

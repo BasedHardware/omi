@@ -15,11 +15,27 @@ from scripts.neg_coverage_exporter import (
     ZoneCoverage,
     compare_coverage,
     configured_zones,
+    routed_backend,
 )
+from scripts.listen_canary_routes import INCUMBENT, SECOND_SLOT, plan
+from tests.unit.test_listen_canary_routes import snapshot
 
 PROJECT = "based-hardware"
 BACKEND = "custom-domains-api-omi-me-backend-listen-49a4-be"
 NEG = "prod-backend-listen-neg"
+
+
+def test_exporter_identifies_only_slots_receiving_upgrades():
+    route = snapshot()
+    slot_b = SECOND_SLOT.rsplit('/', 1)[1]
+    assert routed_backend(route, BACKEND)
+    assert not routed_backend(route, slot_b)
+    route.update(plan(route, INCUMBENT, 0, 10))
+    assert routed_backend(route, BACKEND)
+    assert routed_backend(route, slot_b)
+    route.update(plan(route, SECOND_SLOT, 90, 0))
+    assert not routed_backend(route, BACKEND)
+    assert routed_backend(route, slot_b)
 
 
 class FakeCompute:
@@ -219,8 +235,9 @@ def _render_exporter_image(*image_args: str) -> subprocess.CompletedProcess:
 
 def _exporter_image(result: subprocess.CompletedProcess) -> str:
     deployments = [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc["kind"] == "Deployment"]
-    assert len(deployments) == 1
-    return deployments[0]["spec"]["template"]["spec"]["containers"][0]["image"]
+    assert {obj["metadata"]["name"] for obj in deployments} == {"neg-coverage-exporter", "neg-coverage-exporter-slot-b"}
+    (image,) = {obj["spec"]["template"]["spec"]["containers"][0]["image"] for obj in deployments}
+    return image
 
 
 def test_exporter_chart_pins_the_image_by_digest_and_keeps_the_tag_form():

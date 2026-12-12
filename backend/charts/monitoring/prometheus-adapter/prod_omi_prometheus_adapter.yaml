@@ -26,8 +26,15 @@ rules:
     - name:
         as: "backend_listen_active_ws_connections_per_pod"
       # Unlabeled main pods remain eligible; coordinator canaries use track=canary.
-      seriesQuery: 'backend_listen_active_ws_connections{listen_track!="canary"}'
-      metricsQuery: 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})'
+      seriesQuery: 'backend_listen_active_ws_connections{listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"}'
+      metricsQuery: 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"})'
+      resources:
+        overrides:
+          namespace: { resource: "namespace" }
+    - name:
+        as: "backend_listen_active_ws_connections_per_pod_slot_b"
+      seriesQuery: 'backend_listen_active_ws_connections{pod=~"prod-omi-backend-listen-slot-b-.*"}'
+      metricsQuery: 'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",pod=~"prod-omi-backend-listen-slot-b-.*"})'
       resources:
         overrides:
           namespace: { resource: "namespace" }
@@ -69,6 +76,13 @@ rules:
         as: "backend_listen_requests_per_pod"
       seriesQuery: 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be"}'
       metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)'
+      resources:
+        overrides:
+          namespace: { resource: "namespace" }
+    - name:
+        as: "backend_listen_requests_per_pod_slot_b"
+      seriesQuery: 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"}'
+      metricsQuery: 'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:]) or vector(0)'
       resources:
         overrides:
           namespace: { resource: "namespace" }

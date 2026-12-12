@@ -762,8 +762,43 @@ def _effective_candidate_traffic_percent(percent: Any) -> float | None:
     return float(percent)
 
 
+def preflight_listen_slot_a() -> None:
+    from scripts.listen_canary_routes import INCUMBENT, PROJECT, URL_MAP, active_backend
+
+    route = collect_documents(
+        {
+            'Listen URL map': [
+                'gcloud',
+                'compute',
+                'url-maps',
+                'describe',
+                URL_MAP,
+                '--global',
+                f'--project={PROJECT}',
+                '--format=json',
+            ],
+        }
+    )['Listen URL map']
+    try:
+        active = active_backend(route)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError('production all-targets deploy requires a stable, reviewed Listen route') from exc
+    if active != INCUMBENT:
+        raise ValueError('production all-targets deploy writes Listen slot A while slot B is serving')
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:] == ['--preflight-listen-slot-a']:
+        try:
+            preflight_listen_slot_a()
+        except (RuntimeError, ValueError) as exc:
+            print(f'ERROR: {exc}', file=sys.stderr)
+            return 1
+        return 0
+
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog='Use --preflight-listen-slot-a alone before a production all-targets deploy.'
+    )
     parser.add_argument('--commit-sha', required=True)
     parser.add_argument(
         '--short-sha',
