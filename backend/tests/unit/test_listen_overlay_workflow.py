@@ -98,7 +98,7 @@ EVIDENCE = {
 
 def qualify(doc):
     job = doc['jobs']['helm-upgrade']
-    assert job['if'] == "${{ inputs.mode != 'canary-permissions' }}"
+    assert job['if'] == "${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}"
     assert [s['name'] for s in job['steps']] == EXPECTED
     guard = job['steps'][2]
     assert guard['if'] == "${{ inputs.control_sha != '' }}"
@@ -132,6 +132,10 @@ def qualify(doc):
                 "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
             )
             assert 'needs' not in other and 'outputs' not in other
+        elif name in {'admit-listend-dark', 'apply-listend-dark'}:
+            # SCA-8046: the dark listend jobs run only for their own dispatch modes.
+            assert "github.event_name == 'workflow_dispatch'" in other['if']
+            assert 'listend-dark-' in other['if']
         elif name not in {'helm-upgrade', 'runtime-reconstruction'}:
             assert "inputs.mode == 'deploy'" in other.get('if', '')
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"

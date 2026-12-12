@@ -29,6 +29,7 @@ var policies = map[string]policy{
 	"maintd":       {args: []string{"messaging-cleanup"}, job: true},
 	"batchshadowd": {args: []string{"serve"}},
 	"jobd":         {args: []string{"serve"}},
+	"apiddiff":     {configExits: []int{2}},
 	"batchreplayd": {configExits: []int{2}},
 	"pushd":        {skipStartup: "empty environment and --help both start the shadow server"},
 }
