@@ -71,21 +71,6 @@ func (a action) disabled() string {
 	return "This app was disabled" + when + " because its endpoint stopped responding. Its developer has to re-enable it."
 }
 
-// Rating derives the catalog mean and count, including score-only reviews.
-func Rating(reviews map[string]data) (*float64, int) {
-	if len(reviews) == 0 {
-		return nil, 0
-	}
-	var sum float64
-	for _, r := range reviews {
-		if value, ok := score(r["score"]); ok {
-			sum += value
-		}
-	}
-	mean := sum / float64(len(reviews))
-	return &mean, len(reviews)
-}
-
 func (a action) review(ctx context.Context, c apix.Call) (data, error) {
 	uid, target, text := a.uid, str(a.app, "uid"), str(a.body, "review")
 	switch {

@@ -246,9 +246,37 @@ func toolsChanged(old, d data) bool {
 	if !ok {
 		return false
 	}
-	x, err := json.Marshal(tools)
-	y, other := json.Marshal(old["chat_tools"])
+	x, err := json.Marshal(toolModels(tools))
+	y, other := json.Marshal(toolModels(old["chat_tools"]))
 	return err != nil || other != nil || string(x) != string(y)
+}
+
+// Compare the wire model without changing the fields written by the PATCH.
+func toolModels(v any) []data {
+	tools := list(v)
+	rows := make([]data, len(tools))
+	for i, raw := range tools {
+		tool := obj(raw)
+		row := data{
+			"name": nil, "description": nil, "endpoint": nil, "method": "POST",
+			"parameters": nil, "auth_required": true, "status_message": nil,
+			"is_mcp": false, "transport": "streamable_http",
+		}
+		for key := range row {
+			if value, ok := tool[key]; ok {
+				row[key] = value
+			}
+		}
+		if schema, ok := row["parameters"].(string); ok {
+			var params data
+			if err := json.Unmarshal([]byte(schema), &params); err != nil {
+				params = nil
+			}
+			row["parameters"] = params
+		}
+		rows[i] = row
+	}
+	return rows
 }
 
 func (a action) editClone(ctx context.Context, c apix.Call) error {

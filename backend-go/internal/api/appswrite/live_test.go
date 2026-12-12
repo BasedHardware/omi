@@ -116,7 +116,7 @@ func TestReviews(t *testing.T) {
 	if err := json.Unmarshal([]byte(b.cmd(t, "GET", reviewKey)), &reviews); err != nil {
 		t.Fatal(err)
 	}
-	if mean, n := Rating(reviews); n != 2 || *mean != 1.75 || reviews[alice]["response"] != "Thanks" {
+	if len(reviews) != 2 || reviews[alice]["response"] != "Thanks" {
 		t.Fatal(reviews)
 	}
 	b.number(t, -1, "TTL", reviewKey)
@@ -231,4 +231,24 @@ func TestValidation(t *testing.T) {
 	} {
 		b.send(t, owner, tc.method, tc.path, tc.body, 422)
 	}
+}
+
+func TestMCPToolPublication(t *testing.T) {
+	b := open(t)
+	app := data{"status": "approved", "external_integration": data{"mcp_server_url": "https://example.invalid/mcp"}}
+	b.seed(t, app)
+	check := func(body string, approved bool, status string) {
+		t.Helper()
+		b.send(t, owner, "PATCH", "apps/@", "app_data="+body, 200)
+		if d := b.read(t, ""); d["approved"] != approved || d["status"] != status {
+			t.Errorf("publication after %s: %v", body, d)
+		}
+	}
+	check(`{"chat_tools":[]}`, true, "approved")
+	app["chat_tools"] = []data{{"name": "events", "description": "Read", "endpoint": "/events", "parameters": `{"type":"object","properties":{}}`}}
+	b.seed(t, app)
+	check(`{"description":"Updated"}`, true, "approved")
+	const echo = `{"chat_tools":[{"name":"events","description":"Read","endpoint":"/events","method":"POST","parameters":{"properties":{},"type":"object"}}]}`
+	check(echo, true, "approved")
+	check(strings.Replace(echo, "Read", "Read upcoming", 1), false, "under-review")
 }

@@ -24,13 +24,3 @@ func TestPolicies(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-
-func TestRating(t *testing.T) {
-	if avg, n := Rating(nil); avg != nil || n != 0 {
-		t.Fatal("empty ratings")
-	}
-	avg, n := Rating(map[string]data{"x": {"score": -1.0}, "y": {"score": 99.0}, "z": {"score": "2.5"}})
-	if n != 3 || *avg != 2.5 {
-		t.Fatal(n, *avg)
-	}
-}
