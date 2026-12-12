@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from git_bash import bash_executable, bash_path
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
@@ -249,6 +251,23 @@ RESOLVER_STUB = """dev_harness_python() {{ printf '%s\\n' '{python}'; }}
 dev_harness_canonical_python() {{ printf '%s\\n' '{python}'; }}
 """
 
+# Windows CreateProcess cannot execute the extensionless Python fake on PATH.
+# Intercept only gh in the fixture process so it can never fall through to an
+# installed GitHub CLI. Leave the real verifier and its Git subprocess intact.
+WINDOWS_VERIFIER = """import subprocess, sys
+from pathlib import Path
+from verifier import main
+
+run = subprocess.run
+def fixture_run(argv, **kwargs):
+    if argv[0] == "gh":
+        argv = [sys.executable, str(Path(__file__).with_name("fake_gh.py")), *argv[1:]]
+    return run(argv, **kwargs)
+
+subprocess.run = fixture_run
+sys.exit(main())
+"""
+
 
 class HookTests(unittest.TestCase):
     def setUp(self):
@@ -257,24 +276,37 @@ class HookTests(unittest.TestCase):
         repo = self.work / "repo"
         self.repo = repo
         self.git("init", "-q", str(repo), cwd=self.work)
-        for rel in ("scripts/pre-push", "scripts/pre_push_ci_verified.py", "scripts/pre-push-diff-base", "scripts/changed-files"):
+        self.bash = bash_executable()
+        for rel in ("scripts/pre-push", "scripts/pre-push-diff-base", "scripts/changed-files"):
             target = repo / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO_ROOT / rel, target)
         (repo / "scripts/dev-harness").mkdir()
-        (repo / "scripts/dev-harness/_resolve_python.sh").write_text(RESOLVER_STUB.format(python=sys.executable))
+        python = bash_path(Path(sys.executable), self.bash)
+        (repo / "scripts/dev-harness/_resolve_python.sh").write_text(
+            RESOLVER_STUB.format(python=python), encoding="utf-8", newline="\n"
+        )
         (repo / "scripts/pre_push_ci_prediction.py").write_text(FULL_SUITE_STUB)
+        verifier = REPO_ROOT / "scripts/pre_push_ci_verified.py"
+        entry = repo / "scripts/pre_push_ci_verified.py"
+        self.path = os.environ["PATH"]
+        if os.name == "nt":
+            shutil.copy2(verifier, repo / "scripts/verifier.py")
+            entry.write_text(WINDOWS_VERIFIER, encoding="utf-8")
+            gh = repo / "scripts/fake_gh.py"
+        else:
+            shutil.copy2(verifier, entry)
+            bin_dir = self.work / "bin"
+            bin_dir.mkdir()
+            gh = bin_dir / "gh"
+            self.path = f"{bin_dir}{os.pathsep}{self.path}"
+        gh.write_text(FAKE_GH.format(python=sys.executable), encoding="utf-8", newline="\n")
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "fixture")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.sha = self.git("rev-parse", "HEAD")
         self.tree = self.git("rev-parse", "HEAD^{tree}")
-        bin_dir = self.work / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text(FAKE_GH.format(python=sys.executable))
-        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
-        self.path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
 
     def git(self, *args: str, cwd: Path | None = None) -> str:
         result = subprocess.run(
@@ -307,7 +339,7 @@ class HookTests(unittest.TestCase):
         env = self.clean_env()
         env.update(PATH=self.path, FAKE_GH_MODE=mode, FAKE_GH_SHA=self.sha, FAKE_GH_TREE=self.tree)
         return subprocess.run(
-            ["bash", "scripts/pre-push", "origin", REMOTE],
+            [self.bash, "scripts/pre-push", "origin", REMOTE],
             cwd=self.repo,
             input=f"refs/heads/main {self.sha} refs/heads/main {'0' * 40}\n",
             capture_output=True,
