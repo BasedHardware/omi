@@ -906,6 +906,7 @@ class SelectionTests(unittest.TestCase):
         workflow = (REPO_ROOT / ".github/workflows/repo-checks.yml").read_text(encoding="utf-8")
         metadata_workflow = (REPO_ROOT / ".github/workflows/pr-metadata.yml").read_text(encoding="utf-8")
         metadata_job = metadata_workflow.split("  metadata-preflight:\n", 1)[1]
+        duplicate_job = metadata_workflow.split("  duplicate-pr:\n", 1)[1].split("\n  metadata-preflight:\n", 1)[0]
         hygiene_job = workflow.split("  hygiene:\n", 1)[1].split("\n  formatting:\n", 1)[0]
 
         for event in ("edited", "labeled", "unlabeled"):
@@ -924,11 +925,18 @@ class SelectionTests(unittest.TestCase):
         # SCA-8741: the duplicate-PR verdict is a function of the editable PR
         # body, so it belongs to the lane a body edit re-runs. In Repo Checks it
         # could only be cleared by a manual job re-run, which PR #28188 and
-        # #28291 both needed after declaring ISSUE_PR_SPLIT.
-        self.assertIn("check_issue_pr_duplicates.py", metadata_job)
+        # #28291 both needed after declaring ISSUE_PR_SPLIT. It must also run on
+        # every pushed SHA, or a duplicate could clear itself by pushing.
+        self.assertIn("check_issue_pr_duplicates.py", duplicate_job)
         self.assertNotIn("check_issue_pr_duplicates.py", hygiene_job)
-        for event in ("opened", "ready_for_review"):
+        self.assertIn("github.event.pull_request.draft == false", duplicate_job)
+        for event in ("opened", "synchronize", "reopened", "ready_for_review"):
             self.assertIn(event, metadata_workflow.split("jobs:", 1)[0])
+        # The full-history checkout stays on metadata actions only.
+        self.assertIn(
+            "contains(fromJSON('[\"edited\", \"labeled\", \"unlabeled\"]'), github.event.action)",
+            metadata_workflow.split("  metadata-preflight:\n", 1)[1].split("    steps:", 1)[0],
+        )
         # Repo Checks itself excludes metadata actions at the workflow trigger,
         # so its legacy job-level action guard is inert and cannot rerun here.
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", workflow.split("jobs:", 1)[0])
