@@ -62,6 +62,10 @@ quick: deps
 
 check: vet lint arch test
 
+.PHONY: verify-pr
+verify-pr:
+	./scripts/verify-pr-ready.sh
+
 test-public: build
 	@test -n "$(KIT)" || { echo "set KIT=/path/to/kit" >&2; exit 2; }
 	KIT="$(KIT)" GO="$(GO)" ./scripts/conformance.sh public
