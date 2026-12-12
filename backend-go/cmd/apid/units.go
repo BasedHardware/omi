@@ -3,7 +3,9 @@ package main
 import (
 	"crypto/rand"
 	"log/slog"
+	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
@@ -115,8 +117,10 @@ func (b *batch) memories() (apix.Unit, error) { return memories.Unit(memorystore
 
 func (b *batch) review() (apix.Unit, error) {
 	c := clock.System{}
-	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), true, true)
-	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), true, true)
+	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
+	spaces := strings.EqualFold(os.Getenv("SPACES_SYNC_API_ENABLED"), "true")
+	u := review.Unit(reviewstore.New(b.docs, c, b.secret, nil), enabled, true)
+	changes := review.ChangesUnit(reviewstore.NewChanges(b.docs, c, b.secret, reviewstore.DreamAudience{}), reviewstore.NewSpaces(nil, nil, c), enabled, spaces)
 	u.Routes = append(u.Routes, changes.Routes...)
 	u.Reasons = review.Reasons()
 	return u, nil

@@ -46,3 +46,10 @@ func TestTextNumbersCompareAsBytes(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestCacheControlDifference(t *testing.T) {
+	t.Parallel()
+	if got := Compare(Response{CacheControl: "private"}, Response{}); !slices.Equal(got, []string{"cache_control"}) {
+		t.Fatalf("differences = %v", got)
+	}
+}
