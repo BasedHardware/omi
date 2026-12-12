@@ -160,7 +160,7 @@ func route[Req, Resp any](effect apix.Effect, method, path string, body int64, d
 		Policy: apix.Policy{
 			Effect: effect,
 			Auth:   []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, Deletion: apix.GateEnforced,
-			RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: body,
+			RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: body, JSONBody: body != apix.BodyNone,
 			Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainMemories,
 		},
 		Handle: apix.Typed(decode, serve, func(value Resp) apix.Output { return apix.Output{Body: value} }),

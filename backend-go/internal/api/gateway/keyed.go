@@ -80,7 +80,7 @@ func (u *unit) settle(ctx context.Context, call apix.Call, op Operation, token, 
 		headers[headerAck] = key
 	}
 	u.ports.Observer.Outcome(RouteOperations, done.reason)
-	return apix.Output{Status: done.status, Body: Body(raw), Header: headers}, nil
+	return apix.Output{Reason: done.reason, Status: done.status, Body: Body(raw), Header: headers}, nil
 }
 
 func (u *unit) countLedger(delivery Delivery, attempts int) {
@@ -117,7 +117,7 @@ func (u *unit) keyedLookup(ctx context.Context, call apix.Call, in apix.Input) (
 func (u *unit) replay(route, key string, stored Stored) (apix.Output, error) {
 	u.ports.Observer.Outcome(route, ReasonKeyedReplay)
 	return apix.Output{
-		Status: stored.Status, Body: Body(stored.Body),
+		Reason: ReasonKeyedReplay, Status: stored.Status, Body: Body(stored.Body),
 		Header: map[string]string{headerAck: key, "Cache-Control": "no-store"},
 	}, nil
 }

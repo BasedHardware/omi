@@ -80,7 +80,7 @@ func (s service) mutationRoutes(store Store) []apix.Route {
 func policy(effect apix.Effect, maxBody int64, headers ...string) apix.Policy {
 	return apix.Policy{Effect: effect, Auth: []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, Headers: headers, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems}
+		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Headers: headers, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainActionItems}
 }
 
 func empty(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil }

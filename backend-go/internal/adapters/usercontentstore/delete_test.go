@@ -274,7 +274,7 @@ func TestSliceBDeletesRecheckAccountDeletionMarker(t *testing.T) {
 
 func mountEmulatorSliceB(t *testing.T, b sliceBBench, store *usercontentstore.SliceBStore) *apitest.Kit {
 	t.Helper()
-	kit, err := apitest.Mount(usercontent.SliceBUnit(store, store), apitest.Deps{
+	kit, err := apitest.Mount(usercontent.SliceBUnit(store, store), apitest.Deps{ActivityHook: apitest.IgnoreActivity,
 		Gate: emulatorMarkerReader{b.docs.Store}, Limiter: apitest.Unlimited{},
 	})
 	if err != nil {

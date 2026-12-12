@@ -46,6 +46,8 @@ type Deps struct {
 	// a unit that touches neither Firestore nor Redis.
 	Gate    apix.Gate
 	Limiter apix.Limiter
+	// ActivityHook must be supplied explicitly for units with activity on admission.
+	ActivityHook apix.ActivityHook
 	// Auth adds or replaces authenticators, for a unit with its own mechanism (Developer
 	// API keys, MCP, support).
 	Auth apix.Authenticators
@@ -69,6 +71,9 @@ type OpenGate struct{}
 
 // Status reports no marker.
 func (OpenGate) Status(context.Context, string) (apix.Marker, error) { return apix.Marker{}, nil }
+
+// IgnoreActivity stands in for activity recording in handler tests.
+func IgnoreActivity(context.Context, apix.Activity) {}
 
 // Unlimited is a Limiter for a unit whose test is not about rate limits: every request is
 // the first of its window. A unit's limit is tested with internal/adapters/apiratelimit.
@@ -154,7 +159,8 @@ func Mount(unit apix.Unit, deps Deps) (*Kit, error) {
 		auth[class] = recording{inner: authenticator, watch: watch}
 	}
 	cfg := apix.Config{
-		Timeouts: deps.Timeouts, MaxSeries: deps.MaxSeries, Fences: deps.Fences,
+		ActivityHook: deps.ActivityHook,
+		Timeouts:     deps.Timeouts, MaxSeries: deps.MaxSeries, Fences: deps.Fences,
 		LogSalt: []byte("apitest-log-salt-0123456789abcdef"),
 	}
 	if cfg.Timeouts == nil {

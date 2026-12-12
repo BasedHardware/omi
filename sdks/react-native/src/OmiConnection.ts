@@ -14,6 +14,8 @@ const BATTERY_LEVEL_CHARACTERISTIC_UUID = '00002a19-0000-1000-8000-00805f9b34fb'
 export class OmiConnection {
   private bleManager: BleManager;
   private device: Device | null = null;
+  private stopScan: (() => void) | null = null;
+  private disconnectListener: Subscription | null = null;
   private isConnecting: boolean = false;
   private _connectedDeviceId: string | null = null;
 
@@ -36,10 +38,21 @@ export class OmiConnection {
     onDeviceFound: (device: OmiDevice) => void,
     timeoutMs: number = 10000
   ): () => void {
+    this.stopScan?.();
+    const stop = () => {
+      if (this.stopScan !== stop) return;
+      this.stopScan = null;
+      clearTimeout(timeoutId);
+      this.bleManager.stopDeviceScan();
+    };
+    this.stopScan = stop;
+    const timeoutId = setTimeout(stop, timeoutMs);
+
     this.bleManager.startDeviceScan(
       null,
       null,
       (error: any, device: any) => {
+        if (this.stopScan !== stop) return;
         if (error) {
           console.error('Scan error:', error);
           return;
@@ -54,16 +67,7 @@ export class OmiConnection {
       }
     );
 
-    // Set timeout to stop scanning
-    const timeoutId = setTimeout(() => {
-      this.bleManager.stopDeviceScan();
-    }, timeoutMs);
-
-    // Return function to stop scanning
-    return () => {
-      clearTimeout(timeoutId);
-      this.bleManager.stopDeviceScan();
-    };
+    return stop;
   }
 
   /**
@@ -100,20 +104,16 @@ export class OmiConnection {
       // Discover services and characteristics
       await device.discoverAllServicesAndCharacteristics();
 
+      // Each connection owns a fresh listener, even when BLE reuses the device.
+      const listener = device.onDisconnected(() => {
+        if (this.disconnectListener !== listener) return;
+        this.clearConnection();
+        onConnectionStateChanged?.(deviceId, DeviceConnectionState.DISCONNECTED);
+      });
+      this.disconnectListener?.remove();
+      this.disconnectListener = listener;
       this.device = device;
       this._connectedDeviceId = deviceId;
-
-      // Set up disconnection listener
-      device.onDisconnected((_: any, disconnectedDevice: any) => {
-        this.device = null;
-        this._connectedDeviceId = null;
-        if (onConnectionStateChanged) {
-          onConnectionStateChanged(
-            disconnectedDevice.id,
-            DeviceConnectionState.DISCONNECTED
-          );
-        }
-      });
 
       if (onConnectionStateChanged) {
         onConnectionStateChanged(deviceId, DeviceConnectionState.CONNECTED);
@@ -128,14 +128,22 @@ export class OmiConnection {
     }
   }
 
+  private clearConnection(): void {
+    const listener = this.disconnectListener;
+    this.disconnectListener = null;
+    this.device = null;
+    this._connectedDeviceId = null;
+    listener?.remove();
+  }
+
   /**
    * Disconnect from the currently connected device
    */
   async disconnect(): Promise<void> {
     if (this.device) {
+      const listener = this.disconnectListener;
       await this.device.cancelConnection();
-      this.device = null;
-      this._connectedDeviceId = null;
+      if (this.disconnectListener === listener) this.clearConnection();
     }
   }
 

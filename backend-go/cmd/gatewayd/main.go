@@ -104,12 +104,16 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	if err != nil {
 		return apix.Unit{}, err
 	}
+	credentials := make(map[string]bool, len(cfg.providers.Endpoints))
+	for name, endpoint := range cfg.providers.Endpoints {
+		credentials[name] = endpoint.APIKey != ""
+	}
 	resolver, err := gatewaypolicybridge.Load(func(key string) (string, bool) {
 		if cfg.policyLookup == nil {
 			return "", false
 		}
 		return cfg.policyLookup(key)
-	}, clk, cfg.providers.Endpoints["openai"].APIKey != "")
+	}, clk, credentials)
 	if err != nil {
 		return apix.Unit{}, err
 	}

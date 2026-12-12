@@ -48,7 +48,7 @@ New backend runtime code is written here, in Go. This file is a map. The rules a
 
 | Command | Does |
 | --- | --- |
-| `make check` | vet, lint, structural rules, every test with the race detector. Starts its own Postgres and Firestore emulator; fails if Postgres is missing. |
+| `make check` | vet, lint, structural rules, every test with the race detector. Starts its own Postgres and Firestore emulator; fails if Postgres is missing. `make verify-pr` adds the frozen-migration and Docker COPY source guards first. |
 | `make quick` | The tests that need no database, for a fast loop. Not a substitute. |
 | `make test-public KIT=/path/to/kit` | The conformance kit's public suite against `bin/jobd`. |
 | `make fmt` | Format. |

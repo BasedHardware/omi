@@ -112,7 +112,7 @@ func Invalid(issues ...Issue) *Error {
 }
 
 // BadJSON is FastAPI's response to a body that is not JSON: 422, type json_invalid, located
-// at the byte offset where decoding stopped.
+// at the zero-based character position where decoding stopped.
 func BadJSON(offset int64) *Error {
 	return &Error{Status: 422, Reason: ReasonBadJSON, Detail: []issueWire{{
 		Type: "json_invalid", Loc: []any{"body", offset}, Msg: "JSON decode error", Input: struct{}{},

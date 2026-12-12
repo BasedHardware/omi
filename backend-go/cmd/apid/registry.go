@@ -21,8 +21,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/safehttp"
 )
 
+// Rate limits that allow outages can use Redis when configured without
+// making it a startup or readiness dependency.
+func requiresRedis(name string) bool {
+	switch name {
+	case "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
+		return false
+	default:
+		return true
+	}
+}
+
 func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...string) UnitDescriptor {
-	d := UnitDescriptor{Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
+	d := UnitDescriptor{needsDocs: u.Name != "desktop", needsRedis: requiresRedis(u.Name), Declaration: u, Mode: ModeReadOnly, CacheReads: make(map[RouteKey]bool)}
 	for _, path := range cached {
 		d.CacheReads[RouteKey{"GET", path}] = true
 	}
@@ -37,7 +48,7 @@ func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...stri
 		bindings := make(map[RouteKey]Binding, len(unit.Routes))
 		for i, r := range unit.Routes {
 			declared := u.Routes[i]
-			if r.Method != declared.Method || r.Pattern != declared.Pattern || r.Policy.Effect != declared.Policy.Effect {
+			if r.Method != declared.Method || r.Pattern != declared.Pattern || r.Policy.Effect != declared.Policy.Effect || r.Policy.AuthActivity != declared.Policy.AuthActivity {
 				return nil, errors.New("constructor route or effect changed")
 			}
 			key := RouteKey{r.Method, r.Pattern}

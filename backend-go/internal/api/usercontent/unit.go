@@ -99,8 +99,13 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault, MaxBodyBytes: apix.BodyNone,
 		Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
 	}
+	read := query
+	read.Effect, read.AuthActivity = apix.EffectPureRead, apix.AuthWithActivityHooks
+	people := read
+	people.Effect = apix.EffectReadWithCache
 	body := query
 	body.MaxBodyBytes = 512 << 10
+	body.JSONBody = true
 	usage := body
 	usage.RateLimit = apix.RateLimit{Name: "users:desktop_usage_daily", Subject: apix.SubjectUID, Max: 600, Window: time.Hour, Outage: apix.OutageAllow}
 	chat := query
@@ -117,7 +122,7 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "POST", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(rating("memory_id"), "", func(context.Context, apix.Call, Rating) (any, error) {
 			return statusResponse("ok"), nil
 		})},
-		{Method: "GET", Pattern: root + "/analytics/memory_summary", Policy: query, Handle: route(required("memory_id"), "", func(ctx context.Context, c apix.Call, id string) (any, error) {
+		{Method: "GET", Pattern: root + "/analytics/memory_summary", Policy: read, Handle: route(required("memory_id"), "", func(ctx context.Context, c apix.Call, id string) (any, error) {
 			value, err := s.Ratings.SummaryRating(ctx, c, id)
 			return Record{"has_rating": value != nil && *value != -1, "rating": value}, err
 		})},
@@ -127,9 +132,9 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "POST", Pattern: root + "/desktop-usage/daily", Policy: usage, Handle: route(func(in apix.Input) (Usage, *apix.Error) { return decodeUsage(in, now.Now()) }, "", func(ctx context.Context, c apix.Call, u Usage) (any, error) {
 			return Record{"ok": true}, s.Usage.Usage(ctx, c, u)
 		})},
-		{Method: "GET", Pattern: root + "/daily-summaries", Policy: query, Handle: route(page(false), recap, listRecaps(s.Recaps))},
-		{Method: "GET", Pattern: root + "/daily-summaries/search", Policy: query, Handle: route(page(true), recap, listRecaps(s.Recaps))},
-		{Method: "GET", Pattern: root + "/daily-summaries/{summary_id}", Policy: query, Handle: route(path("summary_id"), recap, record(s.Recaps.Recap))},
+		{Method: "GET", Pattern: root + "/daily-summaries", Policy: read, Handle: route(page(false), recap, listRecaps(s.Recaps))},
+		{Method: "GET", Pattern: root + "/daily-summaries/search", Policy: read, Handle: route(page(true), recap, listRecaps(s.Recaps))},
+		{Method: "GET", Pattern: root + "/daily-summaries/{summary_id}", Policy: read, Handle: route(path("summary_id"), recap, record(s.Recaps.Recap))},
 		{Method: "PATCH", Pattern: root + "/daily-summaries/{summary_id}/visibility", Policy: query, Handle: route(change("summary_id"), recap, func(ctx context.Context, c apix.Call, r edit) (any, error) {
 			if r.value != "shared" && r.value != "private" {
 				return nil, &apix.Error{Status: 400, Reason: "invalid_visibility", Detail: "Invalid visibility value. Must be 'shared' or 'private'"}
@@ -142,10 +147,10 @@ func Unit(s Ports, now clock.Clock) apix.Unit {
 		{Method: "PATCH", Pattern: root + "/ai-profile", Policy: body, Handle: route(profilePatch, "", func(ctx context.Context, c apix.Call, r Record) (any, error) {
 			return profileOutput(s.Profiles.PatchProfile(ctx, c, r))
 		})},
-		{Method: "GET", Pattern: root + "/people", Policy: query, Handle: route(peopleOptions(true), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
+		{Method: "GET", Pattern: root + "/people", Policy: people, Handle: route(peopleOptions(true), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.People(ctx, c, r.options)
 		})},
-		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: query, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
+		{Method: "GET", Pattern: root + "/people/{person_id}", Policy: people, Handle: route(peopleOptions(false), person, func(ctx context.Context, c apix.Call, r personRequest) (any, error) {
 			return s.People.Person(ctx, c, r.id, r.options)
 		})},
 		{Method: "POST", Pattern: root + "/people", Policy: body, Handle: route(personName, person, record(s.People.CreatePerson))},
