@@ -349,6 +349,33 @@ def test_refusals_happen_before_any_charge(monkeypatch, kwargs, expected_amount,
     assert 'modify' not in fake.names() and 'void' not in fake.names() and 'collection' not in fake.names()
 
 
+def test_a_declined_first_charge_after_a_trial_switches_only_when_the_callers_test_admits_it(monkeypatch):
+    trial_first_charge = _sub(trial_end=NOW - 2 * DAY, trial_start=NOW - 367 * DAY)
+    asked = []
+
+    def hook(admit):
+        def allow(sub, invoice, issue):
+            asked.append((sub['id'], invoice['id'], issue.kind))
+            return admit
+
+        return allow
+
+    fake = _Stripe(monkeypatch, sub=trial_first_charge, invoice=_invoice(next_payment_attempt=NOW + DAY))
+    with pytest.raises(ms.Refused) as refused:
+        ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1', hook(False))
+    assert refused.value.reason == 'no_payment_issue'
+    assert not any(call[0] in ('modify', 'void', 'collection') for call in fake.calls)
+
+    updated = ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-2', hook(True))
+    assert updated['status'] == 'active'
+    assert asked == [('sub_1', 'in_yearly', 'trial_charge_declined')] * 2
+
+
+def test_the_hook_is_not_asked_for_a_renewal(monkeypatch):
+    _Stripe(monkeypatch)
+    ms.switch(UID, 'sub_1', NEO_MONTHLY, 1999, 'attempt-1', lambda *args: pytest.fail('a renewal needs no admission'))
+
+
 def test_a_declined_first_charge_after_a_trial_is_never_switched(monkeypatch):
     trial_first_charge = _sub(trial_end=NOW - 2 * DAY, trial_start=NOW - 367 * DAY)
     fake = _Stripe(monkeypatch, sub=trial_first_charge, invoice=_invoice(next_payment_attempt=NOW + DAY))

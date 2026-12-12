@@ -25934,6 +25934,30 @@
         "title": "MobileFeedbackRequest",
         "type": "object"
       },
+      "MonthlyMove": {
+        "description": "The server moved this account's declined yearly plan to monthly (utils/auto_monthly.py).\n\nSent for 30 days after the move so the app can confirm it once. ``amount`` (minor units of\n``currency``) was charged at ``moved_at`` (Unix seconds).",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "moved_at": {
+            "title": "Moved At",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "moved_at"
+        ],
+        "title": "MonthlyMove",
+        "type": "object"
+      },
       "MonthlySwitchRequest": {
         "properties": {
           "expected_amount": {
@@ -27117,6 +27141,16 @@
       "PaymentIssue": {
         "description": "A paid plan whose charge failed and can still be paid.\n\n``renewal_declined``: a renewal charge failed; set while the stored Stripe subscription is\npast_due or unpaid with an open invoice. ``trial_charge_declined``: the first charge after a\nfree trial failed; set only while the subscription is past_due and Stripe still retries that\ninvoice. The fix is a Stripe-hosted page the client opens through\nPOST /v1/payments/customer-portal; this response carries no payment URL.",
         "properties": {
+          "auto_monthly": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentIssueAutoMonthly"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "default": "renewal_declined",
             "enum": [
@@ -27153,6 +27187,68 @@
           "plan"
         ],
         "title": "PaymentIssue",
+        "type": "object"
+      },
+      "PaymentIssueAutoMonthly": {
+        "description": "This account's place in the ``yearly-decline-step-down`` test (utils/auto_monthly.py).\n\n``arm`` is what the app reports as the exposure. The other fields are set together, only in\n``auto_monthly`` and only once a device accepted the advance notice: on or after\n``move_not_before`` (Unix seconds) the server moves the plan to ``monthly_amount`` a month if the\nyearly charge of ``yearly_amount`` still fails. Amounts are minor units of ``currency``.",
+        "properties": {
+          "arm": {
+            "enum": [
+              "control",
+              "auto_monthly"
+            ],
+            "title": "Arm",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "monthly_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Amount"
+          },
+          "move_not_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Move Not Before"
+          },
+          "yearly_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Yearly Amount"
+          }
+        },
+        "required": [
+          "arm"
+        ],
+        "title": "PaymentIssueAutoMonthly",
         "type": "object"
       },
       "PaymentIssueMonthlySwitch": {
@@ -28460,6 +28556,16 @@
           "insights_gained_used": {
             "title": "Insights Gained Used",
             "type": "integer"
+          },
+          "monthly_move": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyMove"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "payment_issue": {
             "anyOf": [
@@ -42333,6 +42439,16 @@
           "insights_gained_used": {
             "title": "Insights Gained Used",
             "type": "integer"
+          },
+          "monthly_move": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonthlyMove"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "payment_issue": {
             "anyOf": [

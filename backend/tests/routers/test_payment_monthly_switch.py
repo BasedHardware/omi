@@ -43,6 +43,7 @@ class _Env:
         self.locks = {}
         self.lock = lock
         self.switch_calls = []
+        self.trial_hooks = []
         stored = Subscription(plan=PlanType.basic, status=SubscriptionStatus.active, stripe_subscription_id=stored_id)
         monkeypatch.setattr(route.users_db, 'get_user_subscription', lambda uid: stored.model_copy())
         monkeypatch.setattr(route.users_db, 'update_user_subscription', lambda uid, data: self.stored.append(data))
@@ -69,8 +70,9 @@ class _Env:
         if self.locks.get(uid) == token:
             del self.locks[uid]
 
-    def run_switch(self, uid, sub_id, price_id, amount, attempt):
+    def run_switch(self, uid, sub_id, price_id, amount, attempt, allow_trial_charge=None):
         self.switch_calls.append((uid, sub_id, price_id, amount))
+        self.trial_hooks.append(allow_trial_charge)
         return self.switch(uid, sub_id, price_id, amount, attempt)
 
     def post(self, body=BODY):
@@ -173,3 +175,43 @@ def test_malformed_request_is_rejected_before_stripe(monkeypatch, body):
 
     assert response.status_code == 422
     assert env.switch_calls == []
+
+
+# --- test yearly-decline-step-down (utils/auto_monthly.py) --------------------------------------
+
+
+def test_outside_the_yearly_decline_test_the_switch_runs_exactly_as_before(monkeypatch):
+    env = _Env(monkeypatch)
+    monkeypatch.setattr(
+        route.auto_monthly.users_db, 'get_onboarding_paywall_test_arms', lambda uid: pytest.fail('no read')
+    )
+    monkeypatch.setattr(route.auto_monthly.store, 'record_moved', lambda *a, **k: pytest.fail('no write'))
+
+    assert env.post().status_code == 200
+    assert env.trial_hooks == [None]  # a declined first charge after a trial stays refused
+
+
+@pytest.mark.parametrize('arm, recorded', [('auto_monthly', 1), ('control', 0)])
+def test_an_enrolled_account_may_switch_a_trial_decline_only_in_the_arm(monkeypatch, arm, recorded):
+    env = _Env(monkeypatch)
+    moved, decided = [], []
+    monkeypatch.setattr(
+        route.auto_monthly.omi_flags, 'resolve', lambda key, uid: route.auto_monthly.omi_flags.Resolved(True)
+    )
+    monkeypatch.setattr(
+        route.auto_monthly.users_db, 'get_onboarding_paywall_test_arms', lambda uid: {'yearly_decline': {'arm': arm}}
+    )
+    monkeypatch.setattr(route.auto_monthly.store, 'record_moved', lambda *args: moved.append(args[:3]))
+
+    def decide(uid, sub, invoice, issue, now=None):
+        decided.append(uid)
+        return route.auto_monthly.Decision(arm=arm, reason='eligible')
+
+    monkeypatch.setattr(route.auto_monthly, 'decide', decide)
+
+    assert env.post().status_code == 200
+    (hook,) = env.trial_hooks
+    assert hook('sub', 'invoice', 'issue') is (arm == 'auto_monthly')
+    assert decided == [UID]
+    # Its charge counts toward the safety stop only in the arm.
+    assert len(moved) == recorded

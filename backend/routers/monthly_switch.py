@@ -3,6 +3,7 @@
 The offer rides GET /v1/users/me/subscription as ``payment_issue.monthly_switch``.
 """
 
+import functools
 import logging
 import uuid
 
@@ -16,7 +17,7 @@ from database import action_items as action_items_db, conversations as conversat
 from database import redis_db
 from database.fsr_read_cache import fresh_reader
 from routers.payment import PaymentStatusMessageResponse, play_client_refusal
-from utils import monthly_switch
+from utils import auto_monthly, monthly_switch
 from utils.fair_use import clear_fair_use_on_upgrade
 from utils.other import endpoints as auth
 from utils.subscription import get_plan_limits, get_plan_type_from_price_id, is_paid_plan
@@ -26,8 +27,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 UNAVAILABLE = "Switching to monthly is not available for this subscription."
-# Outlives Stripe's request timeout, so a slow charge still holds the lock.
-LOCK_TTL_SECONDS = 120
+LOCK_TTL_SECONDS = monthly_switch.LOCK_TTL_SECONDS
 
 
 class MonthlySwitchRequest(BaseModel):
@@ -37,7 +37,7 @@ class MonthlySwitchRequest(BaseModel):
 
 
 def _lock_key(uid: str) -> str:
-    return f'users:{uid}:monthly_switch_lock'
+    return monthly_switch.lock_key(uid)
 
 
 def try_acquire_lock(uid: str, token: str) -> bool:
@@ -101,8 +101,17 @@ def payment_issue_monthly_switch_endpoint(
     if not acquired:
         raise HTTPException(status_code=409, detail="A plan change is already in progress.")
     try:
-        updated = monthly_switch.switch(uid, subscription_id, request.price_id, request.expected_amount, token)
+        updated = monthly_switch.switch(
+            uid,
+            subscription_id,
+            request.price_id,
+            request.expected_amount,
+            token,
+            # Test yearly-decline-step-down: its auto_monthly arm may switch a declined first charge too.
+            functools.partial(auto_monthly.in_arm, uid) if auto_monthly.enrolled(uid) else None,
+        )
         _store(uid, request.price_id, stored, updated)
+        auto_monthly.record_tap_move(uid, updated)
     except monthly_switch.Refused as refused:
         logger.info(f"Monthly switch refused for user {uid}: {refused.reason}")
         raise HTTPException(status_code=409, detail=UNAVAILABLE)

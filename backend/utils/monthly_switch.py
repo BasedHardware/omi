@@ -25,10 +25,11 @@ PAYMENT_ISSUE_MONTHLY_SWITCH_ENABLED=false turns the offer and the switch off.
 import logging
 import time
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 import stripe
 
+from database import redis_db
 from utils.billing_reads import stripe_read
 
 from models.users import PaymentIssueMonthlySwitch
@@ -42,6 +43,25 @@ SWITCH_PLAN_IDS = frozenset({'unlimited', 'unlimited_v2', 'plus'})
 SWITCH_CURRENCIES = frozenset({'usd'})
 # Subscription metadata: the unpaid yearly invoice the switch replaced (voided after the charge).
 SUPERSEDED_INVOICE_KEY = 'omi_monthly_switch_from_invoice'
+# Outlives Stripe's request timeout, so a slow charge still holds the lock.
+LOCK_TTL_SECONDS = 120
+
+
+def lock_key(uid: str) -> str:
+    return f'users:{uid}:monthly_switch_lock'
+
+
+def try_acquire_lock(uid: str, token: str) -> bool:
+    """One switch per user at a time, by a tap or by the server (utils/auto_monthly.py): two never
+    charge twice. Redis errors propagate (no lock, no charge)."""
+    return redis_db.r.set(lock_key(uid), token, ex=LOCK_TTL_SECONDS, nx=True) is not None
+
+
+def release_lock(uid: str, token: str) -> None:
+    try:
+        redis_db.release_token_lock(lock_key(uid), token)
+    except Exception:
+        pass  # The TTL releases it; never delete a successor's lock.
 
 
 class Refused(Exception):
@@ -305,12 +325,21 @@ def _switch_landed(subscription_id: str, invoice_id: str) -> bool:
     )
 
 
-def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, attempt: str) -> dict:
+def switch(
+    uid: str,
+    subscription_id: str,
+    price_id: str,
+    expected_amount: int,
+    attempt: str,
+    allow_trial_charge: Optional[Callable[[Any, Any, Any], bool]] = None,
+) -> dict:
     """Move a declined yearly renewal to monthly. Returns the updated Stripe subscription.
 
     Raises Refused (nothing changed), stripe.CardError (declined, nothing changed), Incomplete,
     or another Stripe error (unknown: a repeated request replays or refuses, it never charges twice).
     The yearly invoice's automatic collection is paused for the charge and restored unless it switched.
+    ``allow_trial_charge(sub, invoice, issue)`` may admit a declined first charge after a trial (the
+    ``auto_monthly`` arm of utils/auto_monthly.py); without it that kind is always refused.
     """
     from utils.billing_recovery import payment_issue_from_stripe
 
@@ -329,8 +358,11 @@ def switch(uid: str, subscription_id: str, price_id: str, expected_amount: int, 
         raise Refused('no_open_invoice')
     invoice = stripe.Invoice.retrieve(invoice_id).to_dict()
     issue = payment_issue_from_stripe(uid, sub, invoice)
-    # A declined first charge after a trial is fixed by updating the card, never by a switch.
-    if issue is None or issue.kind != 'renewal_declined':
+    # A declined first charge after a trial is fixed by updating the card, never by a switch,
+    # unless the caller's test admits it.
+    if issue is None or (
+        issue.kind != 'renewal_declined' and not (allow_trial_charge and allow_trial_charge(sub, invoice, issue))
+    ):
         raise Refused('no_payment_issue')
     reason = refusal(sub, invoice)
     if reason:
