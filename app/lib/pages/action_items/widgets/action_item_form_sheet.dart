@@ -70,6 +70,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   bool _pickedProject = false;
   String? _projectId;
   String? _savedProject;
+  String? _draftProjectName;
 
   @override
   void initState() {
@@ -98,6 +99,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
 
   /// Unsaved text or date. Completion is not part of it: it saves the moment it is ticked.
   bool get _isDirty =>
+      _draftProjectName != null ||
       _savedProject != _projectId ||
       _textController.text.trim() != _initialDescription.trim() ||
       _selectedDueDate != _initialDueDate;
@@ -114,6 +116,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
     var saved = false;
     final current = provider.projectSession();
     ProjectDetail? automatic;
+    bool projectFailed = false;
     ActionItemWithMetadata? created;
     try {
       if (widget.isEditing) {
@@ -140,7 +143,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
         }
       } else {
         final text = _textController.text.trim();
-        if (!_pickedProject && (text.startsWith('[') || text.contains(': '))) {
+        if (!_pickedProject && hasProjectHint(text)) {
           await provider.loadProjects();
           if (!current()) return;
           final match = matchingProject(text, provider.projects.values);
@@ -163,6 +166,11 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
         );
         created = item;
         saved = item != null;
+        final draft = _draftProjectName;
+        if (item != null && draft != null && current()) {
+          projectFailed = await provider.createProjectForTask(item.id, draft, current) == null;
+          if (!current()) return;
+        }
         if (item != null) {
           PlatformManager.instance.analytics.actionItemManuallyAdded(actionItemId: item.id, timestamp: DateTime.now());
         }
@@ -182,7 +190,9 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
       if (hostContext.mounted) {
         final assigned = automatic?.ref;
         final task = created;
-        if (assigned != null && task != null && task.workstreamId == assigned.entityId) {
+        if (projectFailed) {
+          OmiFeedback.error(hostContext, '${l10n.actionItemCreated}. ${l10n.taskProjectCreateFailed}');
+        } else if (assigned != null && task != null && task.workstreamId == assigned.entityId) {
           unawaited(OmiFeedback.undo(hostContext, l10n.taskProjectAuto(assigned.name),
               onUndo: () => _undoProject(hostContext, provider, task, current)));
         } else {
@@ -389,7 +399,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
               trailing: const Icon(Icons.expand_more),
               title: Text(
                   _projectId == null
-                      ? l10n.tasksNoProject
+                      ? _draftProjectName ?? l10n.tasksNoProject
                       : context.watch<ActionItemsProvider>().projects[_projectId]?.name ?? l10n.taskProjectUnknown,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis),
@@ -403,6 +413,7 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
                       setState(() {
                         _pickedProject = true;
                         _projectId = choice.id;
+                        _draftProjectName = choice.draftName;
                         if (choice.anchor != null) _savedProject = choice.id;
                       });
                     },

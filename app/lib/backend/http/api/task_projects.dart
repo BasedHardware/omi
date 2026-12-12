@@ -72,13 +72,20 @@ class TaskProjectsApi {
   }
 }
 
-/// Restrict automatic filing to an explicit, unambiguous project prefix.
+// Avoid fetching the project list for routine task creation. Natural references
+// need a multi-word name at the end, where a project is the stated target.
+final _projectTarget = RegExp(r'\bfor\s+\S+\s+\S+', caseSensitive: false);
+bool hasProjectHint(String text) => text.startsWith('[') || text.contains(': ') || _projectTarget.hasMatch(text);
+
+/// Require a unique explicit prefix or exact, multi-word project target.
 /// Runs only on create. Existing tasks, including manual clears, are never reclassified.
 EntityRef? matchingProject(String description, Iterable<EntityRef> projects) {
   final text = description.trim().toLowerCase();
   final matches = projects.where((project) {
     final name = project.name.trim().toLowerCase();
-    return name.isNotEmpty && (text.startsWith('[$name] ') || text.startsWith('$name: '));
+    if (name.isEmpty) return false;
+    if (text.startsWith('[$name] ') || text.startsWith('$name: ')) return true;
+    return name.contains(' ') && text.endsWith(' for $name');
   });
   return matches.length == 1 ? matches.single : null;
 }

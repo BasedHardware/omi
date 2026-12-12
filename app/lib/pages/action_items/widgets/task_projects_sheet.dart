@@ -7,7 +7,7 @@ import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-typedef ProjectChoice = ({String? id, String? anchor});
+typedef ProjectChoice = ({String? id, String? anchor, String? draftName});
 
 Future<ProjectChoice?> showTaskProjects(BuildContext context, {List<ActionItemWithMetadata>? tasks, String? selected}) {
   final provider = context.read<ActionItemsProvider>();
@@ -75,7 +75,7 @@ class _ProjectsState extends State<_Projects> {
         OmiFeedback.info(context, l.taskProjectMismatch);
         return;
       }
-      Navigator.pop<ProjectChoice>(context, (id: id, anchor: null));
+      Navigator.pop<ProjectChoice>(context, (id: id, anchor: null, draftName: null));
       return;
     }
     final archived = project.status == 'archived';
@@ -115,6 +115,33 @@ class _ProjectsState extends State<_Projects> {
     final available =
         widget.provider.actionItems.where((t) => t.workstreamId == null && !t.id.startsWith('temp_')).toList();
     final assigned = widget.tasks;
+    // A new task is still a draft. Do not create anything until its Save.
+    if (assigned != null && assigned.isEmpty) {
+      final name = await _name(context, null);
+      if (mounted && current() && name != null) {
+        Navigator.pop<ProjectChoice>(context, (id: null, anchor: null, draftName: name));
+      }
+      return;
+    }
+    if (assigned == null && available.isEmpty) {
+      final name = await _name(context, null);
+      if (!mounted || !current() || name == null) return;
+      final description =
+          await showOmiEditSheet<String>(context: context, builder: (_) => _ProjectName(firstTaskFor: name));
+      if (!mounted || !current() || description == null) return;
+      final provider = widget.provider;
+      final task = await provider.createActionItem(description: description);
+      if (!current()) return;
+      if (task == null) {
+        if (mounted) OmiFeedback.error(context, l.failedToCreateActionItem);
+        return;
+      }
+      final id = await provider.createProjectForTask(task.id, name, current);
+      if (mounted && current() && id == null) {
+        OmiFeedback.error(context, '${l.actionItemCreated}. ${l.taskProjectCreateFailed}');
+      }
+      return;
+    }
     final anchor = assigned != null && assigned.isNotEmpty
         ? available.where((t) => assigned.any((item) => item.id == t.id)).firstOrNull
         : await showOmiSheet<ActionItemWithMetadata>(
@@ -128,19 +155,12 @@ class _ProjectsState extends State<_Projects> {
     if (!mounted || !current() || anchor == null) return;
     final title = await _name(context, null);
     if (!mounted || title == null || !current()) return;
-    final provider = widget.provider;
-    final id = await api.create(anchor.id, title, current);
-    if (!current()) return;
-    if (id != null) {
-      await provider.receiveSavedTask(anchor.id);
-      if (!current()) return;
-      await provider.loadProjects();
-    }
+    final id = await widget.provider.createProjectForTask(anchor.id, title, current);
     if (!mounted || !current()) return;
-    if (id == null || widget.provider.projects[id]?.name != title) {
+    if (id == null) {
       OmiFeedback.error(context, l.taskProjectCreateFailed);
     } else if (assigned != null && assigned.isNotEmpty) {
-      Navigator.pop<ProjectChoice>(context, (id: id, anchor: anchor.id));
+      Navigator.pop<ProjectChoice>(context, (id: id, anchor: anchor.id, draftName: null));
     }
   }
 
@@ -168,13 +188,14 @@ class _ProjectsState extends State<_Projects> {
               ListTile(
                   leading: const Icon(Icons.folder_off_outlined),
                   title: Text(l.tasksNoProject),
-                  onTap: busy ? null : () => Navigator.pop<ProjectChoice>(context, (id: null, anchor: null))),
-            if (canCreate)
+                  onTap: busy
+                      ? null
+                      : () => Navigator.pop<ProjectChoice>(context, (id: null, anchor: null, draftName: null))),
+            if (tasks == null || tasks.isEmpty || canCreate)
               ListTile(
                   leading: const Icon(Icons.create_new_folder_outlined),
                   title: Text(l.taskProjectNew),
                   onTap: busy ? null : () => _run(_create)),
-            if (!canCreate && tasks == null) Text(l.taskProjectAnchor, style: OmiType.subhead),
             for (final project in projects)
               ListTile(
                   leading: Icon(widget.selected == project.entityId ? Icons.check : Icons.folder_outlined),
@@ -193,7 +214,8 @@ class _ProjectsState extends State<_Projects> {
 }
 
 class _ProjectName extends StatefulWidget {
-  const _ProjectName({this.initial});
+  const _ProjectName({this.initial, this.firstTaskFor});
+  final String? firstTaskFor;
   final String? initial;
   @override
   State<_ProjectName> createState() => _ProjectNameState();
@@ -205,7 +227,7 @@ class _ProjectNameState extends State<_ProjectName> {
   Widget build(BuildContext context) {
     final l = context.l10n;
     return OmiEditSheet(
-        title: widget.initial == null ? l.taskProjectNew : l.taskProjectRename,
+        title: widget.firstTaskFor ?? (widget.initial == null ? l.taskProjectNew : l.taskProjectRename),
         isDirty: value != (widget.initial ?? ''),
         child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -213,9 +235,11 @@ class _ProjectNameState extends State<_ProjectName> {
               initialValue: widget.initial,
               autofocus: true,
               maxLength: 256,
-              decoration: InputDecoration(labelText: l.taskProjectName),
+              decoration: InputDecoration(labelText: widget.firstTaskFor == null ? l.taskProjectName : l.newTask),
               onChanged: (text) => setState(() => value = text)),
-          OmiButton(label: l.save, onPressed: value.trim().isEmpty ? null : () => Navigator.pop(context, value.trim())),
+          OmiButton(
+              label: widget.firstTaskFor == null ? l.save : l.createActionItem,
+              onPressed: value.trim().isEmpty ? null : () => Navigator.pop(context, value.trim())),
         ])));
   }
 }

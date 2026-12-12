@@ -15,6 +15,16 @@ void main() {
     expect(matchingProject('Orchid: prepare notes', [ref, ref]), isNull);
     expect(matchingProject('Orchids: prepare notes', [ref]), isNull);
   });
+  test('a natural project target must be exact and unambiguous', () {
+    const launch = EntityRef(entityId: 'p2', type: EntityType.project, name: 'Orchid Launch');
+    const text = 'Prepare notes for Orchid Launch';
+    expect(hasProjectHint(text), isTrue);
+    expect(matchingProject(text, [ref, launch]), launch);
+    expect(matchingProject('Buy flowers for Orchid', [ref]), isNull);
+    expect(matchingProject('Agenda for Orchid Launch next year', [launch]), isNull);
+    expect(matchingProject(text, [launch, launch]), isNull);
+    expect(matchingProject('[Orchid] Prepare notes for Orchid Launch', [ref, launch]), isNull);
+  });
   test('actual due filters ignore undated aging and completion', () {
     final now = DateTime(2026, 12, 11);
     final task =

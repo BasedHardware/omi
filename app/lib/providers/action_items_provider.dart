@@ -1004,6 +1004,23 @@ class ActionItemsProvider extends ChangeNotifier {
     return () => !_disposed && generation == _sessionGeneration;
   }
 
+  /// A task-origin intent can return a preexisting project. Verify its title
+  /// before reporting that the requested project was created.
+  Future<String?> createProjectForTask(String taskId, String title, bool Function() current) async {
+    if (!current()) return null;
+    try {
+      final id = await projectsApi.create(taskId, title, current);
+      if (id == null || !current()) return null;
+      await receiveSavedTask(taskId);
+      if (!current()) return null;
+      await loadProjects();
+      return current() && !projectsFailed && projects[id]?.name == title ? id : null;
+    } catch (_) {
+      // The task is saved independently and must never be resubmitted.
+      return null;
+    }
+  }
+
   Future<void> loadProjects() => _projectLoad ??= _loadProjects();
   Future<void> _loadProjects() async {
     final read = ++_projectRead;

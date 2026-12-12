@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api_result.dart' show ApiRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +14,9 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
+import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
+import 'package:omi/backend/http/api/task_projects.dart';
+import 'package:omi/backend/schema/schema.dart' show ActionItemWithMetadata;
 import 'package:omi/pages/conversation_detail/widgets/summary_task_recovery.dart';
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart';
@@ -95,6 +100,103 @@ void main() {
     expect(find.text('Completed fixture'), findsOneWidget);
     expect(find.text('Completed'), findsOneWidget);
     expect(find.text(TaskDeliveryFixture.description), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an unsaved task can name a new project without a write until Save', (tester) async {
+    final fixture = TaskDeliveryFixture();
+    final provider = createProductionActionItemsProvider(send: (request) async {
+      expect(request.method, 'GET');
+      return fixture.response({'entities': []});
+    });
+    addTearDown(provider.dispose);
+    ProjectChoice? picked;
+    await pump(
+        tester,
+        provider,
+        Builder(
+            builder: (context) => TextButton(
+                onPressed: () async {
+                  picked = await showTaskProjects(context, tasks: []);
+                },
+                child: const Text('Pick'))));
+    await tester.tap(find.text('Pick'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Project'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Orchid');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(picked?.draftName, 'Orchid');
+    expect(provider.actionItems, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Projects can start with a real first task when none are available', (tester) async {
+    final fixture = TaskDeliveryFixture();
+    var tasksCreated = 0;
+    var projectsCreated = 0;
+    Future<http.Response> send(ApiRequest request) async {
+      final path = Uri.parse(request.url).path;
+      if (path == '/v1/entities') {
+        return fixture.response({
+          'entities': [
+            if (projectsCreated > 0) {'entity_id': 'p', 'type': 'project', 'name': 'Orchid'}
+          ]
+        });
+      }
+      if (path == '/v1/work-intents') {
+        expect(jsonDecode(request.body), {'origin': 'task', 'title': 'Orchid', 'task_id': 'synthetic-task'});
+        projectsCreated++;
+        return fixture.response({'task_id': 'synthetic-task', 'workstream_id': 'p'});
+      }
+      if (path == '/v1/action-items/synthetic-task') return fixture.response({...fixture.task, 'workstream_id': 'p'});
+      return fixture.send(request);
+    }
+
+    final provider = ActionItemsProvider(
+        projectsApi: TaskProjectsApi(send: send),
+        actionItemsApi: ActionItemsApi(baseUrl: 'http://fixture.invalid/', send: send),
+        createActionItemRequest: (
+            {required description, dueAt, conversationId, completed = false, idempotencyKey, workstreamId}) async {
+          tasksCreated++;
+          expect(description, 'Send notes');
+          return ActionItemWithMetadata(id: 'synthetic-task', description: description, completed: false);
+        });
+    addTearDown(provider.dispose);
+    await pump(
+        tester,
+        provider,
+        Builder(
+            builder: (context) => TextButton(onPressed: () => showTaskProjects(context), child: const Text('Manage'))));
+    await tester.tap(find.text('Manage'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New Project'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Orchid');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(tasksCreated, 0);
+    expect(projectsCreated, 0);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tasksCreated, 0);
+    expect(projectsCreated, 0);
+    await tester.tap(find.text('New Project'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Orchid');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Send notes');
+    await tester.pump();
+    await tester.tap(find.text('Create Task'));
+    await tester.pumpAndSettle();
+    expect(tasksCreated, 1);
+    expect(projectsCreated, 1);
+    expect(provider.projects['p']?.name, 'Orchid');
     expect(tester.takeException(), isNull);
   });
 
