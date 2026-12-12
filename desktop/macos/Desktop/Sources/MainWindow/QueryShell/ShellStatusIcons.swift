@@ -39,6 +39,7 @@
 //  Brand: `Ink` semantics and system colours only (INV-UI-1).
 //
 
+import Combine
 import OmiTheme
 import SwiftUI
 
@@ -434,13 +435,26 @@ struct ShellStatusIcons: View {
       .accessibilityIdentifier("shell-status-capture")
     }
     .onAppear(perform: syncCaptureState)
-    .onReceive(NotificationCenter.default.publisher(for: .screenCapturePermissionLost)) { _ in
-      syncCaptureState()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .screenCaptureKitBroken)) { _ in
+    .onReceive(Self.captureStateChanges) { _ in
       syncCaptureState()
     }
   }
+
+  // MARK: Outside changes
+
+  /// Everything that can move screen capture without this button. The Settings switch, the Rewind
+  /// page, and a permission or engine loss all change the plugin's state elsewhere; each one has to
+  /// make the icon re-read it, or the dot keeps showing the old state. Settings already listened to
+  /// `.assistantMonitoringStateDidChange`; this control did not, so a Settings change never reached it.
+  static let captureStateChangeNotifications: [Notification.Name] = [
+    .assistantMonitoringStateDidChange,
+    .screenCapturePermissionLost,
+    .screenCaptureKitBroken,
+  ]
+
+  static let captureStateChanges = Publishers.MergeMany(
+    captureStateChangeNotifications.map { NotificationCenter.default.publisher(for: $0) }
+  ).eraseToAnyPublisher()
 
   // MARK: Derived state
 
