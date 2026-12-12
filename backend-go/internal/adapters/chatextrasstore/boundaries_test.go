@@ -235,7 +235,7 @@ func TestUndoConversationSummary(t *testing.T) {
 	receipt := a.read(t, path)
 	receipt["payload"] = a.seal(t, `{"kind":"conversation","object_id":"c","before":{"_snapshot":{"structured":{"title_provenance":"server_minimum"}}},"after":{"_snapshot":{"user_title":"manual"}}}`)
 	a.put(t, path, receipt)
-	a.put(t, "/conversations/c", row{"user_title": "manual", "status": "completed", "summary_first_pending_at": 100.5})
+	a.put(t, "/conversations/c", row{"user_title": "manual", "status": "completed", "summary_title_provenance": "server_minimum", "summary_first_pending_at": 100.5})
 	a.check(t, undo, "", 200, `"status":"undone"`)
 	if got := a.read(t, "/conversations/c")["summary_due_at"]; got != 220.5 {
 		t.Fatal(got)
@@ -260,5 +260,14 @@ func TestRestoreSummaryRefusals(t *testing.T) {
 	restoreSummary(d)
 	if d["summary_due_at"] != 42.0 {
 		t.Fatal(d)
+	}
+}
+
+func TestRestoreSummaryUnknownProvenance(t *testing.T) {
+	d := row{"status": "completed", "summary_first_pending_at": int64(20),
+		"structured": row{"title_provenance": "server_minimum"}}
+	restoreSummary(d)
+	if d["summary_due_at"] != nil {
+		t.Fatal("structured provenance alone rearmed summary delivery")
 	}
 }

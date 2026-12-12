@@ -236,11 +236,7 @@ func summaryEligible(d row) bool {
 	if level, ok := d["data_protection_level"]; ok && level != "standard" && level != "enhanced" {
 		return false
 	}
-	provenance, ok := d["summary_title_provenance"]
-	if !ok {
-		provenance = value[row](d["structured"])["title_provenance"]
-	}
-	if provenance != "server_minimum" {
+	if d["summary_title_provenance"] != "server_minimum" {
 		return false
 	}
 	decision := value[row](d["relevance_decision"])
