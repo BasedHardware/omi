@@ -4,13 +4,18 @@ No network: the production L1 extractor runs with an injected fake model.
 """
 
 import json
-from typing import Any
 from datetime import date
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from evals.memory_accuracy import compare as compare_module
 from evals.memory_accuracy import run as run_module
 from evals.memory_accuracy.adapter import extract_memories, render, transcript_segments
 from evals.memory_accuracy.contracts import DAYS_DIR, MANIFEST, OWNER, Day, counts, digest, load_day, load_days
+from evals.memory_accuracy.judge import TrapJudge
 from evals.memory_accuracy.match import ground_quotes, match_memories, subject_of
 from evals.memory_accuracy.metrics import aggregate, score_conversation, wilson
 from evals.memory_accuracy.perturb import misspell_name, pipeline_day
@@ -256,3 +261,64 @@ def test_errors_are_counted_not_scored_as_clean_empty_runs():
     interval = wilson(5, 10)
     assert wilson(0, 0) is None and interval is not None and interval[0] < 0.5 < interval[1]
     assert date.fromisoformat(days[0].date.isoformat()) == days[0].date
+
+
+def test_replay_subset_cannot_be_compared_with_full_baseline(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    baseline_path = run_module.ROOT / 'baseline' / 'results.json'
+    subset_path = tmp_path / 'subset.json'
+    assert run_module.main(['--arm', 'replay', '--days', 'day_01', '--out', str(subset_path)]) == 0
+    subset = json.loads(subset_path.read_text(encoding='utf-8'))
+    assert subset['meta']['dataset_sha256'] == digest([_day_01()])
+    assert compare_module.main([str(baseline_path), str(subset_path)]) == 2
+    assert 'dataset_mismatch' in capsys.readouterr().err
+
+
+def test_cache_only_replay_preserves_baseline_scores(tmp_path: Path):
+    baseline = json.loads((run_module.ROOT / 'baseline' / 'results.json').read_text(encoding='utf-8'))
+    replay_path = tmp_path / 'replay.json'
+    assert run_module.main(['--arm', 'replay', '--out', str(replay_path)]) == 0
+    replay = json.loads(replay_path.read_text(encoding='utf-8'))
+    assert replay['meta']['trap_judge']['misses'] == 0
+    assert replay['conditions'] == baseline['conditions']
+
+
+def test_cache_only_replay_does_not_confirm_unjudged_trap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    day = _day_01()
+    conversation = day.conversations[1]
+    memory = {
+        'text': 'Maya is moving to Denver in January',
+        'about': 'the user',
+        'evidence_quotes': ['moving to Denver in January'],
+    }
+    predictions = {'clean': {conversation.id: {'memories': [memory]}}}
+    assert run_module.score([day], predictions, ('clean',))['clean']['aggregate']['trap_hit_rate'] > 0
+    monkeypatch.setattr(run_module, 'TrapJudge', partial(TrapJudge, path=tmp_path / 'empty-cache.jsonl'))
+    predictions_path = tmp_path / 'predictions.jsonl'
+    run_module.write_predictions(predictions_path, predictions)
+    result_path = tmp_path / 'replay.json'
+    assert (
+        run_module.main(
+            [
+                '--arm',
+                'replay',
+                '--condition',
+                'clean',
+                '--predictions',
+                str(predictions_path),
+                '--out',
+                str(result_path),
+            ]
+        )
+        == 0
+    )
+    result = json.loads(result_path.read_text(encoding='utf-8'))
+    assert result['meta']['trap_judge']['misses'] == 1
+    assert result['conditions']['clean']['aggregate']['trap_hit_rate'] == 0.0
+    assert 'Trap judge cache misses: 1.' in render_report(result)
+
+    baseline = run_module.ROOT / 'baseline' / 'results.json'
+    for side, paths in (('base', [result_path, baseline]), ('candidate', [baseline, result_path])):
+        assert compare_module.main([str(path) for path in paths]) == 2
+        assert f'trap_judge_misses: {side} has 1 unconfirmed' in capsys.readouterr().err

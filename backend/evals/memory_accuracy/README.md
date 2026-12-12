@@ -56,7 +56,8 @@ Word overlap cannot tell "the retro is Wednesday" from "the retro moved from Wed
 needs one more yes: `judge.py` asks a model whether the memory actually asserts the wrong claim. Verdicts are
 cached by (memory, about, claim) in `labels/judge_verdicts.jsonl`. Replays use the cache only (`--judge cache`, the
 default), so scoring is deterministic and offline. A live run on new predictions fills the cache with
-`--judge claude-cli`; with no judge, a cache miss counts the trap, so scores can only err toward strict.
+`--judge claude-cli`. A cache miss in cache-only mode leaves the trap candidate unconfirmed. Reports show
+the miss count, and compare requires verdicts for every candidate when the trap judge is enabled.
 
 | metric | meaning |
 |---|---|
@@ -107,13 +108,13 @@ python -m evals.memory_accuracy.run --arm replay --out /tmp/replay.json
 
 # Live, production provider family (OpenAI-compatible): the model is gpt-6-luna by default.
 OPENAI_API_KEY=... python -m evals.memory_accuracy.run --arm l1 --provider openai \
-  --save-predictions /tmp/pred.jsonl --out /tmp/candidate.json --label "what changed"
+  --judge claude-cli --save-predictions /tmp/pred.jsonl --out /tmp/candidate.json --label "what changed"
 
 # Live, without an API key: a logged-in Claude Code CLI as the model.
 python -m evals.memory_accuracy.run --arm l1 --provider claude-cli --model sonnet --judge claude-cli \
   --save-predictions /tmp/pred.jsonl --out /tmp/candidate.json
 
-# Did a change make it worse? Exit 1 on regression, 0 otherwise, 2 if the datasets differ.
+# Exit 1 on regression, 0 on a passing comparison, 2 if the comparison is refused.
 python -m evals.memory_accuracy.compare evals/memory_accuracy/baseline/results.json /tmp/candidate.json
 
 # Markdown report with the worst conversations.
@@ -122,7 +123,8 @@ python -m evals.memory_accuracy.report /tmp/candidate.json --out /tmp/REPORT.md
 
 `compare` flags a drop of more than 3 points in keep or critical recall, 5 in precision, a rise of more than 2
 points in trap hit rate, more than one new wrong-subject memory, or any new extraction error, and lists the facts
-newly missed and traps newly hit.
+newly missed and traps newly hit. It exits 2 if the scored datasets differ (including a subset run against a
+full run), either run has unresolved trap judge cache misses, or the runs share no condition.
 
 Tests: `tests/unit/test_memory_accuracy_eval.py` is hermetic and runs in the normal backend unit selection. It checks
 the dataset against `manifest.json`, the pipeline transform, the matcher on planted cases, the production extractor

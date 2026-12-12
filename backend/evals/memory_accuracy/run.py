@@ -215,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
             'predictions': None if args.arm == 'l1' else str(args.predictions.name),
             'label': args.label,
             'conditions': list(conditions),
-            'dataset_sha256': digest(load_days()),
+            'dataset_sha256': digest(days),
             'dataset_counts': counts(days),
             'production_flags': production_flags(),
             'trap_judge': judge.stats() if judge else None,
@@ -231,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text(text + '\n', encoding='utf-8')
     else:
         print(text)
+    if judge and judge.misses:
+        print(f'memory_accuracy: {judge.misses} trap judge cache misses; candidates unconfirmed', file=sys.stderr)
     for condition in conditions:
         summary: dict[str, Any] = scored[condition]['aggregate']
         print(

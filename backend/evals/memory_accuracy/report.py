@@ -37,6 +37,11 @@ def render(results: dict[str, Any], *, worst: int = 8) -> str:
     ]
     if meta.get('label'):
         lines.append(f"Label: {meta['label']}")
+    if trap_judge := meta.get('trap_judge'):
+        misses = trap_judge['misses']
+        lines.append(f'Trap judge cache misses: {misses}.')
+        if misses:
+            lines.append('Trap scores are provisional. Compare requires verdicts for every candidate.')
     names = list(results['conditions'])
     aggregates = [results['conditions'][name]['aggregate'] for name in names]
     lines += ['', '## Summary', '', '| metric | ' + ' | '.join(names) + ' |', '|---|' + '---|' * len(names)]
