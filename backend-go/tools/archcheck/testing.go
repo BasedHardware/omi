@@ -11,17 +11,7 @@ func commandTesting(dir string, pkg buildPackage) []string {
 	if pkg.Name != "main" || !strings.HasPrefix(dir, "cmd/") {
 		return nil
 	}
-	// Shrink only. internal/queue/guard.go imports testing for test constructors (#28180).
-	legacy := false
-	switch dir {
-	case "cmd/batchreplayd", "cmd/batchshadowd", "cmd/jobd", "cmd/workerd":
-		legacy = true
-	}
-	linked := slices.Contains(pkg.Deps, "testing")
-	if legacy && !linked {
-		return []string{dir + ": remove the obsolete testing exception from archcheck"}
-	}
-	if linked && !legacy {
+	if slices.Contains(pkg.Deps, "testing") {
 		return []string{dir + ": production command depends on testing; move test helpers out of its import graph"}
 	}
 	return nil

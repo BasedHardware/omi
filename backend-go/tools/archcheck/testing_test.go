@@ -22,16 +22,6 @@ func TestCommandTestingUsesProductionDependencyGraph(t *testing.T) {
 	}
 }
 
-func TestCommandTestingExceptionsShrink(t *testing.T) {
-	t.Parallel()
-	pkg := buildPackage{Name: "main", Deps: []string{"testing"}}
-	if found := commandTesting("cmd/workerd", pkg); len(found) > 0 {
-		t.Fatal(found)
-	}
-	pkg.Deps = nil
-	expect(t, commandTesting("cmd/workerd", pkg), "obsolete")
-}
-
 func TestFixtureOrder(t *testing.T) {
 	t.Parallel()
 	root := write(t, map[string]string{"fixtures_test.go": `package fixtures
