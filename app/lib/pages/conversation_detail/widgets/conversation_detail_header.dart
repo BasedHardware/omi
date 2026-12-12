@@ -194,18 +194,6 @@ class ConversationDetailHeader extends StatelessWidget {
             ),
       label: label,
     );
-    if (onSelectPeople != null) {
-      return Semantics(
-          button: true,
-          label: '$label, ${context.l10n.nameSpeakerTitle}',
-          excludeSemantics: true,
-          child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onSelectPeople,
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
-                  child: Center(widthFactor: 1, child: chip))));
-    }
     if (calendarEvent == null) return Semantics(label: label, excludeSemantics: true, child: chip);
     return Semantics(
       button: true,
@@ -248,6 +236,18 @@ class ConversationDetailHeader extends StatelessWidget {
       label: label,
       startPadding: 6,
     );
+    if (onSelectPeople != null) {
+      return Semantics(
+          button: true,
+          label: '$label, ${context.l10n.nameSpeakerTitle}',
+          excludeSemantics: true,
+          child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onSelectPeople,
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+                  child: Center(widthFactor: 1, child: chip))));
+    }
     final calendarEvent = conversation.calendarEvent;
     if (calendarEvent == null) return Semantics(label: label, excludeSemantics: true, child: chip);
     return Semantics(
