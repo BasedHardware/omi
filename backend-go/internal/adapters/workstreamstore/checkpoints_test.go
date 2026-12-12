@@ -1,0 +1,61 @@
+package workstreamstore
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+)
+
+func TestCheckpointAndArtifactReceipts(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	store := New(bench.Store, clock.Fixed{T: now}, nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	if _, err := bench.Raw.Doc("users/owner/workstreams/stream").Set(t.Context(), map[string]any{"latest_event_sequence": 0}); err != nil {
+		t.Fatal(err)
+	}
+	mutation := workstreams.Mutation{WorkstreamID: "stream", Key: "first"}
+	fields := workstreams.ArtifactProposal{
+		LogicalKey: "plan", Version: 1, Kind: "document", URI: "https://example.test/plan",
+		ContentHash: "0000000000000000", EventIDs: []string{}, Evidence: []workstreams.EvidenceRef{},
+	}
+	proposal := workstreams.ArtifactCreate{Mutation: mutation, ArtifactProposal: fields}
+	artifact, err := store.CreateArtifact(t.Context(), call, proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		reviewed, transitionErr := store.TransitionArtifact(t.Context(), call, workstreams.ArtifactTransition{
+			Mutation: mutation, ArtifactID: artifact.ID, Status: "awaiting_review",
+		})
+		if transitionErr != nil || reviewed.Status != "awaiting_review" {
+			t.Fatalf("transition: %v, %v", reviewed, transitionErr)
+		}
+	}
+	initial, err := store.CreateArtifact(t.Context(), call, proposal)
+	if err != nil || initial.Status != "draft" {
+		t.Fatalf("creation replay changed: %v, %v", initial, err)
+	}
+	checkpointFields := workstreams.CheckpointProposal{
+		RuntimeID: "runtime", Sequence: 2, Context: "Reviewed", Evidence: []workstreams.EvidenceRef{},
+	}
+	checkpoint := workstreams.CheckpointWrite{Mutation: mutation, CheckpointProposal: checkpointFields}
+	for range 2 {
+		result, checkpointErr := store.UpsertCheckpoint(t.Context(), call, checkpoint)
+		if checkpointErr != nil || result.Sequence != 2 || result.UpdatedAt != now {
+			t.Fatalf("checkpoint: %v, %v", result, checkpointErr)
+		}
+	}
+	checkpoint.Key = "second"
+	checkpoint.Sequence = 1
+	if _, conflict := store.UpsertCheckpoint(t.Context(), call, checkpoint); !errors.Is(conflict, workstreams.ErrWorkflowConflict) {
+		t.Fatalf("backward checkpoint: %v", conflict)
+	}
+}

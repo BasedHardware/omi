@@ -1,0 +1,392 @@
+package chatsessionstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+func messageFilter(scope chatsessions.MessageScope) docstore.Filter {
+	if scope.SessionID != "" {
+		return equal("chat_session_id", scope.SessionID)
+	}
+	if scope.AppID == nil {
+		return equal("plugin_id", nil)
+	}
+	return equal("plugin_id", *scope.AppID)
+}
+
+func historyScan(scope chatsessions.MessageScope) docstore.GroupScan {
+	return docstore.GroupScan{
+		Collection: messages, Filters: []docstore.Filter{messageFilter(scope)},
+		Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true,
+		Fields: []string{
+			"id", "text", "created_at", "sender", "type", "app_id", "plugin_id", "from_external_integration",
+			"memories_id", "memories", "reported", "report_reason", "files_id", "files", "chat_session_id",
+			"session_id", "data_protection_level", "langsmith_run_id", "prompt_name", "prompt_commit",
+			"rating", "metadata", "content_blocks", "evidence", "client_message_id", "message_source",
+			"journal_revision", "chart_data",
+		},
+	}
+}
+
+// Messages returns a page with offsets over visible rows.
+func (s *Store) Messages(ctx context.Context, call apix.Call, req chatsessions.MessageQuery) ([]chatsessions.Message, error) {
+	page, err := s.history(ctx, call, req, false)
+	return page.Messages, err
+}
+
+// Reconcile returns a stable keyset page for the desktop journal.
+func (s *Store) Reconcile(ctx context.Context, call apix.Call, req chatsessions.MessageQuery) (chatsessions.ReconcilePage, error) {
+	return s.history(ctx, call, req, true)
+}
+
+func (s *Store) history(ctx context.Context, call apix.Call, req chatsessions.MessageQuery,
+	reconcile bool) (chatsessions.ReconcilePage, error) {
+	owner := call.Tenant()
+	var page chatsessions.ReconcilePage
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		scan := historyScan(req.MessageScope)
+		if cursorErr := setCursor(tx, owner, &scan, req.Cursor); cursorErr != nil {
+			return cursorErr
+		}
+		rows, next, more, scanErr := scanHistory(tx, scan, req, reconcile)
+		if scanErr != nil {
+			return scanErr
+		}
+		result := make([]chatsessions.Message, 0, len(rows))
+		for _, row := range rows {
+			msg, projectErr := s.projectMessage(owner, row.Fields)
+			if errors.Is(projectErr, errMalformedMessage) {
+				continue
+			}
+			if projectErr != nil {
+				return projectErr
+			}
+			result = append(result, msg)
+		}
+		page = chatsessions.ReconcilePage{Messages: result, NextCursor: next, HasMore: more}
+		return nil
+	})
+	return page, storageError(err)
+}
+
+func setCursor(tx docstore.TenantReadTx, owner string, scan *docstore.GroupScan, cursor string) error {
+	if cursor == "" {
+		return nil
+	}
+	invalid := &apix.Error{Status: 400, Reason: chatsessions.InvalidCursor, Detail: "invalid message reconciliation cursor"}
+	_, err := docstore.Doc("users", owner, messages, cursor)
+	if err != nil {
+		return invalid
+	}
+	var fields map[string]any
+	found, err := tx.Get([]string{messages, cursor}, &fields)
+	if err != nil {
+		return err
+	}
+	filter := scan.Filters[0]
+	if !found || fields[filter.Field] != filter.Value || fields["created_at"] == nil {
+		return invalid
+	}
+	scan.AfterPath = "users/" + owner + "/" + messages + "/" + cursor
+	scan.After = []any{fields["created_at"]}
+	return nil
+}
+
+type historyWindow struct {
+	rows       []docstore.ScanRow
+	limit      int
+	offset     int
+	slack      int
+	budget     int
+	reconcile  bool
+	hidden     bool
+	nextCursor *string
+}
+
+func (w *historyWindow) batchLimit() int {
+	if w.reconcile {
+		return min(100, w.budget)
+	}
+	needed := min(100, w.offset) + w.limit - len(w.rows)
+	if w.hidden {
+		needed += w.slack
+	}
+	return min(100, needed)
+}
+
+// take visits rows before model projection. The continuation stays usable even
+// if the projected page skips a malformed row.
+func (w *historyWindow) take(row docstore.ScanRow) bool {
+	if w.reconcile {
+		id := rowID(row)
+		w.nextCursor = &id
+		w.budget--
+	}
+	automatic := automaticMessage(row.Fields)
+	if automatic || row.Fields["reported"] == true {
+		w.hidden = true
+		if !automatic && !w.reconcile {
+			if w.slack == 0 {
+				return true
+			}
+			w.slack--
+		}
+		return false
+	}
+	if w.offset > 0 {
+		w.offset--
+		return false
+	}
+	w.rows = append(w.rows, row)
+	return len(w.rows) == w.limit
+}
+
+func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsessions.MessageQuery,
+	reconcile bool) ([]docstore.ScanRow, *string, bool, error) {
+	window := historyWindow{rows: make([]docstore.ScanRow, 0, req.Limit), limit: req.Limit, offset: req.Offset,
+		slack: 1000, budget: max(100, req.Limit*4), reconcile: reconcile}
+	for remaining := maxScanRows; remaining > 0; remaining -= scan.Limit {
+		scan.Limit = min(remaining, window.batchLimit())
+		rows, err := tx.ScanChildren(nil, scan)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if slices.ContainsFunc(rows, window.take) {
+			return window.rows, window.nextCursor, reconcile, nil
+		}
+		if reconcile && window.budget == 0 {
+			return window.rows, window.nextCursor, true, nil
+		}
+		if len(rows) < scan.Limit {
+			return window.rows, window.nextCursor, false, nil
+		}
+		scan, err = scan.AfterRow(rows[len(rows)-1])
+		if err != nil {
+			return nil, nil, false, err
+		}
+	}
+	return nil, nil, false, gatedHistory()
+}
+
+func metadataObject(value any) map[string]any {
+	switch value := value.(type) {
+	case map[string]any:
+		return value
+	case string:
+		var fields map[string]any
+		d := json.NewDecoder(strings.NewReader(value))
+		d.UseNumber()
+		if json.Valid([]byte(value)) && d.Decode(&fields) == nil {
+			return fields
+		}
+	}
+	return nil
+}
+
+func automaticMessage(fields map[string]any) bool {
+	meta := metadataObject(fields["metadata"])
+	if truthy(meta["chatFirstIntentId"]) || truthy(meta["chatFirstIntentSource"]) ||
+		meta["origin"] == "proactive_notification" || fields["message_source"] == "proactive_notification" {
+		return true
+	}
+	if continuity, ok := meta["continuityKey"].(string); ok && fields["sender"] == "ai" &&
+		strings.HasPrefix(continuity, "notification:") {
+		return true
+	}
+	switch fields["type"] {
+	case "task", "goal", "question", "day_summary":
+		return true
+	}
+	blocks, present := fields["content_blocks"]
+	if !present {
+		blocks = meta["content_blocks"]
+	}
+	list, ok := blocks.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range list {
+		block, ok := item.(map[string]any)
+		if ok && (truthy(block["coldStartSequence"]) || truthy(block["cold_start_sequence"])) {
+			return true
+		}
+	}
+	return false
+}
+
+func truthy(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case int64:
+		return v != 0
+	case float64:
+		return v != 0
+	case json.Number:
+		n, err := v.Float64()
+		return err != nil || n != 0
+	case []any:
+		return len(v) != 0
+	case map[string]any:
+		return len(v) != 0
+	default:
+		return true
+	}
+}
+
+func gatedHistory() error {
+	return &apix.Error{Status: 503, Reason: chatsessions.HistoryGated, Detail: "Chat history unavailable"}
+}
+
+var errMalformedMessage = errors.New("chat message has an invalid wire shape")
+
+func (s *Store) projectMessage(owner string, fields map[string]any) (chatsessions.Message, error) {
+	id, hasID := fields["id"].(string)
+	text, hasText := fields["text"].(string)
+	created := datetime(fields["created_at"])
+	sender, kind := fields["sender"], fields["type"]
+	if !hasID || !hasText || created.IsZero() || (sender != "human" && sender != "ai") || kind != "text" {
+		return nil, errMalformedMessage
+	}
+	text, err := s.messageText(owner, text, fields["data_protection_level"])
+	if err != nil {
+		return nil, err
+	}
+
+	// Python mirrors the first non-null alias before validating its type.
+	app := fields["app_id"]
+	if app == nil {
+		app = fields["plugin_id"]
+	}
+	if _, ok := app.(string); app != nil && !ok {
+		return nil, errMalformedMessage
+	}
+	meta := metadataObject(fields["metadata"])
+	if truthy(fields["files"]) || truthy(fields["memories"]) || fields["evidence"] != nil ||
+		fields["chart_data"] != nil || metadataNeedsSigning(meta) {
+		return nil, gatedHistory()
+	}
+	msg := chatsessions.Message{
+		"id": id, "text": text, "created_at": chatsessions.Timestamp{Time: created}, "sender": sender, "type": kind,
+		"app_id": app, "plugin_id": app, "memories": []any{}, "files": []any{}, "evidence": nil, "chart_data": nil,
+	}
+	if !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {
+		return nil, errMalformedMessage
+	}
+	return msg, nil
+}
+
+func (s *Store) messageText(owner, text string, protection any) (string, error) {
+	switch protection {
+	case nil, "", "standard":
+		return text, nil
+	case "enhanced":
+		if s.codec == nil {
+			return "", gatedHistory()
+		}
+		raw, err := s.codec.Open(owner, text)
+		if err != nil || !utf8.Valid(raw) {
+			return "", gatedHistory()
+		}
+		return string(raw), nil
+	default:
+		return "", gatedHistory()
+	}
+}
+
+func scalarFields(msg chatsessions.Message, fields map[string]any) bool {
+	for _, key := range []string{"report_reason", "chat_session_id", "session_id", "data_protection_level",
+		"langsmith_run_id", "prompt_name", "prompt_commit", "metadata", "client_message_id", "message_source"} {
+		value := optionalText(fields[key])
+		if fields[key] != nil && value == nil {
+			return false
+		}
+		msg[key] = value
+	}
+	for _, key := range []string{"rating", "journal_revision"} {
+		msg[key] = fields[key]
+		if _, ok := fields[key].(int64); !ok && fields[key] != nil {
+			return false
+		}
+	}
+	for _, key := range []string{"reported", "from_external_integration"} {
+		value, ok := fields[key].(bool)
+		if _, present := fields[key]; present && !ok {
+			return false
+		}
+		msg[key] = value
+	}
+	return true
+}
+
+func arrayFields(msg chatsessions.Message, fields, meta map[string]any) bool {
+	for _, key := range []string{"memories_id", "files_id"} {
+		items, present := fields[key]
+		if !present {
+			msg[key] = []any{}
+			continue
+		}
+		ids, ok := items.([]any)
+		if !ok || !validItems[string](ids) {
+			return false
+		}
+		msg[key] = ids
+	}
+	blocks, present := fields["content_blocks"]
+	if !present {
+		blocks = meta["content_blocks"]
+		if _, ok := blocks.([]any); !ok {
+			blocks = []any{}
+		}
+	}
+	list, ok := blocks.([]any)
+	if !ok || !validItems[map[string]any](list) {
+		return false
+	}
+	msg["content_blocks"] = list
+	return true
+}
+
+func validItems[T any](items []any) bool {
+	for _, item := range items {
+		if _, ok := item.(T); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func metadataNeedsSigning(meta map[string]any) bool {
+	for _, source := range []struct {
+		field string
+		keys  []string
+	}{{"attachments", []string{"thumbnail"}}, {"resources", []string{"thumbnailURL", "thumbnailUrl"}}} {
+		entries, ok := meta[source.field].([]any)
+		if !ok {
+			continue
+		}
+		for _, entry := range entries {
+			if record, ok := entry.(map[string]any); ok {
+				for _, key := range source.keys {
+					if value := optionalText(record[key]); value != nil && *value != "" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
