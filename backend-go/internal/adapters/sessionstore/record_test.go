@@ -231,3 +231,37 @@ func TestFinishedRecordingPublishesAndSummarizesWithoutIdle(t *testing.T) {
 		t.Fatalf("a promoted Finish summarizes at once: %+v", got)
 	}
 }
+
+func TestExternalPartsCannotAcquireRecordEvidence(t *testing.T) {
+	s, q := testStore(t)
+	first, last := recordChunk(100, "first", ""), recordChunk(200, "last", "")
+	details := session.UploadDetails{Files: 1, Lane: "fresh", EngineEpoch: 1, ContentID: string(first.Key),
+		Keys: []session.IdempotencyKey{first.Key, last.Key}}
+	appendPart := func(c session.Chunk, d session.UploadDetails) ([]session.Chunk, error) {
+		var rows []session.Chunk
+		err := q.Tenant(t.Context(), recordOwner, func(sc *queue.Scope) error {
+			var err error
+			rows, _, err = s.AdmitUpload(t.Context(), sc.Admitting(), first.Key.UploadID(), []session.Chunk{c}, d)
+			return err
+		})
+		return rows, err
+	}
+	if rows, err := appendPart(first, details); err != nil || len(rows) != 0 {
+		t.Fatalf("stage first part: %+v %v", rows, err)
+	}
+	for name, ranges := range map[string][]session.RecordRange{
+		"mixed kind":              {{Start: 100, End: 201, Revision: 1}},
+		"missing ranges":          nil,
+		"only final part covered": {{Start: 200, End: 201, Revision: 1}},
+	} {
+		conflict := details
+		conflict.Kind, conflict.RecordRanges = session.WAL, ranges
+		if _, err := appendPart(last, conflict); !errors.Is(err, session.ErrInvalid) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	rows, err := appendPart(last, details)
+	if err != nil || len(rows) != 2 || rows[0].Kind != session.ExternalUpload || rows[1].Kind != session.ExternalUpload {
+		t.Fatalf("external retry lost original custody: %+v %v", rows, err)
+	}
+}
