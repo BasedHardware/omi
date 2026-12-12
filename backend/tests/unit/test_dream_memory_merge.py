@@ -56,7 +56,8 @@ def test_merge_supersedes_both_original_facts_with_evidence(monkeypatch):
     assert captured[0][2]['required_source_item'] == first
 
 
-def test_undo_appends_two_tails_and_blocks_reapply(monkeypatch):
+@pytest.mark.parametrize('superseded', [False, True])
+def test_undo_appends_two_tails_and_blocks_reapply(monkeypatch, superseded):
     originals = [memory('one', 'First synthetic fact'), memory('two', 'Second synthetic fact')]
     current = memory('merged', 'Synthetic merged fact')
     change = ReviewChange(change_id='synthetic-change', kind='merge_memories', title='Merge duplicates', created_at=NOW)
@@ -76,43 +77,26 @@ def test_undo_appends_two_tails_and_blocks_reapply(monkeypatch):
     )
     monkeypatch.setattr(review_store, 'client', lambda: database)
     monkeypatch.setattr(merges.firestore, 'transactional', lambda fn: fn)
-    # Direct journal update delegates to the strict fixture's supported update
-    # operation. It adds no query, retry, delete or contention fake semantics.
-    original_user = review_store.user
-
-    class DirectUpdates:
-        def __init__(self, ref):
-            self.ref = ref
-
-        def get(self, **kw):
-            return self.ref.get(**kw)
-
-        def update(self, patch):
-            database.transaction().update(self.ref, patch)
-
-    def user(uid):
-        real = original_user(uid)
-
-        def collection(name):
-            coll = real.collection(name)
-            return SimpleNamespace(
-                document=lambda key: (
-                    DirectUpdates(coll.document(key)) if name == 'review_changes' else coll.document(key)
-                )
-            )
-
-        return SimpleNamespace(collection=collection)
-
-    monkeypatch.setattr(review_store, 'user', user)
-    # Transaction reads/updates must receive the actual strict reference;
-    # expose its required ownership/path interface on the direct-update proxy.
-    DirectUpdates._database = property(lambda self: self.ref._database)
-    DirectUpdates.path = property(lambda self: self.ref.path)
     captured = []
     monkeypatch.setattr(
         merges, 'amend_user_fact', lambda *a, **kw: captured.append(('first', a, kw)) or 'restored-first'
     )
-    monkeypatch.setattr(merges, 'save_fact', lambda *a, **kw: captured.append(('second', a, kw)) or 'restored-second')
+
+    def save_second(*args, **kwargs):
+        captured.append(('second', args, kwargs))
+        if superseded:
+            ref = review_store.user(UID).collection('review_changes').document(review_store.safe_id(change.change_id))
+            database.transaction().update(ref, {'revision': 2, 'phase': 'applied', 'active_memory_ids': ['redo']})
+        return 'restored-second'
+
+    monkeypatch.setattr(merges, 'save_fact', save_second)
+    if superseded:
+        with pytest.raises(review_store.ReviewConflict, match='Merge reversal changed'):
+            merges.set_undone(UID, change.change_id, True, data)
+        journal = review_store.decode_doc(UID, database.rows[ref_key])
+        assert journal['active_memory_ids'] == ['redo']
+        assert journal['change']['undone'] is False
+        return
     result = merges.set_undone(UID, change.change_id, True, data)
     assert result.undone
     assert captured[0][1][2] == originals[0].content
@@ -126,6 +110,39 @@ def test_undo_appends_two_tails_and_blocks_reapply(monkeypatch):
     # Repeating the completed request performs no additional canonical writes.
     merges.set_undone(UID, change.change_id, True, journal)
     assert len(captured) == 2
+
+
+def test_completed_edit_retry_keeps_the_committed_journal(monkeypatch):
+    from utils.memory import canonical_memory_adapter, knowledge_ledger
+
+    active = memory('one', 'Synthetic fact')
+    change = ReviewChange(change_id='synthetic-edit', kind='other', title='Edit', created_at=NOW)
+    data = {
+        'change': change.model_dump(mode='python'),
+        'edit_key': 'synthetic-edit',
+        'memory_edit': {'content': 'Edited synthetic fact'},
+        'before': active.model_dump(),
+        'source': active.model_dump(),
+        'active_memory_id': active.memory_id,
+        'phase': 'undo',
+        'revision': 1,
+    }
+    ref_key = ('users', UID, 'review_changes', review_store.safe_id(change.change_id))
+    database = StrictFirestore({ref_key: review_store.encode_doc(UID, data)})
+    monkeypatch.setattr(review_store, 'client', lambda: database)
+    monkeypatch.setattr(review_memory_changes.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(canonical_memory_adapter, 'read_canonical_memory_item', lambda *a, **kw: active)
+
+    def finish_elsewhere(*args, **kwargs):
+        ref = review_store.user(UID).collection('review_changes').document(review_store.safe_id(change.change_id))
+        settled = {'change': dict(data['change'], undone=True), 'phase': 'applied', 'active_memory_id': 'committed'}
+        database.transaction().update(ref, review_store.encode_doc(UID, settled))
+        return 'late'
+
+    monkeypatch.setattr(knowledge_ledger, 'amend_user_fact', finish_elsewhere)
+
+    assert review_memory_changes.set_memory_undone(UID, change.change_id, True, data).undone
+    assert review_store.decode_doc(UID, database.rows[ref_key])['active_memory_id'] == 'committed'
 
 
 def test_review_change_routes_duplicate_fact_edit_to_merge_journal(monkeypatch):

@@ -270,6 +270,30 @@ def conversation_entities(uid: str, conversation_id: str) -> list[EntityRef]:
     return sorted(refs.values(), key=lambda ref: (ref.type == 'person', ref.name.casefold(), ref.entity_id))[:4]
 
 
+def _pending_identity_question(uid: str, identities: list[str]) -> ReviewItem | None:
+    from utils.review import dream_visible
+
+    if not store.remaining_today(uid):
+        return None
+    show_dream = None
+    for proposal in store.list_proposals(uid):
+        if proposal['item']['kind'] != 'same_person':
+            continue
+        item = ReviewItem.model_validate(proposal['item'])
+        if not item.same_person or not {item.same_person.left.entity_id, item.same_person.right.entity_id}.intersection(
+            identities
+        ):
+            continue
+        if store.proposal_record_is_dream_origin(uid, proposal):
+            if show_dream is None:
+                show_dream = dream_visible(uid)
+            if not show_dream:
+                continue
+        if store.offer_item(uid, item, proposal.get('source', {}), proposal['evidence_version']):
+            return item
+    return None
+
+
 def get_entity_page(uid: str, entity_id: str) -> EntityPage:
     node = resolve_entity(uid, entity_id)
     entity_id = node['entity_id']
@@ -354,17 +378,7 @@ def get_entity_page(uid: str, entity_id: str) -> EntityPage:
                     duration_seconds=max(0, int((end - start).total_seconds())),
                 )
             )
-    pending = None
-    for proposal in store.list_proposals(uid):
-        if proposal['item']['kind'] == 'agent_proposal':
-            continue
-        item = ReviewItem.model_validate(proposal['item'])
-        if item.same_person and {item.same_person.left.entity_id, item.same_person.right.entity_id}.intersection(
-            identities
-        ):
-            if store.offer_item(uid, item, {}, proposal['evidence_version']):
-                pending = item
-                break
+    pending = _pending_identity_question(uid, identities)
     return EntityPage(
         entity_id=entity_id,
         type=node['type'],
