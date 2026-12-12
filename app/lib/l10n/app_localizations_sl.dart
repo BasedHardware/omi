@@ -17344,4 +17344,75 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ti posnetki trenutno niso na voljo za transkripcijo v oblaku. Prosimo, poskusite ponovno pozneje.';
+
+  @override
+  String get checkingRecording => 'Preverjanje snemanja…';
+
+  @override
+  String get noFailedRecordings => 'Ni neuspešnih posnetkov';
+
+  @override
+  String get reprocessShort => 'Ponovno obdelaj';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count virov',
+      one: '1 vir',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekt ni na voljo';
+
+  @override
+  String get taskProjectNew => 'Nov projekt';
+
+  @override
+  String get taskProjectRename => 'Preimenuj projekt';
+
+  @override
+  String get taskProjectArchive => 'Arhiviraj projekt';
+
+  @override
+  String get taskProjectRestore => 'Obnovi projekt';
+
+  @override
+  String get taskProjectAnchor => 'Izberi nedodeljeno nalogo, da začneš ta projekt.';
+
+  @override
+  String get taskProjectName => 'Ime projekta';
+
+  @override
+  String get taskProjectMove => 'Premakni v projekt';
+
+  @override
+  String get taskProjectError => 'Posodobitev projekta je spodletela. Poskusite znova.';
+
+  @override
+  String get taskProjectLoadError => 'Nalaganje projektov je spodletelo.';
+
+  @override
+  String get taskProjectPartial =>
+      'Nekaterih nalog ni bilo mogoče premakniti. Preverite, ali imajo projekt in naloge isti cilj.';
+
+  @override
+  String get taskProjectArchived => 'Arhiviran';
+
+  @override
+  String get taskProjectMismatch => 'Izberi odprt projekt z istim ciljem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodana v $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Novega projekta ni bilo mogoče ustvariti. Ta naloga morda že ima projekt.';
 }

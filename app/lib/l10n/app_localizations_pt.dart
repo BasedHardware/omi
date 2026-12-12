@@ -17360,4 +17360,75 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Essas gravações não estão disponíveis para transcrição na nuvem no momento. Tente novamente mais tarde.';
+
+  @override
+  String get checkingRecording => 'Verificando gravação…';
+
+  @override
+  String get noFailedRecordings => 'Nenhuma gravação com falha';
+
+  @override
+  String get reprocessShort => 'Reprocessar';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count fontes',
+      one: '1 fonte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projetos';
+
+  @override
+  String get taskProjectUnknown => 'Projeto indisponível';
+
+  @override
+  String get taskProjectNew => 'Novo projeto';
+
+  @override
+  String get taskProjectRename => 'Renomear projeto';
+
+  @override
+  String get taskProjectArchive => 'Arquivar projeto';
+
+  @override
+  String get taskProjectRestore => 'Restaurar projeto';
+
+  @override
+  String get taskProjectAnchor => 'Escolha uma tarefa não atribuída para iniciar este projeto.';
+
+  @override
+  String get taskProjectName => 'Nome do projeto';
+
+  @override
+  String get taskProjectMove => 'Mover para projeto';
+
+  @override
+  String get taskProjectError => 'Não foi possível atualizar o projeto. Tente novamente.';
+
+  @override
+  String get taskProjectLoadError => 'Não foi possível carregar os projetos.';
+
+  @override
+  String get taskProjectPartial =>
+      'Não foi possível mover algumas tarefas. Verifique se o projeto e as tarefas têm o mesmo objetivo.';
+
+  @override
+  String get taskProjectArchived => 'Arquivado';
+
+  @override
+  String get taskProjectMismatch => 'Escolha um projeto aberto com o mesmo objetivo.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Adicionada a $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Não foi possível criar um novo projeto. Esta tarefa já pode ter um projeto.';
 }

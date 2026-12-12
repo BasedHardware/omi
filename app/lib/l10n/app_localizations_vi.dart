@@ -17319,4 +17319,75 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Hiện chưa thể chép lời trên đám mây cho các bản ghi âm này. Vui lòng thử lại sau.';
+
+  @override
+  String get checkingRecording => 'Đang kiểm tra bản ghi…';
+
+  @override
+  String get noFailedRecordings => 'Không có bản ghi thất bại';
+
+  @override
+  String get reprocessShort => 'Xử lý lại';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nguồn',
+      one: '1 nguồn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Dự án';
+
+  @override
+  String get taskProjectUnknown => 'Dự án không khả dụng';
+
+  @override
+  String get taskProjectNew => 'Dự án mới';
+
+  @override
+  String get taskProjectRename => 'Đổi tên dự án';
+
+  @override
+  String get taskProjectArchive => 'Lưu trữ dự án';
+
+  @override
+  String get taskProjectRestore => 'Khôi phục dự án';
+
+  @override
+  String get taskProjectAnchor => 'Chọn một nhiệm vụ chưa được chỉ định để bắt đầu dự án này.';
+
+  @override
+  String get taskProjectName => 'Tên dự án';
+
+  @override
+  String get taskProjectMove => 'Chuyển đến dự án';
+
+  @override
+  String get taskProjectError => 'Không thể cập nhật dự án. Vui lòng thử lại.';
+
+  @override
+  String get taskProjectLoadError => 'Không thể tải dự án.';
+
+  @override
+  String get taskProjectPartial =>
+      'Không thể di chuyển một số nhiệm vụ. Hãy kiểm tra dự án và các nhiệm vụ có cùng mục tiêu.';
+
+  @override
+  String get taskProjectArchived => 'Đã lưu trữ';
+
+  @override
+  String get taskProjectMismatch => 'Chọn một dự án đang mở có cùng mục tiêu.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Đã thêm vào $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Không thể tạo dự án mới. Nhiệm vụ này có thể đã có dự án.';
 }

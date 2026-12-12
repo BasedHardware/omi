@@ -17394,4 +17394,76 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Aceste înregistrări nu sunt disponibile momentan pentru transcriere în cloud. Te rugăm să încerci din nou mai târziu.';
+
+  @override
+  String get checkingRecording => 'Se verifică înregistrarea…';
+
+  @override
+  String get noFailedRecordings => 'Nicio înregistrare eșuată';
+
+  @override
+  String get reprocessShort => 'Reprocesează';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count surse',
+      one: '1 sursă',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Proiecte';
+
+  @override
+  String get taskProjectUnknown => 'Proiect indisponibil';
+
+  @override
+  String get taskProjectNew => 'Proiect nou';
+
+  @override
+  String get taskProjectRename => 'Redenumește proiectul';
+
+  @override
+  String get taskProjectArchive => 'Arhivează proiectul';
+
+  @override
+  String get taskProjectRestore => 'Restaurează proiectul';
+
+  @override
+  String get taskProjectAnchor => 'Alege o sarcină neatribuită pentru a începe acest proiect.';
+
+  @override
+  String get taskProjectName => 'Numele proiectului';
+
+  @override
+  String get taskProjectMove => 'Mută în proiect';
+
+  @override
+  String get taskProjectError => 'Nu s-a putut actualiza proiectul. Încearcă din nou.';
+
+  @override
+  String get taskProjectLoadError => 'Nu s-au putut încărca proiectele.';
+
+  @override
+  String get taskProjectPartial =>
+      'Unele sarcini nu au putut fi mutate. Verifică dacă proiectul și sarcinile au același obiectiv.';
+
+  @override
+  String get taskProjectArchived => 'Arhivat';
+
+  @override
+  String get taskProjectMismatch => 'Alege un proiect deschis cu același obiectiv.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Adăugată la $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Nu s-a putut crea un proiect nou. Este posibil ca această sarcină să aibă deja un proiect.';
 }

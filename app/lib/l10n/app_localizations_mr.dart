@@ -17320,4 +17320,74 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'या रेकॉर्डिंग सध्या क्लाउड ट्रान्स्क्रिप्शनसाठी उपलब्ध नाहीत. कृपया नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get checkingRecording => 'रेकॉर्डिंगची तपासणी सुरू आहे…';
+
+  @override
+  String get noFailedRecordings => 'अयशस्वी रेकॉर्डिंग नाहीत';
+
+  @override
+  String get reprocessShort => 'पुन: प्रक्रिया करा';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count स्रोत',
+      one: '1 स्रोत',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'प्रकल्प';
+
+  @override
+  String get taskProjectUnknown => 'प्रकल्प अनुपलब्ध';
+
+  @override
+  String get taskProjectNew => 'नवीन प्रकल्प';
+
+  @override
+  String get taskProjectRename => 'प्रकल्पाचे नाव बदला';
+
+  @override
+  String get taskProjectArchive => 'प्रकल्प संग्रहित करा';
+
+  @override
+  String get taskProjectRestore => 'प्रकल्प पुनर्स्थापित करा';
+
+  @override
+  String get taskProjectAnchor => 'हा प्रकल्प सुरू करण्यासाठी वाटप न झालेले कार्य निवडा.';
+
+  @override
+  String get taskProjectName => 'प्रकल्पाचे नाव';
+
+  @override
+  String get taskProjectMove => 'प्रकल्पात हलवा';
+
+  @override
+  String get taskProjectError => 'प्रकल्प अपडेट करणे अयशस्वी. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get taskProjectLoadError => 'प्रकल्प लोड करणे अयशस्वी.';
+
+  @override
+  String get taskProjectPartial => 'काही कार्ये हलवणे अयशस्वी. प्रकल्प आणि कार्ये एकाच ध्येयाचे आहेत याची खात्री करा.';
+
+  @override
+  String get taskProjectArchived => 'संग्रहित';
+
+  @override
+  String get taskProjectMismatch => 'त्याच ध्येयाचा खुला प्रकल्प निवडा.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name मध्ये जोडले';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'नवीन प्रकल्प तयार करणे अयशस्वी. या कार्याचा प्रकल्प आधीच असू शकतो.';
 }

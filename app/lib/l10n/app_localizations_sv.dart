@@ -17331,4 +17331,76 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare.';
+
+  @override
+  String get checkingRecording => 'Kontrollerar inspelning…';
+
+  @override
+  String get noFailedRecordings => 'Inga misslyckade inspelningar';
+
+  @override
+  String get reprocessShort => 'Bearbeta igen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count källor',
+      one: '1 källa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekt';
+
+  @override
+  String get taskProjectUnknown => 'Projektet är inte tillgängligt';
+
+  @override
+  String get taskProjectNew => 'Nytt projekt';
+
+  @override
+  String get taskProjectRename => 'Byt namn på projekt';
+
+  @override
+  String get taskProjectArchive => 'Arkivera projekt';
+
+  @override
+  String get taskProjectRestore => 'Återställ projekt';
+
+  @override
+  String get taskProjectAnchor => 'Välj en otilldelad uppgift för att starta det här projektet.';
+
+  @override
+  String get taskProjectName => 'Projektnamn';
+
+  @override
+  String get taskProjectMove => 'Flytta till projekt';
+
+  @override
+  String get taskProjectError => 'Det gick inte att uppdatera projektet. Försök igen.';
+
+  @override
+  String get taskProjectLoadError => 'Det gick inte att läsa in projekten.';
+
+  @override
+  String get taskProjectPartial =>
+      'Vissa uppgifter kunde inte flyttas. Kontrollera att projektet och uppgifterna har samma mål.';
+
+  @override
+  String get taskProjectArchived => 'Arkiverat';
+
+  @override
+  String get taskProjectMismatch => 'Välj ett öppet projekt med samma mål.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lades till i $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt.';
 }

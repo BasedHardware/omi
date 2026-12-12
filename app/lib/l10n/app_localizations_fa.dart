@@ -17313,4 +17313,74 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'این ضبط‌ها در حال حاضر برای رونویسی ابری در دسترس نیستند. بعداً دوباره تلاش کنید.';
+
+  @override
+  String get checkingRecording => 'در حال بررسی ضبط…';
+
+  @override
+  String get noFailedRecordings => 'هیچ ضبط ناموفقی وجود ندارد';
+
+  @override
+  String get reprocessShort => 'پردازش مجدد';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count منبع',
+      one: '1 منبع',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'پروژه‌ها';
+
+  @override
+  String get taskProjectUnknown => 'پروژه در دسترس نیست';
+
+  @override
+  String get taskProjectNew => 'پروژه جدید';
+
+  @override
+  String get taskProjectRename => 'تغییر نام پروژه';
+
+  @override
+  String get taskProjectArchive => 'بایگانی پروژه';
+
+  @override
+  String get taskProjectRestore => 'بازیابی پروژه';
+
+  @override
+  String get taskProjectAnchor => 'برای شروع این پروژه، یک وظیفه‌ی اختصاص‌نیافته انتخاب کنید.';
+
+  @override
+  String get taskProjectName => 'نام پروژه';
+
+  @override
+  String get taskProjectMove => 'انتقال به پروژه';
+
+  @override
+  String get taskProjectError => 'به‌روزرسانی پروژه ناموفق بود. دوباره تلاش کنید.';
+
+  @override
+  String get taskProjectLoadError => 'ناتوان در بارگذاری پروژه‌ها.';
+
+  @override
+  String get taskProjectPartial => 'برخی از وظایف منتقل نشدند. بررسی کنید که پروژه و وظایف هدف یکسانی داشته باشند.';
+
+  @override
+  String get taskProjectArchived => 'بایگانی‌شده';
+
+  @override
+  String get taskProjectMismatch => 'یک پروژه باز با همان هدف انتخاب کنید.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'به $name اضافه شد';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ایجاد پروژه جدید ناموفق بود. ممکن است این وظیفه از قبل پروژه داشته باشد.';
 }

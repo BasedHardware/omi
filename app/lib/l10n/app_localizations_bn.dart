@@ -17306,4 +17306,74 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।';
+
+  @override
+  String get checkingRecording => 'রেকর্ডিং যাচাই করা হচ্ছে…';
+
+  @override
+  String get noFailedRecordings => 'কোনো ব্যর্থ রেকর্ডিং নেই';
+
+  @override
+  String get reprocessShort => 'পুনরায় প্রক্রিয়া করুন';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$countটি উৎস',
+      one: '1টি উৎস',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'প্রজেক্ট';
+
+  @override
+  String get taskProjectUnknown => 'প্রজেক্ট অনুপলব্ধ';
+
+  @override
+  String get taskProjectNew => 'নতুন প্রজেক্ট';
+
+  @override
+  String get taskProjectRename => 'প্রজেক্টের নাম পরিবর্তন করুন';
+
+  @override
+  String get taskProjectArchive => 'প্রজেক্ট আর্কাইভ করুন';
+
+  @override
+  String get taskProjectRestore => 'প্রজেক্ট পুনরুদ্ধার করুন';
+
+  @override
+  String get taskProjectAnchor => 'এই প্রজেক্ট শুরু করতে অ্যাসাইন করা হয়নি এমন একটি কাজ বেছে নিন।';
+
+  @override
+  String get taskProjectName => 'প্রজেক্টের নাম';
+
+  @override
+  String get taskProjectMove => 'প্রজেক্টে সরান';
+
+  @override
+  String get taskProjectError => 'প্রজেক্ট আপডেট করা যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get taskProjectLoadError => 'প্রজেক্টগুলি লোড করা যায়নি।';
+
+  @override
+  String get taskProjectPartial => 'কিছু কাজ সরানো যায়নি। প্রজেক্ট এবং কাজগুলির লক্ষ্য একই কিনা দেখে নিন।';
+
+  @override
+  String get taskProjectArchived => 'আর্কাইভ করা হয়েছে';
+
+  @override
+  String get taskProjectMismatch => 'একই লক্ষ্যের একটি খোলা প্রজেক্ট বেছে নিন।';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name-এ যোগ করা হয়েছে';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'নতুন প্রজেক্ট তৈরি করা যায়নি। এই কাজের ইতিমধ্যে একটি প্রজেক্ট থাকতে পারে।';
 }

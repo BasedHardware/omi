@@ -17459,4 +17459,76 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Diese Aufnahmen sind derzeit nicht für die Cloud-Transkription verfügbar. Bitte versuchen Sie es später erneut.';
+
+  @override
+  String get checkingRecording => 'Aufnahme wird überprüft…';
+
+  @override
+  String get noFailedRecordings => 'Keine fehlgeschlagenen Aufnahmen';
+
+  @override
+  String get reprocessShort => 'Neu verarbeiten';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Quellen',
+      one: '1 Quelle',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekte';
+
+  @override
+  String get taskProjectUnknown => 'Projekt nicht verfügbar';
+
+  @override
+  String get taskProjectNew => 'Neues Projekt';
+
+  @override
+  String get taskProjectRename => 'Projekt umbenennen';
+
+  @override
+  String get taskProjectArchive => 'Projekt archivieren';
+
+  @override
+  String get taskProjectRestore => 'Projekt wiederherstellen';
+
+  @override
+  String get taskProjectAnchor => 'Wähle eine nicht zugewiesene Aufgabe aus, um dieses Projekt zu starten.';
+
+  @override
+  String get taskProjectName => 'Projektname';
+
+  @override
+  String get taskProjectMove => 'In Projekt verschieben';
+
+  @override
+  String get taskProjectError => 'Projekt konnte nicht aktualisiert werden. Versuche es erneut.';
+
+  @override
+  String get taskProjectLoadError => 'Projekte konnten nicht geladen werden.';
+
+  @override
+  String get taskProjectPartial =>
+      'Einige Aufgaben konnten nicht verschoben werden. Prüfe, ob Projekt und Aufgaben dasselbe Ziel haben.';
+
+  @override
+  String get taskProjectArchived => 'Archiviert';
+
+  @override
+  String get taskProjectMismatch => 'Wähle ein offenes Projekt mit demselben Ziel.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Zu $name hinzugefügt';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Neues Projekt konnte nicht erstellt werden. Die Aufgabe hat möglicherweise bereits ein Projekt.';
 }

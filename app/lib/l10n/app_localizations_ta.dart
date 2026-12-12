@@ -17463,4 +17463,76 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'இந்தப் பதிவுகள் தற்போது க்ளவுட் டிரான்ஸ்கிரிப்ஷனுக்குக் கிடைக்கவில்லை. பின்னர் மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get checkingRecording => 'பதிவைச் சரிபார்க்கிறது…';
+
+  @override
+  String get noFailedRecordings => 'தோல்வியுற்ற பதிவுகள் இல்லை';
+
+  @override
+  String get reprocessShort => 'மீண்டும் செயலாக்கவும்';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count மூலங்கள்',
+      one: '1 மூலம்',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'திட்டங்கள்';
+
+  @override
+  String get taskProjectUnknown => 'திட்டம் கிடைக்கவில்லை';
+
+  @override
+  String get taskProjectNew => 'புதிய திட்டம்';
+
+  @override
+  String get taskProjectRename => 'திட்டத்தின் பெயரை மாற்றவும்';
+
+  @override
+  String get taskProjectArchive => 'திட்டத்தைக் காப்பகப்படுத்தவும்';
+
+  @override
+  String get taskProjectRestore => 'திட்டத்தை மீட்டமைக்கவும்';
+
+  @override
+  String get taskProjectAnchor => 'இந்தத் திட்டத்தைத் தொடங்க ஒதுக்கப்படாத பணியைத் தேர்ந்தெடுக்கவும்.';
+
+  @override
+  String get taskProjectName => 'திட்டப் பெயர்';
+
+  @override
+  String get taskProjectMove => 'திட்டத்திற்கு நகர்த்தவும்';
+
+  @override
+  String get taskProjectError => 'திட்டத்தைப் புதுப்பிக்க முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get taskProjectLoadError => 'திட்டங்களை ஏற்ற முடியவில்லை.';
+
+  @override
+  String get taskProjectPartial =>
+      'சில பணிகளை நகர்த்த முடியவில்லை. திட்டமும் பணிகளும் ஒரே இலக்கைப் பகிர்கின்றனவா எனச் சரிபார்க்கவும்.';
+
+  @override
+  String get taskProjectArchived => 'காப்பகப்படுத்தப்பட்டது';
+
+  @override
+  String get taskProjectMismatch => 'ஒரே இலக்குள்ள திறந்த திட்டத்தைத் தேர்ந்தெடுக்கவும்.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name இல் சேர்க்கப்பட்டது';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'புதிய திட்டத்தை உருவாக்க முடியவில்லை. இந்தப் பணிக்கு ஏற்கனவே ஒரு திட்டம் இருக்கலாம்.';
 }

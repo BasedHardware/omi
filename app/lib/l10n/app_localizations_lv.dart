@@ -17353,4 +17353,75 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Šie ieraksti pašlaik nav pieejami mākoņa transkribēšanai. Lūdzu, mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get checkingRecording => 'Notiek ieraksta pārbaude…';
+
+  @override
+  String get noFailedRecordings => 'Nav neveiksmīgu ierakstu';
+
+  @override
+  String get reprocessShort => 'Pārstrādāt';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count avoti',
+      one: '1 avots',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekts nav pieejams';
+
+  @override
+  String get taskProjectNew => 'Jauns projekts';
+
+  @override
+  String get taskProjectRename => 'Pārsaukt projektu';
+
+  @override
+  String get taskProjectArchive => 'Arhivēt projektu';
+
+  @override
+  String get taskProjectRestore => 'Atjaunot projektu';
+
+  @override
+  String get taskProjectAnchor => 'Izvēlieties nepiešķirtu uzdevumu, lai sāktu šo projektu.';
+
+  @override
+  String get taskProjectName => 'Projekta nosaukums';
+
+  @override
+  String get taskProjectMove => 'Pārvietot uz projektu';
+
+  @override
+  String get taskProjectError => 'Neizdevās atjaunināt projektu. Mēģiniet vēlreiz.';
+
+  @override
+  String get taskProjectLoadError => 'Neizdevās ielādēt projektus.';
+
+  @override
+  String get taskProjectPartial =>
+      'Dažus uzdevumus neizdevās pārvietot. Pārbaudiet, vai projektam un uzdevumiem ir tas pats mērķis.';
+
+  @override
+  String get taskProjectArchived => 'Arhivēts';
+
+  @override
+  String get taskProjectMismatch => 'Izvēlieties atvērtu projektu ar to pašu mērķi.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Pievienots projektam $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Neizdevās izveidot jaunu projektu. Iespējams, šim uzdevumam jau ir projekts.';
 }

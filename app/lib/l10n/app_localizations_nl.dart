@@ -17370,4 +17370,75 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Deze opnames zijn nu niet beschikbaar voor cloudtranscriptie. Probeer het later opnieuw.';
+
+  @override
+  String get checkingRecording => 'Opname wordt gecontroleerd…';
+
+  @override
+  String get noFailedRecordings => 'Geen mislukte opnames';
+
+  @override
+  String get reprocessShort => 'Opnieuw verwerken';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bronnen',
+      one: '1 bron',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projecten';
+
+  @override
+  String get taskProjectUnknown => 'Project niet beschikbaar';
+
+  @override
+  String get taskProjectNew => 'Nieuw project';
+
+  @override
+  String get taskProjectRename => 'Project hernoemen';
+
+  @override
+  String get taskProjectArchive => 'Project archiveren';
+
+  @override
+  String get taskProjectRestore => 'Project herstellen';
+
+  @override
+  String get taskProjectAnchor => 'Kies een niet-toegewezen taak om dit project te starten.';
+
+  @override
+  String get taskProjectName => 'Projectnaam';
+
+  @override
+  String get taskProjectMove => 'Verplaats naar project';
+
+  @override
+  String get taskProjectError => 'Kan het project niet bijwerken. Probeer het opnieuw.';
+
+  @override
+  String get taskProjectLoadError => 'Kan de projecten niet laden.';
+
+  @override
+  String get taskProjectPartial =>
+      'Sommige taken konden niet worden verplaatst. Controleer of het project en de taken hetzelfde doel delen.';
+
+  @override
+  String get taskProjectArchived => 'Gearchiveerd';
+
+  @override
+  String get taskProjectMismatch => 'Kies een open project met hetzelfde doel.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Toegevoegd aan $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Kan geen nieuw project maken. Deze taak heeft mogelijk al een project.';
 }

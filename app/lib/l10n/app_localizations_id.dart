@@ -17341,4 +17341,75 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Rekaman ini saat ini tidak tersedia untuk transkripsi cloud. Silakan coba lagi nanti.';
+
+  @override
+  String get checkingRecording => 'Memeriksa perekaman…';
+
+  @override
+  String get noFailedRecordings => 'Tidak ada perekaman yang gagal';
+
+  @override
+  String get reprocessShort => 'Proses Ulang';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count sumber',
+      one: '1 sumber',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Proyek';
+
+  @override
+  String get taskProjectUnknown => 'Proyek tidak tersedia';
+
+  @override
+  String get taskProjectNew => 'Proyek Baru';
+
+  @override
+  String get taskProjectRename => 'Ganti Nama Proyek';
+
+  @override
+  String get taskProjectArchive => 'Arsipkan Proyek';
+
+  @override
+  String get taskProjectRestore => 'Pulihkan Proyek';
+
+  @override
+  String get taskProjectAnchor => 'Pilih tugas yang belum ditugaskan untuk memulai proyek ini.';
+
+  @override
+  String get taskProjectName => 'Nama Proyek';
+
+  @override
+  String get taskProjectMove => 'Pindahkan ke Proyek';
+
+  @override
+  String get taskProjectError => 'Gagal memperbarui proyek. Coba lagi.';
+
+  @override
+  String get taskProjectLoadError => 'Gagal memuat proyek.';
+
+  @override
+  String get taskProjectPartial =>
+      'Beberapa tugas tidak dapat dipindahkan. Pastikan proyek dan tugas memiliki tujuan yang sama.';
+
+  @override
+  String get taskProjectArchived => 'Diarsipkan';
+
+  @override
+  String get taskProjectMismatch => 'Pilih proyek terbuka dengan tujuan yang sama.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Ditambahkan ke $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Gagal membuat proyek baru. Tugas ini mungkin sudah memiliki proyek.';
 }

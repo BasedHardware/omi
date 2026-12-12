@@ -17365,4 +17365,75 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get syncPhoneReviewFailed => 'Ovi snimci trenutačno nisu dostupni za transkripciju u oblaku. Pokušaj kasnije.';
+
+  @override
+  String get checkingRecording => 'Provjera snimanja…';
+
+  @override
+  String get noFailedRecordings => 'Nema neuspješnih snimanja';
+
+  @override
+  String get reprocessShort => 'Ponovno obradi';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count izvora',
+      one: '1 izvor',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekti';
+
+  @override
+  String get taskProjectUnknown => 'Projekt nije dostupan';
+
+  @override
+  String get taskProjectNew => 'Novi projekt';
+
+  @override
+  String get taskProjectRename => 'Preimenuj projekt';
+
+  @override
+  String get taskProjectArchive => 'Arhiviraj projekt';
+
+  @override
+  String get taskProjectRestore => 'Vrati projekt';
+
+  @override
+  String get taskProjectAnchor => 'Odaberi nedodijeljeni zadatak za početak ovog projekta.';
+
+  @override
+  String get taskProjectName => 'Naziv projekta';
+
+  @override
+  String get taskProjectMove => 'Premjesti u projekt';
+
+  @override
+  String get taskProjectError => 'Nije moguće ažurirati projekt. Pokušaj ponovno.';
+
+  @override
+  String get taskProjectLoadError => 'Nije moguće učitati projekte.';
+
+  @override
+  String get taskProjectPartial =>
+      'Neke zadatke nije bilo moguće premjestiti. Provjeri da projekt i zadaci imaju isti cilj.';
+
+  @override
+  String get taskProjectArchived => 'Arhivirano';
+
+  @override
+  String get taskProjectMismatch => 'Odaberi otvoreni projekt s istim ciljem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodano u $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Nije moguće stvoriti novi projekt. Moguće je da ovaj zadatak već ima projekt.';
 }

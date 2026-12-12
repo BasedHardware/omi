@@ -17313,4 +17313,76 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Need salvestised pole praegu pilvetranskriptsiooniks saadaval. Palun proovige hiljem uuesti.';
+
+  @override
+  String get checkingRecording => 'Salvestust kontrollitakse…';
+
+  @override
+  String get noFailedRecordings => 'Nurjunud salvestisi pole';
+
+  @override
+  String get reprocessShort => 'Töötle uuesti';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count allikat',
+      one: '1 allikas',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektid';
+
+  @override
+  String get taskProjectUnknown => 'Projekt pole saadaval';
+
+  @override
+  String get taskProjectNew => 'Uus projekt';
+
+  @override
+  String get taskProjectRename => 'Nimeta projekt ümber';
+
+  @override
+  String get taskProjectArchive => 'Arhiveeri projekt';
+
+  @override
+  String get taskProjectRestore => 'Taasta projekt';
+
+  @override
+  String get taskProjectAnchor => 'Valige määramata ülesanne selle projekti alustamiseks.';
+
+  @override
+  String get taskProjectName => 'Projekti nimi';
+
+  @override
+  String get taskProjectMove => 'Teisalda projekti';
+
+  @override
+  String get taskProjectError => 'Projekti uuendamine ebaõnnestus. Proovige uuesti.';
+
+  @override
+  String get taskProjectLoadError => 'Projektide laadimine ebaõnnestus.';
+
+  @override
+  String get taskProjectPartial =>
+      'Mõnda ülesannet ei saanud teisaldada. Kontrollige, kas projekt ja ülesanded kuuluvad sama eesmärgi alla.';
+
+  @override
+  String get taskProjectArchived => 'Arhiveeritud';
+
+  @override
+  String get taskProjectMismatch => 'Valige sama eesmärgiga avatud projekt.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lisati projekti $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Uue projekti loomine ebaõnnestus. Võimalik, et sellel ülesandel on juba projekt.';
 }

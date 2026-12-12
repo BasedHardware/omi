@@ -17212,4 +17212,74 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'هذه التسجيلات غير متوفرة للتفريغ النصي السحابي حاليًا. يرجى المحاولة مرة أخرى لاحقاً.';
+
+  @override
+  String get checkingRecording => 'جارٍ التحقق من التسجيل…';
+
+  @override
+  String get noFailedRecordings => 'لا توجد تسجيلات فاشلة';
+
+  @override
+  String get reprocessShort => 'إعادة معالجة';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'المصادر: $count',
+      one: 'مصدر واحد',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'المشاريع';
+
+  @override
+  String get taskProjectUnknown => 'المشروع غير متوفر';
+
+  @override
+  String get taskProjectNew => 'مشروع جديد';
+
+  @override
+  String get taskProjectRename => 'إعادة تسمية المشروع';
+
+  @override
+  String get taskProjectArchive => 'أرشفة المشروع';
+
+  @override
+  String get taskProjectRestore => 'استعادة المشروع';
+
+  @override
+  String get taskProjectAnchor => 'اختر مهمة غير معيَّنة لبدء هذا المشروع.';
+
+  @override
+  String get taskProjectName => 'اسم المشروع';
+
+  @override
+  String get taskProjectMove => 'نقل إلى مشروع';
+
+  @override
+  String get taskProjectError => 'تعذّر تحديث المشروع. حاول مرة أخرى.';
+
+  @override
+  String get taskProjectLoadError => 'تعذّر تحميل المشاريع.';
+
+  @override
+  String get taskProjectPartial => 'تعذّر نقل بعض المهام. تأكد من أن المشروع والمهام تشترك في الهدف نفسه.';
+
+  @override
+  String get taskProjectArchived => 'مؤرشف';
+
+  @override
+  String get taskProjectMismatch => 'اختر مشروعًا مفتوحًا بالهدف نفسه.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'تمت الإضافة إلى $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'تعذّر إنشاء مشروع جديد. قد يكون لهذه المهمة مشروع بالفعل.';
 }

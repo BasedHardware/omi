@@ -17375,4 +17375,75 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ಈ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಪ್ರಸ್ತುತ ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಶನ್‌ಗೆ ಲಭ್ಯವಿಲ್ಲ. ನಂತರದಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get checkingRecording => 'ರೆಕಾರ್ಡಿಂಗ್ ಪರಿಶೀಲಿಸಲಾಗುತ್ತಿದೆ…';
+
+  @override
+  String get noFailedRecordings => 'ವಿಫಲವಾದ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳಿಲ್ಲ';
+
+  @override
+  String get reprocessShort => 'ಮರುಪ್ರಕ್ರಿಯೆ';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ಮೂಲಗಳು',
+      one: '1 ಮೂಲ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'ಪ್ರಾಜೆಕ್ಟ್‌ಗಳು';
+
+  @override
+  String get taskProjectUnknown => 'ಪ್ರಾಜೆಕ್ಟ್ ಲಭ್ಯವಿಲ್ಲ';
+
+  @override
+  String get taskProjectNew => 'ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್';
+
+  @override
+  String get taskProjectRename => 'ಪ್ರಾಜೆಕ್ಟ್ ಮರುಹೆಸರಿಸಿ';
+
+  @override
+  String get taskProjectArchive => 'ಪ್ರಾಜೆಕ್ಟ್ ಆರ್ಕೈವ್ ಮಾಡಿ';
+
+  @override
+  String get taskProjectRestore => 'ಪ್ರಾಜೆಕ್ಟ್ ಮರುಸ್ಥಾಪಿಸಿ';
+
+  @override
+  String get taskProjectAnchor => 'ಈ ಪ್ರಾಜೆಕ್ಟ್ ಪ್ರಾರಂಭಿಸಲು ನಿಯೋಜಿಸದ ಕಾರ್ಯವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
+
+  @override
+  String get taskProjectName => 'ಪ್ರಾಜೆಕ್ಟ್ ಹೆಸರು';
+
+  @override
+  String get taskProjectMove => 'ಪ್ರಾಜೆಕ್ಟ್‌ಗೆ ಸರಿಸಿ';
+
+  @override
+  String get taskProjectError => 'ಪ್ರಾಜೆಕ್ಟ್ ನವೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get taskProjectLoadError => 'ಪ್ರಾಜೆಕ್ಟ್‌ಗಳನ್ನು ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.';
+
+  @override
+  String get taskProjectPartial =>
+      'ಕೆಲವು ಕಾರ್ಯಗಳನ್ನು ಸರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಪ್ರಾಜೆಕ್ಟ್ ಮತ್ತು ಕಾರ್ಯಗಳು ಒಂದೇ ಗುರಿಯನ್ನು ಹಂಚಿಕೊಂಡಿವೆಯೇ ಎಂದು ಪರಿಶೀಲಿಸಿ.';
+
+  @override
+  String get taskProjectArchived => 'ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ';
+
+  @override
+  String get taskProjectMismatch => 'ಒಂದೇ ಗುರಿಯುಳ್ಳ ತೆರೆದ ಪ್ರಾಜೆಕ್ಟ್ ಅನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$nameಗೆ ಸೇರಿಸಲಾಗಿದೆ';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ಹೊಸ ಪ್ರಾಜೆಕ್ಟ್ ರಚಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ಈ ಕಾರ್ಯಕ್ಕೆ ಈಗಾಗಲೇ ಪ್ರಾಜೆಕ್ಟ್ ಇರಬಹುದು.';
 }

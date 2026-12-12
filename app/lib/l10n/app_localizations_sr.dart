@@ -17326,4 +17326,75 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ови снимци тренутно нису доступни за транскрипцију у облаку. Молим вас, покушајте касније.';
+
+  @override
+  String get checkingRecording => 'Провера снимања…';
+
+  @override
+  String get noFailedRecordings => 'Нема неуспешних снимака';
+
+  @override
+  String get reprocessShort => 'Поново обради';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count извора',
+      one: '1 извор',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Пројекти';
+
+  @override
+  String get taskProjectUnknown => 'Пројекат није доступан';
+
+  @override
+  String get taskProjectNew => 'Нови пројекат';
+
+  @override
+  String get taskProjectRename => 'Преименуј пројекат';
+
+  @override
+  String get taskProjectArchive => 'Архивирај пројекат';
+
+  @override
+  String get taskProjectRestore => 'Обнови пројекат';
+
+  @override
+  String get taskProjectAnchor => 'Изаберите нераспоређен задатак да започнете овај пројекат.';
+
+  @override
+  String get taskProjectName => 'Назив пројекта';
+
+  @override
+  String get taskProjectMove => 'Премести у пројекат';
+
+  @override
+  String get taskProjectError => 'Ажурирање пројекта није успело. Покушајте поново.';
+
+  @override
+  String get taskProjectLoadError => 'Учитавање пројеката није успело.';
+
+  @override
+  String get taskProjectPartial =>
+      'Неки задаци нису могли бити премештени. Проверите да ли пројекат и задаци имају исти циљ.';
+
+  @override
+  String get taskProjectArchived => 'Архивиран';
+
+  @override
+  String get taskProjectMismatch => 'Изаберите отворени пројекат са истим циљем.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Додат у $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Прављење новог пројекта није успело. Овај задатак можда већ има пројекат.';
 }

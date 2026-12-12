@@ -17332,4 +17332,75 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Nämä nauhoitukset eivät ole tällä hetkellä saatavilla pilvitranskriptiota varten. Yritä myöhemmin uudelleen.';
+
+  @override
+  String get checkingRecording => 'Tarkistetaan tallennusta…';
+
+  @override
+  String get noFailedRecordings => 'Ei epäonnistuneita tallenteita';
+
+  @override
+  String get reprocessShort => 'Käsittele uudelleen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count lähdettä',
+      one: '1 lähde',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projektit';
+
+  @override
+  String get taskProjectUnknown => 'Projekti ei ole käytettävissä';
+
+  @override
+  String get taskProjectNew => 'Uusi projekti';
+
+  @override
+  String get taskProjectRename => 'Nimeä projekti uudelleen';
+
+  @override
+  String get taskProjectArchive => 'Arkistoi projekti';
+
+  @override
+  String get taskProjectRestore => 'Palauta projekti';
+
+  @override
+  String get taskProjectAnchor => 'Aloita tämä projekti valitsemalla tehtävä, jolla ei ole projektia.';
+
+  @override
+  String get taskProjectName => 'Projektin nimi';
+
+  @override
+  String get taskProjectMove => 'Siirrä projektiin';
+
+  @override
+  String get taskProjectError => 'Projektin päivitys epäonnistui. Yritä uudelleen.';
+
+  @override
+  String get taskProjectLoadError => 'Projektien lataaminen epäonnistui.';
+
+  @override
+  String get taskProjectPartial =>
+      'Joitakin tehtäviä ei voitu siirtää. Tarkista, että projektilla ja tehtävillä on sama tavoite.';
+
+  @override
+  String get taskProjectArchived => 'Arkistoitu';
+
+  @override
+  String get taskProjectMismatch => 'Valitse avoin projekti, jolla on sama tavoite.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lisätty projektiin $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Uutta projektia ei voitu luoda. Tällä tehtävällä voi jo olla projekti.';
 }

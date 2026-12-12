@@ -17233,4 +17233,74 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
+
+  @override
+  String get checkingRecording => 'กำลังตรวจสอบการบันทึก…';
+
+  @override
+  String get noFailedRecordings => 'ไม่มีการบันทึกที่ล้มเหลว';
+
+  @override
+  String get reprocessShort => 'ประมวลผลใหม่';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count แหล่งข้อมูล',
+      one: '1 แหล่งข้อมูล',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'โปรเจกต์';
+
+  @override
+  String get taskProjectUnknown => 'โปรเจกต์ไม่พร้อมใช้งาน';
+
+  @override
+  String get taskProjectNew => 'โปรเจกต์ใหม่';
+
+  @override
+  String get taskProjectRename => 'เปลี่ยนชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectArchive => 'จัดเก็บโปรเจกต์';
+
+  @override
+  String get taskProjectRestore => 'กู้คืนโปรเจกต์';
+
+  @override
+  String get taskProjectAnchor => 'เลือกงานที่ยังไม่ได้มอบหมายเพื่อเริ่มโปรเจกต์นี้';
+
+  @override
+  String get taskProjectName => 'ชื่อโปรเจกต์';
+
+  @override
+  String get taskProjectMove => 'ย้ายไปยังโปรเจกต์';
+
+  @override
+  String get taskProjectError => 'ไม่สามารถอัปเดตโปรเจกต์ได้ กรุณาลองใหม่อีกครั้ง';
+
+  @override
+  String get taskProjectLoadError => 'ไม่สามารถโหลดโปรเจกต์ได้';
+
+  @override
+  String get taskProjectPartial => 'ย้ายบางงานไม่สำเร็จ กรุณาตรวจสอบว่าโปรเจกต์และงานมีเป้าหมายเดียวกัน';
+
+  @override
+  String get taskProjectArchived => 'จัดเก็บแล้ว';
+
+  @override
+  String get taskProjectMismatch => 'เลือกโปรเจกต์ที่เปิดอยู่ซึ่งมีเป้าหมายเดียวกัน';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'เพิ่มไปยัง $name แล้ว';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'ไม่สามารถสร้างโปรเจกต์ใหม่ได้ งานนี้อาจมีโปรเจกต์อยู่แล้ว';
 }

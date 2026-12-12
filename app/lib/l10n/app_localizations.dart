@@ -30278,6 +30278,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'These recordings aren’t available for cloud transcription right now. Try again later.'**
   String get syncPhoneReviewFailed;
+
+  /// Home status when an Omi is connected but audio capture has not been verified.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking recording…'**
+  String get checkingRecording;
+
+  /// Empty state in the Failed tab of Offline Sync.
+  ///
+  /// In en, this message translates to:
+  /// **'No failed recordings'**
+  String get noFailedRecordings;
+
+  /// Short menu command to regenerate the current conversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Reprocess'**
+  String get reprocessShort;
+
+  /// Button showing how many source conversations support a chat reply. Tap to expand.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 source} other{{count} sources}}'**
+  String chatSourcesCount(int count);
+
+  /// Mobile Tasks project management. taskProjects
+  ///
+  /// In en, this message translates to:
+  /// **'Projects'**
+  String get taskProjects;
+
+  /// Mobile Tasks project management. taskProjectUnknown
+  ///
+  /// In en, this message translates to:
+  /// **'Project unavailable'**
+  String get taskProjectUnknown;
+
+  /// Mobile Tasks project management. taskProjectNew
+  ///
+  /// In en, this message translates to:
+  /// **'New Project'**
+  String get taskProjectNew;
+
+  /// Mobile Tasks project management. taskProjectRename
+  ///
+  /// In en, this message translates to:
+  /// **'Rename Project'**
+  String get taskProjectRename;
+
+  /// Mobile Tasks project management. taskProjectArchive
+  ///
+  /// In en, this message translates to:
+  /// **'Archive Project'**
+  String get taskProjectArchive;
+
+  /// Mobile Tasks project management. taskProjectRestore
+  ///
+  /// In en, this message translates to:
+  /// **'Restore Project'**
+  String get taskProjectRestore;
+
+  /// Mobile Tasks project management. taskProjectAnchor
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an unassigned task to start this project.'**
+  String get taskProjectAnchor;
+
+  /// Mobile Tasks project management. taskProjectName
+  ///
+  /// In en, this message translates to:
+  /// **'Project name'**
+  String get taskProjectName;
+
+  /// Mobile Tasks project management. taskProjectMove
+  ///
+  /// In en, this message translates to:
+  /// **'Move to Project'**
+  String get taskProjectMove;
+
+  /// Mobile Tasks project management. taskProjectError
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t update the project. Try again.'**
+  String get taskProjectError;
+
+  /// Mobile Tasks project management. taskProjectLoadError
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load projects.'**
+  String get taskProjectLoadError;
+
+  /// Mobile Tasks project management. taskProjectPartial
+  ///
+  /// In en, this message translates to:
+  /// **'Some tasks couldn’t be moved. Check that the project and tasks share the same goal.'**
+  String get taskProjectPartial;
+
+  /// Mobile Tasks project management. taskProjectArchived
+  ///
+  /// In en, this message translates to:
+  /// **'Archived'**
+  String get taskProjectArchived;
+
+  /// Mobile Tasks project management. taskProjectMismatch
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an open project with the same goal.'**
+  String get taskProjectMismatch;
+
+  /// Mobile Tasks project management. taskProjectAuto
+  ///
+  /// In en, this message translates to:
+  /// **'Added to {name}'**
+  String taskProjectAuto(String name);
+
+  /// Mobile Tasks project management. taskProjectCreateFailed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t create a new project. This task may already have a project.'**
+  String get taskProjectCreateFailed;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

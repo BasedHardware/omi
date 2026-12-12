@@ -17372,4 +17372,75 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Te nagrania nie są obecnie dostępne do transkrypcji w chmurze. Spróbuj ponownie później.';
+
+  @override
+  String get checkingRecording => 'Sprawdzanie nagrania…';
+
+  @override
+  String get noFailedRecordings => 'Brak nieudanych nagrań';
+
+  @override
+  String get reprocessShort => 'Przetwórz ponownie';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count źródeł',
+      one: '1 źródło',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekty';
+
+  @override
+  String get taskProjectUnknown => 'Projekt niedostępny';
+
+  @override
+  String get taskProjectNew => 'Nowy projekt';
+
+  @override
+  String get taskProjectRename => 'Zmień nazwę projektu';
+
+  @override
+  String get taskProjectArchive => 'Archiwizuj projekt';
+
+  @override
+  String get taskProjectRestore => 'Przywróć projekt';
+
+  @override
+  String get taskProjectAnchor => 'Wybierz nieprzypisane zadanie, aby rozpocząć ten projekt.';
+
+  @override
+  String get taskProjectName => 'Nazwa projektu';
+
+  @override
+  String get taskProjectMove => 'Przenieś do projektu';
+
+  @override
+  String get taskProjectError => 'Nie udało się zaktualizować projektu. Spróbuj ponownie.';
+
+  @override
+  String get taskProjectLoadError => 'Nie udało się wczytać projektów.';
+
+  @override
+  String get taskProjectPartial =>
+      'Nie udało się przenieść niektórych zadań. Sprawdź, czy projekt i zadania mają ten sam cel.';
+
+  @override
+  String get taskProjectArchived => 'Zarchiwizowano';
+
+  @override
+  String get taskProjectMismatch => 'Wybierz otwarty projekt z tym samym celem.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Dodano do $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Nie udało się utworzyć nowego projektu. To zadanie może już mieć projekt.';
 }

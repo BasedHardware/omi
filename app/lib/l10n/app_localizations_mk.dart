@@ -17389,4 +17389,75 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Овие записи моментално не се достапни за транскрипција во облакот. Обидете се повторно подоцна.';
+
+  @override
+  String get checkingRecording => 'Се проверува снимањето…';
+
+  @override
+  String get noFailedRecordings => 'Нема неуспешни снимки';
+
+  @override
+  String get reprocessShort => 'Преработи';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count извори',
+      one: '1 извор',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Проекти';
+
+  @override
+  String get taskProjectUnknown => 'Проектот е недостапен';
+
+  @override
+  String get taskProjectNew => 'Нов проект';
+
+  @override
+  String get taskProjectRename => 'Преименувај проект';
+
+  @override
+  String get taskProjectArchive => 'Архивирај проект';
+
+  @override
+  String get taskProjectRestore => 'Врати проект';
+
+  @override
+  String get taskProjectAnchor => 'Изберете недоделена задача за да го започнете овој проект.';
+
+  @override
+  String get taskProjectName => 'Име на проектот';
+
+  @override
+  String get taskProjectMove => 'Премести во проект';
+
+  @override
+  String get taskProjectError => 'Не успеа да се ажурира проектот. Обидете се повторно.';
+
+  @override
+  String get taskProjectLoadError => 'Не успеа да се вчитаат проектите.';
+
+  @override
+  String get taskProjectPartial =>
+      'Некои задачи не успеаја да се преместат. Проверете дали проектот и задачите имаат иста цел.';
+
+  @override
+  String get taskProjectArchived => 'Архивиран';
+
+  @override
+  String get taskProjectMismatch => 'Изберете отворен проект со иста цел.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Додадено во $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Не успеа да се создаде нов проект. Можеби оваа задача веќе има проект.';
 }

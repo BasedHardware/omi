@@ -15139,70 +15139,6 @@
     "@entityRecentConversations": {
         "description": "Section label"
     },
-    "taskProjects": "Projects",
-    "@taskProjects": {
-        "description": "Tasks project management: taskProjects"
-    },
-    "taskProjectUnknown": "Project unavailable",
-    "@taskProjectUnknown": {
-        "description": "Tasks project management: taskProjectUnknown"
-    },
-    "taskProjectNew": "New Project",
-    "@taskProjectNew": {
-        "description": "Tasks project management: taskProjectNew"
-    },
-    "taskProjectRename": "Rename Project",
-    "@taskProjectRename": {
-        "description": "Tasks project management: taskProjectRename"
-    },
-    "taskProjectArchive": "Archive Project",
-    "@taskProjectArchive": {
-        "description": "Tasks project management: taskProjectArchive"
-    },
-    "taskProjectRestore": "Restore Project",
-    "@taskProjectRestore": {
-        "description": "Tasks project management: taskProjectRestore"
-    },
-    "taskProjectAnchor": "Choose an unassigned task to start this project.",
-    "@taskProjectAnchor": {
-        "description": "Tasks project management: taskProjectAnchor"
-    },
-    "taskProjectName": "Project name",
-    "@taskProjectName": {
-        "description": "Tasks project management: taskProjectName"
-    },
-    "taskProjectMove": "Move to Project",
-    "@taskProjectMove": {
-        "description": "Tasks project management: taskProjectMove"
-    },
-    "taskProjectError": "Couldn’t update the project. Try again.",
-    "@taskProjectError": {
-        "description": "Tasks project management: taskProjectError"
-    },
-    "taskProjectLoadError": "Couldn’t load projects.",
-    "@taskProjectLoadError": {
-        "description": "Tasks project management: taskProjectLoadError"
-    },
-    "taskProjectPartial": "Some tasks couldn’t be moved. Check that the project and tasks share the same goal.",
-    "@taskProjectPartial": {
-        "description": "Tasks project management: taskProjectPartial"
-    },
-    "taskProjectArchived": "Archived",
-    "@taskProjectArchived": {
-        "description": "Tasks project management: taskProjectArchived"
-    },
-    "taskProjectMismatch": "Choose an open project with the same goal.",
-    "@taskProjectMismatch": {
-        "description": "Tasks project management: taskProjectMismatch"
-    },
-    "taskProjectAuto": "Added to {name}",
-    "@taskProjectAuto": {
-        "description": "Tasks project management: taskProjectAuto"
-    },
-    "taskProjectCreateFailed": "Couldn’t create a new project. This task may already have a project.",
-    "@taskProjectCreateFailed": {
-        "description": "Tasks project management: taskProjectCreateFailed"
-    },
     "tasksNoProject": "No project",
     "@tasksNoProject": {
         "description": "Group header for tasks without a project"
@@ -21626,5 +21562,95 @@
     "syncPhoneReviewFailed": "These recordings aren’t available for cloud transcription right now. Try again later.",
     "@syncPhoneReviewFailed": {
         "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "checkingRecording": "Checking recording…",
+    "@checkingRecording": {
+        "description": "Home status when an Omi is connected but audio capture has not been verified."
+    },
+    "noFailedRecordings": "No failed recordings",
+    "@noFailedRecordings": {
+        "description": "Empty state in the Failed tab of Offline Sync."
+    },
+    "reprocessShort": "Reprocess",
+    "@reprocessShort": {
+        "description": "Short menu command to regenerate the current conversation."
+    },
+    "chatSourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
+    "@chatSourcesCount": {
+        "description": "Button showing how many source conversations support a chat reply. Tap to expand.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "taskProjects": "Projects",
+    "@taskProjects": {
+        "description": "Mobile Tasks project management. taskProjects"
+    },
+    "taskProjectUnknown": "Project unavailable",
+    "@taskProjectUnknown": {
+        "description": "Mobile Tasks project management. taskProjectUnknown"
+    },
+    "taskProjectNew": "New Project",
+    "@taskProjectNew": {
+        "description": "Mobile Tasks project management. taskProjectNew"
+    },
+    "taskProjectRename": "Rename Project",
+    "@taskProjectRename": {
+        "description": "Mobile Tasks project management. taskProjectRename"
+    },
+    "taskProjectArchive": "Archive Project",
+    "@taskProjectArchive": {
+        "description": "Mobile Tasks project management. taskProjectArchive"
+    },
+    "taskProjectRestore": "Restore Project",
+    "@taskProjectRestore": {
+        "description": "Mobile Tasks project management. taskProjectRestore"
+    },
+    "taskProjectAnchor": "Choose an unassigned task to start this project.",
+    "@taskProjectAnchor": {
+        "description": "Mobile Tasks project management. taskProjectAnchor"
+    },
+    "taskProjectName": "Project name",
+    "@taskProjectName": {
+        "description": "Mobile Tasks project management. taskProjectName"
+    },
+    "taskProjectMove": "Move to Project",
+    "@taskProjectMove": {
+        "description": "Mobile Tasks project management. taskProjectMove"
+    },
+    "taskProjectError": "Couldn’t update the project. Try again.",
+    "@taskProjectError": {
+        "description": "Mobile Tasks project management. taskProjectError"
+    },
+    "taskProjectLoadError": "Couldn’t load projects.",
+    "@taskProjectLoadError": {
+        "description": "Mobile Tasks project management. taskProjectLoadError"
+    },
+    "taskProjectPartial": "Some tasks couldn’t be moved. Check that the project and tasks share the same goal.",
+    "@taskProjectPartial": {
+        "description": "Mobile Tasks project management. taskProjectPartial"
+    },
+    "taskProjectArchived": "Archived",
+    "@taskProjectArchived": {
+        "description": "Mobile Tasks project management. taskProjectArchived"
+    },
+    "taskProjectMismatch": "Choose an open project with the same goal.",
+    "@taskProjectMismatch": {
+        "description": "Mobile Tasks project management. taskProjectMismatch"
+    },
+    "taskProjectAuto": "Added to {name}",
+    "@taskProjectAuto": {
+        "description": "Mobile Tasks project management. taskProjectAuto",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "taskProjectCreateFailed": "Couldn’t create a new project. This task may already have a project.",
+    "@taskProjectCreateFailed": {
+        "description": "Mobile Tasks project management. taskProjectCreateFailed"
     }
 }
