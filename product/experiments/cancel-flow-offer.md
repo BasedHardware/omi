@@ -1,7 +1,9 @@
 # Pre-registration: cancel-flow offers for trial and yearly cancellers (`cancel-flow-offer`)
 
-**Status: built, not enabled.** The Omi flag store rule is absent (nobody enrolled) until Nik has seen the
-final screens and the app build with the test is live. Approved by Nik on 2026-12-09: set C, the offer depends
+**Status: enrolling since 2026-12-12 07:39 UTC.** The Omi flag store rule is active at 100% (version 246), switched
+on at Nik's order; half of each group stays control by the server hash. PostHog experiment 708673 started at the
+same time. Only app builds from 1.0.608 show the offer, so the first readers arrive when that version is in a
+store. Off switch: set the rule inactive. Approved by Nik on 2026-12-09: set C, the offer depends
 on the cancel reason; a yearly price is shown per month, with the yearly charge stated right under it. No new
 price: US$199 is the first-year price Nik approved for test 4.
 
