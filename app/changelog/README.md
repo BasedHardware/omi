@@ -73,3 +73,10 @@ existing release file when the marketing version is collected again), and
 removes the consumed fragments. `store-notes --version X.Y.Z --store ios|android`
 derives the submission text on demand; a release collected from only `none`
 fragments yields "Bug fixes and improvements".
+
+The daily store train collects at run time with `added_after` set to when the
+live store version's notes were set (iOS: its newest completed review
+submission; Play: the `(gate …)` stamp in the live release name). Each store
+version then lists only fragments merged to main after that, never repeating
+what the live version showed. With nothing new, or no readable boundary, it
+ships "Bug fixes and improvements".

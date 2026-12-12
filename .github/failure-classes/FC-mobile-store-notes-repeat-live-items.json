@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "FC-mobile-store-notes-repeat-live-items",
+  "family": "state-single-owner",
+  "violated_contract": "A store version's release notes must list only changes that reached main after the live version's notes were set. The daily train folded every unreleased fragment into releases/<version>.json in its own checkout and never committed it, so the consumed set had no durable owner: unreleased/ never drained on main and every store version (1.0.605, 1.0.607, ...) repeated the whole backlog since 1.0.603, cut off at the character limit.",
+  "canonical_prevention": "Derive the boundary from the store itself (iOS: the live version's newest COMPLETE review submission; Play: the train's gate stamp in the live release name) and fold only fragments merged to main after it, by first-parent history. Fail closed to the generic EMPTY_RELEASE_NOTES when the boundary or the history can't answer, never to the full backlog.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/mobile-changelog.py",
+    ".github/scripts/test_mobile_changelog.py",
+    "app/scripts/mobile_daily_train.py",
+    "app/scripts/mobile_daily_train_test.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/mobile-changelog.py",
+    "app/scripts/mobile_daily_train.py",
+    "app/changelog/unreleased/*.json"
+  ],
+  "status": "open"
+}

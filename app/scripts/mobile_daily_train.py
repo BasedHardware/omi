@@ -1352,8 +1352,17 @@ def wait_for_version_state(asc: ASCCall, version_id: str, expected: str) -> None
     raise TrainError(f"App Store version {version_id} did not reach {expected}")
 
 
-def ensure_release_notes(version: str, release_date: str, *, write: bool) -> Path:
-    """Fold any unreleased fragments into releases/<version>.json so notes are never empty."""
+def ensure_release_notes(
+    version: str, release_date: str, *, write: bool, since: Callable[[], datetime | None] | None = None
+) -> Path:
+    """Fold unreleased fragments into releases/<version>.json so notes are never empty.
+
+    `since` returns when the live store version's notes were set. The train never commits a collect,
+    so every fragment since the last committed release stays in unreleased/; folding them all made each
+    store version repeat the previous one's notes. With `since`, only fragments merged to main after it
+    are folded, and a version with nothing new gets the generic "Bug fixes and improvements". When the
+    store can't say (`since` returns None), nothing is folded: a short generic note beats a repeat.
+    """
     spec = spec_from_file_location(
         "mobile_changelog", Path(__file__).resolve().parents[2] / ".github/scripts/mobile-changelog.py"
     )
@@ -1367,11 +1376,19 @@ def ensure_release_notes(version: str, release_date: str, *, write: bool) -> Pat
         if not release_path.is_file() and not fragments:
             raise TrainError(f"no release notes for {version}: no releases/{version}.json and no unreleased fragments")
         return release_path
+    added_after = None
+    if since is not None:
+        added_after = since()
+        if added_after is None:
+            log("the live version's notes date is unreadable; store notes fall back to the generic text")
+            added_after = datetime.max.replace(tzinfo=timezone.utc)
     try:
-        changelog.collect(version, release_date)
+        release = changelog.collect(version, release_date, added_after=added_after)
     except changelog.ChangelogError as exc:
         raise TrainError(f"release notes for {version} are unavailable: {exc}") from exc
-    if fragments:
+    if since is not None:
+        log(f"releases/{version}.json folded {len(release['changes'])} change(s) merged after the live version's notes")
+    elif fragments:
         log(
             f"collected {len(fragments)} unreleased fragment(s) into releases/{version}.json in this checkout only; "
             f"commit the same with `python3 .github/scripts/mobile-changelog.py collect --version {version}`"
@@ -1381,6 +1398,23 @@ def ensure_release_notes(version: str, release_date: str, *, write: bool) -> Pat
 
 def _live_version_id(asc: ASCCall, state: IOSState) -> str:
     return next(v.id for v in ios_versions_in_state(asc, LIVE_STATE) if v.version == state.live_version)
+
+
+def ios_live_notes_set_at(asc: ASCCall, live_version_id: str) -> datetime | None:
+    """When the live version's What's New was last submitted: its newest completed review submission."""
+    submissions = _asc_list(
+        asc, f"/v1/apps/{APP_ID}/reviewSubmissions", **{"filter[platform]": "IOS", "filter[state]": "COMPLETE"}
+    )
+    dated = [(_asc_timestamp(_attributes(row).get("submittedDate")), _resource_id(row)) for row in submissions]
+    for submitted, submission_id in sorted((d for d in dated if d[0] is not None), reverse=True):
+        items = _asc_list(asc, f"/v1/reviewSubmissions/{submission_id}/items", include="appStoreVersion")
+        if any(
+            (item.get("relationships") or {}).get("appStoreVersion", {}).get("data")
+            == {"type": "appStoreVersions", "id": live_version_id}
+            for item in items
+        ):
+            return submitted
+    return None
 
 
 def _testflight_request(path: str, method: str = "GET", body: dict | None = None) -> dict:
@@ -1600,7 +1634,9 @@ def run_ios(
         return f"ios=blocked-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
     if admit_verdict.should_hold:
         return f"ios=held-health {candidate.version} ({candidate.build_number}) ({admit_verdict.summary})"
-    release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
+    release_path = ensure_release_notes(
+        candidate.version, release_date, write=not dry_run, since=lambda: ios_live_notes_set_at(asc, live_id)
+    )
     notes = promote.require_notes(release_path, candidate.version, "ios") if release_path.is_file() else "<collected at run time>"
     locales = ios_live_locales(asc, live_id)
     if scoped_pin is not None:
@@ -1648,6 +1684,25 @@ def play_live_version(production: object) -> str | None:
         if version:
             versions.append(version)
     return newest_version(versions)
+
+
+GATE_STAMP_RE = re.compile(r"\(gate (\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})?\)")
+
+
+def play_live_notes_set_at(production: object) -> datetime | None:
+    """When the train staged the live production release (and its notes): the gate stamp in its name."""
+    live = play_live_version(production)
+    for release in _releases(production, "production"):
+        name = release.get("name")
+        if release.get("status") not in ACTIVE_PLAY_STATUSES or not isinstance(name, str):
+            continue
+        if promote.production_release_version(name, release.get("versionCodes")) != live:
+            continue
+        match = GATE_STAMP_RE.search(name)
+        if match:
+            year, month, day, hour, minute, second = (int(part or 0) for part in match.groups())
+            return datetime(year, month, day, hour, minute, second, tzinfo=timezone.utc)
+    return None
 
 
 def pick_play_candidate(sources: dict[str, object], production: object) -> PlayCandidate | None:
@@ -2046,7 +2101,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"Android production staged {staged_version} {codes[0]} @{current:.0%} is a held train commit; "
                     f"{plan.reason}; writing the replacement at the same {current:.0%} fraction (exposure never rises)"
                 )
-                release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
+                release_path = ensure_release_notes(
+                    candidate.version, release_date, write=not dry_run,
+                    since=lambda: play_live_notes_set_at(production),
+                )
                 if dry_run:
                     return (
                         f"android=dry-run:staged-superseded {staged_version} {codes[0]} -> "
@@ -2313,7 +2371,9 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
             f"Android live {live}; {action} {candidate.version} ({candidate.version_code}) from {candidate.track}"
             + (f", replacing draft {draft.get('versionCodes')}" if draft else "")
         )
-    release_path = ensure_release_notes(candidate.version, release_date, write=not dry_run)
+    release_path = ensure_release_notes(
+        candidate.version, release_date, write=not dry_run, since=lambda: play_live_notes_set_at(production)
+    )
     if dry_run:
         if STAGED_ROLLOUT_FRACTION is not None:
             return (

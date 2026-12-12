@@ -6,11 +6,13 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 import unittest.mock
+from datetime import datetime, timezone
 from pathlib import Path
 
 _SPEC = importlib.util.spec_from_file_location("mobile_changelog", Path(__file__).with_name("mobile-changelog.py"))
@@ -155,6 +157,96 @@ class CollectTests(unittest.TestCase):
                 changelog.collect("1.2.3", "2026-13-45")
             with self.assertRaises(changelog.ChangelogError):
                 changelog.collect("1.2.3", "24-09-2026")
+
+
+class SinceLiveNotesTests(unittest.TestCase):
+    """Store notes list only fragments merged to main after the live version's notes were set.
+
+    Never repeat an item the live version already showed; when nothing new reached main, or history
+    can't tell, the release has no changes and the store notes are the generic fallback.
+    """
+
+    @contextlib.contextmanager
+    def dated_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unreleased = root / "app/changelog/unreleased"
+            releases = root / "app/changelog/releases"
+            unreleased.mkdir(parents=True)
+            releases.mkdir(parents=True)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+            def git(*args, when=None):
+                stamp = {"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when} if when else {}
+                subprocess.run(
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=/dev/null",
+                     "-c", "commit.gpgsign=false", *args],
+                    cwd=root, env={**env, **stamp}, check=True, capture_output=True,
+                )
+
+            def add(name, data, when):
+                unreleased.mkdir(parents=True, exist_ok=True)  # git drops it on checking out an older commit
+                write_fragment(unreleased, name, data)
+                git("add", "-A")
+                git("commit", "-q", "-m", name, when=when)
+
+            git("init", "-q", "-b", "main")
+            (root / "README").write_text("x")
+            git("add", "-A")
+            git("commit", "-q", "-m", "root", when="2026-11-30T00:00:00Z")
+            with (
+                unittest.mock.patch.object(changelog, "ROOT", root),
+                unittest.mock.patch.object(changelog, "UNRELEASED_DIR", unreleased),
+                unittest.mock.patch.object(changelog, "RELEASES_DIR", releases),
+            ):
+                yield git, add, unreleased
+
+    def test_only_fragments_merged_after_the_live_notes_are_collected(self) -> None:
+        live_notes_set = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)
+        with self.dated_repo() as (git, add, unreleased):
+            add("20261201-old.json", {"change": "Already in the live version"}, "2026-12-01T10:00:00Z")
+            add("20261210-new.json", {"change": "Calls now show live transcription"}, "2026-12-10T10:00:00Z")
+            add("20261211-internal.json", {"kind": "none"}, "2026-12-11T10:00:00Z")
+            # A branch commit dated before the boundary, merged after it: it counts from the merge.
+            git("checkout", "-q", "-b", "feature", "HEAD~3")
+            add("20261202-merged-late.json", {"change": "Search across all your memories"}, "2026-12-02T10:00:00Z")
+            git("checkout", "-q", "main")
+            git("merge", "-q", "--no-ff", "-m", "merge feature", "feature", when="2026-12-11T12:00:00Z")
+
+            release = changelog.collect("1.0.608", "2026-12-12", added_after=live_notes_set)
+
+            # Filename order, as collect always used.
+            self.assertEqual(release["changes"], ["Search across all your memories", "Calls now show live transcription"])
+            self.assertEqual([p.name for p in unreleased.glob("*.json")], ["20261201-old.json"])
+            notes = changelog.store_notes("1.0.608", "ios")
+            self.assertNotIn("Already in the live version", notes)
+            self.assertEqual(notes, "- Search across all your memories\n- Calls now show live transcription")
+
+    def test_nothing_new_since_the_live_notes_gives_the_generic_text(self) -> None:
+        with self.dated_repo() as (_, add, unreleased):
+            add("20261201-old.json", {"change": "Already in the live version"}, "2026-12-01T10:00:00Z")
+            add("20261210-internal.json", {"kind": "none"}, "2026-12-10T10:00:00Z")
+            release = changelog.collect("1.0.608", "2026-12-12", added_after=datetime(2026, 12, 9, tzinfo=timezone.utc))
+            self.assertEqual(release["changes"], [])
+            self.assertEqual(changelog.store_notes("1.0.608", "ios"), changelog.EMPTY_RELEASE_NOTES)
+            self.assertEqual(changelog.store_notes("1.0.608", "android"), "Bug fixes and improvements")
+            self.assertTrue((unreleased / "20261201-old.json").exists())
+
+    def test_history_that_does_not_reach_the_boundary_repeats_nothing(self) -> None:
+        # A shallow checkout (or a boundary before the first commit) would make every fragment look new.
+        with self.dated_repo() as (_, add, _unreleased):
+            add("20261201-old.json", {"change": "Already in the live version"}, "2026-12-01T10:00:00Z")
+            before_history = datetime(2026, 11, 1, tzinfo=timezone.utc)
+            self.assertEqual(changelog.fragments_added_after(before_history), set())
+            release = changelog.collect("1.0.608", "2026-12-12", added_after=before_history)
+            self.assertEqual(release["changes"], [])
+
+    def test_boundary_in_the_future_selects_nothing(self) -> None:
+        self.assertEqual(changelog.fragments_added_after(datetime.max.replace(tzinfo=timezone.utc)), set())
+
+    def test_naive_boundary_is_refused(self) -> None:
+        with self.assertRaises(changelog.ChangelogError):
+            changelog.fragments_added_after(datetime(2026, 12, 9))
 
 
 class StoreNotesTests(unittest.TestCase):

@@ -6,8 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -164,7 +165,43 @@ def validate() -> None:
             raise ChangelogError(f"{path} filename must match its version field")
 
 
-def collect(version: str, release_date: str) -> dict[str, object]:
+def fragments_added_after(cutoff: datetime) -> set[str]:
+    """Names of unreleased fragments that reached main after `cutoff`.
+
+    Uses first-parent history, so a fragment dates from the merge that put it
+    on main, not from its branch commit. Returns nothing when history cannot
+    answer: a cutoff in the future, no git, or a checkout too shallow to reach
+    the cutoff (every fragment would then look new and old notes would repeat).
+    """
+    if cutoff.tzinfo is None:
+        raise ChangelogError("fragment cutoff must be timezone-aware")
+    if cutoff >= datetime.now(timezone.utc):
+        return set()
+    git = ["git", "-C", str(ROOT)]
+    try:
+        reaches_cutoff = subprocess.run(
+            [*git, "log", "--first-parent", "-1", "--format=%H", f"--until={cutoff.isoformat()}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        if not reaches_cutoff:
+            return set()
+        log_output = subprocess.run(
+            [*git, "log", "--first-parent", "--diff-merges=first-parent", "--diff-filter=A",
+             f"--since={cutoff.isoformat()}", "--format=%x00%cI", "--name-only", "--",
+             str(UNRELEASED_DIR.relative_to(ROOT))],
+            capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return set()
+    names: set[str] = set()
+    for block in log_output.split("\0")[1:]:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if lines and datetime.fromisoformat(lines[0]) > cutoff:
+            names.update(Path(line).name for line in lines[1:])
+    return names
+
+
+def collect(version: str, release_date: str, added_after: datetime | None = None) -> dict[str, object]:
     """Fold unreleased fragments into releases/<version>.json.
 
     Every fragment is validated before anything is written. When the release
@@ -173,12 +210,22 @@ def collect(version: str, release_date: str) -> dict[str, object]:
     ones in fragment filename order; existing entries — including their
     platform tags — are never replaced. An existing release with no new
     fragments is left untouched.
+
+    With `added_after` (the moment the live store version's notes were set),
+    only fragments merged to main after it are folded, so a store version
+    never repeats what the live version already showed. When none qualify the
+    release is written with no changes and its store notes are the generic
+    fallback; the other fragments stay unreleased.
     """
     version = require_version(version)
     release_date = require_date(release_date)
 
     fragment_paths = unreleased_fragment_paths()
     fragment_entries = [(path, read_unreleased_fragment(path)) for path in fragment_paths]
+    if added_after is not None:
+        added = fragments_added_after(added_after)
+        fragment_entries = [(path, entries) for path, entries in fragment_entries if path.name in added]
+        fragment_paths = [path for path, _ in fragment_entries]
 
     release_path = RELEASES_DIR / f"{version}.json"
     if release_path.is_file():
@@ -192,7 +239,7 @@ def collect(version: str, release_date: str) -> dict[str, object]:
             entries.extend(fragment)
         release = {"version": version, "date": str(existing["date"]), "changes": entries}
     else:
-        if not fragment_paths:
+        if not fragment_paths and added_after is None:
             raise ChangelogError(f"no unreleased fragments and no release file for version {version}")
         entries: list[dict[str, object] | str] = []
         for _, fragment in fragment_entries:
