@@ -1,6 +1,8 @@
 package appscatalog
 
 import (
+	"strconv"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -15,7 +17,7 @@ const (
 // FastAPI reports them.
 type query struct {
 	in     apix.Input
-	issues []apix.Issue
+	issues []queryIssue
 }
 
 // last returns a parameter's last value, as Starlette does for a repeated parameter.
@@ -27,10 +29,34 @@ func (q *query) last(name string) (value string, present bool) {
 	return values[len(values)-1], true
 }
 
-func (q *query) refuse(issue *rules.Issue) {
-	q.issues = append(q.issues, apix.Issue{
-		Type: issue.Type, Loc: []any{"query", issue.Field}, Msg: issue.Type, Input: issue.Input,
-	})
+// FastAPI includes constraint metadata on bound errors.
+type queryIssue struct {
+	Type    string         `json:"type"`
+	Loc     []any          `json:"loc"`
+	Msg     string         `json:"msg"`
+	Input   any            `json:"input"`
+	Context map[string]int `json:"ctx,omitempty"`
+}
+
+func (q *query) add(issue apix.Issue) {
+	q.issues = append(q.issues, queryIssue{Type: issue.Type, Loc: issue.Loc, Msg: issue.Msg, Input: issue.Input})
+}
+
+func (q *query) refuse(issue *rules.Issue, lowest, highest rules.Bound) {
+	problem := queryIssue{Type: issue.Type, Loc: []any{"query", issue.Field}, Input: issue.Input}
+	switch issue.Type {
+	case "greater_than_equal":
+		n := int(lowest.Value)
+		problem.Msg = "Input should be greater than or equal to " + strconv.Itoa(n)
+		problem.Context = map[string]int{"ge": n}
+	case "less_than_equal":
+		n := int(highest.Value)
+		problem.Msg = "Input should be less than or equal to " + strconv.Itoa(n)
+		problem.Context = map[string]int{"le": n}
+	default:
+		problem.Msg = "Input should be a valid number, unable to parse string as a number"
+	}
+	q.issues = append(q.issues, problem)
 }
 
 func (q *query) text(name string) *string {
@@ -46,21 +72,25 @@ func (q *query) whole(name string, fallback int, lowest, highest rules.Bound) in
 	if !present {
 		return fallback
 	}
-	value, issue := rules.QueryInt(name, raw, lowest, highest)
-	if issue != nil {
-		q.refuse(issue)
+	value, issues := apix.QueryInt(q.in, name)
+	if len(issues) != 0 {
+		q.add(issues[0])
+		return 0
+	}
+	if issue := rules.CheckBounds(name, raw, float64(value), lowest, highest); issue != nil {
+		q.refuse(issue, lowest, highest)
+		return 0
 	}
 	return value
 }
 
 func (q *query) flag(name string) *bool {
-	raw, present := q.last(name)
-	if !present {
+	if len(q.in.Query(name)) == 0 {
 		return nil
 	}
-	value, issue := rules.QueryBool(name, raw)
-	if issue != nil {
-		q.refuse(issue)
+	value, issues := apix.QueryBool(q.in, name)
+	if len(issues) != 0 {
+		q.add(issues[0])
 		return nil
 	}
 	return &value
@@ -80,7 +110,7 @@ func (q *query) float(name string, lowest, highest rules.Bound) *float64 {
 	}
 	value, issue := rules.QueryFloat(name, raw, lowest, highest)
 	if issue != nil {
-		q.refuse(issue)
+		q.refuse(issue, lowest, highest)
 		return nil
 	}
 	return &value
@@ -90,7 +120,7 @@ func (q *query) refusal() *apix.Error {
 	if len(q.issues) == 0 {
 		return nil
 	}
-	return apix.Invalid(q.issues...)
+	return &apix.Error{Status: 422, Reason: apix.ReasonInvalidRequest, Detail: q.issues}
 }
 
 func (q *query) paging() (offset, limit int) {

@@ -127,6 +127,21 @@ func TestSearchInstalledAboveTheIdLimitStartsFromThePublicSetAndOwnApps(t *testi
 	}
 }
 
+func TestSearchChecksOnlyCreatorsOfMatchingCandidates(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.public = []map[string]any{
+		stored("first", owned(creator)), stored("second", owned(creator)),
+		stored("third", owned(stranger)),
+		stored("excluded", func(f map[string]any) { f["category"], f["uid"] = "financial", "unrelated" }),
+	}
+	b.deleting = map[string]bool{stranger: true}
+	_, body, err := b.do(search(map[string]string{"category": "other"}))
+	if err != nil || !slices.Equal(listedIDs(t, body), []string{"first", "second"}) || !slices.Equal(b.checkedCreators, []string{creator, stranger}) {
+		t.Fatalf("checked %v, results %s, err %v", b.checkedCreators, body, err)
+	}
+}
+
 func TestSearchPagesItsResults(t *testing.T) {
 	t.Parallel()
 	b := open(t)

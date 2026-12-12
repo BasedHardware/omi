@@ -30,6 +30,7 @@ type ports struct {
 	enabled              []string
 	grant                appscatalog.TesterGrant
 	deleting             map[string]bool
+	checkedCreators      []string
 	paid                 bool
 	usage                appscatalog.Usage
 	err, usageErr        error
@@ -137,6 +138,7 @@ func (b bench) Usage(context.Context, apix.Call, string) (appscatalog.Usage, err
 
 func (b bench) Deleting(_ context.Context, _ apix.Call, uids []string) (map[string]bool, error) {
 	out := map[string]bool{}
+	b.checkedCreators = append(b.checkedCreators, uids...)
 	for _, uid := range uids {
 		out[uid] = b.deleting[uid]
 	}

@@ -415,6 +415,15 @@ func TestUpdatePolicyRouteAnswersAsPythonForEveryRecordedDocumentPlatformAndBuil
 	}
 }
 
+func TestPolicyBuildAcceptsPydanticIntegers(t *testing.T) {
+	w := &world{}
+	for _, raw := range []string{"12.0", "1_2", " 1_2.00 "} {
+		if got := w.serve(t, get("/v2/desktop/update-policy", "current_build", raw)); got.status != 200 {
+			t.Errorf("current_build=%q: %d %v", raw, got.status, got.issues)
+		}
+	}
+}
+
 func TestAnUnreadablePolicyIsTheDefaultPolicyAndTheNoticeStillOverlaysIt(t *testing.T) {
 	w := &world{policyErr: errors.New("store down"), policyDoc: map[string]any{"active": true}, policyExists: true}
 	got := w.serve(t, get("/v2/desktop/update-policy"))

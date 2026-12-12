@@ -5,6 +5,10 @@ retired client contracts, the two proactivity stubs, client flags and trends. It
 tenant data. Copy this package's shape when you port a unit. Design, Python citations, the
 crash and race table and the departures: [`docs/ports/edge/DESIGN.md`](../../../docs/ports/edge/DESIGN.md).
 
+Read-only mounts require cache approval for both `GET /v1/static-map` (Redis
+renders and render locks) and `GET /v1/flags` (the process snapshot refreshed
+on demand). The other fourteen routes declare pure reads.
+
 ## Shape
 
 | File | Holds |

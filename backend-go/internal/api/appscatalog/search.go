@@ -45,24 +45,25 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 	if err != nil {
 		return searchPage{}, refused(err)
 	}
+	// Filter the request-owned pointer slice before reading creator markers.
+	// A broad cached catalog can contain thousands of unrelated creators.
+	query, hasQuery := rules.NormalizeQuery(text(request.query))
+	installedOnly := surface == rules.SurfaceSearchInstalledMany ||
+		(surface == rules.SurfaceSearchMineInstalled && len(ids) > rules.InstalledByIDLimit)
+	candidates = slices.DeleteFunc(candidates, func(app *App) bool {
+		if installedOnly && !enabled[app.ID] || !searchFilter(app, request) {
+			return true
+		}
+		return hasQuery && !rules.Matches(rules.Item{Name: app.Name, Description: app.Description}, query)
+	})
 	deleting, err := s.deleting(ctx, call, candidateApps(candidates))
 	if err != nil {
 		return searchPage{}, refused(err)
 	}
-	query, hasQuery := rules.NormalizeQuery(text(request.query))
-	// Python applies the enabled-ID intersection after the owner query only
-	// when the IDs exceed the Firestore IN limit (database/apps.py).
-	intersectOwn := surface == rules.SurfaceSearchMineInstalled && len(ids) > rules.InstalledByIDLimit
 	var matched []*App
 	for _, app := range candidates {
 		who := rules.Viewer{UID: call.Tenant(), Enabled: enabled[app.ID]}
-		if intersectOwn && !who.Enabled {
-			continue
-		}
-		if !searchFilter(app, request) || rules.Decide(surface, facts(app, deleting), who) != rules.Listed {
-			continue
-		}
-		if !hasQuery || rules.Matches(rules.Item{Name: app.Name, Description: app.Description}, query) {
+		if rules.Decide(surface, facts(app, deleting), who) == rules.Listed {
 			matched = append(matched, app)
 		}
 	}

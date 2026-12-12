@@ -210,14 +210,31 @@ func TestQueryParametersAreRefusedInFastAPIsShape(t *testing.T) {
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
 	}
-	want := `[{"type":"greater_than_equal","loc":["query","offset"],"msg":"greater_than_equal","input":"-1"},` +
-		`{"type":"less_than_equal","loc":["query","limit"],"msg":"less_than_equal","input":"500"},` +
-		`{"type":"bool_parsing","loc":["query","include_reviews"],"msg":"bool_parsing","input":"maybe"}]`
+	want := `[{"type":"greater_than_equal","loc":["query","offset"],"msg":"Input should be greater than or equal to 0","input":"-1","ctx":{"ge":0}},` +
+		`{"type":"less_than_equal","loc":["query","limit"],"msg":"Input should be less than or equal to 100","input":"500","ctx":{"le":100}},` +
+		`{"type":"bool_parsing","loc":["query","include_reviews"],"msg":"Input should be a valid boolean, unable to interpret input","input":"maybe"}]`
 	if refusal.Status != 422 || string(raw) != want {
 		t.Fatalf("refusal = %d %s", refusal.Status, raw)
 	}
 	if slices.Contains(b.log, "public") {
 		t.Fatal("a refused request reads nothing")
+	}
+}
+
+func TestSearchValidationMessages(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for raw, message := range map[string]string{
+		"high":  "Input should be a valid number, unable to parse string as a number",
+		"1e999": "Input should be less than or equal to 5",
+		"-0.1":  "Input should be greater than or equal to 0",
+	} {
+		_, _, err := b.do(request{pattern: "/v2/apps/search", query: map[string]string{"rating": raw, "limit": "3.5"}})
+		refusal := refusalOf(t, err)
+		wire, marshalErr := json.Marshal(refusal.Detail)
+		if marshalErr != nil || refusal.Status != 422 || !strings.Contains(string(wire), message) || !strings.Contains(string(wire), "Input should be a valid integer, unable to parse string as an integer") {
+			t.Errorf("rating=%q: %d %s %v", raw, refusal.Status, wire, marshalErr)
+		}
 	}
 }
 

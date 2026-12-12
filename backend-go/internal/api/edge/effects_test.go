@@ -18,6 +18,7 @@ func TestMountReadOnlyAtomic(t *testing.T) {
 	}
 	cached := []string{
 		"/v1/static-map",
+		"/v1/flags",
 	}
 	approve := func(method, pattern string) bool { return method == "GET" && slices.Contains(cached, pattern) }
 	for _, r := range u.Routes {

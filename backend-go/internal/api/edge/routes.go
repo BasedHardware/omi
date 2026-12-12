@@ -99,17 +99,9 @@ func routes(h handlers) []apix.Route {
 // impersonation form (both are what Python's get_current_user_uid accepts), the
 // account-deletion gate, the default deadline and no request body.
 func user(domain apix.DataDomain, deprecated bool, limit apix.RateLimit) apix.Policy {
-	return apix.Policy{
-		Effect:       apix.EffectPureRead,
-		Auth:         []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
-		Deletion:     apix.GateEnforced,
-		RateLimit:    limit,
-		Timeout:      apix.TimeoutDefault,
-		MaxBodyBytes: apix.BodyNone,
-		Surface:      apix.SurfaceFirstPartyApp,
-		DataDomain:   domain,
-		Deprecated:   deprecated,
-	}
+	policy := apix.FirstPartyReadPolicy(domain, []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID}, limit)
+	policy.Deprecated = deprecated
+	return policy
 }
 
 // public is the policy of a route with no caller identity: no credentials, no tenant, so
@@ -142,6 +134,8 @@ func outcomePolicy() apix.Policy {
 
 func flagsPolicy() apix.Policy {
 	policy := user(apix.DomainUserProfile, false, apix.NoRateLimit())
+	// Snapshot refreshes the process cache on the request path.
+	policy.Effect = apix.EffectReadWithCache
 	policy.Headers = []string{"X-App-Platform", "X-App-Build"}
 	return policy
 }

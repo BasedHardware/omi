@@ -2,7 +2,6 @@ package updates
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -31,11 +30,15 @@ func (q *query) last(name string) (string, bool) {
 	return values[len(values)-1], true
 }
 
+func (q *query) add(issue apix.Issue) {
+	q.issues = append(q.issues, queryIssue{Type: issue.Type, Loc: issue.Loc, Msg: issue.Msg, Input: issue.Input})
+}
+
 // required reads a parameter that must be present.
 func (q *query) required(name string) string {
-	value, ok := q.last(name)
-	if !ok {
-		q.issues = append(q.issues, queryIssue{Type: "missing", Loc: []any{"query", name}, Msg: "Field required"})
+	value, issues := apix.QueryString(q.in, name)
+	if len(issues) != 0 {
+		q.add(issues[0])
 	}
 	return value
 }
@@ -72,14 +75,12 @@ func (q *query) build(name string) *int64 {
 	if !ok {
 		return nil
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-	if err != nil {
-		q.issues = append(q.issues, queryIssue{
-			Type: "int_parsing", Loc: []any{"query", name},
-			Msg: "Input should be a valid integer, unable to parse string as an integer", Input: value,
-		})
+	parsed, issues := apix.QueryInt(q.in, name)
+	if len(issues) != 0 {
+		q.add(issues[0])
 		return nil
 	}
+	n := int64(parsed)
 	if n < 0 {
 		q.issues = append(q.issues, queryIssue{
 			Type: "greater_than_equal", Loc: []any{"query", name}, Msg: "Input should be greater than or equal to 0", Input: value,
