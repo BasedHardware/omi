@@ -206,7 +206,7 @@ class ManifestContractTests(unittest.TestCase):
                 'backend/routers/conversations.py',
                 'backend/tests/support/firestore_new_driver.py',
                 'backend/testing/shell.py',
-                '.gitattributes',
+                'backend/config/.gitattributes',
             }
         )
         for path in paths:
