@@ -7,7 +7,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 import yaml
@@ -349,21 +349,22 @@ def validate_registry(
                 prereg = entry.get("prereg")
                 if isinstance(prereg, str) and prereg.strip():
                     candidate = Path(prereg)
-                    resolved = (resolved_root / candidate).resolve()
-                    if candidate.is_absolute():
+                    if PurePosixPath(prereg).is_absolute() or PureWindowsPath(prereg).is_absolute():
                         errors.append(f"{label}: prereg must be a repo-relative path: {prereg}")
-                    elif not resolved.is_relative_to(resolved_root):
-                        errors.append(f"{label}: prereg escapes the repository root: {prereg}")
-                    elif not resolved.is_file():
-                        # Cone-mode sparse checkouts do not materialise
-                        # out-of-cone paths, so a prereg doc that is real at
-                        # HEAD is valid evidence; absent from disk AND HEAD is
-                        # still an error. None means "not a git repo" (tests
-                        # validate against plain directories): disk only.
-                        tracked = head_tree_paths(resolved_root)
-                        relative = resolved.relative_to(resolved_root).as_posix()
-                        if tracked is None or relative not in tracked:
-                            errors.append(f"{label}: prereg file does not exist: {prereg}")
+                    else:
+                        resolved = (resolved_root / candidate).resolve()
+                        if not resolved.is_relative_to(resolved_root):
+                            errors.append(f"{label}: prereg escapes the repository root: {prereg}")
+                        elif not resolved.is_file():
+                            # Cone-mode sparse checkouts do not materialise
+                            # out-of-cone paths, so a prereg doc that is real at
+                            # HEAD is valid evidence; absent from disk AND HEAD is
+                            # still an error. None means "not a git repo" (tests
+                            # validate against plain directories): disk only.
+                            tracked = head_tree_paths(resolved_root)
+                            relative = resolved.relative_to(resolved_root).as_posix()
+                            if tracked is None or relative not in tracked:
+                                errors.append(f"{label}: prereg file does not exist: {prereg}")
                 elif "prereg" in entry:
                     errors.append(f"{label}: prereg must be a nonempty repo-relative path")
                 elif entry.get("lifecycle") == "experiment" and entry.get("decision") != "kill":

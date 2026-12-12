@@ -23,7 +23,7 @@ def parser_defaults(root: Path) -> dict[str, str]:
     }
     declarations: dict[str, str] = {}
     for path in sorted((root / 'backend/config').rglob('*.py')):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         constants = {}
         aliases = {}
         for node in tree.body:

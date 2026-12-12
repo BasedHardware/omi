@@ -20,6 +20,7 @@ from check_feature_flag_registry import (
     MAX_UNRAMPED_PER_OWNER,
     RULINGS_PATH,
     check,
+    git,
     normalize_owner,
     owner_backlog,
     owner_tokens,
@@ -135,6 +136,14 @@ class RegistryFixture(unittest.TestCase):
         with mock.patch("check_feature_flag_registry.parser_defaults", return_value={"EXAMPLE_ENABLED": "open"}):
             errors, _ = check(self.root, check_render=False, as_of=date(2026, 10, 1))
         self.assertTrue(any("EXAMPLE_ENABLED: fail must be open" in error for error in errors))
+
+    def test_git_output_is_decoded_as_utf8(self) -> None:
+        with mock.patch("check_feature_flag_registry.subprocess.run") as run:
+            run.return_value.stdout = "path/\u8def\u5f84.py\n"
+            output = git(self.root, "ls-files")
+
+        self.assertEqual(output, "path/\u8def\u5f84.py\n")
+        self.assertEqual(run.call_args.kwargs["encoding"], "utf-8")
 
     def test_renderer_checks_and_generates_parser_fail_field(self) -> None:
         self.write(
@@ -1417,7 +1426,7 @@ class RegistryFixture(unittest.TestCase):
         import check_feature_flag_registry as checker
 
         self.assertFalse(any(name.startswith("DUPLICATE_DECLARATION_ALLOWLIST") for name in vars(checker)))
-        self.assertNotIn("DUPLICATE_DECLARATION_ALLOWLIST", Path(checker.__file__).read_text())
+        self.assertNotIn("DUPLICATE_DECLARATION_ALLOWLIST", Path(checker.__file__).read_text(encoding="utf-8"))
 
     def test_gke_and_its_values_file_chart_are_one_validated_source(self) -> None:
         self.duplicate_fixture()
@@ -1691,8 +1700,10 @@ class RegistryFixture(unittest.TestCase):
             "config/feature-flags.yaml", self.yaml([flag(lifecycle="experiment", prereg="docs/prereg/missing.md")])
         )
         self.assertIn("prereg file does not exist", "\n".join(self.errors()))
-        self.write("config/feature-flags.yaml", self.yaml([flag(lifecycle="experiment", prereg="/etc/passwd")]))
-        self.assertIn("prereg must be a repo-relative path", "\n".join(self.errors()))
+        for prereg in ("/etc/passwd", "C:\\Windows\\win.ini"):
+            with self.subTest(prereg=prereg):
+                self.write("config/feature-flags.yaml", self.yaml([flag(lifecycle="experiment", prereg=prereg)]))
+                self.assertIn("prereg must be a repo-relative path", "\n".join(self.errors()))
         self.write("config/feature-flags.yaml", self.yaml([flag(lifecycle="experiment", prereg="../outside.md")]))
         self.assertIn("prereg escapes the repository root", "\n".join(self.errors()))
         self.write(
