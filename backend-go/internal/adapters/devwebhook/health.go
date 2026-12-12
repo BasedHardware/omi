@@ -5,6 +5,8 @@ import (
 	"context"
 	"strconv"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/webhookkeys"
 )
 
 // Redis health and dead-letter state, from backend/database/webhook_health.py.
@@ -45,7 +47,7 @@ return 0
 `
 
 func healthKey(uid string, hook Webhook) string {
-	return "dev_webhook_health:" + uid + ":" + string(hook)
+	return webhookkeys.HealthKey(uid, webhookkeys.Kind(hook))
 }
 
 func seconds(d time.Duration) string { return strconv.FormatInt(int64(d/time.Second), 10) }
@@ -105,7 +107,7 @@ func (w *Webhooks) deadLetter(ctx context.Context, d delivery, idempotencyKey st
 		entry.Write(d.dlqPayload)
 	}
 	entry.WriteString(`,"failed_at":` + pyStr(isoformat(w.clock.Now())) + "}")
-	key := "dev_webhook_dlq:" + d.uid
+	key := webhookkeys.DLQKey(d.uid)
 	for _, args := range [][]string{
 		{"LPUSH", key, entry.String()}, {"LTRIM", key, "0", strconv.Itoa(dlqMax - 1)}, {"EXPIRE", key, seconds(dlqTTL)},
 	} {

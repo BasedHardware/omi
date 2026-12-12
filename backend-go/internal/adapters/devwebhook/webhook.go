@@ -244,11 +244,11 @@ func (w *Webhooks) target(ctx context.Context, uid string, hook Webhook) (string
 // Python formats a (str, Enum) member as "WebhookType.<name>" in settings keys.
 // Health and DLQ keys keep using the wire value.
 func webhookStatusKey(uid string, hook Webhook) string {
-	return webhookkeys.Status(uid, string(hook))
+	return webhookkeys.EnumStatusKey(uid, webhookkeys.Kind(hook))
 }
 
 func webhookSettingKey(uid string, hook Webhook) string {
-	return webhookkeys.Setting(uid, string(hook))
+	return webhookkeys.EnumSettingKey(uid, webhookkeys.Kind(hook))
 }
 
 // settle applies Python's post-delivery bookkeeping: breaker, Redis health, auto-disable and

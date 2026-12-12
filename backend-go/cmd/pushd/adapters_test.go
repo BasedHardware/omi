@@ -181,8 +181,8 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	project := strings.SplitN(bench.Raw.Collection("users").Path, "/", 3)[1]
 	uid := redistest.Unique(t, "u")
 	for key, value := range map[string]string{
-		webhookkeys.Status(uid, "audio_bytes"):  "true",
-		webhookkeys.Setting(uid, "audio_bytes"): "http://127.0.0.1:9/hook,2",
+		webhookkeys.EnumStatusKey(uid, webhookkeys.AudioBytes):  "true",
+		webhookkeys.EnumSettingKey(uid, webhookkeys.AudioBytes): "http://127.0.0.1:9/hook,2",
 	} {
 		if _, err := redis.Do(t.Context(), "SET", key, value, "EX", "300"); err != nil {
 			t.Fatal(err)

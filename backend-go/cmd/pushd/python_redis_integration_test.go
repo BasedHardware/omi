@@ -80,7 +80,7 @@ func TestPythonWrittenAudioSettingsReachSessionAndAutoDisable(t *testing.T) {
 		t.Fatal("settings did not resolve Python-written audio configuration")
 	}
 
-	session := pushd.NewSession(pushd.Params{UID: uid, SampleRate: 8000}, false, got, nil)
+	session := pushd.NewSession(pushd.Params{UID: uid, SampleRate: 8000}, "parity-session", false, got, nil)
 	pcm := make([]byte, pushd.FlushBytes(8000, *got.WebhookSeconds))
 	session.Handle(pushd.Frame{Op: pushd.OpAudio, Audio: pushd.Audio{PCM: pcm}}, time.Time{})
 	queued := session.Audio.Take()
