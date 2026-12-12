@@ -222,7 +222,7 @@ class ReprocessDiscardedWidget extends StatelessWidget {
 /// otherwise the tab would offer "Generate Summary", which can only be answered 409 again.
 bool summaryRetrySlotApplies(ServerConversation conversation) {
   if (conversation.isTranscriptionAllowanceHeld || conversation.isAdmittedForTranscription) return false;
-  return TranscriptionPendingConversations.contains(conversation.id) ||
+  return TranscriptionPendingConversations.shows(conversation) ||
       (isFailedConversation(conversation) && !conversation.discarded && !conversation.isLocked) ||
       conversation.showsSummaryRetry ||
       (conversation.status == ConversationStatus.failed && !conversation.discarded && !conversation.isLocked);
@@ -251,7 +251,7 @@ class SummaryRetryWidget extends StatelessWidget {
             child: OmiLoadingState(label: context.l10n.summarizingConversation),
           );
         }
-        if (TranscriptionPendingConversations.contains(provider.conversation.id)) {
+        if (TranscriptionPendingConversations.shows(provider.conversation)) {
           return _SummaryWaitingNotice(
             key: const Key('conversation_detail_transcription_pending'),
             title: context.l10n.summaryTranscriptionPendingTitle,
