@@ -80,6 +80,19 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
             with self.subTest(new=new):
                 self.assertFalse(CHECKER.listen_canary_checkout_is_bound(source.replace(old, new, 1)))
 
+    def test_listend_dark_checkout_requires_the_credentialless_pinned_admission(self):
+        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
+        legacy, separator, dark = source.partition("\n  admit-listend-dark:\n")
+        self.assertTrue(CHECKER.listend_dark_checkouts_are_bound(source))
+        for old, new in (
+            ("ref: ${{ github.sha }}", "ref: main"),
+            ("needs: admit-listend-dark", "needs: helm-upgrade"),
+            ("    permissions:\n      contents: read", "    environment: prod\n    permissions:\n      contents: read"),
+            ("bash .github/scripts/admit-listend-dark.sh", "true"),
+        ):
+            with self.subTest(new=new):
+                self.assertFalse(CHECKER.listend_dark_checkouts_are_bound(legacy + separator + dark.replace(old, new, 1)))
+
     def test_evidence_source_cannot_use_mutable_or_candidate_controls(self):
         # Mutate the actual checked-in pin/comment spelling, not an obsolete alias fixture.
         source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()

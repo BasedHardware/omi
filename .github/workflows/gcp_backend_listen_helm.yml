@@ -1,5 +1,5 @@
 name: Upgrade Backend Listen Helm Chart
-run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || 'Upgrade Backend Listen Helm Chart' }}
+run-name: ${{ inputs.mode == 'evidence' && format('listen-evidence {0}', inputs.evidence_request_id) || inputs.mode == 'canary-permissions' && 'Read production Listen canary permissions' || startsWith(inputs.mode, 'listend-dark-') && format('{0} (prod control={1})', inputs.mode, inputs.expected_sha) || 'Upgrade Backend Listen Helm Chart' }}
 
 on:
   # Auto-apply when chart values or templates change on main, so new secret
@@ -45,6 +45,24 @@ on:
           - image-only
           - private-env-migrate
           - canary-permissions
+          - listend-dark-apply
+          - listend-dark-rollback
+      listend_source_sha:
+        description: 'Dark apply only: admitted main SHA for both pinned images'
+        required: false
+        type: string
+      listend_image:
+        description: 'Dark apply only: gcr.io/based-hardware/listend@sha256 digest reference'
+        required: false
+        type: string
+      listend_receiver_image:
+        description: 'Dark apply only: paired gcr.io/based-hardware/backend@sha256 digest reference (evidence only)'
+        required: false
+        type: string
+      listend_install_run:
+        description: 'Dark rollback only: GitHub Actions run ID of the initial dark install'
+        required: false
+        type: string
       evidence_request_id:
         description: 'Single-use Release evidence request ID; evidence mode only'
         required: false
@@ -193,7 +211,7 @@ jobs:
           exit "$code"
 
   helm-upgrade:
-    if: ${{ inputs.mode != 'canary-permissions' }}
+    if: ${{ inputs.mode != 'canary-permissions' && !startsWith(inputs.mode, 'listend-dark-') }}
     outputs:
       checked_out_sha: ${{ steps.admit-deploy-source.outputs.checked_out_sha }}
       neg_coverage_exporter_image_digest: ${{ steps.resolve-listen-image.outputs.neg_coverage_exporter_image_digest }}
@@ -1103,3 +1121,70 @@ jobs:
             echo "- Image: gcr.io/${{ vars.GCP_PROJECT_ID }}/backend@${IMAGE_DIGEST}"
             echo "- Backend-listen rollout completed successfully in the preceding job."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  admit-listend-dark:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(inputs.mode, 'listend-dark-') }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require a manual main dispatch before checkout
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Admit only the exact dark Helm request
+        env:
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+        run: |
+          set -euo pipefail
+          bash .github/scripts/admit-listend-dark.sh
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ -n "$SOURCE_SHA" ]]; then
+            git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
+          fi
+
+  apply-listend-dark:
+    needs: admit-listend-dark
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.environment == 'prod' && (inputs.mode == 'listend-dark-apply' || inputs.mode == 'listend-dark-rollback') }}
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - name: Google Auth (prod WIF)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Get production GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3
+        with:
+          cluster_name: ${{ vars.GKE_CLUSTER }}
+          location: us-central1
+          project_id: based-hardware
+      - name: Apply or roll back only the dark listend release
+        env:
+          MODE: ${{ inputs.mode }}
+          IMAGE: ${{ inputs.listend_image }}
+          RECEIVER: ${{ inputs.listend_receiver_image }}
+          SOURCE_SHA: ${{ inputs.listend_source_sha }}
+          INSTALL_RUN: ${{ inputs.listend_install_run }}
+        run: bash .github/scripts/run-listend-dark-helm.sh "$MODE" "$IMAGE" "$RECEIVER" "$SOURCE_SHA" "$INSTALL_RUN"

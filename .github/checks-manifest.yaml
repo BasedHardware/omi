@@ -96,6 +96,11 @@ checks:
     triggers: [".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/test_listen_control_pin.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "prove the listen Helm deploy pins its control chart values; registered after the test sat unwired since it was added"
+  - id: listend-dark-release-tests
+    command: ["python3", ".github/scripts/test_listend_dark_release.py"]
+    triggers: [".github/workflows/gcp_backend.yml", ".github/workflows/gcp_backend_listen_helm.yml", ".github/scripts/admit-listend-dark.sh", ".github/scripts/run-listend-dark-helm.sh", ".github/scripts/verify-listend-image.sh", ".github/scripts/test_listend_dark_release.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "exercise dark Helm dispatch refusals, initial-install rollback binding, and the relay publisher OCI index verification offline"
   - id: plugins-platform-digest-tests
     command: ["python3", ".github/scripts/test_plugins_platform_digest.py"]
     triggers: [".github/workflows/gcp_plugins.yml", ".github/scripts/test_plugins_platform_digest.py", ".github/checks-manifest.yaml"]

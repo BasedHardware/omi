@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Validate the complete manual dispatch before the job with prod credentials.
+set -euo pipefail
+
+if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+      "$GITHUB_RUN_ATTEMPT" != 1 || ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ||
+      "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ]]; then
+  echo "Listend requires a first-attempt main dispatch pinned to the workflow commit" >&2
+  exit 1
+fi
+
+if ! jq -e --arg sha "$GITHUB_SHA" '
+  .inputs as $i
+  | {
+      environment: "prod", branch: "main", expected_sha: $sha,
+      break_glass_lock: "false", gateway_feature_mode: "chart-default",
+      chat_agent_route: "chart-default", allow_direct_model_exception: "chart-default",
+      control_sha: "", evidence_request_id: "", evidence_request: "",
+      image_tag: "", image_reference: "", helm_revision: "",
+      stt_service_models: "", translation_service_models: "", listen_edge_image_digest: "",
+      listend_source_sha: "", listend_image: "", listend_receiver_image: "",
+      listend_install_run: "", mode: ""
+    } as $defaults
+  | ($i | type == "object")
+  and (($i | keys) - ($defaults | keys) == [])
+  and ($i.environment == "prod" and $i.branch == "main" and $i.expected_sha == $sha)
+  and ((($defaults + $i) | del(.mode, .listend_source_sha, .listend_image,
+                               .listend_receiver_image, .listend_install_run)) ==
+       ($defaults | del(.mode, .listend_source_sha, .listend_image,
+                         .listend_receiver_image, .listend_install_run)))
+  and (if $i.mode == "listend-dark-apply" then
+         (($i.listend_source_sha // "") | test("^[0-9a-f]{40}$"))
+         and (($i.listend_image // "") | test("^gcr\\.io/based-hardware/listend@sha256:[0-9a-f]{64}$"))
+         and (($i.listend_receiver_image // "") | test("^gcr\\.io/based-hardware/backend@sha256:[0-9a-f]{64}$"))
+         and (($i.listend_install_run // "") == "")
+       elif $i.mode == "listend-dark-rollback" then
+         (($i.listend_install_run // "") | test("^[1-9][0-9]{0,19}$"))
+         and (($i.listend_source_sha // "") == "" and ($i.listend_image // "") == ""
+              and ($i.listend_receiver_image // "") == "")
+       else false
+       end)
+' "$GITHUB_EVENT_PATH" >/dev/null; then
+  echo "Listend dispatch is outside the pinned dark apply/rollback contract" >&2
+  exit 1
+fi
