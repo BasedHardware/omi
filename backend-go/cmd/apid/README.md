@@ -1,14 +1,16 @@
 # Candidate control proof
 
 Run from `backend-go` with a loopback Firestore emulator and an RSA public JWKS
-for test Firebase tokens. The Firestore project and the token audience must be
+for test Firebase tokens. Only the `apidfixture` build reads the fixture key set;
+the production binary (no build tag) verifies against Google's published keys
+and never reads `APID_FIREBASE_JWKS_FILE`, so it refuses this proof. The Firestore project and the token audience must be
 the same `demo-*` project.
 
 ```sh
 FIRESTORE_PROJECT=demo-apid \
 FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 \
 APID_FIREBASE_JWKS_FILE=/path/to/local-public-jwks.json \
-go run ./cmd/apid --allowlist candidatescontrol
+go run -tags apidfixture ./cmd/apid --allowlist candidatescontrol
 ```
 
 The listener defaults to `127.0.0.1:8080`. `/healthz` checks the listener,
@@ -130,8 +132,8 @@ loopback addresses, including inside the container. No production traffic
 is routed here.
 
 For the local parity cohort, use `scripts/parity/run.sh` as described in
-[the comparison report](../../docs/ports/parity/parity-2.md). Batch mode
-accepts `APID_FIREBASE_JWKS_FILE` only with a loopback Firestore emulator
-and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
+[the comparison report](../../docs/ports/parity/parity-2.md). It builds apid
+with `-tags apidfixture`; that build accepts `APID_FIREBASE_JWKS_FILE` only with a
+loopback Firestore emulator and demo project. Review defaults off unless `REVIEW_SURFACE_MODE=on`.
 Spaces defaults off unless `SPACES_SYNC_API_ENABLED=true`. Enabling the
 flag does not connect a Spaces directory or cell database.
