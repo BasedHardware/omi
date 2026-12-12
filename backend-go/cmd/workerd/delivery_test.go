@@ -72,6 +72,12 @@ func TestDeliveryBooksAttemptsEvenOnRetry(t *testing.T) {
 	if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["message"] != "hello" {
 		t.Fatalf("missing unique usage and message: %v %v", effects, err)
 	}
+	data := effects[0].Data()
+	for key, want := range map[string]any{"conversation_id": "cid", "revision": int64(1), "app_id": "market", "claim_token": int64(7), "number": int64(1), "status": int64(200), "failure": int64(0), "disposition": int64(integrationfanout.Accepted)} {
+		if data[key] != want {
+			t.Errorf("%s = %v, want %v", key, data[key], want)
+		}
+	}
 }
 
 func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
@@ -106,5 +112,42 @@ func TestDeliveryRecoversSettledEffectsAfterRestart(t *testing.T) {
 	attempts, err := owner.Collection("integration_attempts").Documents(t.Context()).GetAll()
 	if err != nil || len(attempts) != 1 || attempts[0].Data()["claim_token"] != int64(7) || attempts[0].Data()["status"] != int64(400) {
 		t.Fatalf("lost original attempt: %v %v", attempts, err)
+	}
+}
+
+func TestRecoverUsageWithoutEligibleTargets(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "removed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			bench := docstoretest.Open(t)
+			guard := queue.GuardedForTest(t, "owner", "job")
+			store := integrations.Receipts{Store: bench.Store}
+			port := integrationDelivery{service: integrationfanout.Service{Receipts: store}}
+			event := finalization.IntegrationEvent{ConversationID: "cid", Revision: 1, Locked: state == "locked", Discarded: state == "discarded"}
+			targets := []finalization.Target{{AppID: "market", Enabled: state != "disabled", Created: true, URL: "https://example.invalid"}}
+			if state == "cleared" {
+				targets[0].URL = ""
+			}
+			if state == "removed" {
+				targets = nil
+			}
+			for _, rev := range []int64{1, 2} {
+				id := integrationfanout.Receipt{ConversationID: "cid", Revision: rev, AppID: "market"}
+				a := integrationfanout.Attempt{Receipt: id, Disposition: integrationfanout.Accepted, RecordUsage: true, ClaimToken: 7}
+				if err := store.Record(t.Context(), guard, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if _, err := port.Deliver(t.Context(), guard, event, targets, finalization.DeliveryBudget{Epoch: 8}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			effects, err := bench.Raw.Collection("users").Doc("owner").Collection("integration_terminal_effects").Documents(t.Context()).GetAll()
+			if err != nil || len(effects) != 1 || effects[0].Data()["record_usage"] != true || effects[0].Data()["claim_token"] != int64(7) || effects[0].Data()["revision"] != int64(1) {
+				t.Fatalf("recovered effects=%v err=%v", effects, err)
+			}
+		})
 	}
 }

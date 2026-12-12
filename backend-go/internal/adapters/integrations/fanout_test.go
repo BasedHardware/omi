@@ -200,7 +200,7 @@ func TestReceiptPreservesAcceptanceAndRefusesDeletion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := s.Read(t.Context(), g, []integrationfanout.Receipt{id}); err != nil || got[id].Disposition != integrationfanout.Accepted {
+	if got, err := s.Read(t.Context(), g, integrationfanout.Event{ConversationID: id.ConversationID, Revision: id.Revision}, []integrationfanout.Receipt{id}); err != nil || got[id].Disposition != integrationfanout.Accepted {
 		t.Fatalf("original receipt changed: %v, %v", got, err)
 	}
 	bench.Mark(t, "owner", map[string]any{"wipe_status": "pending"})
@@ -209,7 +209,7 @@ func TestReceiptPreservesAcceptanceAndRefusesDeletion(t *testing.T) {
 		t.Fatal("receipt written after deletion began")
 	}
 	bench.Mark(t, "owner", map[string]any{"wipe_status": "cancelled"})
-	if got, err := s.Read(t.Context(), g, []integrationfanout.Receipt{id}); err != nil || len(got) != 0 {
+	if got, err := s.Read(t.Context(), g, integrationfanout.Event{ConversationID: id.ConversationID, Revision: id.Revision}, []integrationfanout.Receipt{id}); err != nil || len(got) != 0 {
 		t.Fatalf("unexpected receipt after deletion fence: %v, %v", got, err)
 	}
 }

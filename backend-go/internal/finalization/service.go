@@ -206,6 +206,7 @@ func completionOutcome(state TerminalState) queue.Outcome {
 }
 
 type guardedRun interface {
+	Job() queue.Job
 	Guard(context.Context, func(context.Context, queue.Guarded) error) error
 }
 
@@ -238,7 +239,17 @@ func (s *Service) beginWork(ctx context.Context, run guardedRun, claim Claim) (T
 
 func (s *Service) begin(ctx context.Context, run guardedRun, claim Claim) (TerminalState, error) {
 	var reconcile bool
+	job := run.Job()
+	replay := claim.Reconcile || job.Attempts > 1 || job.BudgetRequeues > 0 || job.Reason != nil
 	err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
+		// A merge, lock or discard can make Begin fence the revision before
+		// fanout. Settle only prior receipts under the new guard first.
+		if replay && !claim.Initializing && !s.usesServingNotes(claim) {
+			event := IntegrationEvent{ConversationID: claim.Intent.Ref.ID, Revision: claim.Intent.Revision}
+			if _, err := s.Integrations.Deliver(ctx, g, event, nil, DeliveryBudget{}); err != nil {
+				return err
+			}
+		}
 		var err error
 		reconcile, err = s.Lifecycle.Begin(ctx, g, claim)
 		return err

@@ -67,7 +67,7 @@ func malformedReceiptError(t *testing.T) error {
 	if _, setErr := doc.Ref.Set(t.Context(), map[string]any{"delivered": "not-a-boolean"}); setErr != nil {
 		t.Fatal(setErr)
 	}
-	_, err = store.Read(t.Context(), g, []integrationfanout.Receipt{id})
+	_, err = store.Read(t.Context(), g, integrationfanout.Event{ConversationID: id.ConversationID, Revision: id.Revision}, []integrationfanout.Receipt{id})
 	if call, ok := errors.AsType[*docstore.CallError](err); !ok || call.Kind != docstore.KindRejected {
 		t.Fatalf("malformed receipt error: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestPendingReceiptSurvivesFencedBookkeeping(t *testing.T) {
 		t.Fatal("bookkeeping crossed deletion fence")
 	}
 	bench.Mark(t, "owner", map[string]any{"wipe_status": "cancelled"})
-	got, err := store.Read(t.Context(), g, []integrationfanout.Receipt{id})
+	got, err := store.Read(t.Context(), g, integrationfanout.Event{ConversationID: id.ConversationID, Revision: id.Revision}, []integrationfanout.Receipt{id})
 	if err != nil || got[id].Pending == nil || *got[id].Pending != a {
 		t.Fatalf("lost original settlement: %v %v", got, err)
 	}
@@ -98,7 +98,7 @@ func TestPendingReceiptSurvivesFencedBookkeeping(t *testing.T) {
 			t.Fatal(bookErr)
 		}
 	}
-	got, err = store.Read(t.Context(), g, []integrationfanout.Receipt{id})
+	got, err = store.Read(t.Context(), g, integrationfanout.Event{ConversationID: id.ConversationID, Revision: id.Revision}, []integrationfanout.Receipt{id})
 	if err != nil || got[id].Pending != nil || got[id].Disposition != integrationfanout.Accepted {
 		t.Fatalf("expected delivered-only receipt: %v %v", got, err)
 	}

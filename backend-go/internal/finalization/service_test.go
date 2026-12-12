@@ -285,3 +285,18 @@ func TestF08ClosedEmptyArchiveFencesWithoutDerivedWork(t *testing.T) {
 		t.Fatal("empty archive was processed or retained")
 	}
 }
+
+func TestPendingUsageRecoveredBeforeStaleFence(t *testing.T) {
+	t.Parallel()
+	p, req := fixture()
+	p.lockAfterDelivery = true
+	s, h := setup(t, p, queuetest.Policy())
+	intent := admit(t, s, req)
+	h.Start(map[string]queue.Handler{Kind: s})
+	settled(t, h, intent, queue.TerminalFenced)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pendingUsage || p.deliveries != 1 {
+		t.Fatalf("pending=%v sends=%d", p.pendingUsage, p.deliveries)
+	}
+}
