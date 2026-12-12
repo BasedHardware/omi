@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncreceipts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncstore"
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -63,8 +64,7 @@ func (w *worker) Admit(_ context.Context, _ apix.Call, b api.Batch) (api.Status,
 func (*worker) Lookup(context.Context, apix.Call, string, bool) (api.Status, bool, error) {
 	return api.Status{}, false, nil
 }
-func (*worker) Release(context.Context, apix.Call, string) error                    { return nil }
-func (*worker) Wait(_ context.Context, _ apix.Call, ids []string) ([]string, error) { return ids, nil }
+func (*worker) Release(context.Context, apix.Call, string) error { return nil }
 func (*worker) Run(context.Context, apix.Call, api.Task) (api.Outcome, error) {
 	return api.Outcome{State: "done"}, nil
 }
@@ -111,7 +111,8 @@ func open(t *testing.T) fixture {
 		v, err := redis.Do(ctx, append([]string{"EVAL", script, "1", key}, args...)...)
 		return v.Int, err
 	}}
-	u, err := api.Unit(api.Ports{Store: store, Cache: cache, Clock: clock.Fixed{T: time.Unix(1800000000, 0)}, Secret: []byte("fixture"), Blobs: w, Processor: w, Aux: w, CaptureEnd: true, ReceiptWait: true})
+	u, err := api.Unit(api.Ports{Store: store, Cache: cache, Clock: clock.Fixed{T: time.Unix(1800000000, 0)}, Secret: []byte("fixture"), Blobs: w, Processor: w, Aux: w, CaptureEnd: true, ReceiptWait: true,
+		Receipts: syncreceipts.Waiter{Redis: redis, Clock: clock.System{}, Window: 100 * time.Millisecond}})
 	if err != nil {
 		t.Fatal(err)
 	}

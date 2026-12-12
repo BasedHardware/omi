@@ -100,7 +100,7 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 	// In the local full-mode proof, count admissions without persisting user hints.
 	var hook apix.ActivityHook
 	if opt.mode == ModeFull && os.Getenv("FIRESTORE_EMULATOR_HOST") != "" {
-		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
+		counter := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_emulator_activity_total", Help: "Activity admissions in the local full-mode proof."})
 		b.metrics.MustRegister(counter)
 		hook = func(context.Context, apix.Activity) { counter.Inc() }
 	}
