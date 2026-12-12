@@ -8,7 +8,7 @@ D4 audit against `a4d6bca7aa414e2e053e3770e411cfd0c07fb91c` found one relevant c
 
 Six owner GETs are pure reads and the list maintains a cache. All seven
 require activity hooks, including on list cache hits. The public share
-preview remains on Python until a grant-scoped read is available.
+preview and acceptance use `ReadGrantedActionItems` after verifying the Redis share.
 
 Point reads and ordinary scans use `ReadTenant`. List bucket detection and
 conversation counts use `FencedRead` with the caller's tenant because

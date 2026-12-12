@@ -3,7 +3,7 @@
 The 18 action-items routes owned by this unit. Conversations Write owns the description-based conversation DELETE.
 This package is unmounted. See `docs/ports/actionitems/DESIGN.md` for the audit and intentional departures.
 The standalone request corpus is in `internal/adapters/actionitemstore/testdata/`.
-Keep shared previews and acceptance disabled until the store supports grant-scoped reads.
+Preview and acceptance recheck the Redis token before reading the granted tasks under the owner's deletion fence.
 
 - `rules/` holds every decision as a pure function, each with a table test beside it.
 - This package decodes requests, calls ports, maps refusals to Python's responses and encodes.
@@ -37,7 +37,5 @@ an adapter); that package's README lists them.
 - `PATCH /v1/action-items/batch` and `PATCH /v1/action-items/sync-batch` are one transaction
   each: all entries or none.
 - An update or completion answers with the row its own transaction left.
-- `GET /v1/action-items/shared/{token}` and `POST /v1/action-items/accept` answer 503
-  (`share_read_unavailable`) until `docstore` offers a grant-scoped read.
 - A task with a goal or workstream answers 503 (`links_unavailable`) until a `Links` adapter
   exists; tasks with neither are unaffected.

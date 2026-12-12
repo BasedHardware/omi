@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems"
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // shareTTL is how long a task share link and its acceptance set live.
@@ -81,10 +83,24 @@ func (s *Store) UndoAcceptShare(ctx context.Context, call apix.Call, token strin
 	return err
 }
 
-// ReadGranted reads the shared tasks of another tenant, the sharer, on the authority of a
-// share record. docstore refuses any owner that is not the caller, so this returns
-// ErrGrantReadUnavailable until the store offers a grant-scoped read (request
-// share-grant-read); the two share routes that need it answer 503 until then.
-func (s *Store) ReadGranted(_ context.Context, _ apix.Call, share Share) ([]rules.Fields, error) {
-	return make([]rules.Fields, 0, len(share.TaskIDs)), ErrGrantReadUnavailable
+// ReadGranted rechecks the token so the metadata used for attribution and
+// the rows read under the owner's deletion fence refer to the same grant.
+func (s *Store) ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error) {
+	rows, err := s.docs.ReadGrantedActionItems(ctx, token, func(ctx context.Context, token string) (docstore.ActionItemGrant, error) {
+		stored, ok := s.GetShare(ctx, call, token)
+		if !ok || stored.UID != share.UID || stored.DisplayName != share.DisplayName || !slices.Equal(stored.TaskIDs, share.TaskIDs) {
+			return docstore.ActionItemGrant{}, ErrGrantReadUnavailable
+		}
+		return docstore.ActionItemGrant{Owner: stored.UID, TaskIDs: stored.TaskIDs}, nil
+	})
+	if err != nil {
+		return nil, errors.Join(ErrGrantReadUnavailable, err)
+	}
+	out := make([]rules.Fields, len(rows))
+	for i, row := range rows {
+		if row.Exists {
+			out[i] = rules.Fields(row.Fields)
+		}
+	}
+	return out, nil
 }

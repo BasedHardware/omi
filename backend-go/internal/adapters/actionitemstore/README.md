@@ -37,7 +37,7 @@ activated. `commit` in `write.go` is the only place that order is written.
 | A retry activates the first attempt's job; a later different write under the same key gets its own. | `TestARetryActivatesTheFirstAttemptsJobAndALaterDifferentWriteGetsItsOwn` |
 | A keyed create keeps its original vector job, and an unchanged description can still refresh the index. | `TestAKeyedCreateKeepsOneVectorOperationAcrossRetries`, `TestAnUnchangedDescriptionStillQueuesAVectorRefresh` |
 | A chunked delete records one job per transaction. | `TestAChunkedDeleteRecordsOneJobPerTransaction` |
-| Share tokens round-trip in Python's Redis shape for 30 days; an accept is first only once; reading another tenant's rows stays refused. | `TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce`, `TestSharingStoresALinkAndAnAcceptNeedsTheGrantRead` |
+| Share tokens round-trip in Python's Redis shape for 30 days; an accept is first only once; preview and acceptance read only granted tasks under the owner's deletion fence. | `TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce`, `TestSharePreviewAndRecipientAcceptance` |
 
 The unit's handlers are tested here too, against this store on the emulators, because an API
 unit's tests may not import an adapter: `http_test.go` calls each route's handler directly.
@@ -49,8 +49,6 @@ unit's tests may not import an adapter: `http_test.go` calls each route's handle
 
 ## Not here yet
 
-- `ReadGranted` returns `ErrGrantReadUnavailable`: `docstore` refuses an owner that is not the
-  caller. Valid previews and accepts return 503 until grant reads are available.
 - The worker for `action_item_effects` and the conversation search hook implementation.
 
 Run: `./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh go test -race ./internal/adapters/actionitemstore/...`
