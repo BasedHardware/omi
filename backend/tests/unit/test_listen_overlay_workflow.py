@@ -275,6 +275,8 @@ def test_native_index_gate_cannot_run_for_evidence_or_digest_rollback():
         ({'evidence_request': '{"bad":'}, None, 'refs/heads/main', '1'),
         ({'evidence_request': '{"image_only": {}, "overlay_state":"present"}'}, None, 'refs/heads/main', '1'),
         ({'branch': 'release'}, None, 'refs/heads/main', '1'),
+        ({'break_glass_lock': False}, None, 'refs/heads/main', '1'),
+        ({'break_glass_lock': True}, None, 'refs/heads/main', '1'),
         ({'break_glass_lock': 'true'}, None, 'refs/heads/main', '1'),
         ({'helm_revision': '42'}, None, 'refs/heads/main', '1'),
         ({'listen_edge_image_digest': 'sha256:' + 'a' * 64}, None, 'refs/heads/main', '1'),
@@ -317,10 +319,28 @@ def test_dispatch_validation_is_early_and_literal(tmp_path, updates, typed, ref,
         },
         timeout=5,
     )
-    accepted = (not updates and ref == 'refs/heads/main' and attempt == '1') or typed == 'deploy'
+    valid_inputs = updates in ({}, {'break_glass_lock': False})
+    accepted = (valid_inputs and ref == 'refs/heads/main' and attempt == '1') or typed == 'deploy'
     assert (result.returncode == 0) == accepted
     assert not (tmp_path / 'injected').exists()
-    assert result.stdout == result.stderr == b''
+    assert result.stderr == b''
+    if accepted:
+        assert result.stdout == b''
+    elif ref != 'refs/heads/main' or attempt != '1':
+        assert result.stdout == b'::error::Listen evidence requires refs/heads/main and run attempt 1.\n'
+    elif set(updates) & {
+        'expected_sha',
+        'control_sha',
+        'evidence_request',
+        'branch',
+        'break_glass_lock',
+        'helm_revision',
+        'listen_edge_image_digest',
+    }:
+        field = next(iter(updates))
+        assert result.stdout.decode() == f'::error::Invalid Listen evidence dispatch input: {field}.\n'
+    else:
+        assert result.stdout == b''
 
 
 IMAGE_REFERENCE = 'gcr.io/based-hardware/backend@sha256:' + 'a' * 64

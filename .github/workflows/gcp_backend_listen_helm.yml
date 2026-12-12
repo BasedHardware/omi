@@ -220,14 +220,30 @@ jobs:
           # Validate the raw dispatch before any checkout, auth or fromJSON expression.
           jq -e --arg mode "$DISPATCH_MODE" --arg env "$DISPATCH_ENVIRONMENT"             '.inputs | .mode == $mode and .environment == $env' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           if [[ "$DISPATCH_MODE" == evidence ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
-            jq -e '.inputs | .environment == "prod" and .branch == "main"
-              and (.expected_sha | test("^[0-9a-f]{40}$") and . != ("0" * 40))
-              and (.evidence_request_id | test("^[0-9a-f]{32}$"))
-              and (.control_sha // "") == "" and .helm_revision == ""
-              and .listen_edge_image_digest == "" and .break_glass_lock == "false"
-              and (.evidence_request | fromjson | type == "object" and
-                (if has("image_only") then .overlay_state == "references" else true end))' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+            if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+              echo "::error::Listen evidence requires refs/heads/main and run attempt 1."
+              exit 1
+            fi
+            invalid_field=$(jq -r '.inputs |
+              if .environment != "prod" then "environment"
+              elif .branch != "main" then "branch"
+              elif (try (.expected_sha | test("^[0-9a-f]{40}$") and . != ("0" * 40)) catch false | not) then "expected_sha"
+              elif (try (.evidence_request_id | test("^[0-9a-f]{32}$")) catch false | not) then "evidence_request_id"
+              elif (.control_sha // "") != "" then "control_sha"
+              elif .helm_revision != "" then "helm_revision"
+              elif .listen_edge_image_digest != "" then "listen_edge_image_digest"
+              elif (.break_glass_lock | tostring) != "false" then "break_glass_lock"
+              elif (try (.evidence_request | fromjson | type == "object" and
+                (if has("image_only") then .overlay_state == "references" else true end)) catch false | not)
+                then "evidence_request"
+              else empty end' "$GITHUB_EVENT_PATH" 2>/dev/null) || {
+              echo "::error::Could not read the Listen evidence dispatch inputs."
+              exit 1
+            }
+            if [[ -n "$invalid_field" ]]; then
+              echo "::error::Invalid Listen evidence dispatch input: $invalid_field."
+              exit 1
+            fi
           fi
           # image_reference names one immutable Listen image and never rides with image_tag, so a
           # tag-bound evidence request leaves it blank. A deploy admits its source after checkout;
@@ -383,7 +399,7 @@ jobs:
         run: |
           set -euo pipefail
           # Pin: git ls-tree HEAD -- $listen_scripts | git hash-object --stdin. Re-pin only when one of these changes.
-          reviewed_listen_scripts=624d778fa07058fce68daa5f56d116615ff6a4bc
+          reviewed_listen_scripts=cb2f7c62f75ada35ebf9723a751d39dab8998747
           listen_scripts='.github/scripts/listen_helm_env_overrides.py .github/scripts/listen_overlay_evidence.py .github/scripts/listen_runtime.py .github/scripts/listen_runtime_manifest.json'
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git ls-tree HEAD -- $listen_scripts | git hash-object --stdin)" = "$reviewed_listen_scripts"
