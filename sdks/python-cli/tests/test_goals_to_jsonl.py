@@ -165,6 +165,52 @@ class TestGoalsToJSONL(unittest.TestCase):
         line = json.dumps({"progress_pct": g2jsonl.calc_progress_pct(overflow_up, False)}, allow_nan=False)
         self.assertIn("progress_pct", line)
 
+    def test_qualitative_goal_is_not_completed(self):
+        # Shaped like real `omi --json goal list` output: metric null,
+        # target/current 0, max 10, status focused.
+        qual = {
+            "id": "goal_qual",
+            "title": "Be more present",
+            "goal_type": "scale",
+            "metric": None,
+            "status": "focused",
+            "current_value": 0,
+            "target_value": 0,
+            "min_value": 0,
+            "max_value": 10,
+            "is_active": True,
+        }
+        self.assertEqual(g2jsonl.derive_status(qual), "active")
+        self.assertIsNone(g2jsonl.calc_progress_pct(qual, False))
+        # Completed only when status is achieved.
+        qual_done = dict(qual, status="achieved")
+        self.assertEqual(g2jsonl.derive_status(qual_done), "completed")
+        self.assertEqual(g2jsonl.calc_progress_pct(qual_done, True), 100.0)
+        # End-to-end: build_jsonl emits is_completed=false, progress_pct null.
+        jsonl_str, count = g2jsonl.build_jsonl({"goal_qual": qual}, status_filter="all")
+        self.assertEqual(count, 1)
+        record = json.loads(jsonl_str.strip())
+        self.assertFalse(record["is_completed"])
+        self.assertIsNone(record["progress_pct"])
+        self.assertTrue(record["is_active"])
+
+    def test_paused_and_abandoned_goals_are_inactive(self):
+        for status in ("paused", "abandoned"):
+            goal = {
+                "id": f"goal_{status}",
+                "title": f"{status} goal",
+                "status": status,
+                "current_value": 0,
+                "target_value": 10,
+                "is_active": True,
+            }
+            self.assertEqual(g2jsonl.derive_status(goal), "inactive")
+            jsonl_str, count = g2jsonl.build_jsonl({goal["id"]: goal}, status_filter="inactive")
+            self.assertEqual(count, 1)
+            record = json.loads(jsonl_str.strip())
+            self.assertFalse(record["is_active"])
+            self.assertFalse(record["is_completed"])
+
     def test_unwrap_goals(self):
         for key in ("goals", "items", "data", "results"):
             wrapped = {key: self.sample_goals}

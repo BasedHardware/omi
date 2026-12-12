@@ -73,6 +73,17 @@ def normalize_bool_flag(value: Any) -> Optional[bool]:
     return None
 
 
+def is_qualitative(goal: Dict[str, Any]) -> bool:
+    """True for a qualitative goal: the export explicitly carries metric=null.
+
+    Real `omi --json goal list` output sets metric to null (and target/current
+    to 0, max to 10) for qualitative goals, while numeric goals carry a metric
+    dict. A missing "metric" key is *not* qualitative — older fixtures and
+    hand-written exports omit it — so only an explicit null counts.
+    """
+    return "metric" in goal and goal.get("metric") is None
+
+
 def derive_status(goal: Dict[str, Any]) -> str:
     """Derive status: status == 'achieved'/'completed' first, then inactive, then progress/active."""
     raw_status = str(goal.get("status") or "").strip().lower()
@@ -80,7 +91,7 @@ def derive_status(goal: Dict[str, Any]) -> str:
         return "completed"
 
     active_flag = normalize_bool_flag(goal.get("is_active"))
-    if active_flag is False or raw_status in ("inactive", "archived"):
+    if active_flag is False or raw_status in ("inactive", "archived", "paused", "abandoned"):
         return "inactive"
 
     achieved_flag = normalize_bool_flag(goal.get("is_achieved"))
@@ -110,7 +121,7 @@ def derive_status(goal: Dict[str, Any]) -> str:
         if (curr - base) >= denom:
             return "completed"
 
-    if target == 0.0 and curr == 0.0:
+    if target == 0.0 and curr == 0.0 and not is_qualitative(goal):
         return "completed"
 
     if achieved_flag is False or completed_flag is False:
@@ -133,6 +144,11 @@ def calc_progress_pct(goal: Dict[str, Any], is_completed: bool) -> Optional[floa
     if goal_type == "boolean":
         c = parse_float(goal.get("current_value"))
         return 100.0 if (c is not None and c >= 1.0) else 0.0
+
+    # A qualitative goal has no measurable progress: null unless completed
+    # (completed is handled by the early return at the top of this function).
+    if is_qualitative(goal):
+        return None
 
     curr = parse_float(goal.get("current_value"))
     target = parse_float(goal.get("target_value"))
@@ -163,7 +179,7 @@ def calc_progress_pct(goal: Dict[str, Any], is_completed: bool) -> Optional[floa
         return round(raw, 2)
 
     if target == 0.0 and curr == 0.0:
-        return 100.0
+        return None if is_qualitative(goal) else 100.0
 
     return None
 
