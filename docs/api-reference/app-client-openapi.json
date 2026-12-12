@@ -38028,6 +38028,17 @@
             "title": "New Memories",
             "type": "array"
           },
+          "speech_detected_no_text": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speech Detected No Text"
+          },
           "total_segments": {
             "default": 0,
             "title": "Total Segments",

@@ -2336,6 +2336,15 @@
    "identified": true,
    "purpose": "debug"
   },
+  "WAL Speech Retention Observed": {
+   "est_events_per_day": 1000,
+   "identified": true,
+   "purpose": "debug",
+   "reader": [
+    "contracts/analytics/consumers/wal-speech-retention-outcomes.sql"
+   ],
+   "note": "Pre-release sizing estimate. A phone reports when a retention sweep observes flagged WALs, at most once per day within one app process unless it detects an early age removal."
+  },
   "WAL Index Mix": {
    "est_events_per_day": 2050,
    "identified": true,
