@@ -116,9 +116,14 @@ renewal and settlement go through the family capability-scoped port.
 | `release` | Identity only. Apply the lease-expiry retry disposition with the attempt charged. |
 
 Serve workerd with `recheck` and authorized GPU `defer` before updating Python
-workers. Roll back workers first. The worker retries only transient transport
-and 5xx recheck failures (up to twice while the lease allows). A denial, 404
-or exhausted retry budget stops ASR and sends a hold, never another grant request.
+workers. Roll back workers first. Updated workerd advertises
+`X-Omi-Batch-Recheck: 1` on compute HTTP responses; when a `pull` reply omits
+that header (or a mid-flight `recheck` returns 404), the worker refuses to call
+`authorize` so ungranted leases stay eligible for ordinary `Store.Release`
+`defer` without consuming attempts or crossing the paid boundary. The worker
+retries only transient transport and 5xx recheck failures (up to twice while
+the lease allows). A denial, 404 or exhausted retry budget stops ASR and sends
+a hold, never another grant request.
 
 Only a live, matching, authorized `route='gpu'` reservation can take the
 post-grant defer path. A funding hold can return it to `pending` with audio

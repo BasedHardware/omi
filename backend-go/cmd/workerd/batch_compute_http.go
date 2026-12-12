@@ -124,6 +124,7 @@ func writeBatchCompute(w http.ResponseWriter, status int, value any) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Omi-Batch-Recheck", "1")
 	w.WriteHeader(status)
 	if _, err := w.Write(body); err != nil {
 		return

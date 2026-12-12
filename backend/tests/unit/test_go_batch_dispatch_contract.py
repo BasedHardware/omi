@@ -68,7 +68,9 @@ def test_only_bound_session_audio_uses_go_language(uri, expected):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['microbatches', 'recovery', 'revoked', 'old_server', 'transient', 'exhausted'])
+@pytest.mark.parametrize(
+    'case', ['microbatches', 'recovery', 'revoked', 'old_server', 'mid_flight_rollback', 'transient', 'exhausted']
+)
 async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch, case):
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'false')
@@ -91,7 +93,7 @@ async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch,
             return 200, {'leases': [wire]}
         if action in {'authorize', 'recheck'}:
             admission.append(action)
-            if action == 'recheck' and case == 'old_server':
+            if action == 'recheck' and case in {'old_server', 'mid_flight_rollback'}:
                 return 404, {}
             if action == 'recheck':
                 if case == 'exhausted' or (case == 'transient' and admission.count('recheck') == 1):
@@ -99,13 +101,13 @@ async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch,
                 if case == 'revoked':
                     return 200, {'allowed': [], 'retry_after': {SEGMENT: 47}, 'held_reason': {}}
             return 200, {'allowed': [SEGMENT], 'retry_after': {}, 'held_reason': {}}
-        if action == 'defer' and case != 'old_server':
+        if action == 'defer' and case != 'mid_flight_rollback':
             return 200, {'disposition': 'deferred', 'changed': True}
-        if action == 'fail' and case == 'old_server':
+        if action == 'fail' and case == 'mid_flight_rollback':
             return 200, {'disposition': 'retry', 'changed': True}
         if action == 'complete':
             return 200, {'disposition': 'result_ready', 'changed': True}
-        return 409, {'error': 'conflict'}  # Older workerd cannot defer an authorized lease.
+        return 409, {'error': 'conflict'}  # Rolled-back workerd cannot defer an authorized lease.
 
     source = audio()
     provider = ParakeetWords(Model())
@@ -118,23 +120,30 @@ async def test_remote_offline_admission_then_non_consuming_dispatch(monkeypatch,
         persist=lambda *_: 'gs://synthetic/result#41',
         io_concurrency=1,
     )
-    with go_server(respond) as (remote, calls):
+    with go_server(respond, advertise_recheck=(case != 'old_server')) as (remote, calls):
         pump = MixedSchedulerPump(
             Scheduler(MemoryStore()), worker, remote=remote, capacity=lambda: PoolCapacity(time.time(), 1)
         )
-        assert await pump.run_once(maintain=False) == 1
-    denied = case in {'revoked', 'old_server', 'exhausted'}
+        assert await pump.run_once(maintain=False) == (0 if case == 'old_server' else 1)
+        if case == 'mid_flight_rollback':
+            assert remote._server_supports_recheck is False
+    denied = case in {'revoked', 'old_server', 'mid_flight_rollback', 'exhausted'}
     assert not failures
-    checks = {'microbatches': 2, 'recovery': 2, 'transient': 2, 'exhausted': 3}.get(case, 1)
-    assert admission == ['authorize'] + ['recheck'] * checks
+    if case == 'old_server':
+        # Never crossed the authorized boundary: Store.Release succeeds with 200 and zero FailGPU attempts.
+        assert admission == []
+    else:
+        checks = {'microbatches': 2, 'recovery': 2, 'transient': 2, 'exhausted': 3}.get(case, 1)
+        assert admission == ['authorize'] + ['recheck'] * checks
     assert dispatched == ([] if denied else [1, 1] if case in {'microbatches', 'recovery'} else [1])
     settlements = [(action, body) for action, body, _ in calls if action in {'complete', 'defer', 'fail'}]
-    expected = ['defer', 'fail'] if case == 'old_server' else ['defer'] if denied else ['complete']
+    expected = ['defer', 'fail'] if case == 'mid_flight_rollback' else ['defer'] if denied else ['complete']
     assert [action for action, _ in settlements] == expected
     if denied:
         assert settlements[0][1]['admission_refused'] is True
-        assert settlements[0][1]['retry_after_s'] == (47 if case == 'revoked' else 60)
-    if case == 'old_server':
+        expected_retry = 47 if case == 'revoked' else 30 if case == 'old_server' else 60
+        assert settlements[0][1]['retry_after_s'] == expected_retry
+    if case == 'mid_flight_rollback':
         assert settlements[-1][1] == {'version': 1, **{key: wire[key] for key in IDENTITY}}
     for action, body, _ in calls:
         if action in {'authorize', 'recheck'}:

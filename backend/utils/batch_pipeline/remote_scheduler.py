@@ -152,6 +152,7 @@ class RemoteScheduler:
         self._token_source = token_source or partial(_fetch_oidc_token, audience)
         self._token_lock = threading.Lock()
         self._oidc, self._refresh_at = '', 0.0
+        self._server_supports_recheck: bool | None = None
 
     def _token(self):
         with self._token_lock:
@@ -180,9 +181,12 @@ class RemoteScheduler:
                 if 500 <= response.status_code < 600:
                     raise _ComputeUnavailable(f'Go compute HTTP {response.status_code}')
                 if action == 'recheck' and response.status_code == 404:
+                    self._server_supports_recheck = False
                     logger.warning('event=batch_go_recheck outcome=missing_route')
                 if response.status_code != 200:
                     raise OSError(f'Go compute HTTP {response.status_code}')
+                if action == 'pull':
+                    self._server_supports_recheck = response.headers.get('X-Omi-Batch-Recheck') == '1'
                 data = bytearray()
                 for chunk in response.iter_bytes(chunk_size=16384):
                     data.extend(chunk)
@@ -323,6 +327,9 @@ class RemoteScheduler:
         return True
 
     def authorize(self, leases):
+        if self._server_supports_recheck is False:
+            logger.warning('event=batch_go_authorize outcome=recheck_unsupported')
+            raise _ComputeUnavailable('Go workerd does not advertise /recheck support')
         return self._admission('authorize', leases)
 
     def recheck(self, leases):
