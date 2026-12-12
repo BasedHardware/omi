@@ -253,7 +253,11 @@ func (denyAdmin) Authenticate(context.Context, apix.AuthClass, apix.Input) (apix
 type firebaseVerifier struct{ v *firebaseauth.Verifier }
 
 func (f firebaseVerifier) Authenticate(ctx context.Context, _ apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	scheme, token, ok := strings.Cut(in.Header("Authorization"), " ")
+	authorization := in.Header("Authorization")
+	if authorization == "" {
+		return apix.Principal{}, &apix.Error{Status: http.StatusUnauthorized, Reason: apix.ReasonUnauthenticated, Detail: "Authorization header not found"}
+	}
+	scheme, token, ok := strings.Cut(authorization, " ")
 	if len(in.HeaderValues("Authorization")) == 1 && ok && strings.EqualFold(scheme, "Bearer") && token != "" {
 		uid, err := f.v.Verify(ctx, token)
 		if err == nil {
