@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -106,7 +107,7 @@ func mountGateway(cfg config, docs *docstore.Store, client *http.Client, clk clo
 	}
 	credentials := make(map[string]bool, len(cfg.providers.Endpoints))
 	for name, endpoint := range cfg.providers.Endpoints {
-		credentials[name] = endpoint.APIKey != ""
+		credentials[name] = strings.TrimSpace(endpoint.APIKey) != ""
 	}
 	resolver, err := gatewaypolicybridge.Load(func(key string) (string, bool) {
 		if cfg.policyLookup == nil {

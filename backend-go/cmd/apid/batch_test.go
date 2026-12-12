@@ -404,11 +404,16 @@ func TestFirestoreOnlyReadinessWithoutRedis(t *testing.T) {
 func TestFixtureRequiresDemoEmulator(t *testing.T) {
 	keys, _ := firebaseFixture(t, "demo-proof", "owner")
 	t.Setenv("APID_FIREBASE_JWKS_FILE", keys)
-	for _, tc := range []struct{ project, host string }{
-		{"demo-proof", ""}, {"ordinary", "127.0.0.1:18089"}, {"demo-proof", "192.0.2.1:18089"},
+	for name, tc := range map[string]struct{ project, host string }{
+		"no emulator": {"demo-proof", ""}, "non-demo project": {"ordinary", "127.0.0.1:18089"}, "remote emulator": {"demo-proof", "192.0.2.1:18089"},
 	} {
-		if err := new(batch).configureAuth(make(apix.Authenticators), tc.project, tc.host); err == nil {
-			t.Error("accepted fixture outside a loopback demo project")
-		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("FIRESTORE_PROJECT", tc.project)
+			t.Setenv("FIRESTORE_EMULATOR_HOST", tc.host)
+			_, err := new(batch).server(t.Context(), options{}, nil)
+			if err == nil || !strings.Contains(err.Error(), "APID_FIREBASE_JWKS_FILE") {
+				t.Fatalf("fixture startup error = %v", err)
+			}
+		})
 	}
 }

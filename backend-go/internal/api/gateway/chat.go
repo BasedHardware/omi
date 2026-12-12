@@ -78,8 +78,9 @@ func (u *unit) chat(ctx context.Context, call apix.Call, in apix.Input) (apix.Ou
 	}
 	envelope := proactivityPresent(in)
 	if len(envelope) > 0 || strings.HasPrefix(caller.UsageFeature, "proactivity_v2_") {
-		if len(envelope) != len(proactivityHeaders()) {
-			return u.refuse(RouteChat, rules.InvalidRequest("invalid proactivity identity", ""), headers)
+		// backend/config/proactivity_v2_producers.json currently enables no producers.
+		if detail := proactivityError(in, caller, u.credentials(in).Payer(), requestID, nil); detail != "" {
+			return u.refuse(RouteChat, rules.InvalidRequest(detail, ""), headers)
 		}
 		// The proactivity budget is not ported; dispatching without it would spend
 		// outside the budget, so the request is refused.
@@ -205,4 +206,29 @@ func proactivityPresent(in apix.Input) []string {
 		}
 	}
 	return present
+}
+
+func proactivityError(in apix.Input, caller rules.Caller, payer rules.Payer, requestID string, enabled []string) string {
+	const identity = "invalid proactivity identity"
+	item := header(in, "x-omi-proactivity-item").Value
+	producer := header(in, "x-omi-proactivity-producer").Value
+	call := header(in, "x-omi-proactivity-call").Value
+	step := header(in, "x-omi-proactivity-step").Value
+	if item == "" || producer == "" || call == "" || step == "" || caller.Name != "backend" || caller.UserUID == "" || payer != rules.PayerOmi {
+		return identity
+	}
+	if len(item) != 32 || strings.Trim(item, "0123456789abcdef") != "" {
+		return "invalid proactivity item"
+	}
+	if !slices.Contains(enabled, producer) || !rules.CanonicalUUID(call) {
+		return identity
+	}
+	steps := []string{"gate", "generate", "critic", "prefilter", "dedupe", "usefulness", "phrase"}
+	if !slices.Contains(steps, step) || requestID != call || caller.UsageFeature != "proactivity_v2_"+producer {
+		return "invalid proactivity attribution"
+	}
+	if producer == "commitment_followup" && step != "phrase" {
+		return "invalid proactivity step"
+	}
+	return ""
 }

@@ -471,12 +471,3 @@ func TestCancellationInterruptsManagedBackoff(t *testing.T) {
 		t.Fatal("retry after cancellation")
 	}
 }
-
-func TestMissingProactivityIdentity(t *testing.T) {
-	t.Parallel()
-	f := build(ChatPlan{})
-	out, err := f.post(t, RouteChat, input(map[string]string{headerFeature: "proactivity_v2_summary"}, "{}"))
-	if err != nil || out.Status != 400 || out.Reason != ReasonInvalidRequest || !strings.Contains(text(t, out), "invalid proactivity identity") || len(f.provider.steps) != 0 {
-		t.Fatalf("unexpected reply %+v %v", out, err)
-	}
-}

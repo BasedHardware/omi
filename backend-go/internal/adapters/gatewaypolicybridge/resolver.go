@@ -54,20 +54,29 @@ func (r resolver) Ready() gateway.Readiness {
 			return state
 		}
 		provider := route.Primary.Provider
-		managed := route.Credential.Mode != policy.BYOK
-		if managed {
-			switch {
-			case lane.Surface == policy.AnthropicMessages && provider == "anthropic":
-				state.MessagesProvider = provider
-			case lane.Surface == policy.OpenAIChatCompletions && provider == "openai":
-				state.ChatProvider = provider
-			case lane.Surface == policy.OpenAIChatCompletions && provider == "perplexity":
-				state.WebSearchProvider = provider
+		keyed, wired := r.credentials[provider]
+		if !wired || route.Credential.Mode == policy.BYOK {
+			continue
+		}
+		switch {
+		case lane.Surface == policy.AnthropicMessages && provider == "anthropic":
+			state.MessagesProvider = provider
+		case lane.Surface == policy.OpenAIChatCompletions && provider == "openai":
+			state.ChatProvider = provider
+		case lane.Surface == policy.OpenAIChatCompletions && provider == "perplexity":
+			state.WebSearchProvider = provider
+		case systemOneActive(lane.Surface, provider, route.Rollout.Stage):
+			if !keyed {
+				state.MissingCredential = "llm gateway managed systemone provider is not configured"
 			}
 		}
-		keyed, wired := r.credentials[provider]
-		if state.MissingCredential == "" && (!wired || managed && !keyed) {
-			state.MissingCredential = "missing provider configuration for " + provider
+	}
+	for _, check := range []struct{ provider, label string }{
+		{state.MessagesProvider, "messages"}, {state.ChatProvider, "chat"}, {state.WebSearchProvider, "web search"},
+	} {
+		if check.provider != "" && !r.credentials[check.provider] {
+			state.MissingCredential = "llm gateway managed " + check.label + " provider is not configured"
+			break
 		}
 	}
 	return state
@@ -149,4 +158,8 @@ func (r resolver) Price(ref gateway.ProviderRef, receipt rules.Receipt, status r
 		}})
 	return rules.Priced{Status: rules.CostStatus(estimate.Status), MicroUSD: estimate.CostMicroUSD, HasCost: estimate.HasCost,
 		SavingsMicroUSD: estimate.CacheSavingsMicroUSD, HasSavings: estimate.HasSavings, RateCardID: estimate.RateCardID, Basis: estimate.Basis}
+}
+
+func systemOneActive(surface policy.Surface, provider string, stage policy.RolloutStage) bool {
+	return surface == policy.OpenRouterSystemOne && provider == "openrouter" && stage == policy.StageActive
 }

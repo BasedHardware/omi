@@ -277,3 +277,11 @@ func TestCompiledStreamReceipt(t *testing.T) {
 		t.Fatalf("ledger %+v", entries)
 	}
 }
+
+func TestCompiledReadiness(t *testing.T) {
+	t.Parallel()
+	g := compiledRig(t, nil)
+	if got := g.do("GET", "/ready", ""); got.status != 200 || !strings.Contains(got.body, `"managed_chat_provider":"openai"`) {
+		t.Fatalf("ready: %+v", got)
+	}
+}
