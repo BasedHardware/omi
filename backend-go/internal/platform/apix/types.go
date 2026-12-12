@@ -13,6 +13,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/internal/testcall"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 )
 
@@ -165,19 +166,9 @@ func (u Unit) Series() int {
 	return rules.Series(len(u.Routes), len(u.Reasons), len(ShellReasons()))
 }
 
-// TestCall describes the Call that NewCallForTest mints.
-type TestCall struct {
-	Principal   Principal
-	AudienceUID string
-	// IdempotencyKey is the client's Idempotency-Key header; empty means none was sent.
-	IdempotencyKey string
-	// Unit, Method and Pattern name the route the call pretends to serve.
-	Unit, Method, Pattern string
-}
-
 // NewCallForTest is the sealed Call constructor for apitest. Archcheck
 // restricts ForTest functions to test code and the test kit.
-func NewCallForTest(ctx context.Context, spec TestCall) Call {
+func NewCallForTest(ctx context.Context, spec testcall.Spec[Principal]) Call {
 	c := newCall(ctx, nil, spec.Principal, routeIdentity{
 		unit: spec.Unit, method: spec.Method, pattern: spec.Pattern,
 	}, spec.IdempotencyKey, "test-request")

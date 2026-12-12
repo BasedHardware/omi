@@ -56,6 +56,21 @@ type options struct {
 	dump  bool
 }
 
+func (opt *options) setMode(value string) error {
+	if opt.mode != 0 {
+		return errors.New("duplicate mode")
+	}
+	switch value {
+	case "read-only":
+		opt.mode = ModeReadOnly
+	case "all":
+		opt.mode = ModeFull
+	default:
+		return errors.New("invalid mode")
+	}
+	return nil
+}
+
 func parseArgs(args []string) (options, error) {
 	flags := flag.NewFlagSet("apid", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -67,20 +82,7 @@ func parseArgs(args []string) (options, error) {
 		opt.dump = true
 		return nil
 	})
-	flags.Func("mode", "read-only or all", func(value string) error {
-		if opt.mode != 0 {
-			return errors.New("duplicate mode")
-		}
-		switch value {
-		case "read-only":
-			opt.mode = ModeReadOnly
-		case "all":
-			opt.mode = ModeFull
-		default:
-			return errors.New("invalid mode")
-		}
-		return nil
-	})
+	flags.Func("mode", "read-only or all", opt.setMode)
 	flags.Func("allowlist", "comma-separated unit names", func(value string) error {
 		if opt.names != nil || value == "" {
 			return errors.New("invalid allowlist")

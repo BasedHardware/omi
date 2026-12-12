@@ -64,8 +64,7 @@ func (s *Store) ScanGlobal(ctx context.Context, scan GroupScan) ([]ScanRow, erro
 // ScanGlobalChildren reads one bounded, projected page of a collection directly under a
 // document that belongs to no account, such as trends/{id}/topics. scan.Collection is the
 // child collection's id. It keeps ScanGlobal's bounds and refusals: the parent must have a globally
-// readable root, and a cursor must name a document of the scanned
-// collection.
+// readable root, and a cursor must name a document of that collection.
 func (s *Store) ScanGlobalChildren(ctx context.Context, parent Ref, scan GroupScan) ([]ScanRow, error) {
 	if !globalReadable(parent.path) {
 		return nil, &GlobalPathError{}
@@ -147,7 +146,7 @@ func globalReadable(path string) bool {
 	root, _, _ := strings.Cut(path, "/")
 	switch root {
 	case "catalog", "announcements", "plugins", "trends",
-		"desktop_update_channels", "desktop_release_manifests", "desktop_beta_breakglass_audits",
+		"desktop_update_channels", "desktop_release_manifests",
 		"desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy":
 		return true
 	default:

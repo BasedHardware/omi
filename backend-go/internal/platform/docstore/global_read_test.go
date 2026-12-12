@@ -271,7 +271,7 @@ func TestCountGlobalChildrenCountsMatchingDocumentsUnderANonTenantDocument(t *te
 func TestGlobalRootDeniedBeforeIO(t *testing.T) {
 	t.Parallel()
 	var store docstore.Store
-	for _, root := range []string{"batch_pipeline_privacy", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts"} {
+	for _, root := range []string{"batch_pipeline_privacy", "dev_api_keys", "mcp_api_keys", "unlisted", "users", "account_deletions", "catalog_private", "llm_gateway_attempts", "desktop_beta_breakglass_audits"} {
 		parent := ref(t, root, "id")
 		found, readErr := store.ReadGlobal(t.Context(), parent, &catalogEntry{})
 		rows, scanErr := store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1})
@@ -284,6 +284,19 @@ func TestGlobalRootDeniedBeforeIO(t *testing.T) {
 			if _, ok := errors.AsType[*docstore.GlobalPathError](err); !ok || !errors.Is(err, docstore.ErrPath) {
 				t.Errorf("%s %s: %v", root, op, err)
 			}
+		}
+	}
+}
+
+func TestGlobalReadableRoots(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	for _, root := range []string{"catalog", "announcements", "plugins", "trends", "desktop_update_channels", "desktop_release_manifests", "desktop_preview_pointers", "desktop_preview_manifests", "desktop_update_policy"} {
+		if found, err := b.Store.ReadGlobal(t.Context(), ref(t, root, "missing"), &catalogEntry{}); err != nil || found {
+			t.Errorf("%s: found=%v err=%v", root, found, err)
+		}
+		if rows, err := b.Store.ScanGlobal(t.Context(), docstore.GroupScan{Collection: root, Fields: []string{"name"}, Limit: 1}); err != nil || len(rows) != 0 {
+			t.Errorf("%s: rows=%v err=%v", root, rows, err)
 		}
 	}
 }

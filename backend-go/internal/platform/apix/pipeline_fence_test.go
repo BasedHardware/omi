@@ -102,7 +102,7 @@ func TestFencesRunAfterGateInConfigOrder(t *testing.T) {
 func TestFenceRefusalStopsAdmission(t *testing.T) {
 	t.Parallel()
 	refuse := testFence(func(string, string, apix.Policy) (apix.Admit, error) {
-		return func(_ context.Context, p apix.Principal, _ apix.Input) (apix.Principal, *apix.Error) {
+		return func(context.Context, apix.Principal, apix.Input) (apix.Principal, *apix.Error) {
 			return apix.Principal{}, &apix.Error{Status: http.StatusForbidden, Reason: apix.ReasonBYOKKeyMissing, Detail: "missing provider"}
 		}, nil
 	})
