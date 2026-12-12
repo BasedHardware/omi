@@ -189,15 +189,15 @@ func (p Ports) plans(ctx context.Context, c apix.Call, in apix.Input) (output, e
 	if !a.Flags.Storefront {
 		return output{}, fail(404, "Storefront is not enabled")
 	}
+	if p.Catalog == nil {
+		return output{}, unavailable()
+	}
 	if a.Flags.HideUI {
 		return ok(object{
-			"schema_version": 2, "catalog_revision": 13, "show_subscription_ui": false, "tiers": []string{},
+			"schema_version": 2, "catalog_revision": p.Catalog.Revision(), "show_subscription_ui": false, "tiers": []string{},
 			"header": nil, "current": nil, "yearly_toggle_label": nil,
 			"usage": object{"kind": "unavailable", "percent": nil, "period_id": nil, "reset_label": nil, "meter_line": nil, "nudge_line": nil, "pro_gates": []string{}},
 		})
-	}
-	if p.Catalog == nil {
-		return output{}, unavailable()
 	}
 	return result(p.Catalog.Plans(ctx, c, Storefront{Account: a, Source: query(in, "source"), Trigger: trigger, Locale: query(in, "locale"), Region: in.Header("X-Omi-Storefront-Region")}))
 }

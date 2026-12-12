@@ -1,15 +1,19 @@
 package paymentstailstore_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/paymentstailstore"
 	tail "github.com/BasedHardware/omi/backend-go/internal/api/paymentstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
@@ -81,7 +85,7 @@ func TestMarkerDuringAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.b.Mark(t, uid, map[string]any{"wipe_status": "wipe_in_progress"})
-	if err = s.store.Finish(t.Context(), c, r, []byte("done")); !errors.Is(err, apix.ErrAccountErased) {
+	if err = s.store.Finish(t.Context(), c, r, []byte("done")); !errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, apix.ErrAccountErased) {
 		t.Fatalf("receipt write %v", err)
 	}
 }
@@ -152,4 +156,58 @@ func TestStorefrontRollout(t *testing.T) {
 	if s.b.Exists(t, "users/"+uid) {
 		t.Fatal("provisioned subscription on read")
 	}
+}
+
+type markBeforeRead struct {
+	*paymentstailstore.Store
+	mark func()
+}
+
+func (s markBeforeRead) Account(ctx context.Context, c apix.Call) (tail.Account, error) {
+	s.mark()
+	return s.Store.Account(ctx, c)
+}
+
+func TestDeletionAfterGate(t *testing.T) {
+	s := setup(t)
+	store := markBeforeRead{s.store, func() {
+		s.b.Mark(t, uid, map[string]any{"wipe_status": "pending_deletion"})
+	}}
+	s.h = apitest.Open(t, tail.Unit(tail.Ports{Store: store}), apitest.Deps{Gate: gate{s.b.Store}, Limiter: apitest.Unlimited{}}).Handler()
+	s.check(t, example{"POST", "/v1/payments/customer-portal", "", "account_pending_deletion"}, 403)
+}
+
+func TestMonthlyRejectsUnknownPrice(t *testing.T) {
+	s := setup(t)
+	s.seed(t, true)
+	x := examples()[monthlyCase]
+	x.body = `{"price_id":"price_other","expected_amount":100}`
+	x.want = "Unknown price_id"
+	s.check(t, x, 400)
+	if s.f.monthly.Load() != 0 {
+		t.Fatal("forwarded unknown price to Stripe")
+	}
+}
+
+func TestPlayPortalUsesConfiguredURL(t *testing.T) {
+	s := setup(t)
+	if _, err := s.b.Raw.Doc("users/"+uid).Set(t.Context(), map[string]any{"subscription": map[string]any{"provider": "play"}}); err != nil {
+		t.Fatal(err)
+	}
+	body := s.check(t, example{"POST", "/v1/payments/customer-portal", "", ""}, 200)
+	var response struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(body), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.URL != "https://play.google.com/store/account/subscriptions?sku=custom_plan&package=org.example.app" {
+		t.Fatalf("unexpected management URL %q", response.URL)
+	}
+}
+
+func TestHiddenStorefrontUsesCatalogRevision(t *testing.T) {
+	s := setup(t)
+	s.f.flags.HideUI = true
+	s.check(t, example{"GET", "/v2/payments/plans", "", `"catalog_revision":42`}, 200)
 }

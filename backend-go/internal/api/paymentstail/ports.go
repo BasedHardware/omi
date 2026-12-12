@@ -22,7 +22,9 @@ type Ports struct {
 	Catalog                                Catalog
 	Clock                                  clock.Clock
 	ReferralSecret, OwnerPrice, CampaignID string
-	Prices                                 map[string]bool
+	// PlayManagementURL includes the configured subscription SKU and package.
+	PlayManagementURL string
+	Prices            map[string]bool
 }
 
 // ProviderError carries only provider-independent, user-safe errors.
@@ -323,6 +325,8 @@ type Storefront struct {
 
 // Catalog supplies the versioned storefront view.
 type Catalog interface {
+	// Revision returns the generated catalog revision without building a storefront.
+	Revision() int
 	Plans(context.Context, apix.Call, Storefront) (json.RawMessage, error)
 }
 

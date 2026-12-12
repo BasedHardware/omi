@@ -159,6 +159,8 @@ func (f *providers) Settle(context.Context, apix.Call, string, []byte) (string, 
 	return "settled", nil
 }
 
+func (*providers) Revision() int { return 42 }
+
 func (*providers) Plans(context.Context, apix.Call, tail.Storefront) (json.RawMessage, error) {
 	return json.RawMessage(`{"schema_version":2,"show_subscription_ui":true}`), nil
 }

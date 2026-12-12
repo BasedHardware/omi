@@ -59,19 +59,20 @@ func setup(t *testing.T) suite {
 			Decline:    "long_trial"},
 	}
 	p := tail.Ports{
-		Store:          s,
-		Ledger:         s,
-		Clock:          clk,
-		Stripe:         f,
-		Play:           f,
-		Campaign:       f,
-		Access:         f,
-		Catalog:        f,
-		Notify:         f,
-		Reminders:      s,
-		Prices:         map[string]bool{"price_1": true, "price_2": true},
-		OwnerPrice:     "price_1",
-		ReferralSecret: "fixture-referral-secret-0123456789",
+		Store:             s,
+		Ledger:            s,
+		Clock:             clk,
+		Stripe:            f,
+		Play:              f,
+		Campaign:          f,
+		Access:            f,
+		PlayManagementURL: "https://play.google.com/store/account/subscriptions?sku=custom_plan&package=org.example.app",
+		Catalog:           f,
+		Notify:            f,
+		Reminders:         s,
+		Prices:            map[string]bool{"price_1": true, "price_2": true},
+		OwnerPrice:        "price_1",
+		ReferralSecret:    "fixture-referral-secret-0123456789",
 	}
 	h := apitest.Open(t, tail.Unit(p), apitest.Deps{Gate: gate{b.Store}, Limiter: apitest.Unlimited{}, Clock: clk}).Handler()
 	return suite{b, s, h, f}

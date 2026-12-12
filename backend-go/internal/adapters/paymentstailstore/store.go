@@ -64,7 +64,7 @@ func account(r row) paymentstail.Account {
 func (s *Store) fenced(ctx context.Context, c apix.Call, fn func(*docstore.Tx) error) error {
 	err := s.Docs.Fenced(ctx, c, c.Tenant(), fn)
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
-		return apix.ErrAccountErased
+		return errors.Join(err, paymentstail.ErrOwnerDeleting)
 	}
 	return err
 }

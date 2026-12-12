@@ -163,6 +163,9 @@ func (p Ports) monthly(ctx context.Context, c apix.Call, in apix.Input) (output,
 	if err != nil {
 		return output{}, err
 	}
+	if err = p.validatePrice(o.Price); err != nil {
+		return output{}, err
+	}
 	a, err := p.account(ctx, c, in)
 	if err != nil {
 		return result(nil, err)
@@ -188,7 +191,10 @@ func (p Ports) portal(ctx context.Context, c apix.Call, in apix.Input) (output, 
 		return result(nil, err)
 	}
 	if a.Provider == "play" {
-		return ok(object{"url": "https://play.google.com/store/account/subscriptions?sku=omi_pro&package=com.friend.ios"})
+		if p.PlayManagementURL == "" {
+			return output{}, unavailable()
+		}
+		return ok(object{"url": p.PlayManagementURL})
 	}
 	if a.Prepaid {
 		return output{}, fail(409, prepaidDetail)

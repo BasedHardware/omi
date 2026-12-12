@@ -113,12 +113,16 @@ func fail(status int, detail string) error {
 }
 
 func unavailable() error { return fail(503, "Billing is unavailable. Please try again.") }
+
+// ErrOwnerDeleting tags a store fence error for the shell to recheck the marker.
+var ErrOwnerDeleting = errors.New("paymentstail: owner is deleting")
+
 func result(body any, err error) (output, error) {
 	if err == nil {
 		return output{Body: body}, nil
 	}
 	var known *apix.Error
-	if errors.As(err, &known) || errors.Is(err, apix.ErrAccountErased) {
+	if errors.As(err, &known) || errors.Is(err, apix.ErrAccountErased) || errors.Is(err, ErrOwnerDeleting) {
 		return output{}, err
 	}
 	if problem, ok := errors.AsType[*ProviderError](err); ok {
