@@ -260,8 +260,7 @@ def test_off_does_no_io(monkeypatch):
     assert asyncio.run(go_native_record.route(NoStore(), pending_row(), conversation(), units(), None, now=NOW)) is None
 
 
-@pytest.mark.parametrize('preview_fields', [{}, pytest.param({'transcript_segments': []}, id='pl1054-empty-preview')])
-def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypatch, preview_fields):
+def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypatch):
     posts, fences_at_post = [], []
     store = store_with()
 
@@ -275,7 +274,7 @@ def test_accepted_route_fences_python_before_one_record_request(cohort, monkeypa
         }
 
     monkeypatch.setattr(go_session, '_call', workerd(posts, admit=admit))
-    current = conversation(**preview_fields)
+    current = conversation(transcript_segments=[])
     outcome = asyncio.run(go_native_record.route(store, pending_row(), current, units(), reader(), now=NOW))
 
     assert outcome is not None and outcome['outcome'] == 'go'

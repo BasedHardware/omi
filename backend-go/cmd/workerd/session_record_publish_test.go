@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
-
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -239,10 +237,10 @@ func TestPL1054SealedNativeRecordWithEmptyPreviewKeepsBatchWork(t *testing.T) {
 	f := openRecordFixture(t, nil)
 	ctx := t.Context()
 	ref := f.db.Raw.Collection("users").Doc(f.uid).Collection("conversations").Doc("recording")
-	if _, err := ref.Update(ctx, []firestore.Update{
-		{Path: "transcript_segments", Value: []any{}},
-		{Path: "record_audio_closed", Value: true},
-	}); err != nil {
+	recording := f.recording()
+	recording["transcript_segments"] = []any{}
+	recording["record_audio_closed"] = true
+	if _, err := ref.Set(ctx, recording); err != nil {
 		t.Fatal(err)
 	}
 	sealed := sessionRecordWire{Kind: session.NativeRecord, RecordRanges: f.ranges, Finish: &f.finish}
@@ -254,14 +252,24 @@ func TestPL1054SealedNativeRecordWithEmptyPreviewKeepsBatchWork(t *testing.T) {
 	if owed := f.count(`SELECT count(*) FROM session_chunks WHERE kind='native_record' AND state='pending'`); owed != 1 {
 		t.Fatalf("sealed audio owes exactly one native transcription after replay, got %d", owed)
 	}
-	objects := f.edge.intake.Objects.(*memoryObjects).objects
-	if len(objects) != 1 {
-		t.Fatalf("sealed audio should have one staged copy after replay, got %d", len(objects))
+	staging, ok := f.edge.intake.Objects.(*memoryObjects)
+	if !ok {
+		t.Fatal("the native record fixture must provide inspectable staging")
 	}
-	for _, staged := range objects {
+	if len(staging.objects) != 1 {
+		t.Fatalf("sealed audio should have one staged copy after replay, got %d", len(staging.objects))
+	}
+	for _, staged := range staging.objects {
 		if !bytes.Equal(staged, f.audio) {
 			t.Fatal("staging changed the sealed recording bytes")
 		}
+	}
+	before := f.recording()
+	if preview, ok := before["transcript_segments"].([]any); !ok || len(preview) != 0 {
+		t.Fatalf("the live preview must still be empty before batch settlement: %v", preview)
+	}
+	if before["record_audio_closed"] != true || before["discarded"] == true {
+		t.Fatal("native admission changed the sealed recording's disposition")
 	}
 	f.settle()
 	for range 2 {
