@@ -129,7 +129,7 @@ func TestYearlyPreviewAndRetentionUseOnlyProviderReads(t *testing.T) {
 		case "/v1/prices/price_fixture_year":
 			return year
 		case "/v1/customers/cus_fixture":
-			return `{"metadata":{"omi_retention_offer_subscription":"sub_fixture"}}`
+			return `{"id":"cus_fixture","object":"customer","metadata":{"omi_retention_offer_subscription":"sub_fixture"}}`
 		case "/v1/invoices/create_preview":
 			if err := req.ParseForm(); err != nil {
 				t.Error(err)
@@ -267,5 +267,117 @@ func TestExpandedStripePriceReadsACacheMissOnce(t *testing.T) {
 	}
 	if gets != 1 {
 		t.Errorf("expanded price cache looked up %d times, want one", gets)
+	}
+}
+
+func TestStagedStripeOnlyAcceptsLoopback(t *testing.T) {
+	if _, err := paymentstore.NewStripe("https://api.stripe.com", "", nil, clock.Fixed{}); err == nil {
+		t.Fatal("live origin accepted")
+	}
+}
+
+func TestOfferReadsRequireConsistentRecords(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	const user = "users/" + owner
+	seed(t, bench, user, map[string]any{"stripe_customer_id": "cus_fixture", "subscription": map[string]any{"plan": "unlimited_v2", "stripe_subscription_id": "sub_fixture"}})
+	before := updateTime(t, bench, user)
+	const customer = `{"object":"customer","id":"cus_fixture","metadata":{}}`
+	const sub = `{"id":"sub_fixture","customer":"cus_fixture","status":"active","currency":"usd","metadata":{},"items":{"data":[{"id":"si_fixture","price":` + month + `}]}}`
+	for _, tc := range []struct {
+		name, subscription, customer string
+		all                          bool
+	}{
+		{"cancel claim", sub, strings.Replace(customer, "{}", `{"omi_cancel_offer_subscription":"sub_old"}`, 1), false},
+		{"cancel applied", strings.Replace(sub, "{}", `{"omi_cancel_offer_applied":"1"}`, 1), customer, false},
+		{"deleted", sub, strings.Replace(customer, `"metadata"`, `"deleted":true,"metadata"`, 1), false},
+		{"missing metadata", sub, strings.Replace(customer, "{}", "null", 1), false},
+		{"missing object", sub, `{"id":"cus_fixture","metadata":{}}`, false},
+		{"customer response", sub, strings.Replace(customer, "cus_fixture", "cus_other", 1), false},
+		{"subscription response", strings.Replace(sub, "sub_fixture", "sub_other", 1), "", true},
+		{"stored customer", strings.Replace(sub, "cus_fixture", "cus_other", 1), "", true},
+		{"quantity overflow", strings.Replace(strings.Replace(sub, "2999", "9223372036854775807", 1), `"price":`, `"quantity":2,"price":`, 1), customer, false},
+		{"negative price", strings.Replace(sub, "2999", "-1", 1), customer, false},
+		{"null price", strings.Replace(sub, "2999", "null", 1), customer, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := stripeFixture(t, func(r *http.Request) string {
+				switch r.URL.Path {
+				case "/v1/subscriptions/sub_fixture":
+					return tc.subscription
+				case "/v1/customers/cus_fixture":
+					return tc.customer
+				case "/v1/prices/price_fixture_year":
+					return year
+				}
+				return ""
+			})
+			stripe, err := paymentstore.NewStripe(provider.URL, "fixture", nil, clock.Fixed{T: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := payments.Config{Prices: map[string]payments.PriceIDs{"unlimited_v2": {Monthly: "price_fixture_month", Annual: "price_fixture_year"}}}
+			h := handler(t, bench, now, stripe, config)
+			if tc.all {
+				requireJSON(t, serve(t, h, "/v1/payments/available-plans", nil), 503, map[string]any{"detail": "Could not verify your billing currency. Please try again."})
+			}
+			if tc.all {
+				requireJSON(t, serve(t, h, "/v1/payments/yearly-switch?preview=true", nil), 200, map[string]any{"eligible": false, "reason": "unavailable", "amount_due_today": nil})
+			}
+			requireJSON(t, serve(t, h, "/v1/payments/retention-offer", nil), 200, map[string]any{"eligible": false, "regular_amount": nil, "discounted_amount": nil, "currency": nil})
+		})
+	}
+	if !updateTime(t, bench, user).Equal(before) {
+		t.Fatal("offer changed owner")
+	}
+}
+
+func TestYearlyQuoteRejectsInvalidAmountsAndMissingReferences(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	seed(t, bench, "users/"+owner, map[string]any{"subscription": map[string]any{"plan": "unlimited_v2", "stripe_subscription_id": "sub_fixture"}})
+	const sub = `{"id":"sub_fixture","customer":"cus_fixture","status":"active","currency":"usd","items":{"data":[{"id":"si_fixture","price":` + month + `}]}}`
+	for _, tc := range []struct{ name, subscription, invoice string }{
+		{"overflow", strings.Replace(sub, "2999", "9223372036854775807", 1), ""},
+		{"missing item", strings.Replace(sub, "si_fixture", "", 1), ""},
+		{"missing customer", strings.Replace(sub, "cus_fixture", "", 1), ""},
+		{"negative due", sub, `{"currency":"usd","amount_due":-1,"lines":{"data":[{"period":{"end":1900000000}}]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := stripeFixture(t, func(r *http.Request) string {
+				switch r.URL.Path {
+				case "/v1/subscriptions/sub_fixture":
+					return tc.subscription
+				case "/v1/prices/price_fixture_year":
+					return year
+				case "/v1/invoices/create_preview":
+					return tc.invoice
+				}
+				return ""
+			})
+			stripe, err := paymentstore.NewStripe(provider.URL, "fixture", nil, clock.Fixed{T: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			config := payments.Config{Prices: map[string]payments.PriceIDs{"unlimited_v2": {Monthly: "price_fixture_month", Annual: "price_fixture_year"}}}
+			h := handler(t, bench, now, stripe, config)
+			requireJSON(t, serve(t, h, "/v1/payments/yearly-switch?preview=true", nil), 200, map[string]any{"eligible": false, "reason": "unavailable", "amount_due_today": nil})
+		})
+	}
+}
+
+func TestCatalogRejectsDifferentPrice(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	provider := stripeFixture(t, func(*http.Request) string { return month })
+	stripe, err := paymentstore.NewStripe(provider.URL, "fixture", nil, clock.Fixed{T: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := payments.Config{Prices: map[string]payments.PriceIDs{"unlimited_v2": {Monthly: "price_other"}}}
+	h := handler(t, bench, now, stripe, config)
+	requireJSON(t, serve(t, h, "/v1/payments/available-plans", nil), 500, map[string]any{"detail": "No plans are available in your billing currency. Please contact support."})
+	if _, err := stripe.PriceOptions(t.Context(), apitest.CallForTest(t, owner), "price_other", false); err == nil {
+		t.Error("accepted different expanded price")
 	}
 }

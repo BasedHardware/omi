@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"math"
 	"strconv"
 	"strings"
 
@@ -85,7 +86,7 @@ func (p Ports) yearlySwitch(ctx context.Context, call apix.Call, req yearlyReque
 		return yearlyResponse{Reason: "no_subscription"}, nil
 	}
 	arm := p.Access.YearlyArm(ctx, call)
-	offer := p.switchOffer(ctx, call, account.StripeSubscription, req.preview, req.firstYear && arm == firstYearArm)
+	offer := p.switchOffer(ctx, call, account, req.preview, req.firstYear && arm == firstYearArm)
 	if !offer.Eligible {
 		return offer, nil
 	}
@@ -98,10 +99,10 @@ func (p Ports) yearlySwitch(ctx context.Context, call apix.Call, req yearlyReque
 	return offer, nil
 }
 
-func (p Ports) switchOffer(ctx context.Context, call apix.Call, subID string, preview, firstYear bool) yearlyResponse {
+func (p Ports) switchOffer(ctx context.Context, call apix.Call, account Account, preview, firstYear bool) yearlyResponse {
 	unavailable := yearlyResponse{Reason: "unavailable"}
-	sub, err := p.Stripe.Subscription(ctx, call, subID, true, "items.data.price")
-	if err != nil {
+	sub, err := p.Stripe.Subscription(ctx, call, account.StripeSubscription, true, "items.data.price")
+	if err != nil || !account.matches(sub) {
 		return unavailable
 	}
 	now := p.Clock.Now().Unix()
@@ -114,14 +115,17 @@ func (p Ports) switchOffer(ctx context.Context, call apix.Call, subID string, pr
 		return unavailable
 	}
 	if yearly.ID != target.Annual || (yearly.Active != nil && !*yearly.Active) ||
-		!yearly.recurringAt("year") || yearly.Amount == nil || *yearly.Amount == 0 {
+		!yearly.recurringAt("year") || yearly.Amount == nil || *yearly.Amount <= 0 {
 		return yearlyResponse{Reason: "no_yearly_price"}
 	}
 	line := sub.Items.Data[0]
 	if yearly.Currency != line.Price.Currency {
 		return yearlyResponse{Reason: "currency"}
 	}
-	savings := 12**line.Price.Amount - *yearly.Amount
+	if *line.Price.Amount > math.MaxInt64/12 || (preview && (line.ID == "" || sub.Customer == "")) {
+		return unavailable
+	}
+	savings := 12*(*line.Price.Amount) - *yearly.Amount
 	if savings <= 0 {
 		return yearlyResponse{Reason: "no_savings"}
 	}
@@ -131,7 +135,7 @@ func (p Ports) switchOffer(ctx context.Context, call apix.Call, subID string, pr
 		Monthly: line.Price.Amount, Yearly: yearly.Amount, Savings: &savings, FirstPeriod: &isFirst}
 	quote := PreviewRequest{Customer: sub.Customer, Subscription: sub.ID, Item: line.ID, Price: yearly.ID, Proration: now}
 	amountOff := *yearly.Amount - firstYearAmount
-	if firstYear && p.availableCoupon(ctx, call, amountOff) {
+	if firstYear && amountOff > 0 && p.availableCoupon(ctx, call, amountOff) {
 		quote.Coupon = firstYearCoupon
 		first := int64(firstYearAmount)
 		offer.FirstYear = &first
@@ -151,7 +155,7 @@ func (p Ports) availableCoupon(ctx context.Context, call apix.Call, amountOff in
 func (p Ports) previewOffer(ctx context.Context, call apix.Call, offer yearlyResponse, quote PreviewRequest, amountOff int64) yearlyResponse {
 	unavailable := yearlyResponse{Reason: "unavailable"}
 	invoice, err := p.YearlyPricing.Preview(ctx, call, quote)
-	if err != nil || invoice.AmountDue == nil || invoice.Currency != *offer.Currency {
+	if err != nil || invoice.AmountDue == nil || *invoice.AmountDue < 0 || invoice.Currency != *offer.Currency {
 		return unavailable
 	}
 	if invalidDiscount(invoice, quote.Coupon != "", amountOff) {
@@ -181,6 +185,9 @@ func invalidDiscount(invoice Invoice, coupon bool, amount int64) bool {
 	}
 	var total int64
 	for _, row := range invoice.DiscountAmounts {
+		if row.Amount < 0 || row.Amount > amount-total {
+			return true
+		}
 		total += row.Amount
 	}
 	return len(invoice.Discounts) != 1 || total != amount
@@ -215,7 +222,7 @@ func yearlyRefusal(sub Subscription, now int64, ids PriceIDs) string {
 	switch {
 	case !price.recurringAt("month"):
 		return "not_monthly"
-	case price.Amount == nil || *price.Amount == 0:
+	case price.Amount == nil || *price.Amount <= 0:
 		return "free_price"
 	case currency != "usd" || price.Currency != "usd":
 		return "currency"

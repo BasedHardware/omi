@@ -104,7 +104,7 @@ func (p Ports) catalogOffers(ctx context.Context, call apix.Call, currentPlan, p
 				continue
 			}
 			price, err := p.Stripe.Price(ctx, call, interval.id)
-			if err != nil {
+			if err != nil || price.ID != interval.id {
 				continue
 			}
 			price, ok := p.catalogPrice(ctx, call, price, billing.currency, billing.withOption)
@@ -118,7 +118,7 @@ func (p Ports) catalogOffers(ctx context.Context, call apix.Call, currentPlan, p
 }
 
 func displayablePrice(price Price) bool {
-	return price.ID != "" && price.Amount != nil && price.Currency != "" && price.Recurring != nil && price.Recurring.Interval != ""
+	return price.ID != "" && price.Amount != nil && *price.Amount >= 0 && price.Currency != "" && price.Recurring != nil && price.Recurring.Interval != ""
 }
 
 func exhausted() error {
@@ -138,28 +138,25 @@ func (p Ports) billingPlan(ctx context.Context, call apix.Call, account Account)
 	}
 	badCurrency := refusal(503, reasonCurrency, "Could not verify your billing currency. Please try again.")
 	sub, err := p.Stripe.Subscription(ctx, call, account.StripeSubscription, false)
-	if err != nil {
+	if err != nil || !account.matches(sub) || len(sub.Items.Data) == 0 || sub.Items.Data[0].Price.ID == "" {
 		return billingPlan{}, badCurrency
 	}
 	bill := billingPlan{currency: sub.Currency}
-	if len(sub.Items.Data) != 0 {
-		price := sub.Items.Data[0].Price
-		bill.current = price.ID
-		if bill.currency == "" {
-			bill.currency = price.Currency
-		}
-		var amount int64
-		amount, err = p.billedOption(ctx, call, price, strings.ToLower(bill.currency))
-		if err != nil {
-			return billingPlan{}, badCurrency
-		}
-		bill.withOption = amount != 0
+	price := sub.Items.Data[0].Price
+	bill.current = price.ID
+	if bill.currency == "" {
+		bill.currency = price.Currency
 	}
+	amount, err := p.billedOption(ctx, call, price, strings.ToLower(bill.currency))
+	if err != nil {
+		return billingPlan{}, badCurrency
+	}
+	bill.withOption = amount != 0
 	if len(bill.currency) != 3 {
 		return billingPlan{}, badCurrency
 	}
 	bill.currency = strings.ToLower(bill.currency)
-	if bill.current != "" && sub.Customer != "" {
+	if sub.Customer != "" {
 		if scheduled, scheduleErr := p.Stripe.ScheduledPrice(ctx, call, sub.Customer); scheduleErr == nil {
 			bill.scheduled = scheduled
 		}

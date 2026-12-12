@@ -56,6 +56,9 @@ type Item struct {
 
 // Customer supplies the fixed billing currency and retention metadata.
 type Customer struct {
+	ID       string            `json:"id"`
+	Object   string            `json:"object"`
+	Deleted  json.RawMessage   `json:"deleted"`
 	Currency string            `json:"currency"`
 	Metadata map[string]string `json:"metadata"`
 }
@@ -91,6 +94,10 @@ type Invoice struct {
 			} `json:"period"`
 		} `json:"data"`
 	} `json:"lines"`
+}
+
+func (a Account) matches(sub Subscription) bool {
+	return sub.ID == a.StripeSubscription && (a.StripeCustomer == "" || sub.Customer == a.StripeCustomer)
 }
 
 func populated(raw json.RawMessage) bool {

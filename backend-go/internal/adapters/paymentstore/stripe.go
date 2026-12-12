@@ -22,8 +22,6 @@ import (
 )
 
 const (
-	// StripeOrigin is the public API origin. Only fixtures override it, with loopback.
-	StripeOrigin    = "https://api.stripe.com"
 	stripeVersion   = "2024-11-20.acacia"
 	stripeBodyLimit = 2 << 20
 )
@@ -44,7 +42,7 @@ type Stripe struct {
 // NewStripe binds the Stripe read surface. Redirects are never followed.
 func NewStripe(origin, key string, cache *redisx.Client, clk clock.Clock) (*Stripe, error) {
 	if origin != "" && !validStripeOrigin(origin) {
-		return nil, errors.New("payments: Stripe origin must be the Stripe API or a loopback fixture")
+		return nil, errors.New("payments: Stripe origin must be a loopback fixture")
 	}
 	client := &http.Client{
 		Transport: &http.Transport{
@@ -61,9 +59,6 @@ func validStripeOrigin(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return false
-	}
-	if strings.TrimRight(raw, "/") == StripeOrigin {
-		return true
 	}
 	ip := net.ParseIP(u.Hostname())
 	return u.Scheme == "http" && ip != nil && ip.IsLoopback()
@@ -110,7 +105,11 @@ func (s *Stripe) PriceOptions(ctx context.Context, call apix.Call, id string, ca
 			}
 		}
 	}
-	return stripeGet[payments.Price](ctx, call, s, "prices", id, url.Values{"expand[0]": {"currency_options"}})
+	price, err := stripeGet[payments.Price](ctx, call, s, "prices", id, url.Values{"expand[0]": {"currency_options"}})
+	if err == nil && price.ID != id {
+		return payments.Price{}, errStripe
+	}
+	return price, err
 }
 
 // Customer reads a Stripe customer's currency and metadata.

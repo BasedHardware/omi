@@ -84,8 +84,15 @@ func addUsage(usage *payments.Usage, fields map[string]any) error {
 		if err != nil {
 			return err
 		}
+		if (questions > 0 && usage.Questions > math.MaxInt64-questions) ||
+			(questions < 0 && usage.Questions < math.MinInt64-questions) {
+			return errUsage
+		}
 		usage.Questions += questions
 		usage.Cost += cost
+		if math.IsNaN(usage.Cost) || math.IsInf(usage.Cost, 0) {
+			return errUsage
+		}
 	}
 	return nil
 }

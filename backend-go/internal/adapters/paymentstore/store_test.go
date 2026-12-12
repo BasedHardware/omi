@@ -193,3 +193,17 @@ func TestBillingRecoveryIgnoresBYOKAndPlayBuildsHideYearlyOffer(t *testing.T) {
 	requireJSON(t, serve(t, h, "/v1/payments/yearly-switch", map[string]string{"X-App-Platform": "android", "X-App-Build": "99"}), 200,
 		map[string]any{"eligible": false, "reason": "no_subscription"})
 }
+
+func TestOverageRejectsUnrepresentableTotals(t *testing.T) {
+	bench := docstoretest.Open(t)
+	now := time.Date(2026, 1, 15, 3, 0, 0, 0, time.UTC)
+	h := handler(t, bench, now, nil, payments.Config{Markup: 1.15})
+	for key, value := range map[string]any{"quota_questions": int64(1 << 62), "cost_usd": 1e308} {
+		for _, day := range []string{"01", "02"} {
+			seed(t, bench, "users/"+owner+"/llm_usage/2026-01-"+day, map[string]any{"desktop_chat." + key: value})
+		}
+		if w := serve(t, h, "/v1/payments/overage-info", nil); w.Code != 500 {
+			t.Errorf("%s: got %d %s", key, w.Code, w.Body)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -88,27 +89,31 @@ func (p Ports) retentionOffer(ctx context.Context, call apix.Call, h headers) (r
 	if err != nil {
 		return retentionResponse{}, readFailure(err, "")
 	}
-	return p.retentionQuote(ctx, call, account.StripeSubscription), nil
+	return p.retentionQuote(ctx, call, account), nil
 }
 
-func (p Ports) retentionQuote(ctx context.Context, call apix.Call, subscription string) retentionResponse {
+func (p Ports) retentionQuote(ctx context.Context, call apix.Call, account Account) retentionResponse {
 	offer := retentionResponse{Percent: 50, Months: 3}
-	if subscription == "" {
+	if account.StripeSubscription == "" {
 		return offer
 	}
-	sub, err := p.Stripe.Subscription(ctx, call, subscription, true, "items.data.price", "discounts")
-	if err != nil {
+	sub, err := p.Stripe.Subscription(ctx, call, account.StripeSubscription, true, "items.data.price", "discounts")
+	if err != nil || !account.matches(sub) || sub.Customer == "" || strings.TrimSpace(sub.Customer) != sub.Customer {
 		return offer
 	}
-	var customer Customer
-	if sub.Customer != "" {
-		customer, err = p.Stripe.Customer(ctx, call, sub.Customer)
-		if err != nil {
-			return offer
-		}
+	customer, err := p.Stripe.Customer(ctx, call, sub.Customer)
+	if err != nil || customer.Object != "customer" || customer.ID != sub.Customer || customer.Metadata == nil ||
+		(len(customer.Deleted) != 0 && string(customer.Deleted) != "false") {
+		return offer
 	}
+	return p.retentionTerms(ctx, call, sub, customer)
+}
+
+func (p Ports) retentionTerms(ctx context.Context, call apix.Call, sub Subscription, customer Customer) retentionResponse {
+	offer := retentionResponse{Percent: 50, Months: 3}
 	claimed := customer.Metadata["omi_retention_offer_subscription"]
-	if sub.Metadata["prepaid_code_redemption"] == "1" || (sub.Status != "active" && sub.Status != "past_due") ||
+	if customer.Metadata["omi_cancel_offer_subscription"] != "" || sub.Metadata["omi_cancel_offer_applied"] != "" ||
+		sub.Metadata["prepaid_code_redemption"] == "1" || (sub.Status != "active" && sub.Status != "past_due") ||
 		sub.Metadata["omi_retention_offer_applied"] != "" || sub.Schedule != "" || sub.discounted() ||
 		(claimed != "" && claimed != sub.ID) || len(sub.Items.Data) != 1 {
 		return offer
@@ -125,18 +130,19 @@ func (p Ports) retentionQuote(ctx context.Context, call apix.Call, subscription 
 	if alternative != 0 {
 		amount, currency = &alternative, sub.Currency
 	}
-	if amount == nil || *amount == 0 {
+	if amount == nil || *amount <= 0 || currency == "" {
 		return offer
 	}
 	quantity := line.Quantity
 	if quantity == 0 {
 		quantity = 1
 	}
+	if quantity < 0 || *amount > math.MaxInt64/quantity {
+		return offer
+	}
 	regular := *amount * quantity
 	discounted := floorDiv(regular, 2)
 	offer.Eligible, offer.Regular, offer.Discounted = true, &regular, &discounted
-	if currency != "" {
-		offer.Currency = &currency
-	}
+	offer.Currency = &currency
 	return offer
 }

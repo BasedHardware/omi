@@ -85,6 +85,9 @@ func TestTenantRoutesRequireAuthAndMutationRoutesAreAbsent(t *testing.T) {
 		{http.MethodPost, "/v1/payments/retention-offer", 405},
 		{http.MethodPost, "/v1/payments/checkout-session", 404},
 		{http.MethodPost, "/v1/stripe/webhook", 404},
+		{http.MethodPost, "/v1/payments/customer-portal", 404},
+		{http.MethodPost, "/v1/payments/upgrade-subscription", 404},
+		{http.MethodDelete, "/v1/payments/subscription", 404},
 		{http.MethodPost, "/v1/payments/play/purchases", 404},
 		{http.MethodGet, "/v2/payments/plans", 404},
 	} {
