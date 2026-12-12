@@ -17,7 +17,7 @@ from database import home_visibility_index, pipeline_ledger
 from database.batch_privacy_masked_writes import masked_writes_enabled
 from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.conversations.end_checkpoint_receipt import late_tail_patch
-from utils.conversations.v3 import metrics as v3_metrics
+from utils.conversations.v3 import metrics as v3_metrics, policy as v3_policy
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
@@ -638,6 +638,27 @@ def _decode_transcript_segments_strict(
 def decode_transcript_segments_verified(uid: str, raw_segments: Any, compressed: bool) -> List[Any]:
     """Strict decode for callers outside this module: raises unless the blob decodes and decrypts."""
     return _decode_transcript_segments_strict(uid, raw_segments, compressed, require_decryption=True)
+
+
+def end_record_repair(uid: str, row: Mapping[str, Any]) -> dict | None:
+    """Return the marker repair, or None while a marked row lacks readable stored speech."""
+    if not row.get(v3_policy.END_RECORD):
+        return {}
+    try:
+        segments = decode_transcript_segments_blob(
+            uid,
+            row.get('transcript_segments') or [],
+            bool(row.get('transcript_segments_compressed')),
+            require_decryption=True,
+        )
+    except (
+        TranscriptSegmentsDecodeError,
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
+        return None
+    return {v3_policy.END_RECORD: False} if content_units(segments) else None
 
 
 def _decode_public_transcript_segments_bounded(
@@ -2209,6 +2230,16 @@ def persist_processing_result_with_lifecycle(
             ):
                 write_data.pop(field, None)
 
+        end_repair = {}
+        if existing.get(v3_policy.END_RECORD) and write_data.get('status') == ConversationStatus.completed:
+            end_repair = end_record_repair(uid, existing)
+            if end_repair is None or (
+                'transcript_segments' in write_data
+                and end_record_repair(uid, {**existing, **write_data, v3_policy.END_RECORD: True}) is None
+            ):
+                return declined('summary_transcript_pending', transient=True)
+            write_data.update(end_repair)
+
         # Restoring a legacy review row is an explicit user decision. A
         # processor that started before the restore may still carry the old
         # review/discarded verdict, so preserve the server-owned marker and
@@ -2308,7 +2339,7 @@ def persist_processing_result_with_lifecycle(
                         # clear it atomically with the new success classifier.
                         write_data['finalization_status'] = None
                     updates = claim_conversation_status_in_txn(
-                        existing,
+                        existing | end_repair,
                         expected_status=existing.get('status'),
                         claimed_status=ConversationStatus.completed.value,
                         extra_updates=write_data,
@@ -4478,6 +4509,8 @@ def claim_conversation_status_in_txn(
     """
     if not _conversation_claim_matches(current, expected_status, expected_fields, allow_discarded=allow_discarded):
         return None
+    if claimed_status == ConversationStatus.completed and current.get(v3_policy.END_RECORD):
+        return None
     updates = {'status': claimed_status}
     if extra_updates:
         updates.update(extra_updates)
@@ -4535,8 +4568,11 @@ def claim_conversation_status(
                 uid, current, extra_updates, transcript_corrections=corrections
             )
         family_enabled = terminal_settled.serving(uid)
+        end_repair = end_record_repair(uid, current) if claimed_status == ConversationStatus.completed else {}
+        if end_repair is None:
+            return False
         updates = claim_conversation_status_in_txn(
-            current,
+            current | end_repair,
             expected_status=expected_status.value,
             claimed_status=claimed_status.value,
             extra_updates=bound_updates,
@@ -4555,7 +4591,7 @@ def claim_conversation_status(
             # Preserve the existing relevance metric outside the pure core.
             result = {**current, 'status': claimed_status.value, **(bound_updates or {})}
             stamp_terminal_decision(result, path='lifecycle_terminal')
-        transaction.update(conversation_ref, updates)
+        transaction.update(conversation_ref, updates | end_repair)
         return True
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.STATUS_TRANSITION):

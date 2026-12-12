@@ -15,26 +15,19 @@ With the experiment on, the builder pass the End wakes writes that conversation 
   (``rows``) and then against the store (``free``): a pass woken for other work loads nothing near the
   End, and the Ends of the last ``WINDOW`` are read by every pass.
 
-The row is an ordinary user-ended conversation: the End instant (``planner.CUT_FIELD``), the time range
-of the live words, no transcript, its summary owed. Nothing else is new: the summary stage already adds an
-End's live words to the notes prompt (``live_tail.for_conversation``), a user-ended row is kept whatever
-its transcript holds (``policy.manual_intent``), and stored speech from before an End already joins the
-row that End closed (``planner.Ownership``). Three rules complete it:
+The row is a user-ended conversation waiting for transcription. It keeps the End instant
+(``planner.CUT_FIELD``) and the time range of the live words.
 
-* ``planner.Ownership``: the End is the key. Every conversation its owner ended at a stored End (the row
-  carries that instant, whether it was written here or built from stored text) owns the unclaimed speech
-  of the stretch that End closed, whenever it lands and in whatever order. The stretch starts a little
-  before the row's start (stored text is timed by another recogniser than the live words), never before
-  the previous End or the end of an earlier conversation;
+* ``planner.Ownership`` lets every row closed by a stored End claim the unclaimed speech in that End's
+  stretch, even when it lands out of order. The stretch starts just before the row's start to account
+  for recogniser timing differences, bounded by the previous End or the end of an earlier conversation;
 * ``planner.build`` lets the row's start and audio claim grow to the stored speech it is given;
-* the first stored words to land owe one more summary pass that does not count as the row's one late
-  rewrite (``first_stored_words``), so notes, memories and tasks rest on the stored transcript. Until
-  then the row owes no conversation-created delivery (``policy.created_eligible``). The landing that
-  brings the stored speech up to the End's last live word owes one more, the same way (``caught_up``):
-  text lands in pieces, and the last piece completes the transcript the notes should rest on.
+* the first stored words clear ``policy.END_RECORD`` and schedule notes on the same row
+  (``first_stored_words``), including replacement notes for older rows that published from the live tail.
+  The landing that covers the End's expected speech schedules the final summary pass (``caught_up``).
+  Neither pass spends the row's one late rewrite.
 
-No word is written to a transcript, a recording row or anywhere but the stored End. A record whose stored
-text never lands stays as it is: a conversation with notes and no transcript.
+The live words stay with the stored End. Notes wait for a transcript on the conversation itself.
 
 Off, nothing here runs: no attribute is kept with an End, no End is read by the pass, and an End with no
 stored text waits for it. On without ``live_words_cascade`` no End carries live words, so the pass reads
@@ -180,14 +173,14 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             'home_hidden_reason': 'manual_end',
             'home_hidden': False,
             'title_locked': False,
-            'tile_state': 'writing',
+            'tile_state': 'transcribing',
             'v3_recording_ids': [],
             'transcript_segments': [],
             'recording_pieces': [],
             'audio_files': [],
             'structured': {'title': '', 'overview': '', 'emoji': '💬', 'sections': [], 'participants': []},
             'sync_content_revision': 1,
-            'v3_process_pending': True,
+            'v3_process_pending': False,
             'v3_rewrites': 0,
             planner.CUT_FIELD: at,
             policy.END_RECORD: True,
@@ -237,8 +230,7 @@ def free(uid, row, seen, *, silence_gap=timedelta(minutes=5)) -> bool:
 def first_stored_words(prior, stored_before: int, new_words: int) -> bool:
     """Whether this landing is the first stored speech of a record written from live words alone.
 
-    Its notes read no stored text, so the landing is new to them whatever the live words said: it owes
-    one summary pass, outside the row's one late rewrite.
+    This landing schedules notes outside the row's one late rewrite.
     """
     return bool(prior and prior.get(policy.END_RECORD) and stored_before == 0 and new_words > 0)
 

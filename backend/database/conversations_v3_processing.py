@@ -263,6 +263,9 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             return False
         if snapshot.update_time != revision:
             raise Conflict('summary_source_changed')
+        end_repair = conversations.end_record_repair(uid, current)
+        if end_repair is None:
+            raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         if current.get('title_locked'):
@@ -304,7 +307,14 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             settled
             and not clearing
             and policy.created_eligible(
-                {**current, **open_lock, 'v3_notes_written': True, 'v3_process_failed': False, 'tile_state': 'done'}
+                {
+                    **current,
+                    **open_lock,
+                    **end_repair,
+                    'v3_notes_written': True,
+                    'v3_process_failed': False,
+                    'tile_state': 'done',
+                }
             )
         )
         tx.update(
@@ -312,6 +322,7 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             {
                 **patch,
                 **open_lock,
+                **end_repair,
                 'summary_covers_through': covers,
                 **({'tile_state': 'done', 'v3_process_failed': False, 'summary_retryable': False} if settled else {}),
                 **(
@@ -1123,6 +1134,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             and not current.get('v3_backfill_process_pending')
             and not policy.processing_due(current, datetime.now(timezone.utc))
         ):
+            return False
+        if conversations.end_record_repair(uid, current) is None:
             return False
         attempts = (
             current.get('v3_process_attempts', 0)

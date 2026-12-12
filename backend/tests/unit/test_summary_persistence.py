@@ -8,6 +8,7 @@ from google.api_core.exceptions import InvalidArgument
 from database import conversations as db
 from utils.conversations import lifecycle
 from utils.conversations import summary_delivery as delivery
+from utils.conversations.v3 import policy
 from tests.unit.test_conversation_persistence_transaction_expiry import _FakeFirestoreClient, EXPIRED_MESSAGE
 from tests.unit.test_process_conversation_free_tier_branch import (
     pc,  # noqa: F401 - real process_conversation with isolated external dependencies
@@ -44,6 +45,38 @@ def payload(overview='Synthetic real summary'):
         'data_protection_level': 'standard',
         'structured': {'title': 'Title', 'overview': overview},
     }
+
+
+@pytest.mark.parametrize('stale_marker', [False, True])
+def test_processor_cannot_complete_an_end_record_before_the_builder_attaches_speech(writer, stale_marker):
+    writer.document.update(
+        status='processing',
+        v3_derived=True,
+        transcript_segments=[],
+        **{policy.END_RECORD: True},
+    )
+    notes = payload()
+
+    assert not db.persist_processing_result_with_lifecycle('u', notes)
+    assert writer.document['status'] == 'processing'
+    assert writer.commits == [None]
+
+    # Older rows may already hold speech but still carry the End marker.
+    writer.document.update(
+        sync_content_revision=4,
+        transcript_segments=[{'text': 'Stored speech'}],
+        **{policy.END_RECORD: stale_marker},
+    )
+    assert not db.persist_processing_result_with_lifecycle('u', notes)
+    if stale_marker:
+        assert not db.persist_processing_result_with_lifecycle(
+            'u', {**notes, 'sync_content_revision': 4, 'transcript_segments': []}
+        )
+    assert db.persist_processing_result_with_lifecycle('u', {**notes, 'sync_content_revision': 4})
+    assert writer.commits[-1]['status'] == 'completed'
+    assert writer.commits[-1]['structured']['overview'] == notes['structured']['overview']
+    if stale_marker:
+        assert writer.commits[-1][policy.END_RECORD] is False
 
 
 def test_terminal_receipt_after_fenced_commit_and_expired_transaction_retry(writer, monkeypatch):
