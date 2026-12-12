@@ -2,6 +2,7 @@ package apix
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -72,6 +73,7 @@ func (x *exchange) authInput() Input {
 		Path:         x.r.PathValue,
 		Query:        func(name string) []string { return x.r.URL.Query()[name] },
 		Header:       x.r.Header.Get,
+		HeaderNames:  func() []string { return slices.Collect(maps.Keys(x.r.Header)) },
 		HeaderValues: func(name string) []string { return slices.Clone(x.r.Header.Values(name)) },
 	}
 }

@@ -290,6 +290,9 @@ func TestAggregatesAreReadBackThroughDaysAndRoster(t *testing.T) {
 		t.Fatalf("accept: %v", err)
 	}
 	admin := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthAdminKey}})
+	if _, err := b.store.Days(t.Context(), admin, []string{"2026-02-30"}); !errors.Is(err, docstore.ErrPath) {
+		t.Fatalf("invalid fleet day: %v", err)
+	}
 	days, err := b.store.Days(t.Context(), admin, []string{"2026-12-09", "2026-12-10"})
 	if err != nil {
 		t.Fatalf("days: %v", err)

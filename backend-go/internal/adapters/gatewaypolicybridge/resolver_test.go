@@ -15,7 +15,7 @@ func TestInvalidOrUnpinnedExportRefusesAllRequests(t *testing.T) {
 	t.Parallel()
 	// Appending whitespace keeps the policy valid but changes the reviewed digest.
 	for _, document := range [][]byte{nil, []byte("{}"), append(gatewaypolicy.Compiled(), ' ')} {
-		r, err := load(document, nil, clock.System{}, true)
+		r, err := load(document, nil, clock.System{}, nil)
 		if err == nil || r.Ready().MissingCredential == "" {
 			t.Fatal("accepted invalid export")
 		}
@@ -30,7 +30,7 @@ func TestInvalidOrUnpinnedExportRefusesAllRequests(t *testing.T) {
 
 func compiledResolver(t *testing.T) gateway.Resolver {
 	t.Helper()
-	r, err := Load(nil, clock.Fixed{T: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}, true)
+	r, err := Load(nil, clock.Fixed{T: time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)}, map[string]bool{"openai": true, "gemini": true, "openrouter": true, "perplexity": true, "anthropic": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,5 +135,24 @@ func TestLunaRequestUsesLaneDefaultsAndStripsUnsupportedParameters(t *testing.T)
 	}
 	if role, _ := messages.Arr[0].Get("role"); role.Str != "system" {
 		t.Fatal("missing system prefix")
+	}
+}
+
+func TestReadinessRequiresEveryActiveProvider(t *testing.T) {
+	t.Parallel()
+	providers := []string{"openai", "gemini", "openrouter", "perplexity", "anthropic"}
+	for _, missing := range providers {
+		credentials := make(map[string]bool)
+		for _, provider := range providers {
+			credentials[provider] = provider != missing
+		}
+		r, err := Load(nil, clock.System{}, credentials)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := r.Ready()
+		if state.MissingCredential != "missing provider configuration for "+missing || state.ChatProvider != "openai" || state.WebSearchProvider != "perplexity" || state.MessagesProvider != "" {
+			t.Fatalf("missing %s: %+v", missing, state)
+		}
 	}
 }
