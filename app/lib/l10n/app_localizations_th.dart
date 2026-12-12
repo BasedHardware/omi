@@ -17210,4 +17210,27 @@ class AppLocalizationsTh extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'การดำเนินการนี้จะลบไฟล์เสียงทั้งหมด $count ไฟล์ในการบันทึกนี้';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration ในโทรศัพท์นี้ที่ยังไม่ได้ยืนยันการถอดเสียง';
+  }
+
+  @override
+  String get syncReviewRecordings => 'ตรวจสอบการบันทึก';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'ส่งการบันทึก $duration จากโทรศัพท์นี้ไปให้ Omi ถอดเสียงหรือไม่ ซึ่งจะใช้นาทีคลาวด์';
+  }
+
+  @override
+  String get syncSendToCloud => 'ส่งไปยังคลาวด์';
+
+  @override
+  String get syncKeepOnPhone => 'เก็บไว้ในโทรศัพท์';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'ขณะนี้ยังใช้การบันทึกเหล่านี้สำหรับการถอดเสียงบนคลาวด์ไม่ได้ กรุณาลองใหม่ภายหลัง';
 }

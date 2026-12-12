@@ -17310,4 +17310,27 @@ class AppLocalizationsTr extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'Bu işlem, bu kayıttaki $count ses dosyasının tamamını silecektir.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return 'Bu telefonda transkripsiyonu onaylanmamış $duration';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Kayıtları incele';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Bu telefondaki $duration kayıt transkripsiyon için Omi\'ye gönderilsin mi? Bu işlem bulut dakikası kullanacaktır.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Buluta gönder';
+
+  @override
+  String get syncKeepOnPhone => 'Telefonda tut';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Bu kayıtlar şu anda bulut transkripsiyonu için kullanılamıyor. Lütfen daha sonra tekrar deneyin.';
 }

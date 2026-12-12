@@ -1,0 +1,328 @@
+// Package conversationviews reads the conversation detail snapshot for the staged Go port.
+package conversationviews
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+var (
+	// ErrMissing means the row is absent or excluded from this read.
+	ErrMissing = conversations.ErrMissing
+	// ErrLocked means the stored conversation requires a paid plan.
+	ErrLocked = conversations.ErrLocked
+	// ErrUnsupported means this draft cannot project the stored row yet.
+	ErrUnsupported = conversations.ErrUnsupported
+)
+
+// Store reads a tenant's conversation documents through their deletion fence.
+type Store struct {
+	docs       *docstore.Store
+	codec      crypt.Codec
+	shares     ShareIndex
+	recordings RecordingObjects
+}
+
+// New constructs a read adapter with the configured transcript codec.
+func New(docs *docstore.Store, codec crypt.Codec) *Store {
+	return &Store{docs: docs, codec: codec}
+}
+
+// Detail is the supported owner view.
+type Detail = conversations.Detail
+
+// Segment is a decoded transcript turn.
+type Segment = conversations.Segment
+
+// RecordingObjects checks the owner-scoped recording object without downloading it.
+type RecordingObjects interface {
+	Exists(context.Context, string, string) (bool, error)
+}
+
+// ShareIndex resolves a public share link to a candidate owner.
+type ShareIndex interface {
+	Get(context.Context, string) (string, bool, error)
+}
+
+// WithMedia adds the draft's optional share index and recording object reader.
+func (s *Store) WithMedia(shares ShareIndex, recordings RecordingObjects) *Store {
+	s.shares, s.recordings = shares, recordings
+	return s
+}
+
+// Detail reads one owner view with an optional provenance constraint.
+func (s *Store) Detail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
+	detail, err := s.readDetail(ctx, call, query)
+	if errors.Is(err, crypt.ErrUnreadable) {
+		return Detail{}, ErrUnsupported
+	}
+	return detail, err
+}
+
+type storedDetail struct {
+	Language             *string                   `firestore:"language"`
+	AppResults           []conversations.AppResult `firestore:"apps_results"`
+	HasPhotos            bool                      `firestore:"has_photos"`
+	UpdatedAt            time.Time                 `firestore:"-"`
+	Arrival              *time.Time                `firestore:"arrival_at"`
+	RecordedStart        *time.Time                `firestore:"recorded_start"`
+	RecordedEnd          *time.Time                `firestore:"recorded_end"`
+	Clock                *string                   `firestore:"clock"`
+	ID                   string                    `firestore:"id"`
+	CreatedAt            time.Time                 `firestore:"created_at"`
+	StartedAt            *time.Time                `firestore:"started_at"`
+	FinishedAt           *time.Time                `firestore:"finished_at"`
+	FolderID             *string                   `firestore:"folder_id"`
+	Source               *string                   `firestore:"source"`
+	Status               *string                   `firestore:"status"`
+	HomeHidden           *bool                     `firestore:"home_hidden"`
+	MergedInto           string                    `firestore:"sync_merged_into"`
+	Deleted              bool                      `firestore:"deleted"`
+	RecordLaneOwner      string                    `firestore:"record_lane_owner"`
+	Deferred             bool                      `firestore:"deferred"`
+	Derived              *bool                     `firestore:"v3_derived"`
+	Duplicate            string                    `firestore:"dream_duplicate_of"`
+	Recording            *bool                     `firestore:"recording"`
+	Starred              bool                      `firestore:"starred"`
+	Visibility           *string                   `firestore:"visibility"`
+	Locked               bool                      `firestore:"is_locked"`
+	Discarded            bool                      `firestore:"discarded"`
+	Protection           string                    `firestore:"data_protection_level"`
+	Structured           *storedNote               `firestore:"structured"`
+	UserTitle            string                    `firestore:"user_title"`
+	Transcript           any                       `firestore:"transcript_segments"`
+	Compressed           bool                      `firestore:"transcript_segments_compressed"`
+	UserKept             bool                      `firestore:"sync_relevance_user_kept"`
+	FolderUserSet        bool                      `firestore:"folder_user_set"`
+	InlinePhotos         []any                     `firestore:"photos"`
+	BridgePending        map[string]any            `firestore:"sync_bridge_pending"`
+	RelevanceDecision    map[string]any            `firestore:"relevance_decision"`
+	TranscriptionDue     *time.Time                `firestore:"home_transcription_deadline_at"`
+	EpisodeTranscriptDue *time.Time                `firestore:"episode_transcription_deadline_at"`
+}
+
+type storedNote struct {
+	Gist        string  `firestore:"gist"`
+	Sections    []any   `firestore:"sections"`
+	Events      []any   `firestore:"events"`
+	ActionItems []any   `firestore:"action_items"`
+	Emoji       *string `firestore:"emoji"`
+	Category    any     `firestore:"category"`
+	Title       string  `firestore:"title"`
+	Overview    string  `firestore:"overview"`
+}
+
+// ReadDetail reads the deletion marker, tombstone and conversation in one snapshot.
+func (s *Store) ReadDetail(ctx context.Context, call apix.Call, id string, includeDiscarded bool) (Detail, error) {
+	return s.readDetail(ctx, call, conversations.DetailQuery{ID: id, IncludeDiscarded: includeDiscarded})
+}
+
+func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversations.DetailQuery) (Detail, error) {
+	id, includeDiscarded, source := query.ID, query.IncludeDiscarded, query.Source
+	owner := call.Tenant()
+	var detail Detail
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		detail = Detail{}
+		row, version, err := readOwnerRow(tx, owner, id)
+		if err != nil {
+			return err
+		}
+		if source != nil {
+			if *source != "omi" {
+				return conversations.ErrSource
+			}
+			if row.Source == nil || *row.Source != "omi" {
+				return ErrMissing
+			}
+		}
+		if err = applyVisibility(&row, query.Now, includeDiscarded && !query.DefaultDiscarded); err != nil {
+			return err
+		}
+		if hydrateErr := hydrateDetailMultipart(tx, id, &row, includeDiscarded); hydrateErr != nil {
+			return hydrateErr
+		}
+		detail, err = s.decodeOwnerDetail(owner, row, version, includeDiscarded)
+		if err == nil && row.HasPhotos && !row.hasMalformedEnhancedTranscript() {
+			detail.Photos, err = readPhotos(tx, []string{"conversations", id})
+		}
+		return err
+	})
+	if err != nil {
+		return Detail{}, err
+	}
+	return detail, nil
+}
+
+func hydrateDetailMultipart(tx docstore.TenantReadTx, id string, row *storedDetail, includeDiscarded bool) error {
+	manifest, ok := row.Transcript.(map[string]any)
+	if !ok || manifest["format"] != multipartFormat || row.Protection != "standard" ||
+		rules.Detail(row.access(), includeDiscarded) != rules.Visible {
+		return nil
+	}
+	parts, err := readMultipart(tx, id, manifest)
+	if err != nil {
+		return err
+	}
+	row.Transcript, row.Compressed = parts, false
+	return nil
+}
+
+func (s *Store) decodeOwnerDetail(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
+	if !row.hasMalformedEnhancedTranscript() {
+		return s.decodeDetail(owner, row, version, includeDiscarded, row.canProjectLegacyPending())
+	}
+	// Python owner detail keeps note metadata when legacy enhanced transcript decoding fails.
+	row.Transcript, row.Compressed, row.Protection = nil, false, ""
+	row.AppResults = nil
+	detail, err := s.decodeDetail(owner, row, version, includeDiscarded, false)
+	if err != nil {
+		return Detail{}, err
+	}
+	detail.Protection = "enhanced"
+	return detail, nil
+}
+
+func (row storedDetail) hasMalformedEnhancedTranscript() bool {
+	raw, ok := row.Transcript.(string)
+	if row.Protection != "enhanced" || !ok || row.Compressed || json.Valid([]byte(raw)) {
+		return false
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw)
+	return err != nil || len(decoded) < 28 // AES-GCM nonce and authentication tag.
+}
+
+func readOwnerRow(tx docstore.TenantReadTx, owner, id string) (storedDetail, time.Time, error) {
+	_, err := docstore.Doc("users", owner, "conversations", id)
+	if err != nil {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	deleted, err := hasTombstone(tx, id)
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if deleted {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	// TenantReadTx.Get omits the snapshot version. Seek directly to the ID
+	// and require an exact path match before decoding the single result.
+	target := "users/" + owner + "/conversations/" + id
+	rows, err := tx.ScanChildren(nil, docstore.GroupScan{Collection: "conversations", StartPath: target, Limit: 1, FullDocument: true})
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if len(rows) == 0 || rows[0].Path != target {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	version := rows[0].UpdateTime
+	rows[0].Fields["updated_at"] = version
+	row, err := storedProjection(rows[0].Fields)
+	if err != nil {
+		return storedDetail{}, time.Time{}, err
+	}
+	if version.IsZero() || row.ID != id || row.MergedInto != "" || row.Deleted {
+		return storedDetail{}, time.Time{}, ErrMissing
+	}
+	return row, version, nil
+}
+
+func (row storedDetail) access() rules.Access {
+	return rules.Access{
+		Status: valueOr(row.Status, "completed"), Deleted: row.Deleted, Recording: row.Recording != nil && *row.Recording,
+		Locked: row.Locked, Discarded: row.Discarded || row.Duplicate != "",
+	}
+}
+
+// Pending batch captures and deferred rows can require additional reads or enrichment.
+func (row storedDetail) canProjectLegacyPending() bool {
+	return row.Status != nil && (*row.Status == "processing" || *row.Status == "in_progress") &&
+		row.RecordLaneOwner == "" && !row.Deferred && row.Transcript == nil && !row.Compressed
+}
+
+func (s *Store) decodeDetail(owner string, row storedDetail, version time.Time, includeDiscarded, legacyPending bool) (Detail, error) {
+	switch rules.Detail(row.access(), includeDiscarded) {
+	case rules.Missing:
+		return Detail{}, ErrMissing
+	case rules.Locked:
+		return Detail{}, ErrLocked
+	case rules.Unsupported:
+		if !legacyPending {
+			return Detail{}, ErrUnsupported
+		}
+	case rules.Visible:
+	}
+	return s.project(owner, row, version)
+}
+
+func (s *Store) decodeListRow(owner string, row storedDetail, version time.Time, includeDiscarded bool) (Detail, error) {
+	if row.Deleted || row.Discarded && !includeDiscarded {
+		return Detail{}, ErrMissing
+	}
+	if row.Locked {
+		row.Transcript = nil
+		row.Compressed = false
+		row.AppResults = nil
+		if row.Protection == "enhanced" {
+			row.Protection = ""
+			detail, err := s.project(owner, row, version)
+			if err != nil {
+				return Detail{}, err
+			}
+			detail.Protection = "enhanced"
+			return detail, nil
+		}
+	}
+	return s.project(owner, row, version)
+}
+
+func (s *Store) project(owner string, row storedDetail, version time.Time) (Detail, error) {
+	if row.CreatedAt.IsZero() || row.Structured == nil || row.BridgePending != nil ||
+		row.RelevanceDecision != nil || row.TranscriptionDue != nil || row.EpisodeTranscriptDue != nil {
+		return Detail{}, ErrUnsupported
+	}
+	if row.Protection != "" && row.Protection != "standard" {
+		return Detail{}, crypt.ErrUnreadable
+	}
+	segments, err := s.decodeTranscript(owner, row)
+	if err != nil {
+		return Detail{}, err
+	}
+	detail := Detail{
+		Recording: row.Recording, HomeHidden: row.HomeHidden, Derived: row.Derived,
+		Language: row.Language, Emoji: row.Structured.Emoji, Category: category(row.Structured.Category), AppResults: row.AppResults,
+		ID: row.ID, Title: noteTitle(row), Overview: row.Structured.Overview, Sections: row.Structured.Sections,
+		Source: valueOr(row.Source, "omi"), Status: valueOr(row.Status, "completed"), CreatedAt: row.CreatedAt, UpdatedAt: version,
+		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt, FolderID: row.FolderID,
+		Discarded: row.Discarded, Segments: segments, Starred: row.Starred, Locked: row.Locked, Compressed: row.Compressed,
+		Protection: row.Protection, Visibility: valueOr(row.Visibility, "private"),
+	}
+	if !row.Locked {
+		detail.Events, detail.ActionItems = row.Structured.Events, row.Structured.ActionItems
+	}
+	if row.RecordedStart != nil && row.RecordedEnd != nil && !row.RecordedEnd.Before(*row.RecordedStart) {
+		arrival, clock := row.Arrival, row.Clock
+		if arrival == nil {
+			arrival = &row.CreatedAt
+		}
+		if clock == nil {
+			clock = new("legacy")
+		}
+		detail.StoredTiming = &conversations.Timing{Arrival: arrival, Start: row.RecordedStart, End: row.RecordedEnd, Clock: clock}
+	}
+	return detail, nil
+}
+
+func valueOr(value *string, fallback string) string {
+	if value == nil {
+		return fallback
+	}
+	return *value
+}

@@ -17189,4 +17189,27 @@ class AppLocalizationsAr extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'سيؤدي هذا إلى حذف جميع ملفات الصوت البالغ عددها $count في هذا التسجيل.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration على هذا الهاتف بدون تفريغ نصي مؤكد';
+  }
+
+  @override
+  String get syncReviewRecordings => 'مراجعة التسجيلات';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'هل تريد إرسال $duration من التسجيلات من هذا الهاتف إلى Omi للتفريغ النصي؟ سيؤدي ذلك إلى استهلاك دقائق السحابة.';
+  }
+
+  @override
+  String get syncSendToCloud => 'إرسال إلى السحابة';
+
+  @override
+  String get syncKeepOnPhone => 'الإبقاء على الهاتف';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'هذه التسجيلات غير متوفرة للتفريغ النصي السحابي حاليًا. يرجى المحاولة مرة أخرى لاحقاً.';
 }

@@ -15,8 +15,8 @@ production adapter.
   HTTP port that also serves `/metrics` and the WebSocket.
 - **Drain**: the preStop hook runs `/pushd drain`, which POSTs `/__internal/drain` over
   loopback (the image has no curl), so readiness fails before SIGTERM. On SIGTERM open
-  sockets get `shutdownGraceSeconds`, are closed 1012, and their queues and finalizations
-  get `drainTimeoutSeconds` and `finalizeTimeoutSeconds`. `terminationGracePeriodSeconds`
+  sockets get `shutdownGraceSeconds`, are closed 1012, and their queues
+  get `drainTimeoutSeconds`. `terminationGracePeriodSeconds`
   is their sum plus 20 s (the binary's 15 s margin and the hook).
 - **Resources**: requests 250m / 128 Mi, limit 512 Mi, from the measured 34 KiB heap per
   live socket (1000 sockets ≈ 34 MiB) plus the runtime; the limit covers audio-app users,

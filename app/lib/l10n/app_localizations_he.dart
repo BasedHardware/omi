@@ -17161,4 +17161,26 @@ class AppLocalizationsHe extends AppLocalizations {
   String syncDeleteWholeRecording(int count) {
     return 'פעולה זו תמחק את כל $count קובצי האודיו בהקלטה הזו.';
   }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration בטלפון הזה ללא תמלול מאושר';
+  }
+
+  @override
+  String get syncReviewRecordings => 'סקירת הקלטות';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'לשלוח $duration של הקלטות מהטלפון הזה אל Omi לתמלול? פעולה זו תצרוך דקות ענן.';
+  }
+
+  @override
+  String get syncSendToCloud => 'שלח לענן';
+
+  @override
+  String get syncKeepOnPhone => 'השאר בטלפון';
+
+  @override
+  String get syncPhoneReviewFailed => 'ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר.';
 }

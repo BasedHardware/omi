@@ -482,15 +482,24 @@ enrichment fails, the lifecycle service atomically publishes
 claim the row for one clean retry. Routers must not split either transition
 into independent field writes.
 
-**Key design rule (#6061):** Listen NEVER processes conversations locally.
-All conversation processing routes through pusher or the dedicated durable
-finalizer worker. Before either handoff, listen persists a Firestore
-finalization job. The legacy live pusher path claims that same job and
-transfers it to pusher process-scoped ownership, so closing the originating
-listener after the opcode-104 handoff cannot cancel it. When the durable
-dispatch flag is enabled, Cloud Tasks wakes the worker using only the opaque
-job id and generation. `pending_conversation_requests` remains a low-latency
-reconnect aid, not the durable source of truth.
+Listen persists a Firestore finalization job before dispatch. Python owns
+live-capture finalization. In inline mode, pusher claims the job and runs it at
+process scope after opcode 104, so the listener can disconnect after handoff.
+Cloud Tasks passes only the job ID and dispatch generation to backend-sync.
+A gated, key-bearing listener can run the same Python claim and finalizer at
+process scope using its validated BYOK keys. The Firestore job is authoritative
+for each path. The listener's pending requests provide bounded legacy retries.
+
+When the external close notice is enabled, the listener sends opcode 104 with
+`finalization_route: "external"` after flushing the ordered relay tail for a
+`cloud_tasks`, `queued`, `blocked_byok`, or `listen_local` route. The
+record-close v2 cohort continues to use its negotiated close protocol. Python
+pusher applies its usual custody flush and close bookkeeping and sends no 201
+for the external notice. Inline legacy frames keep their 201 result protocol.
+pushd counts external notices and handles close bookkeeping through the custody
+lane once it is available. An unexpected legacy request gets a Python-compatible
+`job_queued` result or `durable_job_required` when job coordinates are missing.
+The Python replay and BYOK recovery paths retain ownership.
 
 Pusher is therefore a canonical-memory mutation host, not only an audio relay.
 The deployable-to-capability roster in

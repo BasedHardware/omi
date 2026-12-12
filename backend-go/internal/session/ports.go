@@ -47,13 +47,12 @@ const (
 	SummaryUnconfigured
 	SummaryAccepted
 	SummaryAlreadyAccepted
-	SummaryPolicyTerminal
 )
 
-// Terminal permits handback only on positive evidence of acceptance or final policy.
+// Terminal permits handback only on positive evidence of acceptance.
 func (d SummaryDisposition) Terminal() bool {
 	switch d {
-	case SummaryAccepted, SummaryAlreadyAccepted, SummaryPolicyTerminal:
+	case SummaryAccepted, SummaryAlreadyAccepted:
 		return true
 	case SummaryDeferred, SummaryUnconfigured:
 		return false

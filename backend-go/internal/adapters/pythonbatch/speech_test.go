@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,5 +161,21 @@ func TestAccountsWithoutMarkerReturnsUnversionedFunding(t *testing.T) {
 	a := queuetest.Admitting(t, "u")
 	if funding, err := accounts.Admissible(t.Context(), a, "u"); err != nil || funding != (batchunit.AccountFunding{}) {
 		t.Fatalf("account funding = %+v, %v", funding, err)
+	}
+}
+
+func TestSpeechRejectsInvalidWorkResult(t *testing.T) {
+	t.Parallel()
+	for _, result := range []map[string]any{
+		{"segment_id": "other", "result_uri": "ref", "outcome": "success"},
+		{"segment_id": "seg", "result_uri": "ref", "outcome": "unknown"},
+		{"segment_id": "seg", "result_uri": strings.Repeat("x", 2049), "outcome": "silence"},
+	} {
+		fields := speechFields("committed")
+		fields["result"] = result
+		src := Source{Namespace: speechNamespace, R: memoryReads{docs: map[docstore.Ref]docstore.Snapshot{
+			testRef(t, speechNamespace+"_jobs", "seg"): {Exists: true, Fields: fields},
+		}}}
+		assertSpeechCase(t, src, speechCase{outcome: queue.Fail(CausePythonUnreadable)})
 	}
 }

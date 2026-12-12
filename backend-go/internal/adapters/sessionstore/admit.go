@@ -85,7 +85,7 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 	}
 	kind, known := details.Kind.Normalize()
 	if handle == "" || len(chunks) == 0 || len(chunks) > 128 || details.Files < 1 ||
-		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !validRecord(kind, details, chunks) {
+		(details.Lane != "fresh" && details.Lane != "backfill") || !known || !details.ValidManifest() || !validRecord(kind, details, chunks) {
 		return nil, false, session.ErrInvalid
 	}
 	details.Kind = kind

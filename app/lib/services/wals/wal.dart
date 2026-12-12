@@ -19,6 +19,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 
 part 'wal_sync_display.dart';
+part 'wal_processing.dart';
 
 const chunkSizeInSeconds = 60;
 
@@ -290,7 +291,9 @@ class Wal implements CustodyIndexRow {
 
   /// Explicit phone-only custody. Never admitted to a cloud audio drain.
   bool _onDeviceOnly;
-  bool get onDeviceOnly => _onDeviceOnly;
+  bool _releasing = false;
+  bool get onDeviceOnly => _onDeviceOnly || _releasing;
+
   set onDeviceOnly(bool value) {
     if (_onDeviceOnly == value) return;
     _changing();
@@ -1000,11 +1003,7 @@ class Wal implements CustodyIndexRow {
       final expires = pendingWorkExpiresAt;
       return expires == null || (nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000) < expires;
     }
-    return status == WalStatus.miss &&
-        !onDeviceOnly &&
-        (syncDisplayState == WalSyncDisplayState.waiting ||
-            syncDisplayState == WalSyncDisplayState.retrying ||
-            syncDisplayState == WalSyncDisplayState.syncing);
+    return movingToCloud;
   }
 
   // Cache the regular identity used when scanning large histories. The device
@@ -1350,7 +1349,7 @@ class Wal implements CustodyIndexRow {
       'sample_rate': sampleRate,
       'status': status.name,
       'storage': storage.name,
-      'on_device_only': onDeviceOnly,
+      'on_device_only': _onDeviceOnly,
       'hold_for_user': holdForUser,
       if (recoveredOrphan) 'recovered_orphan': true,
       if (playbackCopy) 'playback_copy': true,
@@ -1435,7 +1434,7 @@ class Wal implements CustodyIndexRow {
     h = _mixFingerprint(h, sampleRate);
     h = _mixFingerprint(h, status.index);
     h = _mixFingerprint(h, storage.index);
-    h = _mixFingerprint(h, onDeviceOnly ? 1 : 0);
+    h = _mixFingerprint(h, _onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
     h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
     h = _mixFingerprint(h, playbackCopy ? 1 : 0);

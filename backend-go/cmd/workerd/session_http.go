@@ -129,6 +129,26 @@ func (s sessionHTTP) authFunded(next func(http.ResponseWriter, *http.Request, se
 	}
 }
 
+func (wire sessionAdmissionWire) uploadDetails(enabled bool) (session.UploadDetails, int) {
+	details := session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys,
+		EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
+		Kind: wire.Kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish}
+	if !details.ValidManifest() {
+		return session.UploadDetails{}, http.StatusUnprocessableEntity
+	}
+	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
+		return session.UploadDetails{}, http.StatusUnprocessableEntity
+	}
+	for _, key := range wire.Keys {
+		if !sessionstore.ValidKey(key) {
+			return session.UploadDetails{}, http.StatusUnprocessableEntity
+		}
+	}
+	kind, refusal := wire.recordDetails(enabled, wire.Chunks)
+	details.Kind = kind
+	return details, refusal
+}
+
 func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof sessionOwnerProof) {
 	uid := proof.uid
 	var wire sessionAdmissionWire
@@ -140,17 +160,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 		batchComputeError(w, http.StatusUnprocessableEntity)
 		return
 	}
-	if wire.ContentID != "" && (!sessionstore.ValidKey(session.IdempotencyKey(wire.ContentID)) || len(wire.Keys) == 0) {
-		batchComputeError(w, http.StatusUnprocessableEntity)
-		return
-	}
-	for _, key := range wire.Keys {
-		if !sessionstore.ValidKey(key) {
-			batchComputeError(w, http.StatusUnprocessableEntity)
-			return
-		}
-	}
-	kind, refusal := wire.recordDetails(s.nativeRecord, wire.Chunks)
+	details, refusal := wire.uploadDetails(s.nativeRecord)
 	if refusal != 0 {
 		batchComputeError(w, refusal)
 		return
@@ -165,8 +175,7 @@ func (s sessionHTTP) admit(w http.ResponseWriter, r *http.Request, proof session
 	var receipt session.UploadReceipt
 	upload := func() error {
 		var err error
-		receipt, err = s.intake.AdmitUpload(ctx, uid, input, session.UploadDetails{Files: wire.Files, Lane: wire.Lane, Keys: wire.Keys, EngineEpoch: wire.Chunks[0].Meta.EngineEpoch, ContentID: wire.ContentID,
-			Kind: kind, RecordRanges: wire.RecordRanges, Finish: wire.Finish})
+		receipt, err = s.intake.AdmitUpload(ctx, uid, input, details)
 		return err
 	}
 	err := s.admitUpload(ctx, uid, spans, session.CaptureGap.Seconds(), upload)

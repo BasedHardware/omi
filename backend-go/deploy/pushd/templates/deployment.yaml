@@ -22,7 +22,7 @@ spec:
     spec:
       serviceAccountName: {{ .Release.Name }}
       automountServiceAccountToken: false
-      # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT + PUSHD_FINALIZE_TIMEOUT, the
+      # Covers PUSHD_SHUTDOWN_GRACE + PUSHD_DRAIN_TIMEOUT, the
       # binary's 15 s margin and the preStop hook.
       terminationGracePeriodSeconds: {{ include "pushd.terminationGrace" . }}
       securityContext:
@@ -47,7 +47,6 @@ spec:
             - {name: PUSHD_RECEIVE_TIMEOUT, value: {{ printf "%ds" (int .Values.receiveTimeoutSeconds) | quote }}}
             - {name: PUSHD_SHUTDOWN_GRACE, value: {{ printf "%ds" (int .Values.shutdownGraceSeconds) | quote }}}
             - {name: PUSHD_DRAIN_TIMEOUT, value: {{ printf "%ds" (int .Values.drainTimeoutSeconds) | quote }}}
-            - {name: PUSHD_FINALIZE_TIMEOUT, value: {{ printf "%ds" (int .Values.finalizeTimeoutSeconds) | quote }}}
             {{- if eq .Values.settings "fixed" }}
             - {name: PUSHD_SHADOW_AUDIO_APPS, value: {{ .Values.shadowSettings.audioApps | toString | quote }}}
             {{- with .Values.shadowSettings.webhookSeconds | toString }}

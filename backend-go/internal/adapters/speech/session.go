@@ -24,6 +24,9 @@ func NewReservedModulate(key string) *Modulate {
 // SendReserved issues one request. It never retries or uses the Firestore
 // operation store. The caller must already have consumed its SQL grant.
 func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
+	if err := ctx.Err(); err != nil {
+		return Transcript{}, unbilledSendError{err}
+	}
 	if err := a.Err(); err != nil {
 		return Transcript{}, unbilledSendError{err}
 	}
@@ -40,11 +43,11 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 	}
 	resp, err := m.http.Do(req)
 	if err != nil {
-		return Transcript{}, failure(CauseUnresolved)
+		return Transcript{}, unresolvedSend(ctx)
 	}
 	body, tooLarge, readErr := readReply(resp)
 	if tooLarge || readErr != nil {
-		return Transcript{}, failure(CauseUnresolved)
+		return Transcript{}, unresolvedSend(ctx)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		err := failure(rejection(resp.StatusCode, body, false))
@@ -56,7 +59,16 @@ func (m *Modulate) SendReserved(ctx context.Context, a queue.Admitting, in Reque
 	return parseReply(body, in.Language)
 }
 
+func unresolvedSend(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return failure(CauseUnresolved)
+}
+
 type unbilledSendError struct{ error }
+
+func (e unbilledSendError) Unwrap() error { return e.error }
 
 // ReservedSendMayBePaid distinguishes an explicit no-charge refusal from a
 // call whose incomplete response cannot rule out spend.

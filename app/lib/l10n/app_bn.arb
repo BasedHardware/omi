@@ -12681,5 +12681,11 @@
     "paywallPlanHeadline": "Omi Pro-তে আপনি যা পাবেন।",
     "syncWaitingAutoRetry": "আপনার অডিও এই ফোনে সংরক্ষিত আছে। Omi এটি স্বয়ংক্রিয়ভাবে আপলোড করার চেষ্টা চালিয়ে যাবে।",
     "syncBackupChecking": "Omi যাচাই করছে সার্ভার লাইভে রেকর্ড করা সমস্ত অডিও পেয়েছে কিনা।",
-    "syncDeleteWholeRecording": "এটি এই রেকর্ডিংয়ের মোট {count}টি অডিও ফাইল মুছে ফেলবে।"
+    "syncDeleteWholeRecording": "এটি এই রেকর্ডিংয়ের মোট {count}টি অডিও ফাইল মুছে ফেলবে।",
+    "syncPhonePending": "এই ফোনে নিশ্চিতকৃত ট্রান্সক্রিপশন ছাড়া {duration}",
+    "syncReviewRecordings": "রেকর্ডিং পর্যালোচনা করুন",
+    "syncPhoneReviewBody": "এই ফোন থেকে {duration} রেকর্ডিং ট্রান্সক্রিপশনের জন্য Omi-তে পাঠাবেন? এতে ক্লাউড মিনিট ব্যবহৃত হবে।",
+    "syncSendToCloud": "ক্লাউডে পাঠান",
+    "syncKeepOnPhone": "ফোনে রাখুন",
+    "syncPhoneReviewFailed": "এই রেকর্ডিংগুলি এখন ক্লাউড ট্রান্সক্রিপশনের জন্য উপলব্ধ নয়। অনুগ্রহ করে পরে আবার চেষ্টা করুন।"
 }

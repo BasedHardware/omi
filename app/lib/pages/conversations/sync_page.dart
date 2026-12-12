@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/offline_recordings.dart';
 import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart'
@@ -146,6 +147,7 @@ class WalListItem extends StatelessWidget {
     if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
       return (OmiColors.textSecondary, l.syncDetailsTranscribing);
     }
+    if (wal.processing.isPhonePending) return (OmiColors.textTertiary, l.storageOnThisPhone);
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
       return (OmiColors.textSecondary, l.syncStatusBackingUp);
@@ -194,7 +196,9 @@ class WalListItem extends StatelessWidget {
     // Refusals recover through the daily policy, including stale error banners.
     // An explicit removal remains available in the full inventory.
     final uploadRefusal = state == WalSyncDisplayState.uploadRejected;
-    if (!uploadRefusal && (hasError || walRetryCanHelp(wal) || state == WalSyncDisplayState.retrying)) {
+    if (!wal.onDeviceOnly &&
+        !uploadRefusal &&
+        (hasError || walRetryCanHelp(wal) || state == WalSyncDisplayState.retrying)) {
       return OmiButton.secondary(
         label: context.l10n.tryAgain,
         size: OmiButtonSize.compact,
@@ -654,8 +658,7 @@ class _SyncPageState extends State<SyncPage> {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     } else {
-      // A server-held upload was never transcribed, so no completion claim while one is kept.
-      title = syncProvider.uploadedWals.any((w) => w.serverHeld) ? l.syncCardNoNewRecordings : l.syncCardAllBackedUp;
+      title = idleSyncTitle(syncProvider, l);
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
 
@@ -851,6 +854,7 @@ class _SyncPageState extends State<SyncPage> {
                       AutoUploadOffLine(
                           wals: syncProvider.derivedWals.pendingWork,
                           off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                      PhoneRecordings(syncProvider),
                       const OnDeviceChargerWaitLine(),
                       const SizedBox(height: 16),
                       _buildConversationsCreatedCard(syncProvider),

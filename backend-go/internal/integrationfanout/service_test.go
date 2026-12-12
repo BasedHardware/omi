@@ -2,6 +2,8 @@ package integrationfanout
 
 import (
 	"testing"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 func TestOnlyEnabledCreatedTargetsAreEligible(t *testing.T) {
@@ -39,5 +41,33 @@ func TestDeliverRejectsMismatchedPersistedKey(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("a key for another revision could be sent")
+	}
+}
+
+func TestRecoveryIndependentOfSendEligibility(t *testing.T) {
+	t.Parallel()
+	id := Receipt{ConversationID: "cid", Revision: 1, AppID: "market"}
+	original := Attempt{Receipt: id, Disposition: Accepted, RecordUsage: true, ClaimToken: 7}
+	settled := map[Receipt]Settlement{id: {Disposition: Accepted, Pending: &original}}
+	for _, state := range []string{"disabled", "cleared", "locked", "discarded", "removed"} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			event := Event{ConversationID: "cid", Revision: 1, Locked: state == "locked", Discarded: state == "discarded"}
+			targets := []Target{{AppID: "market", Enabled: state != "disabled", Created: true, URL: "https://example.invalid"}}
+			if state == "cleared" {
+				targets[0].URL = ""
+			}
+			if state == "removed" {
+				targets = nil
+			}
+			dest, _, err := planDelivery(event, targets)
+			if err != nil || len(dest) != 0 {
+				t.Fatalf("destinations=%v err=%v", dest, err)
+			}
+			report, err := (Service{}).deliverPending(t.Context(), queue.GuardedForTest(t, "owner", "job"), event, dest, settled, Budget{})
+			if err != nil || len(report.Attempts) != 0 || len(report.Recovered) != 1 || report.Recovered[0] != original {
+				t.Fatalf("report=%+v err=%v", report, err)
+			}
+		})
 	}
 }

@@ -168,7 +168,7 @@ extension _PendantBufferPolicy on LocalWalSyncImpl {
         if (!wal.playbackCopy && (status == WalStatus.miss || (status == WalStatus.synced && wal.syncedAt == 0))) {
           commitDisk.add(wal);
         }
-        if (status == WalStatus.uploadRejected || (status == WalStatus.miss && wal.retryCount < walMaxAutoRetries)) {
+        if (wal.canAttemptCloudUpload && (status == WalStatus.uploadRejected || wal.retryCount < walMaxAutoRetries)) {
           autoUpload.add(wal);
         }
       }
@@ -253,9 +253,7 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 /// ([LocalWalSyncImpl.syncWal]) deliberately ignores this budget.
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     // A manual refusal never releases user-held audio into a later auto drain.
-    !wal.holdForUser &&
-    !wal.onDeviceOnly &&
-    wal.storage == WalStorage.disk &&
+    wal.canAttemptCloudUpload &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));

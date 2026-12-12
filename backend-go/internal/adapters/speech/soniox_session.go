@@ -63,6 +63,9 @@ type sonioxToken struct {
 // SendReserved reuses Python's async Soniox file/transcription protocol. The
 // paid create is issued once, after the caller consumed the SQL grant.
 func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in Request) (Transcript, error) {
+	if err := ctx.Err(); err != nil {
+		return Transcript{}, unbilledSendError{err}
+	}
 	if err := a.Err(); err != nil {
 		return Transcript{}, unbilledSendError{err}
 	}
@@ -114,7 +117,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 		}
 		select {
 		case <-call.Done():
-			return Transcript{}, failure(CauseUnresolved)
+			return Transcript{}, call.Err()
 		case <-s.clock.After(2 * time.Second):
 		}
 		if err := s.call(call, http.MethodGet, path, "", nil, &transcription); err != nil {
@@ -139,11 +142,11 @@ func (s *ReservedSoniox) call(ctx context.Context, method, path, contentType str
 	}
 	resp, err := s.http.Do(req)
 	if err != nil {
-		return failure(CauseUnresolved)
+		return unresolvedSend(ctx)
 	}
 	raw, oversized, readErr := readReply(resp)
 	if oversized || readErr != nil {
-		return failure(CauseUnresolved)
+		return unresolvedSend(ctx)
 	}
 	if method == http.MethodDelete && resp.StatusCode == http.StatusNotFound {
 		return nil
