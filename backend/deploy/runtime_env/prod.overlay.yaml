@@ -2693,11 +2693,11 @@ overlay:
           # UTC day. On since 2026-12-08 (Nik) after three dry-run ticks: 37 to 43 s a pass, no
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
-          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
-          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
-          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
-          # Rollback: 'off' stops the pass before any read.
-          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment first-week-daily-silence-push (Nik, 2026-12-12): on sends only to accounts the
+          # flag store rule first-week-daily-silence-push enrolls; with the rule absent or inactive
+          # nobody is enrolled and nothing is sent (product/experiments/first-week-daily-silence-push.md).
+          # Rollback: set the rule inactive (next pass), or 'dry_run' / 'off' here and redeploy the job.
+          FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'on', category: rollout}
           # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
           # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
           # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the
