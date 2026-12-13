@@ -477,7 +477,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get integrations => 'Integrasi';
 
   @override
-  String get feedbackBug => 'Masukan / Bug';
+  String get suggestFeature => 'Usulkan fitur';
 
   @override
   String get helpCenter => 'Pusat Bantuan';
@@ -956,16 +956,6 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used dari $limit menit terpakai bulan ini';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used dari $limit kata terpakai bulan ini';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used dari $limit wawasan diperoleh bulan ini';
   }
 
   @override
@@ -4590,9 +4580,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Tidak ada akses data spesifik yang dikonfigurasi.';
 
   @override
-  String get basicPlanDescription => '300 menit premium + tak terbatas di perangkat';
-
-  @override
   String get minutes => 'menit';
 
   @override
@@ -5863,10 +5850,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get cloudProvider => 'Penyedia Cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 menit premium per bulan. Pilih Di Perangkat untuk transkripsi gratis tanpa batas.';
-
-  @override
   String get viewUsage => 'Lihat penggunaan';
 
   @override
@@ -5943,10 +5926,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Pengurasan baterai akan meningkat secara signifikan.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 menit premium per bulan. Pilih Di Perangkat untuk transkripsi gratis tanpa batas. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15339,12 +15318,7 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Anda sudah memakai $minutes menit bulan ini';
-  }
-
-  @override
-  String get freeCapBody => 'Omi masih merekam. Pilih cara melanjutkan transkripsi.';
+  String get freeCapBody => 'Omi masih merekam.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15357,6 +15331,12 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Mentranskripsi rekaman Anda yang menunggu';
+
+  @override
+  String get planChoiceRowTitle => 'Omi masih merekam';
+
+  @override
+  String get planChoiceRowSubtitle => 'Pilih cara melanjutkan transkripsi';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Tetap aktif sampai Anda beralih kembali.';
@@ -16301,7 +16281,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Tidak ada dalam daftar? Nyalakan, dekatkan ke ponsel, lalu pasangkan sebagai perangkat baru.';
+      'Perangkat yang sudah disiapkan di ponsel ini tercantum di daftar di atas dan tidak akan muncul saat Anda memasangkan perangkat baru. Tidak tercantum? Nyalakan perangkat, dekatkan ke ponsel Anda, lalu pasangkan.';
 
   @override
   String get voiceSetupTitle => 'Ajari Omi mengenali suara';
@@ -17213,4 +17193,132 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Ponsel hangat, dijeda';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Dapatkan $days hari gratis lagi. Uji coba Anda kini berlaku hingga $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Dapatkan $days Hari Gratis Lagi';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Selesai. Uji coba gratis Anda kini berlaku hingga $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/bln untuk tahun pertama Anda';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/bln untuk tahun berikutnya';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Ditagih setahun sekali: $amount pada $date, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Paket Anda beralih ke tahunan. Ditagih setahun sekali: $amount pada $date, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Tetap dengan $price/bln';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Selesai. Anda akan ditagih $amount pada $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount ditagih pada $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Setara $price/bln selama setahun, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Paket Anda beralih ke tahunan. Setara $price/bln selama setahun, lalu $renewal per tahun. Tidak ada tagihan hari ini.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Pertahankan paket saya';
+
+  @override
+  String get deviceCalendarTitle => 'Kalender Perangkat';
+
+  @override
+  String get deviceCalendarConnectBody => 'Sinkronkan kalender dari perangkat ini untuk catatan rapat dan chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Akses kalender nonaktif. Aktifkan di Pengaturan.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Tidak ada kalender di perangkat ini.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'Di perangkat ini';
+
+  @override
+  String get deviceCalendarSynced => 'Kalender tersinkronisasi';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Tanpa uji coba gratis';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, ditagih hari ini';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Inilah yang Anda dapatkan dengan Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio Anda disimpan di ponsel ini. Omi akan terus mencoba mengunggahnya secara otomatis.';
+
+  @override
+  String get syncBackupChecking =>
+      'Omi sedang memeriksa apakah server menerima semua audio yang direkam secara langsung.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Ini akan menghapus semua $count file audio dalam rekaman ini.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration di ponsel ini tanpa transkripsi terkonfirmasi';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Tinjau rekaman';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Kirim $duration rekaman dari ponsel ini ke Omi untuk transkripsi? Ini menggunakan menit cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Kirim ke cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Simpan di ponsel';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Rekaman ini saat ini tidak tersedia untuk transkripsi cloud. Silakan coba lagi nanti.';
 }

@@ -8,8 +8,7 @@ SCA-1824): one clean hour, target-caller reads −13.5% against the 11-20 contro
 `0` to restore the full processing path for subsequent silent projections. Existing
 ready receipts remain valid on rollback. There is no storage format migration.
 Production source sets the switch `true` on backend, backend-sync,
-backend-sync-backfill and backend-integration (and backend-projection-pump, which
-derives from integration). These Cloud Run hosts evaluate it
+backend-sync-backfill and backend-integration. These Cloud Run hosts evaluate it
 in `Projector._assign` and `Projector.complete_content`, through the shared
 `serving_for_stage` composition and reconcile/metrics routes or serving loop.
 The listen overlay and chart set it `true` too, matching the other roles: the legacy image

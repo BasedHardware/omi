@@ -39,6 +39,9 @@ on:
           - composite-indexes
           - field-exemptions
 
+# Jobs opt in to the permissions they need. The rejection job needs none.
+permissions: {}
+
 # Only schema writer jobs acquire the environment lock. Read-only push/PR
 # checks cannot occupy it while a release-pinned dispatch waits to reconcile.
 env:
@@ -59,26 +62,30 @@ jobs:
       contents: read
     outputs:
       eligible: ${{ steps.plan.outputs.eligible }}
-      main_sha: ${{ steps.plan.outputs.main_sha }}
+      main_sha: ${{ steps.declarations.outputs.main_sha }}
     steps:
       - name: Checkout trusted main controls
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-      - name: Plan additions against current main without cloud credentials
-        id: plan
+      - name: Read current main and PR declarations as data
+        id: declarations
         env:
+          GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin refs/heads/main "$HEAD_SHA"
-          # Resolve main explicitly: FETCH_HEAD also contains the PR head.
-          git fetch --no-tags origin refs/heads/main
-          main_sha="$(git rev-parse FETCH_HEAD)"
-          git show "$main_sha:firestore.indexes.json" > "$RUNNER_TEMP/base-indexes.json"
-          git show "$HEAD_SHA:firestore.indexes.json" > "$RUNNER_TEMP/pr-indexes.json"
+          # Keep PR objects out of the trusted checkout. Read only the pinned manifests.
+          main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          manifest="repos/$GITHUB_REPOSITORY/contents/firestore.indexes.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$manifest?ref=$main_sha" > "$RUNNER_TEMP/base-indexes.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$manifest?ref=$HEAD_SHA" > "$RUNNER_TEMP/pr-indexes.json"
           echo "main_sha=$main_sha" >> "$GITHUB_OUTPUT"
+      - name: Plan additions against current main without cloud credentials
+        id: plan
+        run: |
+          set -euo pipefail
           python3 backend/scripts/reconcile_firestore_indexes.py \
             --manifest "$RUNNER_TEMP/pr-indexes.json" \
             --add-only-base "$RUNNER_TEMP/base-indexes.json" \
@@ -102,13 +109,14 @@ jobs:
           persist-credentials: false
       - name: Read pinned declarations as data
         env:
+          GH_TOKEN: ${{ github.token }}
           MAIN_SHA: ${{ needs.plan_pr_indexes.outputs.main_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$MAIN_SHA" "$HEAD_SHA"
-          git show "$MAIN_SHA:firestore.indexes.json" > "$RUNNER_TEMP/base-indexes.json"
-          git show "$HEAD_SHA:firestore.indexes.json" > "$RUNNER_TEMP/pr-indexes.json"
+          manifest="repos/$GITHUB_REPOSITORY/contents/firestore.indexes.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$manifest?ref=$MAIN_SHA" > "$RUNNER_TEMP/base-indexes.json"
+          gh api -H 'Accept: application/vnd.github.raw+json' "$manifest?ref=$HEAD_SHA" > "$RUNNER_TEMP/pr-indexes.json"
       # Recheck locally; never import or run candidate PR code.
       - name: Validate add-only declarations
         run: |

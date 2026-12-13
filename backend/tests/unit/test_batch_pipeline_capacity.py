@@ -130,3 +130,129 @@ def test_firestore_integer_capacity(value):
 def test_malformed_firestore_count_never_becomes_zero(value):
     with pytest.raises(ValueError, match='nonnegative integer'):
         ready_for_capacity(capacity_client(value), 'synthetic', 0, 100)
+
+
+def _shadow_snapshot(monkeypatch, jobs, extra=None, *, omit=False):
+    from types import SimpleNamespace
+    from tests.unit.fixtures.offline_firestore_sdk import OfflineFirestoreClient
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.scheduler import owner_key
+
+    client = OfflineFirestoreClient(project='synthetic')
+    namespace = 'batch_pipeline_test_shadow'
+    transaction = object()
+    view = SimpleNamespace(namespace=namespace, client=client, transaction=transaction)
+    rows = {f'{namespace}_{table}/{key}': value for (table, key), value in jobs.items()}
+    rows['users/heavy'] = {}
+    rows['batch_pipeline_privacy/' + owner_key('heavy')] = {'generation': 0}
+    rows.update(extra or {})
+
+    def snapshot(path):
+        return SimpleNamespace(
+            reference=client.document(path),
+            id=path.rsplit('/', 1)[-1],
+            exists=path in rows,
+            to_dict=lambda: rows.get(path),
+        )
+
+    def points(refs, **kwargs):
+        assert kwargs['transaction'] is transaction and kwargs['retry'] is None
+        assert 0 < kwargs['timeout'] <= 10 and len(refs) <= 256
+        assert kwargs['field_paths']
+        return [snapshot(ref.path) for ref in reversed(refs)] if not omit else []
+
+    monkeypatch.setattr(client, 'get_all', points)
+    monkeypatch.setattr(census, 'read_snapshot', lambda store, body, budget: body(view))
+    docs = [snapshot(path) for path in rows if path.startswith(namespace + '_jobs/')]
+    monkeypatch.setattr(census, 'due_rows', lambda *args: iter(docs))
+    budget = census.Budget()
+    return census.sample(None, 100, budget), budget
+
+
+@pytest.mark.parametrize('authority', ['ok', 'generation', 'journal', 'deleted', 'redirect', 'private'])
+def test_shadow_projects_real_fifo_and_authority_without_writes(monkeypatch, authority):
+    from dataclasses import replace
+    from utils.batch_pipeline import claimable_ready as census
+    from utils.batch_pipeline.scheduler import owner_key
+    from utils.batch_pipeline.contracts import Priority
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for name in ('one', 'two'):
+        scheduler.enqueue(replace(item(name), conversation_id='source'), 20)
+    owner = owner_key('heavy')
+    store.rows['jobs', 'one']['privacy_generation'] = 0
+    monkeypatch.setattr(census, 'stage_name', lambda: 'dev')
+    monkeypatch.setattr(census.protected, 'enabled', lambda: False)
+    extra = {}
+    if authority == 'generation':
+        extra['batch_pipeline_privacy/' + owner] = {'generation': 1}
+    if authority == 'journal':
+        store.rows['jobs', 'one']['journal_generation'] = 2
+        extra['pendant_journal_dev/' + owner] = {'generation': 3, 'state': 'open'}
+    if authority == 'deleted':
+        extra['users/heavy/deleted_conversations/source'] = {}
+    if authority == 'redirect':
+        extra['users/heavy/conversations/source'] = {'deleted': True, 'sync_merged_into': 'target'}
+        extra['users/heavy/deleted_conversations/target'] = {}
+    if authority == 'private':
+        extra['users/heavy'] = {'data_protection_level': 'e2ee'}
+    totals, budget = _shadow_snapshot(monkeypatch, store.rows, extra)
+    assert budget.rows == 2 and 0 < budget.points <= census.MAX_POINTS
+    assert set(totals) == set(census.PRIORITIES)
+    counts = totals[Priority.DEEP]
+    assert counts[None] == (2 if authority == 'ok' else 0)
+    assert counts['privacy'] == counts['behind_privacy'] == (0 if authority == 'ok' else 1)
+    assert sum(counts.values()) == 2
+
+
+def test_incomplete_shadow_never_truncates_into_a_count(monkeypatch):
+    from utils.batch_pipeline import claimable_ready as census
+
+    store = MemoryStore()
+    scheduler = Scheduler(store)
+    for key in ('first', 'sentinel'):
+        scheduler.enqueue(item(key), 0)
+    with pytest.raises(census.Incomplete, match='partial batch'):
+        _shadow_snapshot(monkeypatch, store.rows, omit=True)
+    monkeypatch.setattr(census, 'MAX_POINTS', 1)
+    with pytest.raises(census.Incomplete, match='point budget'):
+        _shadow_snapshot(monkeypatch, store.rows)
+    monkeypatch.setattr(census, 'MAX_ROWS', 1)
+    with pytest.raises(census.Incomplete, match='row budget'):
+        _shadow_snapshot(monkeypatch, store.rows)
+    monkeypatch.setattr(census, 'TIMEOUT', 0)
+    with pytest.raises(census.Incomplete, match='deadline'):
+        _shadow_snapshot(monkeypatch, store.rows)
+
+
+def test_claimable_scan_uses_only_due_projected_metadata_and_overflow_sentinel():
+    from utils.batch_pipeline import claimable_ready as census
+
+    client, tx = MagicMock(), object()
+    collection = client.collection.return_value
+    ready = collection.where.return_value
+    due = ready.where.return_value
+    limited = due.limit.return_value
+    count = limited.count.return_value.get
+    count.return_value = [[MagicMock(value=0.0)]]
+    assert list(census.due_rows(client, 'synthetic', 123, tx, 4)) == []
+    assert collection.where.call_args.kwargs['filter'].value == 'ready'
+    cutoff = ready.where.call_args.kwargs['filter']
+    assert (cutoff.field_path, cutoff.op_string, cutoff.value) == ('available_at', '<=', 123)
+    assert 'projection_binding' not in census.JOB_FIELDS
+    assert {'audio', 'transcript', 'text', 'content', 'result', 'blob'}.isdisjoint(census.JOB_FIELDS)
+    due.limit.assert_called_once_with(census.MAX_ROWS + 1)
+    count.assert_called_once_with(transaction=tx, retry=None, timeout=4)
+    limited.select.assert_called_once_with(census.JOB_FIELDS)
+    stream = limited.select.return_value.stream
+    kwargs = stream.call_args.kwargs
+    assert kwargs['transaction'] is tx and kwargs['retry'] is None and 0 < kwargs['timeout'] <= 4
+    for value in (census.MAX_ROWS + 1, -1, True, 0.5):
+        count.return_value = [[MagicMock(value=value)]]
+        with pytest.raises(census.Incomplete):
+            list(census.due_rows(client, 'synthetic', 123, tx, 4))
+    assert stream.call_count == 1
+    count.return_value = [[MagicMock(value=1)]]
+    with pytest.raises(census.Incomplete, match='partial stream'):
+        list(census.due_rows(client, 'synthetic', 123, tx, 4))

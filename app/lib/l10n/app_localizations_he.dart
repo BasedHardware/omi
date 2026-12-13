@@ -474,7 +474,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get integrations => 'אינטגרציות';
 
   @override
-  String get feedbackBug => 'משוב / באג';
+  String get suggestFeature => 'הצעת תכונה';
 
   @override
   String get helpCenter => 'מרכז עזרה';
@@ -951,16 +951,6 @@ class AppLocalizationsHe extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used מתוך $limit דקה משומשת החודש';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used מתוך $limit מילים משומשות החודש';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used מתוך $limit תובנות שהתקבלו החודש';
   }
 
   @override
@@ -4552,9 +4542,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'אין גישת נתונים ספציפית מוגדרת.';
 
   @override
-  String get basicPlanDescription => '300 דקות פרימיום + בלתי מוגבל במכשיר';
-
-  @override
   String get minutes => 'דקות';
 
   @override
@@ -5812,9 +5799,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get cloudProvider => 'ספק ענן';
 
   @override
-  String get premiumMinutesInfo => '300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה.';
-
-  @override
   String get viewUsage => 'הצג שימוש';
 
   @override
@@ -5889,9 +5873,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'זליגת הסוללה תגדל משמעותית.';
-
-  @override
-  String get premiumMinutesMonth => '300 דקות פרימיום בחודש. בחר „על המכשיר” לתמלול חינמי ללא הגבלה. ';
 
   @override
   String get audioProcessedLocally => 'אודיו מעובד מקומית. עובד במצב לא מקוון, פרטי יותר, אך משתמש בסוללה יותר.';
@@ -15215,12 +15196,7 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'ניצלת את $minutes הדקות של החודש';
-  }
-
-  @override
-  String get freeCapBody => 'Omi ממשיך להקליט. בחרו איך להמשיך בתמלול.';
+  String get freeCapBody => 'Omi ממשיך להקליט.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15233,6 +15209,12 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'מתמלל את ההקלטות הממתינות שלך';
+
+  @override
+  String get planChoiceRowTitle => 'Omi ממשיך להקליט';
+
+  @override
+  String get planChoiceRowSubtitle => 'בחרו איך להמשיך בתמלול';
 
   @override
   String get freeCapPhoneSubtitle => 'חינם. נשאר פעיל עד שתחזרו.';
@@ -16162,7 +16144,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'המכשיר לא מופיע ברשימה? יש להפעיל אותו, להחזיק אותו קרוב לטלפון ואז לצמד אותו כמכשיר חדש.';
+      'מכשירים שכבר הוגדרו בטלפון הזה מופיעים ברשימה למעלה ולא יופיעו בעת צימוד של מכשיר חדש. לא מופיע ברשימה? הפעל אותו, החזק אותו קרוב לטלפון שלך ואז בצע צימוד.';
 
   @override
   String get voiceSetupTitle => 'למדו את Omi לזהות קולות';
@@ -17058,4 +17040,129 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'הטלפון חם, מושהה';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'קבל עוד $days ימים בחינם. תקופת הניסיון שלך נמשכת עכשיו עד $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'קבל עוד $days ימים בחינם';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'בוצע. תקופת הניסיון החינמית שלך נמשכת עכשיו עד $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/חודש בשנה הראשונה';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/חודש בשנה הבאה';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'חיוב שנתי: $amount ב-$date, ואז $renewal לשנה. היום לא תחויב בכלום.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'התוכנית שלך עוברת לחיוב שנתי. חיוב שנתי: $amount ב-$date, ואז $renewal לשנה. היום לא תחויב בכלום.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'הישאר ב-$price/חודש';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'בוצע. תחויב ב-$amount ב-$date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount יחויבו ב-$date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'כלומר $price/חודש למשך שנה, ואז $renewal לשנה. היום לא תחויב בכלום.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'התוכנית שלך עוברת לחיוב שנתי. כלומר $price/חודש למשך שנה, ואז $renewal לשנה. היום לא תחויב בכלום.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'השארת התוכנית שלי';
+
+  @override
+  String get deviceCalendarTitle => 'יומן המכשיר';
+
+  @override
+  String get deviceCalendarConnectBody => 'סנכרון יומנים מהמכשיר הזה עבור סיכומי פגישות וצ\'אט.';
+
+  @override
+  String get deviceCalendarAccessOff => 'הגישה ליומן כבויה. הפעל אותה בהגדרות.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'אין יומנים במכשיר הזה.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'במכשיר הזה';
+
+  @override
+  String get deviceCalendarSynced => 'היומן סונכרן';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'ללא תקופת ניסיון חינם';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, החיוב היום';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'זה מה שמקבלים עם Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry => 'האודיו שלך נשמר בטלפון הזה. Omi ימשיך לנסות להעלות אותו באופן אוטומטי.';
+
+  @override
+  String get syncBackupChecking => 'Omi בודק אם השרת קיבל את כל האודיו שהוקלט בשידור חי.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'פעולה זו תמחק את כל $count קובצי האודיו בהקלטה הזו.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration בטלפון הזה ללא תמלול מאושר';
+  }
+
+  @override
+  String get syncReviewRecordings => 'סקירת הקלטות';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'לשלוח $duration של הקלטות מהטלפון הזה אל Omi לתמלול? פעולה זו תצרוך דקות ענן.';
+  }
+
+  @override
+  String get syncSendToCloud => 'שלח לענן';
+
+  @override
+  String get syncKeepOnPhone => 'השאר בטלפון';
+
+  @override
+  String get syncPhoneReviewFailed => 'ההקלטות האלה אינן זמינות כרגע לתמלול בענן. אנא נסה שוב מאוחר יותר.';
 }

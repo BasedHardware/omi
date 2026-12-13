@@ -3,6 +3,7 @@ package batchcompare
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"time"
 )
 
@@ -64,6 +65,9 @@ type RecordStepInput struct {
 // exact; timestamps stay RFC 3339 strings for the caller to decode where its
 // rules need them.
 func DecodeRecordCases(raw []byte) ([]RecordCase, error) {
+	if !jsontext.Value(raw).IsValid() {
+		return nil, ErrInvalidJSON
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var cases []RecordCase

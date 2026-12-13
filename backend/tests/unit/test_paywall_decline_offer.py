@@ -46,7 +46,7 @@ def _decide(uid='uid_1', *, rules=None, play_client=False, reader=NEW_OWNER, rec
     return decline.decide(
         uid,
         resolve=lambda key, _uid: rules.get(key),
-        superwall_layer=lambda _uid: bool(
+        superwall_layer=lambda _uid, _platform: bool(
             rules.get(omi_flags.SUPERWALL_PAYWALL_FLAG_KEY, omi_flags.Resolved(False)).enabled
         ),
         play_client=play_client,
@@ -146,13 +146,13 @@ def test_the_unconfigured_offer_leaves_everyone_out(monkeypatch):
 @pytest.mark.parametrize('other', [None, omi_flags.Resolved(False)])
 def test_a_reader_the_superwall_test_enrolls_is_left_out_in_either_of_its_arms(other):
     """The Superwall rule enrolls by uid and splits on the phone: any enrolled uid is out of this test."""
-    rules = {decline.DECLINE_FLAG_KEY: ON, 'onboarding-superwall-paywall': ON}
+    rules = {decline.DECLINE_FLAG_KEY: ON, omi_flags.SUPERWALL_PAYWALL_FLAG_KEY: ON}
     assert _decide(rules=rules) == decline.Decision(reason='other_experiment')
     # Absent or inactive (or a uid it leaves out) enrolls nobody there.
     rules = (
         {decline.DECLINE_FLAG_KEY: ON}
         if other is None
-        else {decline.DECLINE_FLAG_KEY: ON, 'onboarding-superwall-paywall': other}
+        else {decline.DECLINE_FLAG_KEY: ON, omi_flags.SUPERWALL_PAYWALL_FLAG_KEY: other}
     )
     assert _decide('uid_7', rules=rules).arm == decline.arm_for('uid_7')
 
@@ -174,6 +174,41 @@ def test_an_ios_only_superwall_rule_still_leaves_the_reader_out(monkeypatch):
         currency=lambda: 'usd',
     )
     assert decision == decline.Decision(reason='other_experiment')
+
+
+def _with_superwall_rule(monkeypatch, doc):
+    rule = omi_flags.FlagRule.from_doc(omi_flags.SUPERWALL_PAYWALL_FLAG_KEY, {'surfaces': ['mobile'], **doc})
+    monkeypatch.setattr(omi_flags, 'snapshot', lambda: omi_flags.Snapshot(version=1, rules={rule.key: rule}))
+
+
+def _decide_on(platform):
+    return decline.decide(
+        'uid_1',
+        resolve=lambda key, _uid: ON if key == decline.DECLINE_FLAG_KEY else None,
+        play_client=False,
+        reader=lambda: NEW_OWNER,
+        record=lambda: None,
+        currency=lambda: 'usd',
+        platform=platform,
+    )
+
+
+@pytest.mark.parametrize('platform', ['android', 'Android'])
+def test_an_ios_only_superwall_rule_at_100_percent_leaves_android_readers_in_the_test(monkeypatch, platform):
+    """Superwall for all of iOS must not empty this test on Android."""
+    _with_superwall_rule(monkeypatch, {'active': True, 'rollout_percentage': 100, 'platforms': ['ios']})
+    assert _decide_on(platform).arm == decline.arm_for('uid_1')
+
+
+@pytest.mark.parametrize('platform', ['ios', None, ''])
+def test_an_ios_only_superwall_rule_keeps_ios_and_platformless_readers_out(monkeypatch, platform):
+    _with_superwall_rule(monkeypatch, {'active': True, 'rollout_percentage': 100, 'platforms': ['ios']})
+    assert _decide_on(platform) == decline.Decision(reason='other_experiment')
+
+
+def test_a_superwall_rule_without_a_platform_limit_reserves_android_too(monkeypatch):
+    _with_superwall_rule(monkeypatch, {'active': True, 'rollout_percentage': 100})
+    assert _decide_on('android') == decline.Decision(reason='other_experiment')
 
 
 def test_the_payload_can_name_another_experiment():
@@ -343,3 +378,19 @@ def test_the_shipped_thirty_day_downsell_is_untouched():
     sends it from released apps. Arm B adds no new grant, and this test keeps that contract visible."""
     captured = _checkout('not-enrolled', Store(), trial_days=30)
     assert captured['trial_period_days'] == 30
+
+
+def test_the_endpoint_passes_the_phone_platform_to_the_superwall_check(monkeypatch):
+    from routers import new_owner_offer as route
+
+    seen = {}
+
+    def fake_decide(uid, **kwargs):
+        seen.update(kwargs)
+        return decline.Decision(reason='not_enrolled')
+
+    monkeypatch.setattr(route.decline_offer, 'decide', fake_decide)
+    route.paywall_decline_offer_endpoint(
+        uid='uid_1', x_app_platform='android', x_app_build='1700', x_storefront_region=None
+    )
+    assert seen['platform'] == 'android'

@@ -477,7 +477,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get integrations => 'Integrasjoner';
 
   @override
-  String get feedbackBug => 'Tilbakemelding / Feil';
+  String get suggestFeature => 'Foreslå en funksjon';
 
   @override
   String get helpCenter => 'Hjelpesenter';
@@ -956,16 +956,6 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used av $limit min brukt denne måneden';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used av $limit ord brukt denne måneden';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used av $limit innsikter fått denne måneden';
   }
 
   @override
@@ -4587,9 +4577,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ingen spesifikk datatilgang konfigurert.';
 
   @override
-  String get basicPlanDescription => '300 premium minutter + ubegrenset on-device';
-
-  @override
   String get minutes => 'minutter';
 
   @override
@@ -5856,10 +5843,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get cloudProvider => 'Skyleverandør';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 premium-minutter i måneden. Velg «På enhet» for ubegrenset gratis transkripsjon.';
-
-  @override
   String get viewUsage => 'Se forbruk';
 
   @override
@@ -5934,10 +5917,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Batteritømming vil øke betydelig.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 premium-minutter i måneden. Velg «På enhet» for ubegrenset gratis transkripsjon. ';
 
   @override
   String get audioProcessedLocally => 'Lyd behandles lokalt. Fungerer offline, mer privat, men bruker mer batteri.';
@@ -15327,12 +15306,7 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Du har brukt månedens $minutes minutter';
-  }
-
-  @override
-  String get freeCapBody => 'Omi tar fortsatt opp. Velg hvordan du vil fortsette å transkribere.';
+  String get freeCapBody => 'Omi tar fortsatt opp.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15345,6 +15319,12 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkriberer ventende opptak';
+
+  @override
+  String get planChoiceRowTitle => 'Omi tar fortsatt opp';
+
+  @override
+  String get planChoiceRowSubtitle => 'Velg hvordan du vil fortsette å transkribere';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratis. Forblir på til du bytter tilbake.';
@@ -16287,7 +16267,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pairingNewDeviceHint =>
-      'Ikke på listen? Slå den på, hold den nær telefonen, og par den deretter som en ny enhet.';
+      'Enheter som allerede er konfigurert på denne telefonen, står i listen ovenfor og dukker ikke opp når du kobler til en ny. Står den ikke i listen? Slå den på, hold den tett inntil telefonen din, og koble den deretter til.';
 
   @override
   String get voiceSetupTitle => 'Lær Omi å kjenne igjen stemmer';
@@ -17190,4 +17170,131 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => 'Telefonen er varm, pauser';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'Få $days dager til gratis. Prøveperioden din varer nå til $date.';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'Få $days dager til gratis';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return 'Ferdig. Den gratis prøveperioden din varer nå til $date.';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '$price/mnd. det første året';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '$price/mnd. det neste året';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return 'Faktureres årlig: $amount den $date, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'Abonnementet ditt endres til årlig. Faktureres årlig: $amount den $date, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return 'Bli for $price/mnd.';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return 'Ferdig. Du blir belastet $amount den $date.';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount belastes den $date';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return 'Det tilsvarer $price/mnd. i et år, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'Abonnementet ditt endres til årlig. Det tilsvarer $price/mnd. i et år, deretter $renewal i året. Ingenting belastes i dag.';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'Behold abonnementet mitt';
+
+  @override
+  String get deviceCalendarTitle => 'Enhetskalender';
+
+  @override
+  String get deviceCalendarConnectBody => 'Synkroniser kalendere fra denne enheten for møtenotater og chat.';
+
+  @override
+  String get deviceCalendarAccessOff => 'Kalendertilgang er slått av. Slå den på i Innstillinger.';
+
+  @override
+  String get deviceCalendarNoCalendars => 'Ingen kalendere på denne enheten.';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'På denne enheten';
+
+  @override
+  String get deviceCalendarSynced => 'Kalenderen er synkronisert';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => 'Ingen gratis prøveperiode';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price, trekkes i dag';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Dette får du med Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Lyden din er lagret på denne telefonen. Omi vil fortsette å prøve å laste den opp automatisk.';
+
+  @override
+  String get syncBackupChecking => 'Omi sjekker om serveren har mottatt all lyd som ble tatt opp live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Dette sletter alle $count lydfilene i dette opptaket.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration på denne telefonen uten bekreftet transkripsjon';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Se gjennom opptak';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Send $duration med opptak fra denne telefonen til Omi for transkripsjon? Dette bruker skyminutter.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Send til skyen';
+
+  @override
+  String get syncKeepOnPhone => 'Behold på telefonen';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Disse opptakene er ikke tilgjengelige for transkripsjon i skyen akkurat nå. Prøv igjen senere.';
 }

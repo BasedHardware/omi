@@ -1,0 +1,286 @@
+[
+  {
+    "id": "desktop-root-health",
+    "given": {},
+    "when": {
+      "method": "GET",
+      "path": "/"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "application/json",
+      "json": {
+        "status": "healthy",
+        "service": "omi-desktop-backend",
+        "version": "0.1.0",
+        "chat_contract_version": "1",
+        "runtime_implementation": "go",
+        "backend_release_sha": null
+      }
+    }
+  },
+  {
+    "id": "desktop-health-runtime-go",
+    "given": {},
+    "when": {
+      "method": "GET",
+      "path": "/health"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "application/json",
+      "json": {
+        "status": "healthy",
+        "service": "omi-desktop-backend",
+        "version": "0.1.0",
+        "chat_contract_version": "1",
+        "runtime_implementation": "go",
+        "backend_release_sha": null
+      }
+    }
+  },
+  {
+    "id": "desktop-health-release-fields",
+    "given": {
+      "release": {
+        "OMI_DESKTOP_RELEASE_TAG": "v-test",
+        "OMI_DESKTOP_RELEASE_SHA": "test-sha",
+        "OMI_DESKTOP_RELEASE_CHANNEL": "test-channel",
+        "OMI_DESKTOP_BACKEND_RELEASE_SHA": "",
+        "OMI_DESKTOP_BACKEND_RELEASE_CHANNEL": "test-backend-channel",
+        "OMI_BACKEND_RELEASE_SHA": "shared-test-sha"
+      }
+    },
+    "when": {
+      "method": "GET",
+      "path": "/health"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "application/json",
+      "json": {
+        "status": "healthy",
+        "service": "omi-desktop-backend",
+        "version": "0.1.0",
+        "chat_contract_version": "1",
+        "runtime_implementation": "go",
+        "backend_release_sha": "",
+        "release_tag": "v-test",
+        "release_sha": "test-sha",
+        "release_channel": "test-channel",
+        "backend_release_channel": "test-backend-channel"
+      }
+    }
+  },
+  {
+    "id": "desktop-health-shared-backend-sha",
+    "given": {
+      "release": {
+        "OMI_BACKEND_RELEASE_SHA": "shared-test-sha"
+      }
+    },
+    "when": {
+      "method": "GET",
+      "path": "/"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "application/json",
+      "json": {
+        "status": "healthy",
+        "service": "omi-desktop-backend",
+        "version": "0.1.0",
+        "chat_contract_version": "1",
+        "runtime_implementation": "go",
+        "backend_release_sha": "shared-test-sha"
+      }
+    }
+  },
+  {
+    "id": "desktop-ready-ready",
+    "given": {
+      "redis_probe": "ready"
+    },
+    "when": {
+      "method": "GET",
+      "path": "/ready"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "application/json",
+      "json": {
+        "status": "ready",
+        "service": "omi-desktop-backend",
+        "redis": {
+          "status": "ready"
+        }
+      }
+    }
+  },
+  {
+    "id": "desktop-ready-not-configured",
+    "given": {
+      "redis_probe": "not_configured"
+    },
+    "when": {
+      "method": "GET",
+      "path": "/ready"
+    },
+    "want": {
+      "status": 503,
+      "content_type": "application/json",
+      "json": {
+        "status": "not_ready",
+        "service": "omi-desktop-backend",
+        "redis": {
+          "status": "not_configured",
+          "failure_class": "not_configured"
+        }
+      }
+    }
+  },
+  {
+    "id": "desktop-ready-unexpected",
+    "given": {
+      "redis_probe": "unexpected"
+    },
+    "when": {
+      "method": "GET",
+      "path": "/ready"
+    },
+    "want": {
+      "status": 503,
+      "content_type": "application/json",
+      "json": {
+        "status": "not_ready",
+        "service": "omi-desktop-backend",
+        "redis": {
+          "status": "unexpected_response",
+          "failure_class": "command_data"
+        }
+      }
+    }
+  },
+  {
+    "id": "desktop-ready-command",
+    "given": {
+      "redis_probe": "command"
+    },
+    "when": {
+      "method": "GET",
+      "path": "/ready"
+    },
+    "want": {
+      "status": 503,
+      "content_type": "application/json",
+      "json": {
+        "status": "not_ready",
+        "service": "omi-desktop-backend",
+        "redis": {
+          "status": "unavailable",
+          "failure_class": "command_data"
+        }
+      }
+    }
+  },
+  {
+    "id": "desktop-ready-transport",
+    "given": {
+      "redis_probe": "transport"
+    },
+    "when": {
+      "method": "GET",
+      "path": "/ready"
+    },
+    "want": {
+      "status": 503,
+      "content_type": "application/json",
+      "json": {
+        "status": "not_ready",
+        "service": "omi-desktop-backend",
+        "redis": {
+          "status": "unavailable",
+          "failure_class": "transport"
+        }
+      }
+    }
+  },
+  {
+    "id": "desktop-ready-auth",
+    "given": {
+      "redis_probe": "auth"
+    },
+    "when": {
+      "method": "GET",
+      "path": "/ready"
+    },
+    "want": {
+      "status": 503,
+      "content_type": "application/json",
+      "json": {
+        "status": "not_ready",
+        "service": "omi-desktop-backend",
+        "redis": {
+          "status": "unavailable",
+          "failure_class": "auth_config"
+        }
+      }
+    }
+  },
+  {
+    "id": "desktop-apple-domain-empty",
+    "given": {},
+    "when": {
+      "method": "GET",
+      "path": "/.well-known/apple-developer-domain-association.txt"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "raw": ""
+    }
+  },
+  {
+    "id": "desktop-agent-provision-retired",
+    "given": {},
+    "when": {
+      "method": "POST",
+      "path": "/v2/agent/provision"
+    },
+    "want": {
+      "status": 410,
+      "content_type": "application/json",
+      "json": {
+        "detail": "The cloud Agent VM has been retired and can no longer be provisioned."
+      }
+    }
+  },
+  {
+    "id": "desktop-agent-stop-retired",
+    "given": {},
+    "when": {
+      "method": "POST",
+      "path": "/v2/agent/vm/stop-self"
+    },
+    "want": {
+      "status": 410,
+      "content_type": "application/json",
+      "json": {
+        "detail": "The cloud Agent VM has been retired and can no longer be provisioned."
+      }
+    }
+  },
+  {
+    "id": "desktop-agent-status-null",
+    "given": {},
+    "when": {
+      "method": "GET",
+      "path": "/v2/agent/status"
+    },
+    "want": {
+      "status": 200,
+      "content_type": "application/json",
+      "raw": "null"
+    }
+  }
+]

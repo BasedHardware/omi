@@ -324,7 +324,7 @@ def _erase_artifact(
     namespace: str,
     snapshot: Any,
     data: dict[str, Any],
-    delete_uri: Callable[[str, str], None],
+    delete_uri: Callable[[str, str], object],
     fence: Callable[[Any], None] | None = None,
     client: Any = None,
 ) -> bool:
@@ -375,7 +375,7 @@ def purge_batch_owner(
     reason: str = 'deleted',
     protection_generation: int | None = None,
     namespaces: Iterable[str] = NAMESPACES,
-    delete_uri: Callable[[str, str], None] | None = None,
+    delete_uri: Callable[[str, str], object] | None = None,
 ) -> int:
     """Fence first; erase objects before metadata so partial failures can retry.
 
@@ -421,6 +421,10 @@ def purge_batch_owner(
         delete_uri = delete_batch_object
     # Sweep before deleting reservations: crash orphans have no receipt URI.
     # Failure leaves metadata and quota reachable and the purge incomplete.
+    if default_storage_cleanup and conversation_id is None:
+        from database.pendant_journal_erasure import erase_owner
+
+        erase_owner(uid, client=client)
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0

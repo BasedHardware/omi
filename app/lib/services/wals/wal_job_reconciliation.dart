@@ -236,6 +236,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 }
                 changed = true;
                 heldChanged |= w.holdForUser;
+                if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
                 w.holdForUser = false;
                 w.jobId = null;

@@ -105,6 +105,11 @@ KNOWN_RAW = {
         'Existing profile only: exists-precondition update of last-active telemetry and signup_* set-once '
         'fields, no privacy field, so it keeps the batch privacy token (SCA-3508 step a).',
     ),
+    ('database/users.py', 'set_paywall_test_arm', 'users', 'update'): (
+        1,
+        'Existing profile only: update of one paywall_tests.<test> arm record; cannot provision a profile and '
+        'writes no privacy or entitlement field.',
+    ),
     ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
         1,
         'Feedback can provision a profile. Existing observer records the upsert.',

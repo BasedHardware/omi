@@ -471,7 +471,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get integrations => '連携';
 
   @override
-  String get feedbackBug => 'フィードバック / バグ報告';
+  String get suggestFeature => '機能を提案';
 
   @override
   String get helpCenter => 'ヘルプセンター';
@@ -946,16 +946,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '今月 $limit分中$used分使用済み';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '今月 $limit語中$used語使用済み';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '今月 $limit個中$used個のインサイト取得済み';
   }
 
   @override
@@ -4515,9 +4505,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get noSpecificDataAccessConfigured => '特定のデータアクセスは設定されていません。';
 
   @override
-  String get basicPlanDescription => '300プレミアム分 + デバイス無制限';
-
-  @override
   String get minutes => '分';
 
   @override
@@ -5769,9 +5756,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cloudProvider => 'クラウドプロバイダー';
 
   @override
-  String get premiumMinutesInfo => '月300分のプレミアム枠。無制限の無料文字起こしには「オンデバイス」を選択してください。';
-
-  @override
   String get viewUsage => '使用状況を表示';
 
   @override
@@ -5845,9 +5829,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'バッテリー消費が大幅に増加します。';
-
-  @override
-  String get premiumMinutesMonth => '月300分のプレミアム枠。無制限の無料文字起こしには「オンデバイス」を選択してください。 ';
 
   @override
   String get audioProcessedLocally => '音声はローカルで処理されます。オフラインで動作し、よりプライベートですが、バッテリー消費が増えます。';
@@ -15103,12 +15084,7 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return '今月の$minutes分を使い切りました';
-  }
-
-  @override
-  String get freeCapBody => 'Omi は録音を続けています。文字起こしを続ける方法を選んでください。';
+  String get freeCapBody => 'Omi は録音を続けています。';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15121,6 +15097,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => '待機中の録音を文字起こし';
+
+  @override
+  String get planChoiceRowTitle => 'Omi は録音を続けています';
+
+  @override
+  String get planChoiceRowSubtitle => '文字起こしを続ける方法を選んでください';
 
   @override
   String get freeCapPhoneSubtitle => '無料。元に戻すまでオンのままです。';
@@ -16039,7 +16021,8 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingPairNewDevice => '新しいデバイスをペアリング';
 
   @override
-  String get pairingNewDeviceHint => '一覧にない場合は、デバイスの電源を入れてスマートフォンの近くに置き、新しいデバイスとしてペアリングしてください。';
+  String get pairingNewDeviceHint =>
+      'この電話で設定済みのデバイスは上の一覧に表示されますが、新しいデバイスをペアリングする際には表示されません。一覧にない場合は、デバイスの電源を入れて電話に近づけ、ペアリングしてください。';
 
   @override
   String get voiceSetupTitle => 'Omiに声を覚えさせる';
@@ -16932,4 +16915,129 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get capturePhoneWarm => '端末が高温のため一時停止中';
+
+  @override
+  String cancelOfferMoreDaysBody(int days, String date) {
+    return 'あと$days日間、無料で使えます。トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferMoreDaysAccept(int days) {
+    return 'あと$days日間無料にする';
+  }
+
+  @override
+  String cancelOfferMoreDaysApplied(String date) {
+    return '完了しました。無料トライアルは$dateまで続きます。';
+  }
+
+  @override
+  String cancelOfferPerMonthFirstYear(String price) {
+    return '最初の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferPerMonthNextYear(String price) {
+    return '次の1年は$price/月';
+  }
+
+  @override
+  String cancelOfferBilledYearly(String amount, String date, String renewal) {
+    return '年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferSwitchToYearly(String amount, String date, String renewal) {
+    return 'プランが年払いに切り替わります。年払い：$amount（$dateに請求）、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferStayPerMonth(String price) {
+    return '$price/月で続ける';
+  }
+
+  @override
+  String cancelOfferBilledApplied(String amount, String date) {
+    return '完了しました。$amountが$dateに請求されます。';
+  }
+
+  @override
+  String cancelOfferConfirmTitle(String amount, String date) {
+    return '$amount（$dateに請求）';
+  }
+
+  @override
+  String cancelOfferConfirmBody(String price, String renewal) {
+    return '1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String cancelOfferConfirmSwitchBody(String price, String renewal) {
+    return 'プランが年払いに切り替わります。1年間は$price/月相当、その後は年額$renewal。本日の請求はありません。';
+  }
+
+  @override
+  String get cancelOfferConfirmKeep => 'プランを継続する';
+
+  @override
+  String get deviceCalendarTitle => 'デバイスカレンダー';
+
+  @override
+  String get deviceCalendarConnectBody => '会議メモとチャットのために、このデバイスのカレンダーを同期します。';
+
+  @override
+  String get deviceCalendarAccessOff => 'カレンダーへのアクセスがオフです。設定で有効にしてください。';
+
+  @override
+  String get deviceCalendarNoCalendars => 'このデバイスにカレンダーがありません。';
+
+  @override
+  String get deviceCalendarOnThisDevice => 'このデバイス';
+
+  @override
+  String get deviceCalendarSynced => 'カレンダーを同期しました';
+
+  @override
+  String get paywallTrialMonthlyNoTrial => '無料トライアルなし';
+
+  @override
+  String paywallTrialChargedToday(String price) {
+    return '$price、本日請求';
+  }
+
+  @override
+  String get paywallPlanHeadline => 'Omi Proでできること。';
+
+  @override
+  String get syncWaitingAutoRetry => '音声はこの端末に保存されています。Omiが自動的にアップロードを試み続けます。';
+
+  @override
+  String get syncBackupChecking => 'Omiは、サーバーがライブで録音されたすべての音声を受信したかどうかを確認しています。';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'この録音の$count件の音声ファイルがすべて削除されます。';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration間、この電話で文字起こしが未確定のまま';
+  }
+
+  @override
+  String get syncReviewRecordings => '録音を確認';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'この電話の$durationの録音をOmiに送信して文字起こししますか？クラウド時間を消費します。';
+  }
+
+  @override
+  String get syncSendToCloud => 'クラウドに送信';
+
+  @override
+  String get syncKeepOnPhone => '電話に残す';
+
+  @override
+  String get syncPhoneReviewFailed => '現在、これらの録音はクラウドでの文字起こしに利用できません。後でもう一度お試しください。';
 }

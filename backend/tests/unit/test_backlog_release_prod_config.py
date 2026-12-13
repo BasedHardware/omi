@@ -40,9 +40,8 @@ def test_prod_manifest_scopes_backlog_release_writer_to_integration_only(monkeyp
     prod = _manifest()['environments']['prod']
     services = prod['cloud_run']['services']
 
-    # backend-integration is the single active serving authority; backend-projection-pump
-    # derives its env verbatim but its process role refuses BATCH_PIPELINE_SERVING_ENABLED=true.
-    for name in ('backend-integration', 'backend-projection-pump'):
+    # backend-integration is the single active serving authority.
+    for name in ('backend-integration',):
         env = services[name]['env']
         found = {key for key in env if key.startswith(PREFIX) or key == LEGACY}
         assert found == EXPECTED_INTEGRATION_KEYS, (name, sorted(found))
@@ -61,9 +60,7 @@ def test_prod_manifest_scopes_backlog_release_writer_to_integration_only(monkeyp
     other_prod = {
         'cloud_run': {
             **{k: v for k, v in prod['cloud_run'].items() if k != 'services'},
-            'services': {
-                k: v for k, v in services.items() if k not in {'backend-integration', 'backend-projection-pump'}
-            },
+            'services': {k: v for k, v in services.items() if k != 'backend-integration'},
         },
         **{k: v for k, v in prod.items() if k != 'cloud_run'},
     }

@@ -7,6 +7,7 @@ switch, and that the answer clients act on is unchanged.
 """
 
 import asyncio
+import json
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
@@ -14,11 +15,14 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from utils.multipart import MultipartMaxPartSizeRoute, max_part_size
 from utils.observability.firestore_request_reads import trace_request_reads
+from utils.sync import admission_responses
 from utils.sync import capture_receipt_telemetry as telemetry
 from utils.sync import record_token_lease
 from utils.sync import upload_response_attribution as attribution
+from utils.sync.admission_responses import privacy_blocked_response
 
 SYNC = '/v2/sync-local-files'
 
@@ -238,3 +242,51 @@ def test_typed_refusals_from_the_upload_paths_keep_their_code(code):
     """Delta review: these refusals were counted as body_code_unlisted."""
     answer = JSONResponse(status_code=403, content={'code': code})
     assert attribution.attribute(answer) == ('403', code, 'body_code', '-')
+
+
+PRIVACY = 'sync_batch_privacy_blocked'
+
+
+@pytest.mark.parametrize(
+    'reason', sorted({reason.value for reason in BatchPrivacyReason} | admission_responses._UNLISTED_PRIVACY_TEXTS)
+)
+def test_privacy_refusal_names_its_reason_on_the_branch_and_keeps_the_answer(reason):
+    """#28256: the 409 is the same for every reason; only the counter's branch tells them apart."""
+    unnamed, named = privacy_blocked_response(), privacy_blocked_response(BatchPrivacyBlocked(reason))
+    assert telemetry.bounded(reason) == reason
+    assert (named.status_code, named.body, named.raw_headers) == (
+        unnamed.status_code,
+        unnamed.body,
+        unnamed.raw_headers,
+    )
+    assert named.status_code == 409 and json.loads(named.body) == {
+        'code': PRIVACY,
+        'detail': 'Capture is unavailable for server processing',
+    }
+    assert attribution.attribute(named) == ('409', PRIVACY, reason, '-')
+    # A call site with no caught error keeps today's labels.
+    assert not hasattr(unnamed, telemetry.MARKER_ATTR)
+    assert attribution.attribute(unnamed) == ('409', PRIVACY, 'body_code', '-')
+
+
+@pytest.mark.parametrize('reason', ['conversation_deleted', 'recording_privacy_changed'])
+def test_privacy_refusal_is_counted_once_under_its_reason(reason):
+    async def endpoint():
+        try:
+            raise BatchPrivacyBlocked(reason)
+        except BatchPrivacyBlocked as error:
+            return privacy_blocked_response(error)
+
+    labels = {'status': '409', 'reason': PRIVACY, 'memo': '-'}
+    total, named = _count(**labels), _count(**labels, branch=reason)
+    response = _client(endpoint).post(SYNC)
+    assert response.status_code == 409
+    assert response.json() == {'code': PRIVACY, 'detail': 'Capture is unavailable for server processing'}
+    assert _count(**labels, branch=reason) == named + 1
+    assert _count(**labels) == total + 1  # not also counted under body_code
+
+
+@pytest.mark.parametrize('args', [(), ('Owner 123 deleted Conversation abc',), ('conversation_deleted ',), (object(),)])
+def test_privacy_refusal_with_unsafe_exception_text_folds_to_unknown(args):
+    answer = privacy_blocked_response(BatchPrivacyBlocked(*args))
+    assert attribution.attribute(answer) == ('409', PRIVACY, 'unknown', '-')

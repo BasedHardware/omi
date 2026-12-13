@@ -15,6 +15,9 @@ def _get_stubs():
     except ImportError:
         redis_stub = types.ModuleType("redis")
         redis_stub.Redis = mock.MagicMock
+        redis_stub.exceptions = types.ModuleType("redis.exceptions")
+        redis_stub.exceptions.RedisError = type("RedisError", (Exception,), {})
+        redis_stub.WatchError = type("WatchError", (redis_stub.exceptions.RedisError,), {})
     else:
         redis_stub = redis
 
