@@ -1110,5 +1110,13 @@
   "backend/utils/batch_pipeline/missing_target_placement.py:collection": {
     "policy": "storage",
     "reason": "Release precheck: reads the owner-scoped named live target and its deletion tombstone by id, only to confirm both are absent before a held unit is reset for recorded-time placement; never returns conversation content."
+  },
+  "backend/database/missing_target_placement_reads.py:collection": {
+    "policy": "both",
+    "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) whose span meets a held unit's capture, metadata fields only, so any row already holding that speech keeps the unit held; never returns conversation content."
+  },
+  "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
+    "policy": "both",
+    "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."
   }
 }
