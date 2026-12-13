@@ -85,9 +85,18 @@ MCP_EVENTS = frozenset(
 )
 # utils.capture_day_mark: at most one row per account per captured day.
 CAPTURE_MARK_EVENTS = frozenset({'Capture Day Marked'})
-# A server-assigned experiment's exposure and outcomes (utils/other/first_week_silence_push.py), so
-# the notifications job, whose product family is off, records them and nothing else.
-EXPERIMENT_EVENTS = frozenset({'$feature_flag_called', 'First Week Silence Day Recorded', 'First Week Recording Days'})
+# Server-assigned experiments' exposure and outcomes (utils/other/first_week_silence_push.py,
+# utils/other/skip_day_silence_push.py), so the notifications job, whose product family is off,
+# records them and nothing else.
+EXPERIMENT_EVENTS = frozenset(
+    {
+        '$feature_flag_called',
+        'First Week Silence Day Recorded',
+        'First Week Recording Days',
+        'Skip Day Silence Day Recorded',
+        'Skip Day Recording Days',
+    }
+)
 SYNC_FAMILIES = frozenset({'billing', 'capture_mark', 'experiment'})
 
 
