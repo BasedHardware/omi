@@ -76,11 +76,17 @@ class VoiceRecorderProvider extends ChangeNotifier {
   // Injected only by tests — ServiceManager is a singleton initialised from
   // native plumbing, so the mic is resolved lazily at call time otherwise.
   final IMicRecorderService? _micOverride;
+  final bool _configuresIosAudioSession;
 
-  VoiceRecorderProvider({VoiceMessageTranscriber? transcriber, VoiceWavSplitter? splitter, IMicRecorderService? mic})
-      : _transcribeVoiceMessage = transcriber ?? transcribeVoiceMessage,
+  VoiceRecorderProvider({
+    VoiceMessageTranscriber? transcriber,
+    VoiceWavSplitter? splitter,
+    IMicRecorderService? mic,
+    @visibleForTesting bool? configuresIosAudioSession,
+  })  : _transcribeVoiceMessage = transcriber ?? transcribeVoiceMessage,
         _splitWavFile = splitter ?? splitWavFileIfNeeded,
-        _micOverride = mic;
+        _micOverride = mic,
+        _configuresIosAudioSession = configuresIosAudioSession ?? Platform.isIOS;
 
   IMicRecorderService get _mic => _micOverride ?? ServiceManager.instance().mic;
 
@@ -121,6 +127,27 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
   static const _audioSessionChannel = MethodChannel('com.omi.ios/audioSession');
 
+  // True while the Bluetooth session set up for this voice note is still active.
+  // Left active, `.playAndRecord` + HFP keeps the iOS app unsuspended.
+  bool _audioSessionActive = false;
+
+  /// Deactivate the session [startRecording] configured. Skipped while any
+  /// recorder holds the mic (ours is still stopping, or a conversation owns it);
+  /// the recorder's onStop or a later close retries. Never throws.
+  Future<void> _releaseAudioSession() async {
+    if (!_audioSessionActive || !MicrophoneAccess.available) return;
+    _audioSessionActive = false;
+    try {
+      await _audioSessionChannel.invokeMethod('deactivate');
+    } on MissingPluginException catch (e) {
+      Logger.debug('VoiceRecorderProvider: No audio session channel to deactivate: $e');
+    } catch (e) {
+      // iOS refused (e.g. I/O still running): let onStop or close retry.
+      _audioSessionActive = true;
+      Logger.debug('VoiceRecorderProvider: Failed to deactivate audio session: $e');
+    }
+  }
+
   Future<void> startRecording() async {
     if (_state == VoiceRecorderState.recording) return;
     final generation = ++_recordingGeneration;
@@ -158,14 +185,18 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (generation != _recordingGeneration) return;
 
     // Configure audio session for Bluetooth before starting recorder.
-    if (Platform.isIOS && MicrophoneAccess.available) {
+    if (_configuresIosAudioSession && MicrophoneAccess.available) {
       try {
         await _audioSessionChannel.invokeMethod('configureForBluetooth');
+        _audioSessionActive = true;
       } catch (e) {
         Logger.debug('VoiceRecorderProvider: Failed to configure audio session for Bluetooth: $e');
       }
     }
-    if (generation != _recordingGeneration) return;
+    if (generation != _recordingGeneration) {
+      await _releaseAudioSession();
+      return;
+    }
 
     // Repaint at ~60Hz so the wave flows smoothly. Levels are shifted in
     // onByteReceived (audio callback rate, much faster than the UI), but the
@@ -228,6 +259,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
         },
         onStop: () {
           Logger.debug('VoiceRecorderProvider: Recording stopped');
+          unawaited(_releaseAudioSession());
         },
         onInitializing: () {
           Logger.debug('VoiceRecorderProvider: Initializing');
@@ -256,6 +288,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     }
     _pcmSink = null;
     await _cleanupPcmFile();
+    await _releaseAudioSession();
     _pcmBytesWritten = 0;
     _autoSendRequested = false;
     _state = VoiceRecorderState.idle;
@@ -268,6 +301,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
   void stopRecording() {
     _waveformTimer?.cancel();
     _mic.stop();
+    unawaited(_releaseAudioSession());
   }
 
   Future<void> processRecording() async {
@@ -610,6 +644,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     // Clean up temp files
     _cleanupPcmFile();
     _cleanupWavFile();
+    unawaited(_releaseAudioSession());
 
     // Reset audio levels
     for (int i = 0; i < _audioLevels.length; i++) {
@@ -648,6 +683,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     }
     await _cleanupPcmFile();
     await _cleanupWavFile();
+    await _releaseAudioSession();
     for (int i = 0; i < _audioLevels.length; i++) {
       _audioLevels[i] = 0.1;
     }
@@ -663,6 +699,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (_state == VoiceRecorderState.recording) {
       _mic.stop();
     }
+    unawaited(_releaseAudioSession());
     super.dispose();
   }
 }

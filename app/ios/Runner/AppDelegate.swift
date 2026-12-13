@@ -609,9 +609,16 @@ final class QuickActionsIconPatcher: NSObject {
 
     // Audio session configuration for Bluetooth microphone support
     let audioSessionChannel = FlutterMethodChannel(name: "com.omi.ios/audioSession", binaryMessenger: messenger)
+    // Category/mode/options in force before the first configureForBluetooth,
+    // restored by deactivate so a voice note does not leave the session in
+    // .playAndRecord with HFP (which keeps the app unsuspended).
+    var audioSessionBeforeBluetooth: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
     audioSessionChannel.setMethodCallHandler { (call, result) in
         if call.method == "configureForBluetooth" {
             let audioSession = AVAudioSession.sharedInstance()
+            if audioSessionBeforeBluetooth == nil {
+                audioSessionBeforeBluetooth = (audioSession.category, audioSession.mode, audioSession.categoryOptions)
+            }
             do {
                 try audioSession.setCategory(
                     .playAndRecord,
@@ -619,6 +626,26 @@ final class QuickActionsIconPatcher: NSObject {
                     options: [.allowBluetooth, .allowBluetoothA2DP, .defaultToSpeaker]
                 )
                 try audioSession.setActive(true)
+                result(true)
+            } catch {
+                result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
+            }
+        } else if call.method == "deactivate" {
+            guard let previous = audioSessionBeforeBluetooth else {
+                result(true)
+                return
+            }
+            let audioSession = AVAudioSession.sharedInstance()
+            // Another owner changed the category since; leave its session alone.
+            guard audioSession.category == .playAndRecord else {
+                audioSessionBeforeBluetooth = nil
+                result(true)
+                return
+            }
+            do {
+                try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                try audioSession.setCategory(previous.0, mode: previous.1, options: previous.2)
+                audioSessionBeforeBluetooth = nil
                 result(true)
             } catch {
                 result(FlutterError(code: "AUDIO_SESSION_ERROR", message: error.localizedDescription, details: nil))
