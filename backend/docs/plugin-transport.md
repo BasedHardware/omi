@@ -18,8 +18,8 @@ grants before storing metadata.
 | `OMI_PLUGIN_COOKIE_SECRET` | The nine standalone OAuth plugins | Base64url-encoded 32 random bytes. Use a distinct stable secret per service and share it across that service's replicas. |
 | `OMI_PLUGIN_REPLAY_REDIS_URL` or `OMI_PLUGIN_REPLAY_DB_PATH` | The nine standalone OAuth plugins | Set one. Use shared Redis for replicas or an absolute SQLite path on a persistent volume for a single instance. |
 
-The registry accepts only `backup_audio` and `zapier_connection` as privileged
-capabilities. For example:
+The registry accepts only `backup_audio`, `zapier_connection` and `voice_origin`
+as privileged capabilities. For example:
 
 ```json
 {
@@ -85,6 +85,12 @@ and conversation eligibility. HEAD is metadata-only. GET uses the canonical
 saved-audio playback manifest. pCloud uses HEAD to recheck access before
 provider writes, including transcript-only jobs. It only fetches the audio
 manifest when the account enabled audio backup.
+
+A chat turn started by a voice message carries that message's stored ID. Chat
+tools of an app with `voice_origin` receive it as `_omi_voice_message_id` in the
+signed payload (the query for GET tools). The backend drops any value the model
+supplied under that name and omits the field on typed chat turns. Other apps
+and MCP tools never receive it.
 
 The Zapier setup page validates its launch URL and binds its forms to the
 grant with a secure, host-only CSRF cookie. Connect and disconnect exchange

@@ -654,7 +654,13 @@ async def process_voice_message_segment_stream(
 
     try:
         async for chunk in execute_graph_chat_stream(
-            uid, messages, app, cited=False, callback_data=callback_data, platform=platform
+            uid,
+            messages,
+            app,
+            cited=False,
+            callback_data=callback_data,
+            platform=platform,
+            voice_message_id=message.id,
         ):
             if chunk:
                 if chunk.startswith('error: '):
