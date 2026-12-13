@@ -4599,9 +4599,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Nincs beállítva specifikus adathozzáférés.';
 
   @override
-  String get basicPlanDescription => '300 prémium perc + korlátlan eszközön';
-
-  @override
   String get minutes => 'perc';
 
   @override
@@ -5876,10 +5873,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cloudProvider => 'Felhő szolgáltató';
 
   @override
-  String get premiumMinutesInfo =>
-      'Havi 300 prémium perc. Korlátlan ingyenes átíráshoz válaszd az „Eszközön” lehetőséget.';
-
-  @override
   String get viewUsage => 'Használat megtekintése';
 
   @override
@@ -5956,10 +5949,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Az akkumulátor-lemerülés jelentősen növekedni fog.';
-
-  @override
-  String get premiumMinutesMonth =>
-      'Havi 300 prémium perc. Korlátlan ingyenes átíráshoz válaszd az „Eszközön” lehetőséget. ';
 
   @override
   String get audioProcessedLocally =>
@@ -15371,12 +15360,7 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Felhasználtad a havi $minutes percet';
-  }
-
-  @override
-  String get freeCapBody => 'Az Omi továbbra is rögzít. Válaszd ki, hogyan folytatódjon az átírás.';
+  String get freeCapBody => 'Az Omi továbbra is rögzít.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15389,6 +15373,12 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Átírja a várakozó felvételeidet';
+
+  @override
+  String get planChoiceRowTitle => 'Az Omi továbbra is rögzít';
+
+  @override
+  String get planChoiceRowSubtitle => 'Válaszd ki, hogyan folytatódjon az átírás';
 
   @override
   String get freeCapPhoneSubtitle => 'Ingyenes. Bekapcsolva marad, amíg vissza nem váltasz.';

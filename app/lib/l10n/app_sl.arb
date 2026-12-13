@@ -5273,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium minut + neomejeno na naprava",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minut",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7020,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minut na mesec. Za neomejeno brezplačno transkripcijo izberite »Na napravi«.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "Poglej uporabo",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7130,10 +7122,6 @@
     "batteryDrainSignificantly": "Poraba baterije se bo significantly povečala.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minut na mesec. Za neomejeno brezplačno transkripcijo izberite »Na napravi«. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Zvok se obdeluje lokalno. Deluje brez interneta, bolj zasebno, vendar porabi več baterije.",
     "@audioProcessedLocally": {
@@ -12106,12 +12094,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "Porabljenih {used} od {limit, plural, one{{limit} brezplačne minute} other{{limit} brezplačnih minut}}",
     "freeMinutesResets": "Ponastavitev {date}",
-    "freeCapTitle": "Porabili ste {minutes} minut tega meseca",
-    "freeCapBody": "Omi še vedno snema. Izberite, kako nadaljevati s prepisovanjem.",
+    "freeCapBody": "Omi še vedno snema.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "Neomejeno prepisovanje v oblaku",
     "freeCapProAccuracy": "Najboljša natančnost",
     "freeCapProWaiting": "Prepiše vaše čakajoče posnetke",
+    "planChoiceRowTitle": "Omi še vedno snema",
+    "planChoiceRowSubtitle": "Izberite, kako nadaljevati s prepisovanjem",
     "freeCapPhoneSubtitle": "Brezplačno. Ostane vklopljeno, dokler ne preklopite nazaj.",
     "transcribingOnThisPhone": "Prepisovanje na tem telefonu",
     "getPro": "Pridobite Pro",

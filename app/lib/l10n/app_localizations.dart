@@ -8715,12 +8715,6 @@ abstract class AppLocalizations {
   /// **'No specific data access configured.'**
   String get noSpecificDataAccessConfigured;
 
-  /// Description of basic plan features in usage page
-  ///
-  /// In en, this message translates to:
-  /// **'300 premium mins + unlimited on-device'**
-  String get basicPlanDescription;
-
   /// Unit label for minutes
   ///
   /// In en, this message translates to:
@@ -11103,12 +11097,6 @@ abstract class AppLocalizations {
   /// **'Cloud Provider'**
   String get cloudProvider;
 
-  /// Info about premium minutes
-  ///
-  /// In en, this message translates to:
-  /// **'300 premium minutes a month. Choose On Device for unlimited free transcription.'**
-  String get premiumMinutesInfo;
-
   /// Link to view usage
   ///
   /// In en, this message translates to:
@@ -11246,12 +11234,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Battery drain will increase significantly.'**
   String get batteryDrainSignificantly;
-
-  /// Description of premium minutes quota
-  ///
-  /// In en, this message translates to:
-  /// **'300 premium minutes a month. Choose On Device for unlimited free transcription. '**
-  String get premiumMinutesMonth;
 
   /// Description of on-device processing
   ///
@@ -26985,16 +26967,10 @@ abstract class AppLocalizations {
   /// **'Resets {date}'**
   String freeMinutesResets(String date);
 
-  /// Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes
-  ///
-  /// In en, this message translates to:
-  /// **'You\'ve used this month\'s {minutes} minutes'**
-  String freeCapTitle(int minutes);
-
   /// Body of the free-plan cap sheet
   ///
   /// In en, this message translates to:
-  /// **'Omi is still recording. Choose how to keep transcribing.'**
+  /// **'Omi is still recording.'**
   String get freeCapBody;
 
   /// Product name of the paid plan; keep the brand name
@@ -27020,6 +26996,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Transcribes your waiting recordings'**
   String get freeCapProWaiting;
+
+  /// Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still recording'**
+  String get planChoiceRowTitle;
+
+  /// Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose how to keep transcribing'**
+  String get planChoiceRowSubtitle;
 
   /// Subtitle of the 'Transcribe on this phone' option at the cap; the choice is permanent until switched back
   ///

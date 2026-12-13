@@ -1,6 +1,12 @@
 # Shared Gateway batch cohort ramp
 
-Lead owns merges, deployments and ramp decisions. The checked-in production binding holds stage E at 5% authoritative including sync/backfill, plus private cohort members, with stage E's existing budgets. Stage D (5%) was held clean for 3 hours 2 minutes on 2026-10-16, 02:45→05:47Z: queue depth 0, five replicas with 0 restarts, five T4 nodes, and `upstream_error` about 1%. For an E regression, roll back to complete D with the previous budgets.
+Lead owns merges, deployments and ramp decisions. The checked-in production binding is stage F. It disables the legacy sync final pass on pusher, backend, backend-sync and backend-sync-backfill. The transcription shadow stays disabled. The 5% cohort, authority setting and budgets remain configured.
+
+The separate batch pipeline has its own `BATCH_FINAL_PASS_ENABLED` gate. Before retiring capacity, verify both gates on every serving revision, drain old instances and confirm zero inference requests, queued work and in-flight work with telemetry present. To restore legacy sync, first verify capacity and routing, then revert the sync change on all four hosts while keeping the shadow disabled.
+
+## Historical ramp
+
+Stage D (5%) was held clean for 3 hours 2 minutes on 2026-10-16, 02:45→05:47Z: queue depth 0, five replicas with 0 restarts, five T4 nodes, and `upstream_error` about 1%. For an E regression, roll back to complete D with the previous budgets.
 David's 2026-10-16 decision is to keep a 5% live quality sample: per-~8-second-clip pyannote runs at RTF 0.308 cost about $100/day at 15%, with $700–900/day estimated at 100%, and miss the cost goal.
 This per-clip path will be superseded by whole-unit diarization in the batch pipeline.
 Deployment and further long-audio qualification remain lead-owned.
@@ -21,9 +27,9 @@ All stages retain these values on backend, backend-sync, backend-sync-backfill a
 HOSTED_DIARIZATION_API_URL=http://172.16.160.20/diarizer-batch
 TRANSCRIPTION_FINAL_PASS_DIARIZER=pyannote_shadow
 TRANSCRIPTION_FINAL_PASS_BACKEND=pyannote
-TRANSCRIPTION_SHADOW_ENABLED=true
-TRANSCRIPTION_SHADOW_KILL_SWITCH=false
 ```
+
+Stages A–E set `TRANSCRIPTION_SHADOW_ENABLED=true` and `TRANSCRIPTION_SHADOW_KILL_SWITCH=false`. Stage F reverses both and clears the shadow allowlist.
 
 Combine those constants with the following exact values (all strings):
 
@@ -33,11 +39,11 @@ Combine those constants with the following exact values (all strings):
 | B David authoritative including sync | 0 | 0 | true | true | 1 | 10 | 1,000 | — |
 | C 1% authoritative + David | 1 | 1 | true | true | 80 | 10 | 1,000 | — |
 | D 5% authoritative + David | 5 | 5 | true | true | 400 | 50 | 5,000 | 2026-10-16 02:45→05:47Z (3h 2m): queue 0; 5 replicas, 0 restarts; 5 T4 nodes; `upstream_error` ~1% |
-| E 5% quality sample + David | 5 | 5 | true | true | 1,200 | 150 | 15,000 | Current hold; stage E budgets retained |
+| E 5% quality sample + David | 5 | 5 | true | true | 1,200 | 150 | 15,000 | Historical quality sample |
+| F Shadow and legacy sync off | 5 | 0 | true | false | 1,200 | 150 | 15,000 | Checked-in configuration |
 
-Column names abbreviate the `TRANSCRIPTION_` prefix. Edit only the single
-`<<: &batch_cohort {...}` line in `deploy/runtime_env/prod.overlay.yaml`; the three
-Cloud Run hosts inherit that exact mapping. Recompose with
+Column names abbreviate the `TRANSCRIPTION_` prefix. Update pusher and all three Cloud Run bindings in
+`deploy/runtime_env/prod.overlay.yaml` together. Recompose with
 `backend/.venv/bin/python backend/deploy/compose_runtime_env.py`, copy the selected
 stage's literal values to pusher's prod chart env, and run preflight. The co-host
 gate accepts only a complete reviewed stage; mixed percentages or scope drift fail.
@@ -53,8 +59,7 @@ Complete B is the broader David-only rollback: both percentages 0, daily shadow
 budget 1 h, with sync caps 10/1,000 and authoritative=true/sync=true. Complete A
 additionally sets authoritative=false and sync=false.
 
-The checked-in production configuration is E (5%). The preceding D hold met the
-three-hour minimum with the readout above. An empty series is not a passing gate.
+The D hold met the three-hour minimum with the readout above. An empty series is not a passing gate.
 Lead records sample counts, baseline, p95 values and the acceptance decision for
 each stage before advancing.
 
@@ -129,10 +134,10 @@ capacity projections, not a burst-capacity or p95 latency bound.
 The daily cap is already configurable through `TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS`
 and reserved atomically in shared Redis across shadow workers before provider work. It
 charges **all** selected stored audio, even single-speaker triage skips. At the
-planning load of 6,300 audio-h/day, C selects ~63 h and both D and the current E hold select ~315 h;
+planning load of 6,300 audio-h/day, C selects ~63 h and both D and E select ~315 h;
 the prior 15% scenario selected ~945 h; 80/400/1,200 h provide headroom. At that prior
 scenario, ~426 multi-speaker audio-h/day × measured T4 RTF 0.042 is about **17.9 GPU-h/day**;
-the current 5% hold is about **6 GPU-h/day**. At the same ~45% multi-speaker share,
+the historical 5% hold is about **6 GPU-h/day**. At the same ~45% multi-speaker share,
 spending the entire 1,200 h cap is about **22.7 GPU-h/day**. These are planning
 assumptions, not a T4 load-test receipt.
 Bursts, extra ASR work and retries still require queue/latency gates.
@@ -179,7 +184,7 @@ per host; a reliable Cloud Run shadow ramp still needs durable dispatch as descr
 in the shadow runbook. Sync/backfill executes in its existing Cloud Task pipeline;
 it does not depend on that process-local shadow task.
 
-## Cohort deploy order and rollback
+## Historical A–E deploy order and rollback
 
 1. Lead qualifies isolated batch digest, T4 pool, shared Gateway programmed route,
    health and synthetic PCM probes from GKE and Cloud Run per the Gateway runbook.

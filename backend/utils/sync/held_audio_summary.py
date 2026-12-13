@@ -1,17 +1,39 @@
 """Held-audio totals for clients. The dispatch flag off reads nothing and adds no field."""
 
 from datetime import datetime, timezone
+import hashlib
+import logging
 from typing import Any
 
+from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 
+from config.policy.kill_switches import kill_switch
 from config.stt_cap_dispatch import any_execution_admission_enabled as enabled, execution_admission_enabled
+from database import batch_pipeline_admission_view as batch_view
+from database import redis_db
 from models.users import HeldAudioRecording, HeldAudioSummary
+from utils.observability.fallback import record_fallback
 from utils.stt_cap_dispatch import funded_allowance
 from utils.sync.cap_hold import holds, whole_seconds, ensure_summary, remaining_seconds
+from utils.sync.stage import InvalidSyncStage, current_stage
+
+logger = logging.getLogger(__name__)
 
 # Newest-first page. The exact total lives on the summary doc, not this page.
 LIST_LIMIT = 20
+
+# Batch units parked behind the monthly allowance (``allowance_held``) are a second store of held
+# audio. The app's waiting row reads this summary, so an owner at the plan limit sees them too.
+BATCH_HELD_SWITCH = 'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED'
+BATCH_HELD_EXHAUSTED = 'plan_allowance_exhausted'
+# One bounded page per owner, remembered so app opens do not repeat it.
+BATCH_HELD_UNIT_LIMIT = 100
+# Units this close are one stretch of recording in the waiting rows.
+BATCH_HELD_GAP_SECONDS = 30 * 60
+BATCH_HELD_MAX_GAP_SECONDS = 4 * 3600
+BATCH_HELD_READ_SECONDS = 0.8
+BATCH_HELD_CACHE_SECONDS = 900
 
 
 def next_utc_month_start(now: datetime | None = None) -> int:
@@ -122,3 +144,114 @@ def attach_subscription_held_audio(response: Any, uid: str, allowance: Any, subs
     if not enabled(uid):
         return
     response.held_audio = client_held_audio(uid, allowance=allowance, subscription=subscription)
+
+
+def _positive(value: Any) -> float | None:
+    """The value as a float when it is a real number above zero, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    return float(value)
+
+
+def batch_held_totals(units: list[dict], held_count: int) -> dict:
+    """Stretches of recording from a page of held units: ``{seconds, count, recordings}``.
+
+    A unit is a short piece of speech (about half a minute), and a day of recording parks hundreds
+    of them, so one row per unit would bury Home. Units closer than ``BATCH_HELD_GAP_SECONDS`` are
+    one stretch. The page is bounded and unordered, so a long backlog is sampled: the gap widens
+    with the share not seen (up to ``BATCH_HELD_MAX_GAP_SECONDS``, so a night always splits), and
+    every duration is scaled to the controller's exact unit count.
+    """
+    spans = []
+    for unit in units:
+        start, seconds = _positive(unit.get('capture_at')), _positive(unit.get('duration_seconds'))
+        if start is not None and seconds is not None:
+            spans.append((start, seconds))
+    if not spans:
+        return {'seconds': 0, 'count': 0, 'recordings': []}
+    spans.sort()
+    scale = max(1.0, held_count / len(spans))
+    gap = min(BATCH_HELD_GAP_SECONDS * scale, BATCH_HELD_MAX_GAP_SECONDS)
+    stretches: list[list[float]] = []  # [started_at, ends_at, seconds seen]
+    for start, seconds in spans:
+        if stretches and start - stretches[-1][1] <= gap:
+            stretches[-1][1] = max(stretches[-1][1], start + seconds)
+            stretches[-1][2] += seconds
+        else:
+            stretches.append([start, start + seconds, seconds])
+    sized = [(int(start), whole_seconds(seen * scale)) for start, _, seen in stretches]
+    rows = [
+        {'id': f'held-{start}', 'started_at': start, 'seconds': seconds}
+        for start, seconds in sorted(sized, reverse=True)
+        if seconds > 0
+    ]
+    total = sum(seconds for _, seconds in spans) * scale
+    return {'seconds': whole_seconds(total), 'count': len(rows), 'recordings': rows[:LIST_LIMIT]}
+
+
+def _read_batch_held(uid: str) -> dict:
+    stage = current_stage()
+    if stage not in {'prod', 'dev'}:
+        return {'seconds': 0, 'count': 0, 'recordings': []}
+    # Like the conversation admission view: the batch store's dependencies load only for an owner at the limit.
+    from database.batch_pipeline_store import FirestoreStore
+
+    store = FirestoreStore(f'batch_pipeline_{stage}')
+    owner_key = hashlib.sha256(uid.encode()).hexdigest()
+    held_count = batch_view.read_held_unit_count(store, owner_key, timeout=BATCH_HELD_READ_SECONDS)
+    if held_count <= 0:
+        return {'seconds': 0, 'count': 0, 'recordings': []}
+    units = batch_view.read_held_units(store, uid, limit=BATCH_HELD_UNIT_LIMIT, timeout=BATCH_HELD_READ_SECONDS)
+    return batch_held_totals(units, held_count)
+
+
+def batch_held_audio(uid: str, allowance: Any) -> dict | None:
+    """Held batch audio for an owner at the plan's monthly limit, else None. Never raises.
+
+    Read only while the limit holds the account: a managed allowance (minutes left, or a paid plan
+    releasing its backlog) reads nothing and shows no waiting row.
+    """
+    if not kill_switch(BATCH_HELD_SWITCH, log=False):
+        return None
+    if getattr(allowance, 'managed', True) or getattr(allowance, 'reason', None) != BATCH_HELD_EXHAUSTED:
+        return None
+    key = f'batch_held_audio_summary:{uid}'
+    cached = redis_db.get_generic_cache(key)
+    if isinstance(cached, dict) and isinstance(cached.get('recordings'), list):
+        totals = cached
+    else:
+        try:
+            totals = _read_batch_held(uid)
+        except (GoogleAPICallError, InvalidSyncStage):
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_held_audio_summary',
+                to_mode='omitted',
+                reason='unavailable',
+                outcome='degraded',
+                log=logger,
+            )
+            return None
+        redis_db.set_generic_cache(key, totals, BATCH_HELD_CACHE_SECONDS)
+    return totals if whole_seconds(totals.get('seconds')) > 0 and totals['recordings'] else None
+
+
+def attach_batch_held_audio(response: Any, uid: str, allowance: Any, subscription: Any = None) -> None:
+    """Add allowance-held batch audio to ``held_audio``, creating the summary when there is none.
+
+    Called after the funded-backlog snapshot: units parked behind the plan limit are not backlog work.
+    """
+    totals = batch_held_audio(uid, allowance)
+    if totals is None:
+        return
+    current = response.held_audio
+    recordings = [*(current.recordings if current else []), *_recordings(totals['recordings'])]
+    recordings.sort(key=lambda row: row.started_at, reverse=True)
+    response.held_audio = HeldAudioSummary(
+        seconds=(current.seconds if current else 0) + whole_seconds(totals['seconds']),
+        reset_at=current.reset_at if current else plan_reset_at(subscription),
+        retain_live=current.retain_live if current else False,
+        state=current.state if current else 'paused',
+        count=(current.count if current else 0) + int(totals['count']),
+        recordings=recordings[:LIST_LIMIT],
+    )

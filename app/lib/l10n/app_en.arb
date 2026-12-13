@@ -5413,10 +5413,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium mins + unlimited on-device",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minutes",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7160,10 +7156,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minutes a month. Choose On Device for unlimited free transcription.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "View Usage",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7270,10 +7262,6 @@
     "batteryDrainSignificantly": "Battery drain will increase significantly.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minutes a month. Choose On Device for unlimited free transcription. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Audio is processed locally. Works offline, more private, but uses more battery.",
     "@audioProcessedLocally": {
@@ -18773,16 +18761,7 @@
             }
         }
     },
-    "freeCapTitle": "You've used this month's {minutes} minutes",
-    "@freeCapTitle": {
-        "description": "Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes",
-        "placeholders": {
-            "minutes": {
-                "type": "int"
-            }
-        }
-    },
-    "freeCapBody": "Omi is still recording. Choose how to keep transcribing.",
+    "freeCapBody": "Omi is still recording.",
     "@freeCapBody": {
         "description": "Body of the free-plan cap sheet"
     },
@@ -18801,6 +18780,14 @@
     "freeCapProWaiting": "Transcribes your waiting recordings",
     "@freeCapProWaiting": {
         "description": "Omi Pro benefit: recordings held at the cap get transcribed"
+    },
+    "planChoiceRowTitle": "Omi is still recording",
+    "@planChoiceRowTitle": {
+        "description": "Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop."
+    },
+    "planChoiceRowSubtitle": "Choose how to keep transcribing",
+    "@planChoiceRowSubtitle": {
+        "description": "Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop."
     },
     "freeCapPhoneSubtitle": "Free. Stays on until you switch back.",
     "@freeCapPhoneSubtitle": {

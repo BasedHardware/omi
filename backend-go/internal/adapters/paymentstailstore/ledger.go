@@ -35,6 +35,9 @@ func (s *Store) Begin(ctx context.Context, c apix.Call, key string, monthly bool
 		if len(r.Result) > 0 {
 			return nil
 		}
+		if monthly && s.Redis == nil {
+			return errors.New("paymentstail: missing lock service")
+		}
 		now := s.Clock.Now()
 		if found && field[time.Time](old, "until").After(now) {
 			return busy()
@@ -43,9 +46,6 @@ func (s *Store) Begin(ctx context.Context, c apix.Call, key string, monthly bool
 	})
 	if err != nil || !monthly || len(r.Result) > 0 {
 		return r, err
-	}
-	if s.Redis == nil {
-		return r, errors.New("paymentstail: missing lock service")
 	}
 	r.Monthly = true
 	locked, e := s.Redis.SetNX(ctx, lockKey(c), r.Token, lease)
