@@ -1,8 +1,8 @@
 # Pre-registration: a push on every silent day of an owner's first week (`first-week-daily-silence-push`)
 
-**Status: switch on, enrollment by rule.** `FIRST_WEEK_SILENCE_PUSH_MODE` is `on` in prod after
-Nik's go on the 50/50 split; the Omi flag store rule `first-week-daily-silence-push` decides who is
-enrolled (absent, inactive or 0% enrolls nobody and sends nothing). Dry run read 2026-12-13: 289
+**Status: mode on, nobody enrolled.** `FIRST_WEEK_SILENCE_PUSH_MODE` is `on` in prod since
+2026-12-14. Nobody is enrolled until the Omi flag store rule `first-week-daily-silence-push` is set,
+which waits for Nik's go on the 50/50 split; until then nothing is sent. Dry run read 2026-12-13: 289
 distinct due accounts that day, 147 control and 142 test. Asked for by Nik on 2026-12-12: today a silent owner gets one push, after 24 to 72 hours of
 silence, at most once per 7 days, and nothing after; in the first week he wants a push on every day we
 received no conversation, to build the habit, run as an experiment in PostHog.
