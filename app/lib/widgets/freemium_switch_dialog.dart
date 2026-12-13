@@ -156,14 +156,12 @@ class FreemiumSwitchHandler {
 
   /// The free-cap sheet and what its choice opens, for the at-cap prompt and a held recording's Upgrade.
   static Future<void> _showFreeCapSheet(BuildContext context, UsageProvider usage, {required String source}) async {
-    final limit = usage.subscription?.transcriptionSecondsLimit ?? 0;
     PaywallPacing.markShown();
     PlatformManager.instance.analytics
         .paywallOpened(source, currentPlan: usage.subscription?.subscription.plan.wireName ?? 'unknown');
     // The offer under Upgrade comes from the same prices the paywall it opens reads.
     loadFreeCapPrices(usage);
-    final choice = await showFreeCapSheet(context,
-        capMinutes: (limit / 60).round(), subscription: usage.subscription, usage: usage);
+    final choice = await showFreeCapSheet(context, subscription: usage.subscription, usage: usage);
     const TypedEvents().emit(FreeCapSheetChoice(
       choice: switch (choice) {
         FreeCapChoice.upgrade => FreeCapSheetChoiceChoice.upgrade,

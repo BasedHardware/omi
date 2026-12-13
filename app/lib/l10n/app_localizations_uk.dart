@@ -4580,9 +4580,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Конкретний доступ до даних не налаштовано.';
 
   @override
-  String get basicPlanDescription => '300 преміум хвилин + необмежено на пристрої';
-
-  @override
   String get minutes => 'хвилин';
 
   @override
@@ -5854,10 +5851,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get cloudProvider => 'Хмарний провайдер';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 преміум-хвилин на місяць. Виберіть «На пристрої» для необмеженої безкоштовної транскрипції.';
-
-  @override
   String get viewUsage => 'Переглянути використання';
 
   @override
@@ -5933,10 +5926,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Розряд батареї значно збільшиться.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 преміум-хвилин на місяць. Виберіть «На пристрої» для необмеженої безкоштовної транскрипції. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10194,6 +10183,17 @@ class AppLocalizationsUk extends AppLocalizations {
       locale: localeName,
       other: 'Завдань: $count',
       one: '1 завдання',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Незавершені завдання: $count',
+      one: 'У вас 1 незавершене завдання',
     );
     return '$_temp0';
   }
@@ -15360,12 +15360,7 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Ви використали $minutes хвилин цього місяця';
-  }
-
-  @override
-  String get freeCapBody => 'Omi продовжує запис. Виберіть, як продовжити транскрибування.';
+  String get freeCapBody => 'Omi продовжує запис.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15378,6 +15373,9 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Транскрибує ваші записи в очікуванні';
+
+  @override
+  String get planChoiceRowTitle => 'Omi продовжує запис';
 
   @override
   String get planChoiceRowSubtitle => 'Виберіть, як продовжити транскрибування';
@@ -17363,4 +17361,111 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Ці записи наразі недоступні для хмарної транскрипції. Будь ласка, спробуйте пізніше.';
+
+  @override
+  String get checkingRecording => 'Перевірка запису…';
+
+  @override
+  String get noFailedRecordings => 'Немає невдалих записів';
+
+  @override
+  String get reprocessShort => 'Обробити повторно';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count джерел',
+      one: '1 джерело',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Проєкти';
+
+  @override
+  String get taskProjectUnknown => 'Проєкт недоступний';
+
+  @override
+  String get taskProjectNew => 'Новий проєкт';
+
+  @override
+  String get taskProjectRename => 'Перейменувати проєкт';
+
+  @override
+  String get taskProjectArchive => 'Архівувати проєкт';
+
+  @override
+  String get taskProjectRestore => 'Відновити проєкт';
+
+  @override
+  String get taskProjectAnchor => 'Виберіть непризначене завдання, щоб почати цей проєкт.';
+
+  @override
+  String get taskProjectName => 'Назва проєкту';
+
+  @override
+  String get taskProjectMove => 'Перемістити до проєкту';
+
+  @override
+  String get taskProjectError => 'Не вдалося оновити проєкт. Спробуйте ще раз.';
+
+  @override
+  String get taskProjectLoadError => 'Не вдалося завантажити проєкти.';
+
+  @override
+  String get taskProjectPartial =>
+      'Деякі завдання не вдалося перемістити. Переконайтеся, що проєкт і завдання мають спільну ціль.';
+
+  @override
+  String get taskProjectArchived => 'Архівовано';
+
+  @override
+  String get taskProjectMismatch => 'Виберіть відкритий проєкт із такою самою ціллю.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Додано до $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed => 'Не вдалося створити новий проєкт. Можливо, це завдання вже має проєкт.';
+
+  @override
+  String get projectCreateAction => 'Створити проєкт';
+
+  @override
+  String get projectFirstTask => 'Перше завдання';
+
+  @override
+  String get projectChooseTask => 'Вибрати наявне завдання';
+
+  @override
+  String get projectNoProjects => 'Проєктів ще немає';
+
+  @override
+  String get projectEmptyHint => 'Групуйте пов\'язані завдання в проєкті, щоб тримати їх разом.';
+
+  @override
+  String get projectAlreadyExists => 'Проєкт з такою назвою вже існує.';
+
+  @override
+  String get projectArchivedHint => 'Відновіть цей проєкт перед додаванням завдань.';
+
+  @override
+  String get projectSavedTaskRetry => 'Завдання збережено. Спробуйте ще раз, щоб завершити створення проєкту.';
+
+  @override
+  String get projectUseTask => 'Використати це завдання';
+
+  @override
+  String get projectChooseTitle => 'Вибрати завдання';
+
+  @override
+  String get projectCreatedFeedback => 'Проєкт створено';
+
+  @override
+  String get taskProjectPickerTitle => 'Проєкт';
 }

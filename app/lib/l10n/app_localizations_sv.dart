@@ -4578,9 +4578,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Ingen specifik dataåtkomst konfigurerad.';
 
   @override
-  String get basicPlanDescription => '300 premium-minuter + obegränsat på enheten';
-
-  @override
   String get minutes => 'minuter';
 
   @override
@@ -5849,9 +5846,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get cloudProvider => 'Molnleverantör';
 
   @override
-  String get premiumMinutesInfo => '300 premiumminuter i månaden. Välj På enhet för obegränsad gratis transkription.';
-
-  @override
   String get viewUsage => 'Visa användning';
 
   @override
@@ -5927,9 +5921,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Batteritömningen kommer att öka avsevärt.';
-
-  @override
-  String get premiumMinutesMonth => '300 premiumminuter i månaden. Välj På enhet för obegränsad gratis transkription. ';
 
   @override
   String get audioProcessedLocally => 'Ljud behandlas lokalt. Fungerar offline, mer privat, men använder mer batteri.';
@@ -10176,6 +10167,17 @@ class AppLocalizationsSv extends AppLocalizations {
       locale: localeName,
       other: '$count uppgifter',
       one: '1 uppgift',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Du har $count oavslutade uppgifter',
+      one: 'Du har 1 oavslutad uppgift',
     );
     return '$_temp0';
   }
@@ -15339,12 +15341,7 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Du har använt månadens $minutes minuter';
-  }
-
-  @override
-  String get freeCapBody => 'Omi spelar fortfarande in. Välj hur du vill fortsätta transkribera.';
+  String get freeCapBody => 'Omi spelar fortfarande in.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15357,6 +15354,9 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transkriberar dina väntande inspelningar';
+
+  @override
+  String get planChoiceRowTitle => 'Omi spelar fortfarande in';
 
   @override
   String get planChoiceRowSubtitle => 'Välj hur du vill fortsätta transkribera';
@@ -17337,4 +17337,112 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'Dessa inspelningar är inte tillgängliga för transkription i molnet just nu. Försök igen senare.';
+
+  @override
+  String get checkingRecording => 'Kontrollerar inspelning…';
+
+  @override
+  String get noFailedRecordings => 'Inga misslyckade inspelningar';
+
+  @override
+  String get reprocessShort => 'Bearbeta igen';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count källor',
+      one: '1 källa',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Projekt';
+
+  @override
+  String get taskProjectUnknown => 'Projektet är inte tillgängligt';
+
+  @override
+  String get taskProjectNew => 'Nytt projekt';
+
+  @override
+  String get taskProjectRename => 'Byt namn på projekt';
+
+  @override
+  String get taskProjectArchive => 'Arkivera projekt';
+
+  @override
+  String get taskProjectRestore => 'Återställ projekt';
+
+  @override
+  String get taskProjectAnchor => 'Välj en otilldelad uppgift för att starta det här projektet.';
+
+  @override
+  String get taskProjectName => 'Projektnamn';
+
+  @override
+  String get taskProjectMove => 'Flytta till projekt';
+
+  @override
+  String get taskProjectError => 'Det gick inte att uppdatera projektet. Försök igen.';
+
+  @override
+  String get taskProjectLoadError => 'Det gick inte att läsa in projekten.';
+
+  @override
+  String get taskProjectPartial =>
+      'Vissa uppgifter kunde inte flyttas. Kontrollera att projektet och uppgifterna har samma mål.';
+
+  @override
+  String get taskProjectArchived => 'Arkiverat';
+
+  @override
+  String get taskProjectMismatch => 'Välj ett öppet projekt med samma mål.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Lades till i $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Det gick inte att skapa ett nytt projekt. Den här uppgiften kan redan ha ett projekt.';
+
+  @override
+  String get projectCreateAction => 'Skapa projekt';
+
+  @override
+  String get projectFirstTask => 'Första uppgiften';
+
+  @override
+  String get projectChooseTask => 'Välj en befintlig uppgift';
+
+  @override
+  String get projectNoProjects => 'Inga projekt än';
+
+  @override
+  String get projectEmptyHint => 'Gruppera relaterade uppgifter i ett projekt så att de hålls ihop.';
+
+  @override
+  String get projectAlreadyExists => 'Det finns redan ett projekt med det här namnet.';
+
+  @override
+  String get projectArchivedHint => 'Återställ det här projektet innan du lägger till uppgifter.';
+
+  @override
+  String get projectSavedTaskRetry => 'Uppgiften har sparats. Försök igen för att slutföra skapandet av projektet.';
+
+  @override
+  String get projectUseTask => 'Använd den här uppgiften';
+
+  @override
+  String get projectChooseTitle => 'Välj en uppgift';
+
+  @override
+  String get projectCreatedFeedback => 'Projektet har skapats';
+
+  @override
+  String get taskProjectPickerTitle => 'Projekt';
 }

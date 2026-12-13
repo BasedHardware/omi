@@ -5273,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 پریمیم منٹ + آن ڈیوائس پر لامحدود",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "منٹ",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7020,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "ہر مہینے 300 پریمیم منٹ۔ لامحدود مفت ٹرانسکرپشن کے لیے \"آلے پر\" منتخب کریں۔",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "استعمال دیکھیں",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7130,10 +7122,6 @@
     "batteryDrainSignificantly": "بیٹری کی ڈرین میں نمایاں اضافہ ہوگا۔",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "ہر مہینے 300 پریمیم منٹ۔ لامحدود مفت ٹرانسکرپشن کے لیے \"آلے پر\" منتخب کریں۔ ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "آڈیو مقامی طور پر پروسیس کیا جاتا ہے۔ آف لائن کام کرتا ہے، زیادہ نجی، لیکن زیادہ بیٹری استعمال کرتا ہے۔",
     "@audioProcessedLocally": {
@@ -10595,6 +10583,7 @@
     "noPeopleYet": "ابھی کوئی شخص نہیں",
     "deleteTasksTitle": "{count, plural, =1{1 کام حذف کریں؟} other{{count} کام حذف کریں؟}}",
     "tasksCountLabel": "{count, plural, =1{1 کام} other{{count} کام}}",
+    "homeUnresolvedTasks": "{count, plural, =1{آپ کا 1 کام نامکمل ہے} other{آپ کے {count} کام نامکمل ہیں}}",
     "sharedTasksAdded": "{count, plural, =1{آپ کی فہرست میں 1 کام شامل کیا گیا} other{آپ کی فہرست میں {count} کام شامل کیے گئے}}",
     "sharedTasksAddButton": "{count, plural, =1{1 کام شامل کریں} other{{count} کام شامل کریں}}",
     "sharedTasksTitle": "{name} نے {count, plural, =1{1 کام شیئر کیا} other{{count} کام شیئر کیے}}",
@@ -12109,12 +12098,12 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} مفت منٹ} other{{limit} مفت منٹ}} استعمال ہو چکے",
     "freeMinutesResets": "{date} کو ری سیٹ",
-    "freeCapTitle": "آپ نے اس مہینے کے {minutes} منٹ استعمال کر لیے ہیں",
-    "freeCapBody": "Omi اب بھی ریکارڈ کر رہا ہے۔ منتخب کریں کہ ٹرانسکرپشن کیسے جاری رکھیں۔",
+    "freeCapBody": "Omi اب بھی ریکارڈ کر رہا ہے۔",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "لامحدود کلاؤڈ ٹرانسکرپشن",
     "freeCapProAccuracy": "بہترین درستگی",
     "freeCapProWaiting": "آپ کی منتظر ریکارڈنگز ٹرانسکرائب کرتا ہے",
+    "planChoiceRowTitle": "Omi اب بھی ریکارڈ کر رہا ہے",
     "planChoiceRowSubtitle": "منتخب کریں کہ ٹرانسکرپشن کیسے جاری رکھیں",
     "freeCapPhoneSubtitle": "مفت۔ واپس تبدیل کرنے تک آن رہتا ہے۔",
     "transcribingOnThisPhone": "اس فون پر ٹرانسکرائب ہو رہا ہے",
@@ -12666,5 +12655,37 @@
     "syncPhoneReviewBody": "کیا اس فون سے {duration} ریکارڈنگز ٹرانسکرپشن کے لیے Omi کو بھیجیں؟ اس میں کلاؤڈ منٹ استعمال ہوں گے۔",
     "syncSendToCloud": "کلاؤڈ پر بھیجیں",
     "syncKeepOnPhone": "فون پر رکھیں",
-    "syncPhoneReviewFailed": "ان ریکارڈنگز کے لیے کلاؤڈ ٹرانسکرپشن اس وقت دستیاب نہیں ہے۔ براہ کرم بعد میں دوبارہ کوشش کریں۔"
+    "syncPhoneReviewFailed": "ان ریکارڈنگز کے لیے کلاؤڈ ٹرانسکرپشن اس وقت دستیاب نہیں ہے۔ براہ کرم بعد میں دوبارہ کوشش کریں۔",
+    "checkingRecording": "ریکارڈنگ کی جانچ ہو رہی ہے…",
+    "noFailedRecordings": "کوئی ناکام ریکارڈنگ نہیں",
+    "reprocessShort": "دوبارہ پروسیس کریں",
+    "chatSourcesCount": "{count, plural, =1{1 ذریعہ} other{{count} ذرائع}}",
+    "taskProjects": "پروجیکٹس",
+    "taskProjectUnknown": "پروجیکٹ دستیاب نہیں",
+    "taskProjectNew": "نیا پروجیکٹ",
+    "taskProjectRename": "پروجیکٹ کا نام تبدیل کریں",
+    "taskProjectArchive": "پروجیکٹ آرکائیو کریں",
+    "taskProjectRestore": "پروجیکٹ بحال کریں",
+    "taskProjectAnchor": "یہ پروجیکٹ شروع کرنے کے لیے کوئی غیر مختص ٹاسک منتخب کریں۔",
+    "taskProjectName": "پروجیکٹ کا نام",
+    "taskProjectMove": "پروجیکٹ میں منتقل کریں",
+    "taskProjectError": "پروجیکٹ اپڈیٹ نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+    "taskProjectLoadError": "پروجیکٹس لوڈ نہیں ہو سکیں۔",
+    "taskProjectPartial": "کچھ ٹاسک منتقل نہیں ہو سکے۔ چیک کریں کہ پروجیکٹ اور ٹاسک کا ہدف ایک ہی ہو۔",
+    "taskProjectArchived": "آرکائیو شدہ",
+    "taskProjectMismatch": "ایک ہی ہدف والا کھلا پروجیکٹ منتخب کریں۔",
+    "taskProjectAuto": "{name} میں شامل کر دیا گیا",
+    "taskProjectCreateFailed": "نیا پروجیکٹ نہیں بن سکا۔ ممکن ہے اس ٹاسک کا پہلے سے کوئی پروجیکٹ موجود ہو۔",
+    "projectCreateAction": "پروجیکٹ بنائیں",
+    "projectFirstTask": "پہلا کام",
+    "projectChooseTask": "موجودہ کام منتخب کریں",
+    "projectNoProjects": "ابھی کوئی پروجیکٹ نہیں ہے",
+    "projectEmptyHint": "متعلقہ کاموں کو ایک پروجیکٹ میں گروپ کریں تاکہ وہ ایک ساتھ رہیں۔",
+    "projectAlreadyExists": "اس نام کا ایک پروجیکٹ پہلے سے موجود ہے۔",
+    "projectArchivedHint": "کام شامل کرنے سے پہلے اس پروجیکٹ کو بحال کریں۔",
+    "projectSavedTaskRetry": "کام محفوظ ہو گیا۔ پروجیکٹ بنانا مکمل کرنے کے لیے دوبارہ کوشش کریں۔",
+    "projectUseTask": "اس کام کا استعمال کریں",
+    "projectChooseTitle": "کام منتخب کریں",
+    "projectCreatedFeedback": "پروجیکٹ بنا دیا گیا",
+    "taskProjectPickerTitle": "پروجیکٹ"
 }

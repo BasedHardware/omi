@@ -2029,7 +2029,8 @@
    "purpose": "ops",
    "reader": [
     "contracts/analytics/consumers/device-link-build-health.hogql",
-    "contracts/analytics/consumers/capture-stall-prevalence.hogql"
+    "contracts/analytics/consumers/capture-stall-prevalence.hogql",
+    "contracts/analytics/consumers/home-discovery-wear.hogql"
    ],
    "waiver": {
     "by": "David Zhang",
@@ -3755,6 +3756,76 @@
    ],
    "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
   },
+   "Home Mac Card Shown": {
+    "est_events_per_day": 700,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Mac Card Tapped": {
+    "est_events_per_day": 100,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Mac Card Dismissed": {
+    "est_events_per_day": 150,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Tasks Card Shown": {
+    "est_events_per_day": 700,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Tasks Card Tapped": {
+    "est_events_per_day": 180,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Home Tasks Card Dismissed": {
+    "est_events_per_day": 120,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
+   "Settings Get Mac Tapped": {
+    "est_events_per_day": 60,
+    "identified": true,
+    "purpose": "product",
+    "reader": [
+     "contracts/analytics/consumers/home-discovery-prompts.sql"
+    ],
+    "note": "Mobile discovery prompt event. Pre-launch estimate based on existing Home agent card traffic.",
+    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
+   },
   "Home Sample Conversation Shown": {
    "est_events_per_day": 160,
    "identified": true,

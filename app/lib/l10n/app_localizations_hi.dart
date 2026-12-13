@@ -4551,9 +4551,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'कोई विशिष्ट डेटा एक्सेस कॉन्फ़िगर नहीं किया गया।';
 
   @override
-  String get basicPlanDescription => '300 प्रीमियम मिनट + डिवाइस पर असीमित';
-
-  @override
   String get minutes => 'मिनट';
 
   @override
@@ -5823,10 +5820,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get cloudProvider => 'क्लाउड प्रदाता';
 
   @override
-  String get premiumMinutesInfo =>
-      'हर महीने 300 प्रीमियम मिनट। असीमित मुफ़्त ट्रांसक्रिप्शन के लिए \"ऑन-डिवाइस\" चुनें।';
-
-  @override
   String get viewUsage => 'उपयोग देखें';
 
   @override
@@ -5903,10 +5896,6 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'बैटरी की खपत काफी बढ़ जाएगी।';
-
-  @override
-  String get premiumMinutesMonth =>
-      'हर महीने 300 प्रीमियम मिनट। असीमित मुफ़्त ट्रांसक्रिप्शन के लिए \"ऑन-डिवाइस\" चुनें। ';
 
   @override
   String get audioProcessedLocally =>
@@ -10154,6 +10143,17 @@ class AppLocalizationsHi extends AppLocalizations {
       locale: localeName,
       other: '$count कार्य',
       one: '1 कार्य',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'आपके $count काम अधूरे हैं',
+      one: 'आपका 1 काम अधूरा है',
     );
     return '$_temp0';
   }
@@ -15311,12 +15311,7 @@ class AppLocalizationsHi extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'आपने इस महीने के $minutes मिनट इस्तेमाल कर लिए हैं';
-  }
-
-  @override
-  String get freeCapBody => 'Omi अभी भी रिकॉर्ड कर रहा है। चुनें कि ट्रांसक्रिप्शन कैसे जारी रखें।';
+  String get freeCapBody => 'Omi अभी भी रिकॉर्ड कर रहा है।';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15329,6 +15324,9 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'आपकी प्रतीक्षारत रिकॉर्डिंग ट्रांसक्राइब करता है';
+
+  @override
+  String get planChoiceRowTitle => 'Omi अभी भी रिकॉर्ड कर रहा है';
 
   @override
   String get planChoiceRowSubtitle => 'चुनें कि ट्रांसक्रिप्शन कैसे जारी रखें';
@@ -17305,4 +17303,112 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get syncPhoneReviewFailed =>
       'ये रिकॉर्डिंग अभी क्लाउड ट्रांसक्रिप्शन के लिए उपलब्ध नहीं हैं। कृपया बाद में पुनः प्रयास करें।';
+
+  @override
+  String get checkingRecording => 'रिकॉर्डिंग की जाँच हो रही है…';
+
+  @override
+  String get noFailedRecordings => 'कोई विफल रिकॉर्डिंग नहीं';
+
+  @override
+  String get reprocessShort => 'पुनः संसाधित करें';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count स्रोत',
+      one: '1 स्रोत',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'प्रोजेक्ट';
+
+  @override
+  String get taskProjectUnknown => 'प्रोजेक्ट उपलब्ध नहीं है';
+
+  @override
+  String get taskProjectNew => 'नया प्रोजेक्ट';
+
+  @override
+  String get taskProjectRename => 'प्रोजेक्ट का नाम बदलें';
+
+  @override
+  String get taskProjectArchive => 'प्रोजेक्ट आर्काइव करें';
+
+  @override
+  String get taskProjectRestore => 'प्रोजेक्ट पुनर्स्थापित करें';
+
+  @override
+  String get taskProjectAnchor => 'इस प्रोजेक्ट को शुरू करने के लिए कोई बिना असाइन किया गया कार्य चुनें।';
+
+  @override
+  String get taskProjectName => 'प्रोजेक्ट का नाम';
+
+  @override
+  String get taskProjectMove => 'प्रोजेक्ट में ले जाएँ';
+
+  @override
+  String get taskProjectError => 'प्रोजेक्ट अपडेट नहीं हो सका। पुनः प्रयास करें।';
+
+  @override
+  String get taskProjectLoadError => 'प्रोजेक्ट लोड नहीं हो सके।';
+
+  @override
+  String get taskProjectPartial =>
+      'कुछ कार्यों को ले जाया नहीं जा सका। जाँचें कि प्रोजेक्ट और कार्यों का लक्ष्य समान हो।';
+
+  @override
+  String get taskProjectArchived => 'आर्काइव किया गया';
+
+  @override
+  String get taskProjectMismatch => 'समान लक्ष्य वाला कोई खुला प्रोजेक्ट चुनें।';
+
+  @override
+  String taskProjectAuto(String name) {
+    return '$name में जोड़ा गया';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'नया प्रोजेक्ट नहीं बनाया जा सका। संभव है कि इस कार्य का पहले से कोई प्रोजेक्ट हो।';
+
+  @override
+  String get projectCreateAction => 'प्रोजेक्ट बनाएं';
+
+  @override
+  String get projectFirstTask => 'पहला कार्य';
+
+  @override
+  String get projectChooseTask => 'कोई मौजूदा कार्य चुनें';
+
+  @override
+  String get projectNoProjects => 'अभी कोई प्रोजेक्ट नहीं है';
+
+  @override
+  String get projectEmptyHint => 'संबंधित कार्यों को एक प्रोजेक्ट में समूहित करें ताकि वे एक साथ रहें।';
+
+  @override
+  String get projectAlreadyExists => 'इस नाम का प्रोजेक्ट पहले से मौजूद है।';
+
+  @override
+  String get projectArchivedHint => 'कार्य जोड़ने से पहले इस प्रोजेक्ट को पुनर्स्थापित करें।';
+
+  @override
+  String get projectSavedTaskRetry => 'कार्य सहेज लिया गया। प्रोजेक्ट बनाना पूरा करने के लिए फिर से प्रयास करें।';
+
+  @override
+  String get projectUseTask => 'इस कार्य का उपयोग करें';
+
+  @override
+  String get projectChooseTitle => 'कार्य चुनें';
+
+  @override
+  String get projectCreatedFeedback => 'प्रोजेक्ट बनाया गया';
+
+  @override
+  String get taskProjectPickerTitle => 'प्रोजेक्ट';
 }
