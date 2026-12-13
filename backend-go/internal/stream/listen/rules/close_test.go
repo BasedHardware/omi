@@ -11,6 +11,7 @@ func TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings(t *testing.T)
 	closeWith := func(code uint16, reason string) rules.Side {
 		return rules.Side{Act: rules.ActClose, Code: code, Reason: reason}
 	}
+	const unavailable = "Account deletion state unavailable; retry later"
 	coded := rules.Peer{Ending: rules.EndedWithCode, Code: 1008, Reason: "Conversation was deleted"}
 	cases := map[string]struct {
 		event rules.Event
@@ -22,6 +23,18 @@ func TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings(t *testing.T)
 		},
 		"Python's policy close is copied without flushing": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: coded}, rules.Plan{Client: closeWith(1008, "Conversation was deleted"), Upstream: closeWith(1008, "Conversation was deleted")},
+		},
+		"account deletion stops audio immediately": {
+			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedWithCode, Code: 4005}},
+			rules.Plan{Client: closeWith(4005, ""), Upstream: closeWith(4005, "")},
+		},
+		"an unavailable deletion check also stops audio": {
+			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedWithCode, Code: 1013, Reason: unavailable}},
+			rules.Plan{Client: closeWith(1013, unavailable), Upstream: closeWith(1013, unavailable)},
+		},
+		"an ordinary retry still flushes": {
+			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedWithCode, Code: 1013}},
+			rules.Plan{FlushFirst: true, Client: closeWith(1013, ""), Upstream: closeWith(1013, "")},
 		},
 		"Python's empty close stays empty": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedEmpty}},
