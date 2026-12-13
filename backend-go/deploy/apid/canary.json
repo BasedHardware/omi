@@ -18,6 +18,11 @@
     "p99SlackMs": 50,
     "maxParityMismatches": 0,
     "requiredHeaders": {"content-type": "application/json"},
-    "nonGetStatus": 405
+    "nonGetStatus": 405,
+    "corsPreflight": {
+      "method": "OPTIONS",
+      "statuses": [200, 400],
+      "countField": "options_status_200_or_400"
+    }
   }
 }
