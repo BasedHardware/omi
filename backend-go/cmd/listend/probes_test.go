@@ -30,6 +30,13 @@ func TestProbeRoutesDuringDrain(t *testing.T) {
 	check("/readyz", http.StatusOK)
 	check("/livez", http.StatusOK)
 	check("/metrics", http.StatusOK)
+	metrics := httptest.NewRecorder()
+	handler.ServeHTTP(metrics, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	for _, label := range []string{"edge", "cohort", "edge_refused"} {
+		if !strings.Contains(metrics.Body.String(), `omi_listend_active_sessions{admission="`+label+`"} 0`+"\n") {
+			t.Errorf("missing idle session gauge for %s", label)
+		}
+	}
 	s.startDrain()
 	check("/healthz", http.StatusOK)
 	check("/readyz", http.StatusServiceUnavailable)
