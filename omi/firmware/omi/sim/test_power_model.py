@@ -108,6 +108,17 @@ class PowerModelTests(unittest.TestCase):
         self.assertIn("button 0", device.calls[1]["cfg"])
         self.assertEqual(pm.inv_poweroff_waits_release(out["boots"], out), [])
 
+    def test_release_armed_by_reported_wake_polarity_is_not_an_instant_rewake(self):
+        # The critical-battery startup path arms on release and logs nothing.
+        held = {"button_held_at_poweroff": True}
+        armed = FakeDevice([("poweroff", 65000, dict(held, button_wake_on_release=True))])
+        out = pm.run_power_model(scenario([{"t": 2000, "hold": 75000}], 120000), armed)
+        self.assertEqual(out["boots"][1]["start_ms"], 77000)
+        self.assertEqual(pm.inv_poweroff_waits_release(out["boots"], out), [])
+
+        unarmed = pm.run_power_model(scenario([], 5000), FakeDevice([("poweroff", 2000, held)]))
+        self.assertEqual(len(pm.inv_poweroff_waits_release(unarmed["boots"], unarmed)), 1)
+
     def test_poweroff_waits_for_next_press(self):
         device = FakeDevice([("poweroff", 2000, {})])
         out = pm.run_power_model(scenario([{"t": 1000, "hold": 500}, {"t": 6000, "tap": [100]}], 9000), device)
