@@ -44,8 +44,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 		c.result IS NOT NULL,COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false),COALESCE(s.conversation_id,''),
 		COALESCE(NOT s.live AND s.session_id='bss_'||c.chunk_key,false),
 		COALESCE((c.upload_details->($2::text)->>0)::integer,1), COALESCE(c.upload_details->($2::text)->>1,'fresh'),
-		c.state='pending' AND c.route='gpu' AND t.entitlement_check_at IS NOT NULL
-		  AND NOT COALESCE(c.metadata->>'funding'='byok',false)
+		`+heldChunk+`
 		FROM session_chunks c JOIN queue_tenants t USING(uid) LEFT JOIN sessions s USING(uid,session_id)
 		WHERE c.uid=$1 AND c.upload_ids @> ARRAY[$2::text]`, a.Tenant(), handle)
 	if err != nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pilotstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/reviewstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/screenframestore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/stagedtaskstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/telemetrystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/usercontentstore"
@@ -48,6 +49,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
 	"github.com/BasedHardware/omi/backend-go/internal/api/usernotifications"
 	"github.com/BasedHardware/omi/backend-go/internal/api/users"
+	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/workstreams"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -172,6 +174,12 @@ func (b *batch) tasks() (apix.Unit, error) {
 		return apix.Unit{}, err
 	}
 	return stagedtasks.WithResolution(u, s)
+}
+
+func (b *batch) userAudio() (apix.Unit, error) {
+	store := sessionstore.New(b.audioPool, b.jobs)
+	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	return userstail.AudioUnit(store), nil
 }
 
 func (b *batch) users() (apix.Unit, error) {

@@ -372,8 +372,8 @@ func checkActionItemAdmission(t *testing.T, client *http.Client, base string) {
 
 func TestOpenQueueWrapsDatabaseError(t *testing.T) {
 	t.Setenv("APID_DATABASE_URL", "postgres://127.0.0.1:invalid/db")
-	err := new(batch).openQueue(t.Context())
-	if errors.Unwrap(err) == nil || !strings.Contains(err.Error(), "cannot open action-item queue: parse database url") {
+	err := new(batch).openQueue(t.Context(), false)
+	if errors.Unwrap(err) == nil || !strings.Contains(err.Error(), "cannot open API queue: parse database url") {
 		t.Fatalf("missing queue cause: %v", err)
 	}
 }

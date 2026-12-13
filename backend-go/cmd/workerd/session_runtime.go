@@ -74,6 +74,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	codec := crypt.New(cfg.encryptionSecret)
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
+	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	ops, intakes, steps := registerSessionMetrics(registry, store)
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts}
 	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
@@ -139,7 +140,7 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 		}
 	}
 	steps.WithLabelValues("publish", "handoff")
-	registry.MustRegister(operations, intakes, units, steps)
+	registry.MustRegister(operations, intakes, units, steps, newCustodyCollector(store, clock.System{}))
 	return operations, intakes, steps
 }
 

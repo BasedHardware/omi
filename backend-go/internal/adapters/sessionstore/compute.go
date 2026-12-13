@@ -42,14 +42,14 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
         UPDATE session_chunks c SET state='failed',lease_until=NULL,settled_at=statement_timestamp()
         WHERE c.route=$1 AND (
             c.state='reserved' AND c.authorized_at IS NULL AND c.lease_until<=statement_timestamp() AND c.attempts >= $6
-            OR c.state='pending' AND c.attempts >= $6)
+            OR c.state='pending' AND NOT `+parkedChunk+` AND c.attempts >= $6)
     ), seed AS (
 		SELECT c.uid,c.session_id,COALESCE(c.metadata->'fresh'='true'::jsonb,false) AS fresh,
 		  t.entitlement_check_at IS NOT NULL AS held
 		FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t USING(uid)
 		WHERE s.deleted_at IS NULL AND c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
 		  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid AND p.refused)
-		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
+		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
 		AND ($1<>'gpu' OR t.entitlement_check_at IS NULL OR COALESCE(c.metadata->>'funding'='byok',false))
         AND ($5::int>0 OR c.metadata->'fresh'='true'::jsonb)
@@ -58,7 +58,7 @@ func (s *Store) claim(ctx context.Context, route session.Route, limit, backfill 
 	), packed AS (
 		SELECT c.uid,c.chunk_key FROM session_chunks c JOIN seed USING(uid,session_id)
 		WHERE c.route=$1 AND c.capture_end_s-c.capture_start_s <= $3
-		  AND c.ready_at <= statement_timestamp() AND c.authorized_at IS NULL AND c.attempts < $6
+		  AND c.ready_at <= statement_timestamp() AND c.allowance_deadline IS NULL AND c.authorized_at IS NULL AND c.attempts < $6
 		  AND (c.state='pending' OR (c.state='reserved' AND c.lease_until<=statement_timestamp()))
 		AND COALESCE(c.metadata->'fresh'='true'::jsonb,false)=seed.fresh
 		AND ($1<>'gpu' OR NOT seed.held OR COALESCE(c.metadata->>'funding'='byok',false))

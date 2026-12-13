@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
@@ -33,6 +34,7 @@ const registrySeriesBudget = 10_000
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
 	jobs           *queue.Store
+	audioPool      *pgxpool.Pool
 	mode           SelectionMode
 	secret         string
 	cursorKey      string
@@ -49,6 +51,9 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	if b.audioPool != nil {
+		b.audioPool.Close()
+	}
 	if b.jobs != nil {
 		b.jobs.Close()
 	}
@@ -171,23 +176,27 @@ func (b *batch) openSelected(startup context.Context, opt options, selected regi
 			return err
 		}
 	}
-	if opt.mode == ModeFull && slices.Contains(opt.names, "action-items") {
-		return b.openQueue(startup)
+	if opt.mode == ModeFull && (slices.Contains(opt.names, "action-items") || slices.Contains(opt.names, "userstail")) {
+		return b.openQueue(startup, slices.Contains(opt.names, "userstail"))
 	}
 	return nil
 }
 
-func (b *batch) openQueue(startup context.Context) error {
+func (b *batch) openQueue(startup context.Context, audio bool) error {
 	var err error
 	url := os.Getenv("APID_DATABASE_URL")
 	if url == "" {
-		return errors.New("APID_DATABASE_URL required for full action-items")
+		return errors.New("APID_DATABASE_URL required for full action-items or userstail")
 	}
 	cfg := queue.Config{Lease: time.Minute, Workers: 1, MaxAttempts: 3, DeterministicMax: 2, ReconcileMax: 3,
 		GateTimeout: time.Hour, GateAbandoned: "action_item_abandoned", Backoff: time.Second, BudgetDelay: time.Hour}
 	b.jobs, err = queue.Open(startup, url, cfg, []queue.Kind{actionitemstore.EffectsDeclaration()}, nil, clock.System{})
 	if err != nil {
-		return fmt.Errorf("cannot open action-item queue: %w", err)
+		return fmt.Errorf("cannot open API queue: %w", err)
+	}
+	if audio {
+		b.audioPool, err = pgxpool.New(startup, url)
+		return err
 	}
 	return nil
 }

@@ -38,6 +38,19 @@ func holdEntitlement(t *testing.T, s *Store, held bool) {
 	}
 }
 
+func processHeld(t *testing.T, s *Store, q *queue.Store) {
+	t.Helper()
+	if err := q.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+		v, err := s.ProcessHeld(t.Context(), sc.Admitting(), "explicit-choice", AudioPlan{Now: time.Unix(1800000000, 0)})
+		if err == nil && v.State != "processing" {
+			t.Fatalf("process = %+v", v)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func ownerUsage(t *testing.T, s *Store) (seconds float64, calls int64) {
 	t.Helper()
 	if err := s.pool.QueryRow(t.Context(), `SELECT COALESCE(sum(speech_seconds),0),COALESCE(sum(paid_calls),0)
@@ -102,6 +115,7 @@ func TestBYOKChunksBypassEntitlementHoldAndMetering(t *testing.T) {
 	}
 
 	holdEntitlement(t, s, false)
+	processHeld(t, s, q)
 	claims, err = s.Claim(ctx, session.GPU, 4, 10, time.Minute)
 	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != platform.Key {
 		t.Fatalf("released tenant claims = %+v, %v", claims, err)
@@ -215,6 +229,11 @@ func TestParkedUploadSurvivesDeadlineAndReleases(t *testing.T) {
 	if err = q.Release(ctx, "owner", queue.Entitlement, 2); err != nil {
 		t.Fatal(err)
 	}
+	check(platform.Key.UploadID(), "allowance_held", 300000)
+	if got, opErr := s.Claim(ctx, session.GPU, 4, 10, time.Minute); opErr != nil || len(got) != 0 {
+		t.Fatalf("automatic release = %v %v", got, opErr)
+	}
+	processHeld(t, s, q)
 	check(platform.Key.UploadID(), nil, 3000)
 	claims, err = s.Claim(ctx, session.GPU, 4, 10, time.Minute)
 	if err != nil || len(claims) != 1 || claims[0].Chunk.Key != platform.Key {
@@ -238,11 +257,11 @@ func TestLifecycleMixedTerminalUpload(t *testing.T) {
 			t.Fatalf("claims = %v, %v", claims, err)
 		}
 		for i, c := range claims {
-			if ok, err := s.Authorize(ctx, a, c.Chunk.Key, c.Reservation()); err != nil || !ok {
-				t.Fatalf("authorize = %t, %v", ok, err)
+			if ok, opErr := s.Authorize(ctx, a, c.Chunk.Key, c.Reservation()); opErr != nil || !ok {
+				t.Fatalf("authorize = %t, %v", ok, opErr)
 			}
-			if ok, err := s.Settle(ctx, a, c.Chunk.Key, c.Reservation(), session.Result{Paid: true, Failed: i == 1}); err != nil || !ok {
-				t.Fatalf("settle = %t, %v", ok, err)
+			if ok, opErr := s.Settle(ctx, a, c.Chunk.Key, c.Reservation(), session.Result{Paid: true, Failed: i == 1}); opErr != nil || !ok {
+				t.Fatalf("settle = %t, %v", ok, opErr)
 			}
 		}
 		status, err := s.Status(ctx, a, "siblings")
@@ -268,11 +287,11 @@ func TestLifecycleSpeechWithoutText(t *testing.T) {
 			t.Fatalf("claim = %v, %v", leases, err)
 		}
 		token := leases[0].Reservation()
-		if ok, err := s.Authorize(ctx, a, c.Key, token); err != nil || !ok {
-			t.Fatalf("authorize = %t, %v", ok, err)
+		if ok, opErr := s.Authorize(ctx, a, c.Key, token); opErr != nil || !ok {
+			t.Fatalf("authorize = %t, %v", ok, opErr)
 		}
-		if ok, err := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: true}); err != nil || !ok {
-			t.Fatalf("settle = %t, %v", ok, err)
+		if ok, opErr := s.Settle(ctx, a, c.Key, token, session.Result{Paid: true, SpeechDetectedNoText: true}); opErr != nil || !ok {
+			t.Fatalf("settle = %t, %v", ok, opErr)
 		}
 		status, err := s.Status(ctx, a, c.Key.UploadID())
 		if err != nil || status.Status != "completed" || status.Failed != 0 || status.Result == nil || !status.Result.SpeechDetectedNoText || len(status.Result.New) != 0 {

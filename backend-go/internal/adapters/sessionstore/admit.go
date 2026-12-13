@@ -78,6 +78,20 @@ func (s *Store) Admit(ctx context.Context, a queue.Admitting, c session.Chunk) (
 	return rows[0], inserted, nil
 }
 
+// The signed BYOK decision and silent receipts do not depend on platform billing.
+func requiresPlan(chunks []session.Chunk) bool {
+	for _, c := range chunks {
+		if c.State != session.Pending {
+			continue
+		}
+		var meta session.Metadata
+		if json.Unmarshal(c.Metadata, &meta) != nil || meta.Funding != session.BYOKFunded {
+			return true
+		}
+	}
+	return false
+}
+
 // AdmitUpload records the upload and its chunks in one owner-scoped transaction.
 func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, bool, error) {
 	if err := a.Err(); err != nil {
@@ -95,10 +109,18 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		}
 	}
 	var out admittedUpload
+	var plan *AudioPlan
+	if s.Plans != nil && (details.ContentID != "" || requiresPlan(chunks)) {
+		observation, err := s.Plans.read(ctx, a)
+		if err != nil {
+			return nil, false, err
+		}
+		plan = &observation
+	}
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details)
+		out, err = s.recordUpload(ctx, tx, uid, handle, chunks, details, plan)
 		return err
 	})
 	if err == nil && out.silent > 0 && s.ObserveCompleted != nil {
@@ -135,7 +157,7 @@ type admittedUpload struct {
 	silent   int
 }
 
-func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) (admittedUpload, error) {
+func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails, plan *AudioPlan) (admittedUpload, error) {
 	var out admittedUpload
 	if err := s.lockAdmission(ctx, tx, uid); err != nil {
 		return out, err
@@ -155,6 +177,7 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
+	var pending []string
 	out.chunks = make([]session.Chunk, 0, len(chunks))
 	for _, c := range chunks {
 		row, fresh, err := admitChunk(ctx, tx, handle, c, details)
@@ -163,9 +186,15 @@ func (s *Store) recordUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 		}
 		out.chunks = append(out.chunks, row)
 		out.inserted = out.inserted || fresh
+		if fresh && row.State == session.Pending {
+			pending = append(pending, string(row.Key))
+		}
 		if fresh && row.State == session.Silent {
 			out.silent++
 		}
+	}
+	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+		return out, err
 	}
 	if details.Kind == session.ExternalUpload {
 		return out, nil
