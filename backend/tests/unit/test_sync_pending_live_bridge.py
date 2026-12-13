@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -743,7 +744,12 @@ def _hold_custody_on_both_sides(store):
     source['audio_files'] = [{'id': 'wal-audio'}]
 
 
+def _admit(monkeypatch, value=None):
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', value or hashlib.sha256(b'u').hexdigest()[:12])
+
+
 def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pending):
+    _admit(monkeypatch)
     store, row, _, _ = pending
     _hold_custody_on_both_sides(store)
 
@@ -760,9 +766,10 @@ def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pe
     assert 'wal' not in store.rows[('users', 'u', 'conversations', 'live')].get('sync_merged_from', [])
 
 
-@pytest.mark.parametrize('raw', ['false', 'off', '0'])
-def test_custody_switch_off_restores_the_refusal(monkeypatch, pending, raw):
-    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_ENABLED', raw)
+@pytest.mark.parametrize('raw', [None, '', 'someone-else', 'u'])
+def test_an_unlisted_owner_keeps_the_refusal(monkeypatch, pending, raw):
+    if raw is not None:
+        monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_OWNERS', raw)  # 'u' is a raw uid, not a tag
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
 
@@ -772,8 +779,9 @@ def test_custody_switch_off_restores_the_refusal(monkeypatch, pending, raw):
     assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
 
 
-def test_custody_switch_typo_stays_on(monkeypatch, pending):
-    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_ENABLED', 'tru')
+@pytest.mark.parametrize('value', ['*', None, f" other, {hashlib.sha256(b'u').hexdigest()[:12].upper()} "])
+def test_a_listed_owner_or_star_keeps_the_source(monkeypatch, pending, value):
+    _admit(monkeypatch, value)
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
     assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
