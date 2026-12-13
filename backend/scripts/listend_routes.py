@@ -1,4 +1,4 @@
-"""Offline URL-map patch planner for the listend relay. Never calls the cloud."""
+"""Offline listend URL-map planner with a separate read-only drain check."""
 
 import argparse
 from copy import deepcopy
@@ -6,9 +6,12 @@ from ipaddress import ip_network
 import json
 from pathlib import Path
 import re
+import subprocess
 import time
 
-from scripts.listen_canary_routes import BACKEND_ROOT, INCUMBENT, SECOND_SLOT, active_backend, listen_rule
+from prometheus_client.parser import text_string_to_metric_families
+
+from scripts.listen_canary_routes import BACKEND_ROOT, INCUMBENT, SECOND_SLOT, URL_MAP, active_backend, listen_rule
 
 PATH = '/v4/listen'
 
@@ -137,24 +140,82 @@ def drained(before: dict, evidence: dict, now: int) -> dict:
     }
 
 
+def check_drain(before: dict) -> dict:
+    """Read the route and every relay pod directly. Saved zero counts cannot authorize removal."""
+    kubectl = ['kubectl', '--context=gke_based-hardware_us-central1_prod-omi-gke', 'get', '--raw']
+    root = '/api/v1/namespaces/prod-omi-backend/pods'
+    selector = '?labelSelector=app.kubernetes.io%2Finstance%3Dprod-omi-listend'
+    url_map = [
+        'gcloud',
+        'compute',
+        'url-maps',
+        'describe',
+        URL_MAP,
+        '--global',
+        '--project=based-hardware',
+        '--format=json',
+    ]
+
+    def read(command: list[str]) -> str:
+        return subprocess.check_output(command, text=True, timeout=10)
+
+    def inventory() -> dict:
+        return json.loads(read([*kubectl, root + selector]))
+
+    started = int(time.time())
+    restored = json.loads(read(url_map))
+    if active_backend(restored) != active_backend(before):
+        raise ValueError('unexpected restored backend')
+    deployment = json.loads(read([*kubectl, '/apis/apps/v1/namespaces/prod-omi-backend/deployments/prod-omi-listend']))
+    pods = inventory()
+    observed = int(time.time())
+    samples = {}
+    for pod in pods['items']:
+        meta = pod['metadata']
+        metrics = read([*kubectl, f"{root}/{meta['name']}:8080/proxy/metrics"])
+        counts = [
+            sample.value
+            for family in text_string_to_metric_families(metrics)
+            for sample in family.samples
+            if sample.name == 'omi_listend_active_sessions'
+        ]
+        if not counts or any(count != 0 for count in counts):
+            raise ValueError('missing or nonzero relay gauge')
+        samples[meta['uid']] = {'at': int(time.time()), 'count': 0}
+
+    latest = inventory()
+    if latest['metadata'].get('continue') or {pod['metadata']['uid'] for pod in latest['items']} != set(samples):
+        raise ValueError('relay inventory changed during scrape')
+    if json.loads(read(url_map))['fingerprint'] != restored['fingerprint']:
+        raise ValueError('route changed during scrape')
+    evidence = {
+        'restored': restored,
+        'restoredAt': started,
+        'inventoryAt': observed,
+        'deployment': deployment,
+        'pods': pods,
+        'active': samples,
+    }
+    return drained(before, evidence, int(time.time()))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('admission', type=Path, help='saved JSON with before, route and receiver')
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument('--inverse', type=Path, help='fresh post-install URL map snapshot')
-    operation.add_argument('--drained', type=Path, help='fresh JSON with restored, pods and active')
+    operation.add_argument('--drained', action='store_true', help='read production URL map, relay pods and gauges')
     args = parser.parse_args()
     try:
         saved = json.loads(args.admission.read_text())
         inputs = saved['before'], saved['route'], saved['receiver']
         if args.drained:
-            evidence = json.loads(args.drained.read_text())
-            patch = drained(saved['before'], evidence, int(time.time()))
+            patch = check_drain(saved['before'])
         elif args.inverse:
             patch = inverse(*inputs, json.loads(args.inverse.read_text()))
         else:
             patch = install(*inputs)
-    except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.error(str(error))
     print(json.dumps(patch, sort_keys=True))
 

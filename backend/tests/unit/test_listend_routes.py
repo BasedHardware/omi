@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from scripts.listen_canary_routes import BACKEND_ROOT, HOST, INCUMBENT, RULE_PATHS, URL_MAP
-from scripts.listend_routes import drained, install, inverse
+from scripts.listend_routes import check_drain, drained, install, inverse
 
 CHART = Path(__file__).resolve().parents[3] / 'backend-go/deploy/listend'
 CIDRS = ['10.4.0.0/24', 'fd00::/64']
@@ -153,3 +153,58 @@ def test_teardown_requires_route_readback_and_every_pod_idle():
 def test_unrelated_backend_is_not_a_relay():
     with pytest.raises(ValueError):
         install(BEFORE, {**ROUTE, 'backendService': 'backend-sync'}, RECEIVER)
+
+
+def test_drain_reads_live_inventory_and_refuses_a_replaced_pod(monkeypatch):
+    restored = {**BEFORE, 'fingerprint': 'after'}
+    deployment = {
+        'metadata': {'name': 'prod-omi-listend', 'namespace': 'prod-omi-backend', 'generation': 2},
+        'spec': {'replicas': 1},
+        'status': {'observedGeneration': 2, 'replicas': 1, 'updatedReplicas': 1},
+    }
+    pod = {
+        'metadata': {
+            'uid': 'uid',
+            'name': 'relay-1',
+            'namespace': 'prod-omi-backend',
+            'labels': {'app.kubernetes.io/instance': 'prod-omi-listend', 'app.kubernetes.io/name': 'listend'},
+        }
+    }
+    pods = {'metadata': {'resourceVersion': '123'}, 'items': [pod]}
+    replacement = deepcopy(pods)
+    replacement['items'][0]['metadata']['uid'] = 'another'
+    zero = 'omi_listend_active_sessions{admission="pass"} 0\n'
+
+    def verify(gauge=zero, latest=pods, after=restored):
+        replies = iter(
+            [
+                json.dumps(restored),
+                json.dumps(deployment),
+                json.dumps(pods),
+                gauge,
+                json.dumps(latest),
+                json.dumps(after),
+            ]
+        )
+        calls = []
+
+        def read(command, **kwargs):
+            calls.append(command)
+            return next(replies)
+
+        monkeypatch.setattr(subprocess, 'check_output', read)
+        result = check_drain(BEFORE)
+        assert calls[0][1:4] == ['compute', 'url-maps', 'describe']
+        assert calls[3][-1].endswith('/pods/relay-1:8080/proxy/metrics')
+        assert calls[2] == calls[4]
+        return result
+
+    assert verify()['drained']
+    with pytest.raises(ValueError):
+        verify(gauge='')
+    with pytest.raises(ValueError):
+        verify(gauge=zero + 'omi_listend_active_sessions{admission="edge"} 1\n')
+    with pytest.raises(ValueError):
+        verify(latest=replacement)
+    with pytest.raises(ValueError):
+        verify(after=BEFORE)

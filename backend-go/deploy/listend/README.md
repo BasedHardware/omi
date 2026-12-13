@@ -27,16 +27,16 @@ This chart never writes a URL map. No external writer or activation is enabled h
 4. To stop new admissions, run the same command with `--inverse live-map.json`.
    It requires the precise expected post-install map and a fresh fingerprint.
    Apply through the same protected writer. On drift, stop and reconcile.
-5. Keep the relay up for established sockets. With the restored map under
-   `restored`, capture the relay Deployment as `deployment` and the complete
-   non-paginated relay PodList as `pods`. Record UTC Unix seconds for the route
-   readback (`restoredAt`) and subsequent inventory (`inventoryAt`). Under
-   `active`, map every pod UID to `{"at": <scrape Unix seconds>, "count": <sum>}`
-   for `omi_listend_active_sessions`. Run with `--drained evidence.json` within
-   two scrape intervals (30s) of readback. Repeat the readback if needed.
-   Missing, stale or nonzero samples block removal.
-   After success restore the saved Helm revision and verify readiness, image,
-   route and replica count. Never use a timer as proof that sockets are gone.
+5. Keep the relay up for established sockets. After route propagation, Release
+   runs `python -m scripts.listend_routes admission.json --drained` with its
+   authorized read-only context. This is a live read. It reads the production
+   URL map and Deployment, lists all relay pods, scrapes each pod's
+   `omi_listend_active_sessions` through the Kubernetes API, and rechecks pod
+   UIDs and route fingerprint. It accepts no saved counts. Missing, stale or
+   nonzero samples and a read exceeding two scrape intervals (30s) block
+   removal. Repeat after sessions finish. Only after success restore the saved
+   Helm revision and verify readiness, image, route and replica count.
+   Never use a timer as proof that sockets are gone.
 
 During pod replacement Kubernetes spends 2s in a native preStop sleep. SIGTERM
 then makes /readyz return 503 while /healthz stays live. The 80s removal delay
