@@ -7,6 +7,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import math
 import os
 import select
 import shutil
@@ -240,6 +241,39 @@ def signal_child(
             child.send_signal(signum)
     except (OSError, ValueError):
         pass
+
+
+def run_with_time_budget(command: list[str], seconds: float) -> int:
+    """Bound one hook step without joining the single-flight run that owns it."""
+    job = WindowsJob() if IS_WINDOWS else None
+    try:
+        with subprocess.Popen(
+            child_launch_command(command),
+            stdin=subprocess.PIPE if job else None,
+            start_new_session=HAS_PROCESS_GROUPS,
+            text=True,
+        ) as child:
+            if job:
+                # The bootstrap must not launch Bash or its workers outside the job.
+                try:
+                    job.assign(child.pid)
+                except OSError:
+                    child.kill()
+                    raise
+                assert child.stdin is not None
+                child.stdin.close()
+            try:
+                return child.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                signal_child(child, signal.SIGTERM, windows_job=job)
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                return 124
+    finally:
+        if job:
+            job.close()
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -613,8 +647,12 @@ def run_owned(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--name", default="pre-push")
+    parser.add_argument("--time-budget", type=float, metavar="SECONDS", help="Bound one hook step; return 124 on timeout")
     parser.add_argument("command", nargs=argparse.REMAINDER)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.time_budget is not None and (not math.isfinite(args.time_budget) or args.time_budget < 0):
+        parser.error("--time-budget must be finite and nonnegative")
+    return args
 
 
 def resolve_repo_root() -> Path:
@@ -681,6 +719,8 @@ def main() -> int:
     if not command:
         print("FAIL: preflight runner requires a command after --", file=sys.stderr)
         return 2
+    if args.time_budget is not None:
+        return run_with_time_budget(command, args.time_budget)
     root = resolve_repo_root()
     # Git supplies ref updates on a pipe. Manual preflight runs inherit a TTY;
     # treating that as empty input avoids waiting forever for an interactive EOF.

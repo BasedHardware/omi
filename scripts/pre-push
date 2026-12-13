@@ -936,28 +936,10 @@ check_diff_whitespace() {
     --changed-files "$CHANGED_FILES_LIST" --base "$BASE_REF" --head HEAD
 }
 
-# Runs a command in its own process group and stops it after a wall budget.
+# Called from backend/. The runner owns the process group or Windows job.
 # Exit 124 means the budget ran out; the caller defers that work to CI.
 run_with_time_budget() {
-  "$PYTHON_BIN" -c '
-import os, signal, subprocess, sys
-
-budget = float(sys.argv[1])
-proc = subprocess.Popen(sys.argv[2:], start_new_session=os.name != "nt")
-try:
-    sys.exit(proc.wait(timeout=budget))
-except subprocess.TimeoutExpired:
-    if os.name == "nt":
-        proc.kill()
-    else:
-        os.killpg(proc.pid, signal.SIGTERM)
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
-    sys.exit(124)
-' "$@"
+  "$PYTHON_BIN" ../.github/scripts/preflight_runner.py --time-budget "$@"
 }
 
 # Only backend test files this push adds or edits, capped by count and wall

@@ -34,14 +34,15 @@ LOG="$WORK/calls.log"
 export STUB_LOG="$LOG"
 
 # Every interpreter and helper the hook calls logs its argv. The CI-verified
-# lookup reports "not verified" so the gate runs; the budget runner (-c) records
+# lookup reports "not verified" so the gate runs; the budget runner records
 # how many backend test files it was handed and returns STUB_BUDGET_STATUS.
 cat > "$WORK/stub-python" <<'STUB'
 #!/usr/bin/env bash
 printf 'python %s\n' "$*" >> "$STUB_LOG"
 case "${1:-}" in
   scripts/pre_push_ci_verified.py) exit 1 ;;
-  -c)
+  ../.github/scripts/preflight_runner.py)
+    [ "$2" = "--time-budget" ] || exit 1
     printf 'budget %s files=%s\n' "$3 ${*:4}" "$(wc -l < "$BACKEND_UNIT_TEST_FILE_LIST" | tr -d ' ')" >> "$STUB_LOG"
     exit "${STUB_BUDGET_STATUS:-0}"
     ;;
