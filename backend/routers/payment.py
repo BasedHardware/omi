@@ -15,6 +15,7 @@ from utils import new_owner_offer, play_stripe_guard
 from utils.billing_reads import billing_read_budget, read_billing_db, read_billing_stripe, run_billing_read, stripe_read
 from config import prepaid_code_redeem as prepaid_code_config
 from config import play_billing as play_billing_config
+from config import prepaid_year
 from utils import late_subscription_event
 import functools
 import os
@@ -545,7 +546,7 @@ def _try_reactivate_subscription(uid: str, target_price_id: str) -> dict | None:
         # subscription is never un-cancelled (it has no card to renew with): it falls through to the 409 below.
         if (
             status in ('active', 'trialing')
-            and stripe_sub_dict.get('cancel_at_period_end') == True
+            and stripe_utils.cancellation_confirmed(stripe_sub_dict)
             and not prepaid_code_config.is_prepaid_subscription(stripe_sub_dict)
         ):
             current_price_id = stripe_sub_dict['items']['data'][0]['price']['id']
@@ -1494,7 +1495,8 @@ def cancel_subscription_endpoint(
             raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
         stripe_status = stripe_sub.get('status') or 'unknown'
-        if not stripe_utils.cancellation_confirmed(stripe_sub):
+        keep_until = prepaid_year.cancel_end(stripe_sub, int(time.time()))  # a Shopify prepaid year ends at its end
+        if keep_until is not None or not stripe_utils.cancellation_confirmed(stripe_sub):
             customer_id = stripe_sub.get('customer')
             if not customer_id:
                 raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
@@ -1506,7 +1508,7 @@ def cancel_subscription_endpoint(
                 # Stripe identifies the schedule attached to this exact subscription.
                 stripe.SubscriptionSchedule.release(schedule if isinstance(schedule, str) else schedule['id'])
 
-            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
+            stripe_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id, keep_until=keep_until)
             stripe_status = stripe_sub.get('status') or 'unknown'
 
         if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
@@ -2127,6 +2129,12 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, subscription_obj.get('id')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            # A period-end cancel from the portal, Support or the Dashboard would end a prepaid year at trial end.
+            if event['type'] == 'customer.subscription.updated' and prepaid_year.cut_short(
+                subscription_obj, int(time.time())
+            ):
+                kept = await run_blocking(stripe_executor, stripe_utils.keep_prepaid_year, subscription_obj['id'])
+                subscription_obj = kept or subscription_obj
             previous = event['data'].get('previous_attributes') or {}
             if 'cancel_at_period_end' in previous and subscription_obj.get('status') in ('active', 'trialing'):
                 # A portal edit can change renewal, but the event may be delayed.
@@ -2142,7 +2150,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             users_db.set_stripe_renewal_state,
                             uid,
                             event_subscription_id,
-                            cancel_at_period_end=live_flag,
+                            cancel_at_period_end=stripe_utils.cancellation_confirmed(live),
                             expected_revision=renewal['revision'],
                         )
             now = int(time.time())
