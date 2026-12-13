@@ -57,7 +57,8 @@ from utils.batch_pipeline.projection_overlap import observed_namespace
 from utils.batch_pipeline.projection_sweep_shadow import SweepShadow
 from utils.batch_pipeline.projection_finish_page import FinishPage
 from utils.batch_pipeline.projection_stock_pace import StockPace
-from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
+from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment, settle_deleted
+from utils.batch_pipeline.projection_park import park_head, park_reason
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -644,7 +645,7 @@ class Projector:
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
                 return
         if entry['result']['outcome'] in {'silence', 'no_recoverable_speech'}:
             if entry['result']['outcome'] == 'no_recoverable_speech':
@@ -683,7 +684,7 @@ class Projector:
             except BatchPrivacyBlocked as error:
                 if error.reason != BatchPrivacyReason.CONVERSATION_DELETED:
                     raise
-                persist_disposition(session, privacy_deleted=True)
+                settle_deleted(session, error)
         else:
             with projection_phase('assignment', policy, unit_key=segment_id):
                 self.assign_parts(item, entry, binding, finish=finish, policy=policy, hint=hint, job=job)
@@ -1303,7 +1304,7 @@ class Projector:
                             fence_reason_field(error),
                         )
                     raise
-                receipt = persist_disposition(session, privacy_deleted=True)
+                receipt = settle_deleted(session, error)
             except PAYLOAD_CONTRACT_ERRORS as error:
                 if not payload_contract_violation(error):
                     raise
@@ -1742,6 +1743,14 @@ class Projector:
                 stop, blocked_head = 'privacy_blocked', (segment_id, getattr(snapshot, 'update_time', None))
                 break
             except ProjectionBlocked as error:
+                if binding is not None and park_reason(error):
+                    try:  # #28140: a gone-target head parks past its bound; the chain moves on.
+                        if park_head(self.store, segment_id, job, entry, binding, error, self.clock()):
+                            previous = segment_id
+                            advanced.append(segment_id)
+                            continue
+                    except Exception as park_error:
+                        failed(park_error)
                 stop = walk_block_stop(error, projection_block_reason(error))
                 if stop.startswith('blocked_privacy_'):
                     blocked_head = (segment_id, getattr(snapshot, 'update_time', None))

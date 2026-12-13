@@ -770,6 +770,12 @@ receipt transaction. Successors can drain while held uploads stay incomplete
 and outside completion retention. See [owner repair](../runbooks/batch-projection-repair.md)
 for the dry-run operator tool, 15-minute obligation metric, and lead-only recovery.
 
+A walk head refused because its output target is gone takes the same held disposition 24 h after commit, after
+the refusal is rechecked in the hold transaction: a racer whose canonical source can never be aliased
+(`canonical_source_unavailable`) or a row whose planned output is a deleted conversation (`deleted_target`). It
+writes no conversation and keeps the result and audio. `BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED=false`
+restores the wait. [Change note](changes/2026-12-13-projection-gone-target-head.md).
+
 
 ## Batch empty-ASR custody
 
