@@ -15711,7 +15711,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '메모가 홈으로 전송되고 있습니다';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi가 지금 대화를 녹음하고 있습니다. 먼저 녹음을 마친 다음 돌아와서 Omi에게 목소리를 알려주세요.';
+  String get voiceProfileRecordingInProgress =>
+      'Omi가 지금 대화를 녹음하고 있습니다. 홈 맨 위에서 대화를 열고 \'대화 종료\'를 탭한 다음 돌아와서 Omi에게 목소리를 알려주세요.';
 
   @override
   String playbackSkipBack(String seconds) {

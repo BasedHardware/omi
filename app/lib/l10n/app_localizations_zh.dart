@@ -15679,7 +15679,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get voiceProfileNotesOnTheWay => '您的笔记即将显示在首页';
 
   @override
-  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请先结束录制，然后再回来教 Omi 认识您的声音。';
+  String get voiceProfileRecordingInProgress => 'Omi 正在录制对话。请在首页顶部打开这段对话并点按“结束对话”，然后再回来教 Omi 认识您的声音。';
 
   @override
   String playbackSkipBack(String seconds) {

@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Verbindung wird hergestellt…",
     "consentPromiseEncrypted": "Bei der Übertragung und Speicherung verschlüsselt.",
     "deviceUploadingQueue": "{duration} wird hochgeladen",
-    "voiceProfileRecordingInProgress": "Omi nimmt gerade eine Unterhaltung auf. Beende sie zuerst und komm dann zurück, um Omi deine Stimme beizubringen.",
+    "voiceProfileRecordingInProgress": "Omi nimmt gerade eine Unterhaltung auf. Öffne sie ganz oben auf „Start“ und tippe auf „Unterhaltung beenden“. Komm dann zurück, um Omi deine Stimme beizubringen.",
     "speakerClipStop": "Clip stoppen",
     "pairingLookingForOmi": "Omi wird gesucht…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 Aufnahme ist sicher auf diesem Smartphone. Omi versucht es automatisch weiter.} other{{count} Aufnahmen sind sicher auf diesem Smartphone. Omi versucht es automatisch weiter.}}",

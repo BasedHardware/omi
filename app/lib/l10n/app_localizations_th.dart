@@ -15867,7 +15867,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ โปรดบันทึกให้เสร็จก่อน แล้วค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ';
+      'Omi กำลังบันทึกบทสนทนาอยู่ในขณะนี้ เปิดบทสนทนานั้นที่ด้านบนของหน้าหลักแล้วแตะ “จบบทสนทนา” จากนั้นค่อยกลับมาสอน Omi ให้รู้จักเสียงของคุณ';
 
   @override
   String playbackSkipBack(String seconds) {

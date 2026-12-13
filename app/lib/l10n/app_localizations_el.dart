@@ -16051,7 +16051,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Το Omi καταγράφει μια συνομιλία αυτή τη στιγμή. Ολοκλήρωσέ την πρώτα και μετά επέστρεψε για να μάθεις στο Omi τη φωνή σου.';
+      'Το Omi καταγράφει μια συνομιλία αυτή τη στιγμή. Άνοιξέ την στο πάνω μέρος της Αρχικής και πάτησε «Τερματισμός Συνομιλίας», και μετά επέστρεψε για να μάθεις στο Omi τη φωνή σου.';
 
   @override
   String playbackSkipBack(String seconds) {

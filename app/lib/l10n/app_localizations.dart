@@ -28077,10 +28077,10 @@ abstract class AppLocalizations {
   /// **'Your notes are on their way to Home'**
   String get voiceProfileNotesOnTheWay;
 
-  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting, and the page cannot end it for them. The page does not start so that recording is not interrupted. It tells the user where to end it: the conversation in progress is the first row on Home, and its page has the End Conversation button (same words as endConversation). Home is the name of the Home tab (same words as home).
   ///
   /// In en, this message translates to:
-  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  /// **'Omi is recording a conversation right now. Open it at the top of Home and tap End Conversation, then come back to teach Omi your voice.'**
   String get voiceProfileRecordingInProgress;
 
   /// Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.

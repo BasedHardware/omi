@@ -15932,7 +15932,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi optager en samtale lige nu. Afslut den først, og kom derefter tilbage for at lære Omi din stemme.';
+      'Omi optager en samtale lige nu. Åbn den øverst på Hjem, tryk på »Afslut samtale«, og kom så tilbage for at lære Omi din stemme.';
 
   @override
   String playbackSkipBack(String seconds) {

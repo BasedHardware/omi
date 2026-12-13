@@ -4834,7 +4834,7 @@
     "pairingConnecting": "Opretter forbindelse…",
     "consentPromiseEncrypted": "Krypteret under overførsel og lagring.",
     "deviceUploadingQueue": "Uploader {duration}",
-    "voiceProfileRecordingInProgress": "Omi optager en samtale lige nu. Afslut den først, og kom derefter tilbage for at lære Omi din stemme.",
+    "voiceProfileRecordingInProgress": "Omi optager en samtale lige nu. Åbn den øverst på Hjem, tryk på »Afslut samtale«, og kom så tilbage for at lære Omi din stemme.",
     "speakerClipStop": "Stop klip",
     "pairingLookingForOmi": "Leder efter Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 optagelse er i sikkerhed på denne telefon. Omi prøver automatisk igen.} other{{count} optagelser er i sikkerhed på denne telefon. Omi prøver automatisk igen.}}",

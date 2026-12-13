@@ -15946,7 +15946,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
+      'Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
 
   @override
   String playbackSkipBack(String seconds) {

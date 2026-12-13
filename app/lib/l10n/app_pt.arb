@@ -4827,7 +4827,7 @@
     "pairingConnecting": "A ligar…",
     "consentPromiseEncrypted": "Encriptadas durante a transmissão e o armazenamento.",
     "deviceUploadingQueue": "A carregar {duration}",
-    "voiceProfileRecordingInProgress": "O Omi está a gravar uma conversa neste momento. Termine-a primeiro e depois volte para ensinar a sua voz ao Omi.",
+    "voiceProfileRecordingInProgress": "O Omi está a gravar uma conversa neste momento. Abra-a no topo do Início e toque em «Terminar conversa», depois volte para ensinar a sua voz ao Omi.",
     "speakerClipStop": "Parar trecho",
     "pairingLookingForOmi": "À procura do seu Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 gravação está segura neste telemóvel. O Omi continua a tentar automaticamente.} other{{count} gravações estão seguras neste telemóvel. O Omi continua a tentar automaticamente.}}",

@@ -4792,7 +4792,7 @@
     "pairingConnecting": "جارٍ الاتصال…",
     "consentPromiseEncrypted": "مشفّرة أثناء الإرسال والتخزين.",
     "deviceUploadingQueue": "جارٍ رفع {duration}",
-    "voiceProfileRecordingInProgress": "يسجّل Omi محادثة الآن. أنهِها أولًا، ثم عُد لتعليم Omi صوتك.",
+    "voiceProfileRecordingInProgress": "يسجّل Omi محادثة الآن. افتحها من أعلى «الرئيسية» واضغط «إنهاء المحادثة»، ثم عُد لتعليم Omi صوتك.",
     "speakerClipStop": "إيقاف المقطع",
     "pairingLookingForOmi": "جارٍ البحث عن Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{تسجيل واحد محفوظ بأمان على هذا الهاتف. يواصل Omi المحاولة تلقائيًا.} other{{count} تسجيلات محفوظة بأمان على هذا الهاتف. يواصل Omi المحاولة تلقائيًا.}}",

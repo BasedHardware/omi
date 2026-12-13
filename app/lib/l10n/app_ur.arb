@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔",
     "consentPromiseEncrypted": "منتقلی اور محفوظ ہونے کے دوران خفیہ کردہ۔",
     "deviceUploadingQueue": "{duration} اپ لوڈ ہو رہا ہے",
-    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ پہلے اسے مکمل کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
+    "voiceProfileRecordingInProgress": "Omi ابھی ایک گفتگو ریکارڈ کر رہا ہے۔ ہوم کے سب سے اوپر اسے کھولیں اور “بات چیت ختم کریں” پر ٹیپ کریں، پھر Omi کو اپنی آواز سکھانے کے لیے واپس آئیں۔",
     "speakerClipStop": "کلپ روکیں",
     "localAudioKeepAlwaysSubtitle": "ہر ریکارڈنگ اس فون پر رہتی ہے۔",
     "firstMemoryTranscriptPlaceholder": "آپ کی باتیں بولتے وقت یہاں نظر آئیں گی۔",

@@ -15966,7 +15966,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi trenutno snema pogovor. Najprej ga dokončajte, nato se vrnite in Omi naučite prepoznati svoj glas.';
+      'Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.';
 
   @override
   String playbackSkipBack(String seconds) {

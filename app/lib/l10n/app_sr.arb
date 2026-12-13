@@ -12297,7 +12297,7 @@
     "firstMemoryFreeTalkPhone": "Само причајте. За сада Оми слуша преко телефона.",
     "consentPromiseEncrypted": "Шифровано током преноса и чувања.",
     "deviceUploadingQueue": "отпрема се {duration}",
-    "voiceProfileRecordingInProgress": "Оми тренутно снима разговор. Прво га завршите, па се вратите да научите Оми свом гласу.",
+    "voiceProfileRecordingInProgress": "Оми тренутно снима разговор. Отворите га на врху екрана Почетна и додирните „Заврши разговор“, па се вратите да научите Оми свом гласу.",
     "speakerClipStop": "Заустави исечак",
     "localAudioKeepAlwaysSubtitle": "Сви снимци остају на овом телефону.",
     "firstMemoryTranscriptPlaceholder": "Ваше речи ће се појављивати овде док говорите.",

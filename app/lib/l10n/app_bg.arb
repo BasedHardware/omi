@@ -4792,7 +4792,7 @@
     "pairingConnecting": "Свързване…",
     "consentPromiseEncrypted": "Криптирани при изпращане и съхранение.",
     "deviceUploadingQueue": "Качва се {duration}",
-    "voiceProfileRecordingInProgress": "В момента Omi записва разговор. Завършете го първо, след което се върнете, за да научите Omi на гласа си.",
+    "voiceProfileRecordingInProgress": "В момента Omi записва разговор. Отворете го най-горе в „Начало“ и докоснете „Край на разговор“, след което се върнете, за да научите Omi на гласа си.",
     "speakerClipStop": "Спри откъса",
     "pairingLookingForOmi": "Търсене на Omi…",
     "uploadsSafeOnPhone": "{count, plural, =1{1 запис е в безопасност на този телефон. Omi продължава да опитва автоматично.} other{{count} записа са в безопасност на този телефон. Omi продължава да опитва автоматично.}}",
