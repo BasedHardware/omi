@@ -55,7 +55,7 @@ replicaCount: 6
 autoscaling:
   enabled: true
   minReplicas: 6
-  maxReplicas: 24
+  maxReplicas: 12
   balancedPools:
     enabled: false
 # OD-first placement: the worker pins to the on-demand pool so the guaranteed
@@ -157,7 +157,7 @@ worker:
   # chain-busy ~35% of target, so per-pod claim overlap is the lever. Bench 2p x 4
   # lanes 180 audio-h/GPU-h. 4 is the worker's WORKER_PIPELINE_DEPTH_MAX.
   # Rollback: pipelineDepth 3 (values-only Helm roll).
-  pipelineDepth: 4
+  pipelineDepth: 3
   servingMetricsMinRefreshSeconds: 60
   # Matches the prod backend hosts (deploy contract reader-split invariant):
   # window allocation 100, replica recovery explicitly off, and the
