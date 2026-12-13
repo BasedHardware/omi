@@ -123,6 +123,14 @@ def _detached(job: dict) -> bool:
     )
 
 
+def _parked_protected(tx, job: dict) -> bool:
+    """A stored transcript row or an unsettled recovery intent protects a parked unit (as in held_requeue_eligible)."""
+    if job.get('state') != 'quarantine_parked':
+        return False
+    recovery = job.get('recovery') or {}
+    return bool(tx.get('results', job['segment_id']) or (recovery and not recovery.get('settled_at')))
+
+
 def _unlink(tx, job: dict, removed: dict[str, str | None]) -> None:
     """Remove ``job`` from its owner's FIFO so no pull can lease it.
 
@@ -191,7 +199,7 @@ def _fence(tx, uid: str, job_id: str, now: float) -> tuple[CancelResult, tuple[s
     for job in present:
         if job.get('owner_id') != uid or job.get('source_alias') or job.get('source_alias_fallback'):
             return CancelResult(Outcome.NOT_CANCELLABLE), ()
-        if not _detached(job):
+        if not _detached(job) or _parked_protected(tx, job):
             return CancelResult(Outcome.IN_PROGRESS), ()
     removed: dict[str, str | None] = {}
     holds: dict[str, int] = {}
