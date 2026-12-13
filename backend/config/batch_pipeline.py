@@ -82,6 +82,22 @@ def projection_hold_recovery_enabled() -> bool:
     )
 
 
+MISSING_TARGET_PLACEMENT_ENABLED_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_ENABLED'
+MISSING_TARGET_PLACEMENT_OWNERS_ENV = 'BATCH_PIPELINE_MISSING_TARGET_PLACEMENT_OWNERS'
+
+
+def missing_target_placement_admits(owner_id: object) -> bool:
+    """Default off: whether backlog units of this owner whose named live target never persisted are placed by time.
+
+    Needs the switch and the owner in the comma-separated owner list; ``*`` admits every owner and an
+    empty list admits nobody. Read per call.
+    """
+    if os.getenv(MISSING_TARGET_PLACEMENT_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return False
+    owners = {value.strip() for value in os.getenv(MISSING_TARGET_PLACEMENT_OWNERS_ENV, '').split(',')}
+    return isinstance(owner_id, str) and bool(owner_id) and ('*' in owners or owner_id in owners)
+
+
 T = TypeVar('T')
 
 

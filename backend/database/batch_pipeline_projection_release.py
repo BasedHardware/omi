@@ -38,7 +38,9 @@ from config.batch_pipeline import (
     projection_ghost_settle_enabled,
     projection_ghost_settle_cohort,
     projection_restorable_cap_expiry_enabled,
+    missing_target_placement_admits,
 )
+from utils.batch_pipeline import missing_target_placement
 from utils.conversations.fragment_visibility import is_automatic_discard
 
 logger = logging.getLogger(__name__)
@@ -203,7 +205,8 @@ class ProjectionReleaseStore:
         expected_job=None,
         expected_entry=None,
     ) -> bool:
-        """Reset one held unit to pending iff its record target was restored."""
+        """Reset one held unit to pending iff its record target was restored, or for an
+        admitted owner, its named live target was never persisted (missing_target_placement)."""
         released_owner: list[str] = []
 
         @track_queue_transaction(firestore.transactional)
@@ -221,13 +224,18 @@ class ProjectionReleaseStore:
                 return False
             # Re-read the stamp inside each transaction: the other scan leg
             # may already have expired this row and reset its attempt count.
+            # An admitted owner's expired row may still take a missing-target
+            # placement below, and nothing else.
+            placement_only = False
             if (
                 dead_before is None
                 and not (terminal_input and operator)
                 and entry.get('held_expired_at') is not None
                 and projection_restorable_cap_expiry_enabled()
             ):
-                return False
+                if not missing_target_placement_admits(job.get('owner_id')):
+                    return False
+                placement_only = True
             binding = normalized_binding(job['projection_binding']) if job.get('projection_binding') else None
             receipt = entry.get('projection') or {}
             # Multipart summaries can remain ambiguous holds after a privacy
@@ -278,6 +286,8 @@ class ProjectionReleaseStore:
                     and not any(part.get('state') == 'quarantined' for part in entry['projection_parts'].values())
                 )
             ):
+                if placement_only:
+                    return False
                 # Sibling to the real-held gate: a completed receipt with a
                 # legacy held hint owes discovery, not expiry or reassignment.
                 classification = ghost_class(entry, job, binding, segment_id, now)
@@ -344,8 +354,13 @@ class ProjectionReleaseStore:
                 expired_at = entry.get('held_expired_at')
                 if not expired or not finite_timestamp(expired_at) or expired_at >= dead_before:
                     return False
-            restorable = self._target_restorable(transaction, binding)
-            if not restorable:
+            restorable = not placement_only and self._target_restorable(transaction, binding)
+            # A target that never persisted (and was never deleted) re-enters projection,
+            # where the same rule places the unit by its own time instead of holding it.
+            placed = not restorable and missing_target_placement.target_placeable(
+                transaction, self.store.client, binding, job, held_receipt, now
+            )
+            if not (restorable or placed):
                 if self._expire_assignment(transaction, segment_id, entry, now, expired, attempts) == 'expired':
                     return 'expired'
                 return False
@@ -396,7 +411,7 @@ class ProjectionReleaseStore:
                 },
             )
             released_owner.append(binding.owner_id)
-            return True
+            return 'placement' if placed else True
 
         outcome = self.store.run(commit)
         # Publish telemetry only from the committed attempt, never inside the
@@ -407,7 +422,9 @@ class ProjectionReleaseStore:
         if self.ghost_settled and outcome[2]:
             logger.warning('event=batch_projection_ghost_cohort outcome=invalid_fallback count=1')
         self.expired = outcome == 'expired'
-        released = outcome is True
+        released = outcome is True or outcome == 'placement'
+        if outcome == 'placement':
+            missing_target_placement.record('release', 'released')
         if released or self.expired or self.ghost_settled:
             try:
                 mirror_refresh(
