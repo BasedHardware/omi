@@ -100,6 +100,7 @@ def test_default_chart_has_no_resources_or_admission():
     values = yaml.safe_load((CHART / 'values.yaml').read_text())
     assert values['enabled'] is False and values['autoscaling']['minReplicas'] == 1
     assert values['autoscaling']['enabled'] is False
+    assert values['autoscaling']['useClaimableReady'] is False
     assert values['podMonitoring']['enabled'] is True
     assert values['worker']['batchSize'] == 8
     assert values['worker']['shardSpreadEnabled'] is True
@@ -1606,32 +1607,20 @@ def test_prod_renders_go_compute_polling_and_default_keeps_it_off():
     assert missing_aud.returncode != 0 and 'worker.goComputeAudience is required' in missing_aud.stderr
 
 
-def test_claimable_rule_is_shadow_only_on_every_rendered_worker_hpa():
-    result = render_prod()
-    assert result.returncode == 0, result.stderr
-    hpas = by_name([d for d in yaml.safe_load_all(result.stdout) if d], 'HorizontalPodAutoscaler')
-    assert 'synthetic-worker' in hpas
-    for name, hpa in hpas.items():
-        metrics = [m['external']['metric']['name'] for m in hpa['spec']['metrics'] if 'external' in m]
-        assert 'omi_batch_pipeline_claimable_ready_units' not in metrics
-        if name == 'synthetic-worker':
-            assert metrics == ['omi_batch_pipeline_admissible_ready_units', 'omi_batch_pipeline_gpu_chain_busy_seconds']
-
-
-def test_opt_in_changes_only_the_worker_queue_name():
+def test_prod_uses_claimable_ready_and_rollback_changes_only_worker_queue_names():
     def rendered(*args):
         result = render_prod(*args)
         assert result.returncode == 0, result.stderr
         return [d for d in yaml.safe_load_all(result.stdout) if d]
 
     expected = rendered()
-    changed = set()
-    for name, hpa in by_name(expected, 'HorizontalPodAutoscaler').items():
-        queue = hpa['spec']['metrics'][0]['external']['metric']
-        if queue['name'] == 'omi_batch_pipeline_admissible_ready_units':
-            queue['name'] = 'omi_batch_pipeline_claimable_ready_units'
-            changed.add(name)
-    assert changed == {'synthetic-worker', 'synthetic-worker-borrow'}
-    assert rendered('--set', 'autoscaling.useClaimableReady=true') == expected
+    hpas = by_name(expected, 'HorizontalPodAutoscaler')
+    for name in ('synthetic-worker', 'synthetic-worker-borrow'):
+        ready, chain = hpas[name]['spec']['metrics']
+        queue = ready['external']['metric']
+        assert queue['name'] == 'omi_batch_pipeline_claimable_ready_units'
+        assert chain['external']['metric']['name'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        queue['name'] = 'omi_batch_pipeline_admissible_ready_units'
+    assert rendered('--set', 'autoscaling.useClaimableReady=false') == expected
     invalid = render_prod('--set-string', 'autoscaling.useClaimableReady=false')
     assert invalid.returncode != 0

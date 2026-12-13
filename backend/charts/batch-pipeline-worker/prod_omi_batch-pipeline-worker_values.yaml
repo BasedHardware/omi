@@ -54,6 +54,8 @@ secretName: prod-omi-backend-secrets
 replicaCount: 6
 autoscaling:
   enabled: true
+  # Rollback: useClaimableReady: false (HPA-only Helm update, zero pod restarts)
+  useClaimableReady: true
   minReplicas: 6
   maxReplicas: 12
   balancedPools:
