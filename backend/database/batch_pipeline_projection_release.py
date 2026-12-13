@@ -127,21 +127,23 @@ def ghost_class(entry, job, binding, segment_id: str, now: float) -> str:
     return 'eligible'
 
 
+# The last placement refusal release counted for a held unit, so a scan pass does not count it again.
+PLACEMENT_REFUSAL_FIELD = 'placement_refusal'
+
+
 class ProjectionReleaseStore:
     """Operator-free reset of one held unit; every assignment fence still applies."""
 
     def __init__(self, store, *, ghost_budget: int = GHOST_SETTLE_MAX_PER_PASS, placement=None):
         self.store = store
         # Missing-target placement (utils.batch_pipeline.missing_target_placement), passed in by the scan so this
-        # layer never imports it: ``target_placeable``, ``record`` and ``pull_group``. None places nothing.
+        # layer never imports it: ``target_placeable``, ``record`` and ``REFUSALS``. None places nothing.
         self.placement = placement
         self.expired = False
         self.ghost_budget = max(0, min(ghost_budget, GHOST_SETTLE_MAX_PER_PASS))
         self.ghost_settled = False
         self.ghost_skip: str | None = None
         self.ghost_age: str | None = None
-        # Set by missing_target_placement.pull_group: this release follows its chain's.
-        self.pulled = False
 
     def _target_restorable(self, transaction, binding) -> bool:
         """Mirror ``replace_record``'s own raises: anything still raising there
@@ -172,7 +174,15 @@ class ProjectionReleaseStore:
             and conversation.get('data_protection_level', 'enhanced') in {'standard', 'enhanced'}
         )
 
-    def _expire_assignment(self, transaction, segment_id, entry, now, expired, attempts):
+    def _expire_assignment(self, transaction, segment_id, entry, now, expired, attempts, note=None):
+        outcome, patch = self._expiry(entry, now, expired, attempts)
+        if patch or note:
+            # One write: a placement refusal note rides on the expiry stamp.
+            transaction.update(self.store.ref('results', segment_id), {**(note or {}), **patch})
+        return outcome
+
+    @staticmethod
+    def _expiry(entry, now, expired, attempts):
         # Persisted multipart suffixes and privacy holds never expire. Missing
         # anchors get a full window; malformed anchors never authorize expiry.
         if (
@@ -181,23 +191,16 @@ class ProjectionReleaseStore:
             or not batch_held_dead_letter_enabled()
             or not finite_timestamp(now)
         ):
-            return None
+            return None, {}
         deadline = entry.get('held_deadline_at')
         if deadline is None:
-            transaction.update(
-                self.store.ref('results', segment_id),
-                {
-                    'held_deadline_at': now + HELD_DEAD_LETTER_SECONDS,
-                },
-            )
-            return 'stamped'
+            return 'stamped', {'held_deadline_at': now + HELD_DEAD_LETTER_SECONDS}
         if not finite_timestamp(deadline) or deadline > now:
-            return None
+            return None, {}
         expiry = {'held_expired_reason': 'held_expired', 'held_expired_at': now}
         if attempts >= MAX_RELEASE_ATTEMPTS:
             expiry.update(held_expired_release_attempts=attempts, projection_release_attempts=0)
-        transaction.update(self.store.ref('results', segment_id), expiry)
-        return 'expired'
+        return 'expired', expiry
 
     def release(
         self,
@@ -212,9 +215,11 @@ class ProjectionReleaseStore:
         """Reset one held unit to pending iff its record target was restored, or for an
         admitted owner, its named live target was never persisted (missing_target_placement)."""
         released_owner: list[str] = []
+        refusal: list[str] = []
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
+            refusal.clear()
             job = self.store.ref('jobs', segment_id).get(transaction=transaction).to_dict() or {}
             entry = self.store.ref('results', segment_id).get(transaction=transaction).to_dict() or {}
             from utils.batch_pipeline.input_retention import input_expiring
@@ -249,6 +254,8 @@ class ProjectionReleaseStore:
                 or receipt.get('privacy_reason')
                 or any(part.get('privacy_reason') for part in (entry.get('projection_parts') or {}).values())
             ):
+                if placement_only:
+                    return False  # An expired row, as before placement: never a ghost count.
                 # Report the refusal with the same ghost classification and age
                 # bucket as the gate-failure branch below, so privacy refusals
                 # keep counting in ghost_classified and ghost_skipped_*. The tuple
@@ -361,13 +368,17 @@ class ProjectionReleaseStore:
             restorable = not placement_only and self._target_restorable(transaction, binding)
             # A target that never persisted (and was never deleted) re-enters projection,
             # where the same rule places the unit by its own time instead of holding it.
-            placed = (
+            verdict = (
                 not restorable
                 and self.placement is not None
                 and self.placement.target_placeable(transaction, self.store, binding, job, entry, held_receipt, now)
             )
+            placed = verdict is True
             if not (restorable or placed):
-                if self._expire_assignment(transaction, segment_id, entry, now, expired, attempts) == 'expired':
+                # A refusal nothing counted yet is noted on the row and counted after the commit.
+                refusal.extend([verdict] if isinstance(verdict, str) else [])
+                note = {PLACEMENT_REFUSAL_FIELD: verdict} if refusal else None
+                if self._expire_assignment(transaction, segment_id, entry, now, expired, attempts, note) == 'expired':
                     return 'expired'
                 return False
             if attempts >= MAX_RELEASE_ATTEMPTS:
@@ -390,6 +401,8 @@ class ProjectionReleaseStore:
                 reset['held_deadline_at'] = None
             if expired:
                 reset.update(held_expired_at=None, held_expired_reason=None)
+            if PLACEMENT_REFUSAL_FIELD in entry:
+                reset[PLACEMENT_REFUSAL_FIELD] = None
             if entry.get('lineage_quarantine_version') == 1:
                 # Old-binaries fence for the held receipt; the receipt is gone.
                 reset['protocol_version'] = 1
@@ -431,8 +444,8 @@ class ProjectionReleaseStore:
         released = outcome is True or outcome == 'placement'
         if outcome == 'placement':
             self.placement.record('release', 'released')
-            if not self.pulled:
-                self.placement.pull_group(self, segment_id, now)
+        if refusal:
+            self.placement.record('release', self.placement.REFUSALS[refusal[0]])
         if released or self.expired or self.ghost_settled:
             try:
                 mirror_refresh(

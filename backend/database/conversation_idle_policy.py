@@ -9,6 +9,10 @@ from models.finalization_owner import python_owns_finalization
 # trigger may claim one while the stand-in title is still there, so a failed call or a write the next sync
 # append fenced out is retried, never more than this.
 OVERVIEW_TITLE_ATTEMPTS = 3
+# Home's reason for a row under the word minimum (v3 visibility.project; assignment_policy.gate_placed_home for a
+# placed row). Such a row claims no title until its chain lands: a title now would describe the first piece only,
+# and replacing the stand-in ends every later claim.
+HOME_GATE_REASON = 'below_word_minimum'
 
 
 def _idle_first_open_marker(row, cid):
@@ -37,7 +41,14 @@ def idle_processing_policy(uid, conversation_id, *, claim_title):
     @firestore.transactional
     def read(tx):
         snapshot = ref.get(
-            field_paths=['idle_backlog', 'structured.title', 'structured.title_provenance', 'deleted'], transaction=tx
+            field_paths=[
+                'idle_backlog',
+                'structured.title',
+                'structured.title_provenance',
+                'deleted',
+                'home_hidden_reason',
+            ],
+            transaction=tx,
         )
         row = snapshot.to_dict() or {}
         marker = row.get('idle_backlog') or {}
@@ -50,6 +61,7 @@ def idle_processing_policy(uid, conversation_id, *, claim_title):
             and marker.get('mode') in ('title_emoji', 'title_emoji_full_on_open')
             and not marker.get('opened_at')
             and (attempts < OVERVIEW_TITLE_ATTEMPTS if retried else not marker.get('title_attempted'))
+            and not (retried and row.get('home_hidden_reason') == HOME_GATE_REASON)
             and (row.get('structured') or {}).get('title_provenance') == 'server_minimum'
         )
         if claim:

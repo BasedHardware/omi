@@ -1118,5 +1118,9 @@
   "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
     "policy": "both",
     "reason": "Placement fence: inside the assignment transaction, reads by id the owner's rows the plan would change, to refuse any row placement did not create or that carries a user edit; never returns conversation content."
+  },
+  "backend/scripts/missing_target_placement_rows.py:collection": {
+    "policy": "operator",
+    "reason": "Offline operator listing after a placement pilot step: one owner's rows of one placement run (recovery_run_id), summary presence and Home gate only, to find placed rows still without a title and summary; never returns conversation content."
   }
 }

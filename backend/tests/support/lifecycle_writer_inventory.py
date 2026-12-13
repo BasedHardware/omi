@@ -4675,7 +4675,7 @@ FIELD_SITES = {
         ),
     ],
     'utils/sync/minimal_redrive.py': [
-        ('_title_new_conversation', 'status', "'completed'", ('id', 'status', 'structured'))
+        ('title_new_conversation', 'status', "'completed'", ('id', 'status', 'structured'))
     ],
     'utils/sync/playback.py': [
         (
@@ -4935,7 +4935,7 @@ KNOWN_TERMINAL_WRITERS = {
         ('utils/imports/limitless.py', 'process_limitless_import'): 'unclassified',
         ('utils/imports/transcript_files.py', 'build_imported_conversation'): 'unclassified',
         ('utils/sync/late_audio.py', 'ingest_late_transcript'): 'unclassified',
-        ('utils/sync/minimal_redrive.py', '_title_new_conversation'): 'unclassified',
+        ('utils/sync/minimal_redrive.py', 'title_new_conversation'): 'unclassified',
     },
     'finalization': {
         ('database/conversation_finalization_jobs.py', '_abandon_byok_finalization_job_txn'): 'owner',

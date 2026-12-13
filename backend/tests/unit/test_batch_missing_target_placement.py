@@ -14,7 +14,7 @@ import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from google.cloud.firestore_v1.transforms import ArrayUnion
+from google.cloud.firestore_v1.transforms import DELETE_FIELD, ArrayUnion
 from prometheus_client import REGISTRY
 import pytest
 import yaml
@@ -68,75 +68,99 @@ def admit(monkeypatch, owners=None, enabled='true', run=RUN):
         monkeypatch.setenv(RUN_ID, run)
 
 
-def bounded_reads(monkeypatch, client):
-    """The guard's four indexed queries over the strict fake's rows, same predicates and page sizes."""
+class QueryFake:
+    """Firestore's query semantics over the strict fake's rows, for the guard's real queries.
 
-    def page(rows, size):
-        return None if len(rows) >= size else rows
+    Equality and range filters, ordering, field masks (dotted paths) and limits are evaluated, not assumed: a
+    document missing a filtered or ordered field never matches, values of another type never compare, and a mask
+    returns only the fields it names.
+    """
 
-    def owned(uid, collection):
-        return [
-            (key[3], row)
-            for key, row in client.rows.items()
-            if len(key) == 4 and key[:3] == ('users', uid, collection) and row
-        ]
-
-    def tombstones(_client, uid, start, end):
-        rows = [
-            {'created_at': row['created_at'], 'deleted_at': row.get('deleted_at')}
-            for _, row in owned(uid, 'deleted_conversations')
-            if isinstance(row.get('created_at'), datetime) and start <= row['created_at'] <= end
-        ]
-        return page(rows, reads.TOMBSTONE_PAGE)
-
-    def soft_deleted(_client, uid, start, end):
-        rows = [
-            row
-            for _, row in owned(uid, 'conversations')
-            if isinstance(row.get('created_at'), datetime) and start <= row['created_at'] <= end
-        ]
-        return None if len(rows) >= reads.CREATED_PAGE else [row for row in rows if row.get('deleted')]
-
-    def touching(_client, uid, start, end):
-        rows = [
-            {**{field: row[field] for field in reads.ROW_FIELDS if field in row}, 'id': conversation_id}
-            for conversation_id, row in owned(uid, 'conversations')
-            if isinstance(row.get('finished_at'), datetime)
-            and isinstance(row.get('started_at'), datetime)
-            and row['finished_at'] >= start
-            and row['started_at'] <= end
-        ]
-        return page(rows, reads.ROW_PAGE)
-
-    def committed(_client, namespace, key, start, end):
-        rows = sorted(
-            (
-                {
-                    'segment_id': row['segment_id'],
-                    'capture_at': row['capture_at'],
-                    'duration_seconds': row.get('duration_seconds'),
-                    'recovery_state': row.get('recovery_state'),
-                    'projection_binding': {
-                        'target_conversation_id': (row.get('projection_binding') or {}).get('target_conversation_id')
-                    },
-                    'result': {'outcome': (row.get('result') or {}).get('outcome')},
-                }
-                for path, row in client.rows.items()
-                if len(path) == 2
-                and path[0] == f'{namespace}_jobs'
-                and row.get('state') == 'committed'
-                and row.get('owner_key') == key
-                and isinstance(row.get('capture_at'), (int, float))
-                and start <= row['capture_at'] <= end
-            ),
-            key=lambda row: (row['capture_at'], row['segment_id']),
+    def __init__(self, rows, path=(), filters=(), orders=(), fields=None, count=None):
+        self.rows, self.path, self.filters, self.orders, self.fields, self.count = (
+            rows,
+            path,
+            tuple(filters),
+            tuple(orders),
+            fields,
+            count,
         )
-        return rows[: reads.NEIGHBOUR_PAGE]
 
-    monkeypatch.setattr(reads, 'tombstones_created_between', tombstones)
-    monkeypatch.setattr(reads, 'soft_deleted_created_between', soft_deleted)
-    monkeypatch.setattr(reads, 'rows_touching', touching)
-    monkeypatch.setattr(reads, 'committed_from', committed)
+    def _but(self, **changes):
+        state = dict(path=self.path, filters=self.filters, orders=self.orders, fields=self.fields, count=self.count)
+        return QueryFake(self.rows, **{**state, **changes})
+
+    def collection(self, name):
+        return self._but(path=(*self.path, name))
+
+    def document(self, name):
+        return self._but(path=(*self.path, name))
+
+    def where(self, *, filter):
+        return self._but(filters=(*self.filters, (filter.field_path, filter.op_string, filter.value)))
+
+    def order_by(self, field, direction='ASCENDING'):
+        return self._but(orders=(*self.orders, (field, direction == 'DESCENDING')))
+
+    def select(self, fields):
+        return self._but(fields=list(fields))
+
+    def limit(self, count):
+        return self._but(count=count)
+
+    @staticmethod
+    def value(row, field):
+        for part in field.split('.'):
+            if not isinstance(row, dict) or part not in row:
+                return None
+            row = row[part]
+        return row
+
+    @staticmethod
+    def comparable(left, right):
+        numbers = (int, float)
+        return (isinstance(left, numbers) and isinstance(right, numbers)) or type(left) is type(right)
+
+    def matches(self, row):
+        for field, op, value in self.filters:
+            actual = self.value(row, field)
+            if actual is None or not self.comparable(actual, value):
+                return False
+            if not {'==': actual == value, '>=': actual >= value, '<=': actual <= value}[op]:
+                return False
+        return all(self.value(row, field) is not None for field, _ in self.orders)
+
+    def stream(self):
+        depth = len(self.path) + 1
+        docs = [(key[-1], row) for key, row in self.rows.items() if len(key) == depth and key[:-1] == self.path]
+        docs = sorted((doc for doc in docs if doc[1] and self.matches(doc[1])), key=lambda doc: doc[0])
+        for field, descending in reversed(self.orders):
+            docs.sort(key=lambda doc: self.value(doc[1], field), reverse=descending)
+        snapshots = []
+        for doc_id, row in docs[: self.count]:
+            masked = row
+            if self.fields is not None:
+                masked = {}
+                for field in self.fields:
+                    found = self.value(row, field)
+                    if found is not None:
+                        *parents, leaf = field.split('.')
+                        target = masked
+                        for part in parents:
+                            target = target.setdefault(part, {})
+                        target[leaf] = deepcopy(found)
+            snapshots.append(SimpleNamespace(id=doc_id, to_dict=lambda masked=masked: deepcopy(masked)))
+        return snapshots
+
+
+READS = ('tombstones_created_between', 'soft_deleted_created_between', 'rows_touching', 'committed_from')
+
+
+def bounded_reads(monkeypatch, client):
+    """The guard's four real queries, evaluated over the strict fake's rows by ``QueryFake``."""
+    for name in READS:
+        real = getattr(reads, name)
+        monkeypatch.setattr(reads, name, lambda _client, *args, real=real: real(QueryFake(client.rows), *args))
 
 
 def build_lane(monkeypatch, units):
@@ -538,6 +562,23 @@ def test_release_leaves_a_privacy_refused_hold_alone(lane, monkeypatch):
     assert not unchanged_after_release(lane)
 
 
+def test_an_expired_privacy_refused_hold_stays_out_of_ghost_counts(lane, monkeypatch):
+    """An admitted owner's expired row is open to placement only; a privacy refusal there is no ghost sighting."""
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED', 'true')
+    lane.held()
+    deadline = lane.row()['held_deadline_at']
+    assert not ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement).release(
+        'unit', deadline + 1
+    )
+    lane.client.rows[lane.result_key]['projection_privacy_refusal'] = {'version': 1, 'reason': 'account_deleted'}
+    admit(monkeypatch)
+    before = deepcopy(lane.client.rows)
+    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
+    assert not release.release('unit', deadline + 2)
+    assert (release.ghost_skip, release.ghost_age, release.expired) == (None, None, False)
+    assert lane.client.rows == before
+
+
 def test_release_leaves_a_non_admitted_owner_alone(lane, monkeypatch):
     lane.held()
     admit(monkeypatch, 'someone-else')
@@ -624,6 +665,102 @@ def test_release_leaves_a_parked_head_alone(lane, monkeypatch, reason):
     assert not unchanged_after_release(lane)
 
 
+@pytest.mark.parametrize(
+    'block_type, placed',
+    [('TimeoutError', False), ('FirestoreContentionExhausted', False), ('SyncAssignmentConflict', True)],
+)
+def test_a_hold_from_before_reasons_whose_head_waited_on_an_error_stays_held(lane, monkeypatch, block_type, placed):
+    """A poison head held after a transient error stores no reason either; releasing it would restart its 24 h
+    retry window in front of the owner's later units. A live-target hold that first waited as a fresh capture
+    carries the conflict's stamp and still goes back."""
+    lane.held()
+    for field in ('hold_reason', 'hold_conflict_subtype'):
+        lane.client.rows[lane.result_key]['projection'].pop(field)
+    lane.client.rows[lane.result_key].update(projection_blocked_since=CAPTURE_AT, projection_block_type=block_type)
+    admit(monkeypatch)
+    if not placed:
+        assert not unchanged_after_release(lane)
+        return
+    assert lane.release()
+    lane.assign()
+    assert_placed(lane)
+
+
+CONFLICT_PART = {
+    'state': 'quarantined',
+    'disposition': 'ambiguous_generation',
+    'hold_reason': 'conflict',
+    'hold_conflict_subtype': 'live_target_not_persisted',
+}
+
+
+@pytest.mark.parametrize('reason', ['poison_head', 'payload_contract'])
+def test_a_multipart_unit_with_any_part_held_for_another_reason_stays_held(lane, monkeypatch, reason):
+    """The summary names only its first held part; a later part held for another reason keeps the unit held."""
+    lane.held()
+    later = {**CONFLICT_PART, 'hold_reason': reason, 'hold_conflict_subtype': None}
+    lane.client.rows[lane.result_key]['projection_parts'] = {'0': dict(CONFLICT_PART), '1': later}
+    admit(monkeypatch)
+    assert not unchanged_after_release(lane)
+    assert missing_target_placement.releasable_hold(
+        {'projection_parts': {'0': CONFLICT_PART, '1': dict(CONFLICT_PART), '2': {'state': 'ready'}}}, CONFLICT_PART
+    )
+
+
+def test_a_release_takes_back_only_its_own_unit(monkeypatch):
+    """The held scan visits every unit of a chain on its own; one release never adds a chain's worth of work to
+    a scan page or its deadline."""
+    lane = build_lane(monkeypatch, SCRAPS)
+    lane.held(*UNITS)
+    admit(monkeypatch)
+    released = counted('release', 'released')
+    assert lane.release(unit=UNITS[5])
+    assert [lane.row(unit)['projection_state'] for unit in UNITS].count('pending') == 1
+    assert lane.row(UNITS[5])['projection_state'] == 'pending'
+    assert counted('release', 'released') == released + 1
+
+
+def test_a_refusal_found_on_release_is_counted_once(lane, monkeypatch):
+    """Counted after the commit, once: the row notes it, so later scan passes do not count it again; a release
+    clears the note."""
+    lane.held()  # a live-target hold: nothing counted a placement refusal for it yet
+    tombstone(lane, 'deleted-elsewhere', CAPTURE_AT - 3600, CAPTURE_AT + 86400)
+    admit(monkeypatch)
+    refused = counted('release', 'deleted_nearby')
+    assert unchanged_after_release(lane) == {lane.result_key}
+    assert lane.row()['placement_refusal'] == 'placement_deleted_nearby'
+    assert counted('release', 'deleted_nearby') == refused + 1
+    assert not unchanged_after_release(lane)
+    assert counted('release', 'deleted_nearby') == refused + 1
+    del lane.client.rows[('users', OWNER, 'deleted_conversations', 'deleted-elsewhere')]
+    assert lane.release()
+    assert lane.row()['placement_refusal'] is None
+
+
+def test_a_retried_release_counts_only_what_its_committed_attempt_found(lane, monkeypatch):
+    """An attempt lost to contention leaves no refusal behind: the deletion it saw is gone by the retry, which
+    places the unit and counts only the release."""
+    lane.held()
+    gone = ('users', OWNER, 'deleted_conversations', 'deleted-elsewhere')
+    tombstone(lane, gone[3], CAPTURE_AT - 3600, CAPTURE_AT + 86400)
+    admit(monkeypatch)
+    store, rows = lane.projector.store, lane.client.rows
+    run = store.run
+
+    def contended(operation, **options):
+        before = deepcopy(rows)
+        run(operation, **options)  # lost: none of its writes land
+        rows.clear()
+        rows.update({key: value for key, value in before.items() if key != gone})
+        return run(operation, **options)
+
+    monkeypatch.setattr(store, 'run', contended)
+    refused, released = counted('release', 'deleted_nearby'), counted('release', 'released')
+    assert lane.release()
+    assert (counted('release', 'deleted_nearby'), counted('release', 'released')) == (refused, released + 1)
+    assert lane.row().get('placement_refusal') is None
+
+
 @pytest.mark.parametrize('service', ['backend_integration', 'backend_sync', 'sync'])
 @pytest.mark.parametrize('path', sorted(missing_target_placement.OUTCOMES))
 def test_placement_counter_survives_every_cloud_run_scrape_filter(service, path):
@@ -658,7 +795,7 @@ def test_speech_in_another_conversation_the_user_deleted_stays_held(lane, monkey
     assert_held(lane, 'placement_deleted_nearby')
     assert counted('forward', 'deleted_nearby') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'deleted_nearby') == release + 1
+    assert counted('release', 'deleted_nearby') == release  # counted once, by the forward path that stored it
 
 
 WINDOW = guard.DELETION_WINDOW_SECONDS
@@ -706,12 +843,14 @@ def test_a_soft_deleted_conversation_within_12_hours_holds_the_unit(lane, monkey
     assert_held(lane, 'placement_deleted_nearby')
     assert counted('forward', 'deleted_nearby') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'deleted_nearby') == release + 1
+    assert counted('release', 'deleted_nearby') == release  # counted once, by the forward path that stored it
 
 
 def test_an_overlapping_soft_deleted_conversation_holds_the_unit(lane, monkeypatch):
+    # A desktop session over 12 h: created outside the window, but its span runs over the capture.
     lane.client.rows[('users', OWNER, 'conversations', 'soft-deleted')] = {
-        'started_at': moment(CAPTURE_AT - 60),
+        'created_at': moment(CAPTURE_AT - 13 * 3600),
+        'started_at': moment(CAPTURE_AT - 13 * 3600),
         'finished_at': moment(CAPTURE_AT + 5),
         'deleted': True,
     }
@@ -732,7 +871,7 @@ def test_a_full_page_of_conversations_around_the_capture_holds_it_with_its_own_r
     assert_held(lane, 'placement_window_full')
     assert counted('forward', 'window_full') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'window_full') == release + 1
+    assert counted('release', 'window_full') == release  # counted once, by the forward path that stored it
 
 
 def test_tombstone_times_are_trusted_from_12_hours_after_their_first_production_deploy():
@@ -759,6 +898,7 @@ def test_a_capture_older_than_stored_tombstone_times_stays_held(monkeypatch, off
 def existing(lane, conversation_id, started, finished, **fields):
     lane.client.rows[('users', OWNER, 'conversations', conversation_id)] = {
         'id': conversation_id,
+        'created_at': moment(started),
         'started_at': moment(started),
         'finished_at': moment(finished),
         **fields,
@@ -777,7 +917,7 @@ def test_speech_already_in_another_conversation_stays_held(lane, monkeypatch, fi
     assert lane.conversations_of_owner() == {'covering': before_row}
     assert counted('forward', 'covered') == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', 'covered') == release + 1
+    assert counted('release', 'covered') == release  # counted once, by the forward path that stored it
 
 
 @pytest.mark.parametrize('spans', [[(0, 6)], [(0, 3), (2, 4)], [(0, 1.5)]])  # 60%, 40%, 15% of the capture
@@ -792,7 +932,7 @@ def test_a_partly_covered_unit_stays_held(lane, monkeypatch, spans):
     assert lane.client.rows[lane.job_key]['recovery_state'] == 'held'
     assert counted('forward', outcome) == forward + 1
     assert not unchanged_after_release(lane)
-    assert counted('release', outcome) == release + 1
+    assert counted('release', outcome) == release  # counted once, by the forward path that stored it
 
 
 def test_a_unit_under_15_percent_covered_becomes_its_own_conversation(lane, monkeypatch):
@@ -833,8 +973,9 @@ def test_short_adjacent_units_become_one_conversation(monkeypatch):
     lane.held(*units)
     admit(monkeypatch)
     released = counted('release', 'released')
-    # One release admits the chain and pulls its held members along.
-    assert lane.release(unit=units[0])
+    # The held scan visits each unit on its own; the chain decides where each lands, whatever the order.
+    for unit in units:
+        assert lane.release(unit=unit)
     assert counted('release', 'released') == released + len(units)
     assert all(lane.row(unit)['projection_state'] == 'pending' for unit in units)
     for unit in units:
@@ -866,7 +1007,7 @@ def test_a_lone_unit_under_the_home_word_minimum_stays_held(monkeypatch, words, 
     # Release counts no words: with no row of this run beside it, a scrap stays held.
     released = counted('release', 'scrap')
     assert not unchanged_after_release(lane)
-    assert counted('release', 'scrap') == released + 1
+    assert counted('release', 'scrap') == released  # counted once, by the forward path that stored it
 
 
 def test_words_not_audio_length_decide_a_scrap(monkeypatch):
@@ -924,13 +1065,6 @@ def assert_one_conversation(lane, units):
     return conversation
 
 
-def release_alone(lane, unit):
-    """The held scan reaching one unit on its own pass, without pulling its chain."""
-    release = ProjectionReleaseStore(lane.projector.store, placement=missing_target_placement)
-    release.pulled = True
-    return release.release(unit, lane.clock['now'])
-
-
 UNITS = [unit[0] for unit in SCRAPS]
 # The held scan walks results by document name; segment ids are hashes, so its order is not capture order.
 ORDERS = [[*range(5, 12), *range(5)], [11, 0, 6, 3, 9, 1, 10, 4, 7, 2, 8, 5]]
@@ -940,9 +1074,9 @@ def test_a_chain_released_middle_first_lands_as_one_listed_conversation(monkeypa
     lane = build_lane(monkeypatch, SCRAPS)
     lane.held(*UNITS)
     admit(monkeypatch)
-    assert lane.release(unit=UNITS[5])
-    # The release pulls the whole chain, before and after the unit; released units project in any order.
-    assert all(lane.row(unit)['projection_state'] == 'pending' for unit in UNITS)
+    # The scan reaches the middle of the chain first; each unit goes back on its own visit.
+    for unit in UNITS[5:] + UNITS[:5]:
+        assert lane.release(unit=unit)
     for unit in UNITS[5:] + UNITS[:5]:
         lane.assign(unit)
     conversation = assert_one_conversation(lane, UNITS)
@@ -955,7 +1089,7 @@ def test_a_chain_lands_as_one_conversation_whatever_order_its_units_release_in(m
     lane.held(*UNITS)
     admit(monkeypatch)
     for index in order:
-        assert release_alone(lane, UNITS[index])
+        assert lane.release(unit=UNITS[index])
         lane.assign(UNITS[index])
         (row,) = lane.conversations_of_owner().values()
         # Home lists the row only once it holds the minimum, however far its chain has landed.
@@ -970,7 +1104,7 @@ def test_a_chain_under_the_minimum_stays_held_whatever_order_its_units_release_i
     lane.held(*UNITS[:11])
     admit(monkeypatch)
     for index in (5, 0, 10, 3, 8, 1, 9, 4, 7, 2, 6):
-        assert release_alone(lane, UNITS[index])
+        assert lane.release(unit=UNITS[index])
         lane.assign(UNITS[index])
         assert_held(lane, 'placement_scrap', unit=UNITS[index])
     assert not lane.conversations_of_owner()
@@ -1005,7 +1139,7 @@ def test_a_scrap_beside_a_conversation_the_user_edited_stays_held(monkeypatch, e
     assert set(lane.conversations_of_owner()) == {conversation_id}
     assert lane.client.rows[key] == edited
     for unit in UNITS[6:]:
-        assert not release_alone(lane, unit)
+        assert not lane.release(unit=unit)
 
 
 def test_a_held_scrap_joins_this_runs_row_once_one_lands_beside_it(monkeypatch):
@@ -1018,19 +1152,51 @@ def test_a_held_scrap_joins_this_runs_row_once_one_lands_beside_it(monkeypatch):
         lane.assign(unit)
         assert_held(lane, 'placement_scrap', unit=unit)  # 65 words is all the chain has so far
     refused = counted('release', 'scrap')
-    assert not release_alone(lane, early[0])
-    assert counted('release', 'scrap') == refused + 1
+    assert not lane.release(unit=early[0])
+    assert counted('release', 'scrap') == refused  # the forward path counted it
     for unit in late:
         lane.client.rows[(NAMESPACE + '_jobs', unit)]['state'] = 'committed'
     for unit in late:
         lane.assign(unit)  # the held scraps count toward the chain: 156 words
     (row,) = lane.conversations_of_owner().values()
     assert words_of(row) == 91 and not listed_on_home(row)
-    assert lane.release(unit=early[0])  # this run's row is beside it now; the release pulls the other scraps
+    for unit in early:  # this run's row is beside each now
+        assert lane.release(unit=unit)
     for unit in early:
         lane.assign(unit)
     conversation = assert_one_conversation(lane, UNITS)
     assert words_of(conversation) == 156 and listed_on_home(conversation)
+
+
+def test_chain_members_held_for_good_count_no_words(monkeypatch):
+    """A member held for a reason release never takes back never lands, so its words never reach the row."""
+    lane = build_lane(monkeypatch, SCRAPS)
+    lane.held(*UNITS)
+    for unit in UNITS[6:]:
+        lane.row(unit)['projection'].update(hold_reason='poison_head', hold_conflict_subtype=None)
+    admit(monkeypatch)
+    assert lane.release(unit=UNITS[0])
+    lane.assign(UNITS[0])  # 13 + 5 x 13 words of live-target holds; the 6 poison-held members add nothing
+    assert_held(lane, 'placement_scrap', unit=UNITS[0])
+    assert not lane.conversations_of_owner()
+
+
+def test_a_chain_landing_piece_by_piece_is_titled_once_over_all_of_it(monkeypatch):
+    """Every join runs the row's automatic processing. Under the Home minimum it claims no title, so the one call
+    reads the whole chain, not the first 13 words."""
+    lane = build_lane(monkeypatch, SCRAPS)
+    admit(monkeypatch)
+    calls = title_replies(monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}'])
+    claims = []
+    for unit in UNITS:
+        lane.assign(unit)
+        (conversation_id,) = lane.conversations_of_owner()
+        claims.append(process_automatically(lane, monkeypatch, conversation_id).claim_title)
+    assert claims == [False] * 11 + [True]  # the 12th piece brings it to 156 words
+    (prompt,) = calls
+    assert 'Word0x0' in prompt and 'word11x12' in prompt  # the first piece and the last
+    row = lane.conversations_of_owner()[conversation_id]
+    assert row['structured']['overview'] == 'They set dates.' and listed_on_home(row)
 
 
 # Rule 4: placement is quiet
@@ -1084,7 +1250,8 @@ def process_automatically(lane, monkeypatch, conversation_id):
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: lane.client)
     monkeypatch.setattr(generated_compute, 'authorize_idle_dispatch', lambda *a, **k: None)
     key = ('users', OWNER, 'conversations', conversation_id)
-    row = lane.client.rows[key]
+    # The strict fake stores a join's field deletions as the DELETE_FIELD sentinel; Firestore drops the field.
+    row = {field: value for field, value in lane.client.rows[key].items() if value is not DELETE_FIELD}
     assert historical_minimum.short_circuits(row, ProcessingTrigger.SYNC_UPDATE)
     segments = conversations.decode_transcript_segments_verified(OWNER, row['transcript_segments'], True)
     conversation = Conversation(**{**row, 'transcript_segments': segments, 'user_corrections': []})
@@ -1166,6 +1333,39 @@ def test_a_failed_title_call_is_retried_a_bounded_number_of_times(lane, monkeypa
     assert counted('title', 'failed') == failed + (succeeds_on or 4) - 1
 
 
+def test_the_post_step_listing_finds_placed_rows_still_without_a_summary(monkeypatch, capsys):
+    """A single-piece row whose title call failed has no later join to retry it: the post-step listing names it,
+    and ``--retitle`` titles it through minimal redrive's operator title path."""
+    from scripts import missing_target_placement_rows as listing
+
+    lone, done = ('lone', CAPTURE_AT + 3600, DURATION), ('done', CAPTURE_AT + 7200, DURATION)
+    lane = build_lane(monkeypatch, [*SCRAPS, lone, done])
+    lane.held(*UNITS, 'lone', 'done')
+    admit(monkeypatch)
+    for unit in (UNITS[0], 'lone', 'done'):  # the first piece of a chain still landing, and two lone rows
+        assert lane.release(unit=unit)
+        lane.assign(unit)
+    ids = {unit: lane.row(unit)['projection']['conversation_id'] for unit in (UNITS[0], 'lone', 'done')}
+    title_replies(monkeypatch, ['{"title": "Launch plan", "overview": "They set dates."}', '{"title": "No summary"}'])
+    process_automatically(lane, monkeypatch, ids['done'])
+    process_automatically(lane, monkeypatch, ids['lone'])  # fails; nothing triggers this row again
+    for other in ({}, {RUN_FIELD: f'{RUN}-later'}):  # an ordinary row, and one from another run
+        lane.client.rows[('users', OWNER, 'conversations', f'other{len(other)}')] = {**other, 'structured': {}}
+    rows = listing.run_rows(QueryFake(lane.client.rows), OWNER, RUN)
+    assert {row['id']: listing.status(row) for row in rows} == {
+        ids[UNITS[0]]: 'waiting',
+        ids['lone']: 'untitled',
+        ids['done']: 'titled',
+    }
+    retitled = []
+    monkeypatch.setattr(listing, 'get_firestore_client', lambda: QueryFake(lane.client.rows))
+    monkeypatch.setattr(listing, 'title_new_conversation', lambda uid, cid: retitled.append((uid, cid)) or 'titled')
+    assert listing.main(['--uid', OWNER, '--run', RUN]) == 0 and not retitled
+    assert listing.main(['--uid', OWNER, '--run', RUN, '--retitle']) == 0
+    assert retitled == [(OWNER, ids['lone'])]
+    assert f'untitled {ids["lone"]}' in capsys.readouterr().out
+
+
 @pytest.mark.parametrize('words, listed', [(guard.MIN_HOME_WORDS - 1, False), (guard.MIN_HOME_WORDS, True)])
 def test_an_ordinary_unit_joining_a_placed_row_keeps_it_quiet(words, listed):
     from utils.sync.assignment_policy import apply_idle_contribution
@@ -1191,6 +1391,37 @@ def test_an_ordinary_unit_joining_a_placed_row_keeps_it_quiet(words, listed):
     assert (result['home_hidden'], result['home_hidden_reason']) == (
         (False, None) if listed else (True, 'below_word_minimum')
     )
+
+
+@pytest.mark.parametrize('placed', [True, False])
+def test_an_ordinary_chunk_never_absorbs_a_placed_row(placed):
+    """A chunk bridging an ordinary row and a placed one joins the ordinary row and leaves the placed row whole:
+    absorbed, its quiet speech would lose the mark. An ordinary neighbour is absorbed as before."""
+    from tests.unit.test_sync_cross_job_assignment import chunk, intake
+
+    store = StrictFirestore()
+    intake(store, chunk('a', 1000))
+    intake(store, chunk('b', 1240))
+    later = ('users', 'u', 'conversations', 'b')
+    if placed:
+        store.rows[later][RUN_FIELD] = RUN
+    before = deepcopy(store.rows[later])
+    result, _, _ = intake(store, chunk('bridge', 1120))
+    assert result['id'] == 'a' and RUN_FIELD not in result
+    assert result['sync_merged_from'] == ([] if placed else ['b'])
+    assert (store.rows[later] == before) is placed
+
+
+def test_an_ordinary_plan_never_absorbs_a_placed_row():
+    """A placed row's quiet speech never folds into a row without its mark; assignment replans without it."""
+    from utils.sync.assignment_policy import placed_donors
+
+    matched = {'ordinary': {}, 'placed': {RUN_FIELD: RUN}, 'other-run': {RUN_FIELD: 'pilot-0'}}
+    assert placed_donors(matched, 'ordinary', {}) == {'placed', 'other-run'}
+    assert placed_donors(matched, 'new-row', {}) == {'placed', 'other-run'}
+    # A survivor that carries the mark keeps it, and takes the other rows in as before.
+    assert placed_donors(matched, 'placed', {}) == set()
+    assert placed_donors(matched, 'new-row', {RUN_FIELD: RUN}) == set()
 
 
 # Rule 5: user edits win

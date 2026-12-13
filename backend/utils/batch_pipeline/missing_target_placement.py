@@ -22,8 +22,8 @@ import logging
 
 from config.batch_pipeline import missing_target_placement_admits, missing_target_placement_run_id
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
-from database.batch_pipeline_projection_protocol import normalized_binding
-from database.batch_pipeline_projection_release import ProjectionReleaseStore
+from database.batch_pipeline_projection_protocol import PROJECTION_HEAD_BLOCK_TYPE, PROJECTION_HEAD_BLOCKED_SINCE
+from database.batch_pipeline_projection_release import PLACEMENT_REFUSAL_FIELD
 from utils.batch_pipeline import missing_target_placement_guard as guard
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.missing_target_placement_metrics import PLACEMENTS
@@ -38,6 +38,9 @@ LIVE_TARGET_NOT_PERSISTED = SyncAssignmentConflictReason.LIVE_TARGET_NOT_PERSIST
 SCRAP = SyncAssignmentConflictReason.PLACEMENT_SCRAP.value
 # The stored hold reason of an assignment conflict (projection_disposition.hold_conflict).
 CONFLICT_HOLD = 'conflict'
+# What a fresh capture's awaiting-writer conflict stamps on its chain head while it waits
+# (Projector.resolve_failing_head); a live-target hold that waited first keeps the stamp.
+CONFLICT_BLOCK = SyncAssignmentConflict.__name__
 # The live-target fence and the release redrive recheck: both refuse a target that is absent.
 FENCE_KEYS = ('_batch_require_live_target', '_batch_redrive_target')
 REFUSALS = {
@@ -128,12 +131,15 @@ def assign_or_place(assign, binding, job, projector):
 
 def _member_words(projector, segment_id: str) -> int:
     """Words a chain member's committed result holds, while no conversation holds them yet; 0 when it is
-    already placed or cannot be read (the chain stays a lower bound on what a new conversation would hold)."""
+    already placed, held for good or cannot be read (the chain stays a lower bound on what a new conversation
+    would hold)."""
     try:
         job, entry, _ = projector.store.read(segment_id)
         result = entry.get('result') or {}
         if result.get('outcome') != 'success' or (entry.get('projection') or {}).get('state') == 'persisted':
             return 0
+        if job.get('recovery_state') == 'held' and not releasable_hold(entry, entry.get('projection') or {}):
+            return 0  # Held for a reason release never takes back: it never lands.
         item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
         return guard.segment_words(projector.load_result(item, result['result_uri']).get('words'))
     except Exception as error:
@@ -143,26 +149,45 @@ def _member_words(projector, segment_id: str) -> int:
         return 0
 
 
-def target_placeable(transaction, store, binding, job, entry, receipt, now) -> bool:
-    """A held unit the forward rule would place: its target was never persisted and never deleted.
+def releasable_hold(entry: dict, receipt: dict) -> bool:
+    """A hold release may hand to placement: the live-target conflict, or a placement refusal it rechecks.
 
-    Only a unit whose recorded projection policy requires the live target can have been held by that fence,
-    and only a conflict hold qualifies: stored reason ``conflict`` with the live-target subtype or a rechecked
-    placement refusal. A hold stored before reasons were (neither field) qualifies by the policy and the target
-    reads alone; a parked head (``projection_park``) stores no reason either, so its park reason refuses it. The guard's reads then run as a bounded pre-read. Release counts no words, so a held scrap goes
-    back only to join this run's row next to it; forward projection counts the chain for every other hold.
+    Every held receipt counts, the summary and each held part, because a summary names only its first held part.
+    A hold stored before reasons were (neither field) qualifies unless it is a parked head (``projection_park``
+    stores no reason either) or its chain head waited on something other than an assignment conflict: a poison
+    head held after a transient error, whose release would restart its 24 h retry window in front of the owner's
+    later units.
+    """
+    if entry.get(PARK_REASON_FIELD):
+        return False
+    parts = (entry.get('projection_parts') or {}).values()
+    for hold in (receipt, *(part for part in parts if part.get('state') == 'quarantined')):
+        stored = hold.get('hold_reason'), hold.get('hold_conflict_subtype')
+        if stored == (None, None):
+            if entry.get(PROJECTION_HEAD_BLOCKED_SINCE) is not None and (
+                entry.get(PROJECTION_HEAD_BLOCK_TYPE) != CONFLICT_BLOCK
+            ):
+                return False
+        elif stored[0] != CONFLICT_HOLD or stored[1] not in {LIVE_TARGET_NOT_PERSISTED, *guard.RELEASABLE_SUBTYPES}:
+            return False
+    return True
+
+
+def target_placeable(transaction, store, binding, job, entry, receipt, now) -> bool | str:
+    """True for a held unit the forward rule would place: its target was never persisted and never deleted.
+
+    Only a unit whose recorded projection policy requires the live target can have been held by that fence, and
+    only a hold ``releasable_hold`` admits. The guard's reads then run as a bounded pre-read. Release counts no
+    words, so a held scrap goes back only to join this run's row next to it; forward projection counts the chain
+    for every other hold. A guard refusal comes back as its subtype when nothing counted it yet (the forward path
+    stored it, or release noted it), so release counts it once, after its commit, and notes it.
     """
     policy = ((job or {}).get('policy_parts') or {}).get('projection') or {}
-    stored = (receipt or {}).get('hold_reason'), (receipt or {}).get('hold_conflict_subtype')
     if (
         not admits(binding, job, now)
         or not binding.target_conversation_id
         or policy.get('require_live_target') is not True
-        or (entry or {}).get(PARK_REASON_FIELD)
-        or not (
-            stored == (None, None)
-            or (stored[0] == CONFLICT_HOLD and stored[1] in {LIVE_TARGET_NOT_PERSISTED, *guard.RELEASABLE_SUBTYPES})
-        )
+        or not releasable_hold(entry or {}, receipt or {})
     ):
         return False
     user = store.client.collection('users').document(binding.owner_id)
@@ -172,34 +197,9 @@ def target_placeable(transaction, store, binding, job, entry, receipt, now) -> b
         or user.collection('deleted_conversations').document(target).get(transaction=transaction).exists
     ):
         return False
-    words = (lambda: 0) if stored[1] == SCRAP else None
+    stored = (receipt or {}).get('hold_conflict_subtype')
+    words = (lambda: 0) if stored == SCRAP else None
     refused = guard.blocker(store.client, binding, job, missing_target_placement_run_id(), words=words)
-    if refused is not None:
-        record('release', REFUSALS[refused])
-        return False
-    return True
-
-
-def pull_group(release_store, segment_id: str, now: float) -> None:
-    """Release the other held units of the placed one's chain too, before and after it, so the chain lands
-    together, not one scrap at a time.
-
-    Each takes its own full release and its own forward check; a pulled release never pulls again.
-    """
-    store = release_store.store
-    job = store.ref('jobs', segment_id).get().to_dict() or {}
-    if not job.get('projection_binding'):
-        return
-    binding = normalized_binding(job['projection_binding'])
-    for member in guard.chain(store.client, store.store.namespace, owner_key(binding.owner_id), binding, job)[1:]:
-        if member.get('recovery_state') != 'held':
-            continue
-        neighbour = ProjectionReleaseStore(store, placement=release_store.placement)
-        neighbour.pulled = True
-        try:
-            neighbour.release(member['segment_id'], now)
-        except Exception as error:
-            # The scan still visits this unit on its own pass.
-            logger.warning(
-                'event=batch_missing_target_placement path=release outcome=pull_error error=%s', type(error).__name__
-            )
+    if refused is None:
+        return True
+    return False if refused in {stored, (entry or {}).get(PLACEMENT_REFUSAL_FIELD)} else refused
