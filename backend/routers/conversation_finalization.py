@@ -297,6 +297,19 @@ async def run_listen_finalization_job(
                     final_attempt=max(task_retry_count, failed_attempts)
                     >= get_listen_finalization_tasks_max_attempts_for_worker() - 1,
                 )
+        except ServerBatchArchiveNotClosed:
+            disposition = await run_blocking(
+                db_executor,
+                final_attempt_failed,
+                job_id,
+                dispatch_generation,
+                claimed_lease_epoch,
+                max(task_retry_count, failed_attempts) + 1,
+                failure_code=jobs_db.SERVER_BATCH_ARCHIVE_NOT_CLOSED,
+            )
+            if disposition == 'dead_letter':
+                return JSONResponse(status_code=200, content={'status': 'dead_letter'})
+            return JSONResponse(status_code=409, content={'status': 'completion_conflict'})
         except ConversationFinalizationError as error:
             if recovery_minimum_terminal_enabled() and isinstance(error.__cause__, RecoveryStructureUnavailableError):
                 # A completed fanout wins even if its worker failed before
@@ -392,11 +405,10 @@ async def run_listen_finalization_job(
     except Exception as error:
         logger.warning(
             'listen finalization worker failed stage=handler exception_type=%s job_hash=%s dispatch_generation=%s '
-            'reason=%s',
+            'reason=worker_failed',
             type(error).__name__,
             finalization_diagnostic_id(job_id),
             dispatch_generation,
-            'server_batch_archive_not_closed' if isinstance(error, ServerBatchArchiveNotClosed) else 'worker_failed',
         )
         if claimed_lease_epoch is not None:
             try:

@@ -289,24 +289,31 @@ async def test_each_redelivery_inside_the_bound_defers_again(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_deferral_is_bounded_then_takes_the_counted_not_closed_retry(monkeypatch):
-    db, job_path, clock, deltas, deliver = _route(monkeypatch, attempt_count=1)
+@pytest.mark.parametrize('audio_received', [True, False])
+async def test_open_archive_terminalizes_without_a_budget_requeue(monkeypatch, audio_received):
+    db, job_path, clock, _deltas, deliver = _route(monkeypatch, attempt_count=1)
+    job_id = job_path[1]
     started = NOW - jobs.LIVE_ARCHIVE_MAX_WAIT
-    db.rows[job_path]['live_archive_wait_started_at'] = started
-    row_before = dict(db.rows[ROW])
+    db.rows[job_path].update(live_archive_wait_started_at=started, dispatch_generation=5)
+    db.rows[ROW]['server_batch_audio_received'] = audio_received
     calls = _worker(monkeypatch, db.rows[ROW], [])
+    monkeypatch.setattr(jobs, 'stop_quiet_checks_for_job', lambda *args, **kwargs: None)
 
-    response = await deliver(1)
+    response = await deliver(5)
 
-    # The pre-existing safe path: a counted retry that leaves the conversation and its audio alone.
-    assert (response.status_code, json.loads(response.body)) == (500, {'status': 'retry'})
-    assert calls == ['defer']
-    assert db.rows[ROW] == row_before
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'dead_letter'})
+    assert calls == (['defer'] if audio_received else [])
     job = db.rows[job_path]
-    assert job['status'] == 'queued'
-    assert job['attempt_count'] == 2
-    assert job['last_failure_code'] != 'live_archive_uncommitted'
+    assert job['status'] == 'dead_letter'
+    assert job['last_failure_code'] == jobs.SERVER_BATCH_ARCHIVE_NOT_CLOSED
     assert job['live_archive_wait_started_at'] == started
+    assert not job.get('budget_requeue_count')
+    assert db.rows[ROW]['status'] == 'completed'
+    assert db.rows[ROW]['finalization_status'] == 'dead_letter'
+
+    clock[0] += timedelta(hours=1)
+    assert not jobs.claim_finalization_replay(job_id, stale_after=timedelta(minutes=5))['created']
+    assert (await deliver(5)).status_code == 200
 
 
 @pytest.mark.asyncio

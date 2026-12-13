@@ -324,7 +324,7 @@ async def _finalize_admitted_conversation(
                     count_attempt=False,
                 )
             except finalization_jobs_db.LiveArchiveWaitExpired:
-                # Bounded: fall through to the counted not-closed retry below.
+                # The worker settles an archive that is still open after the wait expires.
                 logger.warning('event=live_archive_wait outcome=expired')
             else:
                 return (

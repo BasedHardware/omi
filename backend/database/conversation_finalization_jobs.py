@@ -111,7 +111,8 @@ DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
 LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
 LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
-# Past this bound an uncommitted archive takes the counted not-closed retry again.
+SERVER_BATCH_ARCHIVE_NOT_CLOSED = 'server_batch_archive_not_closed'
+# Past this bound the worker can settle the job as an archive failure.
 LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
 
 
@@ -1842,7 +1843,9 @@ def mark_finalization_retryable(
 # a deliberate immediate-terminal policy ("a retry gives the same answer",
 # database/conversation_terminal_title.py SUMMARY_RETRYABLE_FAILURE_CODES), and
 # an unidentifiable job must not re-run a budget on garbage.
-NEVER_REQUEUE_CAUSES = frozenset({'recovery_structure_unavailable', 'invalid_job', 'deterministic_processing_failed'})
+NEVER_REQUEUE_CAUSES = frozenset(
+    {'recovery_structure_unavailable', 'invalid_job', 'deterministic_processing_failed', SERVER_BATCH_ARCHIVE_NOT_CLOSED}
+)
 
 
 def _grant_finalization_budget_requeue_txn(
@@ -1999,6 +2002,13 @@ def _dead_letter_finalization_job(
         conversation_ref = conversation_ref_for_job(uid, conversation_id)
         conversation_snapshot = conversation_ref.get(transaction=transaction)
         conversation = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
+    if (
+        failure_code == SERVER_BATCH_ARCHIVE_NOT_CLOSED
+        and isinstance(conversation, Mapping)
+        and (server_batch.has_audio(conversation) or conversation.get('server_batch_audio_closed'))
+    ):
+        # A late commit or close won the race. Replay can take the normal completion path.
+        return False
     conversation_updates: dict[str, Any] | None = None
     if (
         conversation_ref is not None

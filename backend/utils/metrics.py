@@ -951,6 +951,7 @@ FINALIZATION_DEAD_LETTER_CAUSES = (  # closed set; mirror smart_merge._INCOMPLET
     'flatten_cleanup_source_invalid',
     'processing_failed',
     'worker_failed',
+    'server_batch_archive_not_closed',
     'invalid_job',
     'recovery_structure_unavailable',
     'final_attempt_failed',
