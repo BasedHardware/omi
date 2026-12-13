@@ -1,10 +1,10 @@
 """How long speaker resolution may run, and which processing path asked for it.
 
 ``CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS`` is a ceiling. Time above the 45 s
-default goes only to the background paths in ``EXTRA_TIME_PATHS``, and only while the
+default goes only to ``EXTRA_TIME_PATHS``, work nobody is waiting on, and only while the
 caller's own budget (an active v3 pass, or a request deadline) still keeps
-``NOTES_RESERVE_SECONDS`` for the notes that follow. A user's End and any untagged
-path keep 45 s. No path gets less than before.
+``NOTES_RESERVE_SECONDS`` for the notes that follow. An End, a v3 summary, a finalization
+job, the summary auto-retry and any untagged path keep 45 s. No path gets less than before.
 """
 
 import logging
@@ -27,10 +27,11 @@ MAX_SECONDS = 300.0
 # The v3 notes call's own timeout (models.SUMMARY_REQUEST_TIMEOUT_SECONDS): a notes call that
 # fits today is never cut by the extra resolver time.
 NOTES_RESERVE_SECONDS = 90.0
-EXTRA_TIME_PATHS = frozenset(('summary', 'backfill', 'finalization', 'backlog', 'auto_retry'))
+# A v3 summary, a finalization job (the first summary of a silence-ended conversation) and the auto-retry (whose
+# request deadline also covers people, persist and apps after the notes) are summaries someone may be waiting on.
+EXTRA_TIME_PATHS = frozenset(('backfill', 'backlog'))
 
 _PATH: ContextVar[str] = ContextVar('speaker_resolution_path', default='other')
-_warned = False
 
 
 @contextmanager
@@ -48,7 +49,6 @@ def current_path() -> str:
 
 def configured_seconds() -> float:
     """An empty, unparsable or out-of-range value falls back to the default instead of failing every run."""
-    global _warned
     raw = os.getenv('CONVERSATION_SPEAKER_RESOLUTION_BUDGET_SECONDS')
     if raw is None:
         return DEFAULT_SECONDS
@@ -58,16 +58,15 @@ def configured_seconds() -> float:
         value = math.nan
     if 0 <= value <= MAX_SECONDS:
         return value
-    if not _warned:
-        _warned = True
-        record_fallback(
-            component='other',
-            from_mode='speaker_resolution_budget',
-            to_mode='default_45s',
-            reason='config_incomplete',
-            outcome='degraded',
-            log=logger,
-        )
+    # Recorded on every run, so the fallback reads as a rate.
+    record_fallback(
+        component='other',
+        from_mode='speaker_resolution_budget',
+        to_mode='default_45s',
+        reason='config_incomplete',
+        outcome='degraded',
+        log=logger,
+    )
     return DEFAULT_SECONDS
 
 

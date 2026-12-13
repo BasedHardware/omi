@@ -50,6 +50,19 @@ def test_an_empty_broken_or_out_of_range_value_falls_back_to_45_instead_of_faili
     assert speaker_budget.configured_seconds() == expected
 
 
+def test_a_bad_value_is_recorded_as_a_fallback_on_every_run(monkeypatch):
+    recorded = Mock()
+    monkeypatch.setattr(speaker_budget, 'record_fallback', recorded)
+    monkeypatch.setenv(ENV, '120')
+    speaker_budget.configured_seconds()
+    assert recorded.call_count == 0
+    monkeypatch.setenv(ENV, 'abc')
+    speaker_budget.configured_seconds()
+    speaker_budget.configured_seconds()
+    assert recorded.call_count == 2
+    assert recorded.call_args.kwargs['reason'] == 'config_incomplete'
+
+
 def limit(monkeypatch, configured, path='other', pass_left=None, request_left=None, budget_seconds=None):
     monkeypatch.setenv(ENV, configured)
     now = time.monotonic()
@@ -74,11 +87,12 @@ def test_without_the_setting_every_path_keeps_45(monkeypatch):
         assert limit(monkeypatch, '45', path) == 45
 
 
-def test_120_applies_only_to_named_background_paths_with_no_other_budget(monkeypatch):
-    for path in ('finalization', 'backlog', 'summary', 'backfill', 'auto_retry'):
+def test_120_applies_only_to_work_nobody_waits_on(monkeypatch):
+    for path in ('backlog', 'backfill'):
         assert limit(monkeypatch, '120', path) == 120
-    # Untagged or unknown work and an End keep today's 45 s.
-    for path in ('other', 'somewhere', 'end'):
+    # A summary someone may be waiting on, untagged or unknown work and an End keep today's 45 s, also with no
+    # v3 pass (CONVERSATIONS_V3_PASS_BUDGET=off) and no request deadline around them.
+    for path in ('end', 'summary', 'finalization', 'auto_retry', 'other', 'somewhere'):
         assert limit(monkeypatch, '120', path) == 45
 
 
@@ -88,19 +102,23 @@ def test_an_end_never_gets_more_than_45(monkeypatch):
     assert limit(monkeypatch, '120', 'end', pass_left=60) == 45  # Never less than before either.
 
 
-def test_a_v3_pass_keeps_the_notes_timeout_so_its_summaries_stay_at_45(monkeypatch):
+def test_extra_time_inside_a_v3_pass_keeps_the_notes_timeout(monkeypatch):
     assert speaker_budget.NOTES_RESERVE_SECONDS == service.models.SUMMARY_REQUEST_TIMEOUT_SECONDS
-    # A pass is 120 s and a summary starts with at least 90 s left: no room above 45 s.
+    # A pass is 120 s and leaves at most 30 s above the notes reserve: no room above 45 s.
     for left in (pass_budget.PASS_SECONDS, 115, 90, 60, 0, -5):
+        assert limit(monkeypatch, '120', 'backfill', pass_left=left) == 45
         assert limit(monkeypatch, '120', 'summary', pass_left=left) == 45
-    assert limit(monkeypatch, '120', 'summary', pass_left=180) == pytest.approx(90, abs=0.5)
-    assert limit(monkeypatch, '120', 'summary', pass_left=500) == 120
+    assert limit(monkeypatch, '120', 'backfill', pass_left=180) == pytest.approx(90, abs=0.5)
+    assert limit(monkeypatch, '120', 'backfill', pass_left=500) == 120
+    assert limit(monkeypatch, '120', 'summary', pass_left=500) == 45
 
 
 def test_a_request_deadline_keeps_the_notes_timeout_for_the_rest_of_the_request(monkeypatch):
-    assert limit(monkeypatch, '120', 'auto_retry', request_left=165) == pytest.approx(75, abs=0.5)
-    assert limit(monkeypatch, '120', 'auto_retry', request_left=120) == 45
-    assert limit(monkeypatch, '120', 'auto_retry', request_left=300, pass_left=115) == 45
+    assert limit(monkeypatch, '120', 'backlog', request_left=165) == pytest.approx(75, abs=0.5)
+    assert limit(monkeypatch, '120', 'backlog', request_left=120) == 45
+    assert limit(monkeypatch, '120', 'backlog', request_left=300, pass_left=115) == 45
+    # The auto-retry's 165 s request also covers people, persist and apps after the notes: it keeps 45 s.
+    assert limit(monkeypatch, '120', 'auto_retry', request_left=165) == 45
     assert limit(monkeypatch, '120', 'end', request_left=600) == 45
 
 
@@ -123,12 +141,12 @@ def test_the_resolver_uses_the_limit_and_writes_it_and_the_path_into_its_exit_ro
     monkeypatch.setattr(stage, '_resolve', lambda *a, deadline, **kw: seen.append(deadline - time.monotonic()))
     caplog.set_level('INFO')
     conversation = _conversation([0])
-    with speaker_budget.path('finalization'):
+    with speaker_budget.path('backlog'):
         stage.resolve_speakers_for_processing('u', conversation)
     assert len(seen) == 1 and 119 < seen[0] <= 120
     exit_row = conversation.owner_recognition_diagnostics['first_resolver']
-    assert exit_row['path'] == 'finalization' and exit_row['limit_s'] == 120.0
-    assert "'path': 'finalization'" in caplog.text and "'limit_s': 120.0" in caplog.text
+    assert exit_row['path'] == 'backlog' and exit_row['limit_s'] == 120.0
+    assert "'path': 'backlog'" in caplog.text and "'limit_s': 120.0" in caplog.text
 
 
 def test_an_empty_transcript_exit_still_records_its_path(env):
@@ -205,7 +223,7 @@ def test_a_v3_end_keeps_its_tag_across_the_worker_thread_and_leaves_none_behind(
     'trigger, expected',
     [(ProcessingTrigger.CLIENT_FINALIZE, 'end'), (ProcessingTrigger.CAPTURE_END, 'finalization')],
 )
-async def test_a_client_end_through_a_finalization_job_keeps_45_s(
+async def test_a_finalization_job_keeps_45_s_whatever_its_trigger(
     harness, monkeypatch, trigger, expected
 ):  # noqa: F811
     monkeypatch.setenv(ENV, '120')
@@ -221,4 +239,4 @@ async def test_a_client_end_through_a_finalization_job_keeps_45_s(
     await finalizer.finalize_persisted_conversation(
         finalization.UID, 'c', finalization_job_id='job', dispatch_generation=1, lease_epoch=1, trigger=trigger
     )
-    assert seen == [(expected, 45 if expected == 'end' else 120)]
+    assert seen == [(expected, 45)]
