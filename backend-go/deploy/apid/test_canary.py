@@ -120,7 +120,7 @@ def test_enabled_canary_refuses_the_dark_redis_placeholder():
 
 
 @pytest.mark.parametrize("option", [
-    "redisPort=", "redisPort=0", "redisPort=63a9", "redisHostConfigMap.key=", "redisPasswordSecret.key=",
+    "redisPort=", "redisPort=0", "redisPort=63a9", "redisPort=65536", "redisHostConfigMap.key=", "redisPasswordSecret.key=",
 ])
 def test_refuses_malformed_redis_wiring(option):
     assert refuses(*ENABLED, "--set-string", option)
