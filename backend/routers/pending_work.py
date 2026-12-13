@@ -3,6 +3,7 @@
 from __future__ import annotations
 from utils.conversations.layer import read_product as read_product_conversation
 
+import copy
 import hashlib
 import logging
 from typing import Any, Optional
@@ -142,7 +143,9 @@ def _retry_batch_ref(uid: str, key: str, page: int):
     )
 
 
-def _retry_page(uid: str, key: str, items: list[dict], request_ref: Any, pages: int, background_tasks) -> dict:
+def _retry_page(
+    uid: str, key: str, items: list[dict], request_ref: Any, pages: int, background_tasks, inline: bool
+) -> dict:
     @firestore.transactional
     def reserve(transaction):
         snapshot = request_ref.get(transaction=transaction)
@@ -184,6 +187,15 @@ def _retry_page(uid: str, key: str, items: list[dict], request_ref: Any, pages: 
     response, owned = run_transactional(db, reserve)
     if not owned:
         return response
+    if not inline:
+        # Later pages are claimed now and run after the response, so one request does bounded paid work.
+        background_tasks.add_task(_run_owned, uid, request_ref, copy.deepcopy(response), owned, background_tasks)
+        return response
+    _run_owned(uid, request_ref, response, owned, background_tasks)
+    return response
+
+
+def _run_owned(uid: str, request_ref: Any, response: dict, owned: list, background_tasks) -> None:
     by_id = {entry['id']: entry for entry in response['operations']}
     for item_id, operation in owned:
         try:
@@ -199,7 +211,6 @@ def _retry_page(uid: str, key: str, items: list[dict], request_ref: Any, pages: 
         transaction.update(request_ref, {'response': response})
 
     run_transactional(db, complete)
-    return response
 
 
 @router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
@@ -215,7 +226,8 @@ def retry_all(
     for page in range(pages):
         ref = _retry_batch_ref(uid, request.idempotency_key, page)
         chunk = chunks[page] if page < len(chunks) else []
-        operations.extend(_retry_page(uid, request.idempotency_key, chunk, ref, pages, background_tasks)['operations'])
+        page_response = _retry_page(uid, request.idempotency_key, chunk, ref, pages, background_tasks, inline=page == 0)
+        operations.extend(page_response['operations'])
     return {'operations': operations}
 
 

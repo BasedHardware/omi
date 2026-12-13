@@ -727,6 +727,22 @@ def test_retry_all_claims_every_item_in_bounded_transactions(database, http_clie
     assert max(per_transaction.values()) <= routes.RETRY_ALL_PAGE <= 25
 
 
+def test_retry_all_runs_only_the_first_page_inline(database, http_client, monkeypatch):
+    items = [
+        {'id': f'i{n}', 'conversation_id': f'c{n}', 'retryable': True} for n in range(routes.RETRY_ALL_PAGE * 2 + 1)
+    ]
+    monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
+    pages = []
+
+    def page(uid, key, chunk, ref, count, tasks, inline):
+        pages.append((len(chunk), count, inline))
+        return {'operations': []}
+
+    monkeypatch.setattr(routes, '_retry_page', page)
+    assert http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'k'}).status_code == 200
+    assert pages == [(25, 3, True), (25, 3, False), (1, 3, False)]
+
+
 def test_sync_admission_always_indexes_jobs(monkeypatch):
     from database import sync_jobs
 
