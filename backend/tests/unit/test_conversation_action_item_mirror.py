@@ -183,6 +183,9 @@ def router():
         "utils.request_validation": request_validation,
     }
 
+    fakes["utils.conversations.v3.manual_cuts"].ENDED_AT_HEADER = "X-Omi-Ended-At"
+    fakes["utils.conversations.v3.end_requests"].TAPPED_AT_HEADER = "X-Omi-End-Tapped-At"
+
     with stub_modules(fakes):
         conv = load_module_fresh(
             "routers.conversations",
