@@ -16,16 +16,20 @@ func TestPlanCloseCopiesWhatEachPeerSaidAndNamesTheEdgesOwnEndings(t *testing.T)
 		event rules.Event
 		want  rules.Plan
 	}{
-		"Python's close is copied to the client": {
+		"Python's normal close flushes before acknowledgment": {
+			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedWithCode, Code: 1000}},
+			rules.Plan{FlushFirst: true, Client: closeWith(1000, ""), Upstream: closeWith(1000, "")},
+		},
+		"Python's policy close is copied without flushing": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: coded}, rules.Plan{Client: closeWith(1008, "Conversation was deleted"), Upstream: closeWith(1008, "Conversation was deleted")},
 		},
 		"Python's empty close stays empty": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedEmpty}},
-			rules.Plan{Client: rules.Side{Act: rules.ActCloseEmpty}, Upstream: rules.Side{Act: rules.ActCloseEmpty}},
+			rules.Plan{FlushFirst: true, Client: rules.Side{Act: rules.ActCloseEmpty}, Upstream: rules.Side{Act: rules.ActCloseEmpty}},
 		},
 		"Python's dropped connection drops the client": {
 			rules.Event{Cause: rules.CauseUpstreamClosed, Peer: rules.Peer{Ending: rules.EndedDropped}},
-			rules.Plan{Client: rules.Side{Act: rules.ActDrop}, Upstream: rules.Side{Act: rules.ActDrop}},
+			rules.Plan{FlushFirst: true, Client: rules.Side{Act: rules.ActDrop}, Upstream: rules.Side{Act: rules.ActDrop}},
 		},
 		"Python's handshake refusal is copied": {
 			rules.Event{Cause: rules.CauseUpstreamRefused, Status: 403}, rules.Plan{Client: rules.Side{Act: rules.ActRefuse, Status: 403}},

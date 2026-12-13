@@ -107,7 +107,9 @@ const (
 func PlanClose(e Event) Plan {
 	switch e.Cause {
 	case CauseUpstreamClosed:
-		return Plan{Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
+		// A policy close can mean the conversation was deleted. Never send more audio then.
+		const policyViolation = 1008
+		return Plan{FlushFirst: e.Peer.Code != policyViolation, Client: copyPeer(e.Peer), Upstream: copyPeer(e.Peer)}
 	case CauseUpstreamRefused:
 		return Plan{Client: Side{Act: ActRefuse, Status: e.Status}}
 	case CauseUpstreamUnreachable:
