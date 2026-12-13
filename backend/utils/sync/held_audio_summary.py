@@ -1,5 +1,6 @@
 """Held-audio totals for clients. The dispatch flag off reads nothing and adds no field."""
 
+import asyncio
 from datetime import datetime, timezone
 import hashlib
 import logging
@@ -14,7 +15,7 @@ from database import batch_pipeline_admission_view as batch_view
 from database import redis_db
 from database.firestore_read_scope import request_read_budget
 from models.users import HeldAudioRecording, HeldAudioSummary
-from utils.executors import postprocess_executor
+from utils.executors import postprocess_executor, run_blocking
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudgetExhausted
 from utils.stt_cap_dispatch import funded_allowance
@@ -30,15 +31,16 @@ LIST_LIMIT = 20
 # audio. The app's waiting row reads this summary, so an owner at the plan limit sees them too.
 BATCH_HELD_SWITCH = 'BATCH_ALLOWANCE_HELD_SUMMARY_ENABLED'
 BATCH_HELD_EXHAUSTED = 'plan_allowance_exhausted'
-# Indexed off-hot-path exact aggregation: paginated over (state, owner_key, capture_at, segment_id)
-# and remembered in Redis so GET /v1/users/me/subscription never blocks on Firestore.
+# Indexed exact aggregation: paginated over (state, owner_key, capture_at, segment_id) under a
+# bounded request-awaited window outside the critical subscription read and cached 15 min in Redis.
 BATCH_HELD_PAGE_LIMIT = 250
 BATCH_HELD_MAX_PAGES = 40
 # Units this close are one stretch of recording in the waiting rows.
 BATCH_HELD_GAP_SECONDS = 30 * 60
 BATCH_HELD_READ_SECONDS = 3.0
+BATCH_HELD_REQUEST_WAIT_SECONDS = 2.0
 BATCH_HELD_CACHE_SECONDS = 900
-BATCH_HELD_REFRESH_LOCK_SECONDS = 60
+BATCH_HELD_REFRESH_LOCK_SECONDS = 30
 
 
 def next_utc_month_start(now: datetime | None = None) -> int:
@@ -290,8 +292,15 @@ def _claim_batch_held_refresh(uid: str) -> bool:
         return False
 
 
+def _release_batch_held_refresh(uid: str) -> None:
+    try:
+        redis_db.request_deadline_redis_client().delete(f'batch_held_audio_refresh:{uid}')
+    except Exception:  # noqa: BLE001 - TTL still expires automatically
+        pass
+
+
 def _refresh_batch_held_audio(uid: str) -> dict | None:
-    """Compute exact held-audio totals off the subscription hot path and store them in Redis."""
+    """Compute exact held-audio totals detached from request_read_budget and store them in Redis."""
     token = request_read_budget.set(None)
     try:
         totals = _read_batch_held(uid)
@@ -310,54 +319,112 @@ def _refresh_batch_held_audio(uid: str) -> dict | None:
     if totals is None:
         return None
     redis_db.set_generic_cache(f'batch_held_audio_summary:{uid}', totals, BATCH_HELD_CACHE_SECONDS)
+    _release_batch_held_refresh(uid)
     return totals
 
 
-def _schedule_batch_held_refresh(uid: str) -> bool:
-    if not _claim_batch_held_refresh(uid):
-        return False
-    try:
-        postprocess_executor.submit(_refresh_batch_held_audio, uid)
-    except RuntimeError:
-        return False
-    return True
+def _valid_cached_batch_held(uid: str) -> dict | None:
+    cached = redis_db.get_generic_cache(f'batch_held_audio_summary:{uid}')
+    if isinstance(cached, dict) and isinstance(cached.get('recordings'), list):
+        return cached
+    return None
+
+
+def _nonempty_batch_held(totals: dict | None) -> dict | None:
+    if totals is None:
+        return None
+    return totals if whole_seconds(totals.get('seconds')) > 0 and totals.get('recordings') else None
 
 
 def batch_held_audio(uid: str, allowance: Any) -> dict | None:
-    """Held batch audio for an owner at the plan's monthly limit, else None. Never raises.
-
-    Reads only from Redis on the ``/v1/users/me/subscription`` hot path so Firestore lookups can
-    never add latency or exhaust the billing read budget into a 503. A cache miss schedules one
-    single-flight exact aggregation off the hot path on ``postprocess_executor``.
-    """
+    """Cached exact held batch audio for an owner at the plan's monthly limit, else None. Never raises."""
     if not kill_switch(BATCH_HELD_SWITCH, log=False):
         return None
     if getattr(allowance, 'managed', True) or getattr(allowance, 'reason', None) != BATCH_HELD_EXHAUSTED:
         return None
-    key = f'batch_held_audio_summary:{uid}'
-    cached = redis_db.get_generic_cache(key)
-    if isinstance(cached, dict) and isinstance(cached.get('recordings'), list):
-        return cached if whole_seconds(cached.get('seconds')) > 0 and cached['recordings'] else None
-    _schedule_batch_held_refresh(uid)
-    return None
+    return _nonempty_batch_held(_valid_cached_batch_held(uid))
 
 
-def attach_batch_held_audio(response: Any, uid: str, allowance: Any, subscription: Any = None) -> None:
-    """Add allowance-held batch audio to ``held_audio``, creating the summary when there is none.
-
-    Called after the funded-backlog snapshot: units parked behind the plan limit are not backlog work.
-    """
-    totals = batch_held_audio(uid, allowance)
-    if totals is None:
+def _merge_batch_held(response: Any, totals: dict | None, subscription: Any = None) -> None:
+    usable = _nonempty_batch_held(totals)
+    if usable is None:
         return
     current = response.held_audio
-    recordings = [*(current.recordings if current else []), *_recordings(totals['recordings'])]
+    recordings = [*(current.recordings if current else []), *_recordings(usable['recordings'])]
     recordings.sort(key=lambda row: row.started_at, reverse=True)
     response.held_audio = HeldAudioSummary(
-        seconds=(current.seconds if current else 0) + whole_seconds(totals['seconds']),
+        seconds=(current.seconds if current else 0) + whole_seconds(usable['seconds']),
         reset_at=current.reset_at if current else plan_reset_at(subscription),
         retain_live=current.retain_live if current else False,
         state=current.state if current else 'paused',
-        count=(current.count if current else 0) + int(totals['count']),
+        count=(current.count if current else 0) + int(usable['count']),
         recordings=recordings[:LIST_LIMIT],
+    )
+
+
+def attach_batch_held_audio(response: Any, uid: str, allowance: Any, subscription: Any = None) -> None:
+    """Attach cached allowance-held batch audio to ``held_audio`` synchronously without Firestore IO."""
+    _merge_batch_held(response, batch_held_audio(uid, allowance), subscription)
+
+
+async def attach_batch_held_audio_async(
+    response: Any,
+    uid: str,
+    allowance: Any,
+    subscription: Any = None,
+    *,
+    max_wait_seconds: float | None = None,
+) -> None:
+    """Attach exact allowance-held batch audio outside the critical subscription read budget.
+
+    Serves directly from Redis on cache hit. On cold cache, awaits a single-flight indexed scan on
+    ``postprocess_executor`` bounded by ``BATCH_HELD_REQUEST_WAIT_SECONDS`` (never un-awaited on
+    Cloud Run, never mutating the parent ``user_subscription`` ``ListReadBudget``). If the bounded
+    wait expires or the worker is interrupted before proven exhaustion, nothing partial is cached,
+    the subscription response still succeeds (HTTP 200), and the short lease TTL allows clean recovery.
+    """
+    if not kill_switch(BATCH_HELD_SWITCH, log=False):
+        return
+    if getattr(allowance, 'managed', True) or getattr(allowance, 'reason', None) != BATCH_HELD_EXHAUSTED:
+        return
+    totals = _valid_cached_batch_held(uid)
+    if totals is None:
+        wait_limit = BATCH_HELD_REQUEST_WAIT_SECONDS
+        if max_wait_seconds is not None:
+            wait_limit = min(wait_limit, max(0.0, max_wait_seconds))
+        if wait_limit <= 0 or not _claim_batch_held_refresh(uid):
+            return
+        try:
+            totals = await asyncio.wait_for(
+                run_blocking(postprocess_executor, _refresh_batch_held_audio, uid),
+                timeout=wait_limit,
+            )
+        except TimeoutError:
+            record_fallback(
+                component='firestore_read',
+                from_mode='batch_held_audio_summary',
+                to_mode='omitted',
+                reason='timeout',
+                outcome='degraded',
+                log=logger,
+            )
+            return
+        except RuntimeError:
+            return
+    _merge_batch_held(response, totals, subscription)
+
+
+async def attach_subscription_batch_held_audio(
+    response: Any,
+    uid: str,
+    already_read: dict[str, Any],
+    budget: Any,
+) -> None:
+    """Attach optional batch held-audio summary on GET /v1/users/me/subscription using remaining budget."""
+    await attach_batch_held_audio_async(
+        response,
+        uid,
+        already_read.get('allowance'),
+        already_read.get('subscription'),
+        max_wait_seconds=getattr(budget, 'remaining_seconds', None),
     )

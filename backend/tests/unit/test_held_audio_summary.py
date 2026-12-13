@@ -474,9 +474,7 @@ def test_batch_held_totals_merges_overlaps_and_splits_at_true_30m_gap():
 
 def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
     _batch_cache(monkeypatch)
-    monkeypatch.setattr(
-        summary, '_schedule_batch_held_refresh', lambda uid: (_ for _ in ()).throw(AssertionError('refresh'))
-    )
+    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
     for allowance in (
         SimpleNamespace(managed=True, reason='plan_within_allowance'),
         SimpleNamespace(managed=True, reason='support_credit'),
@@ -484,27 +482,62 @@ def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
         SimpleNamespace(managed=False, reason='subscription_inactive'),
     ):
         assert summary.batch_held_audio('synthetic', allowance) is None
+        response = SimpleNamespace(held_audio=None)
+        asyncio.run(summary.attach_batch_held_audio_async(response, 'synthetic', allowance))
+        assert response.held_audio is None
     monkeypatch.setenv(summary.BATCH_HELD_SWITCH, 'off')
     assert summary.batch_held_audio('synthetic', _exhausted()) is None
+    response = SimpleNamespace(held_audio=None)
+    asyncio.run(summary.attach_batch_held_audio_async(response, 'synthetic', _exhausted()))
+    assert response.held_audio is None
 
 
-def test_batch_held_audio_hot_path_never_blocks_on_firestore_and_serves_cached_exact_totals(monkeypatch):
+def test_batch_held_audio_cold_cache_populates_exact_totals_and_recovers_after_interruption(monkeypatch):
     import hashlib
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     stored = _batch_cache(monkeypatch)
-    scheduled = []
-    monkeypatch.setattr(summary, '_schedule_batch_held_refresh', lambda uid: scheduled.append(uid) or True)
-    # Hot path cache miss returns None immediately without calling Firestore and triggers background refresh.
-    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('hot path read')))
-    assert summary.batch_held_audio('synthetic', _exhausted()) is None
-    assert scheduled == ['synthetic']
+    monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
+    lease = {'held': False}
+    monkeypatch.setattr(
+        summary,
+        '_claim_batch_held_refresh',
+        lambda uid: False if lease['held'] else (lease.__setitem__('held', True) or True),
+    )
+    monkeypatch.setattr(summary, '_release_batch_held_refresh', lambda uid: lease.__setitem__('held', False))
 
-    # Off-hot-path refresh paginates over the indexed cursor and stores exact non-overlapping totals.
+    # Sync hot-path read never touches Firestore on cache miss.
+    monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('sync read')))
+    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+
+    # Simulate an interrupted/timed-out worker on first async attempt: nothing partial cached,
+    # response still succeeds without held_audio, and lease expiry allows clean recovery.
+    recorded = []
+    monkeypatch.setattr(summary, 'record_fallback', lambda **labels: recorded.append(labels))
+    monkeypatch.setattr(summary, '_refresh_batch_held_audio', lambda uid: (_ for _ in ()).throw(TimeoutError()))
+
+    async def slow_blocking(executor, fn, *args, **kwargs):
+        await asyncio.sleep(0.05)
+        return None
+
+    monkeypatch.setattr(summary, 'run_blocking', slow_blocking)
+    first_response = SimpleNamespace(held_audio=None)
+    asyncio.run(
+        summary.attach_batch_held_audio_async(first_response, 'synthetic', _exhausted(), max_wait_seconds=0.005)
+    )
+    assert first_response.held_audio is None
+    assert stored == {}
+    assert recorded and recorded[-1]['reason'] == 'timeout'
+
+    # Lease expires after worker interruption -> next cold request recovers and populates exact totals.
+    lease['held'] = False
     monkeypatch.undo()
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
     stored = _batch_cache(monkeypatch)
     monkeypatch.setattr(summary, 'BATCH_HELD_PAGE_LIMIT', 2)
+    monkeypatch.setattr(summary, '_claim_batch_held_refresh', lambda uid: True)
+    released = []
+    monkeypatch.setattr(summary, '_release_batch_held_refresh', lambda uid: released.append(uid))
     pages_called = []
 
     def count(store, owner_key, *, timeout):
@@ -525,8 +558,9 @@ def test_batch_held_audio_hot_path_never_blocks_on_firestore_and_serves_cached_e
 
     monkeypatch.setattr(summary.batch_view, 'read_held_unit_count', count)
     monkeypatch.setattr(summary.batch_view, 'read_held_units', page_reader)
-    totals = summary._refresh_batch_held_audio('synthetic')
-    assert totals == {
+    recovered = SimpleNamespace(held_audio=None)
+    asyncio.run(summary.attach_batch_held_audio_async(recovered, 'synthetic', _exhausted()))
+    expected_totals = {
         'seconds': 70,
         'count': 2,
         'recordings': [
@@ -534,14 +568,17 @@ def test_batch_held_audio_hot_path_never_blocks_on_firestore_and_serves_cached_e
             {'id': 'held-100', 'started_at': 100, 'seconds': 45},
         ],
     }
+    assert recovered.held_audio is not None
+    assert (recovered.held_audio.seconds, recovered.held_audio.count) == (70, 2)
     expected_key = hashlib.sha256(b'synthetic').hexdigest()
     assert pages_called == [(expected_key, 2, None), (expected_key, 2, (115.0, 's2'))]
-    assert stored == {'batch_held_audio_summary:synthetic': (totals, summary.BATCH_HELD_CACHE_SECONDS)}
+    assert stored == {'batch_held_audio_summary:synthetic': (expected_totals, summary.BATCH_HELD_CACHE_SECONDS)}
+    assert released == ['synthetic']
 
-    # Subsequent subscription hot-path read hits Redis directly without touching Firestore.
-    _batch_cache(monkeypatch, cached=totals)
+    # Subsequent read hits Redis directly without touching Firestore.
+    _batch_cache(monkeypatch, cached=expected_totals)
     monkeypatch.setattr(summary, '_read_batch_held', lambda uid: (_ for _ in ()).throw(AssertionError('read')))
-    assert summary.batch_held_audio('synthetic', _exhausted()) == totals
+    assert summary.batch_held_audio('synthetic', _exhausted()) == expected_totals
 
 
 def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
@@ -675,17 +712,12 @@ def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_witho
     scoped_get = budget_firestore_rpc(slow_get)
 
     def slow_read(uid):
-        # Even if executed synchronously while a parent billing read budget is active,
         # _refresh_batch_held_audio detaches request_read_budget so DeadlineExceeded never
         # poisons the parent user_subscription budget into a 503.
         scoped_get(object(), timeout=summary.BATCH_HELD_READ_SECONDS)
         return {'seconds': 0, 'count': 0, 'recordings': []}
 
     monkeypatch.setattr(summary, '_read_batch_held', slow_read)
-
-    # Execute the submitted background job inline in this test to verify full isolation even under
-    # worst-case synchronous execution with an active parent ListReadBudget.
-    monkeypatch.setattr(summary.postprocess_executor, 'submit', lambda fn, *args, **kwargs: fn(*args, **kwargs))
 
     now_mono = time.monotonic()
     parent_budget = ListReadBudget(
@@ -697,7 +729,9 @@ def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_witho
 
     async def call_subscription_read():
         response = SimpleNamespace(held_audio=None)
-        summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+        await summary.attach_batch_held_audio_async(
+            response, 'synthetic', _exhausted(), max_wait_seconds=parent_budget.remaining_seconds
+        )
         return response
 
     response = asyncio.run(run_billing_read(parent_budget, call_subscription_read))
