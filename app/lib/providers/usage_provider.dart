@@ -58,6 +58,7 @@ class UsageProvider with ChangeNotifier {
     Future<String?> Function()? deviceTimeZone,
     UsageRequest? usageRequest,
     Future<UserSubscriptionResponse?> Function()? subscriptionRequest,
+    Future<Map<String, dynamic>?> Function()? availablePlansRequest,
     ProcessingBacklogRequest? processBacklogRequest,
     CloudHeldProcessRequest? cloudHeldProcessRequest,
     SubscriptionCodeRequest? redeemCodeRequest,
@@ -69,6 +70,7 @@ class UsageProvider with ChangeNotifier {
         _deviceTimeZone = deviceTimeZone ?? getUsageDeviceTimeZone,
         _usageRequest = usageRequest ?? getUserUsage,
         _subscriptionRequest = subscriptionRequest ?? getUserSubscription,
+        _availablePlansRequest = availablePlansRequest ?? getAvailablePlans,
         _processBacklogRequest = processBacklogRequest ?? processProcessingBacklog,
         _cloudHeldProcessRequest = cloudHeldProcessRequest ?? postCloudHeldAudioProcess,
         _redeemCodeRequest = redeemCodeRequest ?? redeemSubscriptionCode,
@@ -77,6 +79,7 @@ class UsageProvider with ChangeNotifier {
   final Future<String?> Function() _deviceTimeZone;
   final UsageRequest _usageRequest;
   final Future<UserSubscriptionResponse?> Function() _subscriptionRequest;
+  final Future<Map<String, dynamic>?> Function() _availablePlansRequest;
   final SubscriptionCodeRequest _redeemCodeRequest;
   final DateTime Function() _now;
   final ProcessingBacklogRequest _processBacklogRequest;
@@ -447,8 +450,8 @@ class UsageProvider with ChangeNotifier {
   // Payment-related state
   Map<String, dynamic>? _availablePlans;
   Map<String, dynamic>? get availablePlans => _availablePlans;
-  bool _isLoadingPlans = false;
-  bool get isLoadingPlans => _isLoadingPlans;
+  Object? _plansRequest;
+  bool get isLoadingPlans => _plansRequest != null;
 
   bool get isOutOfCredits {
     final allowance = _subscription?.transcriptionAllowance;
@@ -657,7 +660,7 @@ class UsageProvider with ChangeNotifier {
     _isSubscriptionLoading = false;
     _isUsageLoading = false;
     _isPaymentLoading = false;
-    _isLoadingPlans = false;
+    _plansRequest = null;
     notifyListeners();
   }
 
@@ -1029,29 +1032,40 @@ class UsageProvider with ChangeNotifier {
   }
 
   // Payment-related methods
-  Future<void> loadAvailablePlans() async {
-    if (_isLoadingPlans) return;
-
+  Future<void> refreshAfterCancelOffer({required bool priceChanged}) async {
     final session = _sessionGeneration;
-    _isLoadingPlans = true;
+    await fetchSubscription(fresh: true);
+    if (!priceChanged || session != _sessionGeneration) return;
+
+    // Active badges come from the price catalog. Discard any read started before the switch.
+    _plansRequest = null;
+    _availablePlans = null;
+    await loadAvailablePlans();
+  }
+
+  Future<void> loadAvailablePlans() async {
+    if (isLoadingPlans) return;
+
+    final request = Object();
+    _plansRequest = request;
     _error = null;
     notifyListeners();
 
     try {
-      final response = await getAvailablePlans();
-      if (session != _sessionGeneration) return;
+      final response = await _availablePlansRequest();
+      if (_plansRequest != request) return;
       if (response != null) {
         _availablePlans = response;
       } else {
         _error = 'Failed to load available plans. Please try again later.';
       }
     } catch (e) {
-      if (session != _sessionGeneration) return;
+      if (_plansRequest != request) return;
       _error = 'Failed to load available plans. Please try again later.';
       Logger.debug('Error loading available plans: $e');
     } finally {
-      if (session == _sessionGeneration) {
-        _isLoadingPlans = false;
+      if (_plansRequest == request) {
+        _plansRequest = null;
         notifyListeners();
       }
     }

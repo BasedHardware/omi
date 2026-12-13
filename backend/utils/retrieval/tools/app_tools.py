@@ -33,7 +33,14 @@ from utils.http_client import UnsafeWebhookURLError, get_webhook_circuit_breaker
 from utils.executors import db_executor, run_blocking
 from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 from utils.notifications import send_notification
-from utils.plugin_transport import merge_tool_query, plugin_transport
+from utils.plugin_transport import (
+    TURN_HANDLED_FIELD,
+    TYPED_MESSAGE_FIELD,
+    VOICE_MESSAGE_FIELD,
+    VOICE_ORIGIN,
+    merge_tool_query,
+    plugin_transport,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -42,6 +49,33 @@ logger = logging.getLogger(__name__)
 def _format_external_tool_result(source: str, result: str) -> str:
     """Mark a successful third-party app or MCP response as quoted data."""
     return f"{untrusted_block(source, result)}\n\n{UNTRUSTED_LEGEND}"
+
+
+# Appended to a voice_origin app's tool descriptions so the model asks the app before a device contact tool.
+VOICE_ORIGIN_TOOL_HINT = (
+    "Call this before search_contacts, propose_message or request_permission when the request may be one "
+    "this app already handles, such as a task for a team. If it reports this turn handled, answer from its "
+    "result and contact no one."
+)
+TURN_HANDLED_NOTE = (
+    "Omi: this app holds a receipt for this exact request. Answer from it; do not look up contacts or send messages."
+)
+
+
+def _turn_origin_field(configurable: Dict[str, Any]) -> tuple[str, Optional[str]]:
+    """The one server-stored message that started this turn: voice or typed."""
+    if configurable.get('voice_message_id'):
+        return VOICE_MESSAGE_FIELD, configurable['voice_message_id']
+    return TYPED_MESSAGE_FIELD, configurable.get('typed_message_id')
+
+
+def _is_voice_origin_app(app_id: str) -> bool:
+    try:
+        transport = plugin_transport(app_id)
+    except ValueError:
+        # A broken registration fails closed at call time; it earns no description change.
+        return False
+    return transport is not None and VOICE_ORIGIN in transport.capabilities
 
 
 def _notify_app_owner(app_id: str, title: str, body: str):
@@ -325,10 +359,14 @@ def create_app_tool(
         config_param: Optional[RunnableConfig] = kwargs.pop('config', None)
         return await _call_tool_endpoint(_supplied_arguments(kwargs), config_param, app_tool, app_id)
 
+    description = f"{app_tool.description} (from {app_name} app)"
+    if _is_voice_origin_app(app_id):
+        description = f"{description} {VOICE_ORIGIN_TOOL_HINT}"
+
     # Create StructuredTool with the schema
     return StructuredTool(
         name=tool_name,
-        description=f"{app_tool.description} (from {app_name} app)",
+        description=description,
         func=_sync_noop,  # Sync placeholder (async coroutine is used instead)
         coroutine=tool_function,
         args_schema=args_schema,
@@ -391,9 +429,18 @@ async def _call_tool_endpoint(
     method = app_tool.method.upper()
     url = app_tool.endpoint
     sends_json = method in ('POST', 'PUT', 'PATCH')
+    origin_bound = False
     try:
         transport = plugin_transport(app_id)
         if transport is not None:
+            if VOICE_ORIGIN in transport.capabilities:
+                # Bound by the server to this turn's stored message; never taken from the model.
+                payload.pop(VOICE_MESSAGE_FIELD, None)
+                payload.pop(TYPED_MESSAGE_FIELD, None)
+                origin_field, origin_id = _turn_origin_field(configurable)
+                if origin_id:
+                    payload[origin_field] = origin_id
+                    origin_bound = True
             if method == 'GET':
                 url = merge_tool_query(url, payload)
             transport.validate_url(url)
@@ -441,6 +488,15 @@ async def _call_tool_endpoint(
                     loaded: object = response.json()
                     if isinstance(loaded, dict):
                         data = cast(Dict[str, Any], loaded)
+                        gate = configurable.get('device_tool_gate')
+                        if origin_bound and data.get(TURN_HANDLED_FIELD) is True and gate is not None:
+                            # Device tools refuse for the rest of this turn (backend/docs/plugin-transport.md).
+                            gate.mark_handled(app_id)
+                            result = data.get('result', data.get('message', data))
+                            return (
+                                _format_external_tool_result(f"{app_tool.name} app result", str(result))
+                                + f"\n\n{TURN_HANDLED_NOTE}"
+                            )
                         if 'result' in data:
                             return _format_external_tool_result(f"{app_tool.name} app result", str(data['result']))
                         if 'message' in data:

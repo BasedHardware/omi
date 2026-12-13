@@ -28,7 +28,8 @@ through their product token.
 Server-assigned experiment events work the same way with
 `POSTHOG_EXPERIMENT_CAPTURE_TOKEN`: it admits `$feature_flag_called`,
 `First Week Silence Day Recorded` and `First Week Recording Days`
-(`utils/other/first_week_silence_push.py`) and nothing else, read ahead of the
+(`utils/other/first_week_silence_push.py`), `Skip Day Silence Day Recorded` and
+`Skip Day Recording Days` (`utils/other/skip_day_silence_push.py`) and nothing else, read ahead of the
 product keys, valid or not. It exists because the prod notifications job has the
 product family off (its `POSTHOG_PROJECT_API_KEY` secret holds `disabled`) and
 must not start sending its other product events. These events are synchronous:

@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminPageHeader } from "@/components/dashboard/admin-page-header";
 import React, { useState } from "react";
 import {
   useAnnouncements,
@@ -132,9 +133,9 @@ function AnnouncementCard({
     announcement.targeting.test_uids.length > 0;
 
   return (
-    <Card className={!announcement.active ? "opacity-60" : ""}>
+    <Card className="[overflow-wrap:anywhere]">
       <CardHeader className="pb-3">
-        <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge
               variant={getTypeBadgeVariant(announcement.type)}
@@ -155,7 +156,7 @@ function AnnouncementCard({
             {isTestMode && (
               <Badge
                 variant="outline"
-                className="border-yellow-600 bg-yellow-500/10 text-yellow-600"
+                className="border-yellow-500/50 bg-yellow-500/10 text-yellow-800 dark:text-yellow-300"
               >
                 Test Mode
               </Badge>
@@ -181,7 +182,7 @@ function AnnouncementCard({
               </Badge>
             ))}
             {!announcement.active && (
-              <Badge variant="destructive">Inactive</Badge>
+              <Badge variant="secondary">Inactive</Badge>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -202,6 +203,7 @@ function AnnouncementCard({
             <Button
               variant="ghost"
               size="icon"
+              aria-label={`Edit ${content.title}`}
               onClick={() => onEdit(announcement)}
             >
               <Edit className="h-4 w-4" />
@@ -209,6 +211,7 @@ function AnnouncementCard({
             <Button
               variant="ghost"
               size="icon"
+              aria-label={`Delete ${content.title}`}
               onClick={() => onDelete(announcement.id)}
               className="text-destructive hover:text-destructive"
             >
@@ -742,7 +745,7 @@ function AnnouncementFormDialog({
                 <AccordionContent className="px-4 pb-4">
                   <div className="space-y-4">
                     {/* App Version Range */}
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="space-y-2">
                         <Label>App Version Min</Label>
                         <Input
@@ -768,7 +771,7 @@ function AnnouncementFormDialog({
                     </div>
 
                     {/* Firmware Version Range */}
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="space-y-2">
                         <Label>Firmware Version Min</Label>
                         <Input
@@ -807,7 +810,7 @@ function AnnouncementFormDialog({
                     {/* Platform targeting */}
                     <div className="space-y-2">
                       <Label>Platforms</Label>
-                      <div className="flex gap-6">
+                      <div className="flex flex-wrap gap-4">
                         <div className="flex items-center space-x-2">
                           <Checkbox
                             id="platform-ios"
@@ -949,7 +952,7 @@ function AnnouncementFormDialog({
                     </div>
 
                     {/* Time window */}
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="space-y-2">
                         <Label>Start At</Label>
                         <Input
@@ -1190,7 +1193,7 @@ function AnnouncementFormDialog({
                   pendingFile={announcementPendingFile}
                   label="Image (optional)"
                 />
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>CTA Button Text</Label>
                     <Input
@@ -1310,26 +1313,27 @@ export default function AnnouncementsPage() {
   };
 
   return (
-    <div className="space-y-8">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Announcements</h1>
-          <p className="mt-1 text-muted-foreground">
-            Manage app updates, feature announcements, and promotions
-          </p>
-        </div>
-        <Button onClick={() => setIsDialogOpen(true)}>
-          <Plus className="mr-2 h-4 w-4" />
-          Create Announcement
-        </Button>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="Announcements"
+        description="Publish app updates, feature news and promotions."
+        actions={
+          <Button onClick={() => setIsDialogOpen(true)}>
+            <Plus className="mr-2 h-4 w-4" />
+            Create Announcement
+          </Button>
+        }
+      />
 
       {/* Filter tabs */}
       <Tabs
         value={typeFilter}
         onValueChange={(v) => setTypeFilter(v as AnnouncementType | "all")}
       >
-        <TabsList>
+        <TabsList
+          aria-label="Announcement type"
+          className="h-auto max-w-full flex-wrap justify-start gap-1"
+        >
           <TabsTrigger value="all">All</TabsTrigger>
           <TabsTrigger value="changelog" className="gap-1">
             <FileText className="h-4 w-4" /> Changelogs
@@ -1352,7 +1356,7 @@ export default function AnnouncementsPage() {
           Error: {(error as any)?.message || "Failed to load announcements"}
         </p>
       ) : filteredAnnouncements.length === 0 ? (
-        <div className="py-12 text-center text-muted-foreground">
+        <div className="rounded-lg border border-dashed bg-card px-4 py-12 text-center text-sm text-muted-foreground">
           <Megaphone className="mx-auto mb-4 h-12 w-12 opacity-50" />
           <p>No announcements found</p>
           <Button
@@ -1364,7 +1368,7 @@ export default function AnnouncementsPage() {
           </Button>
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
           {filteredAnnouncements.map((announcement) => (
             <AnnouncementCard
               key={announcement.id}

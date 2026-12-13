@@ -7,5 +7,7 @@
   "automaticDeletion": false,
   "automaticResume": false,
   "container": "template.template.containers[0]",
-  "replaceAndRestore": ["image", "command", "args", "env"]
+  "replaceAndRestore": ["image", "command", "args", "env"],
+  "requiredChartSchedulerOwner": "cloud-run-scheduler",
+  "dryRunArgs": ["messaging-cleanup-dry-run"]
 }
