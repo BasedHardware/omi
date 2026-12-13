@@ -36,6 +36,13 @@ def test_recovery_targets_integration_with_declared_platform_timeout(environment
         assert queue == {'value': 'batch-quarantine-recovery', 'category': 'reliability'}
         assert queue['value'] != integration['env']['SYNC_TASKS_QUEUE']['value']
         assert integration['env']['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
+        sync = services['backend-sync']['env']
+        backfill = services['backend-sync-backfill']['env']
+        assert sync['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'true'
+        assert backfill['BATCH_PIPELINE_SERVING_ENABLED']['value'] == 'false'
+        for host in (sync, backfill):
+            assert host['BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE'] == audience
+            assert host['BATCH_PIPELINE_RECOVERY_TASKS_QUEUE'] == queue
     for host in services.values():
         if host['env'].get('BATCH_PIPELINE_SERVING_ENABLED', {}).get('value') != 'true':
             continue
@@ -57,10 +64,15 @@ def test_recovery_targets_integration_with_declared_platform_timeout(environment
                 monkeypatch.setenv(binding['env_var'], str(binding.get('default', 'synthetic-value')))
     assert _render_cloud_run_state(config)['services']['backend-integration']['flags']['--timeout'] == timeout
     if environment == 'prod':
-        rendered = _render_cloud_run_state(config)['services']['backend-integration']['env']
+        rendered_services = _render_cloud_run_state(config)['services']
+        rendered = rendered_services['backend-integration']['env']
         assert (
             next(e['value'] for e in rendered if e['name'] == 'BATCH_PIPELINE_RECOVERY_TASKS_QUEUE') == queue['value']
         )
+        for name in ('backend-sync', 'backend-sync-backfill'):
+            host_env = {entry['name']: entry['value'] for entry in rendered_services[name]['env']}
+            assert host_env['BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE'] == audience['value']
+            assert host_env['BATCH_PIPELINE_RECOVERY_TASKS_QUEUE'] == queue['value']
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     targets = _extract_workflow_cloud_run_targets(workflow, env=environment, manifest=manifest, workflow_root=ROOT)
     assert targets['services']['backend-integration']['flags']['--timeout'] == timeout

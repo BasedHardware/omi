@@ -1191,6 +1191,7 @@ runs:
           --cpu=2
           --max-instances=${{ steps.selected-sync-workers.outputs.revision_max || steps.live-max-scale.outputs.max_scale }}
           --memory=${{ inputs.runtime_env == 'prod' && steps.ops-memory.outputs.backend_sync || inputs.backend_sync_memory }}
+          ${{ inputs.runtime_env == 'prod' && '--no-cpu-throttling' || '--cpu-throttling' }}
         env_vars: |-
           ${{ steps.runtime-env.outputs.backend_sync_env_vars }}
           ${{ steps.selected-sync-workers.outputs.assignment }}

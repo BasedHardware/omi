@@ -260,8 +260,6 @@ async def startup_event():
     validate_pushd_callers()
     directory = worker_directory()
     if directory:
-        if os.environ.get('BATCH_PIPELINE_SERVING_ENABLED', '').strip().lower() == 'true':
-            raise RuntimeError('The backend-sync two-worker profile requires the batch serving loops off')
         # Starlette's sync work and asyncio.to_thread use independent pools.
         limiter = current_default_thread_limiter()
         limiter.total_tokens = worker_budget(int(limiter.total_tokens))
@@ -290,7 +288,9 @@ async def startup_event():
 
     start_background_task(refresh_held_content_cohort_forever(), name='held_content_cohort_refresh')
     batch_pressure.start_from_env()
-    app.state.batch_pipeline_serving = start_serving_from_env()
+    # The backend-sync two-worker profile starts process-wide maintenance from
+    # its elected local leader below; the single-worker services start here.
+    app.state.batch_pipeline_serving = None if directory else start_serving_from_env()
     if not directory:
         start_soniox_usage_if_configured(start_background_task)
     validate_account_deletion_dispatch_configuration()
@@ -301,6 +301,7 @@ async def startup_event():
         from utils.sync.worker_maintenance import run_instance_maintenance
 
         def start_leader_duties() -> None:
+            app.state.batch_pipeline_serving = start_serving_from_env()
             start_soniox_usage_if_configured(start_background_task)
             _start_maintenance()
 
