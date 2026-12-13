@@ -163,6 +163,8 @@ void main() {
       await provider.startRecording();
 
       await provider.processRecording();
+      // Let close's fire-and-forget attempt settle before counting.
+      await pumpEventQueue();
       expect(provider.state, VoiceRecorderState.idle);
       final failedAttempts = deactivations();
       expect(failedAttempts, greaterThanOrEqualTo(1));
