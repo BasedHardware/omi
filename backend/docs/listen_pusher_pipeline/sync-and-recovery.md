@@ -1369,6 +1369,13 @@ the documented lowercase words select a mode (`on`, `true`, `yes`, `enabled`,
 in every capture-coverage mode, so a typo disables the merge and never enables
 it.
 
+A pending live bridge whose assignment is refused with `v3_custody` (claims plus
+audio or deletion custody on either row) keeps the source as its own conversation
+and logs `event=sync_bridge outcome=kept_source reason=v3_custody`, as assignment
+already does without an explicit target. Re-raising kept the projection follow-up
+and its enrichment retrying forever (#28140). The marker is not cleared, so a later
+bridge still retries the merge. `SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_ENABLED=false` restores the raise.
+
 Committed donor absorption and published-row counters are documented in [Sync bridge absorption](../sync-bridge-absorption.md).
 
 A finalizer losing its processing-result CAS checks the current job lease and

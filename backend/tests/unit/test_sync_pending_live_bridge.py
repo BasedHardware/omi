@@ -729,3 +729,52 @@ def test_pending_enrichment_bridge_yields_before_assigning_a_foreign_target(monk
 
     assert snapshot.call_args_list == [call('u', 'wal'), call('u', 'live')]
     assign.assert_not_called()
+
+
+def _hold_custody_on_both_sides(store):
+    # Both rows hold v3 claims and audio, so custody can never move the source
+    # into the target: the real assignment refuses with v3_custody (#28140).
+    live = store.rows[('users', 'u', 'conversations', 'live')]
+    live.update(live_row('completed'))
+    live['audio_files'] = [{'id': 'live-audio'}]
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    source['claims'] = [{'conversation_id': 'wal', 'start': 0.0, 'end': 1.0}]
+    source['audio_files'] = [{'id': 'wal-audio'}]
+
+
+def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pending):
+    store, row, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with caplog.at_level(logging.INFO, logger=bridge.__name__):
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+        # Retrying gives the same answer instead of a new failure.
+        assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
+
+    assert 'event=sync_bridge outcome=kept_source reason=v3_custody' in caplog.text
+    source = store.rows[('users', 'u', 'conversations', 'wal')]
+    assert not source.get('deleted') and not source.get('sync_merged_into')
+    assert source[bridge_pending.FIELD] == row[bridge_pending.FIELD]
+    assert 'wal' not in store.rows[('users', 'u', 'conversations', 'live')].get('sync_merged_from', [])
+
+
+@pytest.mark.parametrize('raw', ['false', 'off', '0'])
+def test_custody_switch_off_restores_the_refusal(monkeypatch, pending, raw):
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_ENABLED', raw)
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+
+    with pytest.raises(SyncAssignmentConflict) as refused:
+        bridge.finish_sync_bridges('u', 'wal')
+
+    assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+
+
+def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):
+    store, _, _, _ = pending
+    store.rows[('users', 'u', 'conversations', 'live')].update(live_row('completed'))
+    conflict = SyncAssignmentConflict('fixture', subtype=SyncAssignmentConflictReason.PROVENANCE_MISMATCH)
+    monkeypatch.setattr(db, 'assign_sync_conversation', lambda *a, **kw: (_ for _ in ()).throw(conflict))
+
+    with pytest.raises(SyncAssignmentConflict):
+        bridge.finish_sync_bridges('u', 'wal')
