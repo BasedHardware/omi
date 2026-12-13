@@ -30,7 +30,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { computeUnpackGlobs } from './gen-pimono-unpack.mjs'
+import { computeUnpackGlobs, windowsPackagedGlobs } from './gen-pimono-unpack.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WIN_ROOT = join(HERE, '..')
@@ -74,7 +74,7 @@ const exePath = join(UNPACKED, exeName)
 step(`packaged binary: ${exeName}`)
 
 // --- 2. Closure present on disk under app.asar.unpacked -------------------
-const { globs } = computeUnpackGlobs()
+const globs = windowsPackagedGlobs(computeUnpackGlobs())
 const missing = []
 for (const glob of globs) {
   // glob is `node_modules/<pkg>/**` with forward slashes; join() splits the
