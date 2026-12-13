@@ -736,9 +736,10 @@ def _hold_custody_on_both_sides(store):
     # into the target: the real assignment refuses with v3_custody (#28140).
     live = store.rows[('users', 'u', 'conversations', 'live')]
     live.update(live_row('completed'))
+    live.update(recording=True, claims=[{'conversation_id': 'live', 'start': 0.0, 'end': 1.0}])
     live['audio_files'] = [{'id': 'live-audio'}]
     source = store.rows[('users', 'u', 'conversations', 'wal')]
-    source['claims'] = [{'conversation_id': 'wal', 'start': 0.0, 'end': 1.0}]
+    source.update(recording=True, claims=[{'conversation_id': 'wal', 'start': 0.0, 'end': 1.0}])
     source['audio_files'] = [{'id': 'wal-audio'}]
 
 
@@ -746,11 +747,12 @@ def test_pending_bridge_custody_refusal_keeps_the_source(monkeypatch, caplog, pe
     store, row, _, _ = pending
     _hold_custody_on_both_sides(store)
 
-    with caplog.at_level(logging.INFO, logger=bridge.__name__):
+    with caplog.at_level(logging.INFO):
         assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
         # Retrying gives the same answer instead of a new failure.
         assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
 
+    assert 'event=sync_v3_custody outcome=kept_source reason=audio_or_deletion_custody' in caplog.text
     assert 'event=sync_bridge outcome=kept_source reason=v3_custody' in caplog.text
     source = store.rows[('users', 'u', 'conversations', 'wal')]
     assert not source.get('deleted') and not source.get('sync_merged_into')
@@ -768,6 +770,13 @@ def test_custody_switch_off_restores_the_refusal(monkeypatch, pending, raw):
         bridge.finish_sync_bridges('u', 'wal')
 
     assert refused.value.subtype == SyncAssignmentConflictReason.V3_CUSTODY
+
+
+def test_custody_switch_typo_stays_on(monkeypatch, pending):
+    monkeypatch.setenv('SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_ENABLED', 'tru')
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    assert bridge.finish_sync_bridges('u', 'wal') == 'wal'
 
 
 def test_other_pending_bridge_conflicts_still_raise(monkeypatch, pending):

@@ -16,6 +16,7 @@ CUSTODY_KEEPS_SOURCE_ENV = 'SYNC_BRIDGE_CUSTODY_KEEPS_SOURCE_ENABLED'
 
 
 def sync_bridge_custody_keeps_source_enabled() -> bool:
-    """Default on; false restores re-raising a v3 custody refusal from the pending live bridge."""
-    raw = os.getenv(CUSTODY_KEEPS_SOURCE_ENV, '').strip().lower()
-    return not raw or raw in {'1', 'true', 'on', 'yes', 'enabled'}
+    """Default on; a false word restores re-raising a v3 custody refusal. Unknown values stay on."""
+    from config.refactor_modes import default_on as kill_switch
+
+    return kill_switch(CUSTODY_KEEPS_SOURCE_ENV)
