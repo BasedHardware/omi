@@ -195,7 +195,14 @@ def test_capture_mark_token_enables_only_the_mark_and_sends_synchronously(monkey
     ],
 )
 @pytest.mark.parametrize(
-    'event', ['$feature_flag_called', 'First Week Silence Day Recorded', 'First Week Recording Days']
+    'event',
+    [
+        '$feature_flag_called',
+        'First Week Silence Day Recorded',
+        'First Week Recording Days',
+        'Skip Day Silence Day Recorded',
+        'Skip Day Recording Days',
+    ],
 )
 def test_experiment_events_admission_key(monkeypatch, configured, key, event):
     for name, value in configured.items():

@@ -575,3 +575,26 @@ def chat_environment():
         yield environment
     finally:
         _cleanup(environment[-1])
+
+
+def test_voice_stream_binds_the_stored_voice_message_to_the_turn(chat_environment):
+    client, router_module, chat_utils, chat_db, saved = chat_environment
+    try:
+        seen = {}
+
+        async def answering_graph_stream(*args, **kwargs):
+            seen.update(kwargs)
+            kwargs['callback_data']['answer'] = 'ok'
+            yield None
+
+        chat_utils.execute_graph_chat_stream = answering_graph_stream
+
+        _collect_voice_frames(chat_utils)
+
+        human_writes = [
+            call.args[1] for call in chat_db.add_message.call_args_list if call.args[1].get('sender') == 'human'
+        ]
+        assert len(human_writes) == 1
+        assert seen['voice_message_id'] == human_writes[0]['id']
+    finally:
+        _cleanup(saved)

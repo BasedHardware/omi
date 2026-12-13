@@ -1495,6 +1495,7 @@ async def execute_agentic_chat_stream(
     setup_deadline_at: Optional[float] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
+    voice_message_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """Execute an agentic chat interaction with streaming.
 
@@ -1735,6 +1736,7 @@ user chose not to send; acknowledge that rather than retrying.
         client_kind=client_kind,
         tools=core_tools + device_tools + app_tools,
         projection=projection,
+        voice_message_id=voice_message_id,
     )
 
     # Store config in context variable for tools that use agent_config_context

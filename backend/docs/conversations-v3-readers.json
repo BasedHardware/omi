@@ -343,6 +343,10 @@
     "policy": "storage",
     "reason": "First-week close-out page reads only the stored window end and counting key of an uncounted conversation; no content, identity or transcript leaves the page."
   },
+  "backend/database/skip_day_silence_push.py:collection_group": {
+    "policy": "storage",
+    "reason": "Skip-day silence push wearer index: reads only the creation time, end fields and client platform of pendant-source rows, hidden v3 recording rows included on purpose (a recording is the pendant at work); no content, identity or transcript leaves the module."
+  },
   "backend/database/outbox_firestore.py:collection": {
     "policy": "storage",
     "reason": "Producer-side first-week scheduling reads only creation, stored-window, and processing-tier metadata; it does not expose conversation content."
