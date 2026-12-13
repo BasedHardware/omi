@@ -768,14 +768,17 @@ describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/
     'keeps a voice turn when the local %s read finishes late',
     async (scope) => {
       if (scope === 'mount') prefs.chatHistoryMode = 'infinite'
-      const prior = { id: 'older', role: 'user' as const, content: 'hello' }
+      const prior = [
+        { id: 'older', role: 'user' as const, content: 'hello' },
+        { id: 'answer', role: 'assistant' as const, content: 'hi' }
+      ]
       const stored = {
         id: 'chat',
         startedAt: 1,
         endedAt: 2,
         createdAt: 1,
         transcript: 'hello',
-        messages: [prior]
+        messages: prior
       }
       const read = Promise.withResolvers<typeof stored>()
       vi.spyOn(window.omi, 'getLocalConversation')
@@ -796,7 +799,7 @@ describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/
       expect(live).toHaveLength(2)
       await act(async () => read.resolve(stored))
 
-      expect(result.current.history).toEqual([prior, ...live])
+      expect(result.current.history).toEqual([...prior, ...live])
       expect(persisted).toHaveLength(1)
       expect(voiceHubRecordTurnSpy).toHaveBeenCalledTimes(1)
       expect(saveDesktopMessageSpy).toHaveBeenCalledTimes(2)
@@ -820,15 +823,22 @@ describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/
       act(() => result.current.recordVoiceTurn('hello', 'hi'))
       const live = result.current.history
       expect(live).toHaveLength(2)
-      await act(async () => {
-        read.resolve([
-          { id: 'older', sender: 'human', text: 'hello' },
-          { id: live[1].id, sender: 'ai', text: 'hi' }
-        ])
-      })
+      // GET /v2/desktop/messages returns the newest rows first.
+      const page = [
+        { id: live[1].id, sender: 'ai', text: 'hi' },
+        { id: 'a2', sender: 'ai', text: 'second reply' },
+        { id: 'q2', sender: 'human', text: 'second question' },
+        { id: 'a1', sender: 'ai', text: 'hi' },
+        { id: 'q1', sender: 'human', text: 'hello' }
+      ]
+      Object.freeze(page)
+      await act(async () => read.resolve(page))
 
       expect(result.current.history).toEqual([
-        { id: 'older', role: 'user', content: 'hello' },
+        { id: 'q1', role: 'user', content: 'hello' },
+        { id: 'a1', role: 'assistant', content: 'hi' },
+        { id: 'q2', role: 'user', content: 'second question' },
+        { id: 'a2', role: 'assistant', content: 'second reply' },
         ...live
       ])
       expect(voiceHubRecordTurnSpy).toHaveBeenCalledTimes(1)

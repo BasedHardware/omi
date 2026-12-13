@@ -1,5 +1,5 @@
 {
   "changes": [
-    "Voice messages and replies now stay visible when chat history finishes loading."
+    "Reopened chats show earlier messages in order and keep new voice messages and replies visible."
   ]
 }

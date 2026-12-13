@@ -171,8 +171,8 @@ describe('useChat.selectApp — pi_mono kernel path', () => {
 
   it('selectApp resets the session and reloads the app default chat from the server', async () => {
     getMessagesSpy.mockResolvedValueOnce([
-      { id: 'm1', sender: 'human', text: 'prior q', createdAt: 'n' },
-      { id: 'm2', sender: 'ai', text: 'prior a', createdAt: 'n' }
+      { id: 'm2', sender: 'ai', text: 'prior a', createdAt: '2026-01-01T00:00:02Z' },
+      { id: 'm1', sender: 'human', text: 'prior q', createdAt: '2026-01-01T00:00:01Z' }
     ])
     const result = await mount()
     await act(async () => {

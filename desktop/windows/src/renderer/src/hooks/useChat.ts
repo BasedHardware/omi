@@ -17,7 +17,7 @@ import type {
   VoiceHubSeedContext
 } from '../../../shared/types'
 import { saveDesktopMessage } from '../lib/desktopChatMessages'
-import { getMessages as getSessionMessages } from '../lib/chatSessionsClient'
+import { getMessages as getSessionMessages, type DesktopMessage } from '../lib/chatSessionsClient'
 import {
   awaitUploadsSettled,
   clearAttachments,
@@ -77,6 +77,23 @@ export type ChatMsg = {
    *  authoritative transcript) — NEVER persisted into the local-conversation store,
    *  so it re-projects cleanly on every load and can't drift. */
   blocks?: ChatContentBlock[]
+}
+
+// GET /v2/desktop/messages is newest-first. Reverse only the mapped page;
+// local history and live turns are already in timeline order.
+function projectSessionHistory(messages: readonly DesktopMessage[]): ChatMsg[] {
+  return messages
+    .map<ChatMsg>((m) => {
+      const evidence = parseChatEvidenceFromRecord(m)
+      return {
+        id: m.id,
+        role: m.sender === 'ai' ? 'assistant' : 'user',
+        content: m.text,
+        ...(m.attachments?.length ? { attachments: m.attachments } : {}),
+        ...(evidence ? { evidence } : {})
+      }
+    })
+    .reverse()
 }
 
 const OMI_BASE = import.meta.env.VITE_OMI_API_BASE as string
@@ -1596,18 +1613,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ sessionId: id })
         .then((msgs) => {
           if (!isCurrent()) return
-          applyLoadedHistory(
-            msgs.map((m) => {
-              const evidence = parseChatEvidenceFromRecord(m)
-              return {
-                id: m.id,
-                role: m.sender === 'ai' ? 'assistant' : 'user',
-                content: m.text,
-                ...(m.attachments?.length ? { attachments: m.attachments } : {}),
-                ...(evidence ? { evidence } : {})
-              }
-            })
-          )
+          applyLoadedHistory(projectSessionHistory(msgs))
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1619,18 +1625,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ appId })
         .then((msgs) => {
           if (!isCurrent()) return
-          applyLoadedHistory(
-            msgs.map((m) => {
-              const evidence = parseChatEvidenceFromRecord(m)
-              return {
-                id: m.id,
-                role: m.sender === 'ai' ? 'assistant' : 'user',
-                content: m.text,
-                ...(m.attachments?.length ? { attachments: m.attachments } : {}),
-                ...(evidence ? { evidence } : {})
-              }
-            })
-          )
+          applyLoadedHistory(projectSessionHistory(msgs))
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
@@ -1704,18 +1699,7 @@ export function useChat(): UseChat {
       void getSessionMessages({ appId })
         .then((msgs) => {
           if (!isCurrent()) return
-          applyLoadedHistory(
-            msgs.map((m) => {
-              const evidence = parseChatEvidenceFromRecord(m)
-              return {
-                id: m.id,
-                role: m.sender === 'ai' ? 'assistant' : 'user',
-                content: m.text,
-                ...(m.attachments?.length ? { attachments: m.attachments } : {}),
-                ...(evidence ? { evidence } : {})
-              }
-            })
-          )
+          applyLoadedHistory(projectSessionHistory(msgs))
           loadAgentCards(chatIdRef.current ?? 'default', isCurrent)
         })
         .catch(() => {
