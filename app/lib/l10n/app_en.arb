@@ -621,9 +621,9 @@
     "@integrations": {
         "description": "Integrations menu item"
     },
-    "feedbackBug": "Feedback / Bug",
-    "@feedbackBug": {
-        "description": "Feedback menu item"
+    "suggestFeature": "Suggest a feature",
+    "@suggestFeature": {
+        "description": "Settings row that opens the public feature-ideas board"
     },
     "helpCenter": "Help Center",
     "@helpCenter": {
@@ -1153,28 +1153,6 @@
             },
             "limit": {
                 "type": "int"
-            }
-        }
-    },
-    "wordsUsedThisMonth": "{used} of {limit} words used this month",
-    "@wordsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
-            }
-        }
-    },
-    "insightsUsedThisMonth": "{used} of {limit} insights gained this month",
-    "@insightsUsedThisMonth": {
-        "placeholders": {
-            "used": {
-                "type": "String"
-            },
-            "limit": {
-                "type": "String"
             }
         }
     },
@@ -5435,10 +5413,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 premium mins + unlimited on-device",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "minutes",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7182,10 +7156,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "300 premium minutes a month. Choose On Device for unlimited free transcription.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "View Usage",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7292,10 +7262,6 @@
     "batteryDrainSignificantly": "Battery drain will increase significantly.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "300 premium minutes a month. Choose On Device for unlimited free transcription. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "Audio is processed locally. Works offline, more private, but uses more battery.",
     "@audioProcessedLocally": {
@@ -12106,6 +12072,15 @@
     "tasksCountLabel": "{count, plural, =1{1 task} other{{count} tasks}}",
     "@tasksCountLabel": {
         "description": "Screen-reader label for the task count beside a section header",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "homeUnresolvedTasks": "{count, plural, =1{You have 1 unresolved task} other{You have {count} unresolved tasks}}",
+    "@homeUnresolvedTasks": {
+        "description": "Home prompt showing the total count of open tasks",
         "placeholders": {
             "count": {
                 "type": "int"
@@ -18685,6 +18660,46 @@
             }
         }
     },
+    "paymentDeclinedAutoMonthlyMessage": "Your yearly payment of {yearly} did not go through. On or after {date} we will move you to the monthly plan at {monthly} a month. Update your card to stay yearly, or cancel in {settings}.",
+    "@paymentDeclinedAutoMonthlyMessage": {
+        "description": "Home row line under 'Your card was declined' when the server will move a declined yearly plan to monthly by itself. yearly = the yearly amount that failed, e.g. US$269.91; date = a short date such as Dec 12; monthly = the monthly price, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'",
+        "placeholders": {
+            "yearly": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "monthly": {
+                "type": "String"
+            },
+            "settings": {
+                "type": "String"
+            }
+        }
+    },
+    "monthlyMoveTitle": "You are now on the monthly plan",
+    "@monthlyMoveTitle": {
+        "description": "Home row title after the server moved a declined yearly plan to the monthly price by itself"
+    },
+    "monthlyMoveMessage": "On {date}, {price} was charged and it renews monthly. Cancel in {settings}. For a refund, write to {email}.",
+    "@monthlyMoveMessage": {
+        "description": "Home row line under 'You are now on the monthly plan'. date = a short date such as Dec 12; price = the monthly amount charged, e.g. US$29.99; settings = the path 'Settings > Plan & Usage'; email = a support address",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            },
+            "settings": {
+                "type": "String"
+            },
+            "email": {
+                "type": "String"
+            }
+        }
+    },
     "trialChargeDeclinedMessage": "Your Omi plan did not start. Update your card to turn it on.",
     "@trialChargeDeclinedMessage": {
         "description": "Home row line under 'Your card was declined' when the first charge after the free trial failed, so the paid plan never began. No price."
@@ -18795,16 +18810,7 @@
             }
         }
     },
-    "freeCapTitle": "You've used this month's {minutes} minutes",
-    "@freeCapTitle": {
-        "description": "Title of the sheet shown when a free plan has used all of its monthly cloud transcription minutes",
-        "placeholders": {
-            "minutes": {
-                "type": "int"
-            }
-        }
-    },
-    "freeCapBody": "Omi is still recording. Choose how to keep transcribing.",
+    "freeCapBody": "Omi is still recording.",
     "@freeCapBody": {
         "description": "Body of the free-plan cap sheet"
     },
@@ -18823,6 +18829,14 @@
     "freeCapProWaiting": "Transcribes your waiting recordings",
     "@freeCapProWaiting": {
         "description": "Omi Pro benefit: recordings held at the cap get transcribed"
+    },
+    "planChoiceRowTitle": "Omi is still recording",
+    "@planChoiceRowTitle": {
+        "description": "Title of the Home row and sheet shown when cloud transcription is not available on the account and the owner has not chosen Omi Pro or this phone. No full stop."
+    },
+    "planChoiceRowSubtitle": "Choose how to keep transcribing",
+    "@planChoiceRowSubtitle": {
+        "description": "Second line of Home's row for a free account that used up its monthly cloud minutes and has not chosen Omi Pro or transcribing on this phone. No full stop."
     },
     "freeCapPhoneSubtitle": "Free. Stays on until you switch back.",
     "@freeCapPhoneSubtitle": {
@@ -21509,5 +21523,196 @@
     "paywallPlanHeadline": "Here's what you get with Omi Pro.",
     "@paywallPlanHeadline": {
         "description": "Paywall headline when the selected plan has no free trial"
+    },
+    "syncWaitingAutoRetry": "Your audio is saved on this phone. Omi will keep trying to upload it automatically.",
+    "@syncWaitingAutoRetry": {
+        "description": "Offline Sync status after repeated server refusals, only when all waiting audio is on the phone and automatic uploads are enabled."
+    },
+    "syncBackupChecking": "Omi is checking whether the server received all the audio recorded live.",
+    "@syncBackupChecking": {
+        "description": "Explains why backup copies of live conversations are still listed on this phone in Offline Sync."
+    },
+    "syncDeleteWholeRecording": "This deletes all {count} audio files in this recording.",
+    "@syncDeleteWholeRecording": {
+        "description": "First line of the Offline Sync delete dialog for a recording made up of two or more files. Count is the number of files selected.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "syncPhonePending": "{duration} on this phone without confirmed transcription",
+    "@syncPhonePending": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncReviewRecordings": "Review recordings",
+    "@syncReviewRecordings": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewBody": "Send {duration} of recordings from this phone to Omi for transcription? This uses cloud minutes.",
+    "@syncPhoneReviewBody": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud.",
+        "placeholders": {
+            "duration": {
+                "type": "String",
+                "example": "2 h 15 min"
+            }
+        }
+    },
+    "syncSendToCloud": "Send to cloud",
+    "@syncSendToCloud": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncKeepOnPhone": "Keep on phone",
+    "@syncKeepOnPhone": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "syncPhoneReviewFailed": "These recordings aren’t available for cloud transcription right now. Try again later.",
+    "@syncPhoneReviewFailed": {
+        "description": "Offline Sync. Review unfinished recordings kept on this phone before sending audio to the cloud."
+    },
+    "checkingRecording": "Checking recording…",
+    "@checkingRecording": {
+        "description": "Home status when an Omi is connected but audio capture has not been verified."
+    },
+    "noFailedRecordings": "No failed recordings",
+    "@noFailedRecordings": {
+        "description": "Empty state in the Failed tab of Offline Sync."
+    },
+    "reprocessShort": "Reprocess",
+    "@reprocessShort": {
+        "description": "Short menu command to regenerate the current conversation."
+    },
+    "chatSourcesCount": "{count, plural, =1{1 source} other{{count} sources}}",
+    "@chatSourcesCount": {
+        "description": "Button showing how many source conversations support a chat reply. Tap to expand.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "taskProjects": "Projects",
+    "@taskProjects": {
+        "description": "Mobile Tasks project management. taskProjects"
+    },
+    "taskProjectUnknown": "Project unavailable",
+    "@taskProjectUnknown": {
+        "description": "Mobile Tasks project management. taskProjectUnknown"
+    },
+    "taskProjectNew": "New Project",
+    "@taskProjectNew": {
+        "description": "Mobile Tasks project management. taskProjectNew"
+    },
+    "taskProjectRename": "Rename Project",
+    "@taskProjectRename": {
+        "description": "Mobile Tasks project management. taskProjectRename"
+    },
+    "taskProjectArchive": "Archive Project",
+    "@taskProjectArchive": {
+        "description": "Mobile Tasks project management. taskProjectArchive"
+    },
+    "taskProjectRestore": "Restore Project",
+    "@taskProjectRestore": {
+        "description": "Mobile Tasks project management. taskProjectRestore"
+    },
+    "taskProjectAnchor": "Choose an unassigned task to start this project.",
+    "@taskProjectAnchor": {
+        "description": "Mobile Tasks project management. taskProjectAnchor"
+    },
+    "taskProjectName": "Project name",
+    "@taskProjectName": {
+        "description": "Mobile Tasks project management. taskProjectName"
+    },
+    "taskProjectMove": "Move to Project",
+    "@taskProjectMove": {
+        "description": "Mobile Tasks project management. taskProjectMove"
+    },
+    "taskProjectError": "Couldn’t update the project. Try again.",
+    "@taskProjectError": {
+        "description": "Mobile Tasks project management. taskProjectError"
+    },
+    "taskProjectLoadError": "Couldn’t load projects.",
+    "@taskProjectLoadError": {
+        "description": "Mobile Tasks project management. taskProjectLoadError"
+    },
+    "taskProjectPartial": "Some tasks couldn’t be moved. Check that the project and tasks share the same goal.",
+    "@taskProjectPartial": {
+        "description": "Mobile Tasks project management. taskProjectPartial"
+    },
+    "taskProjectArchived": "Archived",
+    "@taskProjectArchived": {
+        "description": "Mobile Tasks project management. taskProjectArchived"
+    },
+    "taskProjectMismatch": "Choose an open project with the same goal.",
+    "@taskProjectMismatch": {
+        "description": "Mobile Tasks project management. taskProjectMismatch"
+    },
+    "taskProjectAuto": "Added to {name}",
+    "@taskProjectAuto": {
+        "description": "Mobile Tasks project management. taskProjectAuto",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "taskProjectCreateFailed": "Couldn’t create a new project. This task may already have a project.",
+    "@taskProjectCreateFailed": {
+        "description": "Mobile Tasks project management. taskProjectCreateFailed"
+    },
+    "projectCreateAction": "Create Project",
+    "@projectCreateAction": {
+        "description": "Primary button in New Project."
+    },
+    "projectFirstTask": "First task",
+    "@projectFirstTask": {
+        "description": "Field label. One task is needed to start a project."
+    },
+    "projectChooseTask": "Choose an existing task",
+    "@projectChooseTask": {
+        "description": "Option to start a new project with a task the user already has."
+    },
+    "projectNoProjects": "No projects yet",
+    "@projectNoProjects": {
+        "description": "Empty state in Projects."
+    },
+    "projectEmptyHint": "Group related tasks in a project to keep them together.",
+    "@projectEmptyHint": {
+        "description": "Short explanation for empty Projects."
+    },
+    "projectAlreadyExists": "A project with this name already exists.",
+    "@projectAlreadyExists": {
+        "description": "Validation in project editor."
+    },
+    "projectArchivedHint": "Restore this project before adding tasks.",
+    "@projectArchivedHint": {
+        "description": "Message when user selects an archived project."
+    },
+    "projectSavedTaskRetry": "Task saved. Try again to finish creating the project.",
+    "@projectSavedTaskRetry": {
+        "description": "Project failed after task saved. Retry links saved task without duplicating it."
+    },
+    "projectUseTask": "Use this task",
+    "@projectUseTask": {
+        "description": "Confirm the selected first task when creating a project."
+    },
+    "projectChooseTitle": "Choose a Task",
+    "@projectChooseTitle": {
+        "description": "Title of the searchable list for choosing a project’s first task."
+    },
+    "projectCreatedFeedback": "Project created",
+    "@projectCreatedFeedback": {
+        "description": "Confirmation shown after a project was saved."
+    },
+    "taskProjectPickerTitle": "Project",
+    "@taskProjectPickerTitle": {
+        "description": "Title of project picker used from task editor."
     }
 }

@@ -17,6 +17,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database._client import run_transactional
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreTransaction
+from database.record_producer_marker import pushd_marker_patch
 from utils.batch_pipeline.live import record_identity, register_recording
 from utils.batch_pipeline.record_seal_repair import (
     plan_digest,
@@ -268,6 +269,7 @@ def apply_backfill(store, plan, approved_digest):
                 row_ref,
                 {
                     'record_upload_sessions': {},
+                    **pushd_marker_patch(row, {}),
                     'record_audio_closed': True,
                     **({'record_sealed_at': time.time()} if not row.get('record_audio_closed') else {}),
                     **({'record_admitted_at': now} if row.get('record_admitted_at') is None else {}),

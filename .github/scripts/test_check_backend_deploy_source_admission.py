@@ -447,6 +447,12 @@ class WorkflowContractTests(unittest.TestCase):
                 'workerd helm must retain kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
             ),
             (
+                'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+                "true",
+                'workerd helm must retain jq -e --arg sha "$manifest_sha" '
+                '\'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
+            ),
+            (
                 'if [[ "$REVISION" == 0 ]]; then',
                 "if false; then",
                 'workerd helm must retain if [[ "$REVISION" == 0 ]]; then',
@@ -523,7 +529,134 @@ class WorkflowContractTests(unittest.TestCase):
                 self.mutate(root, CHECKER.MANUAL_WORKFLOW_PATH, old, new)
                 self.assertIn(error, CHECKER.validate(root))
 
-    def test_workerd_helm_migrates_before_install(self) -> None:
+    def test_workerd_migration_is_a_separate_admission(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        steps = {step["name"]: step for step in job["steps"]}
+        self.assertEqual(steps["Run migration Job"]["if"], "env.ACTION == 'migrate' || inputs.mode == 'workerd-install-batchshadow'")
+        self.assertEqual(steps["Install chart"]["if"], "env.ACTION == 'install'")
+        self.assertIn("--set migration.enabled=false --no-hooks", steps["Install chart"]["run"])
+        self.assertIn("env.ACTION != 'migrate'", steps["Verify rollout and readiness"]["if"])
+        script = steps["Verify release identity"]["run"]
+        identity = json.dumps({"digest": "sha256:" + "1" * 64, "rendered_sha256": "a" * 64})
+        approval = "migrate-only:" + "a" * 64
+        for request, admission, attempt, ok in (
+            ("wrong identity", approval, "1", False),
+            (identity, "", "1", False),
+            (identity, "migrate-only:" + "b" * 64, "1", False),
+            (identity, approval, "2", False),
+            (identity, approval, "1", True),
+        ):
+            with self.subTest(request=request, admission=admission, attempt=attempt):
+                result = subprocess.run(
+                    ["bash", "-c", 'bash() { echo "$IDENTITY"; }\n' + script],
+                    capture_output=True, text=True,
+                    env=dict(os.environ, ACTION="migrate", IDENTITY=identity, EXPECTED_IDENTITY=request,
+                             MIGRATION_ADMISSION=admission, WORKERD_DIGEST="sha256:" + "1" * 64,
+                             GITHUB_RUN_ATTEMPT=attempt, RELEASE="prod-omi-workerd", RELEASE_VALUES="",
+                             CHART="chart", ADMITTED_SHA=SHA, REPOSITORY="repo", GITHUB_STEP_SUMMARY=os.devnull),
+                )
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+
+    def test_workerd_prewrite_fences_claims_schema_and_rollback(self) -> None:
+        job = yaml.safe_load((ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text())["jobs"]["workerd-helm"]
+        steps = {step["name"]: step for step in job["steps"]}
+        preflight = next(step for step in job["steps"] if step.get("id") == "preflight")
+        recheck = steps["Recheck the rollback target immediately before install"]
+        self.assertEqual(preflight["if"], "inputs.mode == 'workerd-install' && env.ACTION == 'install'")
+        self.assertEqual(recheck["if"], preflight["if"])
+        # Only local fixtures. Execute the workflow's own shell and jq, including the generated Job.
+        stubs = r"""
+        helm() {
+          case "$*" in
+            template*) cat "$RUNNER_TEMP/target" ;;
+            *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
+            *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
+            *'get values'*) echo "$VALUES" ;;
+            *) return 1 ;;
+          esac
+        }
+        kubectl() {
+          case "$*" in
+            'create --dry-run=client'*) cat ;;
+            *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
+            *'wait --for=condition=complete'*) return "$WAIT" ;;
+            *) return 1 ;;
+          esac
+        }
+        """
+        release, namespace = "prod-omi-workerd", "prod-omi-backend"
+        repository = "gcr.io/based-hardware/workerd"
+        digest, target = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        identity = json.dumps({"digest": target, "rendered_sha256": "c" * 64})
+        worker = {"name": "workerd", "image": repository + "@" + digest, "env": [
+            {"name": "DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "prod-omi-workerd-runtime", "key": "DATABASE_URL"}}},
+            {"name": "WORKERS", "value": "4"},
+        ]}
+        live = {
+            "metadata": {"name": release, "namespace": namespace, "uid": "uid1", "generation": 2,
+                         "annotations": {"meta.helm.sh/release-name": release, "meta.helm.sh/release-namespace": namespace}},
+            "spec": {"replicas": 2, "template": {"spec": {"serviceAccountName": release, "containers": [worker]}}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
+                       RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
+                       CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
+                       VALUES=json.dumps({"image": {"digest": digest}}))
+            (root / "live").write_text(json.dumps(live))
+            (root / "target").write_text(json.dumps(live).replace(digest, target))
+            (root / "manifest").write_text("kind: Deployment\n")
+
+            def run(step, **extra):
+                return subprocess.run(["bash", "-c", stubs + step["run"]], capture_output=True, text=True, env={**env, **extra})
+
+            for extra in ({"REVISION": "6"}, {"VALUES": env["VALUES"].replace(digest, target)}):
+                self.assertNotEqual(run(preflight, **extra).returncode, 0)
+            for change in ({"envFrom": [{"secretRef": {"name": "other"}}]}, {"args": ["migrate"]},
+                           {"env": worker["env"] + [{"name": "ALLOWLIST", "value": "*"}]}):
+                changed = json.loads(json.dumps(live))
+                changed["spec"]["template"]["spec"]["containers"][0].update(change)
+                (root / "live").write_text(json.dumps(changed))
+                self.assertNotEqual(run(preflight).returncode, 0)
+            self.assertFalse((root / "job").exists())
+            (root / "live").write_text(json.dumps(live))
+            result = run(preflight)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = (root / "output").read_text().strip().removeprefix("rollback=")
+            self.assertEqual(json.loads(receipt)["revision"], 7)
+            self.assertNotIn("DATABASE_URL", receipt)
+            container = json.loads((root / "job").read_text())["spec"]["template"]["spec"]["containers"][0]
+            self.assertEqual(container["args"], ["preflight"])
+            self.assertEqual(container["image"], repository + "@" + target)
+            self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
+            for port in ("ERASE_PORT", "INTAKE_PORT"):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
+                (root / "target").write_text(json.dumps(changed))
+                if port == "INTAKE_PORT":
+                    self.assertNotEqual(run(preflight).returncode, 0)
+                    self.assertEqual(run(preflight, LISTENER_ADMISSION="enable-intake:" + "c" * 64).returncode, 0)
+                else:
+                    self.assertEqual(run(preflight).returncode, 0)
+            # The stored rollback manifest is re-hashed right before install (WORKERD_PREWRITE manifest_sha256).
+            (root / "live").write_text(json.dumps(live))
+            self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            for manifest in ("kind: Deployment\nmetadata: {name: changed}\n", ""):
+                (root / "manifest").write_text(manifest)
+                result = run(recheck, RECEIPT=receipt)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Rollback manifest for revision 7", result.stderr)
+            (root / "manifest").write_text("kind: Deployment\n")
+            no_sha = json.loads(receipt)
+            no_sha["manifest_sha256"] = ""
+            self.assertNotEqual(run(recheck, RECEIPT=json.dumps(no_sha)).returncode, 0)
+            (root / "live").write_text(json.dumps(live).replace("uid1", "uid2"))
+            self.assertNotEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+
+    def test_workerd_helm_checks_identity_before_mutation(self) -> None:
         root = self.fixture_root()
         path = root / CHECKER.MANUAL_WORKFLOW_PATH
         text = path.read_text(encoding="utf-8")
@@ -534,7 +667,7 @@ class WorkflowContractTests(unittest.TestCase):
         before = text.index("      - name: Run migration Job\n")
         path.write_text(text[:before] + step + text[before:], encoding="utf-8")
         self.assertIn(
-            "workerd helm must verify the identity, then migrate, then install",
+            "workerd helm must verify identity before migration or preflight and recheck before install",
             CHECKER.validate(root),
         )
 

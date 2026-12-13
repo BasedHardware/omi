@@ -11,6 +11,27 @@ import yaml
 
 API_SERVICES = {'v1beta1.custom.metrics.k8s.io', 'v1beta1.external.metrics.k8s.io'}
 
+SLOT_B_PODS = 'pod=~"prod-omi-backend-listen-slot-b-.*"'
+LISTEN_REQUEST_COUNT = 'stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count'
+SLOT_B_TARGET = 'backend_target_name="custom-domains-api-omi-me-backend-listen-slot-b-49a4-be"'
+SLOT_B_LISTEN_RULES = (
+    {
+        'name': {'as': 'backend_listen_active_ws_connections_per_pod_slot_b'},
+        'seriesQuery': f'backend_listen_active_ws_connections{{{SLOT_B_PODS}}}',
+        'metricsQuery': f'avg(backend_listen_active_ws_connections{{job="backend-listen-metrics",{SLOT_B_PODS}}})',
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    },
+    {
+        'name': {'as': 'backend_listen_requests_per_pod_slot_b'},
+        'seriesQuery': f'{LISTEN_REQUEST_COUNT}{{{SLOT_B_TARGET}}}',
+        'metricsQuery': (
+            f'avg_over_time((sum({LISTEN_REQUEST_COUNT}{{{SLOT_B_TARGET},response_code="101"}})'
+            '/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen-slot-b"}))[5m:]) or vector(0)'
+        ),
+        'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    },
+)
+
 # Retired-Deepgram engine rules still deployed live (the last adapter upgrade
 # predates the chart deletion in e2439263a). The values file must carry them
 # verbatim until a reviewed cleanup removes them.
@@ -40,8 +61,26 @@ RECORD_SEAL_RULE: dict[str, Any] = {
     '  and on (namespace, worker_release, pod)\n'
     '  (time() - omi_record_seal_refreshed_at_seconds < 60)\n)',
 }
-# Reviewed post-2452706c3f chain-busy form (per-instance sampler clock), held
-# back from the prod values; the deployed pre-sampler form below stays live.
+# Pin the opt-in rule independently of both renders.
+CLAIMABLE_RULE: dict[str, Any] = {
+    'seriesQuery': 'omi_batch_pipeline_claimable_ready_units{namespace!="",worker_release!="",priority=~"fresh|recent|deep"}',
+    'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
+    'name': {'matches': '^omi_batch_pipeline_claimable_ready_units$', 'as': 'omi_batch_pipeline_claimable_ready_units'},
+    'metricsQuery': """max by (namespace, worker_release) (
+  sum without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  )
+  and
+  (count without (priority) (
+    omi_batch_pipeline_claimable_ready_units{priority=~"fresh|recent|deep",<<.LabelMatchers>>}
+  ) == 3)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_refreshed_at_seconds{<<.LabelMatchers>>} < 180)
+  and
+  (0 <= time() - omi_batch_pipeline_claimable_census_at_seconds{<<.LabelMatchers>>} < 480)
+)""",
+}
+# The worker heartbeat keeps non-leader pods in the GPU busy-time HPA metric.
 BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -63,9 +102,7 @@ BATCH_PIPELINE_CHAIN_RULE: dict[str, Any] = {
         ')'
     ),
 }
-# The chain rule currently deployed live predates the per-instance sampler clock
-# (2452706c3f). The values file must render this form verbatim until the
-# reviewed sampler change rolls.
+# The captured live rule predates the per-pod sampler heartbeat.
 BATCH_PIPELINE_CHAIN_RULE_LIVE: dict[str, Any] = {
     'seriesQuery': 'omi_batch_pipeline_stage_seconds_sum{namespace!="",stage="worker_flight"}',
     'resources': {'overrides': {'namespace': {'resource': 'namespace'}}},
@@ -113,10 +150,13 @@ LISTEN_WS_QUERIES = {
     'seriesQuery': (
         'backend_listen_active_ws_connections',
         'backend_listen_active_ws_connections{listen_track!="canary"}',
+        'backend_listen_active_ws_connections{listen_track!="canary",pod!~"prod-omi-backend-listen-slot-b-.*"}',
     ),
     'metricsQuery': (
         'avg(backend_listen_active_ws_connections{job="backend-listen-metrics"})',
         'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary"})',
+        'avg(backend_listen_active_ws_connections{job="backend-listen-metrics",listen_track!="canary",'
+        'pod!~"prod-omi-backend-listen-slot-b-.*"})',
     ),
 }
 # Reviewed listen HPA change (BasedHardware/omi#27963): count only 101 upgrades
@@ -127,11 +167,15 @@ LISTEN_REQUESTS_QUERIES = {
         'avg_over_time((sum(stackdriver_https_lb_rule_loadbalancing_googleapis_com_https_backend_request_count{backend_target_name="custom-domains-api-omi-me-backend-listen-49a4-be",response_code="101"})/sum(kube_deployment_status_replicas{deployment="prod-omi-backend-listen"}))[5m:]) or vector(0)',
     ),
 }
-# The only render-vs-live differences this rollout may introduce. Everything
-# else must match the captured live rules verbatim.
+# Only these changes to existing rules and the pinned shadow addition above
+# may differ from the captured live rules.
 REVIEWED_TRANSITIONS = {
     'backend_listen_active_ws_connections_per_pod': ('listen', LISTEN_WS_QUERIES),
     'backend_listen_requests_per_pod': ('listen requests', LISTEN_REQUESTS_QUERIES),
+    'omi_batch_pipeline_gpu_chain_busy_seconds': (
+        'batch worker GPU busy',
+        {'metricsQuery': (BATCH_PIPELINE_CHAIN_RULE_LIVE['metricsQuery'], BATCH_PIPELINE_CHAIN_RULE['metricsQuery'])},
+    ),
 }
 
 
@@ -148,17 +192,29 @@ def _apply_reviewed_transition(expected, metric, label, changes):
     rule = next((rule for rule in expected['externalRules'] if rule['name']['as'] == metric), None)
     if rule is None:
         raise ValueError(f'Unexpected live {label} rule: reconcile and review first')
-    for field, (before, after) in changes.items():
-        if rule.get(field) not in (before, after):
+    for field, queries in changes.items():
+        if rule.get(field) not in queries:
             raise ValueError(f'Unexpected live {label} {field}: reconcile and review first')
-        rule[field] = after
+        rule[field] = queries[-1]
 
 
 def expected_config(live):
-    """Captured live rules plus the approved Listen transition; nothing else."""
+    """Captured live rules plus reviewed transitions and pinned additions."""
     expected = copy.deepcopy(live)
     for metric, (label, changes) in REVIEWED_TRANSITIONS.items():
         _apply_reviewed_transition(expected, metric, label, changes)
+    shadow = [r for r in expected['externalRules'] if r['name']['as'] == CLAIMABLE_RULE['name']['as']]
+    if not shadow:
+        expected['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    elif shadow != [CLAIMABLE_RULE]:
+        raise ValueError('Unexpected live claimable shadow rule: reconcile and review first')
+    for slot_b_rule in SLOT_B_LISTEN_RULES:
+        name = slot_b_rule['name']['as']
+        existing = [rule for rule in expected['externalRules'] if rule['name']['as'] == name]
+        if existing and existing != [slot_b_rule]:
+            raise ValueError('Unexpected live Listen slot B rule: reconcile and review first')
+        if not existing:
+            expected['externalRules'].append(copy.deepcopy(slot_b_rule))
     return normalized_config(expected)
 
 

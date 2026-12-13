@@ -918,6 +918,11 @@ def projection_privacy_refusal_resume_enabled() -> bool:
     return kill_switch('PROJECTION_PRIVACY_REFUSAL_RESUME')
 
 
+def projection_gone_target_head_enabled() -> bool:
+    """Default on; false keeps a chain head whose output target is gone waiting, as before #28140."""
+    return kill_switch('BATCH_PIPELINE_PROJECTION_GONE_TARGET_HEAD_ENABLED', log=False)
+
+
 def projection_drain_privacy_backoff_seconds() -> int:
     return _pump_bound(os.getenv('PROJECTION_DRAIN_PRIVACY_BACKOFF_SECONDS', '180'), 180, 900, 30)
 

@@ -1,9 +1,14 @@
+import 'package:omi/services/pending_work/pending_work_store.dart';
+import '../../support/typed_conversation_screen.dart' show inertPendingWorkStore;
+import 'package:omi/pages/settings/device_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
@@ -33,6 +38,16 @@ import 'package:omi/utils/platform/platform_manager.dart';
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   bool get havingNewFirmware => false;
+  @override
+  BtDevice? get connectedDevice => null;
+  @override
+  bool get supportsInteractiveTutorial => false;
+  @override
+  bool get isSyncStalled => false;
+  @override
+  String get latestStableFirmwareVersion => '';
+  @override
+  Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
 
   _Device({this.connected = true, this.paired, this.persistedPairing = false});
 
@@ -72,12 +87,45 @@ class _Usage extends ChangeNotifier implements UsageProvider {
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get hasNativeBackgroundStreamRoute => true;
+  @override
+  bool get isPaused => false;
+  @override
+  String? get liveCaptureSource => null;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
+  @override
+  bool get pendantCaptureVerified => false;
+  @override
+  bool get pendantCaptureActionRequired => false;
+  @override
+  bool get pendantReconnectInFlight => false;
+  @override
+  void addMetricsListener() {}
+  @override
+  void removeMetricsListener() {}
 
   @override
   BtDevice? get recordingDevice => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Records what Settings asks the platform to open, instead of opening it.
+class _Launcher extends UrlLauncherPlatform {
+  final launched = <String>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
 }
 
 /// Intercom configured (App ID and platform key). Off in setUp, which would otherwise initialize the SDK.
@@ -144,6 +192,13 @@ void main() {
   });
 
   setUp(() async {
+    final previous = PendingWorkStore.instance;
+    final store = inertPendingWorkStore();
+    PendingWorkStore.instance = store;
+    addTearDown(() {
+      PendingWorkStore.instance = previous;
+      store.dispose();
+    });
     SharedPreferences.setMockInitialValues({
       'givenName': 'Ada',
       'email': 'ada@example.com',
@@ -225,6 +280,7 @@ void main() {
       'settings_group_notifications',
       'settings_group_integrations',
       'settings_row_connect_agent',
+      'settings_row_get_omi_for_mac',
       'settings_group_privacy',
       'settings_row_memories',
       'settings_row_goals',
@@ -247,6 +303,7 @@ void main() {
       en.notificationsAndDisplay,
       en.integrations,
       en.connectAnAgent,
+      en.getOmiForMac,
       en.dataAndPrivacy,
       en.memories,
       en.goals,
@@ -254,7 +311,7 @@ void main() {
       en.activityLogTitle,
       en.helpAndAbout,
       en.contactSupportAction,
-      en.feedbackBug,
+      en.suggestFeature,
       en.developerSettings,
     ]);
     // The search field and close button stay in the header.
@@ -301,6 +358,7 @@ void main() {
       SettingsDestination.developer: 'settings_group_developer',
       // Connect an Agent joined the sheet (2026-10-14) so agent setup is not buried in Developer.
       SettingsDestination.connectAgent: 'settings_row_connect_agent',
+      SettingsDestination.getOmiForMac: 'settings_row_get_omi_for_mac',
       SettingsDestination.planAndUsage: 'settings_row_planAndUsage',
       SettingsDestination.referral: 'settings_row_referral',
       SettingsDestination.feedback: 'settings_row_feedback', // where Intercom is supported (the host test is)
@@ -313,7 +371,6 @@ void main() {
     };
     final movedOffSheet = [
       SettingsDestination.notifications,
-      SettingsDestination.device, // only while connected; the stub is connected
       SettingsDestination.transcription,
       SettingsDestination.conversationDisplay,
       SettingsDestination.conversationTimeout,
@@ -383,6 +440,7 @@ void main() {
       SettingsDestination.taskIntegrations,
       // New in this change: the group pages themselves.
       SettingsDestination.deviceGroup,
+      SettingsDestination.device,
       SettingsDestination.recordingGroup,
       SettingsDestination.notificationsGroup,
       SettingsDestination.privacyGroup,
@@ -403,12 +461,8 @@ void main() {
 
     // Pages hold what the brief says, in order.
     expect(pageTitles['settings_page_account'], [en.name, en.email, en.userId, en.signOut, en.deleteAccountTitle]);
-    expect(pageTitles['settings_page_device'], [
-      en.deviceSettings,
-      en.offlineSync,
-      if (PhoneCallsFeature.visible) en.phoneCalls,
-      en.permissions,
-    ]);
+    expect(pageTitles['settings_page_device'], contains(en.offlineSync));
+    expect(pageTitles['settings_page_device'], isNot(contains(en.permissions)));
     expect(pageTitles['settings_page_recording'], [
       en.transcription,
       en.language,
@@ -419,7 +473,7 @@ void main() {
       en.conversationTimeout,
     ]);
     expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
-    expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);
+    expect(pageTitles['settings_page_privacy'], [en.permissions, en.dataProtection, en.exportAllData, en.importData]);
     expect(pageTitles['settings_page_help'], [en.helpCenter, en.whatsNew]);
   });
 
@@ -507,6 +561,29 @@ void main() {
     expect(find.widgetWithText(OmiSettingsRow, en.contactSupportAction), findsNothing);
   });
 
+  testWidgets('Suggest a feature opens the Featurebase Feature Requests board, also from search', (tester) async {
+    final launcher = _Launcher();
+    final previous = UrlLauncherPlatform.instance;
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = previous);
+    const featureRequests = 'https://feedback.omi.me/?b=679aa47e45a6e9cef929a9bf';
+
+    await pumpSheet(tester);
+    final row = find.byKey(const ValueKey('settings_row_feedback'));
+    expect(find.descendant(of: row, matching: find.text(en.suggestFeature)), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(launcher.launched, [featureRequests]);
+
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.suggestFeature);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OmiSettingsRow, en.suggestFeature));
+    await tester.pumpAndSettle();
+    expect(launcher.launched, [featureRequests, featureRequests]);
+  });
+
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {
     await pumpSheet(tester);
     await tester.tap(find.bySemanticsLabel(en.search));
@@ -532,16 +609,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('settings_group_device')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings_page_device')), findsOneWidget);
-    expect(find.byKey(const ValueKey('settings_row_device')), findsOneWidget);
+    expect(find.byType(DeviceSettings), findsOneWidget);
     expect(find.text(en.deviceSettings), findsOneWidget);
   });
 
-  testWidgets('with no remembered device, the Device group hides Device Settings', (tester) async {
+  testWidgets('without a pairing Device opens settings and recovery controls', (tester) async {
     await pumpSheet(tester, device: _Device(connected: false));
 
     await tester.tap(find.byKey(const ValueKey('settings_group_device')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('settings_row_device')), findsNothing);
+    expect(find.byType(DeviceSettings), findsOneWidget);
   });
 
   testWidgets('a cold start with only the persisted pairing still shows the Device Settings row', (tester) async {
@@ -551,7 +628,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('settings_group_device')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('settings_row_device')), findsOneWidget);
+    expect(find.byType(DeviceSettings), findsOneWidget);
 
     // Search follows the same rule: the page is findable, its live-link rows are not.
     await tester.tap(find.byType(OmiBackButton));

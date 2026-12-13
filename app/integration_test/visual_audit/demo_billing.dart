@@ -68,22 +68,29 @@ final demoUsageStats = UsageStats(
   memoriesCreated: 3,
 );
 
-final demoFreeSubscription = UserSubscriptionResponse(
-  subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
-  transcriptionSecondsUsed: 2400,
-  transcriptionSecondsLimit: 7200,
-  wordsTranscribedUsed: 900,
-  wordsTranscribedLimit: 0,
-  insightsGainedUsed: 4,
-  insightsGainedLimit: 0,
-  showSubscriptionUi: true,
-  // A trial-eligible reader can be sent to the trial page instead of the plans sheet.
-  trialEligible: false,
-  availablePlans: [
-    SubscriptionPlan(id: 'unlimited_v2', title: 'Omi Pro', features: ['Unlimited conversations', 'Ask Omi anything']),
-    SubscriptionPlan(id: 'plus', title: 'Plus', features: ['More transcription']),
+// The audit copies these fixtures into both revisions. Use the shared wire format.
+final demoFreeSubscription = UserSubscriptionResponse.fromJson({
+  'subscription': {'plan': 'basic', 'status': 'active'},
+  'transcription_seconds_used': 2400,
+  'transcription_seconds_limit': 7200,
+  'words_transcribed_used': 900,
+  'words_transcribed_limit': 0,
+  'insights_gained_used': 4,
+  'insights_gained_limit': 0,
+  'trial_eligible': false,
+  'available_plans': [
+    {
+      'id': 'unlimited_v2',
+      'title': 'Omi Pro',
+      'features': ['Unlimited conversations', 'Ask Omi anything'],
+    },
+    {
+      'id': 'plus',
+      'title': 'Plus',
+      'features': ['More transcription'],
+    },
   ],
-);
+});
 
 /// Same shape the plans sheet already renders in widget tests. Amounts are the catalog the sheet
 /// formats; they are not a live price and nothing here can be purchased.

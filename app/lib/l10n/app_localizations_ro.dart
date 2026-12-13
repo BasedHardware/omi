@@ -479,7 +479,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get integrations => 'Integrări';
 
   @override
-  String get feedbackBug => 'Feedback / Eroare';
+  String get suggestFeature => 'Sugerează o funcție';
 
   @override
   String get helpCenter => 'Centru de asistență';
@@ -959,16 +959,6 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String minsUsedThisMonth(String used, int limit) {
     return '$used din $limit minute utilizate luna aceasta';
-  }
-
-  @override
-  String wordsUsedThisMonth(String used, String limit) {
-    return '$used din $limit cuvinte utilizate luna aceasta';
-  }
-
-  @override
-  String insightsUsedThisMonth(String used, String limit) {
-    return '$used din $limit perspective obținute luna aceasta';
   }
 
   @override
@@ -4607,9 +4597,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get noSpecificDataAccessConfigured => 'Niciun acces specific la date configurat.';
 
   @override
-  String get basicPlanDescription => '300 minute premium + nelimitat pe dispozitiv';
-
-  @override
   String get minutes => 'minute';
 
   @override
@@ -5883,10 +5870,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cloudProvider => 'Furnizor cloud';
 
   @override
-  String get premiumMinutesInfo =>
-      '300 de minute premium pe lună. Alege „Pe dispozitiv” pentru transcriere gratuită nelimitată.';
-
-  @override
   String get viewUsage => 'Vizualizați utilizarea';
 
   @override
@@ -5964,10 +5947,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get batteryDrainSignificantly => 'Descărcarea bateriei va crește semnificativ.';
-
-  @override
-  String get premiumMinutesMonth =>
-      '300 de minute premium pe lună. Alege „Pe dispozitiv” pentru transcriere gratuită nelimitată. ';
 
   @override
   String get audioProcessedLocally =>
@@ -10231,6 +10210,17 @@ class AppLocalizationsRo extends AppLocalizations {
       locale: localeName,
       other: '$count sarcini',
       one: '1 sarcină',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeUnresolvedTasks(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Sarcini nefinalizate: $count',
+      one: 'Ai 1 sarcină nefinalizată',
     );
     return '$_temp0';
   }
@@ -15298,6 +15288,19 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String paymentDeclinedAutoMonthlyMessage(String yearly, String date, String monthly, String settings) {
+    return 'Plata ta anuală de $yearly nu a reușit. Pe $date sau ulterior te vom trece la planul lunar, la $monthly pe lună. Actualizează cardul pentru a rămâne la planul anual sau anulează din $settings.';
+  }
+
+  @override
+  String get monthlyMoveTitle => 'Acum ai planul lunar';
+
+  @override
+  String monthlyMoveMessage(String date, String price, String settings, String email) {
+    return 'Pe $date s-au debitat $price, iar planul se reînnoiește lunar. Anulează din $settings. Pentru o rambursare, scrie la $email.';
+  }
+
+  @override
   String get trialChargeDeclinedMessage => 'Planul dvs. Omi nu a început. Actualizați cardul pentru a-l activa.';
 
   @override
@@ -15388,12 +15391,7 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String freeCapTitle(int minutes) {
-    return 'Ai folosit cele $minutes minute din această lună';
-  }
-
-  @override
-  String get freeCapBody => 'Omi înregistrează în continuare. Alege cum continui transcrierea.';
+  String get freeCapBody => 'Omi înregistrează în continuare.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15406,6 +15404,12 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freeCapProWaiting => 'Transcrie înregistrările în așteptare';
+
+  @override
+  String get planChoiceRowTitle => 'Omi înregistrează în continuare';
+
+  @override
+  String get planChoiceRowSubtitle => 'Alege cum continui transcrierea';
 
   @override
   String get freeCapPhoneSubtitle => 'Gratuit. Rămâne activ până revii.';
@@ -17359,4 +17363,147 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get paywallPlanHeadline => 'Iată ce primești cu Omi Pro.';
+
+  @override
+  String get syncWaitingAutoRetry =>
+      'Audio-ul tău este salvat pe acest telefon. Omi va continua să încerce să îl încarce automat.';
+
+  @override
+  String get syncBackupChecking => 'Omi verifică dacă serverul a primit tot audio-ul înregistrat live.';
+
+  @override
+  String syncDeleteWholeRecording(int count) {
+    return 'Aceasta șterge toate cele $count fișiere audio din această înregistrare.';
+  }
+
+  @override
+  String syncPhonePending(String duration) {
+    return '$duration pe acest telefon fără transcriere confirmată';
+  }
+
+  @override
+  String get syncReviewRecordings => 'Revizuiește înregistrările';
+
+  @override
+  String syncPhoneReviewBody(String duration) {
+    return 'Trimite $duration de înregistrări de pe acest telefon către Omi pentru transcriere? Aceasta folosește minute de cloud.';
+  }
+
+  @override
+  String get syncSendToCloud => 'Trimite în cloud';
+
+  @override
+  String get syncKeepOnPhone => 'Păstrează pe telefon';
+
+  @override
+  String get syncPhoneReviewFailed =>
+      'Aceste înregistrări nu sunt disponibile momentan pentru transcriere în cloud. Te rugăm să încerci din nou mai târziu.';
+
+  @override
+  String get checkingRecording => 'Se verifică înregistrarea…';
+
+  @override
+  String get noFailedRecordings => 'Nicio înregistrare eșuată';
+
+  @override
+  String get reprocessShort => 'Reprocesează';
+
+  @override
+  String chatSourcesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count surse',
+      one: '1 sursă',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get taskProjects => 'Proiecte';
+
+  @override
+  String get taskProjectUnknown => 'Proiect indisponibil';
+
+  @override
+  String get taskProjectNew => 'Proiect nou';
+
+  @override
+  String get taskProjectRename => 'Redenumește proiectul';
+
+  @override
+  String get taskProjectArchive => 'Arhivează proiectul';
+
+  @override
+  String get taskProjectRestore => 'Restaurează proiectul';
+
+  @override
+  String get taskProjectAnchor => 'Alege o sarcină neatribuită pentru a începe acest proiect.';
+
+  @override
+  String get taskProjectName => 'Numele proiectului';
+
+  @override
+  String get taskProjectMove => 'Mută în proiect';
+
+  @override
+  String get taskProjectError => 'Nu s-a putut actualiza proiectul. Încearcă din nou.';
+
+  @override
+  String get taskProjectLoadError => 'Nu s-au putut încărca proiectele.';
+
+  @override
+  String get taskProjectPartial =>
+      'Unele sarcini nu au putut fi mutate. Verifică dacă proiectul și sarcinile au același obiectiv.';
+
+  @override
+  String get taskProjectArchived => 'Arhivat';
+
+  @override
+  String get taskProjectMismatch => 'Alege un proiect deschis cu același obiectiv.';
+
+  @override
+  String taskProjectAuto(String name) {
+    return 'Adăugată la $name';
+  }
+
+  @override
+  String get taskProjectCreateFailed =>
+      'Nu s-a putut crea un proiect nou. Este posibil ca această sarcină să aibă deja un proiect.';
+
+  @override
+  String get projectCreateAction => 'Creează proiect';
+
+  @override
+  String get projectFirstTask => 'Prima sarcină';
+
+  @override
+  String get projectChooseTask => 'Alege o sarcină existentă';
+
+  @override
+  String get projectNoProjects => 'Încă nu există proiecte';
+
+  @override
+  String get projectEmptyHint => 'Grupează sarcinile asociate într-un proiect pentru a le păstra împreună.';
+
+  @override
+  String get projectAlreadyExists => 'Există deja un proiect cu acest nume.';
+
+  @override
+  String get projectArchivedHint => 'Restaurează acest proiect înainte de a adăuga sarcini.';
+
+  @override
+  String get projectSavedTaskRetry => 'Sarcina a fost salvată. Încearcă din nou pentru a finaliza crearea proiectului.';
+
+  @override
+  String get projectUseTask => 'Folosește această sarcină';
+
+  @override
+  String get projectChooseTitle => 'Alege o sarcină';
+
+  @override
+  String get projectCreatedFeedback => 'Proiectul a fost creat';
+
+  @override
+  String get taskProjectPickerTitle => 'Proiect';
 }

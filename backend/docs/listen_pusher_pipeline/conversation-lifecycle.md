@@ -482,15 +482,24 @@ enrichment fails, the lifecycle service atomically publishes
 claim the row for one clean retry. Routers must not split either transition
 into independent field writes.
 
-**Key design rule (#6061):** Listen NEVER processes conversations locally.
-All conversation processing routes through pusher or the dedicated durable
-finalizer worker. Before either handoff, listen persists a Firestore
-finalization job. The legacy live pusher path claims that same job and
-transfers it to pusher process-scoped ownership, so closing the originating
-listener after the opcode-104 handoff cannot cancel it. When the durable
-dispatch flag is enabled, Cloud Tasks wakes the worker using only the opaque
-job id and generation. `pending_conversation_requests` remains a low-latency
-reconnect aid, not the durable source of truth.
+Listen persists a Firestore finalization job before dispatch. Python owns
+live-capture finalization. In inline mode, pusher claims the job and runs it at
+process scope after opcode 104, so the listener can disconnect after handoff.
+Cloud Tasks passes only the job ID and dispatch generation to backend-sync.
+A gated, key-bearing listener can run the same Python claim and finalizer at
+process scope using its validated BYOK keys. The Firestore job is authoritative
+for each path. The listener's pending requests provide bounded legacy retries.
+
+When the external close notice is enabled, the listener sends opcode 104 with
+`finalization_route: "external"` after flushing the ordered relay tail for a
+`cloud_tasks`, `queued`, `blocked_byok`, or `listen_local` route. The
+record-close v2 cohort continues to use its negotiated close protocol. Python
+pusher applies its usual custody flush and close bookkeeping and sends no 201
+for the external notice. Inline legacy frames keep their 201 result protocol.
+pushd counts external notices and handles close bookkeeping through the custody
+lane once it is available. An unexpected legacy request gets a Python-compatible
+`job_queued` result or `durable_job_required` when job coordinates are missing.
+The Python replay and BYOK recovery paths retain ownership.
 
 Pusher is therefore a canonical-memory mutation host, not only an audio relay.
 The deployable-to-capability roster in
@@ -668,6 +677,14 @@ work. It does not undo prior transfers. Declare it on backend, backend-sync,
 backend-sync-backfill, backend-integration, pusher and backend-listen. The content-free
 `event=action_item_identity mode=preserve` log and `omi_action_item_refresh_total`
 count kept_existing, added_new, transferred_from_donor, skipped_duplicate and disabled.
+
+Automatic export on first processing and on refresh skips conversations that ended more
+than 7 days ago, judged by the conversation's own clock (`recorded_end`, else
+`finished_at`, else `started_at`), never processing time. Tasks stay in Omi; manual
+creation and manual export are unaffected; an untrusted or unreadable clock exports as
+before. `ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED` (default on) turns the guard off.
+Skips log `event=task_auto_export outcome=skipped_old` and count
+`omi_task_auto_export_skipped_total{path}`.
 
 For N existing rows and A additions, reconciliation reads two control/conversation
 documents, N projected query results and N full rows, plus A collision reads; it writes

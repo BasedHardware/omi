@@ -350,11 +350,11 @@ func TestGuardedStopsBeingValidWhenTheGuardReturns(t *testing.T) {
 	}
 	// The operation identity depends on the job and the name only: a takeover sends the same
 	// value the first holder sent, and a different step sends a different one.
-	want := GuardedForTest(t, "tenant", "job")
+	want := kept.Operation("speech")
 	due(t, ctx, s, "job")
 	next := claim(t, ctx, s)
 	err = next.Guard(ctx, func(_ context.Context, g Guarded) error {
-		if g.Operation("speech") != want.Operation("speech") {
+		if g.Operation("speech") != want {
 			t.Errorf("a takeover changed the operation id: %q", g.Operation("speech"))
 		}
 		if g.Operation("speech") == g.Operation("store") {
@@ -438,5 +438,31 @@ func TestWorkersLeaveKindsTheyHaveNoHandlerFor(t *testing.T) {
 	}
 	if count, _, err := w.Stranded(ctx); err != nil || count != 1 {
 		t.Fatalf("the workers must report the 1 due job they have no handler for, got %d (%v)", count, err)
+	}
+}
+
+func TestResumeRejectsMissingHandler(t *testing.T) {
+	t.Parallel()
+	ctx, s := workerStore(t)
+	w, err := Start(ctx, s, nil, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop()
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	if err := w.Resume(ctx, "job", "live-secret"); !errors.Is(err, ErrUndeclared) {
+		t.Errorf("resume without a handler = %v, want ErrUndeclared", err)
+	}
+	if j, err := s.Get(ctx, "job"); err != nil || j.State != StateBlocked || j.Attempts != 0 {
+		t.Fatalf("expected an untouched blocked job: %+v %v", j, err)
+	}
+}
+
+func TestResumeRejectsEmptyKey(t *testing.T) {
+	t.Parallel()
+	ctx, s := workerStore(t)
+	w, _ := run(t, ctx, s, terminalHandler{})
+	if err := w.Resume(ctx, "", "live-secret"); !errors.Is(err, ErrState) {
+		t.Fatalf("resume without a job key = %v, want ErrState", err)
 	}
 }

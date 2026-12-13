@@ -551,6 +551,8 @@ SCHEMA_GROUPS = {
             'HeldAudioSummary',
             'ProcessingBacklog',
             'PaymentIssueMonthlySwitch',
+            'PaymentIssueAutoMonthly',
+            'MonthlyMove',
             'PaymentIssue',
             'PlayBasePlan',
             'PlayBillingConfig',

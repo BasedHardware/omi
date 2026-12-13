@@ -10,6 +10,7 @@ import yaml
 
 from scripts.diff_prod_adapter import (
     API_SERVICES,
+    CLAIMABLE_RULE,
     BATCH_PIPELINE_CHAIN_RULE,
     BATCH_PIPELINE_CHAIN_RULE_LIVE,
     ENGINE_AVG_GPU_UTILIZATION_RULE,
@@ -45,10 +46,10 @@ def _live_config():
     return yaml.safe_load(configmap['data']['config.yaml'])
 
 
-def test_prod_values_render_differs_from_live_only_by_the_approved_listen_rule():
+def test_prod_render_matches_reviewed_adapter_config():
     # The reconciliation contract in one assertion: every rule the values file
-    # renders must equal the captured live rule verbatim, except the approved
-    # #27963 listen transition (response_code="101" + or vector(0)).
+    # renders must equal the captured live rule verbatim, except approved
+    # transitions and pinned additions.
     assert normalized_config(_values_config()) == expected_config(_live_config())
 
 
@@ -171,22 +172,21 @@ def test_cluster_adapter_mirrors_only_the_deployed_parakeet_rules():
                 assert name not in indexed
 
 
-def test_batch_pipeline_adapter_holds_back_only_the_pending_sampler_and_seal_changes():
+def test_batch_pipeline_adapter_adopts_sampler_heartbeat_and_holds_back_seal():
     rules = yaml.safe_load(ADAPTER.read_text())['rules']['external']
     supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
     values_index = {rule['name']['as']: rule for rule in rules}
     supplied_index = {rule['name']['as']: rule for rule in supplied['external']}
     live_index = {rule['name']['as']: rule for rule in _live_config()['externalRules']}
-    # Rules already deployed stay verbatim; the supplied file is the pending
-    # post-rollout target for seal and the sampler-clock chain form.
+    # Preserve age and capacity rules and align the GPU busy rule with the worker chart.
     for name in ('omi_batch_pipeline_ready_age_seconds', 'omi_batch_pipeline_admissible_ready_units'):
         assert values_index[name] == live_index[name] == supplied_index[name]
-    assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
+    assert values_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
     assert live_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE_LIVE
     assert supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds'] == BATCH_PIPELINE_CHAIN_RULE
     assert supplied_index['omi_record_seal_backlog'] == RECORD_SEAL_RULE
     assert 'omi_record_seal_backlog' not in values_index
-    chain_query = supplied_index['omi_batch_pipeline_gpu_chain_busy_seconds']['metricsQuery']
+    chain_query = values_index['omi_batch_pipeline_gpu_chain_busy_seconds']['metricsQuery']
     assert 'stage="worker_flight"' in chain_query and 'rate(' in chain_query and '[10m])' in chain_query
     # Two scrape jobs read every worker pod: one series per pod, or demand doubles.
     assert 'max by (namespace, pod) (' in chain_query
@@ -222,17 +222,14 @@ def test_diff_rejects_unexpected_live_transition_query():
         expected_config(live)
 
 
-def test_diff_flags_the_sampler_chain_form_as_an_unapproved_render_change():
-    # If values re-land the held-back sampler-clock form early, the render
-    # check must report it, not upgrade the fixture to match.
+def test_diff_rejects_an_unreviewed_live_sampler_chain_query():
     live = _live_config()
-    rendered = copy.deepcopy(live)
     chain = next(
-        rule for rule in rendered['externalRules'] if rule['name']['as'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
+        rule for rule in live['externalRules'] if rule['name']['as'] == 'omi_batch_pipeline_gpu_chain_busy_seconds'
     )
-    assert chain == BATCH_PIPELINE_CHAIN_RULE_LIVE
-    rendered['externalRules'][rendered['externalRules'].index(chain)] = copy.deepcopy(BATCH_PIPELINE_CHAIN_RULE)
-    assert normalized_config(rendered) != expected_config(live)
+    chain['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match='Unexpected live batch worker GPU busy'):
+        expected_config(live)
 
 
 def test_diff_flags_the_scoped_parakeet_gpu_form_as_an_unapproved_render_change():
@@ -303,7 +300,7 @@ def _comparison_inputs():
     return rendered, {'data': {'config.yaml': yaml.safe_dump(live)}}, deployment, {'items': live_apis}
 
 
-def test_diff_allows_only_the_approved_listen_change_and_api_port_default():
+def test_diff_allows_only_listen_shadow_and_api_port_default():
     assert compare(*_comparison_inputs())[1] == []
 
 
@@ -388,3 +385,68 @@ def test_rollback_review_before_live_ownership_adoption():
     rendered[0]['data']['config.yaml'] = live['data']['config.yaml']
     apiservices['items'][1]['metadata'].pop('annotations')
     assert compare(rendered, live, deployment, apiservices, allow_reviewed_changes=False)[1] == []
+
+
+def test_claimable_adapter_requires_complete_same_scrape_before_deduplication():
+    supplied = yaml.safe_load((CHARTS / 'batch-pipeline-worker/prometheus-adapter-rules.yaml').read_text())
+    for rules in (supplied['external'], _values_config()['externalRules']):
+        assert [rule for rule in rules if rule['name']['as'] == CLAIMABLE_RULE['name']['as']] == [CLAIMABLE_RULE]
+    query = CLAIMABLE_RULE['metricsQuery']
+    assert 'max by (namespace, worker_release)' in query
+    assert 'sum without (priority)' in query and 'count without (priority)' in query and '== 3' in query
+    assert query.count('priority=~"fresh|recent|deep"') == 2
+    from utils.batch_pipeline import claimable_ready
+
+    assert f'claimable_refreshed_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CAPACITY_TTL}' in query
+    assert f'claimable_census_at_seconds{{<<.LabelMatchers>>}} < {claimable_ready.CENSUS_TTL}' in query
+    assert 'capacity_refreshed_at_seconds' not in query and 'vector(0)' not in query
+    live = _live_config()
+    live['externalRules'].append(copy.deepcopy(CLAIMABLE_RULE))
+    assert expected_config(live) == normalized_config(_values_config())
+    live['externalRules'][-1]['metricsQuery'] = 'vector(0)'
+    with pytest.raises(ValueError, match='claimable'):
+        expected_config(live)
+
+
+def test_claimable_promql_deduplicates_and_rejects_incomplete_or_stale_sources(tmp_path):
+    promtool = shutil.which('promtool')
+    if not promtool:
+        pytest.skip('local PromQL execution requires promtool')
+    scope = 'namespace="prod",worker_release="batch"'
+    expr = CLAIMABLE_RULE['metricsQuery'].replace('<<.LabelMatchers>>', scope)
+
+    def source(job, priorities=(3, 193, 4), refreshed=540, census=300):
+        labels = f'{scope},pod="one",job="{job}",worker_process="0"'
+        rows = [
+            (f'ready_units{{{labels},priority="{priority}"}}', value)
+            for priority, value in zip(('fresh', 'recent', 'deep'), priorities)
+        ]
+        rows.extend([(f'refreshed_at_seconds{{{labels}}}', refreshed), (f'census_at_seconds{{{labels}}}', census)])
+        return [
+            {'series': 'omi_batch_pipeline_claimable_' + metric, 'values': f'_ _ _ _ _ _ _ _ _ _ {value}'}
+            for metric, value in rows
+            if value is not None
+        ]
+
+    def case(rows, expected=None):
+        samples = [] if expected is None else [{'labels': '{' + scope + '}', 'value': expected}]
+        return {
+            'interval': '1m',
+            'input_series': rows,
+            'promql_expr_test': [{'expr': expr, 'eval_time': '10m', 'exp_samples': samples}],
+        }
+
+    cases = [
+        case(source('a') + source('b') + source('old', (500, 500, 500), census=120), 200),
+        case(source('a', (0, 0, 0)), 0),
+        case(source('a', (3, 193)) + source('b', (None, None, 4))),
+        case(source('a', refreshed=420)),
+        case(source('a', refreshed=601)),
+        case(source('a', census=601)),
+        case(source('a', census=120)),
+        case(source('a', census=None) + source('b', refreshed=None)),
+        case([]),
+    ]
+    fixture = tmp_path / 'claimable.yaml'
+    fixture.write_text(yaml.safe_dump({'tests': cases}))
+    subprocess.run([promtool, 'test', 'rules', str(fixture)], check=True)

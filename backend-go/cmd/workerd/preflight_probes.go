@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -236,7 +239,7 @@ func readProbeMarker(ctx context.Context, markers deletionMarkerReader) error {
 }
 
 // probeStaging lists at most one staging object name (not returned: only the page token
-// field is requested) and asks the bucket which object permissions this identity holds.
+// field is requested), checks object permissions and verifies abandoned upload cleanup.
 func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.ClientOption) error {
 	service, err := gcs.NewService(ctx, opts...)
 	if err != nil {
@@ -249,7 +252,72 @@ func probeStaging(ctx context.Context, bucket, prefix string, opts ...option.Cli
 	if err != nil {
 		return err
 	}
-	return requireGranted(stagingPermissions, granted.Permissions)
+	if grantErr := requireGranted(stagingPermissions, granted.Permissions); grantErr != nil {
+		return grantErr
+	}
+	client, _, err := transport.NewHTTPClient(ctx, append([]option.ClientOption{option.WithScopes(gcs.DevstorageReadOnlyScope)}, opts...)...)
+	if err != nil {
+		return errors.Join(errProbeCredentials, err)
+	}
+	return checkStagingLifecycle(ctx, client, service.BasePath+"b/"+url.PathEscape(bucket)+"?fields=lifecycle,softDeletePolicy,retentionPolicy,defaultEventBasedHold", strings.TrimSuffix(prefix, "owners/"))
+}
+
+// The generated GCS condition type loses the distinction between absent
+// filters and zero-valued ones such as daysSinceCustomTime: 0. Keep the
+// original fields so even those restrictions disqualify a rule.
+func checkStagingLifecycle(ctx context.Context, client *http.Client, endpoint, prefix string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	return errors.Join(validateStagingLifecycle(resp, prefix), resp.Body.Close())
+}
+
+func validateStagingLifecycle(resp *http.Response, prefix string) error {
+	if err := googleapi.CheckResponse(resp); err != nil {
+		return err
+	}
+	var bucket struct {
+		SoftDeletePolicy struct {
+			Duration json.Number `json:"retentionDurationSeconds"`
+		} `json:"softDeletePolicy"`
+		RetentionPolicy struct {
+			Period json.Number `json:"retentionPeriod"`
+			Locked bool        `json:"isLocked"`
+		} `json:"retentionPolicy"`
+		DefaultEventBasedHold bool `json:"defaultEventBasedHold"`
+		Lifecycle             struct {
+			Rules []struct {
+				Action    gcs.BucketLifecycleRuleAction `json:"action"`
+				Condition map[string]json.RawMessage    `json:"condition"`
+			} `json:"rule"`
+		} `json:"lifecycle"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&bucket); err != nil {
+		return err
+	}
+	// GCS encodes durations as decimal strings. Only absent or zero is safe.
+	for _, duration := range []json.Number{bucket.SoftDeletePolicy.Duration, bucket.RetentionPolicy.Period} {
+		if duration != "" && duration != "0" {
+			return errProbeInvalid
+		}
+	}
+	if bucket.RetentionPolicy.Locked || bucket.DefaultEventBasedHold {
+		return errProbeInvalid
+	}
+	for _, rule := range bucket.Lifecycle.Rules {
+		var prefixes []string
+		if rule.Action.Type == "Delete" && len(rule.Condition) == 2 &&
+			string(rule.Condition["age"]) == "7" &&
+			json.Unmarshal(rule.Condition["matchesPrefix"], &prefixes) == nil && slices.Contains(prefixes, prefix) {
+			return nil
+		}
+	}
+	return errProbeInvalid
 }
 
 func probeSummaryQueue(ctx context.Context, name string, opts ...option.ClientOption) error {

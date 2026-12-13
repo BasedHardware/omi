@@ -956,7 +956,7 @@ def row_main(payload, *, progress=lambda _: None):
         with silent_dependencies(), profile.install():
             from database.batch_pipeline_store import FirestoreStore
             from utils.batch_pipeline.artifact_policy import artifacts_for
-            from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof
+            from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof
             from utils.other.local_storage import create_storage_client
 
             budget = SweepBudget(payload['seconds'])
@@ -970,7 +970,7 @@ def row_main(payload, *, progress=lambda _: None):
                     artifacts,
                     payload['path'],
                     flags=config.server_flags(),
-                    inventory=read_pusher_pod_proof,
+                    inventory=read_producer_pod_proof,
                     budget=budget,
                     mode=payload['mode'],
                     reason_out=reason,
@@ -1014,10 +1014,10 @@ def run(*, progress=lambda _: None, shard=0, shards=1, deadline=None, before=lam
     with silent_dependencies():
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_run_lease import RepairRunLease
-        from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof, require_fresh_proof
+        from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof, require_fresh_proof
 
         config.server_flags()
-        require_fresh_proof(read_pusher_pod_proof())
+        require_fresh_proof(read_producer_pod_proof())
         lease = RepairRunLease(get_firestore_client(), shard, shards)
         acquired = lease.acquire(time.time())
     if not acquired:
@@ -1044,10 +1044,10 @@ def _run(*, progress, shard, shards, deadline=None, phase_progress=lambda _: Non
         from database._client import get_firestore_client
         from utils.batch_pipeline.record_seal_budget import BudgetExhausted, SweepBudget
         from utils.batch_pipeline.record_seal_repair_cursor import RepairCursor
-        from utils.batch_pipeline.record_seal_sweeper import read_pusher_pod_proof, require_fresh_proof
+        from utils.batch_pipeline.record_seal_sweeper import read_producer_pod_proof, require_fresh_proof
 
         config.server_flags()  # No cloud access if the explicit policy map is absent.
-        require_fresh_proof(read_pusher_pod_proof())
+        require_fresh_proof(read_producer_pod_proof())
         budget = SweepBudget(60)
         with budget.interrupt_io():
             client = get_firestore_client()
