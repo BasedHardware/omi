@@ -1,6 +1,7 @@
-// Home shows one prompt. After payment and recordings at risk on this phone come voice setup,
-// the device guide, the new-owner offer, free minutes, a locked row in Today and Review. Connect
-// an Agent and the quiet-payer row fill an empty slot, after the switch-to-yearly row on its days.
+// Home shows one prompt. After payment and recordings at risk on this phone come the plan choice
+// of a free account out of cloud minutes, voice setup, the device guide, the new-owner offer, free
+// minutes, a locked row in Today and Review. Connect an Agent and the quiet-payer row fill an empty
+// slot, after the switch-to-yearly row on its days.
 
 import 'dart:async';
 
@@ -26,6 +27,7 @@ import 'package:omi/pages/home/widgets/home_agent_card.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
+import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
@@ -37,12 +39,24 @@ import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
 /// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
-enum HomePrompt { payment, phoneOnly, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
+enum HomePrompt {
+  payment,
+  phoneOnly,
+  planChoice,
+  voiceProfile,
+  deviceGuide,
+  newOwnerOffer,
+  freeMinutes,
+  lockedRow,
+  review
+}
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
   bool phoneOnlyAlert = false,
+  bool planChoice = false,
+  bool planChoiceFirst = false,
   required bool voiceProfileMissing,
   bool deviceGuideDue = false,
   bool freeMinutesWarning = false,
@@ -50,10 +64,15 @@ HomePrompt? homePrompt({
   bool lockedToday = false,
   required bool reviewWaiting,
 }) {
+  // A trial whose first charge was declined never started a plan: how to continue (Omi Pro, where
+  // Upgrade leads to the card, or this phone) is asked before the card row, which follows the answer.
+  if (planChoice && planChoiceFirst) return HomePrompt.planChoice;
   if (paymentIssue) return HomePrompt.payment;
   // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
   // full phone pausing recording): it can be lost, so it goes before every other prompt.
   if (phoneOnlyAlert) return HomePrompt.phoneOnly;
+  // Out of cloud minutes with nothing chosen: it decides whether recordings become conversations.
+  if (planChoice) return HomePrompt.planChoice;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   if (deviceGuideDue) return HomePrompt.deviceGuide;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
@@ -200,6 +219,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
     final newOwner = context.select<UsageProvider?, NewOwnerReminder?>(newOwnerReminderOf);
+    final choice = context.select<UsageProvider?, PlanChoice?>(PlanChoice.of);
     _watchMonthEnd(minutes?.expiresAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
@@ -210,6 +230,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final prompt = homePrompt(
       paymentIssue: payment,
       phoneOnlyAlert: phoneOnly != null,
+      planChoice: choice != null,
+      planChoiceFirst: choice != null && choice.kind == PlanChoiceKind.choose && choice.trialChargeDeclined,
       voiceProfileMissing: voiceMissing,
       deviceGuideDue: guide != null,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
@@ -230,6 +252,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
       HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
+      HomePrompt.planChoice => PlanChoiceRow(choice: choice!, onAnswered: () => setState(() {})),
       HomePrompt.voiceProfile => HomePromptCardRow(
           key: const ValueKey('home-voice-setup'),
           label: context.l10n.teachOmiYourVoice,
