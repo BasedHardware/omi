@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
-import type { ChatMessage, CodingAgentEvent } from '../../../shared/types'
+import type { AgentThreadCardMsg, ChatMessage, CodingAgentEvent } from '../../../shared/types'
 
 // useChat is the app's single chat engine. These tests cover the two wiring
 // fixes: C4 — the terminal `done:` payload (citation-stripped text + server id +
@@ -874,6 +874,58 @@ describe('useChat — recordVoiceTurn (native hub turn → one timeline, no LLM/
     expect(result.current.history.map((m) => m.id)).toEqual(['older', 'card'])
     expect(persisted).toEqual([])
   })
+
+  it.each(['before', 'echo', 'tie'])(
+    'keeps a delayed spawn before its live completion (%s)',
+    async (snapshot) => {
+      const subscribe = vi.fn<typeof window.omi.onAgentCardEvent>(() => () => {})
+      window.omi.onAgentCardEvent = subscribe
+      const read = Promise.withResolvers<AgentThreadCardMsg[]>()
+      window.omi.getAgentCardsForChat = () => read.promise
+      const { result } = renderHook(() => useChat())
+      await act(async () => result.current.switchThread('session-1'))
+      const [emit] = subscribe.mock.calls[0]
+      const task = { sessionId: 'agent', runId: 'run', title: 'Check' }
+      const spawn: AgentThreadCardMsg = {
+        chatId: 'session-1',
+        createdAtMs: snapshot === 'tie' ? 2 : 1,
+        block: { ...task, type: 'agentSpawn', id: 'start', objective: 'Check' }
+      }
+      const done: AgentThreadCardMsg = {
+        chatId: 'session-1',
+        createdAtMs: 2,
+        block: {
+          ...task,
+          type: 'agentCompletion',
+          id: 'end',
+          status: 'succeeded',
+          promptSnippet: 'Check',
+          output: 'Done'
+        }
+      }
+      act(() => emit(done))
+      act(() => result.current.recordVoiceTurn('question', 'answer'))
+      const live = result.current.history
+      const later: AgentThreadCardMsg = {
+        ...spawn,
+        createdAtMs: 3,
+        block: { ...spawn.block, id: 'next', runId: 'other' }
+      }
+      await act(async () => {
+        read.resolve(snapshot === 'before' ? [spawn] : [later, done, spawn, spawn])
+      })
+
+      expect(result.current.history.map((m) => m.id)).toEqual([
+        'start',
+        'end',
+        live[1].id,
+        live[2].id,
+        ...(snapshot === 'before' ? [] : ['next'])
+      ])
+      expect(persisted).toHaveLength(1)
+      expect(persisted[0].map((m) => m.content)).toEqual(['question', 'answer'])
+    }
+  )
 
   it('does not merge a previous session into a voice turn on a new thread', async () => {
     const read = Promise.withResolvers<unknown[]>()

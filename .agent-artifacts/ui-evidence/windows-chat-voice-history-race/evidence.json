@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-before-card-order.png",
+      "platform": "desktop-windows",
+      "description": "Before: the delayed Running card appears below Done and the latest voice turn.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-desktop-windows-after-card-order.png",
+      "platform": "desktop-windows",
+      "description": "After: the Running card precedes Done and the voice exchange remains last.",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

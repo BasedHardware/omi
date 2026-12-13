@@ -77,6 +77,8 @@ export type ChatMsg = {
    *  authoritative transcript) — NEVER persisted into the local-conversation store,
    *  so it re-projects cleanly on every load and can't drift. */
   blocks?: ChatContentBlock[]
+  /** Kernel timestamp used only to order projected cards against live events. */
+  agentCardCreatedAtMs?: number
 }
 
 // GET /v2/desktop/messages is newest-first. Reverse only the mapped page;
