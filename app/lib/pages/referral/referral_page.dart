@@ -148,7 +148,11 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
         await OmiClipboard.copy(context, link);
       }
     } catch (_) {
-      if (mounted && request == _request) OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      if (mounted && request == _request)
+        OmiFeedback.error(
+            context,
+            context.l10n
+                .somethingWentWrong); // omi-ux-allow: generic-error -- restored verbatim by the revert of #28079; retires again with the re-landing
     } finally {
       if (mounted && request == _request) setState(() => _busyAction = null);
     }
@@ -175,7 +179,10 @@ class _ReferralPageState extends State<ReferralPage> with WidgetsBindingObserver
       setState(() => _campaign = result);
     } catch (_) {
       if (mounted && request == _request && session.isCurrent()) {
-        OmiFeedback.error(context, context.l10n.somethingWentWrong);
+        OmiFeedback.error(
+            context,
+            context.l10n
+                .somethingWentWrong); // omi-ux-allow: generic-error -- restored verbatim by the revert of #28079; retires again with the re-landing
       }
     } finally {
       if (mounted && request == _request) setState(() => _busyAction = null);
