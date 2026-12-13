@@ -1056,7 +1056,8 @@
    "identified": true,
    "purpose": "product",
    "reader": [
-    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql"
+    "contracts/analytics/consumers/ios-accessory-setup-outcomes.sql",
+    "contracts/analytics/consumers/ios-accessory-picker-discovery.sql"
    ]
   },
   "Connect Accessory Saved Device": {
