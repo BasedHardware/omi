@@ -334,7 +334,9 @@ void main() {
     expect(capture.finishes, 0);
     expect(find.text(l10n.guidedFirstMemoryNoProblem), findsOneWidget); // no blame, never "nothing saved"
     expect(find.text(l10n.guidedFirstMemoryNothingBody), findsOneWidget);
-    expect(key.currentState!.goBack(), isFalse);
+    expect(key.currentState!.goBack(), isTrue); // Back stays: nothing moves
+    await tester.pump();
+    expect(find.text(l10n.guidedFirstMemoryNothingBody), findsOneWidget);
     await tester.tap(find.byKey(const Key('guided_first_memory_primary')));
     await tester.pump();
     expect(outcome, isFalse);
@@ -536,7 +538,7 @@ void main() {
       final source = await pumpStep(tester, [_none, _found], key: key, done: (made) => outcome = made);
       final l10n = l10nOf(tester);
       expect(find.text(l10n.guidedFirstMemorySavingTitle), findsOneWidget);
-      expect(key.currentState!.goBack(), isFalse); // the answers are handed over
+      expect(key.currentState!.goBack(), isTrue); // Back stays: the answers are handed over
       await tester.pump(GuidedFirstMemoryStep.continueAfter ~/ 5); // second ask, 3 s in
       expect(source.asks, 2);
       expect(find.text(l10n.guidedFirstMemoryGotItName('Sam')), findsOneWidget);

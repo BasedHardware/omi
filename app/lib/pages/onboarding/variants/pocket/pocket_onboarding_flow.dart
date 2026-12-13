@@ -10,6 +10,7 @@ import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
+import 'package:omi/pages/onboarding/guided_first_memory/guided_first_memory_step.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
@@ -19,6 +20,7 @@ import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/guided_first_memory_gate.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -74,6 +76,12 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// An Omi was connected when the first-memory step opened; the step listens through it.
   bool _deviceConnected = false;
 
+  /// The first-memory step is the guided one ([GuidedFirstMemoryGate]). Decided once, the first
+  /// time the step opens, and kept on disk ([guidedChoiceKey]) so a late flag answer or a relaunch
+  /// never swaps it: the reader always sees one version, and each stays in one group of the test.
+  bool _guided = false;
+  final _guidedKey = GlobalKey<GuidedFirstMemoryStepState>();
+
   /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
   /// memory added.
   static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
@@ -81,6 +89,10 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// Set when the flow went past the first-memory step for want of an Omi; cleared when the step
   /// opens. Kept on disk so Back takes the same path after a relaunch.
   static String voiceStepBypassedKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
+
+  /// 'guided' or 'today': which first-memory step this run shows, once it has opened. Cleared when
+  /// the flow finishes.
+  static String guidedChoiceKey(String uid) => 'onboarding/pocket/v3/guidedFirstMemory/$uid';
 
   bool get _voiceStepBypassed => SharedPreferencesUtil().getBool(voiceStepBypassedKey(SharedPreferencesUtil().uid));
 
@@ -100,6 +112,13 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     final resumed = isResumable(saved);
     _index = _resolve(resumed ? saved : first);
     if (resumed && _index != saved) SharedPreferencesUtil().saveInt(resumeKey(uid), _index);
+    _askGuidedGate(_index);
+  }
+
+  /// Asks for the guided step's flag while the reader pairs, so the answer is in before the
+  /// first-memory step opens.
+  void _askGuidedGate(int index) {
+    if (index == kPairingPage) GuidedFirstMemoryGate.refreshIfDue();
   }
 
   bool get _omiConnected {
@@ -119,6 +138,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     final key = voiceStepBypassedKey(SharedPreferencesUtil().uid);
     if (teach) {
       _deviceConnected = _omiConnected;
+      _guided = _guidedChoice();
       SharedPreferencesUtil().remove(key);
     } else {
       SharedPreferencesUtil().saveBool(key, true);
@@ -126,9 +146,22 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     return teach ? kFirstMemoryPage : kFoundOmiPage;
   }
 
+  /// The choice made the first time the step opened, or a new one (saved) on that first time.
+  bool _guidedChoice() {
+    final key = guidedChoiceKey(SharedPreferencesUtil().uid);
+    final saved = SharedPreferencesUtil().getString(key);
+    if (saved == 'guided' || saved == 'today') return saved == 'guided';
+    // The demo capture stands in for a pendant (debug builds only).
+    final guided =
+        GuidedFirstMemoryGate.shouldShow(pendantConnected: _deviceConnected || DemoActivationCapture.enabled);
+    SharedPreferencesUtil().saveString(key, guided ? 'guided' : 'today');
+    return guided;
+  }
+
   void _show(int index) {
     if (!mounted) return;
     index = _resolve(index);
+    _askGuidedGate(index);
     setState(() => _index = index);
     SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), index);
   }
@@ -207,6 +240,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (saved) {
       SharedPreferencesUtil().remove(resumeKey(uid));
       SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));
+      SharedPreferencesUtil().remove(guidedChoiceKey(uid));
     }
     _finishing = false;
   }
@@ -248,6 +282,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         // connected since; leaving it again picks the next step from the connection then.
         return PocketPairingStep(onDone: _leavePairing, advanceOnReconnect: !_voiceStepBypassed);
       case kFirstMemoryPage:
+        if (_guided) {
+          return GuidedFirstMemoryStep(key: _guidedKey, deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
+        }
         return FirstMemoryStep(deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
       case kFoundOmiPage:
         return FoundOmiWidget(goNext: () => _step('Found Omi', kAgentsPage));
@@ -270,6 +307,8 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kPrimaryLanguagePage:
         _show(_afterLocation == kBackgroundPage ? kBackgroundPage : kLocationPage);
       case kFirstMemoryPage:
+        // The guided step goes back one question at a time first.
+        if (_guided && (_guidedKey.currentState?.goBack() ?? false)) return;
         _show(kPairingPage);
       // Back the way the reader came: past the first-memory step goes to pairing; through it reopens
       // it only while an Omi is still there to listen.

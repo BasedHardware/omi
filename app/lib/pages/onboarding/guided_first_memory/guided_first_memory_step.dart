@@ -197,8 +197,11 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         _ => _food ? GuidedQuestion.food : GuidedQuestion.oneThing,
       };
 
-  /// One screen back; false on the welcome, where the flow's own back applies.
+  /// One screen back. False on the welcome and the first question, where the flow's own back applies;
+  /// true (and nothing moves) once saving has begun.
   bool goBack() {
+    // Saving has begun: the answers are handed over, so Back stays here.
+    if (_screen == _Screen.save) return true;
     if (_left || _screen == _Screen.welcome) return false;
     switch (_screen) {
       case _Screen.oneThing when _food:
@@ -209,7 +212,6 @@ class GuidedFirstMemoryStepState extends State<GuidedFirstMemoryStep> {
         _openQuestion(_Screen.name);
       case _Screen.name:
       case _Screen.welcome:
-      // Saving has begun: the answers are handed over.
       case _Screen.save:
         return false;
     }
