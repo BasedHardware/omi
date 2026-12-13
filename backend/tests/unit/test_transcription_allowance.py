@@ -356,15 +356,8 @@ def test_decline_grace_reaches_adapter_and_stops_exactly_at_expiry(sub, monkeypa
     assert sub.resolve_transcription_allowance('uid').reason == 'allowance_unavailable'
 
 
-def test_referral_projection_is_paid(sub, monkeypatch):
-    from datetime import datetime, timezone
-    from utils.referral_campaign import CAMPAIGN_ID, effective_subscription_payload
-
+def test_supplied_unlimited_projection_is_paid(sub, monkeypatch):
     _situate(monkeypatch, sub, plan=PlanType.basic)
-    projected = effective_subscription_payload(
-        {'plan': 'basic', 'status': 'active'},
-        {'campaign_id': CAMPAIGN_ID, 'status': 'active', 'starts_at': 1, 'ends_at': 100},
-        now=datetime.fromtimestamp(50, timezone.utc),
-    )
-    allowance = sub.resolve_transcription_allowance('uid', subscription=SimpleNamespace(**projected))
+    projected = SimpleNamespace(plan='unlimited_v2', status='active', cancel_at_period_end=True)
+    allowance = sub.resolve_transcription_allowance('uid', subscription=projected)
     assert allowance.reason == 'plan_unlimited'

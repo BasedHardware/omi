@@ -24,8 +24,8 @@ Reviewers and the release probe bypass the gate.
 ## Funding when enabled
 
 - A valid paid subscription funds transcription within its plan limits.
-  Referral projections count as paid. Stripe's seven-day trial is currently
-  stored as active paid access. A stored trialing status selects TRIAL.
+  Stripe's seven-day trial is currently stored as active paid access.
+  A stored trialing status selects TRIAL.
 - A verified first trial charge decline can fund exactly one 48-hour window.
   The webhook transaction creates `users/{uid}.cloud_admission_grace` once.
   The Stripe event timestamp starts the window. Expiry is exclusive.

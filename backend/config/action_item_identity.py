@@ -1,4 +1,4 @@
-"""Kill switches for refresh preservation and enrichment revision-race retry.
+"""Kill switches for refresh preservation, enrichment revision-race retry and the task auto-export age guard.
 
 Replacing a conversation's action items always keeps matching task identity.
 A planner error falls back to fresh ids. The remaining switches are default-on:
@@ -32,6 +32,14 @@ def action_item_refresh_preserve_enabled() -> bool:
 
 
 ENRICHMENT_REVISION_RACE_RETRY_ENV = 'ENRICHMENT_REVISION_RACE_RETRY_ENABLED'
+
+
+AUTO_EXPORT_AGE_GUARD_ENV = 'ACTION_ITEM_AUTO_EXPORT_AGE_GUARD_ENABLED'
+
+
+def auto_export_age_guard_enabled() -> bool:
+    """Automatic task export skips conversations that ended over 7 days ago; unset/blank on."""
+    return _default_on(AUTO_EXPORT_AGE_GUARD_ENV)
 
 
 def enrichment_revision_race_retry_enabled() -> bool:
