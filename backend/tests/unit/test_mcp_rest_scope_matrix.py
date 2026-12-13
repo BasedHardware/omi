@@ -107,7 +107,9 @@ def scope_client(monkeypatch):
     # request validation, and route exception mapping remain in the request path.
     for route in app.routes:
         if isinstance(route, APIRoute):
-            route.dependant.call = handler
+            route.dependant.call = (
+                AsyncMock(side_effect=handler) if inspect.iscoroutinefunction(route.endpoint) else handler
+            )
     with TestClient(app) as client:
         yield client, state, budget, handler
 
