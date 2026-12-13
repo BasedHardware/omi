@@ -710,20 +710,21 @@ def test_retry_all_failed_attempt_replay_and_new_batch_key(database, http_client
     assert len(calls) == 2
 
 
-def test_retry_all_claims_one_bounded_batch_and_reports_the_rest(database, http_client, monkeypatch):
-    total = routes.RETRY_ALL_LIMIT + 3
+def test_retry_all_claims_every_item_in_bounded_transactions(database, http_client, monkeypatch):
+    total = routes.RETRY_ALL_PAGE * 2 + 3
     items = [{'id': f'i{n}', 'conversation_id': f'c{n}', 'retryable': True} for n in range(total)]
     monkeypatch.setattr(store, 'list_items', lambda uid, **kwargs: items)
-    claimed = []
+    per_transaction = {}
 
     def claim(transaction, conv_ref, uid, item_ref, **kwargs):
-        claimed.append(item_ref.id)
+        per_transaction[id(transaction)] = per_transaction.get(id(transaction), 0) + 1
         raise store.ClaimRejected('not_retryable')
 
     monkeypatch.setattr(store, 'claim_in_transaction', claim)
     body = http_client.post('/v1/attention-items/retry-all', json={'idempotency_key': 'bound'}).json()
-    assert len(claimed) == routes.RETRY_ALL_LIMIT <= 25
-    assert body == {'operations': [], 'has_more': True}
+    assert body == {'operations': []}
+    assert sum(per_transaction.values()) == total
+    assert max(per_transaction.values()) <= routes.RETRY_ALL_PAGE <= 25
 
 
 def test_sync_admission_always_indexes_jobs(monkeypatch):

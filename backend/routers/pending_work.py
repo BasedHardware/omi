@@ -128,24 +128,21 @@ def _claim_item(uid: str, item_id: str, idempotency_key: str | None = None) -> t
         raise HTTPException(status_code=409, detail='not_retryable') from error
 
 
-RETRY_ALL_LIMIT = 25
+# One claim transaction stages about four writes per item; pages stay far below Firestore's 500.
+RETRY_ALL_PAGE = 25
 
 
-@router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
-def retry_all(
-    request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
-):
-    # Bounded: one transaction stages a few writes per claimed item and runs each paid retry inline.
-    # The remainder is reported as has_more and claimed by the next batch key.
-    retryable = [item for item in store.list_items(uid) if item['retryable']]
-    items, has_more = retryable[:RETRY_ALL_LIMIT], len(retryable) > RETRY_ALL_LIMIT
-    request_ref = (
+def _retry_batch_ref(uid: str, key: str, page: int):
+    raw = key if page == 0 else f'{key}:{page}'
+    return (
         db.collection('users')
         .document(uid)
         .collection('processing_retry_batches')
-        .document(hashlib.sha256(request.idempotency_key.encode()).hexdigest())
+        .document(hashlib.sha256(raw.encode()).hexdigest())
     )
 
+
+def _retry_page(uid: str, key: str, items: list[dict], request_ref: Any, pages: int, background_tasks) -> dict:
     @firestore.transactional
     def reserve(transaction):
         snapshot = request_ref.get(transaction=transaction)
@@ -171,7 +168,7 @@ def retry_all(
                     uid,
                     store.items_ref(uid).document(item['id']),
                     staged_writes=writes,
-                    idempotency_key='batch:' + request.idempotency_key,
+                    idempotency_key='batch:' + key,
                 )
             except store.ClaimRejected:
                 continue
@@ -180,8 +177,8 @@ def retry_all(
                 owned.append((item['id'], operation))
         for method, args, kwargs in writes:
             getattr(transaction, method)(*args, **kwargs)
-        response = {'operations': operations, 'has_more': has_more}
-        transaction.set(request_ref, {'response': response})
+        response = {'operations': operations}
+        transaction.set(request_ref, {'response': response, 'pages': pages})
         return response, owned
 
     response, owned = run_transactional(db, reserve)
@@ -203,6 +200,23 @@ def retry_all(
 
     run_transactional(db, complete)
     return response
+
+
+@router.post('/v1/attention-items/retry-all', response_model=AttentionRetryAllResponse)
+def retry_all(
+    request: RetryAllRequest, background_tasks: BackgroundTasks, uid: str = Depends(auth.get_current_user_uid)
+):
+    retryable = [item for item in store.list_items(uid) if item['retryable']]
+    chunks = [retryable[i : i + RETRY_ALL_PAGE] for i in range(0, len(retryable), RETRY_ALL_PAGE)] or [[]]
+    # A replay keeps the page count its first request recorded, so it returns the same receipt.
+    first = _retry_batch_ref(uid, request.idempotency_key, 0).get()
+    pages = ((first.to_dict() or {}).get('pages') if first.exists else None) or len(chunks)
+    operations = []
+    for page in range(pages):
+        ref = _retry_batch_ref(uid, request.idempotency_key, page)
+        chunk = chunks[page] if page < len(chunks) else []
+        operations.extend(_retry_page(uid, request.idempotency_key, chunk, ref, pages, background_tasks)['operations'])
+    return {'operations': operations}
 
 
 @router.post('/v1/attention-items/seen', status_code=204, response_class=Response, response_model=None)

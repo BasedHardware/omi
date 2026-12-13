@@ -61,8 +61,6 @@ class AttentionRetryAllOperation(AttentionRetryResponse):
 
 class AttentionRetryAllResponse(BaseModel):
     operations: list[AttentionRetryAllOperation]
-    # More retryable items remain after this bounded batch; a new idempotency key claims the next one.
-    has_more: bool = False
 
 
 class RetryAllRequest(BaseModel):
