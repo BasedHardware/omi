@@ -62,8 +62,23 @@ type Timing struct {
 	Clock               *string
 }
 
+// Admission comes from the authenticated owner's current batch jobs.
+type Admission string
+
+// Transcription admission states on the conversation wire.
+const (
+	AllowanceHeld Admission = "allowance_held"
+	Processing    Admission = "processing"
+)
+
 // Detail holds the supported view of a conversation.
 type Detail struct {
+	SummaryFailed                          bool
+	SummaryRetryable                       *bool
+	CaptureCoverage                        string
+	ClientProcessing                       map[string]any
+	Admission                              Admission
+	Overdue, Transcribing                  bool
 	Recording, HomeHidden, Derived         *bool
 	Language, Emoji, Category              *string
 	Photos                                 []Photo

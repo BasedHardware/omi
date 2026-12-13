@@ -247,6 +247,75 @@ extension _WalServerCancel on LocalWalSyncImpl {
         return _ServerCancelPass(pending, answered);
       });
 
+  /// Cancels server `allowance_held` jobs whose reclaimed local WALs all have confirmed on-device
+  /// transcripts. Preserves server bytes while any sibling WAL of the same `jobId` is still
+  /// untranscribed; never deletes local files (empty [targetWalIds]).
+  Future<void> _enqueueServerCancelAfterLocalConfirm(List<Wal> confirmedMembers, int generation) async {
+    if (!_isCurrent(generation)) return;
+    final candidateJobIds = <String>{
+      for (final member in confirmedMembers)
+        if (member.onDeviceConversation != null &&
+            member.reclaimedServerJobId != null &&
+            member.reclaimedServerJobId!.isNotEmpty)
+          member.reclaimedServerJobId!,
+    };
+    if (candidateJobIds.isEmpty) return;
+
+    final readyJobIds = <String>[];
+    for (final jobId in candidateJobIds) {
+      final hasPendingSibling = _wals.any(
+        (w) =>
+            (w.reclaimedServerJobId == jobId && w.onDeviceConversation == null) ||
+            (w.status == WalStatus.uploaded && w.jobId == jobId),
+      );
+      if (!hasPendingSibling) readyJobIds.add(jobId);
+    }
+    if (readyJobIds.isEmpty) return;
+
+    final enqueued = await _serverCancelLocked(() async {
+      if (!_isCurrent(generation)) return <String>[];
+      final tombstones = await _serverCancelStore.load();
+      final updated = [...tombstones];
+      final owner = _currentWalOwnerUid();
+      final nowSecs = _now().millisecondsSinceEpoch ~/ 1000;
+      final added = <String>[];
+      for (final jobId in readyJobIds) {
+        final prior = updated.where((t) => t.jobId == jobId).firstOrNull;
+        if (prior == null) {
+          final sample = _wals.where((w) => w.reclaimedServerJobId == jobId).firstOrNull;
+          final rawOwner = sample?.ownerUid;
+          final ownerUid = (rawOwner == null || rawOwner == 'legacy') ? (owner.isEmpty ? null : owner) : rawOwner;
+          updated.add(
+            WalServerCancelTombstone(
+              jobId: jobId,
+              ownerUid: ownerUid,
+              createdAt: nowSecs,
+              targetWalIds: const {},
+            ),
+          );
+        }
+        added.add(jobId);
+      }
+      if (!await _serverCancelStore.save(updated)) return <String>[];
+      var cleared = false;
+      for (final wal in _wals) {
+        if (wal.reclaimedServerJobId != null &&
+            added.contains(wal.reclaimedServerJobId) &&
+            wal.onDeviceConversation != null) {
+          wal.reclaimedServerJobId = null;
+          cleared = true;
+        }
+      }
+      if (cleared) await _saveWalsToFile(generation);
+      return added;
+    });
+
+    for (final jobId in enqueued) {
+      if (!_isCurrent(generation)) break;
+      unawaited(_drainServerCancels(generation, only: jobId));
+    }
+  }
+
   /// Recordings that shared the cancelled upload re-upload on their own; the server discarded them.
   Future<void> _returnCancelledSiblings(WalServerCancelTombstone tombstone, int generation) async {
     if (!_isCurrent(generation)) return;
