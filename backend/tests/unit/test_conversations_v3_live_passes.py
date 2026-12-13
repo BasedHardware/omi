@@ -2283,3 +2283,14 @@ async def test_a_large_stored_card_compares_equal_and_unchanged_rearms_write_not
     rows = derived(strict)
     changed = [row for row in rows if any(line['id'] == 's600' for line in decoded(row))]
     assert len(changed) == 1 and writes == [changed[0]['id']]  # it is written; the unchanged cards are not
+
+
+def test_first_speech_clock_waits_for_visible_projection(monkeypatch):
+    observations = []
+    monkeypatch.setattr(metrics.VISIBLE_LATENCY, 'observe', observations.append)
+    hidden = {'id': 'a', 'started_at': T0, 'home_hidden': True}
+    visible = {**hidden, 'home_hidden': False}
+    metrics.observe_projection_rows([hidden], {}, T0 + timedelta(seconds=90))
+    metrics.observe_projection_rows([visible], {'a': hidden}, T0 + timedelta(seconds=180))
+    metrics.observe_projection_rows([visible], {'a': visible}, T0 + timedelta(seconds=240))
+    assert observations == [180]
