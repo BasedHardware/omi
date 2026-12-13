@@ -613,7 +613,7 @@ final class QuickActionsIconPatcher: NSObject {
     // restored by deactivate so a voice note does not leave the session in
     // .playAndRecord with HFP (which keeps the app unsuspended).
     var audioSessionBeforeBluetooth: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
-    audioSessionChannel.setMethodCallHandler { (call, result) in
+    audioSessionChannel.setMethodCallHandler { [weak self] (call, result) in
         if call.method == "configureForBluetooth" {
             let audioSession = AVAudioSession.sharedInstance()
             if audioSessionBeforeBluetooth == nil {
@@ -638,6 +638,12 @@ final class QuickActionsIconPatcher: NSObject {
             let audioSession = AVAudioSession.sharedInstance()
             // Another owner changed the category since; leave its session alone.
             guard audioSession.category == .playAndRecord else {
+                audioSessionBeforeBluetooth = nil
+                result(true)
+                return
+            }
+            // Ray-Ban glasses capture shares this session and does not take the Dart mic lease.
+            if self?.rayBanMetaHostApi?.isAudioCaptureRunning == true {
                 audioSessionBeforeBluetooth = nil
                 result(true)
                 return

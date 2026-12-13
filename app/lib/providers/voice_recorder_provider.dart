@@ -130,21 +130,42 @@ class VoiceRecorderProvider extends ChangeNotifier {
   // True while the Bluetooth session set up for this voice note is still active.
   // Left active, `.playAndRecord` + HFP keeps the iOS app unsuspended.
   bool _audioSessionActive = false;
+  Timer? _audioSessionRetry;
+  int _audioSessionRetries = 0;
+  static const _maxAudioSessionRetries = 5;
 
   /// Deactivate the session [startRecording] configured. Skipped while any
-  /// recorder holds the mic (ours is still stopping, or a conversation owns it);
-  /// the recorder's onStop or a later close retries. Never throws.
+  /// recorder holds the mic (ours is still stopping, or a conversation owns it):
+  /// the recorder's onStop, a later stop path or the bounded retry timer tries
+  /// again, since the provider sits idle and app-scoped after a voice note.
+  /// Never throws.
   Future<void> _releaseAudioSession() async {
-    if (!_audioSessionActive || !MicrophoneAccess.available) return;
+    if (!_audioSessionActive) return;
+    if (!MicrophoneAccess.available) {
+      _scheduleAudioSessionRetry();
+      return;
+    }
     _audioSessionActive = false;
     try {
       await _audioSessionChannel.invokeMethod('deactivate');
+      _audioSessionRetries = 0;
     } catch (e) {
       // No channel off iOS (MissingPluginException): nothing to retry. Otherwise
-      // iOS refused (e.g. I/O still running): onStop, close or dispose retries.
-      if (e is! MissingPluginException) _audioSessionActive = true;
+      // iOS refused (e.g. I/O still running): retry shortly.
+      if (e is! MissingPluginException) {
+        _audioSessionActive = true;
+        _scheduleAudioSessionRetry();
+      }
       Logger.debug('VoiceRecorderProvider: Failed to deactivate audio session: $e');
     }
+  }
+
+  void _scheduleAudioSessionRetry() {
+    if (_audioSessionRetry?.isActive == true || _audioSessionRetries >= _maxAudioSessionRetries) return;
+    _audioSessionRetries++;
+    _audioSessionRetry = Timer(Duration(seconds: 2 * _audioSessionRetries), () {
+      unawaited(_releaseAudioSession());
+    });
   }
 
   Future<void> startRecording() async {
@@ -185,6 +206,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
     // Configure audio session for Bluetooth before starting recorder.
     if (_configuresIosAudioSession && MicrophoneAccess.available) {
+      _audioSessionRetry?.cancel();
+      _audioSessionRetries = 0;
       try {
         await _audioSessionChannel.invokeMethod('configureForBluetooth');
         _audioSessionActive = true;
@@ -698,6 +721,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (_state == VoiceRecorderState.recording) {
       _mic.stop();
     }
+    _audioSessionRetry?.cancel();
+    _audioSessionRetries = _maxAudioSessionRetries;
     unawaited(_releaseAudioSession());
     super.dispose();
   }

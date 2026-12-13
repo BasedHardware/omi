@@ -9,12 +9,16 @@ import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/services/audio_sources/microphone_access.dart';
 import 'package:omi/services/services.dart';
 
-/// Mic double: stop() reports the recorder stopped synchronously, as the
-/// background recorder's 'stopped' state update eventually does.
+/// Mic double that holds the [MicrophoneAccess] lease like
+/// MicRecorderBackgroundService: taken on start, released just before onStop.
+/// With [deferStop], stop() leaves the recorder "still stopping" until
+/// [finishStop], as the background recorder's 'stopped' update arrives later.
 class _FakeMic implements IMicRecorderService {
   bool failStart = false;
+  bool deferStop = false;
   int stopCalls = 0;
   Function()? _onStop;
+  Object? _lease;
 
   @override
   Future<void> start({
@@ -26,6 +30,7 @@ class _FakeMic implements IMicRecorderService {
     Function(bool began)? onInterruption,
   }) async {
     if (failStart) throw StateError('Microphone is busy (held by conversation)');
+    _lease = MicrophoneAccess.acquire();
     _onStop = onStop;
   }
 
@@ -42,6 +47,12 @@ class _FakeMic implements IMicRecorderService {
   @override
   void stop() {
     stopCalls++;
+    if (!deferStop) finishStop();
+  }
+
+  void finishStop() {
+    MicrophoneAccess.release(_lease);
+    _lease = null;
     _onStop?.call();
     _onStop = null;
   }
@@ -156,23 +167,21 @@ void main() {
       expect(sessionCalls, ['configureForBluetooth', 'deactivate']);
     });
 
-    test('a deactivate PlatformException is swallowed and retried later', () async {
+    test('a deactivate PlatformException is swallowed and retried while idle', () async {
       deactivateError = PlatformException(code: 'AUDIO_SESSION_ERROR', message: 'busy');
       final mic = _FakeMic();
-      final provider = VoiceRecorderProvider(mic: mic, configuresIosAudioSession: true);
+      final provider = createProvider(mic);
       await provider.startRecording();
 
       await provider.processRecording();
-      // Let close's fire-and-forget attempt settle before counting.
       await pumpEventQueue();
       expect(provider.state, VoiceRecorderState.idle);
       final failedAttempts = deactivations();
       expect(failedAttempts, greaterThanOrEqualTo(1));
 
-      // iOS accepts the next attempt: the session is released, not leaked.
+      // Nothing else calls close() on an idle provider: the retry timer must.
       deactivateError = null;
-      provider.dispose();
-      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 2500));
       expect(deactivations(), failedAttempts + 1);
     });
 
@@ -206,21 +215,34 @@ void main() {
       expect(sessionCalls, ['configureForBluetooth']);
     });
 
-    test('waits for the mic to be free before deactivating', () async {
-      final mic = _FakeMic();
-      final provider = VoiceRecorderProvider(mic: mic, configuresIosAudioSession: true);
+    test('does not deactivate while the recorder still holds the mic', () async {
+      final mic = _FakeMic()..deferStop = true;
+      final provider = createProvider(mic);
       await provider.startRecording();
 
-      // Another recorder (a conversation, or ours still stopping) holds the mic:
-      // a voice note must not tear the session down under it.
-      final lease = MicrophoneAccess.acquire();
-      await provider.discardRecording();
+      // Stop sent, recorder still running: tearing the session down now would
+      // pull it out from under live I/O.
+      await provider.processRecording();
+      await pumpEventQueue();
+      expect(mic.stopCalls, 1);
       expect(deactivations(), 0);
 
-      MicrophoneAccess.release(lease);
-      provider.dispose();
+      // The recorder's stopped update releases the lease, then the session.
+      mic.finishStop();
       await pumpEventQueue();
       expect(deactivations(), 1);
+    });
+
+    test('a voice note that could not take the mic leaves the session alone', () async {
+      // A conversation holds the mic, so the voice note never configures the session.
+      final lease = MicrophoneAccess.acquire();
+      addTearDown(() => MicrophoneAccess.release(lease));
+      final mic = _FakeMic()..failStart = true;
+      final provider = createProvider(mic);
+
+      await provider.startRecording();
+
+      expect(sessionCalls, isEmpty);
     });
 
     test('off iOS the session channel is never touched', () async {
