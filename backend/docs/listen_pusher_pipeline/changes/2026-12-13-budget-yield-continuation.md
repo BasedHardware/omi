@@ -15,7 +15,11 @@
   409 as before. A yield before any summary settled also answers 409, so passes that make no progress are still
   paced by the backoff.
 - "Settled" is `service.summarise` returning from a begun summary pass (written, skipped or failed), marked with
-  `pass_budget.settled()`. A summary that could not begin (`NOT_BEGUN`) is not progress.
+  `pass_budget.settled()`. A summary that could not begin (`NOT_BEGUN`), one that raised (including a model wait
+  that spent the budget, whose attempt is refunded) and a lost summary lease are not progress.
+- Rows the user ended (`policy.manual_intent`) are summarised first on every lane, not only on the user lane. A
+  chain of continuations runs the owner's builder passes back to back, so an End that lands during the chain is
+  written by the next pass instead of after the backlog.
 - Telemetry: `omi_conversations_v3_wakes_total{source="budget_continuation"}` counts each create attempt,
   `omi_conversations_v3_deliveries_total` gains outcome `continued` and name class `continue`.
 - No change to the speaker resolver's time limit, the pass budget, queue configuration or any 429/503 answer.
@@ -45,4 +49,7 @@ for about 7k to 11k summaries a day.
 No flag: it ships with the next backend-sync release. Rollback is a revert. Done check over one serving day:
 `deliveries_total{outcome="continued"}` near the old `budget_yield`-after-summary rate,
 `wakes_total{source="budget_continuation",result="error"}` and the new fallback near zero, no growth in
-conversations-v3 queue depth or 5xx, and the time from a backlog owner's first summary to their last down.
+conversations-v3 queue depth or 5xx, and the time from a backlog owner's first summary to their last down. Ends
+must not wait longer behind a chain: `omi_conversations_v3_end_lock_wait_seconds_count{outcome=~"busy|gave_up"}`
+and user-lane 409s (`deliveries_total{name_class="end",outcome=~"busy|deferred|budget_yield|retry"}`) no higher
+than the serving day before.

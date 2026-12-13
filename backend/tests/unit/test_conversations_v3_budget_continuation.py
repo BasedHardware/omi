@@ -3,8 +3,7 @@
 Before, the route answered 409 and the queue retried after its backoff (30 s or more on conversations-v3), so an
 owner with a backlog waited that long between summaries. Now the same body is created again, due now, on the queue
 that delivered it, under a name derived from the delivery's task name and retry count, and the delivery answers 200.
-A refused name, a failed create or a yield with no settled summary keeps the 409 retry. Production numbers and
-rollout: backend/docs/listen_pusher_pipeline/changes/2026-12-13-budget-yield-continuation.md.
+A refused name, a failed create or a yield with no settled summary keeps the 409 retry.
 """
 
 import hashlib
@@ -17,7 +16,7 @@ from google.api_core.exceptions import ServiceUnavailable
 
 from database import conversations_v3_leases as leases
 from routers import conversations_v3_tasks as route
-from utils.conversations.v3 import pass_budget, service, triggers, wake_attribution
+from utils.conversations.v3 import Conflict, pass_budget, service, triggers, wake_attribution
 from utils.metrics import OMI_FALLBACK_TOTAL
 
 UID = 'synthetic'
@@ -93,10 +92,22 @@ def is_retry(response):
     return getattr(response, 'status_code', None) == 409 and b'policy_defer' in response.body
 
 
+def deliveries(outcome, name_class='minute'):
+    """Deliveries counted with this outcome, whatever the write probe measured."""
+    return sum(
+        wake_attribution.DELIVERIES.labels(name_class, outcome, writes)._value.get()
+        for writes in wake_attribution.DELIVERY_WRITES
+    )
+
+
+def continuations(tasks):
+    return [task for task in tasks.created if wake_attribution.name_class(task.name) == 'continue']
+
+
 @pytest.mark.asyncio
 async def test_a_settled_summary_then_a_spent_budget_recreates_the_task_now(monkeypatch, tasks):
     settles_then_yields(monkeypatch)
-    before = wakes('created')
+    before, continued, yielded = wakes('created'), deliveries('continued'), deliveries('budget_yield')
     response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert response == {'outcome': 'continued'}
     (task,) = tasks.created
@@ -104,6 +115,9 @@ async def test_a_settled_summary_then_a_spent_budget_recreates_the_task_now(monk
     assert task.payload == {'uid': UID} and task.at is None  # due now, not after the queue's backoff
     assert wake_attribution.name_class(task.name) == 'continue'
     assert wakes('created') == before + 1
+    # The rollout's done check reads the delivery counter: a continued yield is not counted as a 409 yield.
+    assert deliveries('continued') == continued + 1
+    assert deliveries('budget_yield') == yielded
 
 
 @pytest.mark.parametrize(
@@ -129,13 +143,14 @@ async def test_the_continuation_keeps_the_body_and_the_queue_that_delivered_it(m
 @pytest.mark.asyncio
 async def test_a_second_delivery_of_the_same_attempt_is_refused_and_keeps_the_queue_retry(monkeypatch, tasks):
     settles_then_yields(monkeypatch)
-    before = wakes('deduped')
+    before, yielded = wakes('deduped'), deliveries('budget_yield')
     first = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=2)
     again = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=2)
     assert first == {'outcome': 'continued'}
     assert is_retry(again)  # one continuation exists; the duplicate does not start a second pass now
     assert len(tasks.created) == 1
     assert wakes('deduped') == before + 1
+    assert deliveries('budget_yield') == yielded + 1
 
 
 @pytest.mark.asyncio
@@ -206,24 +221,35 @@ async def test_the_pass_budget_kill_switch_keeps_main(monkeypatch, tasks):
 # ---- the real drain: one summary settles, the next one's admission spends the budget ---------------------------
 
 
+def owed(cid, **fields):
+    return {'id': cid, 'v3_process_pending': True, **fields}
+
+
 @pytest.fixture
 def backlog(monkeypatch):
     clock = {'now': 0.0}
     written = []
-    rows = [{'id': 'a', 'v3_process_pending': True}, {'id': 'b', 'v3_process_pending': True}]
+    rows = [owed('a'), owed('b')]
+    # Per summary, in order: (seconds it takes, what the pass returns or raises). Past the list: (40, None), one
+    # summary that leaves 80 s of the 120 s pass, below the 90 s the next summary's admission needs.
+    steps = []
     monkeypatch.setattr(pass_budget, 'monotonic', lambda: clock['now'])
-    monkeypatch.setattr(service, 'pending_processing', lambda uid: rows)
+    monkeypatch.setattr(service, 'pending_processing', lambda uid: list(rows))
     monkeypatch.setattr(service, 'python_owns_finalization', lambda row: True)
     monkeypatch.setattr(service, '_load_processing_row', lambda uid, cid: next(r for r in rows if r['id'] == cid))
     monkeypatch.setattr(leases, 'acquire', lambda uid, key, **_: 'token')
     monkeypatch.setattr(service, '_release_reconcile_lease', AsyncMock())
     monkeypatch.setattr(service, '_after_summaries', AsyncMock())
-    outcome = {'value': None}
 
     async def process(uid, row, token, **_):
-        clock['now'] += 40  # one summary: 80 s of the 120 s pass left, below the 90 s a next summary needs
+        seconds, result = steps.pop(0) if steps else (40, None)
+        clock['now'] += seconds
         written.append(row['id'])
-        return outcome['value']
+        if isinstance(result, BaseException):
+            raise result
+        if result is None or result is True:
+            rows.remove(row)  # settled: no longer owed
+        return result
 
     monkeypatch.setattr(service, '_process_leased', process)
 
@@ -232,7 +258,7 @@ def backlog(monkeypatch):
         return 'committed'
 
     monkeypatch.setattr(service, 'reconcile', reconcile)
-    return SimpleNamespace(written=written, outcome=outcome)
+    return SimpleNamespace(written=written, steps=steps, rows=rows)
 
 
 @pytest.mark.asyncio
@@ -242,11 +268,44 @@ async def test_a_backlog_owner_gets_the_next_pass_at_once(tasks, backlog):
     assert response == {'outcome': 'continued'}
     (task,) = tasks.created
     assert task.payload == {'uid': UID} and task.at is None
+    # The continuation is the next pass: it writes the next summary.
+    response = await route.reconcile(route.ReconcileRequest(**task.payload), delivery(name=task.name), _retry=0)
+    assert backlog.written == ['a', 'b']
+    assert response == {'outcome': 'committed'}
+    assert len(tasks.created) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_end_that_lands_during_a_chain_is_written_by_the_next_pass(tasks, backlog):
+    backlog.rows.append(owed('c'))
+    assert await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0) == {'outcome': 'continued'}
+    # The user ends a conversation while the continuation waits; by document order it is owed last.
+    backlog.rows.append(owed('z', v3_derived=True, manual_end=True))
+    (task,) = continuations(tasks)
+    response = await route.reconcile(route.ReconcileRequest(**task.payload), delivery(name=task.name), _retry=0)
+    assert response == {'outcome': 'continued'}
+    assert backlog.written == ['a', 'z']  # the End first, not behind the automatic backlog
+
+
+@pytest.mark.asyncio
+async def test_a_backlog_on_the_user_lane_also_writes_the_end_first(monkeypatch, tasks, backlog):
+    backlog.rows.append(owed('z', v3_derived=True, manual_end=True))
+
+    async def reconcile(uid, *, lane):
+        await service.drain_processing(uid, lane=lane)
+        return 'committed'
+
+    monkeypatch.setattr(service, 'reconcile', reconcile)
+    request = route.ReconcileRequest(uid=UID, lane='user')
+    assert await route.reconcile(request, delivery(queue=BUILDER + '-user'), _retry=0) == {'outcome': 'continued'}
+    assert backlog.written == ['z']
+    (task,) = continuations(tasks)
+    assert task.queue == BUILDER + '-user' and task.payload == {'uid': UID, 'lane': 'user'}
 
 
 @pytest.mark.asyncio
 async def test_a_summary_that_could_not_begin_is_not_progress(tasks, backlog):
-    backlog.outcome['value'] = service.NOT_BEGUN
+    backlog.steps.append((40, service.NOT_BEGUN))
     response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert backlog.written == ['a']
     assert is_retry(response)
@@ -254,7 +313,38 @@ async def test_a_summary_that_could_not_begin_is_not_progress(tasks, backlog):
 
 
 @pytest.mark.asyncio
+async def test_a_summary_that_spent_the_budget_itself_is_not_progress(tasks, backlog):
+    # The model wait ran past the pass: the attempt is refunded and the summary is still owed. Re-queueing at once
+    # would pay for the same model call again with no backoff.
+    backlog.steps.append((130, pass_budget.PassBudgetSpent()))
+    response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
+    assert backlog.written == ['a']
+    assert is_retry(response)
+    assert tasks.created == []
+
+
+@pytest.mark.asyncio
+async def test_a_lost_lease_is_not_progress(tasks, backlog):
+    # Another worker took the summary: this pass wakes the owner after the race delay, as on main, and the yield at
+    # the next admission keeps the queue's backoff.
+    backlog.steps.append((40, Conflict('lease_lost')))
+    response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
+    assert backlog.written == ['a']
+    assert is_retry(response)
+    assert continuations(tasks) == []
+    assert [wake_attribution.name_class(task.name) for task in tasks.created] == ['minute']  # the self_race wake
+
+
+@pytest.mark.asyncio
+async def test_progress_before_a_summary_that_spends_the_budget_still_continues(tasks, backlog):
+    backlog.steps.extend([(10, None), (130, pass_budget.PassBudgetSpent())])
+    response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
+    assert backlog.written == ['a', 'b']
+    assert response == {'outcome': 'continued'}
+
+
+@pytest.mark.asyncio
 async def test_a_summary_that_left_memory_owed_is_progress(tasks, backlog):
-    backlog.outcome['value'] = True
+    backlog.steps.append((40, True))
     response = await route.reconcile(route.ReconcileRequest(uid=UID), delivery(), _retry=0)
     assert response == {'outcome': 'continued'}
