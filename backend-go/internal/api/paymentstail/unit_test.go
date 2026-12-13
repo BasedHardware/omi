@@ -66,3 +66,13 @@ func TestAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestFreePlanAliases(t *testing.T) {
+	for _, plan := range []string{"", "basic", "free", "unlimited_v2", "unknown"} {
+		a := paymentstail.Account{Exists: true, Plan: plan}
+		want := plan == "" || plan == "basic" || plan == "free"
+		if a.Free() != want || a.Fresh() != want {
+			t.Errorf("plan %q: Free=%v Fresh=%v, want %v", plan, a.Free(), a.Fresh(), want)
+		}
+	}
+}

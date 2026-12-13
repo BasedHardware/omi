@@ -338,7 +338,6 @@ class TestModelQosProfiles:
             'conv_app_result',
             'daily_summary',
             'open_loop_daily',
-            'open_loop_daily_fallback',
             'external_structure',
             'memories',
             'x_memory_extraction_flex',

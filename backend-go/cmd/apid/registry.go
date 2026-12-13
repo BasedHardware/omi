@@ -25,7 +25,7 @@ import (
 // making it a startup or readiness dependency.
 func requiresRedis(name string) bool {
 	switch name {
-	case "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
+	case "userstail", "memories", "review", "entitlements", "chat-sessions", "conversations", "folders", "insights", "screen-frames", "workstreams":
 		return false
 	default:
 		return true

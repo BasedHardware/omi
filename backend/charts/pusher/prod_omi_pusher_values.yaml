@@ -481,8 +481,8 @@ env:
   - name: TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_REQUESTS
     value: "15000"
   - name: TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED
-    value: "true"
-  # Complete stage F: stage E with the shadow retired (2026-11-28, kill switch on).
+    value: "false"
+  # Stage F keeps the shadow disabled alongside the legacy sync final pass.
   - name: TRANSCRIPTION_SHADOW_ENABLED
     value: "false"
   - name: TRANSCRIPTION_SHADOW_KILL_SWITCH

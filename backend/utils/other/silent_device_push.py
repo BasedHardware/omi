@@ -28,7 +28,9 @@ are judged on the pass's clock at that moment; a worker that gets there after th
 takes nothing; and the clock is read once more between the claim and the send.
 
 An account the first-week experiment (utils/other/first_week_silence_push.py) holds in its test
-arm gets that rule's daily push during its first week and never this one.
+arm gets nothing from this pass on a day that rule serves it (``first_week.handles``), and every
+push that rule sends starts this push's 7-day gap. The skip-day experiment
+(utils/other/skip_day_silence_push.py) does the same for its test arm (``skip_day.handles``).
 
 At most one push per silent spell and per 7 days: one Redis claim that lasts 7 days, longer than
 the spell's window. At most ``MAX_SENDS_PER_DAY`` accounts per UTC day, counted in Redis against
@@ -59,6 +61,7 @@ from prometheus_client import REGISTRY, Counter as PrometheusCounter
 import database.notifications as notification_db
 import database.silent_device_push_claims as claims
 import utils.other.first_week_silence_push as first_week
+import utils.other.skip_day_silence_push as skip_day
 from config.plan_catalog import PAID_PLAN_IDS
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.executors import db_executor, run_blocking
@@ -231,10 +234,13 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     refusal = account_refusal(fresh, at) or silence_refusal(newest, at)
     if refusal is not None:
         return refusal
-    # A test-arm account of the first-week experiment gets that rule's daily push in its first
-    # week, never this one as well (utils/other/first_week_silence_push.py).
-    if first_week.handles(uid, fresh.get('time_zone'), at):
+    # A test-arm account of the first-week experiment that rule serves today gets its daily push,
+    # never this one as well (utils/other/first_week_silence_push.py).
+    if first_week.handles(uid, at):
         return 'first_week_rule'
+    # Likewise a test-arm account of the skip-day experiment that rule serves today.
+    if skip_day.handles(uid, at):
+        return 'skip_day_rule'
     silent_for = at - newest.last_activity_at
     if dry_run:
         logger.info(

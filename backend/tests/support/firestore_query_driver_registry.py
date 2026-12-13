@@ -176,6 +176,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.record_pushd_inventory.marked_conversations': 'd68bf7d9b962eaa98138a2c3ad4b95949d05314c527241e4ab12ba1f528687b4',
     'database.conversation_list_bookmarks._fill_in_snapshot': '50c842c5c69dc854070988d475e5af4cb7d6100829734092abbe80c760bba507',
     'database.conversation_list_bookmarks.fill_offset_page': '418ffd0e97c467e4616d125c99c6831b5d95364a5ec9c500a30a5f048bcb3a7f',
     'database.conversation_list_bookmarks._shadow': '3edea4cca2261ba22b920920281c3b29b0944c46e2a1d29a2ab76786b5a331ae',
@@ -232,7 +233,7 @@ BODY_DIGEST = {
     'database.workstreams.FirestoreWorkstreams.list_for_goal': 'bd79c36663771be0de8291ef0e13a3b72f1c765a995427f3e56be3ebea1e66b3',
     'database.workstreams.FirestoreWorkstreams.list_open': 'd8ccef4a6a4fafbf57a4905c0b96e0640df502ef136d1d209b8af0c3176516dc',
     'database.lifecycle_metrics_queries._where': '51d3e38b20df6800101fbf671471d2538c487d9c702698c6a9ad221c43f89a79',
-    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': '4f2c98eae70c58a7556d13627d4c8186737d6a12b2d5f62538bdc2b3b53ea640',
+    'database.batch_pipeline_store.FirestoreStore.ready_for_capacity': 'bc3e99b5cb4b5c16a5798c797c156c0a2c64161d5f5ae37b2466365ddb10e9fa',
     'database.batch_pipeline_store.FirestoreStore.oldest_admissible_ready': '293687cc6708d7ab2f673cb2984e6bb8cbfe581fa526db8c1040fd011dc00107',
     'database.batch_pipeline_store.FirestoreStore.aged_ready': '6abad08ce99a709aa262fa609c2c64274f92f2522a28585d3fb0dfab5633ebe4',
     'database.batch_pipeline_projection_release.release_page': '15ce4bf78a33ea401c5eeb56e895c088a75ffc45471d268784f7f174e6474f30',
@@ -2918,6 +2919,40 @@ _add(
         'database.notifications.get_conversations_from',
         base={'uid': UID, 'limit': 100},
         domains={'since': [None, datetime(2026, 12, 1, tzinfo=timezone.utc)]},
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.iter_conversations_seen',
+        base={
+            'uid': UID,
+            'since': datetime(2026, 12, 1, tzinfo=timezone.utc),
+            'until': datetime(2026, 12, 2, tzinfo=timezone.utc),
+            'limit': 100,
+        },
+    )
+)
+_add(
+    DriverEntry(
+        'database.notifications.capture_since',
+        base={
+            'uid': UID,
+            'silent_since': datetime(2026, 11, 29, tzinfo=timezone.utc),
+            'day_ago': datetime(2026, 11, 30, tzinfo=timezone.utc),
+            'now': datetime(2026, 12, 1, tzinfo=timezone.utc),
+        },
+        patchers=(_stub('utils.sync.stage.current_stage', 'prod'),),
+    )
+)
+_add(
+    DriverEntry(
+        'database.skip_day_silence_push.get_pendant_rows',
+        base={
+            'source': 'omi',
+            'since': datetime(2026, 12, 1, tzinfo=timezone.utc),
+            'until': datetime(2026, 12, 2, tzinfo=timezone.utc),
+            'limit': 5000,
+        },
     )
 )
 _add(DriverEntry('database.summary_ready_push.get_first_conversations', base={'uid': UID, 'limit': 100}))

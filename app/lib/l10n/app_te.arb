@@ -5273,10 +5273,6 @@
     "@noSpecificDataAccessConfigured": {
         "description": "Message shown when app has no specific data access"
     },
-    "basicPlanDescription": "300 ప్రీమియం నిమిషాలు + ఆన్-డివైస్‌లో అన్‌లిమిటెడ్",
-    "@basicPlanDescription": {
-        "description": "Description of basic plan features in usage page"
-    },
     "minutes": "నిమిషాలు",
     "@minutes": {
         "description": "Unit label for minutes"
@@ -7020,10 +7016,6 @@
     "@cloudProvider": {
         "description": "Tab label for cloud provider option"
     },
-    "premiumMinutesInfo": "నెలకు 300 ప్రీమియం నిమిషాలు. అపరిమిత ఉచిత ట్రాన్‌స్క్రిప్షన్ కోసం \"పరికరంపై\" ఎంచుకోండి.",
-    "@premiumMinutesInfo": {
-        "description": "Info about premium minutes"
-    },
     "viewUsage": "వినియోగాన్ని చూడండి",
     "@viewUsage": {
         "description": "Link to view usage"
@@ -7130,10 +7122,6 @@
     "batteryDrainSignificantly": "బ్యాటరీ డ్రెయిన్ గణనీయంగా పెరుగుతుంది.",
     "@batteryDrainSignificantly": {
         "description": "Warning about battery drain"
-    },
-    "premiumMinutesMonth": "నెలకు 300 ప్రీమియం నిమిషాలు. అపరిమిత ఉచిత ట్రాన్‌స్క్రిప్షన్ కోసం \"పరికరంపై\" ఎంచుకోండి. ",
-    "@premiumMinutesMonth": {
-        "description": "Description of premium minutes quota"
     },
     "audioProcessedLocally": "ఆడియో స్థానికంగా ప్రక్రియ చేయబడుతుంది. ఆఫ్‌లైన్‌లో పనిచేస్తుంది, మరింత ప్రైవేట్, కానీ ఎక్కువ బ్యాటరీని ఉపయోగిస్తుంది.",
     "@audioProcessedLocally": {
@@ -10595,6 +10583,7 @@
     "noPeopleYet": "ఇంకా వ్యక్తులు లేరు",
     "deleteTasksTitle": "{count, plural, =1{1 పనిని తొలగించాలా?} other{{count} పనులను తొలగించాలా?}}",
     "tasksCountLabel": "{count, plural, =1{1 పని} other{{count} పనులు}}",
+    "homeUnresolvedTasks": "{count, plural, =1{మీకు పూర్తి చేయని పని 1 ఉంది} other{మీకు పూర్తి చేయని పనులు {count} ఉన్నాయి}}",
     "sharedTasksAdded": "{count, plural, =1{మీ జాబితాకు 1 పని జోడించబడింది} other{మీ జాబితాకు {count} పనులు జోడించబడ్డాయి}}",
     "sharedTasksAddButton": "{count, plural, =1{1 పనిని జోడించు} other{{count} పనులను జోడించు}}",
     "sharedTasksTitle": "{name} {count, plural, =1{1 పనిని షేర్ చేశారు} other{{count} పనులను షేర్ చేశారు}}",
@@ -12086,6 +12075,9 @@
     "referralClaimShort": "పొందండి",
     "paymentDeclinedTitle": "మీ కార్డ్ తిరస్కరించబడింది",
     "paymentDeclinedMonthlyMessage": "కార్డును అప్‌డేట్ చేయండి, లేదా {plan}ను నెలకు {price}తో తిరిగి పొందండి",
+    "paymentDeclinedAutoMonthlyMessage": "మీ {yearly} వార్షిక చెల్లింపు పూర్తి కాలేదు. {date} న లేదా ఆ తర్వాత మిమ్మల్ని నెలకు {monthly} ధర గల నెలవారీ ప్లాన్‌కు మారుస్తాము. వార్షిక ప్లాన్‌లో కొనసాగడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి, లేదా {settings} లో రద్దు చేయండి.",
+    "monthlyMoveTitle": "మీరు ఇప్పుడు నెలవారీ ప్లాన్‌లో ఉన్నారు",
+    "monthlyMoveMessage": "{date} న {price} వసూలు చేయబడింది మరియు ఇది ప్రతి నెలా రెన్యూ అవుతుంది. {settings} లో రద్దు చేయండి. రీఫండ్ కోసం {email} కు రాయండి.",
     "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
@@ -12106,12 +12098,13 @@
     "syncTooOldExplanation": "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
     "freeMinutesUsedTitle": "{used}/{limit, plural, one{{limit} ఉచిత నిమిషం} other{{limit} ఉచిత నిమిషాలు}} వాడారు",
     "freeMinutesResets": "{date}న రీసెట్",
-    "freeCapTitle": "ఈ నెల {minutes} నిమిషాలు వాడేశారు",
-    "freeCapBody": "Omi ఇంకా రికార్డ్ చేస్తోంది. ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి.",
+    "freeCapBody": "Omi ఇంకా రికార్డ్ చేస్తోంది.",
     "omiProPlanName": "Omi Pro",
     "freeCapProUnlimited": "అపరిమిత క్లౌడ్ ట్రాన్స్‌క్రిప్షన్",
     "freeCapProAccuracy": "ఉత్తమ ఖచ్చితత్వం",
     "freeCapProWaiting": "వేచి ఉన్న మీ రికార్డింగ్‌లను ట్రాన్స్‌క్రైబ్ చేస్తుంది",
+    "planChoiceRowTitle": "Omi ఇంకా రికార్డ్ చేస్తోంది",
+    "planChoiceRowSubtitle": "ట్రాన్స్‌క్రిప్షన్ ఎలా కొనసాగించాలో ఎంచుకోండి",
     "freeCapPhoneSubtitle": "ఉచితం. మీరు తిరిగి మార్చే వరకు ఆన్‌లో ఉంటుంది.",
     "transcribingOnThisPhone": "ఈ ఫోన్‌లో ట్రాన్స్‌క్రైబ్ అవుతోంది",
     "getPro": "Pro పొందండి",
@@ -12662,5 +12655,37 @@
     "syncPhoneReviewBody": "ట్రాన్స్‌క్రిప్షన్ కోసం ఈ ఫోన్‌లోని {duration} రికార్డింగ్‌లను Omiకి పంపాలా? దీనికి క్లౌడ్ నిమిషాలు ఖర్చవుతాయి.",
     "syncSendToCloud": "క్లౌడ్‌కి పంపండి",
     "syncKeepOnPhone": "ఫోన్‌లో ఉంచండి",
-    "syncPhoneReviewFailed": "ఈ రికార్డింగ్‌లు ప్రస్తుతం క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం అందుబాటులో లేవు. తరువాత మళ్లీ ప్రయత్నించండి."
+    "syncPhoneReviewFailed": "ఈ రికార్డింగ్‌లు ప్రస్తుతం క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ కోసం అందుబాటులో లేవు. తరువాత మళ్లీ ప్రయత్నించండి.",
+    "checkingRecording": "రికార్డింగ్‌ను తనిఖీ చేస్తోంది…",
+    "noFailedRecordings": "విఫలమైన రికార్డింగ్‌లు లేవు",
+    "reprocessShort": "మళ్లీ ప్రాసెస్ చేయండి",
+    "chatSourcesCount": "{count, plural, =1{1 మూలం} other{{count} మూలాలు}}",
+    "taskProjects": "ప్రాజెక్ట్‌లు",
+    "taskProjectUnknown": "ప్రాజెక్ట్ అందుబాటులో లేదు",
+    "taskProjectNew": "కొత్త ప్రాజెక్ట్",
+    "taskProjectRename": "ప్రాజెక్ట్ పేరు మార్చండి",
+    "taskProjectArchive": "ప్రాజెక్ట్‌ను ఆర్కైవ్ చేయండి",
+    "taskProjectRestore": "ప్రాజెక్ట్‌ను పునరుద్ధరించండి",
+    "taskProjectAnchor": "ఈ ప్రాజెక్ట్‌ను ప్రారంభించడానికి కేటాయించని పనిని ఎంచుకోండి.",
+    "taskProjectName": "ప్రాజెక్ట్ పేరు",
+    "taskProjectMove": "ప్రాజెక్ట్‌కు తరలించండి",
+    "taskProjectError": "ప్రాజెక్ట్‌ను నవీకరించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.",
+    "taskProjectLoadError": "ప్రాజెక్ట్‌లను లోడ్ చేయడం సాధ్యం కాలేదు.",
+    "taskProjectPartial": "కొన్ని పనులను తరలించడం సాధ్యం కాలేదు. ప్రాజెక్ట్ మరియు పనులు ఒకే లక్ష్యాన్ని కలిగి ఉన్నాయని నిర్ధారించుకోండి.",
+    "taskProjectArchived": "ఆర్కైవ్ చేయబడింది",
+    "taskProjectMismatch": "ఒకే లక్ష్యం ఉన్న ఓపెన్ ప్రాజెక్ట్‌ను ఎంచుకోండి.",
+    "taskProjectAuto": "{name}కు జోడించబడింది",
+    "taskProjectCreateFailed": "కొత్త ప్రాజెక్ట్‌ను సృష్టించడం సాధ్యం కాలేదు. ఈ పనికి ఇప్పటికే ప్రాజెక్ట్ ఉండవచ్చు.",
+    "projectCreateAction": "ప్రాజెక్ట్‌ను సృష్టించండి",
+    "projectFirstTask": "మొదటి పని",
+    "projectChooseTask": "ఇప్పటికే ఉన్న పనిని ఎంచుకోండి",
+    "projectNoProjects": "ఇంకా ప్రాజెక్ట్‌లు లేవు",
+    "projectEmptyHint": "సంబంధిత పనులను కలిపి ఉంచడానికి వాటిని ఒక ప్రాజెక్ట్‌లో గ్రూప్ చేయండి.",
+    "projectAlreadyExists": "ఈ పేరుతో ఒక ప్రాజెక్ట్ ఇప్పటికే ఉంది.",
+    "projectArchivedHint": "పనులను జోడించే ముందు ఈ ప్రాజెక్ట్‌ను పునరుద్ధరించండి.",
+    "projectSavedTaskRetry": "పని సేవ్ చేయబడింది. ప్రాజెక్ట్‌ను సృష్టించడం పూర్తి చేయడానికి మళ్లీ ప్రయత్నించండి.",
+    "projectUseTask": "ఈ పనిని ఉపయోగించండి",
+    "projectChooseTitle": "పనిని ఎంచుకోండి",
+    "projectCreatedFeedback": "ప్రాజెక్ట్ సృష్టించబడింది",
+    "taskProjectPickerTitle": "ప్రాజెక్ట్"
 }

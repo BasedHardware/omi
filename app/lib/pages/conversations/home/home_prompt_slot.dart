@@ -1,6 +1,8 @@
-// Home shows one prompt. After payment and recordings at risk on this phone come voice setup,
-// the device guide, the new-owner offer, free minutes, a locked row in Today and Review. Connect
-// an Agent and the quiet-payer row fill an empty slot, after the switch-to-yearly row on its days.
+// Home shows one prompt. After payment (a declined charge, then the confirmation of an automatic
+// move to monthly) and recordings at risk on this phone come the plan choice of a free account out
+// of cloud minutes, voice setup, the device guide, the new-owner offer, free minutes, a locked row in
+// Today and Review. Connect an Agent and the quiet-payer row fill an empty slot, after the
+// switch-to-yearly row on its days.
 
 import 'dart:async';
 
@@ -11,6 +13,7 @@ import 'package:clock/clock.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
@@ -22,10 +25,12 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/home/widgets/free_minutes_row.dart';
-import 'package:omi/pages/home/widgets/home_agent_card.dart';
+import 'package:omi/pages/home/widgets/home_discovery_prompts.dart';
+import 'package:omi/pages/home/widgets/monthly_move_row.dart';
 import 'package:omi/pages/home/widgets/new_owner_offer_row.dart';
 import 'package:omi/pages/home/widgets/payment_issue_row.dart';
 import 'package:omi/pages/home/widgets/phone_only_alert.dart';
+import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
 import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/review/widgets/review_entry_card.dart';
@@ -37,12 +42,26 @@ import 'package:omi/providers/usage_provider.dart';
 
 /// What can ask for the reader's attention in Today, most important first.
 /// [lockedRow] leaves the slot empty: the locked row in Today's list is the prompt.
-enum HomePrompt { payment, phoneOnly, voiceProfile, deviceGuide, newOwnerOffer, freeMinutes, lockedRow, review }
+enum HomePrompt {
+  payment,
+  monthlyMove,
+  phoneOnly,
+  planChoice,
+  voiceProfile,
+  deviceGuide,
+  newOwnerOffer,
+  freeMinutes,
+  lockedRow,
+  review,
+}
 
 /// The one prompt Home shows, or null. Pure, so the order is tested without widgets.
 HomePrompt? homePrompt({
   required bool paymentIssue,
+  bool monthlyMove = false,
   bool phoneOnlyAlert = false,
+  bool planChoice = false,
+  bool planChoiceFirst = false,
   required bool voiceProfileMissing,
   bool deviceGuideDue = false,
   bool freeMinutesWarning = false,
@@ -50,10 +69,17 @@ HomePrompt? homePrompt({
   bool lockedToday = false,
   required bool reviewWaiting,
 }) {
+  // A trial whose first charge was declined never started a plan: how to continue (Omi Pro, where
+  // Upgrade leads to the card, or this phone) is asked before the card row, which follows the answer.
+  if (planChoice && planChoiceFirst) return HomePrompt.planChoice;
   if (paymentIssue) return HomePrompt.payment;
+  // The server charged a new price by itself: said once, before anything else asks for attention.
+  if (monthlyMove) return HomePrompt.monthlyMove;
   // Audio that exists only on this phone and is at risk (a failed send, near the 60-day limit, or a
   // full phone pausing recording): it can be lost, so it goes before every other prompt.
   if (phoneOnlyAlert) return HomePrompt.phoneOnly;
+  // Out of cloud minutes with nothing chosen: it decides whether recordings become conversations.
+  if (planChoice) return HomePrompt.planChoice;
   if (voiceProfileMissing) return HomePrompt.voiceProfile;
   if (deviceGuideDue) return HomePrompt.deviceGuide;
   // A dated, one-time price at the moment it matters (minutes used up, or its last day).
@@ -68,9 +94,10 @@ HomePrompt? homePrompt({
 
 /// One slot in Today holding at most one prompt, chosen by [homePrompt]. The others wait
 /// their turn instead of stacking. With none of them, the slot holds [YearlySwitchHomeRow] on the few
-/// days it shows (see `YearlySwitchHomeCadence`), otherwise [HomeAgentCard] (Connect an
-/// Agent, until the person connects or dismisses it) and, when that does not show, [QuietPayerRow], which shows
-/// only for a paying monthly reader whose Omi is offline and has recorded nothing for 5 days (it
+/// days it shows (see `YearlySwitchHomeCadence`), otherwise [HomeDiscoveryPrompts]
+/// and, when none apply, [QuietPayerRow], which shows
+/// only for a paying monthly reader (and, behind its test, half of the other owners) whose Omi is
+/// offline and has recorded nothing for 5 days (it
 /// reads the plan asynchronously, so it cannot be one of the pure answers; voice profile needs a
 /// connected Omi, so it never competes with it). Review questions are still fetched while another prompt shows,
 /// so they appear as soon as the slot frees up.
@@ -187,6 +214,9 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ));
     final uid = SharedPreferencesUtil().uid;
     if (_setup?.uid != uid) _setup = uid.isEmpty ? null : HomeSetupReminder(uid);
+    // Never on a build that sells through Google Play: the confirmation names a price.
+    final moved = context.select<UsageProvider?, MonthlyMove?>(
+        (u) => u?.showSubscriptionUI == true && u?.buysThroughPlay != true ? u?.subscription?.monthlyMove : null);
     final setup = _setup;
     final voice = context.select<HomeProvider?, bool?>((h) {
       if (!deviceReady || h == null || h.isLoading || !h.speakerProfileKnown) return null;
@@ -200,6 +230,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final review = context.select<ReviewProvider?, bool>((r) => r != null && r.isOn && r.items.isNotEmpty);
     final minutes = context.select<UsageProvider?, FreeMinutesWarning?>(FreeMinutesWarning.of);
     final newOwner = context.select<UsageProvider?, NewOwnerReminder?>(newOwnerReminderOf);
+    final choice = context.select<UsageProvider?, PlanChoice?>(PlanChoice.of);
     _watchMonthEnd(minutes?.expiresAt);
     // Coming back from another page rebuilds the slot, so a setting changed there (Custom STT, the
     // phone choice) is read again.
@@ -209,7 +240,10 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final homeActive = context.select<HomeProvider?, bool>((h) => h == null || h.selectedIndex == HomeProvider.homeTab);
     final prompt = homePrompt(
       paymentIssue: payment,
+      monthlyMove: monthlyMoveDue(moved, uid),
       phoneOnlyAlert: phoneOnly != null,
+      planChoice: choice != null,
+      planChoiceFirst: choice != null && choice.kind == PlanChoiceKind.choose && choice.trialChargeDeclined,
       voiceProfileMissing: voiceMissing,
       deviceGuideDue: guide != null,
       freeMinutesWarning: minutes != null && minutes.due(ownsOmi: ownsOmi),
@@ -229,7 +263,9 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
 
     return switch (prompt) {
       HomePrompt.payment => const PaymentIssueRow(),
+      HomePrompt.monthlyMove => MonthlyMoveRow(move: moved!, onAnswered: () => setState(() {})),
       HomePrompt.phoneOnly => PhoneOnlyAlertCard(alert: phoneOnly!),
+      HomePrompt.planChoice => PlanChoiceRow(choice: choice!, onAnswered: () => setState(() {})),
       HomePrompt.voiceProfile => HomePromptCardRow(
           key: const ValueKey('home-voice-setup'),
           label: context.l10n.teachOmiYourVoice,
@@ -273,7 +309,7 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
         ),
       HomePrompt.lockedRow => const SizedBox.shrink(),
       HomePrompt.review => const ReviewEntryCard(),
-      null => const YearlySwitchHomeRow(fallback: HomeAgentCard(fallback: QuietPayerRow())),
+      null => const YearlySwitchHomeRow(fallback: HomeDiscoveryPrompts(fallback: QuietPayerRow())),
     };
   }
 }

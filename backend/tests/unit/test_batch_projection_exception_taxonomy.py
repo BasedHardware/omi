@@ -59,6 +59,9 @@ TAXONOMY = {
     'ProjectionReplay': 'replay (receipt is progress; resume obligations)',
     'ProjectionPredecessorPending': 'predecessor wait (ordered chain, observable)',
     'ProjectionBlocked': 'blocked wait (claim busy / evidence / fences; observable, not dispositioned)',
+    # #28140: the planned output is a deleted conversation, every input is live. Blocked wait until
+    # 24 h after commit, then the walk parks the head (quarantine_held) once the deletion is rechecked.
+    'DeletedTargetRefused': 'blocked wait, then gone-target park: quarantine_held (test_batch_projection_gone_target_head)',
     'StepDeadline': 'resume next walk step (multipart budget)',
     # Payload-contract violations quarantine-hold via payload_contract_violation;
     # Firestore contention-shaped ValueError stays retryable. A tampered

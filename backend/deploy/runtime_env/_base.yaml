@@ -2126,6 +2126,9 @@ environment_shared:
           OMI_LLM_GATEWAY_SERVICE_TOKEN:
             secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
             version: latest
+          MEMORY_V3_CURSOR_SECRET:
+            secret: MEMORY_V3_CURSOR_SECRET
+            version: latest
         env:
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
@@ -2371,6 +2374,9 @@ environment_shared:
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
             category: memory_rollout
+          MEMORY_V3_CURSOR_SECRET_VERSION:
+            value: '{env}-v1'
+            category: memory_rollout
           POSTHOG_HOST:
             category: telemetry
           BUCKET_FRAME_REQUESTS:
@@ -2515,6 +2521,7 @@ environment_shared:
           SILENT_DEVICE_PUSH_MODE: {value: 'off', category: rollout}
           SUMMARY_READY_PUSH_MODE: {value: 'off', category: rollout}
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'off', category: rollout}
           TRIAL_DECLINE_PUSH_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:

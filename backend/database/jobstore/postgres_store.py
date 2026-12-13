@@ -432,17 +432,20 @@ class PostgresStore:
                 return enqueued_at
         return float('nan') if len(rows) > OLDEST_POLICY_HOLD_SCAN_LIMIT else None
 
-    def ready_for_capacity(self, priority: int, now: float, *, cap: int | None = None) -> int:
+    def ready_for_capacity(
+        self, priority: int, now: float, *, cap: int | None = None, since: float | None = None
+    ) -> int:
         """Due ready work awaiting a first or re-authorized attempt; held and decisionless rows never count.
 
         ``cap`` counts at most that many rows, as the Firestore limited aggregation does (LIMIT NULL is none).
+        ``since`` counts only rows that came due after it.
         """
         with self._read_conn() as conn:
             row = conn.execute(
                 "SELECT count(*) FROM (SELECT 1 FROM jobs WHERE namespace = %s AND priority = %s AND state = 'ready' "
-                "AND merge_pending AND available_at <= %s "
+                "AND merge_pending AND available_at <= %s AND available_at > COALESCE(%s::float8, '-infinity') "
                 "AND doc->'compute_decision'->>'outcome' IN ('unattempted', 'allowed') LIMIT %s) AS capped",
-                (self.namespace, priority, now, ready_count_cap(cap)),
+                (self.namespace, priority, now, since, ready_count_cap(cap)),
             ).fetchone()
         return int(row[0])
 

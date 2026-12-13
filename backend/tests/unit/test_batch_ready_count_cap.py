@@ -145,7 +145,7 @@ class CappedStore:
         self.caps = []
         self.honour_cap = honour_cap
 
-    def ready_for_capacity(self, priority, now, cap=None):
+    def ready_for_capacity(self, priority, now, cap=None, since=None):
         self.caps.append((priority, cap))
         true_count = self.counts.get(int(priority), 0)
         return capped(true_count, cap) if self.honour_cap else true_count
@@ -415,7 +415,7 @@ def test_prod_renders_the_committed_cap():
     docs = render(*PROD, namespace='prod-omi-backend')
     primary = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'synthetic-worker')
     env = {v['name']: v.get('value') for v in primary['spec']['template']['spec']['containers'][0]['env']}
-    assert env[cap_config.HPA_CAP_ENV] == str(2 * 24 * 41)
+    assert env[cap_config.HPA_CAP_ENV] == str(2 * 12 * 41)
 
 
 def test_kill_switch_renders_false_on_the_worker():

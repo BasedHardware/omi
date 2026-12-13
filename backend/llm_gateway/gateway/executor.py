@@ -589,15 +589,24 @@ BACKGROUND_FLEX_MIN_ATTEMPT_MS = 12_000
 BACKGROUND_FLEX_MAX_ATTEMPTS = 2
 BACKGROUND_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_FLEX_RETRY'
 OUTLINE_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX'
+# Summary Flex is qualified and ramped apart from outline Flex (SCA-6906, SCA-8137).
+SUMMARY_FLEX_SWITCH = 'LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX'
 
 
 def _enabled(name: str) -> bool:
     return os.getenv(name, 'true').strip().lower() not in {'off', 'false', '0', 'no'}
 
 
+def _switched_on(name: str) -> bool:
+    return os.getenv(name, '').strip().lower() in {'on', 'true', '1', 'yes'}
+
+
 def _background_flex_applies(resolved, route, credentials, max_attempts):
-    if route.lane_id in {'omi:auto:conversation-v3-outline', V3_SUMMARY_LANE}:
-        if os.getenv(OUTLINE_FLEX_SWITCH, '').strip().lower() not in {'on', 'true', '1', 'yes'}:
+    if route.lane_id == 'omi:auto:conversation-v3-outline':
+        if not _switched_on(OUTLINE_FLEX_SWITCH):
+            return False
+    elif route.lane_id == V3_SUMMARY_LANE:
+        if not _switched_on(SUMMARY_FLEX_SWITCH):
             return False
     elif route.lane_id not in flex_first_lanes():
         return False

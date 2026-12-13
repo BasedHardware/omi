@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/settings/task_integrations_page.dart';
+import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -27,7 +28,10 @@ class TaskSelectionActionBar extends StatefulWidget {
 }
 
 class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with SingleTickerProviderStateMixin {
-  bool _exportInProgress = false;
+  Future<TaskIntegrationApp?>? _destinationRead;
+  bool _writing = false;
+  bool get _busy => _destinationRead != null || _writing;
+
   late final AnimationController _animationController;
   late final Animation<Offset> _slideAnimation;
 
@@ -53,7 +57,7 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       builder: (context, provider, _) {
         final isActive = provider.isSelectionMode;
         final taskCount = provider.selectedCount;
-        final canExport = taskCount > 0 && !_exportInProgress;
+        final canExport = taskCount > 0 && !_busy;
 
         if (isActive) {
           _animationController.forward();
@@ -81,12 +85,21 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
                     children: [
                       OmiButton.tertiary(
                         label: context.l10n.cancel,
-                        onPressed: () {
-                          OmiHaptics.light();
-                          provider.endSelection();
-                        },
+                        onPressed: _writing
+                            ? null
+                            : () {
+                                if (_writing) return;
+                                OmiHaptics.light();
+                                // A late lookup must not export a new selection, even of the same tasks.
+                                _destinationRead = null;
+                                provider.endSelection();
+                              },
                       ),
                       const Spacer(),
+                      OmiIconButton(
+                          icon: const Icon(Icons.drive_file_move_outline),
+                          label: context.l10n.taskProjectMove,
+                          onPressed: canExport ? () => _move(provider) : null),
                       // Destructive secondary: bulk delete. Icon-only on purpose so Export stays
                       // the visual primary; the count lives on that button.
                       OmiIconButton(
@@ -114,15 +127,19 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
   }
 
   Future<void> _handleExport(BuildContext context, ActionItemsProvider provider) async {
-    if (_exportInProgress) return;
-    setState(() => _exportInProgress = true);
+    if (_busy) return;
     OmiHaptics.light();
     final selection = provider.selectedItems;
     final ids = Set<String>.of(selection);
+    final integrations = context.read<TaskIntegrationProvider>();
+    final read = integrations.resolveExportTarget();
+    setState(() {
+      _destinationRead = read;
+    });
     try {
-      final integrations = Provider.of<TaskIntegrationProvider>(context, listen: false);
-      final target = await integrations.resolveExportTarget();
+      final target = await read;
       if (!context.mounted ||
+          !identical(read, _destinationRead) ||
           !provider.isSelectionMode ||
           !identical(selection, provider.selectedItems) ||
           !setEquals(ids, provider.selectedItems)) {
@@ -143,9 +160,42 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
         );
         return;
       }
+      setState(() => _writing = true);
       await provider.bulkExportSelected(context, target);
     } finally {
-      if (mounted) setState(() => _exportInProgress = false);
+      if (mounted && identical(read, _destinationRead)) {
+        setState(() {
+          _destinationRead = null;
+          _writing = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _move(ActionItemsProvider provider) async {
+    final current = provider.projectSession();
+    final tasks = provider.actionItems.where((t) => provider.selectedItems.contains(t.id)).toList();
+    if (tasks.isEmpty) return;
+    final choice = await showTaskProjects(context, tasks: tasks);
+    if (!mounted || choice == null || !current()) return;
+    setState(() => _writing = true);
+    final failed = <String>[];
+    for (final task in tasks) {
+      if (!current()) break;
+      if (task.id == choice.anchor || task.workstreamId == choice.id) continue;
+      if (!await provider.moveToProject(task.id, choice.id, current: current)) failed.add(task.id);
+    }
+    if (!mounted) return;
+    setState(() => _writing = false);
+    if (!current()) return;
+    if (failed.isEmpty) {
+      provider.endSelection();
+    } else {
+      provider.clearSelection();
+      for (final id in failed) {
+        provider.toggleItemSelection(id);
+      }
+      OmiFeedback.error(context, context.l10n.taskProjectPartial);
     }
   }
 

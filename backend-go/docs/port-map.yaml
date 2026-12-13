@@ -370,6 +370,11 @@ gateway-policy:
   - backend/utils/llm/model_config.py
   - backend/utils/llm/vertex_pt_routing.py
   - backend/utils/llm/vertex_reservation_state.py
+userstail:
+  - backend/models/users.py
+  - backend/routers/users.py
+  - backend/utils/processing_backlog.py
+  - backend/utils/sync/held_audio_summary.py
 webhook-keys:
   - backend/database/redis_db.py
   - backend/database/webhook_health.py

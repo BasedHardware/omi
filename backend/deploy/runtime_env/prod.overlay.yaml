@@ -449,7 +449,7 @@ overlay:
           value: 'true'
           category: rollout
         TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-          value: 'true'
+          value: 'false'
           category: rollout
         TRANSCRIPTION_SHADOW_ENABLED:
           value: 'false'
@@ -543,7 +543,11 @@ overlay:
           category: rollout
     config_map:
       entries:
-        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'true'}
+        # 2026-12-10 (David): batch GPU final pass off. On David's 97 labelled owner clips the production
+        # first pass beat it (right speaker 65 vs 40; owner missed 9 vs 26; noise as speech 3 vs 10) and it
+        # completed ~63 corrections/day. Record: omi-workspace data/run-2026-12-10-speaker-firstpass-vs-final.
+        # Rollback: 'true' here and on the Cloud Run services below, then restart the GKE workloads.
+        BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'false'}
         # 2026-11-30 (#26708): backend-listen schedules late-audio conversations and pusher schedules
         # merge survivors with this value, so the 120 s notes wait needs it on the GKE hosts too.
         SYNC_PROCESSING_QUIET_SECONDS: {source: literal, value: '120'}
@@ -846,7 +850,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Plan C3 prod activation: new sr- obligations bind to /v2/enrichment/run on the enrichment queue,
           # served by backend-integration. Rows keep the binding they were created with, so the kill switch
           # ENRICHMENT_ROUTE=sync_handler never strands work (the old /v2/sync-jobs/run binding stays accepted).
@@ -943,7 +947,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1357,7 +1361,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
           # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
@@ -1483,7 +1487,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -1888,7 +1892,7 @@ overlay:
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
-          BATCH_FINAL_PASS_ENABLED: {value: 'true', category: ops_kill}
+          BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
           # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
           # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
           # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
@@ -1989,7 +1993,7 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
             value: 'false'
@@ -2255,9 +2259,9 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
-          # SCA-7791: progressive stuck-defer backoff, step 1 of the registry ramp (backend-integration only;
-          # backend-sync follows after a clean 6 h window at <=32k/h peak deferred/not_due). Rollback: 'false'.
-          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'true', category: rollout}
+          # SCA-7791: progressive stuck-defer backoff rolled back after its first 6 h window: done/processed fell
+          # below baseline. Keep an explicit 'false'; deleting the line would leave the served 'true' in place.
+          ENRICHMENT_STUCK_DEFER_PROGRESSIVE_BACKOFF: {value: 'false', category: rollout}
           # Same image and main:app as backend, so it serves the same upload handler (SCA-7232).
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
@@ -2365,15 +2369,15 @@ overlay:
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
           HOME_PROCESSING_MAX_AGE_SECONDS: {value: '21600', category: config}
           # Provider backlog release authority (#27639; David Zhang 2026-12-09):
-          # single fenced heartbeat writer on backend-integration, allowlist_only for priority
-          # affected accounts (private sha256 owner digests carried via live_only.yaml
-          # BATCH_PIPELINE_BACKLOG_RELEASE_OWNER_KEYS). Reach 0 is unlimited.
-          # Close: STATE closed (or WRITER disabled; the gate expires in 180s).
+          # single fenced heartbeat writer on backend-integration. Reach 0 is unlimited.
+          # Phase 2 (David Zhang 2026-12-10, anx event:ev-34ef2c376673b9773375; SCA-8765): MODE all
+          # for every owner (OWNER_KEYS stays empty), RATE 5000/h, then 15000 at +12h and 25000 at +24h.
+          # Close: STATE closed (or WRITER disabled; the gate expires in 180s), or MODE allowlist_only.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '120', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '5000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
@@ -2689,10 +2693,27 @@ overlay:
           # deferred_budget, 3 distinct pairs in 45 minutes. Rollback: 'off' stops the pass before any read.
           SUMMARY_READY_PUSH_MODE: {value: 'on', category: rollout}
           # Experiment first-week-daily-silence-push (Nik, 2026-12-12): dry_run logs which new owners
-          # would be due each day and writes nothing. 'on' also needs the flag store rule, a PostHog
-          # capture key and the flag store binding on this job (product/experiments/first-week-daily-silence-push.md).
+          # would be due each day and writes nothing but its own de-dup key. 'on' is a one-line change
+          # after the dry run is read; it also needs the flag store rule (product/experiments/first-week-daily-silence-push.md).
           # Rollback: 'off' stops the pass before any read.
           FIRST_WEEK_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # Experiment skip-day-silence-push (Nik, 2026-12-13): dry_run logs which owners past day 14
+          # would be due on silent days 1 to 3. Its only writes are Redis skip_day_silence_push:* keys:
+          # the wearer index and cursor, each account's time zone (tz:, 24 h), the pass heartbeat, the
+          # first-pendant cache (first:), day-long refusals (refused:) and its de-dup (dry_run:). 'on'
+          # needs Nik's go and the flag store rule (product/experiments/skip-day-silence-push.md).
+          # Rollback: 'off' stops the pass before any read.
+          SKIP_DAY_SILENCE_PUSH_MODE: {value: 'dry_run', category: rollout}
+          # The experiments' arm enrollment. Their two rules (first-week-daily-silence-push,
+          # skip-day-silence-push) are the only flag store keys this job reads (2026-12-12 audit).
+          OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
+          OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
+          # Public project token admitting only the experiment's exposure and outcomes; the job's
+          # POSTHOG_PROJECT_API_KEY family stays off (Secret Manager holds 'disabled'), so its other
+          # product events (Push Token Status) keep not sending. Rollback: set the token to 'disabled'
+          # (a present invalid token keeps the events off; deploys merge env, so never delete it).
+          # Jobs may not set POSTHOG_HOST; the client's default host takes US-cloud events.
+          POSTHOG_EXPERIMENT_CAPTURE_TOKEN: {value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y, category: telemetry}
           # The declined-trial push skipped at night, sent at 10:00 local, at most 200 a day. On since
           # 2026-12-09 (job deployed before the webhook services). Rollback: 'dry_run' or 'off'.
           TRIAL_DECLINE_PUSH_MODE: {value: 'on', category: rollout}

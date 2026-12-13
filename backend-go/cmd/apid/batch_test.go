@@ -16,11 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 const batchUnits = "--allowlist=edge,updates,appscatalog,desktop"
@@ -263,6 +267,23 @@ func startSelected(t *testing.T, b *batch, mode, units string) (net.Addr, net.Ad
 	return nil, nil
 }
 
+func audioDatabase(t *testing.T) string {
+	t.Helper()
+	h := queuetest.Open(t, queuetest.Policy())
+	pool, err := pgxpool.New(t.Context(), h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return h.URL
+}
+
 func TestCombinedHTTP(t *testing.T) {
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
@@ -289,7 +310,7 @@ func TestCombinedHTTP(t *testing.T) {
 	for _, mode := range []string{"read-only", "all"} {
 		t.Run(mode, func(t *testing.T) {
 			if mode == "all" {
-				t.Setenv("APID_DATABASE_URL", pgtest.New(t))
+				t.Setenv("APID_DATABASE_URL", audioDatabase(t))
 			} else {
 				t.Setenv("APID_DATABASE_URL", "invalid")
 			}
@@ -345,6 +366,11 @@ func TestCombinedHTTP(t *testing.T) {
 				t.Fatalf("required release header: %s", got)
 			}
 			apidRequest(t, client, "POST", base+"/v1/candidates/example/reject", "", want)
+			sub := apidRequest(t, client, "GET", base+"/v1/users/me/subscription", token, readStatus)
+			if mode == "all" && !bytes.Contains(sub, []byte(`"transcription_seconds_limit":18000`)) {
+				t.Fatalf("subscription: %s", sub)
+			}
+			apidRequest(t, client, "POST", base+"/v1/users/processing-backlog/process", "", want)
 		})
 	}
 }
@@ -372,8 +398,8 @@ func checkActionItemAdmission(t *testing.T, client *http.Client, base string) {
 
 func TestOpenQueueWrapsDatabaseError(t *testing.T) {
 	t.Setenv("APID_DATABASE_URL", "postgres://127.0.0.1:invalid/db")
-	err := new(batch).openQueue(t.Context())
-	if errors.Unwrap(err) == nil || !strings.Contains(err.Error(), "cannot open action-item queue: parse database url") {
+	err := new(batch).openQueue(t.Context(), false)
+	if errors.Unwrap(err) == nil || !strings.Contains(err.Error(), "cannot open API queue: parse database url") {
 		t.Fatalf("missing queue cause: %v", err)
 	}
 }
