@@ -74,7 +74,7 @@ void main() {
 
   testWidgets('closing a route puts back the page name recorded for the route beneath', (tester) async {
     String? current;
-    final restored = <String?>[];
+    final restored = <String>[];
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(MaterialApp(
       navigatorKey: navigator,
@@ -100,6 +100,6 @@ void main() {
     navigator.currentState!.pop(); // Settings, back to Home, which no page name covered
     await tester.pumpAndSettle();
 
-    expect(restored, ['Settings', 'Settings', null]);
+    expect(restored, ['Settings', 'Settings', 'unnamed_screen']);
   });
 }

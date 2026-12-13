@@ -90,12 +90,12 @@ String? _findTarget(List<RenderObject> path) {
 /// recorded for the route now on top comes back; a route pushed before any
 /// name was set gets the generic `unnamed_screen`.
 class ScreenContextObserver extends NavigatorObserver {
-  ScreenContextObserver({String? Function()? current, void Function(String? name)? restore})
+  ScreenContextObserver({String? Function()? current, void Function(String name)? restore})
       : _current = current ?? (() => AnalyticsManager().screenName),
-        _restore = restore ?? AnalyticsManager().restoreScreenName;
+        _restore = restore ?? ((name) => AnalyticsManager().setInteractionContext(screenName: name, target: 'screen'));
 
   final String? Function() _current;
-  final void Function(String? name) _restore;
+  final void Function(String name) _restore;
   final Expando<({String? name})> _names = Expando();
 
   @override
@@ -109,6 +109,6 @@ class ScreenContextObserver extends NavigatorObserver {
   @override
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     final recorded = previousRoute == null ? null : _names[previousRoute];
-    if (recorded != null) _restore(recorded.name);
+    if (recorded != null) _restore(recorded.name ?? 'unnamed_screen');
   }
 }

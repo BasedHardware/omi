@@ -275,24 +275,7 @@ void main() {
     AnalyticsManager().pageOpened('Settings');
 
     expect(adapter.interactionContexts, [const _InteractionContext(screenName: 'Settings', target: 'screen')]);
-  });
-
-  test('a closed route puts back the page name, or the generic one when none was set', () async {
-    final adapter = _FakeAnalyticsAdapter();
-    AnalyticsManager.configure(adapter);
-    await AnalyticsManager.init();
-
-    AnalyticsManager().pageOpened('Settings');
-    expect(AnalyticsManager().screenName, 'Settings');
-    adapter.superProperties.clear(); // launch registers build provenance
-    AnalyticsManager().restoreScreenName(null);
-    expect(AnalyticsManager().screenName, isNull);
-    AnalyticsManager().restoreScreenName('Settings');
-
-    expect(adapter.superProperties, [
-      {r'$screen_name': 'unnamed_screen', 'screen': 'unnamed_screen'},
-      {r'$screen_name': 'Settings', 'screen': 'Settings'},
-    ]);
+    expect(AnalyticsManager().screenName, 'Settings'); // what ScreenContextObserver records at push
   });
 
   test('event-owned app context survives globals; globals fill absent keys', () async {
@@ -591,7 +574,6 @@ class _FakeAnalyticsAdapter implements AnalyticsAdapter {
   int trackFailuresBeforeSuccess;
   final List<_RecordedEvent> events = [];
   final List<_InteractionContext> interactionContexts = [];
-  final List<Map<String, Object>> superProperties = [];
   bool _initialized = false;
 
   @override
@@ -626,7 +608,7 @@ class _FakeAnalyticsAdapter implements AnalyticsAdapter {
   }
 
   @override
-  void registerSuperProperties(Map<String, Object> properties) => superProperties.add(properties);
+  void registerSuperProperties(Map<String, Object> properties) {}
 
   @override
   void enable() {}
